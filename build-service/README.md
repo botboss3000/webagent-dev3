@@ -1608,7 +1608,9 @@ A release already running keeps its choice; switching off cancels nothing.
 for `pause_seconds`; after `max_failures` in a row it switches itself off with the reason
 (`status` shows it; `on` clears it). Busy or switched-off declines and real compile or
 test failures change nothing. The job's `sidekick` record has the decision and reason (for a test
-failure, the failing test names and first panic line, and `failing_tests`).
+failure, the failing test names and first panic line, and `failing_tests`, plus `panic_excerpt`: up to 2 KB from each panic line on, 8 KB in all, from the already
+scrubbed log; and `container_pids`: the test container's cgroup `pids.events` max count (forks refused at
+`--pids-limit`) and `pids.peak`, read while it ran, when the sidekick could read them).
 
 **The hold.** `begin` writes the sidekick's `job.lock` (`buildctl sidekick status` shows it as `busy`; its
 `status.json` says `running`); `end` or `cancel` from the same job frees it, and every end of the test half

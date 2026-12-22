@@ -1748,13 +1748,17 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         # Only a running check is stopped: the queued one is left alone.
         self.broker._preempt_checks([job["job_id"]],release)
         self.assertNotIn("preempt_requeue",job)
-    def test_a_check_starts_while_a_broker_install_drains(self):
-        # A broker restart requeues a running check, so a drain never holds checks.
+    def test_a_broker_install_drain_holds_new_checks_until_resume(self):
+        # 12-22: a check started during an install's drain pushed the install back; it now waits for resume.
         item,args=self.request();self.broker.resources.enabled=True
         self.call("build_service_maintenance",{"action":"drain","task_id":"other-maintenance-task"})
         with patch.object(self.broker.pool,"submit")as submit:
             result=self.call("build_work",args)
-            self.assertEqual(self.broker.jobs[result["job_id"]]["status"],"running");submit.assert_called_once()
+            job=self.broker.jobs[result["job_id"]]
+            self.assertEqual(job["status"],"queued");submit.assert_not_called()
+            self.assertIn("held by the broker install of task other-maintenance-task",job["waiting_reason"])
+            self.call("build_service_maintenance",{"action":"resume","task_id":"other-maintenance-task"})
+            self.assertEqual(job["status"],"running");submit.assert_called_once()
     def test_an_uncertain_release_holds_releases_but_checks_still_start(self):
         # 12-18: uncertain release 63689b49 left six jobs from six sessions queued with none running.
         item,args=self.request();self.broker.resources.enabled=True

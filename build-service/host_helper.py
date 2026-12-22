@@ -666,6 +666,15 @@ class Helper:
     def tree_root(self, tree):
         return Path(self.build_config()["state_root"]) / "coordination/trees" / tree
 
+    def tree_content(self, tree):
+        """SHA-256 over the tree's broker files (relative path and bytes, in order), for telling a corrected tree from
+        a true repeat."""
+        root = self.tree_root(tree) / "v3/build-service"
+        digest = hashlib.sha256()
+        for path in sorted(p for p in root.rglob("*") if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts):
+            digest.update(str(path.relative_to(root)).encode() + b"\0" + path.read_bytes() + b"\0")
+        return digest.hexdigest()
+
     def helper_path(self):
         return Path(self.profile["helper_dir"]) / "host_helper.py"
 
@@ -1435,12 +1444,15 @@ class Helper:
         if action == "broker_install":
             # One request per task and tree: a repeat (a rerun after the caller was stopped) gets the request already
             # waiting, running, or done and still the running broker, so it reports where that one stands.
+            # The tree hash names the task's tree folder, not its bytes: a task that corrects its code after an install
+            # keeps the hash, so the broker files' content decides too (12-22: a correction got the old request back).
             running = Path(self.build_config()["service_dir"]).name
+            content = self.tree_content(args["tree_hash"])
             with self.lock:
                 for path in sorted((self.state / "requests").glob("*.json"), reverse=True):
                     earlier = self.load(path.stem)
                     if earlier["action"] != "broker_install" or earlier["args"].get("task_id") != args.get("task_id") \
-                            or earlier["args"].get("tree_hash") != args.get("tree_hash") \
+                            or earlier["args"].get("tree_hash") != args.get("tree_hash") or earlier.get("content") != content \
                             or bool(earlier["args"].get("allow_stale_tree")) != bool(args.get("allow_stale_tree")):
                         continue
                     if earlier["state"] in ("pending", "approved", "running") or (
@@ -1454,7 +1466,8 @@ class Helper:
                   "undo": spec["undo"], "boot_disk": boot_disk, "passphrase": bool(spec.get("passphrase")),
                   "root": bool(spec.get("root")),
                   "requester": {"channel": channel, **requester},
-                  "state": "pending", "created_at": now, "expires_at": now + ttl if (ttl := self.profile["request_ttl_seconds"]) else None}
+                  "state": "pending", "created_at": now, "expires_at": now + ttl if (ttl := self.profile["request_ttl_seconds"]) else None,
+                  **({"content": self.tree_content(args["tree_hash"])} if action == "broker_install" else {})}
         with self.lock:
             self.save(record)
             self.log({"event": "requested", "id": record["id"], "action": action, "requester": record["requester"]})

@@ -666,6 +666,18 @@ class SupervisorTests(unittest.TestCase):
         loop = inspect.getsource(helper_module.watch_rollbacks)
         self.assertLess(loop.index("resume_leftover_revert"), loop.index("time.sleep"))
 
+    def test_a_corrected_tree_under_the_same_hash_is_a_new_request(self):
+        """12-22: the tree hash names the folder, not its bytes; a correction got the old finished request back."""
+        args = {"task_id": "t-1", "tree_hash": self.TREE}
+        ask = lambda: self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"}, "args": dict(args)})
+        first = ask()
+        self.assertEqual(ask()["id"], first["id"])  # a true repeat still gets the same one
+        (self.helper.tree_root(self.TREE) / "v3/build-service/host.py").write_text("# corrected\n")
+        second = ask()
+        self.assertNotEqual(second["id"], first["id"])
+        self.assertFalse(second.get("repeat"))
+        self.assertEqual(ask()["id"], second["id"])  # and repeating the correction gets the correction
+
     def test_a_repeat_request_with_another_stale_tree_choice_is_a_new_request(self):
         """Review 12-20 #6: the idempotent match ignored allow_stale_tree."""
         first = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},

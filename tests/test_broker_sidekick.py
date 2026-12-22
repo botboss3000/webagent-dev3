@@ -63,6 +63,22 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(job["sidekick"]["decision"],"failed");self.assertEqual(job["sidekick"]["failing_tests"],["runtime_tests::b"])
         self.assertTrue(job["sidekick"]["reason"].startswith("failing tests: runtime_tests::b; thread 'runtime_tests::b' panicked at"))
         self.assertEqual(job["sidekick"]["kept_steps"],1)
+        # The panic's message (cut from the reason) and the container's pids counts are kept, bounded.
+        job={"sidekick":{}};long_out=out.replace("panicked at src/runtime_tests.rs:10:5:\n","panicked at src/runtime_tests.rs:10:5:\nleft: \"failed\" right: \"timeout\"\n")+"sidekick container pids: limit hits 3, peak 1024\n"
+        w.sidekick_note(job,SETTINGS,failed(101,long_out),state,"suite",failed_step="suite")
+        self.assertIn('left: "failed" right: "timeout"',job["sidekick"]["panic_excerpt"])
+        self.assertEqual(job["sidekick"]["container_pids"],"limit hits 3, peak 1024")
+        many="\n".join("thread 't%d' panicked at x.rs:1:1:\n"%i+"m"*3000 for i in range(9))
+        excerpt=executor.Executor.panic_excerpt(many)
+        self.assertLessEqual(len(excerpt),8192+3*len("\n...\n"));self.assertEqual(excerpt.count("panicked at"),4)
+        # The cgroup scope may appear only after the first poll: the lookup is retried until found.
+        with tempfile.TemporaryDirectory()as root,unittest.mock.patch.object(helper,"run",return_value=types.SimpleNamespace(stdout="abc\n")):
+            seen=helper.container_pids("c",None,Path(root))
+            self.assertIsNone(seen["files"])
+            scope=Path(root)/"system.slice/docker-abc.scope";scope.mkdir(parents=True)
+            (scope/"pids.events").write_text("max 3\n");(scope/"pids.peak").write_text("1024\n")
+            seen=helper.container_pids("c",seen,Path(root))
+            self.assertEqual((seen["max"],seen["peak"]),(3,1024))
         # The setting off, a compile step, a disconnect or a timeout keeps the rerun here.
         job={}
         self.assertFalse(w.sidekick_note(job,dict(SETTINGS,trust_test_failures=False),failed(101,out),state,"suite"))

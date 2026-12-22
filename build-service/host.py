@@ -7462,6 +7462,19 @@ class Broker:
         # It ends by the clock if its helper never resumes: the queue must look again then by itself.
         self._wake_queue_at(lapse)
         return state.get("task_id")
+    def _check_held(self,job):
+        """Why a queued check must not start yet, else None. A pending install's hold, and (12-22) its drain too: a
+        check started while the install waits for running work made it wait up to the helper's check bound again, so
+        each new check pushed the install back. Running checks still finish (or are requeued by the restart); held
+        ones start at resume, which every install end (success, failure, timeout) runs. A drain naming no task (an
+        operator's) holds no checks, as before; the installing task's own checks still start."""
+        hold=self._install_hold()
+        if hold is not None and job.get("task_id")!=hold:
+            return "broker install pending (task "+str(hold)+"): new checks wait so the install finds a gap"
+        state=self._maintenance();drain=state.get("task_id")
+        if state.get("drained")and drain and job.get("task_id")!=drain:
+            return "held by the broker install of task "+str(drain)+": starts by itself once the install ends"
+        return None
     def _release_held(self,job,owners=None):
         """Why a queued release must not start yet, else None (12-21): a pending install's hold, or another task's broker
         install that is live and uncommitted - its own release publishes first (page and plugin releases too), while
@@ -8034,11 +8047,11 @@ class Broker:
         reserved=set()
         for job in pending:
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]not in self.check_runs and not self._restore_queued_check(job):continue
-            # Checks keep starting while a broker install drains: a restart requeues a running one.
+            # A restart still requeues a running check, but no new one starts while an install is pending or drains.
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]in self.check_runs:
-                hold=self._install_hold()
-                if hold is not None and job.get("task_id")!=hold:
-                    job["waiting_reason"]="broker install pending (task "+str(hold)+"): new checks wait so the install finds a gap";continue
+                reason=self._check_held(job)
+                if reason:
+                    job["waiting_reason"]=reason;continue
                 # Opt-in test groups are optional work: admitted only while no release build runs.
                 if job.get("check_task")=="test_group"and any(other.get("operation")in {"build","build_deploy"}and other.get("status")=="running"for other in self.jobs.values()):
                     job["waiting_reason"]="waits until no release build runs";continue
@@ -8830,7 +8843,7 @@ class Broker:
             ahead.append(item)
         maintenance = self._maintenance()
         hold = self._queue_hold()
-        if maintenance.get("drained") and job.get("operation") != "check":
+        if maintenance.get("drained") and (job.get("operation") != "check" or (maintenance.get("task_id") and job.get("task_id") != maintenance.get("task_id"))):
             owner = next((v for v in self.work.values() if v.get("task_id") == maintenance.get("task_id")), None)
             session = self.scheduler.session(owner.get("key")) if owner else None
             blocker = {"kind": "drain", "task_id": maintenance.get("task_id"), "session": session,

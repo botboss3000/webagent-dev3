@@ -44,6 +44,24 @@ def settings():
     return {**DEFAULTS,**{k:v for k,v in value.items()if k in DEFAULTS}}
 
 
+def container_pids(name,seen,root=Path("/sys/fs/cgroup")):
+    """The running container's pids.events "max" count (forks refused at --pids-limit) and pids.peak, read from
+    its cgroup v2 folder. seen carries the folder once found; the lookup is retried on each poll (at most 10
+    times), since the scope may not exist yet right after the start. Empty when not readable."""
+    seen=dict(seen or{})
+    if not seen.get("files")and seen.get("lookups",0)<10:
+        seen["lookups"]=seen.get("lookups",0)+1
+        found=run(["docker","inspect","--format","{{.Id}}",name]).stdout.strip()
+        seen["files"]=next((folder for folder in(root/("system.slice/docker-%s.scope"%found),root/"docker"/found)
+            if found and(folder/"pids.events").is_file()),None)
+    if seen["files"]:
+        try:
+            seen["max"]=int(dict(line.split()for line in(seen["files"]/"pids.events").read_text().splitlines()if line.strip()).get("max",0))
+            if(seen["files"]/"pids.peak").is_file():seen["peak"]=int((seen["files"]/"pids.peak").read_text())
+        except(OSError,ValueError):pass
+    return seen
+
+
 def pids_limit(cfg):
     """Task (process and thread) cap of the compile and test containers. 256 failed the suite at 8 test threads
     with os error 11 on the server (2026-11-27); 1024 matches the server's phase_pids_limit default. An
@@ -347,15 +365,19 @@ def cmd_run(args):
         image,*argv]
     created=run(create)
     if created.returncode:fail("container create failed: "+created.stderr)
-    deadline=time.monotonic()+int(timeout);parent=os.getppid()
+    deadline=time.monotonic()+int(timeout);parent=os.getppid();pids=None
     try:
         logs=subprocess.Popen(["docker","start","-a",name],stdout=sys.stdout.buffer,stderr=subprocess.STDOUT)
         while logs.poll()is None:
+            if phase=="test":pids=container_pids(name,pids)
             # The server ended the connection (job cancelled or timed out): stop at once.
             if os.getppid()!=parent or time.monotonic()>deadline:
                 run(["docker","kill",name]);logs.wait(30);fail("phase stopped: "+("deadline"if time.monotonic()>deadline else"server disconnected"),124)
             time.sleep(0.5)
         code=int(run(["docker","inspect","--format","{{.State.ExitCode}}",name]).stdout.strip()or 1)
+        # The cgroup is gone once the container exits, so the last values read while it ran are reported.
+        if pids and pids.get("files"):
+            sys.stdout.flush();print("sidekick container pids: limit hits %s, peak %s"%(pids.get("max","?"),pids.get("peak","?")),flush=True)
     finally:run(["docker","rm","-f",name],timeout=120)
     sys.stdout.flush();sys.exit(code)
 

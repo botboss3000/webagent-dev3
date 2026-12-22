@@ -26,6 +26,21 @@ class InstallHoldTests(unittest.TestCase):
         self.assertEqual(host.Broker._install_hold(broker({"drained":False,"held":True,"task_id":"group-c-install","since":time.time()})),"group-c-install")
         self.assertIsNone(host.Broker._install_hold(broker({"drained":False,"held":True,"task_id":"x","since":time.time()-3600})))
         self.assertIsNone(host.Broker._install_hold(broker({"drained":True,"held":True,"task_id":"x","since":time.time()})))  # a drain rules instead
+    def test_an_install_drain_holds_other_tasks_new_checks_until_it_ends(self):
+        """12-22: checks started during an install's drain kept pushing the install back."""
+        check=lambda task:host.Broker._check_held(fake,{"job_id":"c","task_id":task,"operation":"check"})
+        fake=broker({"drained":True,"task_id":"installing","since":time.time()})
+        self.assertIn("held by the broker install of task installing",check("other-task"))
+        self.assertIsNone(check("installing"))  # the installing task's own checks still run
+        # An operator's drain naming no task holds no checks, as before.
+        fake=broker({"drained":True,"task_id":None})
+        self.assertIsNone(check("other-task"))
+        # Every install end (success, failure, timeout) resumes: the held check may start then.
+        fake=broker({"drained":False,"task_id":None})
+        self.assertIsNone(check("other-task"))
+        # The pending hold before the drain still holds them.
+        fake=broker({"drained":False,"held":True,"task_id":"installing","since":time.time()})
+        self.assertIn("broker install pending",check("other-task"))
     def test_a_held_install_holds_other_releases_but_not_its_own(self):
         fake=broker({"drained":False,"held":True,"task_id":"owner-task","since":time.time()})
         self.assertIn("broker install pending",host.Broker._release_held(fake,{"job_id":"j","task_id":"other-task"}))

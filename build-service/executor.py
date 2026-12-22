@@ -939,8 +939,23 @@ class Executor:
         final=failure is not None and settings.get("trust_test_failures",True)is not False
         job.setdefault("sidekick",{}).update(decision="declined"if isinstance(error,SidekickDeclined)else"failed"if final else"fallback",
             reason=self.sidekick_reason(error),kept_steps=len(state.get("done")or[]),**extra,**({"failing_tests":failure["tests"]}if failure else{}))
+        if failure:
+            # The assertion message follows the panic line, which the reason alone cuts off. The log is
+            # already scrubbed at the host's command boundary (host.scrub), like the kept job log.
+            text=getattr(error,"log",None)or str(error)
+            job["sidekick"].update(panic_excerpt=self.panic_excerpt(text),
+                **({"container_pids":pids[-1][:200]}if(pids:=re.findall(r"^sidekick container pids: (.*)$",text,re.M))else{}))
         self.sidekick_outcome(settings,error)
         return final
+    @staticmethod
+    def panic_excerpt(text,each=2048,total=8192):
+        """Up to each characters from every panic line on (the panic and its message), at most total in all."""
+        parts=[]
+        for found in re.finditer(r"^.*panicked at.*$",text,re.M):
+            part=text[found.start():found.start()+each]
+            if sum(map(len,parts))+len(part)>total:break
+            parts.append(part)
+        return "\n...\n".join(parts)
     @staticmethod
     def failed_step_command(script,done):
         """The command (without arguments) of the first test executable in the suite script that did not pass;
