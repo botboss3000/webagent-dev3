@@ -48,6 +48,107 @@ class AdmissionTimeout(TimeoutError):
     """A pre-effect admission wait can resume through normal host authorization."""
     recoverable_admission=True
 
+class History:
+    """Host readings for the Builds page graphs (README "Resource history"). The last half hour stays in memory, one
+    reading every STEP seconds; one line a minute (average, lowest and highest of each measure) goes to
+    scheduler/history/<UTC day>.jsonl, kept for KEEP_DAYS days. Best effort: a failure here never reaches the controller."""
+    STEP=15;COUNT=120;KEEP_DAYS=30;STEPS=288;KEYS=("cpu","available","memory","disk");DAY=86400
+    def __init__(self,folder,clock=time.time):
+        self.folder=Path(folder)/"history";self.clock=clock;self.lock=threading.Lock()
+        self.slot=None;self.rows=[];self.minute=None;self.minute_rows=[];self.ticks=None;self.cpu_percent=None
+        try:
+            # After a restart the half hour starts from the saved minutes: each one stands for its readings.
+            now=int(clock());first=(now//self.STEP-self.COUNT+1)*self.STEP
+            saved={row[0]:row[1::3]for row in self._saved(first-60,now)}
+            if saved:
+                self.slot=now//self.STEP
+                for at in range(first,self.slot*self.STEP+1,self.STEP):self.rows.append(list(saved.get(at//60*60)or[None]*len(self.KEYS)))
+                while self.rows and self.rows[0]==[None]*len(self.KEYS):self.rows.pop(0)
+        except (OSError,ValueError,TypeError,IndexError):self.slot=None;self.rows=[]
+    def record(self,sample):
+        """Keep one reading per STEP of the wall clock; every other call returns at once. Never raises."""
+        try:
+            now=self.clock();slot=int(now//self.STEP)
+            if self.ticks is None or slot<self.slot-1:
+                # The first call only starts the CPU counters; so does a clock set back, which also starts the half hour again.
+                with self.lock:
+                    if self.slot is None or slot<self.slot:self.slot=slot;self.rows=[]
+                self.ticks=copy.deepcopy(sample.get("cpu"))or{};return
+            if slot<=self.slot:return
+            interval=Resources.cpu_interval(self.ticks,sample.get("cpu"));self.ticks=copy.deepcopy(sample.get("cpu"))or{}
+            cpu=None if interval is None else round(min(100,100*interval["execution_cores"]/interval["logical_cpus"]),1)
+            row=[cpu,sample.get("available"),(sample.get("pressure")or{}).get("memory"),sample.get("disk_percent")]
+            with self.lock:
+                self.cpu_percent=cpu
+                missed=min(slot-self.slot-1,self.COUNT)if self.rows else 0
+                self.rows=(self.rows+[[None]*len(self.KEYS)]*missed+[row])[-self.COUNT:]
+                self.slot=slot
+            minute=int(now//60)*60
+            if self.minute is not None and minute!=self.minute:self._save(self.minute,self.minute_rows);self.minute_rows=[]
+            self.minute=minute;self.minute_rows.append(row)
+        except (OSError,ValueError,KeyError,TypeError):pass
+    def recent(self):
+        """The last half hour, oldest first; null where a reading was missed. None before the first reading."""
+        with self.lock:
+            if not self.rows:return None
+            return {"step_seconds":self.STEP,"until":self.slot*self.STEP,**{key:[row[n]for row in self.rows]for n,key in enumerate(self.KEYS)}}
+    def _line(self,minute,rows):
+        line=[minute]
+        for n in range(len(self.KEYS)):
+            values=[row[n]for row in rows if row[n]is not None]
+            line+=[round(sum(values)/len(values),1),min(values),max(values)]if values else[None]*3
+        return line
+    def _save(self,minute,rows):
+        self.folder.mkdir(mode=0o700,exist_ok=True)
+        path=self._path(minute);new=not path.exists()
+        # A line cut off by a stop never swallows the next one.
+        with path.open("a+b")as stream:
+            cut=stream.tell()and(stream.seek(-1,os.SEEK_END),stream.read(1))[1]!=b"\n"
+            stream.write((("\n"if cut else"")+json.dumps(self._line(minute,rows),separators=(",",":"))+"\n").encode())
+        if new:
+            oldest=self._path(minute-self.KEEP_DAYS*self.DAY).name
+            for old in self.folder.glob("????-??-??.jsonl"):
+                if old.name<oldest:old.unlink(missing_ok=True)
+    def _path(self,at):return self.folder/time.strftime("%Y-%m-%d.jsonl",time.gmtime(at))
+    def _lines(self,path):
+        try:text=path.read_text()
+        except FileNotFoundError:return
+        for line in text.splitlines():
+            try:row=json.loads(line)
+            except ValueError:continue
+            if isinstance(row,list)and len(row)==1+3*len(self.KEYS)and type(row[0])is int:yield row
+    def _saved(self,start,end):
+        for day in range(int(start)//self.DAY,int(end)//self.DAY+1):
+            for row in self._lines(self._path(day*self.DAY)):
+                if start<=row[0]<=end:yield row
+    def earliest(self):
+        """The time of the oldest saved reading, or None."""
+        for path in sorted(self.folder.glob("????-??-??.jsonl")):
+            row=next(self._lines(path),None)
+            if row:return row[0]
+        return None
+    def read(self,start,end):
+        """The saved minutes from start to end joined into at most about STEPS steps, each with its average, lowest and
+        highest reading; null for a step nothing was saved in."""
+        if type(start)is not int or type(end)is not int or not 0<start<end:raise ValueError("resource_history takes from and to in whole epoch seconds, from before to")
+        end=min(end,int(self.clock()));start=max(start,end-(self.KEEP_DAYS+1)*self.DAY)
+        if start>=end:raise ValueError("resource_history starts in the past")
+        step=max(60,-(-(end-start)//(self.STEPS*60))*60);first=start//step*step;count=(end-first)//step+1
+        steps=[[]for _ in range(count)]
+        for row in self._saved(first,first+count*step-1):steps[(row[0]-first)//step].append(row)
+        # The minute under way is not saved yet.
+        minute,rows=self.minute,list(self.minute_rows)
+        if rows and first<=minute<=end:steps[(minute-first)//step].append(self._line(minute,rows))
+        value={"from":first,"step_seconds":step,"earliest":self.earliest()}
+        for n,key in enumerate(self.KEYS):
+            part=value[key]={"avg":[],"low":[],"high":[]}
+            for rows in steps:
+                known=[row[1+3*n:4+3*n]for row in rows if row[1+3*n]is not None]
+                part["avg"].append(round(sum(r[0]for r in known)/len(known),1)if known else None)
+                part["low"].append(min(r[1]for r in known)if known else None)
+                part["high"].append(max(r[2]for r in known)if known else None)
+        return value
+
 class Resources:
     EarlyDeferred=EarlyDeferred
     """Control only broker-created container identities; ownership and execution authority remain separate."""
@@ -71,7 +172,7 @@ class Resources:
         self.restore_diagnostic_profiles(state)
         self.initialized=False;self.last_save=0.;self.pressure_since=None;self.stable_since=None;self.cpu_budget=self.cpu_capacity()/1000;self.last_cpu_adjust=0.;self.last_cpu_recovery=0.
         self.previous_cpu=copy.deepcopy(self.host.get("cpu"));self.cpu_decision=None
-        self.thread=None
+        self.thread=None;self.history=History(self.folder)
     def migrate_test_profiles(self):
         """Split old mixed test history by actual terminal phase, preserving original samples and rows."""
         if self.profile_migrations.get("test-phase-split-v1"):return
@@ -674,6 +775,7 @@ class Resources:
             except (OSError,ValueError,RuntimeError,TimeoutError):self.disk_status={"deferred":"Cleanup telemetry unavailable"}
             self.last_disk_sample=self.clock()
         if getattr(self,"disk_status",None)is not None:sample["disk"]=self.disk_status
+        self.history.record(sample);sample["cpu_percent"]=self.history.cpu_percent
         with self.condition:self.host=sample;names=[n for n,r in self.rows.items()if r["state"]in {"running","parked","waiting_intervention"}]
         for name in names:
             try:

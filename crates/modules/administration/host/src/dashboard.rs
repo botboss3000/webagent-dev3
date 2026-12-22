@@ -9,8 +9,8 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use webagent_administration::dashboard::{
-    reply_complete, valid_job_id, CancelRequest, ReconcileRequest, SchedulerRequest,
-    TaskControlRequest, DASHBOARD_SESSION,
+    reply_complete, valid_job_id, CancelRequest, QueueMoveRequest, ReconcileRequest,
+    SchedulerRequest, TaskControlRequest, DASHBOARD_SESSION,
 };
 use webagent_administration::notices::{reviewed, valid_notice_id};
 use webagent_host_core::{bad, digest, ApiError};
@@ -34,10 +34,10 @@ async fn broker(
             CancellationToken::new(),
         )
         .await?;
-    // Scheduler controls and reconciles answer a refusal with the broker's own next step.
+    // Scheduler controls, queue moves and reconciles answer a refusal with the broker's own next step.
     if matches!(
         name,
-        "v3_build_scheduler" | "v3_build_reconcile" | "v3_build_work"
+        "v3_build_scheduler" | "v3_build_reconcile" | "v3_build_work" | "v3_build_queue_move"
     ) && response["status"] != "success"
     {
         let message = response["output"]
@@ -261,6 +261,19 @@ pub async fn extend_park(host: &dyn AdministrationHost, job_id: &str) -> Result<
         return Err(bad("Invalid build job identifier"));
     }
     broker(host, "v3_build_extend_park", json!({"job_id":job_id})).await
+}
+
+/// Move a waiting job in the build queue, or send a running release back to it (the Builds
+/// page's queue buttons). The broker's refusal says why a job may not move.
+pub async fn queue_move(
+    host: &dyn AdministrationHost,
+    job_id: &str,
+    request: &QueueMoveRequest,
+) -> Result<Value, ApiError> {
+    let arguments = request
+        .arguments(job_id)
+        .ok_or_else(|| bad("Invalid queue request"))?;
+    broker(host, "v3_build_queue_move", arguments).await
 }
 
 /// Suspend or abandon another owner's task; the broker requires the administrator's reason

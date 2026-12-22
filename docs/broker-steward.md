@@ -231,7 +231,7 @@ reaches it through its `broker_incidents` tool (release job `14cce4c6`).
 The steward approves no approval cards. Broker installs are approved by the user on the Host
 Admin page, which has its own auto-approval time window. Checks, tests and maintenance
 resume have no approval cards. A stopped root timer is restarted with a Host Admin
-`unit_restart` request, which the Host Admin page decides under that same window, like a
+`unit_restart` request, which the Builds page decides under that same window, like a
 broker install; the steward never decides it.
 
 ### Never

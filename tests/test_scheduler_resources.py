@@ -1,5 +1,5 @@
 """Deterministic pressure transitions plus protected-control negative contracts."""
-import hashlib,importlib.util,tempfile,unittest,time,math
+import hashlib,importlib.util,json,tempfile,unittest,time,math
 from pathlib import Path
 def module(name):
     spec=importlib.util.spec_from_file_location(name,Path(__file__).resolve().parents[1]/"build-service"/(name+".py"))
@@ -16,6 +16,67 @@ class Fake:
         if operation=="thaw":self.frozen=False
         if operation=="reclaim":self.memory-=min(value["bytes"],self.memory);self.swap+=value["bytes"]
         return {"container_id":"container","frozen":self.frozen,"memory":self.memory,"peak_memory":G,"swap":self.swap,"cpu_usec":10,"pids":1}
+class HistoryTests(unittest.TestCase):
+    """The Builds page's graphs: the last half hour in memory, one line a minute on disk (README "Resource history")."""
+    START=1_800_000_000-1_800_000_000%86400+36000
+    def setUp(self):
+        self.root=tempfile.TemporaryDirectory();self.now=float(self.START);self.busy=0
+        self.history=m.History(self.root.name,lambda:self.now)
+    def tearDown(self):self.root.cleanup()
+    def sample(self,available=5*G,memory=0.,disk=59,busy=50):
+        """Counters that say `busy` percent of every CPU was used since the last sample."""
+        self.ticks=getattr(self,"ticks",[0]*8);self.ticks=[self.ticks[0]+busy,0,0,self.ticks[3]+100-busy,0,0,0,0]
+        return {"available":available,"pressure":{"memory":memory},"disk_percent":disk,"cpu":{"count":4,"ticks":self.ticks}}
+    def run_for(self,seconds,**sample):
+        for _ in range(int(seconds//15)):self.now+=15;self.history.record(self.sample(**sample))
+    def test_half_hour_is_bounded_oldest_first_with_nulls_for_missed_readings(self):
+        self.assertIsNone(self.history.recent())
+        self.history.record(self.sample());self.assertIsNone(self.history.recent())  # the first call only starts the counters
+        self.run_for(30,busy=25);self.now+=1;self.history.record(self.sample());self.assertEqual(len(self.history.recent()["cpu"]),2)
+        self.assertEqual((self.history.cpu_percent,self.history.recent()["cpu"]),(25.0,[25.0,25.0]))
+        self.now+=44;self.history.record(self.sample(busy=100,available=2*G))  # with the 50 % of the sample in between
+        value=self.history.recent()
+        self.assertEqual(value["cpu"],[25.0,25.0,None,None,75.0]);self.assertEqual(value["available"][-1],2*G)
+        self.assertEqual((value["step_seconds"],value["until"]),(15,int(self.now)))
+        self.run_for(3600);self.assertEqual({len(self.history.recent()[k])for k in m.History.KEYS},{120})
+    def test_missing_measures_are_null_and_never_raise(self):
+        for _ in range(3):self.now+=15;self.history.record({"available":G})
+        self.assertEqual(self.history.recent()["cpu"],[None,None]);self.assertIsNone(self.history.cpu_percent)
+        self.history.record(None);self.history.record({})
+    def test_clock_set_back_starts_the_half_hour_again(self):
+        self.run_for(120);self.now-=600;self.run_for(45);self.assertEqual(len(self.history.recent()["cpu"]),2)
+    def test_saved_minutes_join_into_steps_with_average_lowest_and_highest(self):
+        self.run_for(75,busy=20);self.run_for(60,busy=60,available=3*G);self.run_for(60,busy=90)
+        value=self.history.read(self.START,self.START+240)
+        self.assertEqual((value["from"],value["step_seconds"],value["earliest"]),(self.START,60,self.START))
+        self.assertEqual(value["cpu"]["avg"][0],20.0);self.assertEqual(value["available"]["low"][1],3*G)
+        self.assertEqual((value["cpu"]["low"][1],value["cpu"]["high"][1]),(20.0,60.0))
+        self.assertEqual(value["cpu"]["avg"][3],90.0)  # the minute under way, not saved yet
+    def test_long_ranges_stay_bounded_and_unsaved_time_is_null(self):
+        self.run_for(180);value=self.history.read(self.START-30*86400,self.START+180)
+        self.assertLessEqual(len(value["cpu"]["avg"]),290);self.assertEqual(value["step_seconds"]%60,0)
+        self.assertIsNone(value["cpu"]["avg"][0]);self.assertIsNotNone(value["cpu"]["avg"][-1])
+        for bad in ((None,5),(5,5),(-1,5),(1.5,9),(True,9),(int(self.now)+60,int(self.now)+120)):
+            with self.assertRaises(ValueError):self.history.read(*bad)
+    def test_days_past_the_limit_are_removed_and_a_cut_line_is_skipped(self):
+        folder=Path(self.root.name)/"history";folder.mkdir()
+        day=lambda ago:folder/time.strftime("%Y-%m-%d.jsonl",time.gmtime(self.START-ago*86400))
+        for ago in (31,30,1):day(ago).write_text("[1]\n")
+        self.run_for(75);self.assertFalse(day(31).exists());self.assertTrue(day(30).exists());self.assertTrue(day(1).exists())
+        with day(0).open("a")as stream:stream.write("[180")
+        self.run_for(60);self.assertEqual([len(json.loads(line))for line in day(0).read_text().splitlines()if line!="[180"],[13,13])
+        self.assertEqual(self.history.read(self.START,self.START+120)["earliest"],self.START)
+    def test_a_restart_starts_from_the_saved_minutes(self):
+        self.run_for(600,busy=40);self.now+=120;self.history=m.History(self.root.name,lambda:self.now)
+        value=self.history.recent();self.assertEqual(value["cpu"][0],40.0);self.assertIsNone(value["cpu"][-1])
+        self.assertLessEqual(len(value["cpu"]),120);self.assertEqual(value["until"],int(self.now))
+        self.run_for(30,busy=70);self.assertEqual(self.history.recent()["cpu"][-1],70.0)
+    def test_the_controller_samples_into_it_and_reports_cpu_use(self):
+        ticks=[0]*8
+        def sampler():ticks[0]+=30;ticks[3]+=70;return self.sample()|{"total":7*G,"pressure":{"cpu":0,"memory":0,"io":0},"cpu":{"count":4,"ticks":list(ticks)}}
+        scheduler=m.Resources(self.root.name,Fake(),{},lambda:self.now,sampler);scheduler.history.clock=lambda:self.now
+        scheduler.tick();self.now+=15;scheduler.tick()  # it samples in observe mode too
+        self.assertEqual(scheduler.snapshot()["host"]["cpu_percent"],30.0);self.assertEqual(scheduler.history.recent()["cpu"],[30.0]);scheduler.close()
 class ResourceTests(unittest.TestCase):
     def test_host_sample_reports_root_disk_use(self):
         from collections import namedtuple

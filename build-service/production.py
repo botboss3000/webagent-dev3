@@ -3,7 +3,7 @@
 
 Agents and the local operator may request one (build_work action
 production_request, or `buildctl production request`). Nothing runs until an
-administrator approves it on the Host Admin page, which reaches the broker as
+administrator approves it on the Builds page, which reaches the broker as
 v3_production_decide from the app; the local operator cannot approve. An approved
 release exports an allowlist of the requested commit, stamps the version, runs the
 credential guard over every file, builds and compiles the tests with the stable
@@ -77,14 +77,13 @@ for pattern in patterns:
 Path("/output/manifest.json").write_text(json.dumps(files))
 COLLECT
 """
-# Development-only parts inside allowed folders. The Builds and Host Admin pages moved to
-# web/admin/pages/ (2026-11-27); ui/main-panel/Administrator/ keeps their stubs. The App page and
+# Development-only parts inside allowed folders. The Builds page moved to web/admin/pages/ (2026-11-27) and
+# holds the former Host Admin page; ui/main-panel/Administrator/ keeps their stubs. The App page and
 # the notifications alerts were shipped before and still are. The Broker Steward ability and its
 # steward tools serve only the development build broker, like Host Admin.
 EXCLUDE = ("abilities/Administrator/host_admin", "abilities/Administrator/broker_steward",
            "ui/main-panel/Administrator/builds",
-           "ui/main-panel/Administrator/host-admin", "web/admin/pages/builds",
-           "web/admin/pages/host-admin")
+           "ui/main-panel/Administrator/host-admin", "web/admin/pages/builds")
 FIRST = "0.1.0"
 BUMPS = ("patch", "minor", "major")
 # Release settings: scheduler "production" in the installation JSON overrides these
@@ -213,9 +212,9 @@ class Production:
         local = trusted.get("local_caller") is True
         administrator = trusted.get("administrator") is True
         if name == "v3_production_decide":
-            # Approval comes only from the Host Admin page: an administrator through the app.
+            # Approval comes only from the Builds page: an administrator through the app.
             if local or not administrator:
-                raise PermissionError("production releases are approved on the Host Admin page")
+                raise PermissionError("production releases are approved on the Builds page")
             return self.decide(args, trusted)
         if name != "v3_production":
             raise ValueError("unknown production operation")
@@ -255,7 +254,7 @@ class Production:
                 record["requester"] = {"user": trusted["user_id"], "session": trusted["session_id"]}
             self.save(record)
         return {**self.summary(record),
-                "next": "waiting for an administrator's approval on the Host Admin page"}
+                "next": "waiting for an administrator's approval on the Builds page"}
 
     def decide(self, args, trusted):
         if set(args) != {"release_id", "decision"} or args["decision"] not in {"approve", "deny"}:
@@ -269,7 +268,7 @@ class Production:
             if record["status"] == "denied":
                 record["finished_at"] = record["decided_at"]
             self.event(record, record["status"], f"{record['status'].capitalize()} by {trusted['user_id']}"
-                       + (" on the Host Admin page." if record["status"] == "approved" else
+                       + (" on the Builds page." if record["status"] == "approved" else
                           "; ask the user before requesting it again."))
         if record["status"] == "approved":
             threading.Thread(target=self.run, args=(record["id"],), daemon=True,
@@ -354,7 +353,7 @@ class Production:
                     self.sidekick_end(session, result)
             self.stage(record, "push", lambda: self.push(tree, record))
             self.stage(record, "dev_tag", lambda: self.tag(record))
-        except Exception as error:  # Recorded for the Host Admin page and the agent.
+        except Exception as error:  # Recorded for the Builds page and the agent.
             record.update(status="failed", finished_at=time.time(), error=str(error)[:500])
             self.event(record, "failed", f"Failed at stage {record.get('stage')}: {record['error']}"
                        + (" Nothing was published." if "push" not in record["stages"] else ""))

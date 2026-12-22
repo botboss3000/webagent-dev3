@@ -42,12 +42,12 @@ DEFAULTS = {"host_id": socket.gethostname(), "socket": "/home/ar/webagent-dev3/r
             # files_grant / terminal_grant: how long an administrator may use the host file service
             # (host_files.py); the approver picks the time, up to the maximum.
             "grant_default_seconds": 3600, "grant_max_seconds": 86400, "files_unit": "webagent-host-files.service",
-            # Who may open allow-all windows: "app" (Host Admin page, with the passphrase) and/or
+            # Who may open allow-all windows: "app" (Builds page, with the passphrase) and/or
             # "host" (root over SSH: sudo buildctl host allow). Development lists both; production
             # only "host", so no credential for a window ever passes through the app.
             "window_openers": ["host"],
             # Who may approve root-equivalent, boot/disk and File Manager grant requests: "app"
-            # (Host Admin page, with the passphrase) and/or "host" (sudo buildctl host approve).
+            # (Builds page, with the passphrase) and/or "host" (sudo buildctl host approve).
             # Development lists both; production only "host". Denials and ordinary approvals
             # (listed restarts, noop) are not limited by it.
             "approvers": ["host"],
@@ -179,6 +179,15 @@ class Helper:
         path = self.state / "allow.json"
         windows = json.loads(path.read_text()) if path.exists() else {}
         return {k: v for k, v in windows.items() if v > self.clock()}
+
+    def window_starts(self):
+        """When each live window was opened, for the Builds page's time bar; a window opened before this was kept has none."""
+        path = self.state / "allow-starts.json"
+        try:
+            starts = json.loads(path.read_text())
+        except (OSError, ValueError):
+            starts = {}
+        return {k: starts[k] for k in self.windows() if k in starts}
 
     def allow_window(self, session):
         """Covered by this requester's window or the page-wide one (key "*")."""
@@ -923,7 +932,7 @@ class Helper:
                        ", but the health test failed (" + str(outcome.get("problem"))[:200] + ")"))
         else:
             done = ("could not be reverted (" + str(outcome.get("why"))[:300]
-                    + "); the broker asks once per release, so an operator decides (host_revert on Host Admin)")
+                    + "); the broker asks once per release, so an operator decides (host_revert on the Builds page)")
         if outcome.get("resume"):
             done += (". The broker is still drained (" + REVERT_LABEL + "): the helper retries the resume every "
                      + str(ROLLBACK_SECONDS) + " s, or run buildctl maintenance resume --task-id " + REVERT_LABEL)
@@ -1118,7 +1127,7 @@ class Helper:
                 records = [self.load(p.stem) for p in sorted((self.state / "requests").glob("*.json"))]
             pending = [r for r in records if r["state"] == "pending"]
             recent = sorted((r for r in records if r["state"] != "pending"), key=lambda r: -r.get("decided_at", 0))[:50]
-            return {"pending": pending, "recent": recent, "windows": self.windows(),
+            return {"pending": pending, "recent": recent, "windows": self.windows(), "window_starts": self.window_starts(),
                     "window_openers": self.profile["window_openers"], "approvers": self.profile["approvers"],
                     "file_grants": self.grants("files_grant"), "terminal_grants": self.grants("terminal_grant"),
                     "file_log": self.file_log(50)}
@@ -1324,6 +1333,8 @@ class Helper:
             else:
                 windows.pop(session, None)
             path.write_text(json.dumps(windows))
+            starts = {**self.window_starts(), session: self.clock()}
+            (self.state / "allow-starts.json").write_text(json.dumps({k: v for k, v in starts.items() if k in windows}))
             self.log({"event": "allow", "session": session, "seconds": seconds, "by": admin, "caller": caller})
         return {"session": session, "until": windows.get(session)}
 

@@ -57,6 +57,15 @@ class SelectionTests(unittest.TestCase):
         chosen, _ = self.pick(jobs, open_tasks={"open"})
         self.assertEqual(chosen, ["open:completed"])
 
+    def test_parked_and_held_releases_stay_with_their_tasks_checks(self):
+        parked, held = job("audit", "parked", 20), job("held", "uncertain", 10)
+        jobs = [job("r%d" % i, "completed", 100 + i) for i in range(host.DASHBOARD_RECENT_RELEASES)]
+        jobs += [parked, job("audit", "completed", 15, "check"), held, job("other", "uncertain", 5)]
+        ordered = sorted(jobs, key=lambda row: row["created_at"], reverse=True)
+        chosen, older = host.dashboard_selection(ordered, set(), lambda row: row.get("task_id"), held["job_id"])
+        self.assertEqual([row["task_id"] for row in chosen][-3:], ["audit", "audit", "held"])
+        self.assertEqual([row["task_id"] for row in older], ["other"])
+
     def test_older_index_is_bounded(self):
         jobs = [job("r%d" % i, "completed", 1000 - i) for i in range(50)]
         chosen, older = self.pick(jobs)
@@ -86,6 +95,56 @@ class BlockTests(unittest.TestCase):
         self.assertEqual(value["recent_closed"], [{"id": 2, "rule": "queued_idle", "cause": "c", "fix_task": "f"}])
         self.assertEqual((value["summary"], value["repeats"]), (card["summary"], card["repeats"]))
         self.assertIsNone(host.dashboard_steward(None))
+
+
+class ActivityTests(unittest.TestCase):
+    """What the broker card draws: when each lane was at work."""
+    def lanes(self, jobs, releases=(), start=0, end=10_000):
+        value = host.activity_lanes(jobs, releases, start, end)
+        return value["since"], {lane: spans for lane, spans in value["lanes"].items() if spans}
+
+    def test_each_operation_lands_in_its_lane_and_a_queued_job_in_none(self):
+        done = lambda operation: job("t", "completed", 1, operation, started_at=100.4, finished_at=200.9)
+        since, lanes = self.lanes([done("build_deploy"), done("ui_deploy"), done("plugin_deploy"), done("host_service_deploy"),
+                                   done("check"), job("t", "queued", 1), job("t", "running", 1, "ui_deploy", started_at=300)])
+        self.assertEqual(since, 100)
+        self.assertEqual(lanes, {"full": [[100, 200]], "ui": [[100, 200], [300, None]], "plugins": [[100, 200]],
+                                 "broker": [[100, 200]], "checks": [[100, 200]]})
+
+    def test_only_the_range_is_answered_but_since_is_the_oldest_record(self):
+        old = job("a", "completed", 1, started_at=50, finished_at=60)
+        across = job("b", "completed", 1, started_at=90, finished_at=150)
+        later = job("c", "completed", 1, started_at=500, finished_at=600)
+        self.assertEqual(self.lanes([later, across, old], start=100, end=400), (50, {"full": [[90, 150]]}))
+
+    def test_parked_time_is_not_work(self):
+        history = [{"phase": "checking_source", "at": 100}, {"phase": "parked_for_audit", "at": 200}]
+        self.assertEqual(host.job_spans(job("t", "parked", 1, started_at=100, phase_history=history)), [[100, 200]])
+        resumed = history + [{"phase": "packaging", "at": 500}]
+        self.assertEqual(host.job_spans(job("t", "completed", 1, started_at=100, finished_at=700, phase_history=resumed)),
+                         [[100, 200], [500, 700]])
+        self.assertEqual(host.job_spans(job("t", "failed", 1, started_at=100, finished_at=700, phase_history=history)), [[100, 200]])
+
+    def test_a_record_cut_off_ends_at_its_last_step(self):
+        history = [{"phase": "checking_source", "at": 100}, {"phase": "deploying", "at": 250}]
+        self.assertEqual(host.job_spans(job("t", "uncertain", 1, started_at=100, phase_history=history)), [[100, 250]])
+
+    def test_a_merged_build_counts_once_and_the_pinned_record_not_at_all(self):
+        group = job("g", "completed", 1, started_at=100, finished_at=200)
+        member = job("m", "completed", 1, started_at=100, finished_at=200, merge={"group": group["job_id"], "size": 2})
+        alone = job("n", "completed", 1, started_at=300, finished_at=400, merge={"group": str(uuid.uuid4())})
+        pinned = {**job("p", "completed", 1, started_at=1, finished_at=2), "job_id": host.PINNED_JOB}
+        self.assertEqual(self.lanes([group, member, alone, pinned]), (100, {"full": [[100, 200], [300, 400]]}))
+
+    def test_production_releases_have_their_own_row(self):
+        running = {"stages": {"build": {"started_at": 40}, "export": {"started_at": 30, "finished_at": 39}}}
+        waiting = {"stages": {}}
+        self.assertEqual(self.lanes([], [running, waiting]), (30, {"production": [[30, None]]}))
+
+    def test_spans_are_bounded_and_since_follows(self):
+        jobs = [job("t", "completed", 1, "check", started_at=i + 1, finished_at=i + 2) for i in range(host.ACTIVITY_SPANS + 10)]
+        since, lanes = self.lanes(jobs)
+        self.assertEqual((since, len(lanes["checks"])), (11, host.ACTIVITY_SPANS))
 
 
 class BrokerFixture(unittest.TestCase):
@@ -119,6 +178,75 @@ class BrokerTests(BrokerFixture):
         self.assertNotIn("log", rows[check["job_id"]])
         self.assertIn("live output", rows[live["job_id"]]["log"])
         self.assertNotIn("check_task", rows[live["job_id"]])
+
+    def add(self, status, created, operation="build_deploy", **extra):
+        row = job(extra.pop("task", "t"), status, created, operation, phase="waiting", user_id="codex-local", isolated=True,
+                  workspace=self.fixture.workspace, log="", access_fingerprint="f" * 64, **extra)
+        self.broker.jobs[row["job_id"]] = row
+        return row["job_id"]
+
+    def rows(self):
+        self.broker._dashboard_cache = None
+        return {row["job_id"]: row for row in self.call("v3_build_dashboard")["jobs"]}
+
+    def test_queued_jobs_carry_their_place_and_running_releases_whether_they_can_go_back(self):
+        now = time.time()
+        first, second, ui = self.add("queued", now - 30, task="a"), self.add("queued", now - 20, task="b"), \
+            self.add("queued", now - 10, "ui_deploy", task="c")
+        free, live, check = self.add("running", now - 60, task="d"), self.add("running", now - 60, task="e", effects_started=True), \
+            self.add("running", now - 60, "check", task="f")
+        self.broker.active_jobs.update((free, live, check))
+        try:
+            for key in (free, live):
+                folder = self.broker.state / key
+                folder.mkdir(exist_ok=True)
+                (folder / "queued.json").write_text("{}")
+            rows = self.rows()
+            # A fast release starts before full builds, as the broker starts them.
+            self.assertEqual({key: rows[key].get("queue_place") for key in (ui, first, second, free)}, {ui: 1, first: 2, second: 3, free: None})
+            self.assertEqual(rows[free]["bump"], {"available": True, "requested": False})
+            self.assertEqual(rows[live]["bump"], {"available": False, "requested": False})
+            self.assertNotIn("bump", rows[check])
+            self.assertNotIn("bump", rows[first])
+            self.broker.jobs[free]["bump_request"] = {"id": "x"}
+            self.assertEqual(self.rows()[free]["bump"], {"available": False, "requested": True})
+        finally:
+            self.broker.active_jobs.difference_update((free, live, check))
+
+    def test_a_move_in_the_queue_rebuilds_the_answer(self):
+        now = time.time()
+        first, second = self.add("queued", now - 30, task="a"), self.add("queued", now - 20, task="b")
+        self.assertEqual(self.rows()[second]["queue_place"], 2)
+        self.broker.dashboard_changed(self.broker.jobs[second])
+        self.call("v3_build_queue_move", {"action": "queue_move", "job_id": second, "place": "front", "reason": "Changed by hand"})
+        host.READ_CACHE_SECONDS, kept = 0, host.READ_CACHE_SECONDS
+        try:
+            rows = {row["job_id"]: row for row in self.call("v3_build_dashboard")["jobs"]}
+        finally:
+            host.READ_CACHE_SECONDS = kept
+        self.assertEqual((rows[second]["queue_place"], rows[first]["queue_place"]), (1, 2))
+
+    def test_resources_carry_the_half_hour_and_what_the_broker_worked_on(self):
+        now = time.time()
+        self.add("completed", now - 500, "ui_deploy", started_at=now - 400, finished_at=now - 300)
+        self.rows()
+        resources = self.call("v3_build_dashboard")["resources"]
+        self.assertIn("host_history", resources)
+        self.assertEqual(resources["broker_activity"]["lanes"]["ui"], [[int(now - 400), int(now - 300)]])
+
+    def test_resource_history_is_bounded_and_for_administrators(self):
+        now = int(time.time())
+        self.add("completed", now - 500, "check", started_at=now - 400, finished_at=now - 300)
+        value = self.call("v3_build_scheduler", {"action": "resource_history", "from": now - 3600, "to": now})
+        self.assertEqual((value["step_seconds"], value["from"] % 60, set(value["cpu"])), (60, 0, {"avg", "low", "high"}))
+        self.assertEqual(value["activity"]["lanes"]["checks"], [[now - 400, now - 300]])
+        for bad in ({"from": now, "to": now}, {"from": now - 60}, {"from": now - 60, "to": now, "job_id": "x"}, {"from": "a", "to": now}):
+            with self.assertRaises(ValueError):
+                self.call("v3_build_scheduler", {"action": "resource_history", **bad})
+        self.trusted = {**self.fixture.trusted, "lease_until": time.time() + 60, "administrator": False}
+        self.trusted.pop("local_caller", None)
+        with self.assertRaises(PermissionError):
+            self.call("v3_build_scheduler", {"action": "resource_history", "from": now - 60, "to": now})
 
     def test_a_combined_check_row_carries_its_parts_for_the_card(self):
         # README "Combined checks": one item per part on the card, without an extra read per check.
