@@ -305,7 +305,21 @@ mod preview {
         let cookie = format!(
             "{COOKIE}={token}; Path=/; Max-Age={COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Lax"
         );
-        ([(header::SET_COOKIE, cookie)], Redirect::to("/app")).into_response()
+        // A variant holds only its changed files; the rest, and `/app` itself when the variant
+        // has no `index.html`, come from the release, whose `?v=`-stamped URLs this browser may
+        // keep as immutable. A changed file under such a URL would then never be asked for, so
+        // the preview starts with the browser's copies dropped, as `off` drops them at the end.
+        (
+            [
+                (header::SET_COOKIE, cookie),
+                (
+                    header::HeaderName::from_static("clear-site-data"),
+                    "\"cache\"".into(),
+                ),
+            ],
+            Redirect::to("/app"),
+        )
+            .into_response()
     }
 
     #[derive(serde::Deserialize)]
@@ -445,6 +459,32 @@ mod preview {
             let response = serve(file, request).await;
             assert_eq!(response.status(), StatusCode::OK);
             assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        }
+
+        async fn started(app: &crate::App, sid: &str, variant: &str) -> Response {
+            start(
+                axum::Extension(app.clone()),
+                axum::Extension(serde_json::json!({"_user_id":"admin"})),
+                RoutePath((sid.to_owned(), variant.to_owned())),
+                HeaderMap::new(),
+            )
+            .await
+        }
+
+        #[tokio::test]
+        async fn starting_or_stopping_a_preview_clears_the_browser_cache() {
+            let (_root, app) = crate::runtime_tests::fixture().await;
+            let sid = crate::runtime_tests::conversation(&app).await;
+            for variant in ["option-a", "off"] {
+                let response = started(&app, &sid, variant).await;
+                assert!(response.status().is_redirection(), "{variant}");
+                assert_eq!(response.headers()["clear-site-data"], "\"cache\"");
+            }
+            // A refused start changes nothing, so it clears nothing.
+            let unknown = "00000000-0000-4000-8000-000000000000";
+            let refused = started(&app, unknown, "option-a").await;
+            assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+            assert!(refused.headers().get("clear-site-data").is_none());
         }
 
         #[test]

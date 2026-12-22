@@ -15,7 +15,8 @@ Left by the run-lookup/caching work (GitHub PR #3, commit `c5b315ed3`). None is 
   of the 200 oldest unfinished runs. An account with more than 200 stale stopped or paused runs
   can hide a live run from them.
   - Options: index runs by approval id, or expire/close stale stopped runs.
-- **Stamped UI files cached as immutable.** Browsers that cached stamped UI files as immutable
-  before live UI editing was switched on keep them until the next stamp change.
+- **Stamped UI files cached as immutable.** Fixed: live editing uses placeholder stamps since
+  `6b5bbe4f`, and starting a draft UI preview now clears the browser cache as stopping one does
+  (broker task `ui-preview-cache-clear`).
 - **Resume busy guard without a session.** Resume's busy guard uses the run's `session_id`; a run
   with no `session_id` now checks nothing.
