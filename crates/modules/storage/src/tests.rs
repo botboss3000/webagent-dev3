@@ -893,16 +893,17 @@ fn allocator_setting_is_validated_on_save_and_falls_back_at_start() {
 }
 
 #[test]
-/// MEMORY-SECRECY R3: the freed-memory wipe and glibc's perturb byte ship off, absence is off,
+/// MEMORY-SECRECY R3: the freed-memory wipe ships on (user decision 12-22) and glibc's perturb
+/// byte off, absence is off,
 /// and a save refuses a value out of range.
-fn wipe_settings_ship_off_and_are_validated() {
+fn wipe_ships_on_perturb_off_and_settings_are_validated() {
     let bytes = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../config/storage/storage-settings.json"
     ))
     .unwrap();
     let shipped = settings::parse(&bytes).unwrap();
-    assert_eq!(settings::wipe(&shipped).unwrap(), (false, 0));
+    assert_eq!(settings::wipe(&shipped).unwrap(), (true, 0));
     assert_eq!(settings::wipe(&json!({})).unwrap(), (false, 0));
     let set = |allocator: Value| json!({"process": {"allocator": allocator}});
     assert_eq!(
