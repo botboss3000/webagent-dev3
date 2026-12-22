@@ -164,7 +164,7 @@ The Capacity page's Memory section shows, per process (the API and each loop), t
 values that process applied when it started, as the answer's `memory` part: `allocator_setting`
 (`arena_max`, `trim_threshold_bytes`; 0 is glibc's own value, also when the file was invalid or
 glibc refused the value; `wipe_on_free` and `perturb_byte`, the freed-memory wipe of the security
-spec's DATA-12, both shipped off with their processor cost not measured yet) and `auto_release` (`enabled`, `interval_seconds`, `min_free_bytes`, with
+spec's DATA-12, `wipe_on_free` on for development since 12-22 by user decision, `perturb_byte` off; measured on the tester, one level, not repeated: about 5 % more API and 4 % more loop processor time, level W1 against D, work/unified-plan/lane-measurement/report-D-W.md) and `auto_release` (`enabled`, `interval_seconds`, `min_free_bytes`, with
 its counters). Each process records them itself at its start (`webagent_system::memory`; the
 loops report them in their counters row), so they are not the settings file's current text.
 `memory.file` is what the file holds now, read the way a starting process reads it (an invalid
@@ -297,6 +297,14 @@ diagnostics database lives in `/state/diagnostics/`; these hold only with the wo
 
 This section gives the **method**, and the measured delayed-model results of 11-27 on the test
 machine ("Results, delayed model" below). The instant-model table is still to be filled in.
+
+**Run queue ceiling.** `scheduler.max_unresolved_runs` (default 200) caps an account's *live*
+runs: queued, running, or waiting for an approval, a gate or an external job. Stopped, paused
+and recovery runs wait for the user and do not count, so old abandoned runs cannot lock an
+account out of new chats ("Run queue is full"). Message admission and the follow-up queue both
+count the whole account, from the run index, decrypting only parked runs' records, whose index
+row does not show their status (`Repository::live_run_count`, broker task
+`run-lookup-active-window`).
 
 **Run queue ceiling.** `scheduler.max_unresolved_runs` (default 200) caps an account's *live*
 runs: queued, running, or waiting for an approval, a gate or an external job. Stopped, paused
