@@ -25,6 +25,7 @@ pub fn renew_jobs(
 }
 
 /// `renew_jobs` at a given time (seconds); tests step it past a lease.
+#[cfg(test)]
 pub(crate) async fn renew_jobs_at(host: &dyn AdministrationHost, at: u64) -> Result<()> {
     renew_jobs_body(host, at).await
 }
