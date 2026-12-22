@@ -1420,7 +1420,9 @@ class Scheduler:
             return scopes
         if job.get("ownership_id"):
             value=self.store.get(job["ownership_id"])
-            return {s for s in value["scopes"]if s.startswith("module:")}|({"execution:rust-build"}if job["operation"]in {"build","build_deploy"}else set())
+            # The advisory docs claim never orders starts: docs merge three-way and docs/index.md is regenerated from live
+            # under the deploy lock at publication (12-21: a docs-only release waited a whole build behind ee160cea).
+            return {s for s in value["scopes"]if s.startswith("module:")and s!=ownership.ADVISORY_DOCS}|({"execution:rust-build"}if job["operation"]in {"build","build_deploy"}else set())
         # One release compile at a time, beside any checks; this execution token never touches source write claims.
         # Legacy unclassified executable work is conservative until explicit recovery.
         return {"execution:rust-build"}if job["operation"]=="build_deploy"else{"module:legacy-publication"}

@@ -3359,7 +3359,8 @@ checks need a caller's credentials, and a re-merge has none.
 Claims come from `Components.scopes` in `ownership.py`. Markdown under `docs/` (except
 `docs/index.md`) and under `abilities/` (`mergeable_doc`) claims no path: it holds only the
 advisory claim `module:advisory:docs` (`ADVISORY_DOCS`), which satisfies the ownership checks
-but never overlaps any scope, itself included, and is ignored in the waiting-queue order. So
+but never overlaps any scope, itself included, and is ignored in the waiting-queue order and at job start (`Scheduler.job_scopes` leaves it out, 12-21: a
+docs-only release had waited a whole build behind a build_deploy that also changed a doc). So
 editing a doc or ability skill never waits on, or blocks, another task. At release
 `release.candidate` merges each such file three-way on the task's stored base
 (`merge_lines`, `git merge-file`): edits in different places of one doc both land. A

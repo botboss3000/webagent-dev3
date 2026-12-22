@@ -766,6 +766,27 @@ class DependencySchedulerTests(unittest.TestCase):
                 self.assertTrue(self.broker.scheduler.execution_eligible({**check,"check_task":kind},rust+[release]))
         self.broker.resources.enabled=False
 
+    def test_advisory_docs_claim_never_holds_a_release_start(self):
+        # 12-21 1d3bc12a: a docs-only release queued behind a build_deploy because both held module:advisory:docs.
+        docs=self.begin("docs-only-fixture");code=self.begin("docs-and-code-fixture")
+        self.write(docs,"docs/same.md","# one\n");self.write(code,"docs/same.md","# two\n")
+        self.write(code,"build-service/example.py","# code beside the doc\n")
+        store=self.broker.scheduler.store;advisory="module:advisory:docs"
+        self.assertIn(advisory,store.get(docs["key"])["scopes"]);self.assertIn(advisory,store.get(code["key"])["scopes"])
+        job=lambda name,op,item:{"job_id":name,"operation":op,"ownership_id":item["key"],"user_id":item["user_id"],
+                                 "workspace":item["workspace"],"ownership_epoch":store.get(item["key"])["epoch"]}
+        release=job("docs-release","plugin_deploy",docs);build=job("code-release","build_deploy",code)
+        self.assertNotIn(advisory,self.broker.scheduler.job_scopes(release)|self.broker.scheduler.job_scopes(build))
+        # A docs-only release starts while a build_deploy that also changes a doc runs, and the other way round.
+        self.assertTrue(self.broker.scheduler.execution_eligible(release,[build]))
+        self.assertTrue(self.broker.scheduler.queue_eligible(release,[],self.broker.scheduler.job_scopes(build)))
+        # Two releases of the SAME doc: neither holds a path claim on it, so their bytes never race at start; the
+        # deploy lock orders publication, which merges each onto live three-way (test_two_tasks_editing_*).
+        other=job("same-doc-release","plugin_deploy",code)
+        self.assertTrue(self.broker.scheduler.execution_eligible(release,[other]))
+        self.assertFalse([s for s in store.get(docs["key"])["scopes"]if s.startswith("path:docs/")])
+        # Real exclusive tokens still serialize: a second build_deploy waits for the Rust build slot.
+        self.assertFalse(self.broker.scheduler.execution_eligible({**build,"job_id":"second-build"},[build]))
 
 class VerificationEvidenceTests(unittest.TestCase):
     def setUp(self):
