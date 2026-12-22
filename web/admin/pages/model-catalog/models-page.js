@@ -1,7 +1,7 @@
 'use strict';
 import { mountModelTable } from '../../../components/models/model-table.js';
 import { initModelAnalytics } from '../../../components/models/model-analytics.js';
-import { usageFetch, usageQuery } from '../../../components/models/v3-adapter.js';
+import { batchedUsage, usageFetch } from '../../../components/models/v3-adapter.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
@@ -145,7 +145,7 @@ export async function mountAppModels(host) {
       return m?{...(m.context?{context:m.context}:{}),...(m.max_output?{max_output:m.max_output}:{}),
         ...(m.characters_per_token?{characters_per_token:m.characters_per_token}:{})}:{};
     },
-    fetchModelUsage:async args=>request('/admin/usage/models/totals?'+usageQuery(args)).catch(()=>null),
+    fetchModelUsage:batchedUsage(query=>request('/admin/usage/models/totals?'+query)),
     saveDefaultEntryId:async()=>{throw Error('Defaults belong to user accounts, not app publication');},
     subscriptionRequest:unavailable,
     // The catalog's own paired computers: never a user's own computers.

@@ -2035,7 +2035,9 @@ export function mountModelTable(host, opts = {}) {
     popover.style.maxHeight = Math.round(maxHeight) + 'px';
     popover.style.overflowY = naturalHeight > maxHeight ? 'auto' : 'visible';
   }
-  const usageCache = {}, metaCache = {};
+  // usagePending holds the request in flight, so a row re-rendered before its answer
+  // arrives waits for it instead of asking again.
+  const usageCache = {}, usagePending = {}, metaCache = {};
   // A model can appear as BOTH an inherited (app-wide) row and the agent's own
   // row. Those are separate usage calculations — the inherited row reports the
   // app-wide total, the own row reports just this agent's spend — so the cache
@@ -2062,10 +2064,15 @@ export function mountModelTable(host, opts = {}) {
         String(row.provider || '') === String(p.provider || '')
         && String(row.model || '') === String(p.model || ''));
       const includeUnassigned = !!p.entry_id && sameModel.length <= 1;
-      const d = await fetchModelUsage({
-        model: p.model, provider: p.provider, entry_id: p.entry_id || '',
-        inherited: !!inherited, include_unassigned: includeUnassigned,
-      });
+      let pending = usagePending[k];
+      if (!pending) {
+        pending = usagePending[k] = fetchModelUsage({
+          model: p.model, provider: p.provider, entry_id: p.entry_id || '',
+          inherited: !!inherited, include_unassigned: includeUnassigned,
+        });
+        pending.finally(() => { if (usagePending[k] === pending) delete usagePending[k]; }).catch(() => {});
+      }
+      const d = await pending;
       if (d) usageCache[k] = d;
     }
     const u = usageCache[k] || {};
@@ -3488,6 +3495,7 @@ export function mountModelTable(host, opts = {}) {
   async function reload() {
     // Usage can be cleared or reset between loads.
     for (const key of Object.keys(usageCache)) delete usageCache[key];
+    for (const key of Object.keys(usagePending)) delete usagePending[key];
     table.style.display = '';
     refreshAddPairHint();
     // Show skeleton immediately so the user sees structure (header + phantom rows)

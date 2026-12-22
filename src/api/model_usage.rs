@@ -26,6 +26,27 @@ pub(crate) struct UsageArgs {
     entry_id: Option<String>,
     include_unassigned: Option<String>,
     scope: Option<String>,
+    /// Batched totals: a JSON list of `{entry_id, model, include_unassigned}` rows.
+    items: Option<String>,
+}
+
+/// Usage-history reports load every sample of the caller (or of every user) and
+/// pass them to the usage-reports service, so parallel requests multiply memory.
+/// One report runs at a time per process; the others wait their turn. Nothing is
+/// shared between requests: each one collects and authorizes its own samples.
+static REPORTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+/// The rows a batched totals request asks for, or None for a single-row request.
+fn totals_items(args: &UsageArgs) -> Result<Option<Vec<webagent_usage::TotalsItem>>, crate::ApiError> {
+    let Some(raw) = args.items.as_deref() else {
+        return Ok(None);
+    };
+    let items: Vec<webagent_usage::TotalsItem> =
+        serde_json::from_str(raw).map_err(|_| bad("Invalid usage items"))?;
+    if items.is_empty() || items.len() > webagent_usage::MAX_TOTALS_ITEMS {
+        return Err(bad("Invalid usage items"));
+    }
+    Ok(Some(items))
 }
 
 // Markers live in the application plane: per user and agent, or global for the
@@ -178,6 +199,10 @@ async fn respond(
     totals: bool,
 ) -> Api {
     if totals {
+        if let Some(items) = totals_items(args)? {
+            let results = crate::usage_reports::model_totals_batch(samples, &items).await?;
+            return Ok(Json(serde_json::json!({ "results": results })));
+        }
         return Ok(Json(
             crate::usage_reports::model_totals(
                 samples,
@@ -201,6 +226,8 @@ async fn respond(
 }
 
 async fn own(app: App, args: UsageArgs, totals: bool) -> Api {
+    totals_items(&args)?;
+    let _turn = REPORTS.acquire().await.map_err(anyhow::Error::from)?;
     let (mut samples, mut labels) = (Vec::new(), HashMap::new());
     let user = app.store.current_user_id();
     collect(
@@ -242,6 +269,8 @@ async fn everyone(app: App, mut args: UsageArgs, totals: bool) -> Api {
         return Err(bad("The catalog view groups by model only"));
     }
     args.agent_id = None;
+    totals_items(&args)?;
+    let _turn = REPORTS.acquire().await.map_err(anyhow::Error::from)?;
     let (mut samples, mut labels) = (Vec::new(), HashMap::new());
     // Test accounts' usage stays in their own records but is left out of these totals.
     let tests = app.store.accounts_repository().test_account_ids().await?;

@@ -28,7 +28,24 @@ export function usageFetch(base) {
     return fetch('/api/v3'+base+route+url.search,{method,headers,credentials:'same-origin',cache:'no-store'});
   };
 }
-export const usageQuery=({model,entry_id,include_unassigned},extra={})=>new URLSearchParams({model:model||'',entry_id:entry_id||'',include_unassigned:include_unassigned?'1':'',...extra});
+// Model rows asked for in the same moment share one totals request (`items`), so a page
+// load reads the usage history once instead of once per row. fetchBatch(query) returns
+// {results:[...]} in item order; a failed batch gives every waiting row null.
+export function batchedUsage(fetchBatch,extra={}){
+  let waiting=null;
+  const flush=batch=>{
+    for(let i=0;i<batch.length;i+=100){
+      const part=batch.slice(i,i+100);
+      const items=part.map(({args})=>({entry_id:args.entry_id||'',model:args.model||'',include_unassigned:!!args.include_unassigned}));
+      fetchBatch(new URLSearchParams({items:JSON.stringify(items),...extra}))
+        .then(r=>part.forEach((row,j)=>row.resolve(r?.results?.[j]??null)),()=>part.forEach(row=>row.resolve(null)));
+    }
+  };
+  return args=>new Promise(resolve=>{
+    if(!waiting){waiting=[];setTimeout(()=>{const batch=waiting;waiting=null;flush(batch);},0);}
+    waiting.push({args,resolve});
+  });
+}
 
 // The agent Model page edits a shared draft (models, roles, backups, mode models, efforts,
 // compaction and the details of the owner's own models); Publish applies it. New catalog records
@@ -245,7 +262,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       return m?{...(m.context?{context:m.context}:{}),...(m.max_output?{max_output:m.max_output}:{}),
         ...(m.characters_per_token?{characters_per_token:m.characters_per_token}:{})}:{};
     },
-    fetchModelUsage:async args=>request('/usage/models/totals?'+usageQuery(args,{agent_id:agentId})).catch(()=>null),
+    fetchModelUsage:batchedUsage(query=>request('/usage/models/totals?'+query),{agent_id:agentId}),
     saveDefaultEntryId:async(id)=>{
       const choices=await accountChoices();let sourceId=id;
       if(id&&catalog.entries[id])sourceId=data.adoptions?.[id]?.source_id||(catalog.platform_sources?.[id]?id:'byo:'+id);

@@ -423,4 +423,58 @@ mod tests {
             analytics(&samples, "day", "models", &labels, 300)
         );
     }
+
+    /// A batched totals request gives each row exactly what its own single-row request
+    /// gave: entry matches, unassigned rows folded in or not, compaction shares, and
+    /// resets applied first (a cleared model and a zeroed counter).
+    #[tokio::test]
+    async fn batched_totals_match_one_request_per_row() {
+        let mut compacted = sample(200, "a", "e1", "m1", 40, 4, 0.25);
+        compacted.usage["compaction"] = json!(true);
+        let samples = [
+            sample(100, "a", "e1", "m1", 10, 5, 0.5),
+            sample(300, "a", "e1", "m1", 3, 1, 0.1),
+            compacted,
+            sample(300, "a", "", "m1", 7, 2, 0.2),
+            sample(300, "a", "e2", "m2", 9, 9, 1.0),
+            sample(50, "a", "e3", "gone", 1, 1, 1.0),
+        ];
+        let mut resets = json!({});
+        assert!(mark_reset(&mut resets, "model", "gone", 60));
+        assert!(mark_reset(&mut resets, "output", "", 150));
+        let kept = Reports.apply_resets(&samples, &resets).await.unwrap();
+        let items: Vec<webagent_usage::TotalsItem> = [
+            ("e1", "m1", true),
+            ("e1", "m1", false),
+            ("", "m1", false),
+            ("e2", "m2", true),
+            ("e3", "gone", true),
+            ("missing", "none", true),
+        ]
+        .into_iter()
+        .map(|(entry, model, unassigned)| webagent_usage::TotalsItem {
+            entry_id: entry.into(),
+            model: model.into(),
+            include_unassigned: unassigned,
+        })
+        .collect();
+        let batch = webagent_usage::model_totals_batch(&Reports, &kept, &items)
+            .await
+            .unwrap();
+        assert_eq!(batch.len(), items.len());
+        for (item, got) in items.iter().zip(&batch) {
+            let single = Reports
+                .model_totals(&kept, &item.entry_id, &item.model, item.include_unassigned)
+                .await
+                .unwrap();
+            assert_eq!(got, &single);
+        }
+        // Folding in the unassigned row and the compaction share both show up.
+        assert_eq!(batch[0]["total_input_tokens"], 60);
+        assert_eq!(batch[1]["total_input_tokens"], 53);
+        assert_eq!(batch[0]["total_compaction_tokens"], 44);
+        // The output reset at 150 zeroed the first run's output only.
+        assert_eq!(batch[0]["total_output_tokens"], 7);
+        assert_eq!(batch[4]["total_input_tokens"], 0);
+    }
 }

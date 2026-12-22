@@ -33,6 +33,11 @@ pub(crate) async fn analytics(samples: &[Sample], interval: &str, group_by: &str
 pub(crate) async fn model_totals(samples: &[Sample], entry: &str, model: &str, include_unassigned: bool) -> Result<Value> {
     Handle::open().await?.reports().model_totals(samples, entry, model, include_unassigned).await
 }
+/// Totals for several model-table rows in one handle, in request order.
+pub(crate) async fn model_totals_batch(samples: &[Sample], items: &[webagent_usage::TotalsItem]) -> Result<Vec<Value>> {
+    let handle = Handle::open().await?;
+    webagent_usage::model_totals_batch(handle.reports(), samples, items).await
+}
 pub(crate) async fn apply_resets(samples: &[Sample], resets: &Value) -> Result<Vec<Sample>> {
     Handle::open().await?.reports().apply_resets(samples, resets).await
 }

@@ -239,6 +239,36 @@ pub struct Sample {
     pub usage: Value,
 }
 
+/// One model-table row asked for in a batched totals request.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct TotalsItem {
+    pub entry_id: String,
+    pub model: String,
+    pub include_unassigned: bool,
+}
+
+/// Most rows one batched totals request may ask for.
+pub const MAX_TOTALS_ITEMS: usize = 100;
+
+/// Totals for several rows over one already-authorized sample set, in request order.
+/// Each row is the same `model_totals` call a single-row request makes, so figures match.
+pub async fn model_totals_batch(
+    reports: &impl UsageReports,
+    samples: &[Sample],
+    items: &[TotalsItem],
+) -> anyhow::Result<Vec<Value>> {
+    let mut results = Vec::with_capacity(items.len());
+    for item in items {
+        results.push(
+            reports
+                .model_totals(samples, &item.entry_id, &item.model, item.include_unassigned)
+                .await?,
+        );
+    }
+    Ok(results)
+}
+
 /// Usage reports for the Models pages. `webagent-usage-reports` implements it:
 /// linked into stable builds, its own service process (`usage-reports`) in dev builds.
 #[module_interface(version = 1)]

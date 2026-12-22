@@ -38,6 +38,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [V3 session manager — incoming-message gate](manager.md) | Manager review states, claims, scheduler | product |
 | [Message policy: sending, stopping, undoing and forking](message-policy.md) | How a tool or chat message is sent, stopped, undone or forked | living |
 | [Model assignment](model-assignment.md) | Which model serves each kind of call, backups, pinning, Claude API wire format | living |
+| [Model usage](model-usage.md) | Model usage totals and analytics routes, batched totals, one report at a time | living |
 | [V3 orchestration API](orchestration-api.md) | Admin/orchestration API routes and auth | API reference |
 | [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract |
 | [Per-person message limits with an agent](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings | spec |
