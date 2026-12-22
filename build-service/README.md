@@ -542,6 +542,22 @@ cookie, auth or private (any case), plus the names listed in `secret_env_names`
 readable in logs. Pattern redaction of `authorization:`, `bearer`, `password=` and
 similar text applies to all output regardless.
 
+Two credential shapes are masked as well, by `mask_credentials` in `board_host.py` (since
+12-22, broker task `broker-output-masking`). It is the one function `host.scrub` calls for every
+log, excerpt and notice text, and that the board service applies to every note posted, from
+any writer:
+- the password of a URL: `scheme://user:password@host` keeps scheme, user and host;
+- a token used alone as an http(s) URL's user (`https://TOKEN@host`); `git@host:path` and
+  `ssh://user@host` stay as they are;
+- a private-key block (`-----BEGIN … PRIVATE KEY-----`, or `PRIVATE KEY BLOCK` for PGP, to its footer) becomes
+  `[redacted private key]`, also when an excerpt cut it (no footer: masked to the end; no
+  header: the key lines before the footer). Streamed command output (`CommandOutput`) withholds
+  the block line by line however the output chunks split it.
+
+URLs without a password (`host:port`, `git@host:path`, `user@host` outside an http(s) URL) stay unchanged; a password
+containing `/` is masked unless the part before its first `/` is all digits, which cannot be
+told from a port (`host:8081/path@x`); IPv6 hosts (`[::1]:8081/@x`) are never matched.
+
 ## Opt-in test groups
 
 Some tests are too slow or too sensitive to load for every release's suite (they are

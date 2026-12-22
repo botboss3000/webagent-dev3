@@ -22,6 +22,7 @@ task; automatic replies never get replies of their own. A note is delivered at m
 import json
 import os
 import pwd
+import re
 import socket
 import sqlite3
 import struct
@@ -52,6 +53,31 @@ def label_ok(value):
 
 def text_ok(value, limit):
     return isinstance(value, str) and value.strip() and len(value) <= limit and "\0" not in value
+
+
+# Credential shapes masked in every note and in build output (host.scrub calls this too): the
+# password of a URL (scheme://user:password@host keeps scheme, user and host) and a private-key
+# block, also one cut by an excerpt (no footer: masked to the end; no header: the key lines
+# before the footer are masked).
+# A token used alone as an http(s) URL's user (https://TOKEN@host, usual for Git hosts) is masked
+# too; git@host:path and ssh://user@host stay as they are.
+# A password with an unencoded "/": the text after ":" up to the first "/" is not all digits, so it
+# is no port, and an "@" follows before whitespace, a quote, "?" or "#". IPv6 hosts ("[") never match.
+URL_SLASH_PASSWORD = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^\s/@:\[\]]*:)(?=[^/\s@]*[^\d/\s@])[^\s@\"'?#]+@")
+URL_TOKEN_USER = re.compile(r"(?i)\b(https?://)[^\s/@:\[\]]+@")
+URL_PASSWORD = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^\s/@:]*:)[^\s/@]+@")
+KEY_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S)
+KEY_TAIL = re.compile(r"(?m)(?:^[A-Za-z0-9+/=]+\r?\n)*^[A-Za-z0-9+/=]*-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+KEY_HEADER = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+KEY_FOOTER = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+
+
+def mask_credentials(text):
+    text = URL_PASSWORD.sub(r"\1[redacted]@", text)
+    text = URL_SLASH_PASSWORD.sub(r"\1[redacted]@", text)
+    text = URL_TOKEN_USER.sub(r"\1[redacted]@", text)
+    text = KEY_BLOCK.sub("[redacted private key]", text)
+    return KEY_TAIL.sub("[redacted private key]", text)
 
 
 class Board:
@@ -101,6 +127,7 @@ class Board:
             raise ValueError("from_task must be a broker task label")
         if not text_ok(text, MAX_TEXT):
             raise ValueError(f"Note text is 1-{MAX_TEXT} characters")
+        text = mask_credentials(text)
         session = request.get("session") if isinstance(request.get("session"), str) else None
         # Automatic broker notes (overlaps, releases that changed shared crates, lost heartbeats) repeat for the
         # whole life of a long task and nobody clears them, so they never use up the places meant for notes

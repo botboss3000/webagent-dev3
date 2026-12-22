@@ -21,6 +21,16 @@ class BoardNoteLimitTests(unittest.TestCase):
                                       limits={"session_notes_per_task": 3, "automatic_notes_per_task": 2, "max_open": 5})
         board_host.handle(self.board, "broker", {"action": "tasks", "live": [{"label": TASK}, {"label": "other-task"}]})
 
+    def test_notes_mask_url_passwords_and_key_blocks(self):
+        secret = "fixture" + "-note" + "-value"
+        begin, end = "-----BEGIN " + "RSA PRIVATE" + " KEY-----", "-----END " + "RSA PRIVATE" + " KEY-----"
+        text = "clone https://u:" + secret + "@example.test/x then " + begin + "\nQUJDREVG\n" + end + " done"
+        board_host.handle(self.board, "broker", {"action": "post", "to_task": TASK, "text": text})
+        stored = json.dumps(board_host.handle(self.board, "broker", {"action": "list", "task": TASK}))
+        self.assertNotIn(secret, stored)
+        self.assertNotIn("QUJDREVG", stored)
+        self.assertIn("https://" + "u:" + "[redacted]" + "@example.test/x then [redacted private key] done", stored)
+
     def tearDown(self):
         self.board.db.close()
         self.dir.cleanup()

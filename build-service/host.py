@@ -48,6 +48,10 @@ _config_spec.loader.exec_module(_config_module)
 CONFIG = _config_module.load()
 _scheduler_spec=importlib.util.spec_from_file_location("build_scheduler",_module_root/"scheduler.py")
 scheduler_module=importlib.util.module_from_spec(_scheduler_spec);_scheduler_spec.loader.exec_module(scheduler_module)
+# The one credential-masking function, shared with the board service (which runs without the broker).
+_board_spec = importlib.util.spec_from_file_location("v3_board_masking", _module_root / "board_host.py")
+_board_masking = importlib.util.module_from_spec(_board_spec)
+_board_spec.loader.exec_module(_board_masking)
 scheduler_module.LOCAL_OPERATOR=CONFIG.get("scheduler",{}).get("local_operator",scheduler_module.LOCAL_OPERATOR)
 # Per-key identities named through operator_shell.py act with the same operator authority.
 scheduler_module.LOCAL_OPERATORS|=set(CONFIG.get("scheduler",{}).get("operators",[]))
@@ -638,7 +642,8 @@ def scrub(text, secrets=()):
             text = text.replace(value, "[redacted]")
     text = re.sub(r"(?i)(authorization\s*[:=]\s*|bearer\s+|cookie\s*[:=]\s*)[^\r\n]+", r"\1[redacted]", text)
     text = re.sub(r"(?i)((?:password|secret|token|api[_-]?key)\s*[=:]\s*)[^\s,;]+", r"\1[redacted]", text)
-    return text[-MAX_LOG:]
+    # Masked after the cut too: the cut can leave a key block without its header.
+    return _board_masking.mask_credentials(_board_masking.mask_credentials(text)[-MAX_LOG:])
 
 
 # Container environment values become redaction secrets only when the variable's name looks
@@ -782,8 +787,19 @@ class CommandOutput:
         self.pending = ""
         self.dropping = False
         self.sensitive_continuation = False
+        self.in_key = False
 
     def clean(self, line):
+        # A private-key block arrives line by line: its header line and every line up to the
+        # footer are withheld whole, however the output chunks split them.
+        if self.in_key:
+            self.in_key = not _board_masking.KEY_FOOTER.search(line)
+            return ""
+        header = _board_masking.KEY_HEADER.search(line)
+        if header and not _board_masking.KEY_FOOTER.search(line, header.end()):
+            self.in_key = True
+            return scrub(line[:header.start()], self.secrets).rstrip("\n") + "[redacted private key]\n"
+
         # Splitting a known multiline value must not disclose its individual lines.
         fragments = [part for value in self.secrets if len(value) >= 4
                      for part in value.splitlines() if part]

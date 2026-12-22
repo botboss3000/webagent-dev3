@@ -3641,6 +3641,40 @@ class CommandObservationTests(unittest.TestCase):
   parser.feed(('author'+'ization:\n').encode());parser.feed(b'fixture-hidden\n')
   self.assertNotIn('fixture-hidden',''.join(out))
 
+ def test_url_passwords_and_private_key_blocks_are_masked(self):
+  # Synthetic values assembled at run time, so no credential-shaped literal is committed.
+  host=fixtures.host;pw='fixture'+'-pass'+'-value';body='QUJD'+'REVG'*12
+  begin='-----BEGIN '+'OPENSSH PRIVATE'+' KEY-----';end='-----END '+'OPENSSH PRIVATE'+' KEY-----'
+  url='https://'+'builder:'+pw+'@'+'example.test/repo.git'
+  self.assertEqual(host.scrub('fetch '+url),'fetch https://'+'builder:'+'[redacted]'+'@example.test/repo.git')
+  block=begin+'\n'+body+'\n'+body+'\n'+end+'\n'
+  text=host.scrub('before\n'+block+'after\n')
+  self.assertEqual(text,'before\n[redacted private key]\nafter\n')
+  # Cut by an excerpt: no footer, or no header.
+  self.assertNotIn(body,host.scrub('tail of log\n'+begin+'\n'+body+'\n'+body[:9]))
+  cut=host.scrub(body[7:]+'\n'+body+'\n'+end+'\nnext line\n')
+  self.assertNotIn(body[7:],cut);self.assertIn('next line',cut)
+  # Streamed in any chunking, the block never reaches the log.
+  data=('ok\n'+block+'url '+url+'\ndone\n').encode()
+  for split in range(0,len(data)+1,7):
+   out=[];parser=host.CommandOutput([],out.append)
+   parser.feed(data[:split]);parser.feed(data[split:]);parser.feed(final=True)
+   result=''.join(out)
+   self.assertNotIn(body[:12],result);self.assertNotIn(pw,result)
+   self.assertIn('ok\n',result);self.assertIn('done\n',result)
+  pgp='-----BEGIN '+'PGP PRIVATE KEY'+' BLOCK-----\n'+body+'\n-----END '+'PGP PRIVATE KEY'+' BLOCK-----\n'
+  self.assertEqual(host.scrub(pgp),'[redacted private key]\n')
+  tok='ghp'+'_fixture'+'TokenValue'
+  self.assertEqual(host.scrub('clone https://'+tok+'@example.test/r.git'),'clone https://'+'[redacted]'+'@example.test/r.git')
+  # Ordinary text and URLs without credentials stay as they are.
+  slash='abC1'+'/xyz'+'Q9'
+  self.assertEqual(host.scrub('get https://'+'u:'+slash+'@example.test/r'),'get https://'+'u:'+'[redacted]'+'@example.test/r')
+  for kept in ['http://'+'[::1]:8081/'+'@x','https://'+'example.test:8081/path/'+'@name','ssh://'+'git@example.test/r.git','https://'+'example.test/a?x=1&b=@c']:
+   self.assertEqual(host.scrub(kept),kept)
+  plain='see https://'+'example.test:8443/a'+'@b and git@example.test:org/repo and user@example.test ok'
+  self.assertEqual(host.scrub(plain),plain)
+  self.assertEqual(host.scrub('BEGIN and END of a test, base64 QUJD'),'BEGIN and END of a test, base64 QUJD')
+
  def test_unfinished_record_is_withheld_until_final_flush(self):
   out=[];parser=fixtures.host.CommandOutput([],out.append)
   parser.feed(b'finished without newline');self.assertEqual(out,[])
