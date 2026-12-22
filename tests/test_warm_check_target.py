@@ -198,6 +198,55 @@ class WarmCheckTargetTests(unittest.TestCase):
         # Condition 1: no certificate was recorded from the doubtful warm build.
         self.assertTrue(all(snapshot.get("reran_cold") for _, snapshot in self.certified))
 
+    def test_a_unit_an_earlier_compile_of_the_same_check_rebuilt_is_no_false_alarm(self):
+        # 12-21 f1a9834c: with the sidekick taken, compile:core rebuilt webagent_chat here from the changed file, then
+        # compile:stable reported the same unit fresh; the audit dropped the folder and the check lost about 260 s.
+        self.check(SOURCE_A)
+        source_b = dict(SOURCE_A, **{"src/lib.rs": "pub fn answer() -> u32 { 2 }"})
+        parts = ("compile:default", "compile:live", "compile:core", "compile:stable", "test:answer")
+        job, case, cargo, error = self.check(source_b, parts=parts)
+        self.assertIsNone(error)
+        record = job["warm_check_target"]
+        self.assertEqual(("used", "passed", "adopted"), (record["decision"], record["audit"], record["returned"]))
+        self.assertNotIn("reran_cold", record)
+        self.assertEqual({"test_build", "compile_live", "compile_core", "compile_stable"}, set(record["audited"]))
+        self.assertEqual(4, len([c for c in cargo.calls if c[0] == "compile_test"]))         # each compile once
+        self.assertEqual("copies", case["tests_from"])
+        self.assertEqual(hashlib.sha256((source_b["src/lib.rs"] + source_b["src/main.rs"]).encode()).hexdigest(), case["result"])
+
+    def test_a_cold_first_check_with_several_compiles_keeps_its_folder(self):
+        # Cold, every file counts as changed, so the second compile found every unit of the first one "stale".
+        job, case, cargo, error = self.check(SOURCE_A, parts=("compile:default", "compile:live", "test:answer"))
+        self.assertIsNone(error)
+        self.assertEqual(("cold", "passed", "adopted"), tuple(job["warm_check_target"][k] for k in ("decision", "audit", "returned")))
+
+    def test_a_stale_unit_first_seen_by_a_later_compile_is_still_caught(self):
+        # The first compile rebuilds the changed unit; a second changed file is one only the live compile reaches,
+        # with the old file time the audit exists for. What another unit's rebuild proved does not cover it.
+        extra = {"live_only": ({"name": "live_only", "kind": ["lib"], "src_path": "/build/src/live.rs"}, APP,
+                               "deps/live_only-4444444444444444", True, ["src/live.rs"])}
+        class LiveOnly(FakeCargo):
+            def __call__(inner, job, phase, kind, application, output, argv, recipe, *args, **kwargs):
+                units = {**UNITS, **extra} if "live" in recipe else UNITS
+                with patch.dict(UNITS, units):
+                    return FakeCargo.__call__(inner, job, phase, kind, application, output, argv, recipe, *args, **kwargs)
+        first = dict(SOURCE_A, **{"src/live.rs": "pub fn live() {}"})
+        parts = ("compile:default", "compile:live")
+        self.check(first, parts=(*parts, "test:answer"), cargo=LiveOnly({}))
+        changed = dict(first, **{"src/lib.rs": "pub fn answer() -> u32 { 2 }", "src/live.rs": "pub fn live() { panic!() }"})
+        original = module.Executor.warm_sources
+        def broken(source, recorded, target):
+            restored, newer, table = original(source, recorded, target)
+            old = recorded.get("v3/src/live.rs")
+            if old: os.utime(source / "v3/src/live.rs", ns=(old[1], old[1]))
+            return restored, newer, table
+        with patch.object(module.Executor, "warm_sources", staticmethod(broken)):
+            job, case, cargo, error = self.check(changed, parts=(*parts, "test:answer"), cargo=LiveOnly({}))
+        self.assertIsNone(error)
+        record = job["warm_check_target"]
+        self.assertEqual(("stale_fresh_unit", "discarded", True), (record["audit"], record["returned"], record["reran_cold"]))
+        self.assertEqual("live_only-4444444444444444.d", record["stale_units"][0]["unit"])
+
     def test_every_certificate_from_a_kept_folder_carries_a_passed_audit(self):
         self.check(SOURCE_A); self.certified.clear()
         self.check(dict(SOURCE_A, **{"src/main.rs": "fn main() { let _ = 1; }"}))

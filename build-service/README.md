@@ -1356,7 +1356,9 @@ Standalone checks, the sidekick (already warm) and releases are unchanged.
 - **Freshness audit (mandatory)**: every warm compile writes Cargo's JSON messages
   (`/output/cargo-messages/<name>.json`, reporting only). No unit Cargo reported fresh may
   name, in its dep-info, a file whose bytes differ from the folder's record (the false-pass
-  case: a changed file with an old mtime). One such unit, or messages that cannot be read or
+  case: a changed file with an old mtime), except a unit an earlier compile of the same check
+  built itself: that one read the new bytes (12-21 f1a9834c: `compile:core` built a unit that
+  `compile:stable` then reported fresh, a false alarm that cost the check about 260 s). One such unit, or messages that cannot be read or
   mapped, deletes the folder and reruns that compile cold in an empty target
   (`audit: stale_fresh_unit` or `unreadable`, `reran_cold: true`). A certificate from a
   warm check therefore always carries `audit: passed`, or comes from the cold rerun.

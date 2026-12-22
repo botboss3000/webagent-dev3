@@ -3862,27 +3862,32 @@ class Executor:
         path="/output/cargo-messages/"+name+".json"
         return ["sh","-c","set -e\nmkdir -p /output/cargo-messages\nrm -f "+path+"\n"+shlex.join(argv+["--message-format=json-render-diagnostics"])+" > "+path]
     @staticmethod
-    def warm_check_fresh_infos(target,messages):
-        """The dep-info files of every unit one Cargo run reported fresh, from its JSON messages; None when one cannot
-        be mapped. A deps/ file maps to its own <stem>.d; an uplifted file (target/<profile>/<name>, a hard link of its
+    def warm_check_infos(target,messages,fresh=True):
+        """The dep-info files of every unit one Cargo run reported fresh (or, with fresh False, compiled itself), from
+        its JSON messages. A fresh unit that cannot be mapped gives None; a compiled one counts only when it maps
+        exactly and is otherwise left out, which keeps the audit strict. A deps/ file maps to its own <stem>.d; an uplifted file (target/<profile>/<name>, a hard link of its
         deps/ unit, written once per Cargo run) maps by inode; failing that, to every dep-info of the crate (strict)."""
         infos=set();inodes={}
         for line in messages.read_text(errors="replace").splitlines():
             if not line.startswith("{"):continue
             value=json.loads(line)
-            if not isinstance(value,dict)or value.get("reason")!="compiler-artifact"or value.get("fresh")is not True:continue
+            if not isinstance(value,dict)or value.get("reason")!="compiler-artifact"or value.get("fresh")is not fresh:continue
             kind=value.get("target")or{}
             if "custom-build"in(kind.get("kind")or[]):continue
             crate=kind.get("name").replace("-","_")if isinstance(kind.get("name"),str)else None
             for name in value.get("filenames")or[]:
-                if not isinstance(name,str)or not name.startswith("/output/target/")or ".."in name.split("/"):return None
+                if not isinstance(name,str)or not name.startswith("/output/target/")or ".."in name.split("/"):
+                    if fresh:return None
+                    continue
                 file=target/name.removeprefix("/output/target/")
                 if file.parent.name=="deps":
                     stem=file.name
                     for suffix in (".rlib",".rmeta",".so",".a"):
                         if stem.endswith(suffix):stem=stem[:-len(suffix)].removeprefix("lib");break
                     info=file.parent/(stem+".d")
-                    if info.is_symlink()or not info.is_file():return None
+                    if info.is_symlink()or not info.is_file():
+                        if fresh:return None
+                        continue
                     infos.add(info);continue
                 deps=file.parent/"deps"
                 if deps not in inodes:
@@ -3890,27 +3895,32 @@ class Executor:
                 linked=inodes[deps].get((file.lstat().st_dev,file.lstat().st_ino))if file.is_file()and not file.is_symlink()else None
                 info=linked.with_name(linked.name.removeprefix("lib").split(".")[0]+".d")if linked is not None else None
                 if info is not None and info.is_file()and not info.is_symlink():infos.add(info);continue
+                if not fresh:continue
                 variants={p for p in deps.glob((crate or"")+"-*.d")if p.is_file()and not p.is_symlink()}if crate else set()
                 if not variants:return None
                 infos|=variants
         return infos
     def warm_check_audit(self,job,output,name):
         """True when no unit Cargo reported fresh names a file this check changed (the false-pass case: a changed file
-        that kept an old mtime). False: the caller drops the folder and reruns that compile cold. A check without a
+        that kept an old mtime), units an earlier compile of this same check built from its source aside. False: the caller drops the folder and reruns that compile cold. A check without a
         folder passes; a message file that cannot be read or mapped never claims a pass it cannot prove."""
         own=self.__dict__.get("warm_check_owners",{}).get(job["job_id"])
         if own is None:return True
         record=job["warm_check_target"];messages=output/"cargo-messages"/(name+".json");stale=[]
         try:
             if messages.is_symlink()or not messages.is_file():raise ValueError("messages missing")
-            infos=self.warm_check_fresh_infos(output/"target",messages)
+            infos=self.warm_check_infos(output/"target",messages)
             if infos is None:raise ValueError("a fresh unit without its dep-info")
-            for info in sorted(infos):
+            # Built earlier in this check: the captured source does not change during it, so fresh is right for them
+            # (12-21 f1a9834c: compile:core built webagent_chat, compile:stable then reported that unit fresh).
+            built=own.setdefault("built",set())
+            for info in sorted(infos-built):
                 names=set()
                 for row in info.read_text().replace(chr(92)+chr(10)," ").splitlines():
                     if not row.lstrip().startswith("#")and ":"in row:names.update(shlex.split(row.split(":",1)[1]))
                 hit=sorted(({self.local_dependency(n)for n in names}-{None})&own["changed"])
                 if hit:stale.append({"unit":info.name,"files":hit[:5]})
+            built|=self.warm_check_infos(output/"target",messages,fresh=False)
         except (OSError,ValueError)as error:
             own["audit"]="unreadable";record.update(audit="unreadable",audit_error=(type(error).__name__+": "+str(error))[:200]);return False
         record.setdefault("audited",{})[name]={"fresh_units":len(infos)}

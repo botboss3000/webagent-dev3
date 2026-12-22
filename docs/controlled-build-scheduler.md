@@ -59,8 +59,8 @@ reserve; free memory under the reserve always counts. Each pressure decision is 
 
 Kept check folders (`scheduler.warm_check_targets`, default 0, at most `max_rust_checks`, live value 2 since 12-21):
 combined checks rename a kept Cargo target into place for their server compiles instead of compiling cold in an
-empty one (group K trial: about 150 s with one root file changed, against 223 s cold). Standalone checks, the
-sidekick and releases are unchanged.
+empty one (group K trial: about 150 s with one root file changed, against 223 s cold). The freshness audit accepts
+units an earlier compile of the same check built. Standalone checks, the sidekick and releases are unchanged.
 
 Ahead-of-time check (`scheduler.merge_precheck`, read live, only while merging is on; live value on): while a Rust
 build holds the slot, the set that would start next is checked on the sidekick; a failure pinned on one member
