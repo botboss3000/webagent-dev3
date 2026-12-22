@@ -1,6 +1,6 @@
 ---
 status: roadmap
-summary: Renewal records (administrator_host:<sid>) of finished sessions are never removed; they keep an idle lease every 120 s
+summary: Renewal records (administrator_host:<sid>) of open sessions stay after builds end; the lease is not idle (it keeps open broker tasks owned). Measured 0 records 2026-12-22; parked
 ---
 
 # Remove renewal records of finished sessions
@@ -21,3 +21,28 @@ A safe design needs either a broker reply that also says whether any open task w
 (then: nothing renewed and nothing kept alive for a whole idle period removes the record), or a
 store compare-and-delete keyed on `registered_at`; and a record whose run record is gone should be
 removed after a bounded number of "unavailable" passes rather than kept forever.
+
+## Findings 2026-12-22 (session "running-chat-lookup", for "Optimization coordinator")
+
+- **The lease is not idle.** With no build job running, a lease still keeps the session's open
+  broker tasks owned (`build-service/host.py`, `administrator_host_lease`:
+  `scheduler.store.keep_alive(..., SESSION_TASK_KEEP_ALIVE_SECONDS)` "while it waits on the
+  user"). A record is therefore still needed after a session's builds end, while that chat stays
+  open. Sessions that are stopped, restricted or deleted, or whose authority changed, already lose
+  the record. "Remove when the session finished" has nothing extra to remove.
+- **The broker reply cannot prove a record is unused.** It returns only `{"updated": n}` (jobs
+  renewed), not whether an open task was kept alive.
+- **Measured on development (counts only, read-only):** 0 `administrator_host:` records and 0
+  `administrator_renewed:` states in the administrator's database, so 0 with a missing run record
+  and 0 for open sessions without an open task. With no records, a pass leases nothing. (The
+  broker does not log lease calls, so its journal says nothing about lease activity.)
+
+**Decision (Optimization coordinator, 2026-12-22):** nothing to build now.
+- *Option B* (drop a record after 5 consecutive passes in which the store answered "run record
+  does not exist"; read errors count nothing; re-read before delete) has nothing to clean.
+- *Option A* (a broker lease reply that also reports kept-alive open tasks, then remove a record
+  after a whole idle period that renewed no job and kept no task, with a compare-and-delete on
+  `registered_at`) is parked. It needs a broker install for no measured gain.
+
+**Take it up when** more than 20 records belong to open sessions without an open broker task, a
+renewal pass costs more than about 1 s, or records whose run record is gone start to appear.
