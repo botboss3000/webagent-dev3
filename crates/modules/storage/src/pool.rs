@@ -250,7 +250,10 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
             "CREATE TABLE IF NOT EXISTS loop_members(
             idx INTEGER PRIMARY KEY,n INTEGER NOT NULL,owner TEXT NOT NULL,
             started_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,serving INTEGER NOT NULL);
-            DROP TABLE IF EXISTS loop_heartbeat",
+            DROP TABLE IF EXISTS loop_heartbeat;
+            CREATE TABLE IF NOT EXISTS dispatch_work_totals(owner TEXT PRIMARY KEY,
+            idx INTEGER NOT NULL,started_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+            totals TEXT NOT NULL)",
         )
         .execute(&pool)
         .await?;

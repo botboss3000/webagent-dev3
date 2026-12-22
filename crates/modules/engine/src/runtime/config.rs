@@ -79,6 +79,20 @@ pub struct Scheduler {
     /// live on every pass.
     #[serde(default = "default_dispatch_work_compare")]
     pub dispatch_work_compare: bool,
+    /// dispatch_work release 2: what decides whether the scheduler visits an account, read
+    /// live on every pass: `plain_read` (default) or `table` (a row due in `dispatch_work`).
+    #[serde(default)]
+    pub dispatch_work_source: DispatchWorkSource,
+}
+/// The scheduler's visit decision source (`scheduler.dispatch_work_source`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DispatchWorkSource {
+    /// The plain read of run, command, message, notice and ledger state (as before).
+    #[default]
+    PlainRead,
+    /// `EXISTS(dispatch_work WHERE due_at <= now)`; the plain read when that gives no verdict.
+    Table,
 }
 fn default_dispatch_work_compare() -> bool {
     true
@@ -393,6 +407,7 @@ impl<C: SchemaCatalog> Default for Config<C> {
                 slot_reconcile_seconds: default_slot_reconcile_seconds(),
                 idle_full_visit_seconds: default_idle_full_visit_seconds(),
                 dispatch_work_compare: default_dispatch_work_compare(),
+                dispatch_work_source: DispatchWorkSource::PlainRead,
             },
             context: Context {
                 max_context_bytes: 262144,
@@ -567,5 +582,23 @@ mod dispatch_work_compare_tests {
         let mut off = base;
         off["dispatch_work_compare"] = serde_json::json!(false);
         assert!(!read(off));
+    }
+
+    /// The visit source is the plain read unless the file names the table.
+    #[test]
+    fn the_visit_source_is_the_plain_read_unless_the_file_names_the_table() {
+        use super::DispatchWorkSource::{PlainRead, Table};
+        let read = |source: Option<&str>| {
+            let mut value = serde_json::json!({"max_unresolved_runs": 200,
+                "poll_interval_ms": 300, "recovery_interval_ms": 10000});
+            if let Some(source) = source {
+                value["dispatch_work_source"] = serde_json::json!(source);
+            }
+            serde_json::from_value::<super::Scheduler>(value).map(|s| s.dispatch_work_source)
+        };
+        assert_eq!(read(None).unwrap(), PlainRead);
+        assert_eq!(read(Some("plain_read")).unwrap(), PlainRead);
+        assert_eq!(read(Some("table")).unwrap(), Table);
+        assert!(read(Some("tabel")).is_err());
     }
 }

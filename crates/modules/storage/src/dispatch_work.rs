@@ -13,7 +13,9 @@
 //! conflict policy the writer's own statement uses: a trigger never fails the write.
 //!
 //! Release 1 (broker task dispatch-work-table-1): the table is written and compared with the
-//! scheduler's plain read ([`compare`]); nothing decides from it yet.
+//! scheduler's plain read ([`compare`]). Release 2 (dispatch-work-table-2): [`due`] can decide
+//! whether the scheduler visits an account, behind `scheduler.dispatch_work_source` (off by
+//! default: the plain read still decides).
 use anyhow::Result;
 use sqlx::SqlitePool;
 
@@ -203,6 +205,25 @@ pub fn compare(
             (row.3, row.8),
             (row.4, row.9),
         ])
+    }
+}
+
+/// Whether the account has a row due by `now` (`due_at <= now`), for the scheduler's visit
+/// decision. `None` when the table, its index or a trigger is missing (an install that failed
+/// or was undone): the caller then uses the plain read. One statement; a missing table is an
+/// error, which the caller treats the same way. Never decides anything a visit may do.
+pub fn due(
+    pool: &SqlitePool,
+    now: i64,
+) -> impl std::future::Future<Output = Result<Option<bool>>> + Send + '_ {
+    async move {
+        let sql = format!(
+            "SELECT ({})={}, EXISTS(SELECT 1 FROM dispatch_work WHERE due_at<=?1)",
+            present_sql(),
+            TRIGGERS.len() + 2
+        );
+        let (complete, due): (bool, bool) = sqlx::query_as(&sql).bind(now).fetch_one(pool).await?;
+        Ok(complete.then_some(due))
     }
 }
 
@@ -520,6 +541,30 @@ mod tests {
         assert_eq!(rows(&pool).await, expected);
         assert!(!install(&pool).await.unwrap());
         assert_eq!(rows(&pool).await, expected);
+    }
+
+    /// The visit read: a due row is work, no row or a row due later is not (until it falls
+    /// due), and a missing trigger or table is no verdict (`None` / an error), never "no work".
+    #[tokio::test]
+    async fn due_reads_rows_due_by_now_and_gives_no_verdict_without_the_triggers() {
+        let (_root, pool) = account().await;
+        assert_eq!(due(&pool, 100).await.unwrap(), Some(false));
+        sqlx::query("INSERT INTO dispatch_work(kind,key,due_at) VALUES('run','later',200)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(due(&pool, 100).await.unwrap(), Some(false), "not due yet");
+        assert_eq!(due(&pool, 200).await.unwrap(), Some(true), "due now");
+        sqlx::query(&format!("DROP TRIGGER {}", TRIGGERS[0]))
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(due(&pool, 200).await.unwrap(), None, "a trigger is missing");
+        sqlx::query("DROP TABLE dispatch_work")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(due(&pool, 200).await.is_err(), "the table is missing");
     }
 
     /// The comparison reads both sides per kind, in [`KINDS`] order.

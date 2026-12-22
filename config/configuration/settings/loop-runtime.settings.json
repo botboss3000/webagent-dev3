@@ -267,6 +267,27 @@
       ]
     },
     {
+      "id": "loop.scheduler.dispatch_work_source",
+      "description": "What decides whether the scheduler visits an account on each pass: 'plain_read' (the quick idle check, the default) or 'table' (a due row in the dispatch_work table, falling back to the quick check when the table cannot answer, and used only while idle_full_visit_seconds is above 0); read live, so switching back needs no release.",
+      "type": "enum",
+      "enum": [
+        "plain_read",
+        "table"
+      ],
+      "pointer": "/scheduler/dispatch_work_source",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let the dispatch_work table decide scheduler visits",
+        "switch scheduler visits back to the plain read"
+      ],
+      "areas": [
+        "server",
+        "performance"
+      ]
+    },
+    {
       "id": "loop.scheduler.idle_full_visit_seconds",
       "description": "Seconds after which an account the scheduler found with nothing to do still gets a full visit, as a fallback that also reports any kind of work the quick check missed; 0 turns the fallback off.",
       "type": "integer",

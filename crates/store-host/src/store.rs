@@ -753,6 +753,15 @@ impl StoreExt for Store {
             if let Err(error) = written {
                 tracing::warn!(%error, "Loop member storage values not recorded");
             }
+            // DISPATCH-TOTALS: rows of processes gone for 30 days, once per process start.
+            let pruned = sqlx::query(
+                "DELETE FROM dispatch_work_totals WHERE updated_at<unixepoch()-2592000",
+            )
+            .execute(&self.app_pool)
+            .await;
+            if let Err(error) = pruned {
+                tracing::warn!(%error, "Old dispatch_work totals not pruned");
+            }
         }
         Ok(joined)
     }
@@ -807,6 +816,18 @@ impl StoreExt for Store {
             .bind(owner)
             .execute(&self.app_pool)
             .await?;
+        // DISPATCH-TOTALS: this process's dispatch_work counters also go to a row of its own that
+        // outlives it (kept 30 days), so a gate can sum them across loop restarts.
+        sqlx::query(
+            "INSERT INTO dispatch_work_totals(owner,idx,started_at,updated_at,totals)
+            VALUES(?1,?2,unixepoch(),unixepoch(),?3)
+            ON CONFLICT(owner) DO UPDATE SET updated_at=excluded.updated_at,totals=excluded.totals",
+        )
+        .bind(owner)
+        .bind(member.index)
+        .bind(counters["dispatch_work"].to_string())
+        .execute(&self.app_pool)
+        .await?;
         Ok(())
     }
     /// The loop count when every loop of it is live (readiness), else `None`.

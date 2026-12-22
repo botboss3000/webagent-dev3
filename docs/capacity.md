@@ -158,7 +158,7 @@ weight to the shares that produce it. Check the result in
 The storage values each running process actually uses (read at its start, so they can differ
 from the file until the next release) and each process's container task limit are in
 `storage_in_force` of the administrator's `GET /api/v3/admin/system/capacity`: `api` for the
-answering API process, `loops` for each agent-loop process as it recorded them at its start. Each also carries `counters` since its start: `evictions`, `released`, `reopens`, slots `open`, requests `waiting` now and `wait_timeouts` (503s); the loops report theirs every 10 s.
+answering API process, `loops` for each agent-loop process as it recorded them at its start. Each also carries `counters` since its start: `evictions`, `released`, `reopens`, slots `open`, requests `waiting` now and `wait_timeouts` (503s); the loops report theirs every 10 s. `dispatch_work_totals` lists each loop process's last `dispatch_work` counters, stopped processes included (30 days; `docs/dispatch-work.md`).
 
 The Capacity page's Memory section shows, per process (the API and each loop), the allocator
 values that process applied when it started, as the answer's `memory` part: `allocator_setting`

@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: The per-account dispatch_work table (one plain row per piece of scheduler work, kept in the same transaction by triggers); release 1 writes and compares it, the read switch and removal of the old reads are in progress
+summary: The per-account dispatch_work table (one plain row per piece of scheduler work, kept in the same transaction by triggers); release 1 writes and compares it; release 2 adds the read switch, off by default (the plain read still decides); removal of the old reads is planned
 ---
 
 # dispatch_work: one row per piece of scheduler work
@@ -39,27 +39,48 @@ permission. It says only that there is something for the scheduler's own-work st
   - Release 1 only observes, so a failed install never stops an account from opening. It logs
     one warning and counts `dispatch_work.table.install_errors`; the comparison then counts read
     errors.
-- **Nothing decides from it yet.** On every pass, for each account it opens, the loop compares the
+- **Read switch, off:** `scheduler.dispatch_work_source` in `config/engine/loop-runtime.json`
+  (read live every pass, so switching back needs no release) says what decides whether an
+  account is visited. `plain_read` (the default, and the development setting) keeps the plain
+  read deciding, exactly as before: the table read is not in use yet. `table` decides from
+  `EXISTS(dispatch_work WHERE due_at <= now)` (`dispatch_work::due`, one statement before the
+  account gate; no new read under the gate). If the table, its index or a trigger is missing,
+  or the read fails, the plain read decides for that account (counted as
+  `dispatch_work.table_read_fallbacks`), never "no work". It will be turned on live after 24 h of
+  clean development evidence and clean tester counters.
+  - With `table`, an account this process has not scanned yet is no longer visited for that
+    reason alone (the plain read's `dispatch_work_pending` says yes for it; the table does not),
+    so the scan for queues older than the markers waits for the fallback visit. The table
+    therefore decides only while `scheduler.idle_full_visit_seconds` is above 0; at 0 the plain
+    read decides whatever the source says.
+  - The fallback visit (`scheduler.idle_full_visit_seconds`) and the test cross-check still walk
+    an idle account in full. When the table decided, work that visit finds is counted as
+    `dispatch_work.table_misses` by kind (otherwise `fallback_misses`, as before) and logged.
+  - The table only decides whether to look: claims, access, permissions, tool availability,
+    approvals and limits are read fresh during the visit and at claim, as before.
+- **Comparison:** On every pass, for each account it opens, the loop compares the
   plain read with the table, kind by kind, in one statement. The comparison runs before the
   account gate is taken, for visited and skipped accounts alike. `scheduler.dispatch_work_compare`
   in `config/engine/loop-runtime.json` (default true, read live every pass) set to false skips
   that read entirely. A disagreement is counted in the loop
   counters row under `dispatch_work.table` (`missed` and `extra` by kind, `followup_idle_ledgers`,
   `compares`, `errors`). It also logs one warning per account per minute at most (`docs/logging.md`).
+  It runs whichever source decides, as long as `scheduler.dispatch_work_compare` is on.
+- **Totals across restarts:** each loop process also writes its `dispatch_work` counters every
+  10 s to its own row in the app database's `dispatch_work_totals` (kept 30 days after its last
+  write). The Capacity answer lists them under `storage_in_force.dispatch_work_totals`, newest
+  first, so a gate can sum them over every process since a given time.
 - **Follow-up ledgers:** the plain read counts any ledger, but the table counts only a ledger with
   work. So an idle ledger is counted as `followup_idle_ledgers`, not as a miss. A ledger the
   follow-up tick found work in, with no table row, is counted as `missed.followup`.
 
 ## Next steps
 
-- **Read switch:** In progress (broker task dispatch-work-table-1, step 2). The visit decision
-  uses `EXISTS(dispatch_work WHERE due_at <= now)`, behind a live setting that can switch back to
-  the plain read. The old read keeps running on fallback visits and in the test cross-check.
-  - Prerequisite: `missed` stays 0 for every kind over a tester load level and a day on
-    development.
+- **Turn the read switch on:** Planned. Set `scheduler.dispatch_work_source` to `table` once
+  `missed` stays 0 for every kind over a tester load level and a day on development.
 - **Remove the old reads:** In progress (broker task dispatch-work-table-1, step 3). This drops
-  `scheduler_has_work`, `dispatch_work_pending` and the per-process scan check, once step 2 has run
-  a week with `missed` at 0.
+  `scheduler_has_work`, `dispatch_work_pending` and the per-process scan check, once the table has
+  decided for a week with `table_misses` at 0.
 - **Not planned yet:** approval-waiting runs due at their expiry instead of now. Automatic
   approval reacts to settings stored in other databases, which these transactions don't see.
 

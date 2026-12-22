@@ -50,11 +50,25 @@ impl<
     /// parked or approval-waiting run, an unacknowledged loop command, a queued message, a
     /// follow-up ledger or staged notice, or an approval expiry this process has not yet
     /// stored as cleared. A failed read counts as work, so the account is visited as before.
-    async fn account_has_work(user_app: &Self) -> bool {
+    /// dispatch_work release 2: with `scheduler.dispatch_work_source` = `table`, a row due in
+    /// the account's `dispatch_work` table decides instead; a missing table or trigger, or a
+    /// failed table read, falls back to the plain read (never "no work"). Returns (visit,
+    /// decided by the table). Only whether to look: everything a visit does is read fresh.
+    async fn account_has_work(user_app: &Self, source: config::DispatchWorkSource) -> (bool, bool) {
         let account = crate::ports::Records::current_user_id(user_app.store.records());
         let settled = expiry_settled(&APPROVAL_EXPIRIES, account);
         if !settled {
-            return true;
+            return (true, false);
+        }
+        if source == config::DispatchWorkSource::Table {
+            let read = crate::send_future(webagent_storage::dispatch_work::due(
+                ScopedStorage::user_pool(user_app.store.records()),
+                i64::try_from(now()).unwrap_or(i64::MAX),
+            ))
+            .await;
+            if let Some(due) = table_verdict(read) {
+                return (due, true);
+            }
         }
         let read = match crate::send_future(user_app.store.scheduler_has_work()).await {
             Ok(false) => crate::send_future(user_app.store.dispatch_work_pending()).await,
@@ -63,7 +77,7 @@ impl<
         if let Err(error) = &read {
             tracing::debug!(%error, "Dispatch work read failed; the account is visited");
         }
-        visit_account(settled, &read)
+        (visit_account(settled, &read), false)
     }
 
     pub async fn requeue_auto_approval(app: &Self, id: &str) -> Result<Option<u64>> {
@@ -588,13 +602,15 @@ impl<
                     own_work.retain(|user, _| users.contains(user));
                     full_visits.retain(|user, _| users.contains(user));
                     table_warned.retain(|user, _| users.contains(user));
-                    let (idle_full_visit, table_compare) = {
+                    let (idle_full_visit, table_compare, source) = {
                         let runtime = crate::send_future(app.runtime.read()).await;
                         (
                             Duration::from_secs(runtime.scheduler.idle_full_visit_seconds),
                             runtime.scheduler.dispatch_work_compare,
+                            runtime.scheduler.dispatch_work_source,
                         )
                     };
+                    let source = visit_source(source, idle_full_visit);
                     for user in users {
                         let mark = app.store.contents_mark(&user);
                         if let Some(known) = own_work.get(&user).filter(|known| known.fresh(mark)) {
@@ -628,15 +644,16 @@ impl<
                         // offers no candidates; it is remembered as a complete pass that found
                         // nothing queued, exactly as the full visit would have left it.
                         progress.at(Stage::RunScan);
-                        let has_work = crate::send_future(super::dispatch_timing::watch(
-                            "dispatch_work",
-                            &user,
-                            Self::account_has_work(&user_app),
-                        ))
-                        .await;
+                        let (has_work, by_table) =
+                            crate::send_future(super::dispatch_timing::watch(
+                                "dispatch_work",
+                                &user,
+                                Self::account_has_work(&user_app, source),
+                            ))
+                            .await;
                         pass.mark("dispatch_work");
                         // dispatch_work release 1: compare the plain read with the table, per
-                        // kind. Counted only; the visit decision above stays on the plain read.
+                        // kind. Counted only, whichever source decided the visit above.
                         // Runs before the account gate is taken (visited and skipped accounts
                         // alike); `scheduler.dispatch_work_compare` false skips the read.
                         let table_followup = if !table_compare {
@@ -774,7 +791,7 @@ impl<
                                 runs.as_ref().map_or(true, |r| !r.is_empty()),
                             );
                             if fallback && !found.is_empty() {
-                                note_fallback_miss(&user, &found);
+                                note_fallback_miss(&user, &found, by_table);
                             }
                             if cross_check {
                                 note_cross_check(
@@ -1477,17 +1494,66 @@ fn found_kinds(commands: bool, followups: bool, messages: bool, runs: bool) -> V
         .collect()
 }
 
-/// A fallback visit found work the plain read missed, or that was written between the read and
-/// the walk (a false alarm): one warning naming the kinds, counted.
-fn note_fallback_miss(user: &str, kinds: &[&'static str]) {
+/// Fallback visits of accounts the `dispatch_work` table said were idle that found work anyway
+/// (release 2, source `table`), by kind ([`WORK_KINDS`]).
+static TABLE_MISSES: [std::sync::atomic::AtomicU64; 4] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+/// Table visit reads that gave no verdict (table or trigger missing, read failed), so the
+/// plain read decided.
+static TABLE_READ_FALLBACKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The source that decides visits this pass: the table only while the fallback visit is on.
+/// The plain read also visits an account this process has not scanned yet (queues older than
+/// the markers); with the table that scan waits for the fallback visit, so with the fallback
+/// off (`idle_full_visit_seconds` = 0) the plain read decides.
+fn visit_source(
+    source: config::DispatchWorkSource,
+    idle_full_visit: Duration,
+) -> config::DispatchWorkSource {
+    if idle_full_visit.is_zero() {
+        config::DispatchWorkSource::PlainRead
+    } else {
+        source
+    }
+}
+
+/// The table's verdict, or `None` (counted) when the plain read must decide instead.
+fn table_verdict(read: Result<Option<bool>>) -> Option<bool> {
+    let verdict = match read {
+        Ok(verdict) => verdict,
+        Err(error) => {
+            tracing::debug!(%error, "dispatch_work table read failed; the plain read decides");
+            None
+        }
+    };
+    if verdict.is_none() {
+        TABLE_READ_FALLBACKS.fetch_add(1, Ordering::Relaxed);
+    }
+    verdict
+}
+
+/// A fallback visit found work the read (the plain read, or the table when it decided) missed,
+/// or that was written between the read and the walk (a false alarm): one warning naming the
+/// kinds, counted under `fallback_misses` or `table_misses`.
+fn note_fallback_miss(user: &str, kinds: &[&'static str], by_table: bool) {
     tracing::warn!(
         account = user,
         ?kinds,
+        by_table,
         "Dispatch fallback visit found work the plain read missed or that arrived since"
     );
+    let counts = if by_table {
+        &TABLE_MISSES
+    } else {
+        &FALLBACK_MISSES
+    };
     for kind in kinds {
         if let Some(index) = WORK_KINDS.iter().position(|known| known == kind) {
-            FALLBACK_MISSES[index].fetch_add(1, Ordering::Relaxed);
+            counts[index].fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -1495,11 +1561,14 @@ fn note_fallback_miss(user: &str, kinds: &[&'static str]) {
 /// This process's P1 counters for the loop counters row: fallback full visits of idle
 /// accounts, and those that found work the read missed, by kind.
 pub fn dispatch_work_snapshot() -> Value {
-    let misses: serde_json::Map<String, Value> = WORK_KINDS
-        .iter()
-        .zip(&FALLBACK_MISSES)
-        .map(|(kind, count)| ((*kind).to_owned(), json!(count.load(Ordering::Relaxed))))
-        .collect();
+    let by_work_kind =
+        |counts: &[std::sync::atomic::AtomicU64; 4]| -> serde_json::Map<String, Value> {
+            WORK_KINDS
+                .iter()
+                .zip(counts)
+                .map(|(kind, count)| ((*kind).to_owned(), json!(count.load(Ordering::Relaxed))))
+                .collect()
+        };
     let kinds = webagent_storage::dispatch_work::KINDS;
     let by_kind = |direction: usize| -> serde_json::Map<String, Value> {
         kinds
@@ -1515,7 +1584,9 @@ pub fn dispatch_work_snapshot() -> Value {
     };
     json!({
         "fallback_visits": FALLBACK_VISITS.load(Ordering::Relaxed),
-        "fallback_misses": misses,
+        "fallback_misses": by_work_kind(&FALLBACK_MISSES),
+        "table_misses": by_work_kind(&TABLE_MISSES),
+        "table_read_fallbacks": TABLE_READ_FALLBACKS.load(Ordering::Relaxed),
         "table": {
             "compares": TABLE_COMPARES.load(Ordering::Relaxed),
             "errors": TABLE_COMPARE_ERRORS.load(Ordering::Relaxed),
@@ -1801,7 +1872,7 @@ mod dispatch_work_tests {
         let before = super::dispatch_work_snapshot();
         let kinds = super::found_kinds(false, true, false, true);
         assert_eq!(kinds, ["followups", "runs"]);
-        super::note_fallback_miss("a", &kinds);
+        super::note_fallback_miss("a", &kinds, false);
         let after = super::dispatch_work_snapshot();
         for (kind, added) in [
             ("loop_commands", 0),
@@ -1813,6 +1884,46 @@ mod dispatch_work_tests {
             assert!(count(&after) >= count(&before) + added, "{kind}");
         }
         assert!(super::found_kinds(false, false, false, false).is_empty());
+    }
+
+    /// dispatch_work release 2: a row the table lacked, found by the fallback visit, is counted
+    /// as a table miss by kind (not as a plain-read miss).
+    #[test]
+    fn a_missing_table_row_found_by_the_fallback_visit_is_counted_as_a_table_miss() {
+        let before = super::dispatch_work_snapshot();
+        super::note_fallback_miss("a", &super::found_kinds(false, false, true, false), true);
+        let after = super::dispatch_work_snapshot();
+        let count = |v: &serde_json::Value, side: &str| v[side]["messages"].as_u64().unwrap();
+        assert!(count(&after, "table_misses") > count(&before, "table_misses"));
+    }
+
+    /// dispatch_work release 2: the table decides only while the fallback visit is on.
+    #[test]
+    fn the_table_decides_only_while_the_fallback_visit_is_on() {
+        use crate::runtime::config::DispatchWorkSource::{PlainRead, Table};
+        let minute = std::time::Duration::from_secs(60);
+        assert_eq!(super::visit_source(Table, minute), Table);
+        assert_eq!(
+            super::visit_source(Table, std::time::Duration::ZERO),
+            PlainRead
+        );
+        assert_eq!(super::visit_source(PlainRead, minute), PlainRead);
+    }
+
+    /// dispatch_work release 2: the table decides only with a verdict; a missing table or
+    /// trigger, or a failed read, gives none (counted), so the plain read decides.
+    #[test]
+    fn the_table_decides_only_with_a_verdict() {
+        let fallbacks = |v: &serde_json::Value| v["table_read_fallbacks"].as_u64().unwrap();
+        let before = super::dispatch_work_snapshot();
+        assert_eq!(super::table_verdict(Ok(Some(true))), Some(true));
+        assert_eq!(super::table_verdict(Ok(Some(false))), Some(false));
+        assert_eq!(super::table_verdict(Ok(None)), None);
+        assert_eq!(
+            super::table_verdict(Err(anyhow::anyhow!("no such table: dispatch_work"))),
+            None
+        );
+        assert!(fallbacks(&super::dispatch_work_snapshot()) >= fallbacks(&before) + 2);
     }
 
     /// P1: a read that found work, or failed, keeps the account visited; only a successful

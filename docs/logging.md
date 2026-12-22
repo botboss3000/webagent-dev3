@@ -130,13 +130,17 @@ absent (a loop command acknowledged, a staged notice or a follow-up ledger that 
 queued message, or a run to act on), the loop logs one warning, `Dispatch fallback visit found
 work the plain read missed or that arrived since`, naming the kinds, and counts it in the loop
 counters row under `dispatch_work` (`fallback_visits`, and `fallback_misses` by kind:
-`loop_commands`, `followups`, `messages`, `runs`). The same row's `dispatch_work.table` holds the comparison with the
+`loop_commands`, `followups`, `messages`, `runs`). When `scheduler.dispatch_work_source` is
+`table` and the table decided the account was idle, the same warning (with `by_table`) counts
+under `table_misses` instead, and `table_read_fallbacks` counts accounts where the table gave no
+answer and the plain read decided (default `plain_read`: both stay 0). The same row's `dispatch_work.table` holds the comparison with the
 `dispatch_work` table (`docs/dispatch-work.md`): `missed` and `extra` by kind, and the count of idle
 follow-up ledgers. A disagreement logs `dispatch_work table disagrees with the plain read (or work
 was written between them)` at most once a minute per account. A miss can be a false alarm: work written
 between the read and the walk is counted too, so a low count is expected and is not by itself a
 defect; a kind that keeps counting is. The counters are per process and start at zero when it
-starts.
+starts; each process's last values are also kept in `dispatch_work_totals` (Capacity answer
+`storage_in_force.dispatch_work_totals`, 30 days) so they can be summed across restarts.
 
 Planned follow-up: one plain `dispatch_work` table in each account database, written by every
 writer of account work in the same transaction as the work (with a due time for time-based

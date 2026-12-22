@@ -20,6 +20,7 @@
   "scheduler": {
     "background_rescan_interval_ms": 5000,
     "dispatch_work_compare": true,
+    "dispatch_work_source": "plain_read",
     "drain_timeout_seconds": 180,
     "idle_full_visit_seconds": 60,
     "loops": 2,

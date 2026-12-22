@@ -529,6 +529,24 @@ async fn fill(app: &App) -> Value {
         }
         Err(error) => json!(reason(error.into())),
     };
+    // DISPATCH-TOTALS: each loop process's last dispatch_work counters, newest first, including
+    // processes that have stopped (30 days), so a gate can sum them across restarts.
+    let dispatch_work_totals = match sqlx::query_as::<_, (i64, i64, i64, String)>(
+        "SELECT idx,started_at,updated_at,totals FROM dispatch_work_totals
+        ORDER BY updated_at DESC LIMIT 500",
+    )
+    .fetch_all(&app.store.app_pool)
+    .await
+    {
+        Ok(rows) => json!(rows
+            .into_iter()
+            .map(|(index, started_at, updated_at, totals)| json!({
+                "index": index, "started_at": started_at, "updated_at": updated_at,
+                "dispatch_work": serde_json::from_str::<Value>(&totals).ok(),
+            }))
+            .collect::<Vec<_>>()),
+        Err(error) => json!(reason(error.into())),
+    };
     // MEMORY-BOUND: each process's values come from its own start; `restart_pending` says the
     // settings file now holds others (null: the row does not carry its setting).
     let pending = |memory: &Value| {
@@ -557,7 +575,8 @@ async fn fill(app: &App) -> Value {
         process,
         access: webagent_engine::runtime::revision_shadow::report(&app.store.app_pool).await,
         thresholds: thresholds(),
-        storage: json!({"api": api_storage, "loops": loop_storage}),
+        storage: json!({"api": api_storage, "loops": loop_storage,
+            "dispatch_work_totals": dispatch_work_totals}),
         memory: json!({"api": api_memory, "loops": loop_memory,
             "file": webagent_system::memory::file_report(file)}),
     };
