@@ -316,6 +316,14 @@ fn main() -> Result<()> {
         // Refuse to start rather than run with secrets that a crash could write to disk.
         return Err(anyhow!("crash-dump protection unavailable: {error}"));
     }
+    // MEMORY-SECRECY (DATA-11): the orchestration API token leaves the environment before any
+    // role or mode branches off, so nothing this process starts inherits it and its bytes in
+    // the environment block are zeroed; only its hash (or the refusal text for an invalid
+    // value, reported where the API reads it, as before) is kept.
+    // SAFETY: no thread exists yet: no runtime, pool or logger has started above this line.
+    let token =
+        unsafe { webagent_platform::process::take_environment_secret(c"V3_MESSAGE_API_TOKEN") };
+    webagent_accounts::take_message_api_token(token);
     if std::env::args().nth(1).as_deref() == Some(SANDBOX_EXEC) {
         std::process::exit(sandbox_exec());
     }

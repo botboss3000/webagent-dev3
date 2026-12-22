@@ -318,7 +318,10 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         plan.candidates = kept;
         // The caller's capability level may set its own retry rules (Runtime settings).
         let access = match session {
-            Some(session) => authority.live_access(actor, session, &plan.agent_id).await.ok(),
+            Some(session) => authority
+                .live_access(actor, session, &plan.agent_id)
+                .await
+                .ok(),
             None => self.store.live_access(actor, &plan.agent_id).await.ok(),
         };
         let level = access
@@ -386,7 +389,7 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                 }
                 if now() > expires {
                     if let Some(v) = app.login.write().await.as_mut() {
-                        v["status"] = json!("expired");
+                        finish_login(v, "expired");
                     }
                     break;
                 }
@@ -406,7 +409,7 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                         let mut login = app.login.write().await;
                         if let Some(v) = login.as_mut() {
                             if v["device_auth_id"] == device["device_auth_id"] {
-                                v["status"] = json!("failed");
+                                finish_login(v, "failed");
                             }
                         }
                         break;
@@ -416,6 +419,18 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         });
         Ok(Json(answer))
     }
+}
+
+/// A finished device login (connected, failed or expired) keeps only what is read after it
+/// ends: the status, its connection and the code shown on the Model page. The provider's other
+/// device-flow fields (its device id, poll interval, expiry and any device secret) are dropped.
+fn finish_login(login: &mut Value, status: &str) {
+    *login = json!({
+        "status": status,
+        "connection_id": login["connection_id"].take(),
+        "verification_url": login["verification_url"].take(),
+        "user_code": login["user_code"].take(),
+    });
 }
 
 struct OwnedDeviceFlow<C: RuntimeStorage> {
@@ -490,10 +505,10 @@ impl<C: RuntimeStorage> OwnedDeviceFlow<C> {
                 };
             if saved {
                 if let Some(v) = login.as_mut() {
-                    v["status"] = json!("connected");
+                    finish_login(v, "connected");
                 }
             } else if let Some(v) = login.as_mut() {
-                v["status"] = json!("failed");
+                finish_login(v, "failed");
             }
         }
     }
@@ -559,6 +574,7 @@ mod ownership_tests {
             .unwrap()
             .is_none());
         assert_eq!(login.read().await.as_ref().unwrap()["status"], "failed");
+        assert!(login.read().await.as_ref().unwrap()["device_auth_id"].is_null());
         *login.write().await = Some(
             json!({"device_auth_id":"device-b","status":"pending","connection_id":"connection"}),
         );
@@ -591,6 +607,11 @@ mod ownership_tests {
             tokens
         );
         assert_eq!(login.read().await.as_ref().unwrap()["status"], "connected");
+        assert_eq!(
+            login.read().await.as_ref().unwrap(),
+            &json!({"status":"connected","connection_id":"connection",
+                "verification_url":null,"user_code":null})
+        );
         let bytes: Vec<u8> =
             sqlx::query_scalar("SELECT value FROM docs WHERE key='provider_credential:new'")
                 .fetch_one(&alice.pool)

@@ -284,6 +284,48 @@ pub mod process {
         Ok(())
     }
 
+    /// Take the secret environment variable `name` out of this process: its value is
+    /// returned in a wiping holder, its bytes in the environment block (the copy
+    /// `/proc/PID/environ` shows) are overwritten with zeros in place, and the variable is
+    /// removed, so processes started later do not inherit it. `None` when it is not set.
+    ///
+    /// # Safety
+    ///
+    /// No other thread may exist: the environment is read and written without a lock any
+    /// other thread would honour (call it at the top of `main`, before any runtime starts).
+    #[cfg(unix)]
+    pub unsafe fn take_environment_secret(
+        name: &std::ffi::CStr,
+    ) -> Option<crate::secret::SecretBytes> {
+        use std::os::unix::ffi::OsStringExt;
+        let key = std::ffi::OsStr::new(name.to_str().ok()?);
+        let value = crate::secret::SecretBytes::new(std::env::var_os(key)?.into_vec());
+        // SAFETY: single-threaded by the caller's contract. getenv points at the value's
+        // NUL-terminated bytes inside the writable environment block (the initial block on
+        // the stack, or libc's own copy after a setenv); the NUL is left in place.
+        unsafe {
+            let bytes = libc::getenv(name.as_ptr());
+            if !bytes.is_null() {
+                for offset in 0..libc::strlen(bytes) {
+                    std::ptr::write_volatile(bytes.add(offset), 0);
+                }
+            }
+            std::env::remove_var(key);
+        }
+        Some(value)
+    }
+
+    #[cfg(not(unix))]
+    pub unsafe fn take_environment_secret(
+        name: &std::ffi::CStr,
+    ) -> Option<crate::secret::SecretBytes> {
+        let key = name.to_str().ok()?;
+        let value = std::env::var(key).ok()?;
+        // SAFETY: single-threaded by the caller's contract.
+        unsafe { std::env::remove_var(key) };
+        Some(value.into())
+    }
+
     /// No core files outside Unix; Windows error reporting is configured by the system.
     #[cfg(not(unix))]
     pub fn keep_memory_out_of_dumps(_non_dumpable: bool) -> std::io::Result<()> {
@@ -308,6 +350,48 @@ pub mod process {
             let read = unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) };
             assert_eq!(read, 0);
             (limit.rlim_cur, limit.rlim_max)
+        }
+
+        /// Taking a secret variable returns its value, removes it, and leaves zeros, not
+        /// the value, in this process's environment block; a started process does not get it.
+        #[test]
+        fn a_taken_environment_secret_is_gone_and_wiped() {
+            const NAME: &std::ffi::CStr = c"WEBAGENT_PLATFORM_SECRET_PROBE";
+            if std::env::var_os("WEBAGENT_PLATFORM_SECRET_CHILD").is_some() {
+                // SAFETY: this child runs the one test with one test thread.
+                let taken = unsafe { super::take_environment_secret(NAME) }.unwrap();
+                assert_eq!(taken.expose(), b"synthetic-value-0123456789");
+                assert!(std::env::var_os("WEBAGENT_PLATFORM_SECRET_PROBE").is_none());
+                let environ = std::fs::read("/proc/self/environ").unwrap();
+                assert!(!environ
+                    .windows(b"synthetic-value".len())
+                    .any(|w| w == b"synthetic-value"));
+                let started = Command::new("/usr/bin/env").output().unwrap();
+                assert!(!String::from_utf8_lossy(&started.stdout).contains("SECRET_PROBE"));
+                // SAFETY: as above.
+                assert!(unsafe { super::take_environment_secret(NAME) }.is_none());
+                return;
+            }
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "process::tests::a_taken_environment_secret_is_gone_and_wiped",
+                    "--test-threads=1",
+                ])
+                .env("WEBAGENT_PLATFORM_SECRET_CHILD", "1")
+                .env(
+                    "WEBAGENT_PLATFORM_SECRET_PROBE",
+                    "synthetic-value-0123456789",
+                )
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "probe failed: {}{}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
+            assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
         }
 
         /// The limits are applied in a separate process (this test binary run again with

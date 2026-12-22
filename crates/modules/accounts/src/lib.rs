@@ -159,7 +159,8 @@ fn username_ok(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 pub use authentication::{
-    hash_password, message_api_authorized, message_api_token_hash, verify_password,
+    hash_password, message_api_authorized, message_api_token_hash, start_message_api_token_hash,
+    take_message_api_token, verify_password,
 };
 pub use sessions::{session_key, AgentBrowserBinding, IssuedSession};
 pub use sessions::{AuthenticatedSession, RegistrationMode};

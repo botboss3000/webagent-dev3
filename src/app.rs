@@ -588,6 +588,9 @@ pub(crate) async fn run_process() -> Result<()> {
     if role == "loop" && std::env::var_os("V3_LOOP_INDEX").is_none() {
         let loops = loop_runtime::Config::live()?.0.scheduler.loops;
         if loops > 1 {
+            // Its loops no longer inherit the API token (taken out in `main`); an invalid one
+            // is still refused here, before any loop starts.
+            webagent_accounts::start_message_api_token_hash()?;
             return webagent_engine::supervisor::supervise(loops, &std::env::current_exe()?).await;
         }
     }
@@ -703,9 +706,7 @@ pub(crate) async fn run_process() -> Result<()> {
         runtime: Arc::new(RwLock::new(runtime)),
         runtime_path,
         compaction_config_path,
-        message_api_token_hash: message_api_token_hash(
-            &std::env::var("V3_MESSAGE_API_TOKEN").unwrap_or_default(),
-        )?,
+        message_api_token_hash: webagent_accounts::start_message_api_token_hash()?,
         store,
         chat_actor: None,
         chat_access: None,

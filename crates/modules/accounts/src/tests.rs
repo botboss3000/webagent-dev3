@@ -4256,3 +4256,21 @@ async fn password_checks_decide_the_same_through_wiping_holders() {
             .unwrap()
     );
 }
+
+/// The start-up read keeps the hash of a valid token, nothing for an empty one, and the same
+/// refusal for an invalid one (each case through its own holder, as `main` sets it once).
+#[test]
+fn the_start_up_token_read_keeps_only_the_hash() {
+    use webagent_platform::secret::SecretBytes;
+    assert_eq!(start_message_api_token_hash().unwrap(), None);
+    let token = "t".repeat(40);
+    take_message_api_token(Some(SecretBytes::new(token.clone().into_bytes())));
+    let hash = start_message_api_token_hash().unwrap();
+    assert_eq!(hash, message_api_token_hash(&token).unwrap());
+    let header = format!("Bearer {token}");
+    assert!(message_api_authorized(hash.as_ref(), Some(&header)));
+    assert!(!message_api_authorized(hash.as_ref(), Some("Bearer wrong")));
+    // Set once: a later call changes nothing.
+    take_message_api_token(None);
+    assert_eq!(start_message_api_token_hash().unwrap(), hash);
+}

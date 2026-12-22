@@ -61,6 +61,31 @@ async fn dummy_hash() -> Result<String> {
         .await
         .cloned()
 }
+/// The orchestration API token's check, made once at process start (`take_message_api_token`)
+/// before the variable left the environment: its hash, or the refusal text for an invalid one.
+static START_TOKEN: std::sync::OnceLock<std::result::Result<Option<[u8; 32]>, String>> =
+    std::sync::OnceLock::new();
+
+/// Called once at the top of `main` with the value taken out of the environment (`None` when
+/// unset). Only the hash, or the refusal text, is kept; the value is wiped when dropped here.
+/// A value that is not UTF-8 counts as unset, as `std::env::var(..).unwrap_or_default()` did.
+pub fn take_message_api_token(token: Option<SecretBytes>) {
+    let text = token
+        .as_ref()
+        .and_then(|value| std::str::from_utf8(value.expose()).ok())
+        .unwrap_or("");
+    let _ = START_TOKEN.set(message_api_token_hash(text).map_err(|error| error.to_string()));
+}
+
+/// The hash kept at start, refused with the same message as before when the token was invalid.
+/// Without a start-up read (tests, other entry points) the API is off.
+pub fn start_message_api_token_hash() -> Result<Option<[u8; 32]>> {
+    match START_TOKEN.get() {
+        Some(Ok(hash)) => Ok(*hash),
+        Some(Err(reason)) => Err(anyhow!(reason.clone())),
+        None => Ok(None),
+    }
+}
 pub fn message_api_token_hash(token: &str) -> Result<Option<[u8; 32]>> {
     if token.is_empty() {
         return Ok(None);
