@@ -1301,9 +1301,12 @@ class Scheduler:
                 except Exception:continue
                 item["orphan_notice"]={"posted_at":now,"scopes":scopes,"text":text[:1000]}
                 self.broker._save_work();continue
+            # A notice the board archived as superseded (board.automatic_notes_per_task) still counts: read the archive too.
             history=self.board.notes(item["task_id"],200)
             if history is None:continue
-            row=next((n for n in history.get("notes",[])if n.get("text")==notice["text"]and not n.get("archived_at")),None)
+            row=next((n for n in history.get("notes",[])if n.get("text")==notice["text"]),None)
+            if row is None:row=next((n for n in((self.board.notes(item["task_id"],200,archived=True)or{}).get("notes",[]))
+                                     if n.get("text")==notice["text"]and n.get("removal")=="superseded"),None)
             if row is None:continue
             outcome=row.get("outcome");delivered=row.get("delivered_at")
             # A deleted or archived builder chat parks the task for good at once; a stopped or inactive one leaves it

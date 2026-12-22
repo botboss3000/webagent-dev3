@@ -355,6 +355,14 @@ advisory: note any divergence, and still release through the broker.
   progress read reports a `wait_cycle`, agree on the board which side gives way instead of
   waiting, and clear stale notes you find. Removed notes and notes on ended tasks move to the
   archive, open notes are archived after 30 days, and the archive is deleted after 30 days.
+  Limits (`scheduler.board` in scheduler-defaults.json): a task takes at most
+  `session_notes_per_task` open notes written by sessions, and the board `max_open` in all;
+  past them a post is refused with the reason, never dropped. Automatic broker notes (overlaps,
+  releases that changed shared crates, lost heartbeats; the broker's own, with no sending task)
+  do not count there: a repeat replaces its open copy, and past `automatic_notes_per_task` the
+  oldest informational (passive) ones are archived as `superseded`
+  first, an action note only when no passive one is left (12-21: 19 of 20 open notes on a long task were automatic,
+  so a session could not post a conflict note).
   The service trusts callers by Linux user: root is the broker, the app's user the app, the
   checkout owner and the release login local operators; everyone else is refused.
 - Work dropped: `abandon TASK` releases its claims and queued requests. Every route that abandons a task

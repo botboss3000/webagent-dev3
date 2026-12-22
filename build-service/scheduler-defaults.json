@@ -101,6 +101,11 @@
     "server_cpus": 4,
     "server_memory_bytes": 10737418240
   },
+  "board": {
+    "session_notes_per_task": 20,
+    "automatic_notes_per_task": 8,
+    "max_open": 500
+  },
   "steward": {
     "wait_other_seconds": 300,
     "queued_idle_seconds": 180,

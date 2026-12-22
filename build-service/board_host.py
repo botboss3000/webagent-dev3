@@ -34,8 +34,11 @@ from pathlib import Path
 LIMIT = 64 * 1024
 MAX_TEXT = 1000
 MAX_REASON = 300
-MAX_OPEN_PER_TASK = 20
-MAX_OPEN = 500
+# Fallbacks for an installed config written before the "board" settings existed;
+# the values live in scheduler-defaults.json -> board.
+LIMITS = {"session_notes_per_task": 20, "automatic_notes_per_task": 8, "max_open": 500}
+# Automatic notes: written by the broker itself (no sending task) or the board's own replies.
+AUTOMATIC = "(auto=1 OR (author='broker' AND from_task IS NULL))"
 DEFAULT_LIMIT = 10
 BACKSTOP_SECONDS = 30 * 86400
 ARCHIVE_SECONDS = 30 * 86400
@@ -54,8 +57,9 @@ def text_ok(value, limit):
 class Board:
     """The store and every rule; the socket loop below only authenticates and frames requests."""
 
-    def __init__(self, path, clock=time.time, backstop=BACKSTOP_SECONDS, archive=ARCHIVE_SECONDS):
+    def __init__(self, path, clock=time.time, backstop=BACKSTOP_SECONDS, archive=ARCHIVE_SECONDS, limits=None):
         self.clock, self.backstop, self.archive = clock, backstop, archive
+        self.limits = {**LIMITS, **(limits or {})}
         self.lock = threading.Lock()
         self.db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
@@ -98,12 +102,31 @@ class Board:
         if not text_ok(text, MAX_TEXT):
             raise ValueError(f"Note text is 1-{MAX_TEXT} characters")
         session = request.get("session") if isinstance(request.get("session"), str) else None
+        # Automatic broker notes (overlaps, releases that changed shared crates, lost heartbeats) repeat for the
+        # whole life of a long task and nobody clears them, so they never use up the places meant for notes
+        # sessions write: an automatic note replaces an open one with the same text, and past
+        # automatic_notes_per_task the oldest informational (passive) ones go first, an action note
+        # only when no passive one is left; they are archived as superseded. Session notes are never dropped:
+        # past their own limits the post is refused with the reason.
+        auto = bool(auto) or (author == "broker" and from_task is None)
         with self.lock:
-            opened = self.db.execute("SELECT count(*) FROM notes WHERE archived_at IS NULL AND to_task=?", (to_task,)).fetchone()[0]
-            if opened >= MAX_OPEN_PER_TASK:
-                raise ValueError(f"{to_task} already has {MAX_OPEN_PER_TASK} open notes; clear stale ones first")
-            if self.db.execute("SELECT count(*) FROM notes WHERE archived_at IS NULL").fetchone()[0] >= MAX_OPEN:
-                raise ValueError("The board is full; clear stale notes first")
+            if auto:
+                same = self.db.execute(f"SELECT * FROM notes WHERE archived_at IS NULL AND to_task=? AND {AUTOMATIC} AND text=?",
+                                       (to_task, text.strip())).fetchall()
+                for row in same:
+                    self.archive_note(row, "board", "superseded", "the same automatic note was posted again")
+                keep = self.limits["automatic_notes_per_task"] - 1
+                old = self.db.execute(f"SELECT * FROM notes WHERE archived_at IS NULL AND to_task=? AND {AUTOMATIC} ORDER BY passive ASC, at DESC LIMIT -1 OFFSET ?",
+                                      (to_task, keep)).fetchall()
+                for row in old:
+                    self.archive_note(row, "board", "superseded", f"only the newest {keep + 1} automatic notes stay open")
+            else:
+                cap = self.limits["session_notes_per_task"]
+                if self.db.execute(f"SELECT count(*) FROM notes WHERE archived_at IS NULL AND to_task=? AND NOT {AUTOMATIC}",
+                                   (to_task,)).fetchone()[0] >= cap:
+                    raise ValueError(f"{to_task} already has {cap} open notes from sessions; clear stale ones first")
+                if self.db.execute(f"SELECT count(*) FROM notes WHERE archived_at IS NULL AND NOT {AUTOMATIC}").fetchone()[0] >= self.limits["max_open"]:
+                    raise ValueError("The board is full; clear stale notes first")
             verified = trusted_task or (from_task is not None and self.known(from_task))
             note = {"id": uuid.uuid4().hex[:12], "to_task": to_task, "from_task": from_task, "author": author,
                     "session": (session or "")[:80] or None, "verified": int(verified), "text": text.strip(), "at": self.clock()}
@@ -324,9 +347,15 @@ def handle(board, kind, request):
     raise ValueError("Unknown board action")
 
 
+def limits(cfg):
+    """The board limits from the installed config's scheduler.board (scheduler-defaults.json -> board)."""
+    value = (cfg.get("scheduler") or {}).get("board") or {}
+    return {key: value[key] for key in LIMITS if type(value.get(key)) is int and value[key] >= 1}
+
+
 def serve(cfg, home, socket_path, legacy=None):
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    board = Board(home / "board.sqlite")
+    board = Board(home / "board.sqlite", limits=limits(cfg))
     if legacy:
         board.import_legacy(legacy)
     kinds = roles(cfg)

@@ -54,6 +54,14 @@ class Events:
 
 
 class BuilderStateTests(unittest.TestCase):
+    def test_a_superseded_orphan_notice_still_parks_the_task(self):
+        # The board archives older automatic notes as superseded (board.automatic_notes_per_task).
+        fake, item = scheduler("deleted", NOW - 1)
+        archive = [{"text": "N", "outcome": "deleted", "delivered_at": NOW - 1, "removal": "superseded"}]
+        fake.board.notes = lambda task, limit, archived=False: {"notes": archive if archived else []}
+        Scheduler.release_orphan_claims(fake)
+        self.assertEqual(fake.store.released, [SCOPES])
+
     def test_deleted_archived_or_gone_chat_parks_the_task_for_good_at_once(self):
         for outcome in ("deleted", "archived", "gone"):
             fake, item = scheduler(outcome, NOW - 1)
