@@ -2234,6 +2234,12 @@ CHECK_STOPPED_BEFORE_WORK = ("Cleanup busy", "Resource admission timed out", "Of
 def check_stopped_before_work(job):
     return str(job.get("reason") or "").startswith(CHECK_STOPPED_BEFORE_WORK)
 
+def broker_change(job):
+    """A release whose changed paths include broker files: it runs the broker test gate whatever its operation
+    (12-22: ui_deploy job 2fb78177 released build-service/*.py with no gate because web/ files chose its operation)."""
+    return job.get("operation") == "host_service_deploy" or any(
+        str(p).startswith(("v3/build-service/", "build-service/")) for p in job.get("changed_paths") or ())
+
 def merge_parts_note(parts):
     """Why a combined check cannot admit its release to a merged build (it needs a compile part that builds test code
     and compile:core), or None."""
@@ -16419,7 +16425,7 @@ class Broker:
         # A broker release first passes every broker test file that reaches a changed module (new
         # failures only). Run it before publication starts, so a failure is an ordinary failed
         # release (reopenable, queue free) rather than an uncertain one holding the release queue.
-        if job["operation"]=="host_service_deploy"and"python_gate"not in job:
+        if broker_change(job)and"python_gate"not in job:
             self._python_gate(job)
             self._save(job)
         if self.ui_publication.enabled(job):
@@ -16448,7 +16454,7 @@ class Broker:
             self.runner.stage_assets(blob, job["job_id"])
             self.runner.validate_ui(job["job_id"], job["changed_paths"], baseline=job["operation"]=="plugin_deploy")
         # Normally already run by _run_ui_hot before publication; kept for direct callers.
-        if job["operation"]=="host_service_deploy"and"python_gate"not in job:
+        if broker_change(job)and"python_gate"not in job:
             self._python_gate(job)
         self._save(job)
         prepared = release.snapshot(Path(job["release_root"]), CONTEXT, context_digest)
@@ -16709,6 +16715,10 @@ class Broker:
                             lambda:self.runner.build_engine_artifacts(job["job_id"],source_root=Path(job["release_root"])))
                         job["plugin_artifacts"]=self._repeat_step(job,"preparing_plugins",
                             lambda:self.runner.build_ability_artifacts(job["job_id"],source_root=Path(job["release_root"])))
+            # Broker files in an image release get the same test gate, before any publication effect (12-22).
+            if broker_change(job) and "python_gate" not in job:
+                self._python_gate(job)
+                self._save(job)
             ready, early = self._join_early(job, early), {}
             if job["operation"] in ("deploy", "build_deploy", "ui_deploy", "plugin_deploy"):
                 if not self._audit_deploy_allowed(job, park=not job.get("batch_members")):

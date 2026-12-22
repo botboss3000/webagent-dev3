@@ -136,9 +136,11 @@ the live checkout or containers by hand. All commands below run **on the server*
    `python_test` (API, `build_work` and `buildctl check --check python_test --python-test FILE`, with `python_tests`: 1-16 of `tests/test_x.py`
    or `tests/test_x.py::Class.test_name`) runs those broker Python tests with `unittest -v` in
    the pinned UI-test image: no network, read-only, app user, 1 GB, 2 CPUs. A
-   `host_service_deploy` release runs the same check before it switches (`broker_gate_tests`:
+   release whose changed paths include `build-service/` files (`broker_change`: any operation, so a `ui_deploy`
+   or `plugin_deploy` chosen for its `web/` or ability files and a `build_deploy` with Rust files too; 12-22: ui_deploy
+   2fb78177 released `boot_host.py` untested) runs the same check before it switches or publishes (`broker_gate_tests`:
    every top-level `tests/test_*.py` that imports or names a changed `build-service/*.py`
-   module, directly or through another test module) and fails on a new failure; other releases
+   module, directly or through another test module) and fails on a new failure; releases with no broker file
    never run these tests. The gate is the release's `broker_tests` phase (12-21: group G's gate ran 75 files,
    2,004 tests, about 5.5 min with no phase, so its job read "admitted"). `python_tests: ["gate"]`
    (`--python-test gate`) runs exactly the gate's file set as a check (receipt `python_gate_files`); the

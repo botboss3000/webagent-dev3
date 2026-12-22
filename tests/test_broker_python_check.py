@@ -163,6 +163,39 @@ class ReleaseGateTests(unittest.TestCase):
                 self.assertIn("broker_tests", [p["phase"] for p in job["phase_history"]])
                 self.assertEqual(host.progress_note({"phase": "broker_tests"}), "Testing...")
 
+    def run_gate(self, operation, paths, check=False):
+        with tempfile.TemporaryDirectory() as temp:
+            broker = host.Broker(Path(temp) / "jobs", fixtures.FakeRunner())
+            job = self.gate_release(broker, temp)
+            job.update(operation=operation, changed_paths=paths)
+            if check:
+                self.passed_check(broker, ["test_a"])
+            with patch.object(host, "broker_gate_tests", return_value=["test_a"]), \
+                    patch.object(broker, "python_test_check", return_value="Python tests: ran 3; 0 new failure(s)") as ran, \
+                    patch.object(broker.ui_publication, "enabled", return_value=True), patch.object(broker.ui_publication, "run"):
+                broker._run_ui_hot(job, b"tree")
+            return job, ran
+    def test_a_ui_deploy_that_changes_broker_files_runs_the_gate(self):
+        """12-22: ui_deploy 2fb78177 (commit ddd42bb8) released build-service/*.py with no broker tests."""
+        for operation in ("ui_deploy", "plugin_deploy"):
+            with self.subTest(operation):
+                job, ran = self.run_gate(operation, ["v3/web/app.js", "v3/build-service/boot_host.py"])
+                ran.assert_called_once()
+                self.assertEqual(job["python_gate_choice"]["source"], "ran")
+    def test_a_ui_deploy_with_only_web_files_runs_no_gate(self):
+        job, ran = self.run_gate("ui_deploy", ["v3/web/app.js"])
+        ran.assert_not_called()
+        self.assertNotIn("python_gate_choice", job)
+    def test_a_ui_deploy_with_broker_files_still_reuses_a_counted_check(self):
+        job, ran = self.run_gate("ui_deploy", ["v3/web/app.js", "v3/build-service/boot_host.py"], check=True)
+        ran.assert_not_called()
+        self.assertEqual(job["python_gate_choice"]["source"], "check")
+    def test_an_image_release_with_broker_files_runs_the_gate_before_publication(self):
+        self.assertTrue(host.broker_change({"operation": "build_deploy", "changed_paths": ["v3/src/main.rs", "v3/build-service/host.py"]}))
+        self.assertFalse(host.broker_change({"operation": "build_deploy", "changed_paths": ["v3/src/main.rs"]}))
+        source = Path(host.__file__).read_text()
+        run = source[source.index("    def _run(self, job, blob):"):]
+        self.assertLess(run.index("if broker_change(job) and \"python_gate\" not in job:"), run.index("self.ui_publication.admit(job,blob"))
     def test_a_gate_check_request_is_accepted_and_resolved_to_the_gate_file_set(self):
         broker = host.Broker(Path(tempfile.mkdtemp()) / "jobs", fixtures.FakeRunner())
         with self.assertRaisesRegex(ValueError, "gate"):  # "gate" stands alone
