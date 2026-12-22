@@ -351,6 +351,7 @@ CHECKOUT_GIT_ACTIONS = ("git_status", "git_graph", "git_commit_detail", "git_bra
 CHECKOUT_GIT_READS = ("git_status", "git_graph", "git_commit_detail", "git_branches", "git_tree_status",
                       "git_line_stats")
 CHECKOUT_GIT_SECONDS = 300
+VALIDATE_TIMEOUT = 120  # each validate_ui container (see Runner.validate_ui)
 
 
 def _strings(value):
@@ -3407,6 +3408,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         manifest=root/release.LIVE_MANIFEST
         live=release.live_patterns({release.LIVE_MANIFEST:(0o644,manifest.read_bytes())})if manifest.is_file()else()
         # Live files take the app's own configuration validators, as a full release does.
+        # Both validator containers get 120 s: right after an image build the disk is busy and
+        # container creation alone took 7-9 s, failing release e941fee3 at a 30 s limit.
+        # A timeout still fails the release.
         if any(name.startswith(ABILITY_ROOTS) or engine_component_source_path(name) or name.startswith("v3/config/") or release.is_live(name,live) or name=="v3/src/engine/tools/administrator-schemas.json" for name in changed):
             # A foundation release introduces the validator itself. Validate with
             # its already-tested candidate API image; hot updates use the retained consumer.
@@ -3422,7 +3426,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 "--mount","type=bind,src="+str(root/"v3")+",dst=/code,readonly",
                 "--mount","type=bind,src="+str(ASSET_ROOT/"artifacts")+",dst=/opt/v3/assets/artifacts,readonly",*compare,
                 "--entrypoint","/usr/local/bin/webagent-v3",image,"--validate-assets=/candidate/v3",
-                *(["--validate-baseline=/baseline/v3"]if live_root else[])],timeout=30)
+                *(["--validate-baseline=/baseline/v3"]if live_root else[])],timeout=VALIDATE_TIMEOUT)
             receipt=json.loads(result)
             program=("import json,pathlib; root=pathlib.Path('/candidate/v3/abilities'); "
                 "packages=[p for p in root.glob('*/*/plugin.json') if json.loads(p.read_bytes()).get('dispatch')=='isolated']; "
@@ -3431,7 +3435,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             self.command(["docker","run","--rm","--network","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges",
                 "--user",str(CONFIG["worker_uid"])+":"+str(CONFIG["worker_gid"]),"--pids-limit","64","--memory","256m",
                 "--tmpfs","/tmp:rw,size=64m,mode=1777","--mount","type=bind,src="+str(root)+",dst=/candidate,readonly",
-                "--entrypoint","python3",image,"-I","-B","-c",program],timeout=30)
+                "--entrypoint","python3",image,"-I","-B","-c",program],timeout=VALIDATE_TIMEOUT)
             if not isinstance(receipt.get("catalog_version"),str):raise ValueError("Installed catalog validator unavailable")
         for name in changed:
             if not name.startswith(UI_SOURCE_PREFIX):

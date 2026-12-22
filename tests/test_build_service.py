@@ -1065,6 +1065,26 @@ class CodebasePublicationMetadataTests(unittest.TestCase):
     self.assertEqual(args[-1],"--validate-baseline=/baseline/v3"if baseline else"--validate-assets=/candidate/v3")
 
 
+ def test_catalog_validation_allows_slow_containers_but_still_fails_on_timeout(self):
+  # Release e941fee3 failed when a busy disk made validation exceed 30 s.
+  from unittest.mock import Mock
+  with tempfile.TemporaryDirectory() as temporary:
+   root=Path(temporary);job=str(uuid.uuid4());(root/"releases"/job).mkdir(parents=True)
+   runner=fixtures.host.Runner();runner.inspect=Mock(return_value={"Image":"sha256:retained-runtime"})
+   def slow(seconds):
+    outputs=iter([json.dumps({"catalog_version":"f"*64}),"syntax valid"])
+    def command(args,timeout=None,**_):
+     if seconds>timeout:raise TimeoutError("fixed build task timeout after %ds"%timeout)
+     return next(outputs)
+    return command
+   with patch.object(fixtures.host,"ASSET_ROOT",root):
+    runner.command=Mock(side_effect=slow(45))
+    runner.validate_ui(job,["v3/config/prompts.json"])
+    self.assertEqual([c.kwargs["timeout"]for c in runner.command.call_args_list],[120,120])
+    runner.command=Mock(side_effect=slow(121))
+    with self.assertRaises(TimeoutError):runner.validate_ui(job,["v3/config/prompts.json"])
+
+
 # The Administrator pack is optional; the core app builds and tests without it.
 # Abilities moved from plugins/abilities to the checkout root.
 ABILITIES=next((p for p in (Path(__file__).resolve().parents[1]/"abilities",Path(__file__).resolve().parents[1]/"plugins/abilities")if p.is_dir()),Path(__file__).resolve().parents[1]/"abilities")
