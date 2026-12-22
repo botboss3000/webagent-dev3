@@ -581,17 +581,40 @@ async fn a_snapshot_shares_the_gate_and_an_exclusive_holder_keeps_it_out() {
     let sid = session(&app).await;
     let take = || snapshot(State(app.clone()), Path(sid.clone()));
     let before = app.gate.exclusive_count();
+    // The holds are taken in tasks of their own: this task asking while holding would trip
+    // the gate's re-take check (debug builds).
+    let hold = |exclusive: bool| {
+        let app = app.clone();
+        let (taken, is_taken) = tokio::sync::oneshot::channel::<()>();
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            if exclusive {
+                let _held = app.gate.lock().await;
+                let _ = taken.send(());
+                let _ = released.await;
+            } else {
+                let _held = app.gate.shared().await;
+                let _ = taken.send(());
+                let _ = released.await;
+            }
+        });
+        (is_taken, release, task)
+    };
     // An admission (or another snapshot) holds the gate shared: the snapshot still runs.
-    let admitting = app.gate.shared().await;
+    let (is_taken, release, admitting) = hold(false);
+    is_taken.await.unwrap();
     let (first, second) = tokio::join!(take(), take());
     let _ = first.unwrap();
     let _ = second.unwrap();
-    drop(admitting);
+    let _ = release.send(());
+    admitting.await.unwrap();
     // An exclusive holder keeps it out until it lets go.
-    let held = app.gate.lock().await;
+    let (is_taken, release, held) = hold(true);
+    is_taken.await.unwrap();
     let mut waiting = Box::pin(take());
     assert!(tokio::time::timeout(SHORT, &mut waiting).await.is_err());
-    drop(held);
+    let _ = release.send(());
+    held.await.unwrap();
     let _ = waiting.await.unwrap();
     assert_eq!(
         app.gate.exclusive_count(),

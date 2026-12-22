@@ -420,3 +420,35 @@ async fn a_flip_in_a_process_without_a_loop_place_clears_its_flag_and_writes_not
     assert_eq!(loops[0]["in_flight"], 3);
     assert_eq!(loops[0]["mode"], "always");
 }
+
+/// Two flushes at once in one process add the counts once: the second waits for the first's
+/// write and finds nothing left to add. Without `WRITING` both computed the same delta (the
+/// pending example lets both past `LAST_FLUSH`) and the table got it twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_flushes_at_once_add_the_counts_once() {
+    let app = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    // ApprovedDispatch: no other test records or asserts it. Large enough that a double write exceeds every count this process holds, whatever
+    // other tests recorded or flushed elsewhere.
+    let index = Kind::ApprovedDispatch.index();
+    COUNTS[index].checks.fetch_add(1_000_000, Ordering::Relaxed);
+    PENDING_EXAMPLE.lock().unwrap()[index] =
+        Some(json!({"kind": "approved_dispatch", "test": true}));
+    // A fresh database: create the tables even when another test created them elsewhere.
+    TABLE_READY.store(false, Ordering::Relaxed);
+    tokio::join!(flush(&app), flush(&app));
+    let written: i64 = sqlx::query_scalar("SELECT checks FROM revision_shadow WHERE kind=?")
+        .bind(Kind::ApprovedDispatch.name())
+        .fetch_one(&app)
+        .await
+        .unwrap();
+    let counted = COUNTS[index].checks.load(Ordering::Relaxed);
+    assert!(written >= 1_000_000, "the counts were written: {written}");
+    assert!(
+        u64::try_from(written).unwrap() <= counted,
+        "written {written} > counted {counted}: the same counts were added twice"
+    );
+}

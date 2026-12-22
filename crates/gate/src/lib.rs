@@ -69,10 +69,14 @@ pub struct Exclusive<'a> {
     site: &'static Location<'static>,
     since: Instant,
     _open: Open,
+    _mark: reentry::Mark,
 }
 
 /// A shared hold, taken by a message admission.
-pub type Shared<'a> = RwLockReadGuard<'a, ()>;
+pub struct Shared<'a> {
+    _guard: RwLockReadGuard<'a, ()>,
+    _mark: reentry::Mark,
+}
 
 /// An admission's hold on its accounts' stripes; released when dropped.
 pub struct Accounts<'a> {
@@ -94,6 +98,7 @@ impl Gate {
         let site = Location::caller();
         self.exclusive.fetch_add(1, Relaxed);
         let asked = Instant::now();
+        reentry::check(site);
         async move {
             // Listed as waiting until the hold is taken, and as held until it is dropped.
             let open = Open::new(site, asked);
@@ -110,6 +115,7 @@ impl Gate {
         let site = Location::caller();
         self.exclusive.fetch_add(1, Relaxed);
         let asked = Instant::now();
+        reentry::check(site);
         async move {
             let open = Open::new(site, asked);
             let turn = self.step_turn.lock().await;
@@ -140,6 +146,7 @@ impl Gate {
             site,
             since,
             _open: open,
+            _mark: reentry::Mark::new(site),
         }
     }
 
@@ -158,13 +165,22 @@ impl Gate {
             site,
             since,
             _open: open,
+            _mark: reentry::Mark::new(site),
         })
     }
 
     /// Wait for the gate in shared mode (message admissions only): other shared holders run
     /// alongside, exclusive holders do not.
-    pub async fn shared(&self) -> Shared<'_> {
-        self.lock.read().await
+    #[track_caller]
+    pub fn shared(&self) -> impl Future<Output = Shared<'_>> + Send + '_ {
+        let site = Location::caller();
+        reentry::check(site);
+        async move {
+            Shared {
+                _guard: self.lock.read().await,
+                _mark: reentry::Mark::new(site),
+            }
+        }
     }
 
     /// Wait for the stripes of `owner` (the chat's account) and `sender` (the account
@@ -338,6 +354,80 @@ pub fn sites() -> Vec<(&'static str, u32, SiteCounts)> {
         .iter()
         .map(|(&(file, line), &counts)| (file, line, counts))
         .collect()
+}
+
+/// Debug and test builds only: a task that holds the gate and asks for it again panics with
+/// both call sites, instead of hanging (exclusive) or hanging only while an exclusive holder
+/// waits (shared). A hold counts for the task that took it, wherever it is dropped; a hold
+/// cannot move to another task (it borrows the gate, so it is not `'static`). Release builds
+/// keep nothing (`Mark` is empty).
+mod reentry {
+    use std::panic::Location;
+
+    #[cfg(debug_assertions)]
+    type Held = (tokio::task::Id, u64, &'static Location<'static>);
+
+    #[cfg(debug_assertions)]
+    static HELD: std::sync::Mutex<Vec<Held>> = std::sync::Mutex::new(Vec::new());
+    #[cfg(debug_assertions)]
+    static IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    #[cfg(debug_assertions)]
+    fn held() -> std::sync::MutexGuard<'static, Vec<Held>> {
+        HELD.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Panics when the current task already holds the gate.
+    #[cfg(debug_assertions)]
+    pub(super) fn check(site: &'static Location<'static>) {
+        let Some(task) = tokio::task::try_id() else {
+            return;
+        };
+        let first = held()
+            .iter()
+            .find(|(id, _, _)| *id == task)
+            .map(|(_, _, at)| *at);
+        if let Some(first) = first {
+            panic!("gate asked again at {site} by the task that holds it since {first}");
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    pub(super) fn check(_site: &'static Location<'static>) {}
+
+    /// The taking task's mark, removed when the hold is dropped.
+    #[cfg(debug_assertions)]
+    pub(super) struct Mark(Option<u64>);
+
+    #[cfg(not(debug_assertions))]
+    pub(super) struct Mark;
+
+    impl Mark {
+        #[cfg(debug_assertions)]
+        pub(super) fn new(site: &'static Location<'static>) -> Self {
+            let Some(task) = tokio::task::try_id() else {
+                return Self(None);
+            };
+            let id = IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            held().push((task, id, site));
+            Self(Some(id))
+        }
+
+        #[cfg(not(debug_assertions))]
+        pub(super) fn new(_site: &'static Location<'static>) -> Self {
+            Self
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    impl Drop for Mark {
+        fn drop(&mut self) {
+            if let Some(id) = self.0 {
+                held().retain(|(_, mark, _)| *mark != id);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -587,8 +677,20 @@ mod tests {
     /// leaves the open list.
     #[tokio::test]
     async fn gate_step_wait_dropped_leaves_the_line_free() {
-        let gate = Gate::new();
-        let held = gate.lock().await;
+        let gate = std::sync::Arc::new(Gate::new());
+        // Held by another task: this task asking while holding would trip the re-take check.
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let (taken, is_taken) = tokio::sync::oneshot::channel::<()>();
+        let held = {
+            let gate = gate.clone();
+            tokio::spawn(async move {
+                let hold = gate.lock().await;
+                let _ = taken.send(());
+                let _ = released.await;
+                drop(hold);
+            })
+        };
+        is_taken.await.expect("the holder starts");
         // The first step takes the line and waits for the gate; the second waits in the line.
         let mut at_gate = Box::pin(gate.lock_step());
         assert!(tokio::time::timeout(SHORT, &mut at_gate).await.is_err());
@@ -598,9 +700,70 @@ mod tests {
         drop(in_line);
         drop(at_gate);
         assert!(gate.step_turn.try_lock().is_ok(), "the line was left held");
-        drop(held);
+        let _ = release.send(());
+        held.await.expect("the holder finishes");
         drop(gate.lock_step().await);
         assert!(gate.step_turn.try_lock().is_ok());
+    }
+
+    /// Debug builds: a task asking again for the gate it holds panics with both call sites,
+    /// for every way of asking.
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn gate_asked_again_by_its_holder_panics() {
+        for (first, second) in [(0, 0), (0, 1), (1, 2), (2, 0), (2, 2)] {
+            let outcome = tokio::spawn(async move {
+                let gate = Gate::new();
+                let _held = match first {
+                    0 => (Some(gate.lock().await), None),
+                    1 => (Some(gate.lock_step().await), None),
+                    _ => (None, Some(gate.shared().await)),
+                };
+                // Asking is enough; the panic comes before any wait.
+                match second {
+                    0 => drop(gate.lock()),
+                    1 => drop(gate.lock_step()),
+                    _ => drop(gate.shared()),
+                }
+            })
+            .await;
+            let panic = outcome.expect_err("asking again panics").into_panic();
+            let text = panic.downcast_ref::<String>().expect("a message");
+            assert!(
+                text.contains("asked again") && text.matches("lib.rs").count() == 2,
+                "{text}"
+            );
+        }
+    }
+
+    /// A dropped wait and a released hold leave no mark, so the task may ask again.
+    #[tokio::test]
+    async fn gate_holds_released_anywhere_let_the_task_ask_again() {
+        let gate = std::sync::Arc::new(Gate::new());
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let (taken, is_taken) = tokio::sync::oneshot::channel::<()>();
+        let holder = {
+            let gate = gate.clone();
+            tokio::spawn(async move {
+                let hold = gate.lock().await;
+                let _ = taken.send(());
+                let _ = released.await;
+                drop(hold);
+            })
+        };
+        is_taken.await.expect("the holder starts");
+        // A wait dropped before it is granted leaves no mark.
+        for _ in 0..3 {
+            let mut waiting = Box::pin(gate.lock_step());
+            assert!(tokio::time::timeout(SHORT, &mut waiting).await.is_err());
+        }
+        let _ = release.send(());
+        holder.await.expect("the holder finishes");
+        // Released holds leave no mark either.
+        drop(gate.lock().await);
+        drop(gate.shared().await);
+        drop(gate.lock_step().await);
+        drop(gate.lock().await);
     }
 
     /// A step's counted wait starts when it is asked, so time spent in the steps' own line

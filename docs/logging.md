@@ -275,6 +275,14 @@ The parts count only time under the gate; time a part spent in a read-only windo
 counts `step_restarts` (a window found its run written) and `steps_held_through` (a step kept
 the gate after two restarts). Counters only: plain atomics, read by no decision.
 
+In debug and test builds only, a task that already holds the gate and asks for it again
+(`lock`, `lock_step` or `shared`) panics with both call sites instead of hanging; a hold counts
+for the task that took it until it is dropped, and a dropped wait leaves no mark. Release builds
+keep nothing for this (broker task account-locks-prep). The check works per task, so it cannot
+tell a second take from two futures polled in one task (`tokio::join!`, a pinned future polled
+with a timeout) where one holds the gate and the other only waits for it; tests that hold the
+gate while another call waits for it hold it in a task of their own.
+
 ## Standard error, outside the level settings
 
 These files print straight to standard error with `eprintln!`. No level setting controls them:

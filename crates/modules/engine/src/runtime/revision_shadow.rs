@@ -386,6 +386,9 @@ static PENDING_EXAMPLE: Mutex<[Option<Value>; 5]> = Mutex::new([None, None, None
 type Detail = HashMap<(usize, &'static str, &'static str), [u64; 4]>;
 static DETAIL: Mutex<Option<Detail>> = Mutex::new(None);
 static LAST_FLUSH: AtomicI64 = AtomicI64::new(0);
+/// One write at a time per process: a flush that waits computes its numbers after the one
+/// before it added its own to `FLUSHED`, so the same counts are never written twice.
+static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static TABLE_READY: AtomicBool = AtomicBool::new(false);
 /// Seconds between writes of unchanged counts; a disagreement is written at its next check.
 const FLUSH_SECONDS: i64 = 10;
@@ -537,6 +540,7 @@ pub async fn flush(app: &sqlx::SqlitePool) {
     {
         return;
     }
+    let _writing = WRITING.lock().await;
     if let Err(error) = write(app).await {
         tracing::warn!(%error, "Revision shadow counts not saved");
     }
