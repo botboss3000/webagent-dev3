@@ -39,7 +39,8 @@ Codex uses the same broker through server-side `buildctl.py`: `begin` defaults t
 
 ## Early release work (trial, off by default)
 
-`scheduler.early_release_work` (`off` or `on`) and `scheduler.early_release_wait_seconds` (default 300) are read live
+`scheduler.early_release_work` (`off`, `on`: beside a then_release check, or `stacked`: for the release queued
+behind a running one; `stacked` also pauses `merge_precheck` and `compile_ahead`) and `scheduler.early_release_wait_seconds` (default 300) are read live
 from the installed settings file. Look at `early_release` on the check and on the release (`buildctl job JOB`): it
 says whether the early compile and tests were used, how long the release waited, and otherwise why not. To stop using
 it set `off`: a running early job is cancelled and releases build as before. Expect one replay of the tests in the

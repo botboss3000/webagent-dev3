@@ -415,9 +415,9 @@ class BrokerTests(unittest.TestCase):
         defaults = host._config_module.scheduler_defaults()
         self.assertEqual(("off", 300), (defaults["early_release_work"], defaults["early_release_wait_seconds"]))
         with patch.object(host.Broker, "_merge_settings", lambda self: None):
-            self.assertFalse(self.broker._early_setting()[0])  # an unreadable file reads as off
+            self.assertEqual("off", self.broker._early_setting()[0])  # an unreadable file reads as off
         with patch.object(host.Broker, "_merge_settings", lambda self: {}):
-            self.assertEqual((False, 300), self.broker._early_setting())
+            self.assertEqual(("off", 300), self.broker._early_setting())
 
     def test_the_only_change_with_the_setting_off_is_the_sidekick_program_in_the_test_proof(self):
         worker = Executor(types.SimpleNamespace(execution_entries=lambda blob: {}, compiler_runtime=lambda *a: {"image": "i"}), None,
@@ -430,7 +430,7 @@ class BrokerTests(unittest.TestCase):
         config = host._config_module
         self.assertLessEqual({"early_release_work", "early_release_wait_seconds"}, config.LIVE_KEYS & config.SCHEDULER_KEYS)
         source = (SERVICE / "config.py").read_text()
-        self.assertIn('policy.get("early_release_work","off")not in("off","on")', source)
+        self.assertIn('policy.get("early_release_work","off")not in("off","on","stacked")', source)
 
     def test_early_source_equals_the_release_candidate(self):
         item, check, handle = self.started()

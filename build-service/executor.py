@@ -607,6 +607,8 @@ class Executor:
         # Early confined work (plugins beside the release compile) takes the lowest weight too: it uses only what the
         # compile leaves idle (review C1).
         if getattr(getattr(self.runner,"job_context",None),"early",False):return low
+        # A stacked early job (README "Early release work") runs beside the last steps of the release in front.
+        if job is not None and self.stacked_early_job(job):return low
         reader=getattr(self,"release_priority",None)
         try:priority=reader()if callable(reader)else None
         except Exception:priority=None  # an unreadable setting keeps the shares as before
@@ -3644,6 +3646,18 @@ class Executor:
         """Whether job is an early release job (README "Early release work"): it writes the reuse record of a release
         that may follow, never blocks one, and never falls back to running the suite here."""
         return job.get("check_task")=="early_release"
+    @staticmethod
+    def stacked_early_job(job):
+        """An early release job for the release queued behind a running one (early_release_work "stacked")."""
+        return Executor.early_release_job(job)and(job.get("early_release")or{}).get("front")is not None
+    def early_compile_wait(self,job):
+        """A stacked early job compiles only once the release in front has built its images (the broker sets the gate)."""
+        context=getattr(self.runner,"job_context",None);gate=getattr(context,"compile_gate",None);event=getattr(context,"event",None)
+        if gate is None:return
+        started=time.monotonic()
+        while not gate.wait(0.5):
+            if event is not None and event.is_set():raise EarlyReleaseUnused("stopped before its compile started")
+        job["early_compile_waited_seconds"]=round(time.monotonic()-started,1)
     def early_half_failed(self,job,sidekick,state,error,note):
         """The early job's suite half did not pass: end the whole early job now (a release may be waiting for it), with
         its plain reason in job["early_end"]. Nothing is retried or run again here; the release decides by itself."""
@@ -3657,15 +3671,17 @@ class Executor:
         event=getattr(getattr(self.runner,"job_context",None),"event",None)
         if event is not None:event.set()  # stops its compile, if that still runs
         raise EarlyReleaseUnused(reason)from error
-    def early_target_state(self,job=None):
+    def early_target_state(self,job=None,older=False):
         """(slot, None) when an early release job can start from the warm folder's backup copy, else (slot, reason).
-        It never takes the warm folder itself, so stopping it in mid compile costs the next release nothing."""
+        It never takes the warm folder itself, so stopping it in mid compile costs the next release nothing.
+        older (a stacked job): a complete backup of an earlier build will do; it only compiles more. The release in
+        front has just returned the warm folder, and its fresh copy takes 50-88 s."""
         slot=self.warm_slot(job or{})
         if not self.warm_enabled(job):return slot,"scheduler.warm_target_in_place is off"
         if (slot/"in-use.json").exists():return slot,"another build is using the warm release folder"
         backup=slot/"backup";state=self.warm_read(backup/"state.json")
         if not(slot/"target").is_dir()or backup.is_symlink():return slot,"there is no warm release folder to copy"
-        if not(backup/"target").is_dir()or state.get("last_job_id")!=self.warm_read(slot/"state.json").get("last_job_id"):
+        if not(backup/"target").is_dir()or not older and state.get("last_job_id")!=self.warm_read(slot/"state.json").get("last_job_id"):
             # Missing, or older than the warm folder: copied (again) in the background unless a copy already runs.
             if self.__dict__.get("warm_backups",{}).get(slot.name)is None:self.warm_backup_start(slot,{})
             return slot,"the backup copy of the warm release folder is not ready (it is being copied)"
@@ -3675,15 +3691,17 @@ class Executor:
         """Rename the backup copy into output/target; the warm folder stays in its slot for any release."""
         started=time.monotonic();record=job["warm_target"]={}
         with self.target_lock():
-            slot,reason=self.early_target_state(job);record["slot"]=slot.name
+            slot,reason=self.early_target_state(job,older=self.stacked_early_job(job));record["slot"]=slot.name
             if reason is None and self.warm_inventory(slot/"backup/target")!=self.warm_read(slot/"backup/inventory.json").get("files"):
                 shutil.rmtree(slot/"backup");reason="the backup copy of the warm release folder was damaged"
             if reason is not None:record.update(decision="unavailable",reason=reason);raise EarlyReleaseUnused(reason)
             taken=output.parent/"early-target";os.rename(slot/"backup",taken);os.rename(taken/"target",output/"target")
             state=self.warm_read(taken/"state.json")
+            # base_job: the warm folder this job's result may replace, only while no other build returned a newer one.
             self.__dict__.setdefault("warm_owners",{})[job["job_id"]]={"slot":slot,"output":output,"taken":True,"early":True,"sources_file":taken/"sources.json",
-                "base_job":state.get("last_job_id"),"created_at":state["created_at"],"builds":state.get("builds",0)}
-        record.update(decision="used_backup",reason="early release job",builds=state.get("builds",0),take_seconds=round(time.monotonic()-started,3))
+                "base_job":self.warm_read(slot/"state.json").get("last_job_id"),"created_at":state["created_at"],"builds":state.get("builds",0)}
+        record.update(decision="used_backup",reason="early release job",builds=state.get("builds",0),take_seconds=round(time.monotonic()-started,3),
+            **({"older_backup_of_job":state.get("last_job_id")}if state.get("last_job_id")!=self.warm_owners[job["job_id"]]["base_job"]else{}))
         return True
     def early_target_return(self,job,own,error):
         """After a sound end the early job's folder becomes the warm folder and the previous one its backup (renames), until
@@ -3702,6 +3720,7 @@ class Executor:
                 marker=slot/"in-use.json"
                 if reason is None and (marker.exists()or self.warm_read(slot/"state.json").get("last_job_id")!=own["base_job"]):reason="a_release_used_the_warm_folder_meanwhile"
                 if reason is None:
+                    self.warm_backup_cancel(slot)  # a copy still reading the folder that moves now
                     # The marker covers the renames: a crash between them leaves it, and the next job uses the backup or starts cold.
                     self.warm_write(marker,{"job_id":job["job_id"],"taken_at":time.time()})
                     previous=slot/("backup.new-"+uuid.uuid4().hex[:8]);previous.mkdir(mode=0o700)
@@ -3719,7 +3738,7 @@ class Executor:
             else:
                 record.update(returned="discarded",return_reason=reason)
                 if not target.is_symlink()and target.is_dir():shutil.rmtree(target,ignore_errors=True)
-                with self.target_lock():copy=not(slot/"in-use.json").exists()and(slot/"target").is_dir()and not(slot/"backup").exists()
+                with self.target_lock():copy=not(slot/"in-use.json").exists()and(slot/"target").is_dir()and not(slot/"backup").exists()and self.__dict__.get("warm_backups",{}).get(slot.name)is None
                 if copy:self.warm_backup_start(slot,record)
         except (OSError,ValueError)as failure:
             record.update(returned="error",return_error=(type(failure).__name__+": "+str(failure))[:300])
@@ -4742,6 +4761,7 @@ exit 0
                 ahead_source=self.runner.execution_compile_digest(source)if not stable_release and not early_run and self.ahead_mode()in("on","observe")else None
                 adopted=None if early_run else self.ahead_adopt(job,ahead_source,application,output,legacy_automation)
                 if adopted is not None:compiled=True;return adopted
+                if early_run:self.early_compile_wait(job)
                 started=time.monotonic()
                 result=self.phase(job,"compile_release","engine",linked_source/"v3",output,argv,"engine:rust1.90:release",cargo_home=release_cargo)
                 compiled=True

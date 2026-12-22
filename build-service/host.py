@@ -7959,6 +7959,7 @@ class Broker:
         self._ahead_ensure_watch()
         self._then_release_ensure_watch()
         self._early_review()
+        self._stack_ensure_watch()
         step("watchers")
         with self.lock:
             step("lock_wait")
@@ -9455,6 +9456,10 @@ class Broker:
         Under the broker lock only cheap reads: the set is recomputed outside it, and only when the running build
         or the queued releases changed. Nothing is recorded and nothing runs here until the sidekick is claimed."""
         settings = self._merge_settings() or {}
+        if settings.get("early_release_work") == "stacked":
+            with self.lock:
+                self._precheck_cancel("early_release_work is stacked")
+            return None  # both want the sidekick after the running release's suite; the stacked job runs the same suite
         on, size = scheduler_module.merge_policy(settings)
         executor = getattr(self.runner, "executor", None)
         with self.lock:
@@ -9716,6 +9721,9 @@ class Broker:
         settings = self._merge_settings() or {}
         executor = getattr(self.runner, "executor", None)
         with self.lock:
+            if settings.get("early_release_work") == "stacked":
+                self._ahead_cancel("early_release_work is stacked")
+                return None  # the stacked job compiles the same release here and tests it as well
             if not self._ahead_on(settings) or self.stopping or executor is None or self.scheduler.mode != "enforce":
                 self._ahead_cancel("compile_ahead is off")
                 if not self._ahead_on(settings):
@@ -9859,12 +9867,14 @@ class Broker:
     # recipe) runs beside it as a separate job on the source that release will build. It only writes the reuse record a
     # release looks up anyway: whether a release may use it is decided by that record's own checks, never here.
     # It holds no build slot, and anything that needs the machines (a release, an install) cancels it.
+    # "on" is that; "stacked" does only the second kind, for the release queued behind a running one (_stack_tick).
     EARLY_REVIEW_SECONDS = 2
 
     def _early_setting(self):
-        """(on, wait_seconds), read live; an unreadable settings file reads as off."""
+        """(mode, wait_seconds): "off", "on" or "stacked", read live; an unreadable settings file reads as off."""
         settings = self._merge_settings() or {}
-        return settings.get("early_release_work", "off") == "on", settings.get("early_release_wait_seconds", 300)
+        mode = settings.get("early_release_work", "off")
+        return mode if mode in ("on", "stacked") else "off", settings.get("early_release_wait_seconds", 300)
 
     @staticmethod
     def _early_check(job):
@@ -9886,7 +9896,7 @@ class Broker:
         """At the start of a check: start its early release job, or say on the check why not. Under the lock, and never
         a reason for the check to fail. With the setting off nothing is done or recorded."""
         try:
-            if not check.get("then_release") or not self._early_setting()[0]:
+            if not check.get("then_release") or self._early_setting()[0] != "on":
                 return
             executor = getattr(self.runner, "executor", None)
             running = self.__dict__.get("_early_running")
@@ -9915,8 +9925,10 @@ class Broker:
 
     def _early_unwanted(self, handle):
         """Why the early job should stop, else None. Caller holds the lock."""
-        if self.stopping or not self._early_setting()[0]:
+        if self.stopping or self._early_setting()[0] != ("stacked" if handle.get("front") else "on"):
             return "the setting was switched off or the broker is stopping"
+        if handle.get("front"):
+            return self._stack_unwanted(handle)
         check = self.jobs.get(handle["check"]) or {}
         release_id, outcome = check.get("then_release_job"), str(check.get("then_release_outcome") or "")
         if release_id:
@@ -9951,6 +9963,8 @@ class Broker:
     def _early_watch(self, handle):
         while not handle["done"].wait(self.EARLY_REVIEW_SECONDS):
             self._early_review()
+            if handle.get("front") and not handle["images"].is_set() and self._stack_images_built(self.jobs.get(handle["front"]) or {}):
+                handle["images"].set()
 
     def _early_source(self, call):
         """(candidate, changed) exactly as a release start builds them from this draft (_start_next)."""
@@ -9961,12 +9975,17 @@ class Broker:
         return (*self._docs_index_candidate(candidate, changed), live)
 
     def _early_run(self, handle, call):
-        """The early job's own thread: build the source, record the job, run the release's compile-and-test step."""
+        """The early job's own thread: build the source, record the job, run the release's compile-and-test step.
+        call is the check's captured call, or None for a stacked job, whose handle names what it is for."""
+        front = handle.get("front")
         threading.Thread(target=self._early_watch, args=(handle,), name="early-release-watch", daemon=True).start()
         error = job = None
         try:
-            candidate, changed, live = self._early_source(call)
-            plan = self._release_plan(changed, changed, candidate, live, {"local_caller": True})
+            if front:
+                candidate, plan = self._stack_source(handle), {"operation": "build_deploy"}
+            else:
+                candidate, changed, live = self._early_source(call)
+                plan = self._release_plan(changed, changed, candidate, live, {"local_caller": True})
             if plan["operation"] != "build_deploy":
                 raise executor_module.EarlyReleaseUnused("its release compiles nothing (%s)" % plan["operation"])
             application = self.runner.execution_application_blob(candidate)
@@ -9982,15 +10001,17 @@ class Broker:
                     "check_task": "early_release", "status": "running", "phase": "early_release", "created_at": now, "started_at": now,
                     "user_id": scheduler_module.MERGE_GROUP_OWNER, "workspace": scheduler_module.MERGE_GROUP_OWNER, "task_id": None,
                     "isolated": False, "images": {}, "log": "", "lease_until": now + 3600, "access_fingerprint": "0" * 64, "revoked": False,
-                    "release_mode": "dev", "inputs_sha256": inputs, "compiler_memory_cap": call[0].get("compiler_memory_cap"),
+                    "release_mode": "dev", "inputs_sha256": inputs, "compiler_memory_cap": handle["cap"] if front else call[0].get("compiler_memory_cap"),
                     "dependency_fetch_allowed": True, "summary": "Early compile and full tests for the pending release of task %s" % handle["task"],
-                    "early_release": {"check": handle["check"], "task": handle["task"], "state": "running"}}
+                    "early_release": {"front": front, "members": handle["members"], "task": handle["task"], "state": "running"} if front
+                    else {"check": handle["check"], "task": handle["task"], "state": "running"}}
                 self.jobs[job["job_id"]] = job
                 self.requests[job["request_key"]] = job["job_id"]
                 self.job_cancellations[job["job_id"]] = handle["event"]
                 self._save(job)
             if hasattr(self.runner, "job_context"):
                 self.runner.job_context.job, self.runner.job_context.event = job, handle["event"]
+                self.runner.job_context.compile_gate = handle["images"] if front else None
             _, log = self.runner.executor.engine(job, candidate, lambda path, data: release.extract(path, data, context_digest),
                                                  lambda data: context_digest(data)[0])
             job["log"] = scrub(log, self.runner.secrets)[-MAX_LOG:]
@@ -9999,12 +10020,15 @@ class Broker:
             error = caught
         finally:
             if hasattr(self.runner, "job_context"):
-                self.runner.job_context.job = self.runner.job_context.event = None
+                self.runner.job_context.job = self.runner.job_context.event = self.runner.job_context.compile_gate = None
         try:
             self._early_finish(handle, job, error)
         finally:
             with self.lock:
                 self._early_running, self._early_last = None, handle
+                if front and (handle["event"].is_set() or "the sidekick was not free" in str(handle["reason"])):
+                    # Stopped, or only the sidekick was busy: the same next release may get another run.
+                    self.__dict__.setdefault("_stack_done", {})[handle["signature"]] = time.monotonic() + 20
             handle["done"].set()
 
     def _early_finish(self, handle, job, error):
@@ -10023,7 +10047,7 @@ class Broker:
                      else "stopped" if isinstance(error, PermissionError) else "failed")
             record = {"state": state, "job_id": handle["job_id"] if job else None, **({"reason": reason} if reason else {}),
                       **({"failing_tests": end["failing_tests"]} if end.get("failing_tests") else {})}
-            check = self.jobs.get(handle["check"])
+            check = self.jobs.get(handle["check"] or "")
             if check is not None:
                 check["early_release"] = record
                 self._save(check)
@@ -10034,11 +10058,12 @@ class Broker:
                            finished_at=time.time(), reason="kept for a release of exactly these inputs" if handle["passed"]
                            else "not used: " + reason + "; the release compiles and tests itself")
                 self._save(job)
-        if end.get("failing_tests"):
+        for task in (handle.get("tasks") or [handle["task"]]) if end.get("failing_tests") else ():
             try:
-                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": handle["task"], "text": (
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task, "text": (
                     "The early full test run for your pending release failed: " + ", ".join(end["failing_tests"])
-                    + ". Your check goes on; the release will run the full suite itself.")[:1000]})
+                    + (". It ran on top of release %s; your release stays queued and will run the full suite itself." % handle["front"][:8]
+                       if handle.get("front") else ". Your check goes on; the release will run the full suite itself."))[:1000]})
             except Exception:  # noqa: BLE001 - the receipts hold it
                 pass
 
@@ -10046,14 +10071,26 @@ class Broker:
         """A starting release (Executor.engine): wait for a running early job on exactly its inputs, at most
         early_release_wait_seconds, and cancel any other. Returns the function that records what was used once the
         release's own evidence checks have decided; None with the setting off."""
-        on, limit = self._early_setting()
-        if not on:
+        mode, limit = self._early_setting()
+        if mode == "off":
             return None
         record = job["early_release"] = {"decision": "not_used", "compile": "not_used", "tests": "not_used"}
         with self.lock:
             handle = self.__dict__.get("_early_running") or self.__dict__.get("_early_last")
+            if mode == "stacked":
+                mine = set(job.get("merge_members") or [job["job_id"]])
+                if handle is not None and handle["inputs"] != inputs and not mine & set(handle.get("members") or ()):
+                    # Made for other releases: it only has to give way.
+                    if not handle["done"].is_set():
+                        self._early_cancel(handle, "release %s started" % job["job_id"][:8])
+                    handle = None
+                if handle is None:
+                    told = [self.__dict__.get("_stack_why", {}).get(member) for member in sorted(mine)]
+                    record["reason"] = "no early job was started: " + next((why for why in told if why), "no release was running in front of it "
+                                                                           "long enough after its own compile and tests")
+                    return lambda: self._early_settle(job, None)
             check = self.jobs.get(self._early_check(job) or "") or {}
-        if handle is None or handle["check"] != check.get("job_id"):
+        if mode != "stacked" and (handle is None or handle["check"] != check.get("job_id")):
             told = check.get("early_release") or {}
             record["reason"] = ("no early job was started: " + str(told["reason"]) if told.get("reason") else
                                 "no early job was started" if check.get("then_release") else "it was not requested with a check (then_release)")
@@ -10066,7 +10103,9 @@ class Broker:
             if not handle["done"].is_set():
                 with self.lock:
                     self._early_cancel(handle, "the release's source differs")
-            return lambda: self._early_settle(job, handle, self._early_difference(handle, job))
+                handle["reason"] = None if handle["reason"] == "the release's source differs" else handle["reason"]
+            why = handle["reason"] if handle.get("front") else None
+            return lambda: self._early_settle(job, handle, why or self._early_difference(handle, job))
         started = time.monotonic()
         event = self.job_cancellations.get(job["job_id"])
         if not handle["done"].is_set():
@@ -10082,6 +10121,168 @@ class Broker:
                 break
         record.update(decision="not_used", waited_seconds=round(time.monotonic() - started, 1))
         return lambda: self._early_settle(job, handle)
+
+    # Stage 2, early_release_work "stacked" (README "Early release work"): while a Rust release runs, the release (or the
+    # merged set) that would start next is compiled and tested on that release's own candidate. The same job, record and
+    # join as above; only what it is for and when it starts and stops differ.
+    STACK_DONE = 32
+
+    def _stack_ensure_watch(self):
+        """A watcher thread exists only while the setting is "stacked" and a Rust release runs."""
+        thread = self.__dict__.get("_stack_thread")
+        if self.stopping or (thread is not None and thread.is_alive()) or self._stack_front() is None or self._early_setting()[0] != "stacked":
+            return
+        self._stack_thread = threading.Thread(target=self._stack_watch, name="early-release-stack", daemon=True)
+        self._stack_thread.start()
+
+    def _stack_watch(self):
+        while not self.stopping and self._early_setting()[0] == "stacked" and self._stack_front() is not None:
+            try:
+                self._stack_tick()
+            except Exception as error:  # noqa: BLE001 - an optional speed-up never stops the broker
+                broker_log("stacked early release work: " + type(error).__name__ + ": " + str(error)[:200])
+            time.sleep(self.EARLY_REVIEW_SECONDS)
+
+    def _stack_front(self):
+        """The running Rust release, else None."""
+        return next((job for job in (self.jobs.get(key) or {} for key in list(self.active_jobs))
+                     if job.get("operation") == "build_deploy" and job.get("status") == "running"), None)
+
+    @staticmethod
+    def _stack_front_settled(front):
+        """Whether the release in front is done with the compile slot, the warm folder and the sidekick: its compile and
+        suite are settled (its warm folder is handed back after both), or it reused a finished build."""
+        return bool(front.get("test_reuse") or front.get("compiler_checkpoint") or (front.get("warm_target") or {}).get("returned"))
+
+    @staticmethod
+    def _stack_images_built(front):
+        """Whether the release in front needs the server for no image build any more (or is over)."""
+        return front.get("status") != "running" or {"api", "loop"} <= set(front.get("image_receipts") or ())
+
+    def _stack_queue(self):
+        """The queued releases of every kind in start order. Caller holds the lock."""
+        # Filtered first: the job map holds thousands of finished records and this runs every EARLY_REVIEW_SECONDS.
+        queued = [job for job in self.jobs.values() if job.get("status") == "queued" and job.get("operation") in RELEASE_OPERATIONS
+                  and job["job_id"] not in self.active_jobs]
+        if len(queued) < 2:
+            return queued
+        first = set(self._install_owner())
+        return sorted(queued, key=lambda value: self._start_order(value, first))
+
+    def _stack_members(self, head, pending, base):
+        """The releases that would build together when head starts (as _merge_form selects them), or head alone."""
+        settings = self._merge_settings() or {}
+        on, size = scheduler_module.merge_policy(settings)
+        if not on or not scheduler_module.merge_eligible(head) or self.task_ui_waivers(head):
+            return [head]
+        members, _ = self._merge_selection(head, pending, base, size, light=scheduler_module.merge_light_size(settings),
+                                           shared=scheduler_module.merge_shared_paths(settings))
+        return members if len(members) > 1 else [head]
+
+    def _stack_tick(self):
+        """Start the early job for what would start next, or cancel it once the queue says something else would."""
+        with self.lock:
+            front = self._stack_front()
+            if front is None or not self._stack_front_settled(front):
+                return None
+            running = self.__dict__.get("_early_running")
+            queue = self._stack_queue()
+            signature = (front["job_id"], front.get("inputs_sha256"), tuple((job["job_id"], job.get("inputs_sha256")) for job in queue))
+            if running is not None and (running.get("signature") == signature or running["event"].is_set()):
+                return None
+            why = self.__dict__.setdefault("_stack_why", {})
+            head = queue[0] if queue else None
+            reason = None
+            if head is None:
+                reason = "nothing is queued behind it"
+            elif head.get("operation") != "build_deploy" or head.get("release_mode") == "stable" or not head.get("isolated"):
+                reason = "another kind of release starts first"
+            elif self._maintenance().get("drained") or self._install_hold() is not None or self._install_owner():
+                reason = "a broker install is waiting or not released yet"
+            if reason is not None:
+                if running is not None:
+                    self._early_cancel(running, "the next release changed: " + reason)
+                if head is not None:
+                    why[head["job_id"]] = reason
+                return None
+            done = self.__dict__.setdefault("_stack_done", {})
+            if running is None and done.get(signature, 0) > time.monotonic():
+                return None
+        base = (self.state / front["job_id"] / "candidate.tar").read_bytes()
+        members = self._stack_members(head, queue, base)
+        ids = [member["job_id"] for member in members]
+        with self.lock:
+            running, last = self.__dict__.get("_early_running"), self.__dict__.get("_early_last") or {}
+            if running is None and last.get("passed") and last.get("front") == front["job_id"] and last.get("members") == ids:
+                return None  # already done for exactly these; the queue only changed behind them
+            if running is not None:
+                if running.get("front") == front["job_id"] and running["members"] == ids:
+                    running["signature"] = signature  # the queue changed behind the same next release
+                else:
+                    self._early_cancel(running, "the next release changed")
+                return None
+            executor = self.runner.executor
+            # Once per queue state, unless the sidekick or the folder copy was only busy: then again in 20 s.
+            done[signature] = float("inf")
+            while len(done) > self.STACK_DONE:
+                done.pop(next(iter(done)))
+            reason = "the sidekick is off or paused" if executor.sidekick({}) is None else executor.early_target_state({}, older=True)[1]
+            if reason is not None:
+                done[signature] = time.monotonic() + 20
+                for member in ids:
+                    why[member] = reason
+                while len(why) > self.STACK_DONE:
+                    why.pop(next(iter(why)))
+                return None
+            handle = {"job_id": str(uuid.uuid4()), "check": None, "front": front["job_id"], "front_inputs": front.get("inputs_sha256"),
+                      "members": ids, "signature": signature, "task": members[0].get("task_id"), "tasks": [m.get("task_id") for m in members],
+                      "cap": members[0].get("compiler_memory_cap") or CONFIG.get("scheduler", {}).get("compiler_memory_default_bytes", 12 * 1024**3),
+                      "inputs": None, "files": {}, "event": threading.Event(), "done": threading.Event(), "images": threading.Event(),
+                      "job": None, "reason": None, "passed": False}
+            self._early_running = handle
+        threading.Thread(target=self._early_run, args=(handle, None), name="early-release", daemon=True).start()
+        return handle
+
+    def _stack_source(self, handle):
+        """The source the next release will build once the one in front is live, by the function its start uses."""
+        base = (self.state / handle["front"] / "candidate.tar").read_bytes()
+        if context_digest(base)[0] != handle["front_inputs"]:
+            raise executor_module.EarlyReleaseUnused("the source of the release in front changed")
+        members = [self.jobs[key] for key in handle["members"]]
+        return self._merge_candidate(members, base, self._stack_checkout(self.jobs[handle["front"]], base))[0]
+
+    def _stack_checkout(self, front, base):
+        """The checkout as it will be when the release in front is live. A release start takes live files (settings,
+        ability JSON, skills) from the checkout, and the running release has not written its own there yet."""
+        checkout = self._checkout_live()
+        if checkout is None:
+            raise executor_module.EarlyReleaseUnused("the checkout could not be read")
+        entries, ahead = release.entries(checkout, context_digest), release.entries(base, context_digest)
+        for path in front.get("changed_paths") or ():
+            if path in ahead:
+                entries[path] = ahead[path]
+            else:
+                entries.pop(path, None)
+        return release.archive(entries, context_digest)
+
+    def _stack_unwanted(self, handle):
+        """Why a stacked early job should stop, else None. Caller holds the lock."""
+        if self._maintenance().get("drained") or self._install_hold() is not None or self._install_owner():
+            return "a broker install is waiting or not released yet"
+        front = self.jobs.get(handle["front"]) or {}
+        if front.get("status") not in ("running", "completed") or front.get("cancel_request"):
+            return "the release in front of it ended %s" % front.get("status")
+        if front.get("inputs_sha256") != handle["front_inputs"]:
+            return "the source of the release in front changed"
+        members = set(handle["members"])
+        groups = {(self.jobs[key].get("merge") or {}).get("group") for key in members if key in self.jobs} - {None}
+        if any((self.jobs.get(key) or {}).get("status") not in ("queued", "running") for key in members):
+            return "the release it was made for ended or left the queue"
+        for job in self.jobs.values():
+            if (job.get("operation") in RELEASE_OPERATIONS and job.get("status") == "running" and job["job_id"] != handle["front"]
+                    and job["job_id"] not in members | groups and not job.get("batch_parent")):
+                return "release %s of task %s started instead" % (job["job_id"][:8], job.get("task_id"))
+        return None
 
     def _early_difference(self, handle, job):
         """Which files of the release's source differ from what the early job built."""

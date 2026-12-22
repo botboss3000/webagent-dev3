@@ -3164,7 +3164,9 @@ inputs being released: same source digest, dependencies, compiler recipe, featur
 mismatch or doubt means the release compiles and tests itself as it always does. Early work never changes what a
 release requires, only where the evidence comes from.
 
-`scheduler.early_release_work` (`off` by default, or `on`; read live). When a check sent with `then_release` starts,
+`scheduler.early_release_work` (`off` by default, `on` or `stacked`; read live). `stacked` is described below.
+
+With `on`, when a check sent with `then_release` starts,
 the broker also runs that release's own compile-and-test step (`Executor._engine`, unchanged recipe) as a separate job
 (`check_task: early_release`): the optimized compile on this server, the full suite and the core-features check on the
 sidekick. The check's own compiles then run here.
@@ -3195,7 +3197,30 @@ What a person sees: on the check, `early_release {state, job_id, reason, failing
 `early_release {decision: used|compile_used|not_used, compile, tests, waited_seconds, job_id, reason}`. `reason` is in
 plain words whenever something was not used. (`early_work` on a release is something else: its background UI tests and
 rollback save.) Releases that compile nothing have no such field. Design: control project
-`work/broker-monitoring/design-early-release-work.md`. Stage 2 (next in line, merged builds) is not built.
+`work/broker-monitoring/design-early-release-work.md`.
+
+**`stacked`: the next release in line (trial).** Only this, not the job beside a check. While a Rust release runs, the
+release that would start next (or the merged set, `_stack_members`) is compiled and tested on the running release's
+`candidate.tar`, which becomes the live source when that release finishes. Direct and checked releases alike; a merged
+set gets one run. The record, the evidence checks, the bounded wait and the `early_release` field are the ones above.
+
+- **Source** (`_stack_source`): `_merge_candidate` on the front release's candidate. Live files (settings, ability
+  JSON, skills) come from the checkout at a release start, so the front release's own changed files are laid over the
+  checkout snapshot first. If anything else goes live in between, the source differs and the tests are not used.
+- **Start**: the suite half once the front release's compile and suite are settled (its warm folder is handed back);
+  the compile only after its last image is built. Every server step of the job runs at the lowest CPU shares
+  (`release_cpu_shares`). A release's own path is unchanged.
+- **Stop**: another release would start next or the merged set changed (then a new run for the new target), the front
+  release does not complete, a target leaves the queue, a broker install waits, the setting changes, a restart. Its own
+  target starting is no reason to stop: that release waits for it.
+- **Folder**: a backup copy one build older than the warm folder will do, since the front release has just returned that
+  folder and its fresh copy takes 50 to 88 s. The result replaces the warm folder it started beside, never one a build
+  returned later. A third release in a row then finds this job's folder as the warm one, with a backup.
+- **While `stacked` is set, `merge_precheck` and `compile_ahead` start nothing**: all three want the sidekick at the same
+  moment. The cost: a merged set that fails is found out in its own build instead of ahead of it, and no verdict splits
+  it beforehand. With any other value both work as configured.
+
+Design: `work/broker-monitoring/design-early-release-stage2.md`.
 
 ### Merge wait
 

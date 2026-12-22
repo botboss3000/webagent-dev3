@@ -256,9 +256,10 @@ def validate(value,newer_keys=()):
  # Kept compile folders for checks (executor.warm_check_take): 0 (default) is off and every check compiles cold as
  # before; N keeps up to N folders, never more than checks can run at once (max_rust_checks).
  if type(policy.get("warm_check_targets",0))is not int or not 0<=policy.get("warm_check_targets",0)<=policy.get("max_rust_checks",4):raise ValueError("Invalid scheduler policy: warm_check_targets")
- # README "Early release work" (trial): "off" (default) or "on"; a release waits at most early_release_wait_seconds for
+ # README "Early release work" (trial): "off" (default), "on" (stage 1, beside a then_release check) or "stacked"
+ # (stage 2, for the release queued behind a running one); a release waits at most early_release_wait_seconds for
  # a running early job on its own inputs (0: never waits).
- if policy.get("early_release_work","off")not in("off","on"):raise ValueError("Invalid scheduler policy: early_release_work")
+ if policy.get("early_release_work","off")not in("off","on","stacked"):raise ValueError("Invalid scheduler policy: early_release_work")
  if type(policy.get("early_release_wait_seconds",300))is not int or not 0<=policy.get("early_release_wait_seconds",300)<=1800:raise ValueError("Invalid scheduler policy: early_release_wait_seconds")
  # Broker sidekick for the Rust test half (executor.sidekick_test_half); off unless the installation names one.
  # "remote_tests" is its name before the rename, still accepted so existing installation files load.

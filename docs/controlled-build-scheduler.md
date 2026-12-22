@@ -43,7 +43,7 @@ Manual queue order (user request 2026-12-20): `buildctl queue move|bump JOB fron
 
 Compile ahead (`scheduler.sidekick.compile_ahead`: `off` by default, `observe` or `on`; read at broker start, so a change needs an idle broker restart): while a build holds the slot and its own test half has left the sidekick, the release (or merged set) that would start next is compiled there, optimised, on top of the running build's candidate, with the exact deployed recipe and image. The binaries are stored under a key bound to the exact source, recipe, compile environment and dependencies. With `on` that release adopts them at its compile step only when its own captured source gives the same key, and every proof after the compile runs unchanged on them; with `observe` it compiles here as before and the two results are compared and recorded, so nothing built on the sidekick is deployed. Otherwise, including when the running build fails, it compiles on the server as before. On the sidekick a release's test half pre-empts compile ahead, which pre-empts checks and the merged precheck. Details: `build-service/README.md` "Compile ahead (off by default)".
 
-Early release work (trial; `scheduler.early_release_work`, `off` by default, read live): when a check sent with
+Early release work (trial; `scheduler.early_release_work`, `off` by default, `on` or `stacked`, read live). `on`: when a check sent with
 `then_release` starts, the broker also runs that release's own compile-and-test step as a separate job, the optimized
 compile on the server and the full suite on the sidekick. The release then finds the finished record through its usual
 evidence checks. Nothing goes live unless the full suite passed and the binaries were compiled on exactly the released
@@ -52,6 +52,11 @@ inputs at most `scheduler.early_release_wait_seconds` (default 300). The job hol
 other release or a broker install, and works on the backup copy of the warm release folder. The release's
 `early_release` field says what was used, or why not. With the setting on or off, the test evidence now also names the
 sidekick program, so the first release after that install that reuses a kept compile replays its tests once.
+`stacked`: while a Rust release runs, the release or merged set that would start next is compiled and tested on that
+release's own source instead, starting when the running release's compile and suite are settled, with the compile
+waiting for its last image and at the lowest CPU shares. It is cancelled when something else would start next or the
+running release fails. While `stacked` is set, `merge_precheck` and `compile_ahead` start nothing; the cost is that a
+failing merged set is found in its own build, not ahead of it.
 
 Memory pressure headroom (`scheduler.memory_pressure_headroom_factor`, 0-8, default 0, live value 2 since
 12-21): with a factor set, memory pressure stops or holds work only while free memory is under that many times the
