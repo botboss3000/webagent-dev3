@@ -1179,6 +1179,30 @@ class HostFocusedVerificationTests(unittest.TestCase):
             self.worker.phase=zero
             with self.assertRaisesRegex(ValueError,"Zero matched assertions"):self.run_focus()
             self.assertEqual(len(self.calls),1);self.assertEqual(self.job["focused_verification"]["status"],"failed")
+    def package_job(self):
+        (self.output/"dependency-metadata.json").write_text('{"packages":[{"source":null,"name":"empty-host","manifest_path":"/build/crates/empty/Cargo.toml"}]}')
+        self.job["changed_paths"]=["v3/crates/empty/src/lib.rs"]
+    def test_package_without_tests_passes_and_is_recorded(self):
+        self.package_job();empty="running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+        self.worker.phase=lambda *args:empty+empty
+        log=self.run_focus();proof=self.job["focused_verification"]
+        self.assertEqual(proof["status"],"passed");run=proof["runs"][0]
+        self.assertEqual((run["package"],run["status"],run["matched"],run["no_tests"]),("empty-host","passed",0,True))
+        self.assertIn("Package empty-host has no tests",log);self.assertIn("required workspace suite follows",log)
+    def test_package_zero_results_that_are_not_empty_still_fail(self):
+        self.package_job()
+        for log in ["compiled successfully","test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out",
+                    "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out",
+                    "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\ntest result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out"]:
+            self.worker.phase=lambda *args,log=log:log
+            with self.assertRaisesRegex(ValueError,"Zero matched assertions"):self.run_focus()
+            self.assertNotIn("no_tests",self.job["focused_verification"]["runs"][0])
+        self.worker.phase=lambda *args:"test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out"
+        with self.assertRaises(ValueError):self.run_focus()
+        self.assertEqual(self.job["focused_verification"]["status"],"failed")
+    def test_registered_exact_test_with_empty_result_still_fails(self):
+        self.worker.phase=lambda *args:"test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+        with self.assertRaisesRegex(ValueError,"Zero matched assertions"):self.run_focus()
     def test_content_and_mode_mutation_reject_successful_assertions(self):
         path=self.source/"v3/config/prompts.json";original=path.read_bytes();mode=path.stat().st_mode&0o777
         for mutation in [lambda:path.write_bytes(b"changed"),lambda:path.chmod(mode^0o100)]:

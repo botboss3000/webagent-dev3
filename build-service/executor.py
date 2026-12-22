@@ -2078,7 +2078,13 @@ class Executor:
                     counts=re.findall(r"test result: ok\. ([0-9]+) passed; ([0-9]+) failed",log[-1024*1024:])
                     entry["matched"]=sum(int(passed)for passed,failed in counts)
                     if any(int(failed)for passed,failed in counts):raise ValueError("Test summary reports failed assertions")
-                    if not entry["matched"]:raise ValueError("Zero matched assertions for registered selection")
+                    # A whole-package entry whose programs all report 0 passed/failed/ignored/filtered out has no tests:
+                    # record it and carry on (the required workspace suite still follows). Exact tests, missing result
+                    # lines and ignored or filtered-out-only results stay failures below.
+                    empty=re.findall(r"test result: ok\. 0 passed; 0 failed; 0 ignored; [0-9]+ measured; 0 filtered out",log[-1024*1024:])
+                    if not entry["matched"]and "test"not in item and counts and len(empty)==len(counts)and "test result: FAILED"not in log:
+                        entry["no_tests"]=True
+                    elif not entry["matched"]:raise ValueError("Zero matched assertions for registered selection")
                     if "test"in item and entry["matched"]!=1:raise ValueError("Exact registered test count differs from one")
                     if not unchanged():raise ValueError("Focused test changed captured inputs, including file modes")
                     entry.update(status="passed",inputs_unchanged=True)
@@ -2097,7 +2103,8 @@ class Executor:
                     if not entry["inputs_unchanged"]:entry["status"]="input_mutated";proof["status"]="failed"
                     progress(job)
             if plan:proof["status"]="passed"
-            return "Fail-fast registered checks complete; required workspace suite follows.\n"
+            empty="".join("Package "+run["package"]+" has no tests; nothing to run in focused verification.\n"for run in proof["runs"]if run.get("no_tests"))
+            return empty+"Fail-fast registered checks complete; required workspace suite follows.\n"
         except BaseException:
             if proof["status"]=="running":proof["status"]="failed"
             raise
