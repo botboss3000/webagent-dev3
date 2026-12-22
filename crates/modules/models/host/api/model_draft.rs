@@ -8,11 +8,11 @@ use crate::model_selection::ModelSelectionStoreExt;
 use crate::model_selection::{AgentModels, Catalog, ModelRole, Retired};
 use crate::platform_catalog::PlatformModelsStoreExt;
 use crate::store::StoreRootExt;
-use webagent_app_models::ModelsAppExt;
 use crate::{Api, ApiError, App, State};
 use axum::{extract::Path, http::StatusCode, Extension, Json};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use webagent_app_models::ModelsAppExt;
 use webagent_models::compaction::{self, AppDefaults, EntryDetails, ModelDraft};
 use webagent_models::model_draft::{self, StoredDraft};
 use webagent_models::platform_catalog::Snapshot;
@@ -120,7 +120,8 @@ async fn fixed_tokens(app: &App, identity: &Value, agent: &str) -> Result<usize,
 
 fn app_defaults(defaults: &crate::context_compaction::Config) -> AppDefaults {
     AppDefaults {
-        tail_tokens: defaults.tail_tokens,
+        tail_percent: defaults.tail_percent,
+        tail_floor_tokens: defaults.tail_floor_tokens,
         summary_tokens: defaults.summary_tokens,
         output_tokens: defaults.output_tokens,
         summary_reserve_tokens: defaults.summary_reserve_bytes
@@ -170,7 +171,7 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
             draft.roster.compaction.get(id),
             window,
             defaults.output_tokens,
-            draft.compaction.trigger_percent,
+            &draft.compaction,
         );
         let provider_cache = catalog
             .entries
@@ -231,16 +232,17 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
         // The live setup, so the page can list and undo each change from it.
         "published": live.draft,
         "models": models,
-        // The four sizes the policy keeps in bytes show as tokens, like the draft's.
-        "defaults": {"trigger_percent":compaction::DEFAULT_TRIGGER_PERCENT,"tail_tokens":config.tail_tokens,"tail_percent":config.tail_percent,
-            "tail_floor_tokens":config.tail_floor_tokens,"summary_tokens":config.summary_tokens,
+        // The sizes the policy keeps in bytes show as tokens, like the draft's. A blank
+        // ceiling is each model's own limit; the card draws its bar to the largest of them.
+        "defaults": {"trigger_percent":compaction::DEFAULT_TRIGGER_PERCENT,
+            "ceiling_tokens":windows.values().filter_map(|window| window.context_tokens).max(),
+            "output_tokens":config.output_tokens.unwrap_or(compaction::DEFAULT_OUTPUT_TOKENS),
+            "tail_percent":config.tail_percent,"tail_floor_tokens":config.tail_floor_tokens,
+            "summary_tokens":config.summary_tokens,
             "max_summary_tokens":config.max_summary_bytes / compaction::SETTING_BYTES_PER_TOKEN,
             "summary_reserve_tokens":config.summary_reserve_bytes / compaction::SETTING_BYTES_PER_TOKEN,
-            "merge_tokens":config.merge_tokens,"merge_percent":config.merge_percent,
-            "min_fold_tokens":config.min_fold_tokens,
-            "max_source_tokens":config.max_source_bytes / compaction::SETTING_BYTES_PER_TOKEN,
-            "tool_result_preview_tokens":config.tool_result_preview_bytes / compaction::SETTING_BYTES_PER_TOKEN,
-            "output_tokens":config.output_tokens},
+            "merge_percent":config.merge_percent,"merge_floor_tokens":config.merge_floor_tokens,
+            "min_fold_tokens":config.min_fold_tokens},
         "fixed_tokens": fixed,
         "problems": problems,
         "can_publish": stored.is_some() && !stale && problems.is_empty(),
@@ -274,6 +276,11 @@ pub(super) async fn save(
     draft.roster.owner_id = live.draft.roster.owner_id.clone();
     draft.roster.revision = live.revision();
     draft.roster.prune_references();
+    // A row's own ceiling and output are agent-wide settings now: drop any a client sends.
+    for row in draft.roster.compaction.values_mut() {
+        *row = std::mem::take(row).agent_row();
+    }
+    draft.roster.compaction.retain(|_, row| !row.is_blank());
     draft
         .compaction
         .validate()
@@ -718,7 +725,8 @@ mod tests {
         draft["roster"]["aliases"] = json!({});
         draft["roster"]["compaction"] =
             json!({"two":{"trigger_tokens":100_000,"summarizer":"compaction"}});
-        draft["compaction"] = json!({"tail_tokens":30_000,"fold_when_cache_lost":false});
+        draft["compaction"] = json!({"tail_floor_tokens":30_000,"ceiling_tokens":400_000,
+            "fold_when_cache_lost":false});
         let saved = put(&app, 1, &draft).await.unwrap();
         assert_eq!(saved["can_publish"], true, "{saved}");
         let published = send(&app, 2, publish_action).await.unwrap();
@@ -742,7 +750,8 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(thresholds.tail_tokens, 30_000);
+        assert_eq!(thresholds.tail_floor_tokens, Some(30_000));
+        assert_eq!(thresholds.ceiling_tokens, Some(400_000));
         assert!(!thresholds.fold_when_cache_lost);
         assert!(send(&app, 2, publish_action).await.is_err(), "nothing left");
     }

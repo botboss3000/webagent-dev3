@@ -784,3 +784,79 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
 .ac-pm-action:disabled { opacity: 0.5; cursor: default; }
 .ac-pm-danger { color: var(--danger); }
 .ac-pm-danger[data-armed="1"] { background: var(--danger-soft); }
+
+/* ADD-TOGGLE: "Add a model" / "Hide new model panel" at the left of the table's footer. */
+.mt-add-toggle {
+  border: none; background: transparent; padding: 2px 0; margin: 0;
+  color: var(--accent); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.mt-add-toggle:hover { text-decoration: underline; }
+.mt-add-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* One box for the models list and the add panel: the box draws the border, corners, background
+   and shadow; the two lists inside draw none (beating the settings look, which boxes every list),
+   and while the panel shows they meet square with one hairline between them. */
+.mt-unified {
+  --mt-r: var(--look-radius-sm, 10px);
+  --mt-bw: var(--border-width, 1px);
+  --mt-in-r: calc(var(--mt-r) - var(--mt-bw));
+  border: var(--mt-bw) solid var(--border);
+  border-radius: var(--mt-r);
+  background: var(--look-card-bg, var(--bg-elev));
+  box-shadow: var(--look-card-shadow, none);
+}
+.agent-look .mt-unified { --mt-bw: 0px; border: 0; }
+.mt-unified.mt-unified.mt-unified > .ac-list.ac-model-config.ac-model-saved-list,
+.mt-unified.mt-unified.mt-unified .mt-add-slide-inner > .ac-list.ac-model-config {
+  border: 0; box-shadow: none; background: transparent; border-radius: var(--mt-in-r);
+}
+.mt-unified.mt-unified.mt-unified.is-joined:not(.mt-add-only) > .ac-list.ac-model-config.ac-model-saved-list {
+  border-radius: var(--mt-in-r) var(--mt-in-r) 0 0;
+}
+.mt-unified.is-joined:not(.mt-add-only) > .ac-model-saved-list > :last-child {
+  border-bottom-left-radius: 0; border-bottom-right-radius: 0;
+}
+.mt-unified.mt-unified.mt-unified.is-joined:not(.mt-add-only) .mt-add-slide-inner > .ac-list.ac-model-config {
+  border-radius: 0 0 var(--mt-in-r) var(--mt-in-r);
+}
+.mt-unified.is-joined:not(.mt-add-only) .mt-add-slide-inner > .ac-list > :first-child {
+  border-top-left-radius: 0; border-top-right-radius: 0;
+}
+/* The add panel slides open: its height grows from 0 to its content while it fades in. */
+.mt-add-slide {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 280ms cubic-bezier(.2, .7, .2, 1), opacity 200ms ease;
+}
+.mt-add-slide.is-open { grid-template-rows: 1fr; opacity: 1; }
+.mt-add-slide-inner { min-height: 0; overflow: hidden; }
+.mt-add-slide.is-open.is-settled > .mt-add-slide-inner { overflow: visible; }
+.mt-add-slide > .mt-add-slide-inner > .ac-list {
+  transform: translateY(-8px);
+  transition: transform 280ms cubic-bezier(.2, .7, .2, 1);
+}
+.mt-add-slide.is-open > .mt-add-slide-inner > .ac-list { transform: none; }
+.mt-unified.is-joined:not(.mt-add-only) > .mt-add-slide { border-top: var(--border-width) solid var(--border); }
+.mt-add-slide.mt-add-instant, .mt-add-slide.mt-add-instant > .mt-add-slide-inner > .ac-list { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .mt-add-slide, .mt-add-slide > .mt-add-slide-inner > .ac-list { transition: none; }
+}
+
+/* PROVIDER-VIEW: the header's "Models / Providers" switch. The list holds both kinds of row and
+   shows one kind at a time; the view not shown is the link. */
+.ac-model-saved-list > .mt-provider-row,
+.ac-model-saved-list.mt-view-providers > .ac-saved-injected[data-mt-uid] { display: none; }
+.ac-model-saved-list.mt-view-providers > .mt-provider-row { display: block; }
+.mt-view-btn {
+  border: none; background: transparent; padding: 4px 0; margin: 0;
+  color: var(--accent); font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px;
+  -webkit-tap-highlight-color: transparent;
+}
+.mt-view-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.mt-view-btn.is-current { color: var(--fg-1); text-decoration: none; cursor: default; }
+.mt-provider-meta { display: block; font-size: 11px; color: var(--fg-3); white-space: normal; overflow-wrap: anywhere; }
+.mt-provider-ok { color: var(--success); }
+.mt-provider-off { color: var(--danger); }

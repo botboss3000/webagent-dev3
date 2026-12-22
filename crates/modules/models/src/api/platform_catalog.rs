@@ -143,7 +143,7 @@ fn draft_limits(roster: Option<&Roster>) -> Value {
             None,
             &window.clone().with_catalog(Some(&entry.compaction)),
             output,
-            None,
+            &compaction::AgentCompaction::default(),
         );
         models.insert(
             entry.id.clone(),

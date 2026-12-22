@@ -110,12 +110,13 @@ export function draftedEntries(view) {
   return ids;
 }
 
-/** Mounts the shelf for the adapter's draft actions; `onChanged` reloads the page's setup. */
-export function mountDraftShelf(host, draft, {onChanged}) {
+/** Mounts the shelf for the adapter's draft actions; `onChanged` reloads the page's setup and
+ * `flush` sends an edit still waiting to be saved, so Save, Reset and undo include it. */
+export function mountDraftShelf(host, draft, {onChanged, flush = () => {}}) {
   const shelf = mountSaveShelf(host, {
     leavePrompt: 'This agent has unsaved model changes. They stay as a draft. Leave the page?',
-    onSave: async () => { await draft.publish(); await onChanged(); },
-    onReset: async () => { await draft.discard(); await onChanged(); },
+    onSave: async () => { await flush(); await draft.publish(); await onChanged(); },
+    onReset: async () => { await flush(); await draft.discard(); await onChanged(); },
   });
   function update() {
     const view = draft.view();

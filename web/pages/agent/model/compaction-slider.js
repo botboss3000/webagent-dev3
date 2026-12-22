@@ -1,0 +1,542 @@
+'use strict';
+// The agent Model page's Context compaction card as one universal slider. The agent sets one
+// token ceiling and one output reservation here, for every model. The bar runs from 0 to that
+// ceiling, smaller on the left and bigger on the right: the fixed context (instructions, skills
+// and tools), summary blocks, older history and the verbatim tail up to the summary trigger; then
+// what a call adds on top of the request: the output reservation (draggable) and the fixed
+// safety margin; then, up to the ceiling, the room the conversation can still grow into while the
+// background summary is written. Each region opens its settings and a one-line tooltip. The merge threshold, verbatim tail and summary trigger are shares of it, so one bar holds for every
+// model whose own limit reaches the ceiling. A model with a lower limit gets a notice: on it the
+// ceiling drops to its limit and the shares are taken of that. Markers: summary blocks (merge
+// threshold), verbatim tail, summary trigger and output reservation; the ceiling is the bar's end. Picking a marker
+// opens its settings under the bar; at rest only the bar shows. A drag or a field edits a local
+// copy at once and saves the whole draft shortly after (draft.save).
+// API: mountCompactionCard(host, draft, {canManage}) → {refresh, tint, flush, select}.
+//
+// The rules are the server's (`webagent_models::compaction::limits` and `Config::tail` /
+// `merge_threshold`): a model's ceiling is the agent's held at its own limit, its output the
+// agent's held at its maximum, its trigger a share of its ceiling stopped at its fold point,
+// and the tail and merge threshold shares of its ceiling with a token floor and no cap. This
+// card repeats them only to draw the bar and its notices; the draft view's limits are the
+// record.
+
+import { tipAnchor } from '../../../components/tooltip/tooltip.js';
+import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
+
+const CSS = new URL('./compaction-slider.css', import.meta.url).href;
+const FOLD_PERCENT = 98;
+// Code defaults behind the app file (draft.view().defaults normally supplies these).
+const FALLBACK = {trigger_percent: 60, tail_percent: 15, tail_floor_tokens: 8000, summary_tokens: 8000,
+  max_summary_tokens: 16384, summary_reserve_tokens: 12288, merge_percent: 15, merge_floor_tokens: 8000, min_fold_tokens: 8000,
+  ceiling_tokens: 400000, output_tokens: 64000};
+const KEEP_DEFAULT = {enabled: false, limit_minutes: 240, completed: true, needs_input: true, stopped: false, error: false};
+const SAVE_DELAY = 350;
+const LANE = 26, BAR_H = 26;
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const fmt = (n) => Math.round(n).toLocaleString();
+const pct = (n) => parseFloat(n.toFixed(1)) + '%';
+const short = (n) => n >= 1e6 ? parseFloat((n / 1e6).toFixed(2)) + 'M' : n >= 1000 ? parseFloat((n / 1000).toFixed(1)) + 'k' : String(Math.round(n));
+const round = (n, step = 1000) => Math.round(n / step) * step;
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const clone = (v) => structuredClone(v ?? {});
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+function attachStyles() {
+  if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: CSS}));
+}
+
+/** The slider Context compaction card. `draft` is the adapter's draft actions. */
+export function mountCompactionCard(host, draft, {canManage}) {
+  attachStyles();
+  const disabled = !canManage;
+  const el = h('section', 'mcs');
+  el.setAttribute('aria-label', 'Context compaction');
+  host.append(el);
+
+  // ---- Local copy of the agent-wide settings the card edits. ----
+  let local = {};
+  let selected = null, timer = null, saving = null, dragging = false;
+  const view = () => draft.view() || {};
+  // A default the server leaves null (no model with a known window yet) takes the fallback.
+  const defaults = () => ({...FALLBACK, ...Object.fromEntries(Object.entries(view().defaults || {}).filter(([, v]) => v != null))});
+  const publishedC = () => view().published?.compaction || {};
+  const models = () => (draft.roster()?.entry_ids || []).filter((id) => view().models?.[id]);
+  const info = (id) => view().models?.[id] || {};
+  const name = (id) => draft.modelName?.(id) || info(id).name || id;
+  const pull = () => { local = clone(view().draft?.compaction); };
+  const agent = (k) => local[k] ?? defaults()[k];
+  // The room kept for a new summary: a larger block maximum with no reserve of its own raises it.
+  const reserve = () => local.summary_reserve_tokens ?? Math.min(20480, Math.max(defaults().summary_reserve_tokens, local.max_summary_tokens ?? 0));
+  const fixed = () => view().fixed_tokens || 0;
+  const rows = () => view().draft?.roster?.compaction || {};
+
+  // ---- The agent's ceiling and output, the shares on the bar, and what they come to per model. ----
+  const ceilingAll = () => agent('ceiling_tokens');
+  // The largest output that still leaves the trigger at or below the fold point.
+  const outputMax = () => { const C = ceilingAll(); return Math.max(1024, Math.min(C - 16384, Math.floor(C - C * agent('trigger_percent') / 100 / (FOLD_PERCENT / 100)))); };
+  const outputAll = () => clamp(agent('output_tokens'), 1024, Math.max(1024, ceilingAll() - 16384));
+  function shares() {
+    const C = ceilingAll(), O = outputAll(), out = O / C * 100, fold = (100 - out) * FOLD_PERCENT / 100;
+    const trigger = Math.min(agent('trigger_percent'), fold);
+    // The safety margin: the part of the room for input past the fold point.
+    const margin = (100 - out) - fold;
+    return {C, O, out, margin, room: Math.max(0, fold - trigger), fixed: Math.min(fixed() / C * 100, 100), input: 100 - out, fold, trigger: Math.min(agent('trigger_percent'), fold), tail: agent('tail_percent'), merge: agent('merge_percent')};
+  }
+  /** Proposed limits for one model: the agent's ceiling held at the model's limit, the agent's
+   *  output held at the model's maximum output, every share taken of that ceiling. A row's own
+   *  trigger still overrides the trigger share, then the Model Catalog's, held at the fold
+   *  point once the agent sets its own ceiling or output. */
+  function limits(id) {
+    const m = info(id), row = rows()[id] || {};
+    const window = m.context_tokens;
+    const ceiling = Math.min(ceilingAll(), window || Infinity);
+    const output = Math.max(1024, Math.min(outputAll(), m.max_output_tokens ?? Infinity, m.catalog?.output_tokens ?? Infinity, ceiling - 16384));
+    const input = ceiling - output, S = shares();
+    const fold = Math.floor(input * FOLD_PERCENT / 100);
+    // The trigger share stops at the model's fold point (its limit minus the output reservation
+    // and the 2% margin), so a smaller model starts its summary there instead.
+    const triggerShare = Math.floor(ceiling * agent('trigger_percent') / 100);
+    const agentLimits = local.ceiling_tokens != null || local.output_tokens != null;
+    const catalogTrigger = m.catalog?.trigger_tokens;
+    const inherited = catalogTrigger == null ? Math.min(triggerShare, fold) : agentLimits ? Math.min(catalogTrigger, fold) : catalogTrigger;
+    const trigger = row.trigger_tokens ?? inherited;
+    // Each share has a token minimum behind it: a small ceiling still keeps a useful tail and merge threshold.
+    const tailRaw = Math.floor(ceiling * S.tail / 100), mergeRaw = Math.floor(ceiling * S.merge / 100);
+    return {window, ceiling, ceilingReduced: ceiling < ceilingAll(), output, outputReduced: output < outputAll(),
+      input, fold, trigger, triggerShare, ownTrigger: row.trigger_tokens != null, triggerLowered: row.trigger_tokens == null && catalogTrigger == null && triggerShare > fold,
+      tailRaw, tail: Math.max(tailRaw, agent('tail_floor_tokens')), mergeRaw, merge: Math.max(mergeRaw, agent('merge_floor_tokens'), 1)};
+  }
+  // The publish checks, per model, on the proposed limits.
+  function problems(id) {
+    const L = limits(id), n = name(id), out = [];
+    const floor = L.tail + agent('summary_tokens');
+    if (L.trigger <= floor) out.push(`${n}: the summary trigger (${fmt(L.trigger)}) must be above the verbatim tail plus the summary allowance (${fmt(floor)}).`);
+    else if (L.trigger > L.fold) out.push(`${n}: the summary trigger (${fmt(L.trigger)}) must not be above ${fmt(L.fold)}, where the run stops to fold.`);
+    const needed = fixed() + floor + reserve() + L.output;
+    if (needed > L.ceiling) out.push(`${n}: instructions, skills and tools (${fmt(fixed())}) plus the verbatim tail, summary allowance, summary reserve and output reservation need ${fmt(needed)} tokens, more than its ${fmt(L.ceiling)}-token ceiling.`);
+    return out;
+  }
+
+  // ---- Saving: edits land locally at once; the whole draft saves after a short pause. ----
+  function changed() { render(); schedule(); }
+  function schedule() { clearTimeout(timer); timer = setTimeout(flush, SAVE_DELAY); }
+  // Resolves once the edit is saved, or at once when there is none.
+  function flush() {
+    clearTimeout(timer); timer = null;
+    const d = view().draft;
+    if (!d || same(d.compaction, local)) return saving;
+    status.textContent = '';
+    const next = structuredClone(d);
+    next.compaction = clone(local);
+    const run = saving = Promise.resolve(draft.save(next)).catch((error) => { status.textContent = error?.message || 'Could not save.'; })
+      .finally(() => { if (saving === run) { saving = null; if (!timer && !dragging) { pull(); render(); } } });
+    return run;
+  }
+  const busy = () => timer != null || saving != null || dragging;
+  function setAgent(k, v) { if (v == null) delete local[k]; else local[k] = v; changed(); }
+  const keep = () => ({...KEEP_DEFAULT, ...(local.keep_alive || {})});
+  const setKeep = (k, v) => { local.keep_alive = {...keep(), [k]: v}; changed(); };
+
+  // ---- Markers: positions and drags in percent of the ceiling. ----
+  const MARKERS = {
+    merge: {label: 'Summary blocks', panel: 'merge', side: 'down', pos: (S) => S.fixed + S.merge, tag: (S) => `Summaries ${pct(S.merge)}`,
+      drag: (p, S) => setAgent('merge_percent', clamp(Math.round(p - S.fixed), 1, 90)),
+      nudge: (d) => setAgent('merge_percent', clamp(agent('merge_percent') + d, 1, 90))},
+    tail: {label: 'Verbatim tail', panel: 'conversation', side: 'down', flip: true, pos: (S) => S.trigger - S.tail, tag: (S) => `Tail ${pct(S.tail)}`,
+      drag: (p, S) => setAgent('tail_percent', clamp(Math.round(S.trigger - p), 1, 90)),
+      nudge: (d) => setAgent('tail_percent', clamp(agent('tail_percent') + d, 1, 90))},
+    trigger: {label: 'Summary trigger', panel: 'conversation', side: 'up', pos: (S) => S.trigger, tag: (S) => `Trigger ${pct(S.trigger)}`,
+      drag: (p, S) => setAgent('trigger_percent', clamp(Math.round(p), 10, Math.floor(S.fold))),
+      nudge: (d) => setAgent('trigger_percent', clamp(agent('trigger_percent') + d, 10, Math.floor(shares().fold)))},
+    output: {label: 'Output reservation', panel: 'output', side: 'up', pos: (S) => S.trigger + S.out, tag: (S) => `Output ${short(S.O)}`,
+      drag: (p, S) => setAgent('output_tokens', clamp(round((p - S.trigger) / 100 * S.C), 1024, outputMax())),
+      nudge: (d) => setAgent('output_tokens', clamp(outputAll() + d * 1000, 1024, outputMax()))},
+  };
+  // The bar's regions, left to right: class, name, the settings panel it opens (none for the
+  // margin), a one-line tooltip, and its extent in percent of the ceiling.
+  const REGIONS = [
+    {key: 'fixed', cls: 'is-fixed', label: 'Instructions, skills and tools', panel: 'fixed',
+      tip: 'Instructions, skills and tool definitions sent on every call; compaction never folds them.',
+      at: (S) => [0, S.fixed]},
+    {key: 'summary', cls: 'is-summary', label: 'Summary blocks', panel: 'merge',
+      tip: 'Summaries of folded history; past the merge threshold the oldest merge into one.',
+      at: (S) => [S.fixed, S.fixed + S.merge]},
+    {key: 'hist', cls: 'is-hist', label: 'Older history', panel: 'conversation',
+      tip: 'Older conversation that the next summary folds away.',
+      at: (S) => [S.fixed + S.merge, S.trigger - S.tail]},
+    {key: 'tail', cls: 'is-tail', label: 'Verbatim tail', panel: 'conversation',
+      tip: 'Recent conversation that every fold keeps word for word.',
+      at: (S) => [Math.max(S.fixed + S.merge, S.trigger - S.tail), S.trigger]},
+    {key: 'output', cls: 'is-output', label: 'Output reservation', panel: 'output',
+      tip: 'Room kept on every call for the model’s reply.',
+      at: (S) => [S.trigger, S.trigger + S.out]},
+    {key: 'margin', cls: 'is-margin', label: 'Safety margin', panel: null,
+      tip: `A fixed safety margin of ${100 - FOLD_PERCENT}% of the room for input, in case the token estimate runs low; it can’t be changed.`,
+      at: (S) => [S.trigger + S.out, S.trigger + S.out + S.margin]},
+    {key: 'room', cls: 'is-room', label: 'Room to grow', panel: 'ceiling',
+      tip: 'Room the conversation can still grow into while the background summary is written; the run stops to fold when it runs out.',
+      at: (S) => [S.trigger + S.out + S.margin, 100]},
+  ];
+
+  // ---- Frame ----
+  const head = h('div', 'mcs-head');
+  head.append(h('h4', 'mcs-title', 'Context compaction'));
+  const cacheBtn = h('button', 'mcs-chip', 'Keep-alive'); cacheBtn.type = 'button';
+  cacheBtn.addEventListener('click', (event) => { requestTouchVibration(event); select(selected === 'cache' ? null : 'cache'); });
+  head.append(cacheBtn);
+  const hint = h('p', 'ac-hint', 'One ceiling and output reservation for every model; the other markers are shares of the ceiling. Drag a marker, or pick one to see its settings.');
+  hint.style.margin = '4px 0 0';
+  const stage = h('div', 'mcs-stage'), bar = h('div', 'mcs-bar'); stage.append(bar);
+  const ends = h('div', 'mcs-ends'), ceilBtn = h('button', 'mcs-chip mcs-ceil'); ceilBtn.type = 'button';
+  ceilBtn.addEventListener('click', (event) => { requestTouchVibration(event); select(selected === 'ceiling' ? null : 'ceiling'); });
+  ends.append(h('span', null, '0'), ceilBtn);
+  const notes = h('ul', 'mcs-warn mcs-notes');
+  const warn = h('ul', 'mcs-warn');
+  const panelHost = h('div');
+  const status = h('p', 'ac-hint'); status.setAttribute('role', 'status'); status.style.margin = '6px 0 0';
+  el.append(head, hint, stage, ends, notes, warn, panelHost, status);
+
+  const markerEls = {};
+  for (const [key, def] of Object.entries(MARKERS)) {
+    const mk = h('div', `mcs-mk mcs-mk-${key}`);
+    mk.dataset.key = key; mk.setAttribute('role', 'slider'); mk.tabIndex = 0;
+    if (disabled) mk.style.cursor = 'pointer';
+    mk.append(h('span', 'mcs-line'), h('span', 'mcs-knob'));
+    const tag = h('span', 'mcs-tag'); mk.append(tag); mk._tag = tag;
+    let drag = null;
+    mk.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); mk.focus({preventScroll: true});
+      if (!disabled) mk.setPointerCapture(e.pointerId);
+      drag = {x0: e.clientX, moved: false, was: selected};
+    });
+    mk.addEventListener('pointermove', (e) => {
+      if (!drag || disabled) return;
+      if (!drag.moved && Math.abs(e.clientX - drag.x0) < 3) return;
+      if (!drag.moved) { drag.moved = true; dragging = true; if (selected !== def.panel) select(def.panel); }
+      const r = bar.getBoundingClientRect();
+      def.drag(clamp((e.clientX - r.left) / r.width, 0, 1) * 100, shares());
+    });
+    const end = () => {
+      if (!drag) return;
+      if (!drag.moved) select(drag.was === def.panel ? null : def.panel);
+      else { dragging = false; flush(); }
+      drag = null;
+    };
+    mk.addEventListener('pointerup', end); mk.addEventListener('pointercancel', end);
+    mk.addEventListener('keydown', (e) => {
+      const step = (e.shiftKey ? 5 : 1) * (def.flip ? -1 : 1);
+      if (!disabled && (e.key === 'ArrowRight' || e.key === 'ArrowUp')) { e.preventDefault(); def.nudge(step); }
+      else if (!disabled && (e.key === 'ArrowLeft' || e.key === 'ArrowDown')) { e.preventDefault(); def.nudge(-step); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(selected === def.panel ? null : def.panel); }
+      else if (e.key === 'Escape') select(null);
+    });
+    stage.append(mk);
+    markerEls[key] = mk;
+  }
+  const segEls = {};
+  for (const r of REGIONS) {
+    const seg = h('div', `mcs-seg ${r.cls}`);
+    seg.setAttribute('aria-label', r.label);
+    tipAnchor(seg, () => r.tip);
+    // tipAnchor opens the tooltip; a region with settings opens them as well.
+    seg.addEventListener('click', (event) => { if (r.panel) { requestTouchVibration(event); select(selected === r.panel ? null : r.panel); } });
+    seg.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && r.panel) select(selected === r.panel ? null : r.panel); });
+    bar.append(seg); segEls[r.key] = seg;
+  }
+
+  function placeMarkers(S) {
+    const W = stage.clientWidth, placed = [];
+    for (const [key, def] of Object.entries(MARKERS)) {
+      markerEls[key].hidden = !!def.hide?.();
+      if (markerEls[key].hidden) continue;
+      const mk = markerEls[key], p = clamp(def.pos(S), 0, 100), x = p / 100 * W;
+      mk.style.left = x + 'px';
+      mk._tag.textContent = def.tag(S);
+      mk.classList.toggle('is-active', selected === def.panel);
+      mk.setAttribute('aria-label', def.label);
+      mk.setAttribute('aria-valuetext', `${def.label} ${def.tag(S).replace(/^\S+ /, '')} of the ceiling`);
+      mk.setAttribute('aria-valuenow', String(Math.round(p))); mk.setAttribute('aria-valuemin', '0'); mk.setAttribute('aria-valuemax', '100');
+      placed.push({def, mk, x});
+    }
+    // Chips centre on their marker inside the stage and stack into lanes when they would overlap.
+    const lanes = {up: [], down: []};
+    placed.sort((a, b) => a.x - b.x);
+    for (const q of placed) {
+      const w = q.mk._tag.offsetWidth, left = clamp(q.x - w / 2, 0, Math.max(0, W - w));
+      const list = lanes[q.def.side]; let lane = list.findIndex((e) => left > e + 6);
+      if (lane < 0) { lane = list.length; list.push(0); }
+      list[lane] = left + w; q.lane = lane; q.tagLeft = left - q.x + 11;
+    }
+    const top = Math.max(1, lanes.up.length) * LANE + 6;
+    stage.style.paddingTop = top + 'px';
+    stage.style.paddingBottom = (Math.max(1, lanes.down.length) * LANE + 6) + 'px';
+    for (const q of placed) {
+      q.mk.style.top = (top - 6) + 'px'; q.mk.style.height = (BAR_H + 12) + 'px';
+      q.mk._tag.style.left = q.tagLeft + 'px';
+      const off = 14 + q.lane * LANE;
+      if (q.def.side === 'up') { q.mk._tag.style.bottom = (BAR_H + off - 4) + 'px'; q.mk._tag.style.top = ''; }
+      else { q.mk._tag.style.top = (BAR_H + off - 4) + 'px'; q.mk._tag.style.bottom = ''; }
+    }
+  }
+
+  function render() {
+    const S = shares();
+    cacheBtn.setAttribute('aria-pressed', String(selected === 'cache'));
+    for (const r of REGIONS) {
+      const [from, to] = r.at(S), size = Math.max(0, to - from), seg = segEls[r.key];
+      seg.hidden = !(size > 0);
+      seg.style.width = size + '%';
+      seg.setAttribute('aria-label', `${r.label}: ${pct(size)} of the ceiling, ${fmt(size / 100 * S.C)} tokens`);
+      seg.classList.toggle('is-dim', !!selected && selected !== r.panel);
+    }
+    placeMarkers(S);
+    ceilBtn.textContent = `Ceiling ${fmt(S.C)}`; ceilBtn.setAttribute('aria-pressed', String(selected === 'ceiling'));
+    const ids = models();
+    notes.replaceChildren(...ids.flatMap((id) => {
+      const L = limits(id), n = name(id), out = [];
+      if (L.ceilingReduced) out.push(`${n}: its limit is ${fmt(L.window)}, so when it runs the ceiling drops to ${fmt(L.ceiling)} and every share is taken of that.`);
+      if (L.triggerLowered) out.push(`${n}: ${agent('trigger_percent')}% of its ceiling (${fmt(L.triggerShare)}) is past its fold point, so its summary starts at ${fmt(L.fold)}.`);
+      if (L.outputReduced) out.push(`${n}: it writes at most ${fmt(L.output)} tokens, so its output reservation is ${fmt(L.output)}.`);
+      return out.map((t) => h('li', 'is-note', t));
+    }));
+    warn.replaceChildren(...ids.flatMap((id) => problems(id).map((p) => h('li', null, p))));
+    panel?.sync();
+  }
+
+  // ---- Fields ----
+  function fieldTop(label, scope = 'All models') {
+    const top = h('div', 'mcs-f-top');
+    top.append(h('span', 'mcs-f-label', label), h('span', 'mcs-scope', scope));
+    return top;
+  }
+  const niceRound = (v) => v >= 100000 ? round(v, 5000) : v >= 10000 ? round(v, 1000) : v >= 1000 ? round(v, 100) : Math.round(v);
+  function numberField(spec) {
+    const f = h('div', 'mcs-f'), top = fieldTop(spec.label, spec.scope);
+    const ctl = h('div', 'mcs-f-ctl');
+    const range = h('input'); range.type = 'range'; range.min = '0'; range.max = '1000'; range.step = '1'; range.setAttribute('aria-label', spec.label);
+    const lo = spec.sliderMin ?? spec.min, hi = () => Math.max(lo + 1, (typeof spec.sliderMax === 'function' ? spec.sliderMax() : spec.sliderMax) ?? spec.max);
+    const toSlider = (v) => { const H = hi(); return spec.log ? Math.log(Math.max(v, lo) / lo) / Math.log(H / lo) * 1000 : (v - lo) / (H - lo) * 1000; };
+    const fromSlider = (s) => { const H = hi(); return spec.log ? niceRound(lo * Math.pow(H / lo, s / 1000)) : Math.round(lo + (H - lo) * s / 1000); };
+    const box = h('label', 'mcs-num'), input = h('input'); input.inputMode = 'numeric'; input.setAttribute('aria-label', spec.label + ' value');
+    box.append(input, h('span', null, spec.unit));
+    ctl.append(range, box);
+    const err = h('p', 'mcs-f-err');
+    f.append(top, ctl, err);
+    const hintEl = spec.hint ? h('p', 'mcs-f-hint', typeof spec.hint === 'function' ? '' : spec.hint) : null;
+    if (hintEl) f.append(hintEl);
+    range.disabled = input.disabled = disabled;
+    range.addEventListener('input', () => { err.textContent = ''; spec.set(clamp(fromSlider(Number(range.value)), spec.min, typeof spec.maxNow === 'function' ? spec.maxNow() : spec.max)); });
+    range.addEventListener('change', flush);
+    input.addEventListener('change', () => {
+      const n = Number(input.value.replace(/[,\s%]/g, '')), max = typeof spec.maxNow === 'function' ? spec.maxNow() : spec.max;
+      if (!Number.isSafeInteger(n) || n < spec.min || n > max) { err.textContent = `Enter a whole number from ${fmt(spec.min)} to ${fmt(max)}.`; sync(); return; }
+      err.textContent = ''; spec.set(n); flush();
+    });
+    function sync() {
+      const v = spec.get();
+      if (document.activeElement !== range) range.value = String(clamp(toSlider(v), 0, 1000));
+      if (document.activeElement !== input) input.value = fmt(v);
+      if (hintEl && typeof spec.hint === 'function') hintEl.textContent = spec.hint();
+      f.classList.toggle('is-drafted', spec.drafted());
+    }
+    return {el: f, sync};
+  }
+  // A share of the ceiling (slider and percent) with a token fallback beside it, used when the
+  // share comes to less: {label, pctKey, tokensKey, pctMin, pctMax, fallbackLabel, hint()}.
+  function shareField(spec) {
+    const f = h('div', 'mcs-f'), top = fieldTop(spec.label);
+    const ctl = h('div', 'mcs-f-ctl');
+    const range = h('input'); range.type = 'range'; range.min = String(spec.pctMin); range.max = String(spec.pctMax); range.step = '1';
+    range.setAttribute('aria-label', spec.label + ' share of the ceiling');
+    const box = h('label', 'mcs-num mcs-num-sm'), input = h('input'); input.inputMode = 'numeric'; input.setAttribute('aria-label', spec.label + ' percent');
+    box.append(input, h('span', null, '%'));
+    ctl.append(range, box);
+    const fb = h('div', 'mcs-f-fallback'), fbBox = h('label', 'mcs-num'), fbInput = h('input');
+    fbInput.inputMode = 'numeric'; fbInput.setAttribute('aria-label', spec.label + ' ' + spec.fallbackLabel);
+    fbBox.append(fbInput, h('span', null, 'tokens'));
+    fb.append(h('span', 'mcs-f-sublabel', spec.fallbackLabel), fbBox);
+    const err = h('p', 'mcs-f-err'), hint = h('p', 'mcs-f-hint');
+    f.append(top, ctl, fb, err, hint);
+    range.disabled = input.disabled = fbInput.disabled = disabled;
+    range.addEventListener('input', () => { err.textContent = ''; setAgent(spec.pctKey, Number(range.value)); });
+    range.addEventListener('change', flush);
+    input.addEventListener('change', () => {
+      const n = Number(input.value.replace(/[\s%]/g, ''));
+      if (!Number.isSafeInteger(n) || n < spec.pctMin || n > spec.pctMax) { err.textContent = `Enter a whole number from ${spec.pctMin} to ${spec.pctMax}.`; sync(); return; }
+      err.textContent = ''; setAgent(spec.pctKey, n); flush();
+    });
+    fbInput.addEventListener('change', () => {
+      const n = Number(fbInput.value.replace(/[,\s]/g, ''));
+      if (!Number.isSafeInteger(n) || n < 1 || n > 1000000) { err.textContent = 'Enter a whole number of tokens from 1 to 1,000,000.'; sync(); return; }
+      err.textContent = ''; setAgent(spec.tokensKey, n); flush();
+    });
+    function sync() {
+      if (document.activeElement !== range) range.value = String(agent(spec.pctKey));
+      if (document.activeElement !== input) input.value = String(agent(spec.pctKey));
+      if (document.activeElement !== fbInput) fbInput.value = fmt(agent(spec.tokensKey));
+      hint.textContent = spec.hint();
+      f.classList.toggle('is-drafted', !same(local[spec.pctKey], publishedC()[spec.pctKey]) || !same(local[spec.tokensKey], publishedC()[spec.tokensKey]));
+    }
+    return {el: f, sync};
+  }
+  // A target on a slider whose top is a maximum set in its own field: {label, targetKey, maxKey,
+  // min, maxLimit, maxLabel, hint()}. A target above the maximum, or a maximum below the target,
+  // is refused with an error.
+  function targetField(spec) {
+    const f = h('div', 'mcs-f'), top = fieldTop(spec.label);
+    const ctl = h('div', 'mcs-f-ctl');
+    const range = h('input'); range.type = 'range'; range.min = String(spec.min); range.step = '256';
+    range.setAttribute('aria-label', spec.label + ' target');
+    const box = h('label', 'mcs-num'), input = h('input'); input.inputMode = 'numeric'; input.setAttribute('aria-label', spec.label + ' target value');
+    box.append(input, h('span', null, 'tokens'));
+    ctl.append(range, box);
+    const mx = h('div', 'mcs-f-fallback'), mxBox = h('label', 'mcs-num'), mxInput = h('input');
+    mxInput.inputMode = 'numeric'; mxInput.setAttribute('aria-label', spec.label + ' ' + spec.maxLabel.toLowerCase());
+    mxBox.append(mxInput, h('span', null, 'tokens'));
+    mx.append(h('span', 'mcs-f-sublabel', spec.maxLabel), mxBox);
+    const err = h('p', 'mcs-f-err'), hint = h('p', 'mcs-f-hint');
+    f.append(top, ctl, mx, err, hint);
+    range.disabled = input.disabled = mxInput.disabled = disabled;
+    range.addEventListener('input', () => { err.textContent = ''; setAgent(spec.targetKey, clamp(Number(range.value), spec.min, agent(spec.maxKey))); });
+    range.addEventListener('change', flush);
+    input.addEventListener('change', () => {
+      const n = Number(input.value.replace(/[,\s]/g, '')), max = agent(spec.maxKey);
+      if (!Number.isSafeInteger(n) || n < spec.min) { err.textContent = `Enter a whole number of tokens from ${fmt(spec.min)} to ${fmt(max)}.`; sync(); return; }
+      if (n > max) { err.textContent = `The target can’t be above the ${spec.maxLabel.toLowerCase()} of ${fmt(max)} tokens.`; sync(); return; }
+      err.textContent = ''; setAgent(spec.targetKey, n); flush();
+    });
+    mxInput.addEventListener('change', () => {
+      const n = Number(mxInput.value.replace(/[,\s]/g, '')), target = agent(spec.targetKey);
+      if (!Number.isSafeInteger(n) || n < spec.min || n > spec.maxLimit) { err.textContent = `Enter a whole number of tokens from ${fmt(spec.min)} to ${fmt(spec.maxLimit)}.`; sync(); return; }
+      if (n < target) { err.textContent = `The ${spec.maxLabel.toLowerCase()} can’t be below the target of ${fmt(target)} tokens. Lower the target first.`; sync(); return; }
+      err.textContent = ''; setAgent(spec.maxKey, n); flush();
+    });
+    function sync() {
+      range.max = String(agent(spec.maxKey));
+      if (document.activeElement !== range) range.value = String(agent(spec.targetKey));
+      if (document.activeElement !== input) input.value = fmt(agent(spec.targetKey));
+      if (document.activeElement !== mxInput) mxInput.value = fmt(agent(spec.maxKey));
+      hint.textContent = spec.hint();
+      f.classList.toggle('is-drafted', !same(local[spec.targetKey], publishedC()[spec.targetKey]) || !same(local[spec.maxKey], publishedC()[spec.maxKey]));
+    }
+    return {el: f, sync};
+  }
+  function toggleField(spec) {
+    const f = h('div', 'mcs-f'), row = h('label', 'mcs-f-row'), left = h('div');
+    left.append(fieldTop(spec.label)); if (spec.hint) left.append(h('p', 'mcs-f-hint', spec.hint));
+    const cb = h('input', 'mcs-sw'); cb.type = 'checkbox'; cb.setAttribute('aria-label', spec.label); cb.disabled = disabled;
+    cb.addEventListener('change', () => { spec.set(cb.checked); flush(); });
+    row.append(left, cb); f.append(row);
+    return {el: f, sync() { cb.checked = spec.get(); f.classList.toggle('is-drafted', spec.drafted()); }};
+  }
+  const agentNum = (key, label, hint, unit, min, max, extra = {}) => numberField({label, hint, unit, min, max,
+    get: () => agent(key), set: (v) => setAgent(key, v), drafted: () => !same(local[key], publishedC()[key]), ...extra});
+  // One line per model: what a share comes to on it.
+  const perModel = (fn) => models().map((id) => { const L = limits(id); return L ? `${esc(name(id))} <b>${fn(L)}</b>` : null; }).filter(Boolean).join(' · ');
+  const publishedKeep = () => ({...KEEP_DEFAULT, ...(publishedC().keep_alive || {})});
+
+  const PANELS = {
+    fixed: {title: 'Instructions, skills and tools', color: 'var(--mcs-fixed)',
+      hint: 'Sent on every call ahead of the history (estimated). Compaction never folds them; trim them under Identity and Abilities.',
+      readout: (S) => {
+        const need = (l) => fixed() + l.tail + agent('summary_tokens') + reserve() + l.output;
+        return [`<b>${fmt(fixed())}</b> tokens, <b>${pct(S.fixed)}</b> of the ceiling. With the verbatim tail, summary allowance, summary reserve and output reservation each model needs:`,
+          perModel((l) => `${fmt(need(l))} of ${fmt(l.ceiling)}` + (need(l) > l.ceiling ? ' (does not fit)' : ''))];
+      },
+      fields: () => []},
+    merge: {title: 'Summary blocks', color: 'var(--mcs-summary)',
+      hint: 'Each fold adds a summary block. Past the merge threshold the oldest blocks merge into one, keeping the newest two.',
+      readout: (S) => [`Summary blocks merge past <b>${pct(S.merge)}</b> of the ceiling, or ${fmt(agent('merge_floor_tokens'))} tokens if that comes to less:`,
+        perModel((L) => fmt(L.merge) + (L.mergeRaw < agent('merge_floor_tokens') ? ' (minimum)' : ''))],
+      fields: () => [
+        shareField({label: 'Total summary allowance', pctKey: 'merge_percent', tokensKey: 'merge_floor_tokens', pctMin: 1, pctMax: 90, fallbackLabel: 'Fallback',
+          hint: () => `Summary blocks add up to ${agent('merge_percent')}% of the ceiling. On smaller ceilings, the summary blocks add up to ${fmt(agent('merge_floor_tokens'))} tokens. At this point, older blocks get merged and the latest 2 blocks remain unchanged.`}),
+        targetField({label: 'Individual summary block', targetKey: 'summary_tokens', maxKey: 'max_summary_tokens', min: 512, maxLimit: 20000, maxLabel: 'Maximum',
+          hint: () => `Each summary targets ${fmt(agent('summary_tokens'))} tokens. Summaries over ${fmt(agent('max_summary_tokens'))} tokens get rejected and retried.`}),
+      ]},
+    conversation: {title: 'Conversation history', color: 'var(--mcs-bg)',
+      hint: 'When older conversation is summarized while the agent keeps working, and how much stays word for word.',
+      readout: (S) => [`The summary starts at <b>${pct(S.trigger)}</b> of the ceiling; the run stops to fold at <b>${pct(S.fold)}</b>:`,
+        perModel((L) => fmt(L.trigger) + (L.ownTrigger ? ' (own)' : L.triggerLowered ? ' (fold point)' : '')),
+        `Each fold keeps <b>${pct(S.tail)}</b> word for word:`,
+        perModel((L) => fmt(L.tail) + (L.tailRaw < agent('tail_floor_tokens') ? ' (fallback)' : ''))],
+      fields: () => [
+        agentNum('trigger_percent', 'Summary trigger', 'Share of each model’s ceiling at which a background summary starts. On a smaller model, where that lands past its fold point (its limit minus the output reservation and the 2% margin), the summary starts at the fold point instead. A model’s own trigger in its row overrides it.', '%', 10, 95,
+          {maxNow: () => Math.floor(shares().fold)}),
+        agentNum('min_fold_tokens', 'Minimum fold', 'Smallest history a manual /compact or task fold will summarize, in tokens. Less than this and the fold is refused.', 'tokens', 1, 10000000, {sliderMin: 1000, sliderMax: 100000, log: true}),
+        shareField({label: 'Verbatim tail', pctKey: 'tail_percent', tokensKey: 'tail_floor_tokens', pctMin: 1, pctMax: 90, fallbackLabel: 'Fallback',
+          hint: () => `Each fold keeps the latest ${agent('tail_percent')}% of the ceiling word for word. On smaller ceilings, it keeps the latest ${fmt(agent('tail_floor_tokens'))} tokens. Everything older is summarized, cut at a whole turn.`}),
+        toggleField({label: 'Fold when the cache is lost', hint: 'After a resume past the cache timeout, a model change, or a fork or undo, the Compaction model summarizes everything before the verbatim tail. Off: only above the trigger.',
+          get: () => local.fold_when_cache_lost !== false, set: (v) => setAgent('fold_when_cache_lost', v ? undefined : false),
+          drafted: () => (local.fold_when_cache_lost !== false) !== (publishedC().fold_when_cache_lost !== false)}),
+      ]},
+    output: {title: 'Output reservation', color: 'var(--mcs-out)',
+      hint: 'Room kept for the reply inside the ceiling, for every model; each call asks the provider for at most this much.',
+      readout: (S) => [`<b>${fmt(S.O)}</b> tokens (${pct(S.out)} of the ceiling) are kept for the reply. A model with a lower maximum output keeps its maximum:`,
+        perModel((L) => fmt(L.output) + (L.outputReduced ? ' (model max)' : ''))],
+      fields: () => [
+        agentNum('output_tokens', 'Output reservation', 'Tokens kept for the reply on every model, held at a model’s maximum output when that is lower.', 'tokens', 1024, 1000000,
+          {sliderMin: 1024, sliderMax: () => Math.max(2048, ceilingAll() - 16384), log: true, maxNow: () => Math.max(1024, ceilingAll() - 16384)}),
+      ]},
+    ceiling: {title: 'Token ceiling', color: 'var(--fg-1)',
+      hint: 'The most one call may hold, request and reply together, for every model. The bar ends here.',
+      readout: (S) => [`Ceiling <b>${fmt(S.C)}</b> tokens. A model whose own limit is lower runs with its limit:`,
+        perModel((L) => fmt(L.ceiling) + (L.ceilingReduced ? ' (model limit)' : ''))],
+      fields: () => [
+        agentNum('ceiling_tokens', 'Token ceiling', 'The most one call may hold on any model of this agent. A model with a lower limit uses its limit.', 'tokens', 32768, 10000000,
+          {sliderMin: 50000, sliderMax: () => Math.max(2000000, ...models().map((id) => info(id).context_tokens || 0)), log: true}),
+      ]},
+    cache: {title: 'Keep-alive (experimental)', color: 'var(--fg-2)',
+      hint: 'Keeps the provider’s prompt cache warm between calls. Each model’s cache timeout is in its row under Models.',
+      readout: () => [],
+      fields: () => {
+        const k = (key, label, hint) => toggleField({label, hint, get: () => keep()[key], set: (v) => setKeep(key, v), drafted: () => !same(keep()[key], publishedKeep()[key])});
+        return [
+          k('enabled', 'Keep cache warm', 'Shortly before the cache timeout, resend the last request with a one-word question so the provider keeps it cached. Each ping is a small extra model call.'),
+          numberField({label: 'Stop after', unit: 'min', min: 1, max: 240, hint: 'Stop pinging this long after the session’s last real model call.',
+            get: () => keep().limit_minutes, set: (v) => setKeep('limit_minutes', v), drafted: () => !same(keep().limit_minutes, publishedKeep().limit_minutes)}),
+          k('completed', 'While completed', 'The last run finished normally.'),
+          k('needs_input', 'While waiting for you', 'The agent asked for input or an approval.'),
+          k('stopped', 'While stopped', 'The run was stopped.'),
+          k('error', 'After an error', 'The run failed or paused on an error.'),
+        ];
+      }},
+  };
+
+  let panel = null;
+  function openPanel() {
+    panelHost.replaceChildren(); panel = null;
+    if (!selected) return;
+    const P = PANELS[selected];
+    const box = h('div', 'mcs-panel'); box.setAttribute('role', 'region'); box.setAttribute('aria-label', P.title + ' settings');
+    const ph = h('div', 'mcs-panel-head'), txt = h('div'), t = h('h4'), sw = h('i'); sw.style.background = P.color;
+    t.append(sw, document.createTextNode(P.title)); txt.append(t, h('p', null, P.hint));
+    const x = h('button', 'mcs-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.addEventListener('click', (event) => { requestTouchVibration(event); select(null); });
+    ph.append(txt, x); box.append(ph);
+    const ro = h('div', 'mcs-readout'); box.append(ro);
+    const fields = h('div', 'mcs-fields'), list = [];
+    for (const spec of P.fields()) { fields.append(spec.el); list.push(spec); }
+    if (list.length) box.append(fields);
+    panelHost.append(box);
+    panel = {sync() {
+      const lines = P.readout(shares());
+      ro.hidden = !lines.length; ro.innerHTML = lines.join('<br>');
+      for (const f of list) f.sync();
+    }};
+    panel.sync();
+  }
+  function select(key) { selected = key; openPanel(); render(); }
+
+  el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && selected && !e.target.closest?.('.mcs-mk')) select(null); });
+  new ResizeObserver(() => placeMarkers(shares())).observe(stage);
+
+  function refresh() { clearTimeout(timer); timer = null; pull(); openPanel(); render(); }
+  // Every draft change (rows included, since the per-model lines read them): follow it unless
+  // an edit here is still on its way.
+  function tint() { if (busy()) return; pull(); render(); }
+  refresh();
+  return {refresh, tint, flush, select};
+}

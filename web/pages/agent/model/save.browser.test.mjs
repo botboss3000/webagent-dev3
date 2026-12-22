@@ -8,7 +8,7 @@ const root=path.resolve(new URL('../../../../',import.meta.url).pathname);
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
-  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><link rel="stylesheet" href="/web/components/models/models-base.css"><link rel="stylesheet" href="/web/components/models/model-table.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
   if(u==='/config/ui/vibrate.json'){res.setHeader('content-type','application/json');res.end('{"enabled":false}');return;}
   if(u.startsWith('/config/')){res.setHeader('content-type','application/json');res.end('{}');return;}
   if(u.startsWith('/api/v3/')){res.statusCode=404;res.setHeader('content-type','application/json');res.end('{"detail":"stub"}');return;}
@@ -34,7 +34,7 @@ try{
     catalog:{entries:{m1:{id:'m1',owner_id:'u1',connection_id:'c1',upstream_model:'deepseek-flash',display_name:'Fixture model',capabilities:['text','decision'],allowed_agents:['one'],revision:1}},
      connections:{c1:{id:'c1',owner_id:'u1',transport:'deepseek',credential_ref:'provider_credential:x',allowed_agents:['one'],revision:1,revoked:false}},
      agent_models:{one:clone(state.published.roster)},platform_sources:{}},adoptions:{}});
-   const defaults={trigger_percent:70,tail_percent:20,tail_floor_tokens:1000,tail_tokens:20000,summary_tokens:4000,max_summary_tokens:16000,merge_percent:60,merge_tokens:40000,min_fold_tokens:1000,max_source_tokens:100000,tool_result_preview_tokens:2000};
+   const defaults={trigger_percent:60,ceiling_tokens:128000,output_tokens:4096,tail_percent:15,tail_floor_tokens:8000,summary_tokens:4000,max_summary_tokens:16000,summary_reserve_tokens:16000,merge_percent:15,merge_floor_tokens:8000,min_fold_tokens:1000};
    const drift=()=>({revision:state.revision,draft:clone(state.draft),published:clone(state.published),stale:false,problems:[],
     models:{m1:{name:'Fixture model',context_tokens:128000,max_output_tokens:8192,limits:{output_tokens:4096,trigger_tokens:100000}}},
     defaults,pending_keys:[],fixed_tokens:0});
@@ -71,9 +71,35 @@ try{
   assert.equal(await page.locator('[data-notification-key="model-published"]').count(),0,'no model-published notification after Save');
   assert.equal(await page.getByText('Model changes saved',{exact:false}).count(),0,'no "Model changes saved" toast');
   assert.equal(await shelf.isHidden(),true,'the saved draft leaves nothing to save');
+  // The Compaction slider: a key moves the trigger, and Save includes an edit still waiting to be saved.
+  assert.doesNotMatch(await page.locator('.mcs').innerText(),/NaN|Infinity|null/,'the slider shows real sizes');
+  const nudge=()=>document.querySelector('.mcs-mk-trigger').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+  await page.evaluate(nudge);
+  await page.waitForSelector('.save-shelf:not([hidden])');
+  await page.evaluate(()=>{
+   document.querySelector('.mcs-mk-trigger').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+   [...document.querySelectorAll('.save-shelf button')].find(b=>b.textContent==='Save').click();
+  });
+  await page.waitForFunction(()=>window.stub.publishCalls===2);
+  assert.equal(await page.evaluate(()=>window.stub.published.compaction.trigger_percent),62,'Save published the last edit');
+  // "Models / Providers" shows one kind of row at a time.
+  const shown=()=>page.evaluate(()=>['[data-mt-uid]','.mt-provider-row'].map(s=>[...document.querySelectorAll('.ac-saved-injected'+s)].filter(e=>e.offsetHeight).length));
+  assert.deepEqual(await shown(),[1,0],'models first');
+  await page.getByRole('button',{name:'Providers',exact:true}).click();
+  assert.deepEqual(await shown(),[0,1],'then providers');
+  await page.getByRole('button',{name:'Models',exact:true}).click();
+  assert.deepEqual(await shown(),[1,0],'and back');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'no sideways scroll');
+  // An agent with no model yet: the server names no ceiling and the slider still draws.
+  await page.evaluate(async()=>{
+   const {mountCompactionCard}=await import('/web/pages/agent/model/compaction-slider.js');
+   const host=document.createElement('div');host.id='bare';document.body.append(host);
+   mountCompactionCard(host,{view:()=>({draft:{compaction:{}},published:{compaction:{}},models:{},defaults:{ceiling_tokens:null}}),roster:()=>({entry_ids:[]}),save:async()=>{}},{canManage:true});
+  });
+  assert.match(await page.locator('#bare .mcs-ceil').textContent(),/^Ceiling [1-9]/,'a fallback ceiling');
+  assert.doesNotMatch(await page.locator('#bare').innerText(),/NaN|Infinity/);
   assert.deepEqual(errors,[]);
   await context.close();
  }
 }finally{await browser?.close();server.close();}
-console.log('agent model save: no model-published toast, desktop and phone pass');
+console.log('agent model save: no model-published toast, slider edits and the providers view, desktop and phone pass');

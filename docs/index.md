@@ -19,7 +19,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Chat transcript scrolling](chat-scrolling.md) | Chat transcript scrolling: where a sent message lands, the send animation, following and snapping, the drawn window, the saved place per session, the scroll debug trace | living |
 | [V3 chat widget](chat-widget.md) | Website chat widget config, loader, returning visitors (resume tokens follow guest retention; one guest per website across its agents) and guest caps (shared with app guests) | spec |
 | [A plain-language tour of WebAgent v3](code-tour.md) | Plain-language architecture tour | living |
-| [Compaction and model limits](compaction.md) | Model limits (ceiling), folds, merges, block compaction, major reorders, summarizer, task folds, keep-alive | living |
+| [Compaction and model limits](compaction.md) | Model limits (agent-wide ceiling), folds, merges, block compaction, summary retries, major reorders, summarizer, task folds, keep-alive | living |
 | [Live model-call context](context-assembly.md) | What goes into each model call: placement, per-step guidance, task list in context, provider projection, dedup | living |
 | [Controlled V3 builds and source ownership](controlled-build-scheduler.md) | Build scheduler actions and policy, including the 12-21 lock, check-reuse and pressure settings | runbook |
 | [Desktop and Android app](desktop-app.md) | Desktop app packaging and bridges | spec |
@@ -165,5 +165,6 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Run step: skill-guidance retries sleep under the loop gate (parked 2026-12-20)](roadmap/step-hold-skill-retry-sleeps.md) | The skill-guidance read at the top of a run step retries with two 500 ms sleeps while holding the loop gate (parked 2026-12-20, not changed) | roadmap |
 | [Run step: the ability catalog is resolved twice at the step's top (parked 2026-12-20)](roadmap/step-top-catalog-loaded-twice.md) | The top of each run step resolves the ability catalog twice under the loop gate (parked 2026-12-20, not changed) | roadmap |
 | [Storage limits (2026-11-09)](roadmap/storage-limits.md) | Storage limits (parked 2026-11-09) - review-and-trim process with user-approved deletions near a limit | done |
+| [Fold by completed tasks (maybe, removed 2026-12-21)](roadmap/task-folds.md) | Fold by completed tasks (maybe) - removed 2026-12; bring back only after testing, possibly without the verbatim tail | roadmap |
 | [Tool reach and file access (2026-11-06)](roadmap/tool-reach-file-access.md) | Tool reach and file access (parked 2026-11-06) - egress proxy with allowlist, one config of allowed folders and hosts, computer access as its own ability, hidden /proc, sandbox connect-rule cost | roadmap |
 | [Tool retry-risk framework (2026-11-03)](roadmap/tool-retry-risk.md) | Tool retry-risk framework (parked 2026-11-03) - per-run repeat boundary, agent-written approval wording, retry risk on the Abilities page, tool audit, policy change requests, small-model intent check | roadmap |

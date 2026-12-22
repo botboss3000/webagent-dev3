@@ -10,11 +10,19 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_TOKENS: usize = 10_000_000;
 // The runtime's bound for the merge cap, minimum fold and tail floor, so a saved value
 // always passes the runtime check.
-use webagent_context_contracts::context_compaction::MAX_THRESHOLD_TOKENS;
+use webagent_context_contracts::context_compaction::{
+    MAX_SUMMARY_RESERVE_BYTES, MAX_THRESHOLD_TOKENS,
+};
 /// Longest prompt-cache timeout a row may set, in minutes (one day).
 pub const MAX_CACHE_TIMEOUT_MINUTES: u64 = 1_440;
-/// A blank trigger is this percent of the room the ceiling leaves for input.
+/// A blank trigger is this percent of the model's ceiling (never past its fold point).
 pub const DEFAULT_TRIGGER_PERCENT: usize = 60;
+/// The smallest agent-wide ceiling: room for a 16,384-token margin and the least output.
+pub const MIN_CEILING_TOKENS: usize = 32_768;
+/// The largest output reservation an agent may set (the runtime policy's bound).
+pub const MAX_OUTPUT_TOKENS: usize = 1_000_000;
+/// The largest summary block an agent may allow, in tokens.
+pub const MAX_SUMMARY_TOKENS: usize = 20_000;
 /// The run stops to fold at this percent of the room the ceiling leaves for input, a margin
 /// for the estimate of tokens from bytes.
 pub const FOLD_PERCENT: usize = 98;
@@ -57,6 +65,15 @@ impl ModelCompaction {
     /// Every value blank: the row adds nothing and is not stored.
     pub fn is_blank(&self) -> bool {
         is_default(self)
+    }
+
+    /// The row as an agent keeps it: its ceiling and output come from the agent-wide settings
+    /// since the slider card (2026-12), so a row's own are dropped. The Model Catalog's rows
+    /// keep theirs: they are the model's limits.
+    pub fn agent_row(mut self) -> Self {
+        self.ceiling_tokens = None;
+        self.output_tokens = None;
+        self
     }
 
     /// Each set value inside its bounds. Relations between values are publish checks.
@@ -112,14 +129,19 @@ impl KeepAlive {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentCompaction {
-    /// Summary trigger for rows with a blank trigger, as a percentage of each model's room for
-    /// input; blank is [`DEFAULT_TRIGGER_PERCENT`].
+    /// Summary trigger for rows with a blank trigger, as a percentage of each model's ceiling,
+    /// never past its fold point; blank is [`DEFAULT_TRIGGER_PERCENT`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_percent: Option<usize>,
-    /// Verbatim tail cap: the most newest history a fold keeps word for word.
+    /// The most one call may hold, request and reply together, for every model of the agent;
+    /// a model whose own limit is lower runs at its limit. Blank is each model's own limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tail_tokens: Option<usize>,
-    /// Verbatim tail as a percentage of each model's ceiling, between the floor and the cap.
+    pub ceiling_tokens: Option<usize>,
+    /// The reply room every call keeps, for every model; a model whose published maximum is
+    /// lower keeps its maximum. Blank is the app file's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<usize>,
+    /// Verbatim tail as a percentage of each model's ceiling, never below the floor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail_percent: Option<usize>,
     /// Verbatim tail floor: the least newest history a fold keeps word for word.
@@ -134,20 +156,27 @@ pub struct AgentCompaction {
     pub max_summary_tokens: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_reserve_tokens: Option<usize>,
-    /// Merge threshold cap.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub merge_tokens: Option<usize>,
-    /// Merge threshold as a percentage of each model's ceiling, at most the cap.
+    /// Merge threshold as a percentage of each model's ceiling, never below the floor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_percent: Option<usize>,
+    /// Merge threshold floor: summary blocks together may always reach this many tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_floor_tokens: Option<usize>,
     /// Minimum fold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_fold_tokens: Option<usize>,
-    /// Summary input limit.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_source_tokens: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_result_preview_tokens: Option<usize>,
+    /// Settings retired with the slider card (2026-12): the verbatim tail and merge caps, the
+    /// summary input limit, the tool-result preview and fold by tasks. Dropped on load.
+    #[serde(default, rename = "tail_tokens", skip_serializing)]
+    pub retired_tail_tokens: crate::model_selection::Retired,
+    #[serde(default, rename = "merge_tokens", skip_serializing)]
+    pub retired_merge_tokens: crate::model_selection::Retired,
+    #[serde(default, rename = "max_source_tokens", skip_serializing)]
+    pub retired_max_source_tokens: crate::model_selection::Retired,
+    #[serde(default, rename = "tool_result_preview_tokens", skip_serializing)]
+    pub retired_tool_result_preview_tokens: crate::model_selection::Retired,
+    #[serde(default, rename = "fold_tasks_retained", skip_serializing)]
+    pub retired_fold_tasks_retained: crate::model_selection::Retired,
     /// Byte sizes from drafts saved before these settings moved to tokens: dropped.
     #[serde(default, rename = "max_summary_bytes", skip_serializing)]
     pub retired_max_summary_bytes: crate::model_selection::Retired,
@@ -159,9 +188,6 @@ pub struct AgentCompaction {
     pub retired_tool_result_preview_bytes: crate::model_selection::Retired,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_alive: Option<KeepAlive>,
-    /// Fold by tasks: finished tasks kept verbatim behind the current one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fold_tasks_retained: Option<usize>,
     /// Fold on the Compaction model before the first call after the cache was lost (a resume
     /// past the cache timeout, or another model taking over).
     #[serde(default = "fold_when_cache_lost")]
@@ -176,23 +202,26 @@ impl Default for AgentCompaction {
     fn default() -> Self {
         Self {
             trigger_percent: None,
-            tail_tokens: None,
+            ceiling_tokens: None,
+            output_tokens: None,
             tail_percent: None,
             tail_floor_tokens: None,
             summary_tokens: None,
             max_summary_tokens: None,
             summary_reserve_tokens: None,
-            merge_tokens: None,
             merge_percent: None,
+            merge_floor_tokens: None,
             min_fold_tokens: None,
-            max_source_tokens: None,
-            tool_result_preview_tokens: None,
+            retired_tail_tokens: crate::model_selection::Retired,
+            retired_merge_tokens: crate::model_selection::Retired,
+            retired_max_source_tokens: crate::model_selection::Retired,
+            retired_tool_result_preview_tokens: crate::model_selection::Retired,
+            retired_fold_tasks_retained: crate::model_selection::Retired,
             retired_max_summary_bytes: crate::model_selection::Retired,
             retired_summary_reserve_bytes: crate::model_selection::Retired,
             retired_max_source_bytes: crate::model_selection::Retired,
             retired_tool_result_preview_bytes: crate::model_selection::Retired,
             keep_alive: None,
-            fold_tasks_retained: None,
             fold_when_cache_lost: true,
         }
     }
@@ -202,9 +231,6 @@ impl Default for AgentCompaction {
 /// policy keeps bytes.
 pub const SETTING_BYTES_PER_TOKEN: usize = 4;
 
-/// Most finished tasks fold-by-tasks keeps verbatim behind the current one.
-pub const MAX_TASKS_RETAINED: usize = 9;
-
 impl AgentCompaction {
     /// Each set value inside the app file's bounds; relations to model limits are publish checks.
     pub fn validate(&self) -> Result<()> {
@@ -212,30 +238,23 @@ impl AgentCompaction {
             value.is_none_or(|value| range.contains(&value))
         };
         if !within(self.trigger_percent, 10..=95)
-            || !within(self.tail_tokens, 1..=MAX_TOKENS)
+            || !within(self.ceiling_tokens, MIN_CEILING_TOKENS..=MAX_TOKENS)
+            || !within(self.output_tokens, 1_024..=MAX_OUTPUT_TOKENS)
             || !within(self.tail_percent, 1..=90)
             || !within(self.tail_floor_tokens, 1..=MAX_THRESHOLD_TOKENS)
             || !within(self.summary_tokens, 1..=MAX_TOKENS)
-            || !within(
-                self.max_summary_tokens,
-                1..=65_536 / SETTING_BYTES_PER_TOKEN,
-            )
+            || !within(self.max_summary_tokens, 1..=MAX_SUMMARY_TOKENS)
             || !within(
                 self.summary_reserve_tokens,
-                1..=65_536 / SETTING_BYTES_PER_TOKEN,
+                1..=MAX_SUMMARY_RESERVE_BYTES / SETTING_BYTES_PER_TOKEN,
             )
-            || !within(self.merge_tokens, 1..=MAX_THRESHOLD_TOKENS)
+            || self
+                .summary_tokens
+                .zip(self.max_summary_tokens)
+                .is_some_and(|(target, max)| target > max)
             || !within(self.merge_percent, 1..=90)
+            || !within(self.merge_floor_tokens, 1..=MAX_THRESHOLD_TOKENS)
             || !within(self.min_fold_tokens, 1..=MAX_THRESHOLD_TOKENS)
-            || !within(
-                self.max_source_tokens,
-                1..=4_194_304 / SETTING_BYTES_PER_TOKEN,
-            )
-            || !within(
-                self.tool_result_preview_tokens,
-                1_024 / SETTING_BYTES_PER_TOKEN..=65_536 / SETTING_BYTES_PER_TOKEN,
-            )
-            || !within(self.fold_tasks_retained, 0..=MAX_TASKS_RETAINED)
             || self
                 .keep_alive
                 .is_some_and(|k| !(1..=KeepAlive::MAX_LIMIT_MINUTES).contains(&k.limit_minutes))
@@ -307,16 +326,14 @@ impl ModelWindow {
         self
     }
 
-    /// An agent's row with the Model Catalog's values in its blanks. A trigger is relative to
-    /// the ceiling, so a row that sets its own ceiling keeps its own trigger or the default.
-    /// Who summarizes stays the agent's own choice.
+    /// An agent's row with the Model Catalog's values in its blanks. An agent row sets no
+    /// ceiling or output of its own (the agent-wide settings do), so those are dropped; the
+    /// catalog's ceiling is already the model's limit and its output caps the reservation
+    /// ([`limits`]). Who summarizes stays the agent's own choice.
     pub fn row(&self, row: Option<&ModelCompaction>) -> ModelCompaction {
-        let mut row = row.cloned().unwrap_or_default();
+        let mut row = row.cloned().unwrap_or_default().agent_row();
         if let Some(catalog) = &self.catalog {
-            if row.ceiling_tokens.is_none() {
-                row.trigger_tokens = row.trigger_tokens.or(catalog.trigger_tokens);
-            }
-            row.output_tokens = row.output_tokens.or(catalog.output_tokens);
+            row.trigger_tokens = row.trigger_tokens.or(catalog.trigger_tokens);
             row.cache_timeout_minutes = row.cache_timeout_minutes.or(catalog.cache_timeout_minutes);
         }
         row
@@ -326,7 +343,9 @@ impl ModelWindow {
 /// The app file's values for the settings a draft may leave blank.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppDefaults {
-    pub tail_tokens: usize,
+    /// The verbatim tail as a percentage of each model's ceiling, and its floor.
+    pub tail_percent: usize,
+    pub tail_floor_tokens: usize,
     pub summary_tokens: usize,
     pub output_tokens: Option<usize>,
     /// Room each request keeps for the summary a fold adds.
@@ -347,48 +366,75 @@ pub struct Limits {
     pub fold_tokens: usize,
 }
 
-/// A model's effective limits. The ceiling is the row's, else the context window; the output
-/// allowance is capped by the model's published maximum and by the ceiling less 16,384
-/// tokens; a blank trigger is `trigger_percent` (the agent's setting, else
-/// [`DEFAULT_TRIGGER_PERCENT`]) of the ceiling less the output allowance. The window's Model
-/// Catalog limits fill the row's blanks first. `None` when the window is unknown and the row
-/// leaves the ceiling blank.
+/// A model's effective limits under the agent-wide `settings`. The ceiling is the agent's,
+/// held at the model's own limit (its context window, or the Model Catalog's ceiling), and the
+/// model's limit when the agent sets none; the output reservation is the agent's, else
+/// `app_output_tokens`, capped by the model's published maximum, the Model Catalog's output and
+/// the ceiling less 16,384 tokens. The fold point is [`FOLD_PERCENT`] of the ceiling less the
+/// output. A row's own trigger stands; the Model Catalog's fills a blank one, held at the fold
+/// point once the agent sets a ceiling or output it was not chosen for; else it is the agent's
+/// `trigger_percent` (else [`DEFAULT_TRIGGER_PERCENT`]) of the ceiling, stopped at the fold
+/// point. `None` when neither the agent nor the model gives a ceiling.
 pub fn limits(
     row: Option<&ModelCompaction>,
     window: &ModelWindow,
     app_output_tokens: Option<usize>,
-    trigger_percent: Option<usize>,
+    settings: &AgentCompaction,
 ) -> Option<Limits> {
-    let row = window.row(row);
-    let ceiling = row.ceiling_tokens.or(window.context_tokens)?;
-    let output = row
+    let own_trigger = row.and_then(|row| row.trigger_tokens);
+    let ceiling = match (settings.ceiling_tokens, window.context_tokens) {
+        (Some(agent), Some(model)) => agent.min(model),
+        (agent, model) => agent.or(model)?,
+    };
+    let catalog = window.catalog.as_ref();
+    let catalog_output = catalog.and_then(|catalog| catalog.output_tokens);
+    let output = settings
         .output_tokens
         .or(app_output_tokens)
         .unwrap_or(DEFAULT_OUTPUT_TOKENS)
+        .min(catalog_output.unwrap_or(usize::MAX))
         .min(window.max_output_tokens.unwrap_or(usize::MAX))
         .min(ceiling.saturating_sub(16_384).max(1_024));
     let input = ceiling.saturating_sub(output);
+    let fold = input / 100 * FOLD_PERCENT;
+    let share = ceiling / 100 * settings.trigger_percent.unwrap_or(DEFAULT_TRIGGER_PERCENT);
+    let agent_limits = settings.ceiling_tokens.is_some() || settings.output_tokens.is_some();
+    let catalog_trigger = catalog
+        .and_then(|catalog| catalog.trigger_tokens)
+        .map(|trigger| {
+            if agent_limits {
+                trigger.min(fold)
+            } else {
+                trigger
+            }
+        });
     Some(Limits {
-        trigger_tokens: row
-            .trigger_tokens
-            .unwrap_or(input / 100 * trigger_percent.unwrap_or(DEFAULT_TRIGGER_PERCENT)),
+        trigger_tokens: own_trigger.or(catalog_trigger).unwrap_or(share.min(fold)),
         ceiling_tokens: ceiling,
         output_tokens: output,
         input_tokens: input,
-        fold_tokens: input / 100 * FOLD_PERCENT,
+        fold_tokens: fold,
     })
 }
 
-/// Raise a row's trigger to at least `tokens`, and its ceiling with it when the fold point
-/// would fall below; `current` is the model's effective limits before (the fix a context
-/// error proposes when the fixed context outgrew the trigger).
+/// The verbatim tail a model keeps at least: `tail_percent` of its ceiling, never below the
+/// floor (the agent's, else the app file's).
+pub fn tail_tokens(limits: &Limits, settings: &AgentCompaction, defaults: &AppDefaults) -> usize {
+    let percent = settings.tail_percent.unwrap_or(defaults.tail_percent);
+    let floor = settings
+        .tail_floor_tokens
+        .unwrap_or(defaults.tail_floor_tokens);
+    (limits.ceiling_tokens / 100 * percent).max(floor)
+}
+
+/// Raise a row's trigger to at least `tokens`, held at the fold point (the fix a context error
+/// proposes when the fixed context outgrew the trigger); `current` is the model's effective
+/// limits before. A trigger the fold point cannot hold needs a higher agent-wide ceiling.
 pub fn raise_trigger(row: &mut ModelCompaction, current: Option<&Limits>, tokens: usize) {
-    let trigger = current.map_or(tokens, |limits| limits.trigger_tokens.max(tokens));
+    let trigger = current.map_or(tokens, |limits| {
+        limits.trigger_tokens.max(tokens).min(limits.fold_tokens)
+    });
     row.trigger_tokens = Some(trigger);
-    if current.is_none_or(|limits| limits.fold_tokens < trigger) {
-        let output = current.map_or(DEFAULT_OUTPUT_TOKENS, |limits| limits.output_tokens);
-        row.ceiling_tokens = Some((trigger * 100).div_ceil(FOLD_PERCENT) + output);
-    }
 }
 
 /// Which publish rule a problem breaks.
@@ -442,7 +488,7 @@ fn roster_limits<'a>(
             draft.roster.compaction.get(id),
             window,
             app_output_tokens,
-            draft.compaction.trigger_percent,
+            &draft.compaction,
         );
         Some((id.as_str(), window, limits))
     })
@@ -483,12 +529,15 @@ pub fn publish_problems(
 ) -> Vec<Problem> {
     let mut problems = Vec::new();
     let settings = &draft.compaction;
-    let tail = settings.tail_tokens.unwrap_or(defaults.tail_tokens);
     let summary = settings.summary_tokens.unwrap_or(defaults.summary_tokens);
     let output = defaults.output_tokens;
-    let reserve = settings
-        .summary_reserve_tokens
-        .unwrap_or(defaults.summary_reserve_tokens);
+    // As the runtime does, a block maximum with no reserve of its own raises the reserve.
+    let reserve = settings.summary_reserve_tokens.unwrap_or_else(|| {
+        defaults
+            .summary_reserve_tokens
+            .max(settings.max_summary_tokens.unwrap_or(0))
+            .min(MAX_SUMMARY_RESERVE_BYTES / SETTING_BYTES_PER_TOKEN)
+    });
     // Both defaults must name a text model of the roster.
     for (role, kind, text) in [
         (
@@ -533,7 +582,9 @@ pub fn publish_problems(
             ));
             continue;
         };
-        // Each row: tail + summary < trigger <= fold point, and ceiling <= window.
+        // Each row: tail + summary < trigger <= fold point. A blank trigger is held at the fold
+        // point and the ceiling at the model's limit, so only a row's own trigger can pass it.
+        let tail = tail_tokens(&limits, settings, defaults);
         let floor = tail.saturating_add(summary);
         if limits.trigger_tokens <= floor {
             problems.push(Problem::new(
@@ -553,19 +604,6 @@ pub fn publish_problems(
                     "{name}: the summary trigger ({}) must not be above {}, {FOLD_PERCENT}% of \
                      the ceiling less the output reservation.",
                     limits.trigger_tokens, limits.fold_tokens
-                ),
-            ));
-        }
-        if let Some(context) = window
-            .context_tokens
-            .filter(|context| limits.ceiling_tokens > *context)
-        {
-            problems.push(Problem::new(
-                ProblemKind::RowLimits,
-                Some(id),
-                format!(
-                    "{name}: the ceiling ({}) must not be above the model's own limit ({context}).",
-                    limits.ceiling_tokens
                 ),
             ));
         }
@@ -595,7 +633,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_raised_trigger_lifts_a_lower_ceiling_only() {
+    fn a_raised_trigger_stops_at_the_fold_point() {
         let current = Limits {
             trigger_tokens: 60_000,
             ceiling_tokens: 108_000,
@@ -609,15 +647,11 @@ mod tests {
             (row.trigger_tokens, row.ceiling_tokens),
             (Some(70_000), None)
         );
-        raise_trigger(&mut row, Some(&current), 98_000);
-        assert_eq!(
-            (row.trigger_tokens, row.ceiling_tokens),
-            (Some(98_000), None)
-        );
+        // The ceiling is agent-wide: a row's trigger can rise only to its fold point.
         raise_trigger(&mut row, Some(&current), 99_000);
         assert_eq!(
             (row.trigger_tokens, row.ceiling_tokens),
-            (Some(99_000), Some(101_021 + 8_000))
+            (Some(98_000), None)
         );
         // A trigger already above the proposal stays.
         let mut high = ModelCompaction::default();
@@ -625,10 +659,7 @@ mod tests {
         assert_eq!(high.trigger_tokens, Some(60_000));
         let mut unknown = ModelCompaction::default();
         raise_trigger(&mut unknown, None, 10_000);
-        assert_eq!(
-            (unknown.trigger_tokens, unknown.ceiling_tokens),
-            (Some(10_000), Some(10_205 + DEFAULT_OUTPUT_TOKENS))
-        );
+        assert_eq!(unknown.trigger_tokens, Some(10_000));
     }
     use crate::model_selection::{Retired, RoleAssignment};
 
@@ -677,7 +708,8 @@ mod tests {
     }
 
     const DEFAULTS: AppDefaults = AppDefaults {
-        tail_tokens: 40_000,
+        tail_percent: 15,
+        tail_floor_tokens: 8_000,
         summary_tokens: 8_000,
         output_tokens: Some(64_000),
         summary_reserve_tokens: 0,
@@ -690,10 +722,14 @@ mod tests {
             .collect()
     }
 
+    fn wide() -> AgentCompaction {
+        AgentCompaction::default()
+    }
+
     #[test]
     fn threshold_tokens_match_the_runtime_bounds() {
         for set in [
-            |c: &mut AgentCompaction, v| c.merge_tokens = v,
+            |c: &mut AgentCompaction, v| c.merge_floor_tokens = v,
             |c: &mut AgentCompaction, v| c.min_fold_tokens = v,
             |c: &mut AgentCompaction, v| c.tail_floor_tokens = v,
         ] {
@@ -711,78 +747,125 @@ mod tests {
     }
 
     #[test]
-    fn blank_limits_are_shares_of_the_window_less_the_capped_output() {
+    fn blank_triggers_are_shares_of_the_ceiling_stopped_at_the_fold_point() {
         let big = window("Big", Some(1_000_000));
-        let limits = limits(None, &big, Some(64_000), None).unwrap();
+        let limits = limits(None, &big, Some(64_000), &wide()).unwrap();
         assert_eq!(limits.output_tokens, 64_000);
         assert_eq!(limits.ceiling_tokens, 1_000_000);
         assert_eq!(limits.input_tokens, 936_000);
-        assert_eq!(limits.trigger_tokens, 561_600);
-        // The agent's trigger percentage replaces the 60% default for blank triggers.
-        assert_eq!(
-            super::limits(None, &big, Some(64_000), Some(90))
-                .unwrap()
-                .trigger_tokens,
-            842_400
-        );
         assert_eq!(limits.fold_tokens, 917_280);
-        // A lower ceiling stands in for the window: output and trigger fit inside it.
+        assert_eq!(limits.trigger_tokens, 600_000);
+        // The agent's trigger percentage replaces the 60% default, never past the fold point.
+        let share = |percent| AgentCompaction {
+            trigger_percent: Some(percent),
+            ..wide()
+        };
+        let trigger = |settings: &AgentCompaction| {
+            super::limits(None, &big, Some(64_000), settings)
+                .unwrap()
+                .trigger_tokens
+        };
+        assert_eq!(trigger(&share(90)), 900_000);
+        assert_eq!(trigger(&share(95)), 917_280);
+        // A row's own trigger wins.
         let row = ModelCompaction {
-            ceiling_tokens: Some(150_000),
-            output_tokens: Some(32_000),
+            trigger_tokens: Some(100_000),
             ..Default::default()
         };
-        let capped = super::limits(Some(&row), &big, None, None).unwrap();
+        assert_eq!(
+            super::limits(Some(&row), &big, None, &wide())
+                .unwrap()
+                .trigger_tokens,
+            100_000
+        );
+    }
+
+    #[test]
+    fn the_agent_sets_one_ceiling_and_output_held_at_each_models_limits() {
+        let settings = AgentCompaction {
+            ceiling_tokens: Some(400_000),
+            output_tokens: Some(100_000),
+            ..wide()
+        };
+        let big = window("Big", Some(1_000_000));
+        let at = super::limits(None, &big, Some(64_000), &settings).unwrap();
         assert_eq!(
             (
-                capped.ceiling_tokens,
-                capped.input_tokens,
-                capped.fold_tokens
+                at.ceiling_tokens,
+                at.output_tokens,
+                at.fold_tokens,
+                at.trigger_tokens
             ),
-            (150_000, 118_000, 115_640)
+            (400_000, 100_000, 294_000, 240_000)
         );
-        assert_eq!(capped.trigger_tokens, 70_800);
-        // The published output maximum and the window both cap the allowance.
+        // A smaller model runs at its own limit; its trigger stops at its fold point.
+        let small = window("Small", Some(200_000));
+        let below = super::limits(None, &small, Some(64_000), &settings).unwrap();
+        assert_eq!(
+            (
+                below.ceiling_tokens,
+                below.output_tokens,
+                below.fold_tokens,
+                below.trigger_tokens
+            ),
+            (200_000, 100_000, 98_000, 98_000)
+        );
+        // The published output maximum and the window both cap the reservation.
         let capped = ModelWindow {
             max_output_tokens: Some(32_000),
             ..big.clone()
         };
         assert_eq!(
-            super::limits(None, &capped, Some(64_000), None)
+            super::limits(None, &capped, Some(64_000), &wide())
                 .unwrap()
                 .output_tokens,
             32_000
         );
         let tiny = window("Tiny", Some(20_000));
         assert_eq!(
-            super::limits(None, &tiny, None, None)
+            super::limits(None, &tiny, None, &wide())
                 .unwrap()
                 .output_tokens,
             3_616
         );
-        // Row values win; an unknown window needs a ceiling.
+        // A row's own ceiling and output are dropped: the agent's apply.
         let row = ModelCompaction {
-            trigger_tokens: Some(100_000),
+            ceiling_tokens: Some(150_000),
+            output_tokens: Some(32_000),
             ..Default::default()
         };
+        let ignored = super::limits(Some(&row), &big, Some(64_000), &wide()).unwrap();
         assert_eq!(
-            super::limits(Some(&row), &big, None, None)
-                .unwrap()
-                .trigger_tokens,
-            100_000
+            (ignored.ceiling_tokens, ignored.output_tokens),
+            (1_000_000, 64_000)
         );
+        // An unknown window needs the agent's ceiling.
         let unknown = window("Unknown", None);
-        assert!(super::limits(Some(&row), &unknown, None, None).is_none());
-        let both = ModelCompaction {
-            ceiling_tokens: Some(150_000),
-            ..row
-        };
+        assert!(super::limits(None, &unknown, None, &wide()).is_none());
         assert_eq!(
-            super::limits(Some(&both), &unknown, None, None)
+            super::limits(None, &unknown, None, &settings)
                 .unwrap()
                 .ceiling_tokens,
-            150_000
+            400_000
         );
+    }
+
+    #[test]
+    fn the_tail_is_a_share_of_the_ceiling_with_a_floor() {
+        let big = window("Big", Some(1_000_000));
+        let at = limits(None, &big, Some(64_000), &wide()).unwrap();
+        assert_eq!(tail_tokens(&at, &wide(), &DEFAULTS), 150_000);
+        let tiny = window("Tiny", Some(40_000));
+        let at = limits(None, &tiny, Some(64_000), &wide()).unwrap();
+        assert_eq!(tail_tokens(&at, &wide(), &DEFAULTS), 8_000);
+        let settings = AgentCompaction {
+            ceiling_tokens: Some(400_000),
+            tail_percent: Some(10),
+            tail_floor_tokens: Some(20_000),
+            ..wide()
+        };
+        let at = limits(None, &big, Some(64_000), &settings).unwrap();
+        assert_eq!(tail_tokens(&at, &settings, &DEFAULTS), 40_000);
     }
 
     #[test]
@@ -796,7 +879,7 @@ mod tests {
         };
         let big = window("Big", Some(1_000_000)).with_catalog(Some(&catalog));
         assert_eq!(big.context_tokens, Some(200_000));
-        let blank = limits(None, &big, Some(64_000), None).unwrap();
+        let blank = limits(None, &big, Some(64_000), &wide()).unwrap();
         assert_eq!(
             (
                 blank.ceiling_tokens,
@@ -806,16 +889,23 @@ mod tests {
             (200_000, 20_000, 100_000)
         );
         assert_eq!(big.row(None).cache_timeout_minutes, Some(15));
-        // The agent's own values win; its own ceiling takes the default trigger for it.
-        let lower = ModelCompaction {
+        // The agent's lower ceiling applies; the catalog's output still caps the reservation.
+        let lower = AgentCompaction {
             ceiling_tokens: Some(150_000),
-            ..Default::default()
+            ..wide()
         };
-        let own = limits(Some(&lower), &big, None, None).unwrap();
+        let own = limits(None, &big, None, &lower).unwrap();
         assert_eq!(
             (own.ceiling_tokens, own.output_tokens, own.trigger_tokens),
-            (150_000, 20_000, 78_000)
+            (150_000, 20_000, 100_000)
         );
+        // A catalog trigger above the lower ceiling's fold point is held there.
+        let lowest = AgentCompaction {
+            ceiling_tokens: Some(100_000),
+            ..wide()
+        };
+        let held = limits(None, &big, None, &lowest).unwrap();
+        assert_eq!((held.fold_tokens, held.trigger_tokens), (78_400, 78_400));
         // A catalog ceiling never raises a smaller window, and fills an unknown one.
         let small = window("Small", Some(100_000)).with_catalog(Some(&catalog));
         assert_eq!(small.context_tokens, Some(100_000));
@@ -868,15 +958,14 @@ mod tests {
     }
 
     #[test]
-    fn rows_must_order_tail_trigger_fold_point_and_window() {
+    fn row_triggers_sit_between_the_tail_and_the_fold_point() {
         let (mut draft, windows) = draft(Some("huge"));
-        let mut row = |trigger, ceiling, output| {
+        let mut row = |trigger, ceiling| {
             draft.roster.compaction.insert(
                 "small".into(),
                 ModelCompaction {
                     trigger_tokens: trigger,
                     ceiling_tokens: ceiling,
-                    output_tokens: output,
                     ..Default::default()
                 },
             );
@@ -886,42 +975,45 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let small = || Some("small".to_owned());
-        assert_eq!(
-            row(Some(48_000), None, None),
-            [(ProblemKind::RowLimits, small())]
-        );
+        // 15% of the 200k ceiling (30k) plus the 8k summary allowance.
+        assert_eq!(row(Some(38_000), None), [(ProblemKind::RowLimits, small())]);
         // 200k less 64k output leaves 136k of input; the run folds at 98% of it.
         assert_eq!(
-            row(Some(140_000), None, None),
+            row(Some(140_000), None),
             [(ProblemKind::RowLimits, small())]
         );
-        // The ceiling may only lower the model's own limit.
-        assert_eq!(
-            row(Some(50_000), Some(210_000), None),
-            [(ProblemKind::RowLimits, small())]
-        );
-        assert!(row(Some(50_000), Some(130_000), None).is_empty());
-        assert!(row(Some(50_000), Some(160_000), Some(30_000)).is_empty());
+        assert!(row(Some(50_000), None).is_empty());
+        // A row's own ceiling is dropped, not checked.
+        assert!(row(Some(50_000), Some(210_000)).is_empty());
+        // A blank trigger past the fold point is held there, not refused.
+        draft.roster.compaction.clear();
+        draft.compaction.trigger_percent = Some(95);
+        assert!(publish_problems(&draft, &windows, &DEFAULTS, 10_000).is_empty());
     }
 
     #[test]
     fn fixed_context_tail_summary_and_output_must_fit_every_ceiling() {
         let (draft, windows) = draft(Some("huge"));
-        // 200k window: 64k output + 48k tail and summary leave 88k for the fixed context.
-        assert!(publish_problems(&draft, &windows, &DEFAULTS, 88_000).is_empty());
-        let problems = publish_problems(&draft, &windows, &DEFAULTS, 88_001);
+        // 200k window: 64k output + 30k tail + 8k summary leave 98k for the fixed context.
+        assert!(publish_problems(&draft, &windows, &DEFAULTS, 98_000).is_empty());
+        let problems = publish_problems(&draft, &windows, &DEFAULTS, 98_001);
         assert!(kinds(&problems).contains(&(ProblemKind::FixedContextTooLarge, Some("small"))));
         // The summary reserve takes its room too.
         let reserved = AppDefaults {
             summary_reserve_tokens: 1_000,
             ..DEFAULTS
         };
-        assert!(publish_problems(&draft, &windows, &reserved, 87_000).is_empty());
-        assert!(!publish_problems(&draft, &windows, &reserved, 87_001).is_empty());
+        assert!(publish_problems(&draft, &windows, &reserved, 97_000).is_empty());
+        assert!(!publish_problems(&draft, &windows, &reserved, 97_001).is_empty());
+        // A larger block maximum with no reserve of its own raises the reserve to hold it.
+        let mut larger = draft.clone();
+        larger.compaction.max_summary_tokens = Some(20_000);
+        assert!(publish_problems(&larger, &windows, &reserved, 78_000).is_empty());
+        assert!(!publish_problems(&larger, &windows, &reserved, 78_001).is_empty());
     }
 
     #[test]
-    fn unknown_windows_need_explicit_limits() {
+    fn unknown_windows_need_an_agent_ceiling() {
         let (mut draft, mut windows) = draft(Some("huge"));
         windows.insert("small".into(), window("Small", None));
         let problems = publish_problems(&draft, &windows, &DEFAULTS, 0);
@@ -929,14 +1021,7 @@ mod tests {
             kinds(&problems),
             [(ProblemKind::WindowUnknown, Some("small"))]
         );
-        draft.roster.compaction.insert(
-            "small".into(),
-            ModelCompaction {
-                trigger_tokens: Some(60_000),
-                ceiling_tokens: Some(150_000),
-                ..Default::default()
-            },
-        );
+        draft.compaction.ceiling_tokens = Some(150_000);
         assert!(publish_problems(&draft, &windows, &DEFAULTS, 0).is_empty());
     }
 
@@ -962,10 +1047,56 @@ mod tests {
         );
         let settings: AgentCompaction = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(settings.fold_when_cache_lost);
-        let bad = AgentCompaction {
-            fold_tasks_retained: Some(MAX_TASKS_RETAINED + 1),
-            ..AgentCompaction::default()
+        for bad in [
+            AgentCompaction {
+                ceiling_tokens: Some(MIN_CEILING_TOKENS - 1),
+                ..wide()
+            },
+            AgentCompaction {
+                output_tokens: Some(1_023),
+                ..wide()
+            },
+            AgentCompaction {
+                max_summary_tokens: Some(MAX_SUMMARY_TOKENS + 1),
+                ..wide()
+            },
+            AgentCompaction {
+                summary_tokens: Some(9_000),
+                max_summary_tokens: Some(8_000),
+                ..wide()
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+        let good = AgentCompaction {
+            ceiling_tokens: Some(400_000),
+            output_tokens: Some(64_000),
+            max_summary_tokens: Some(MAX_SUMMARY_TOKENS),
+            merge_floor_tokens: Some(8_000),
+            ..wide()
         };
-        assert!(bad.validate().is_err());
+        assert!(good.validate().is_ok());
+    }
+
+    /// Drafts saved before the slider card keep loading: the retired caps, summary input
+    /// limit, tool-result preview and fold by tasks are read and dropped.
+    #[test]
+    fn retired_settings_load_and_are_dropped() {
+        let settings: AgentCompaction = serde_json::from_value(serde_json::json!({
+            "tail_tokens": 40_000, "merge_tokens": 50_000, "max_source_tokens": 100_000,
+            "tool_result_preview_tokens": 2_048, "fold_tasks_retained": 2, "tail_percent": 10
+        }))
+        .unwrap();
+        assert_eq!(settings.tail_percent, Some(10));
+        let saved = serde_json::to_value(&settings).unwrap();
+        for retired in [
+            "tail_tokens",
+            "merge_tokens",
+            "max_source_tokens",
+            "tool_result_preview_tokens",
+            "fold_tasks_retained",
+        ] {
+            assert!(saved.get(retired).is_none(), "{retired}");
+        }
     }
 }

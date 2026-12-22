@@ -317,11 +317,10 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       return response({detail:MISSING+': '+url.pathname},501);
     }
   };
-  // The draft's agent-wide compaction settings, whole-draft saves, Publish and Discard.
+  // Whole-draft saves, Publish and Discard.
   const draftActions={
     view:()=>draftView,
     reload:()=>queued(read),
-    saveCompaction:settings=>queued(()=>{const next=structuredClone(draftView.draft);next.compaction=settings;return putDraft(next);}),
     // The save shelf's per-change undo writes the whole draft back with one piece restored.
     save:next=>queued(()=>putDraft(next)),
     // The roster the page shows (the draft's for managers, else the live one) and an entry's

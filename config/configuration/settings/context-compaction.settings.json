@@ -25,20 +25,19 @@
       "max": 1000000,
       "agent_pointer": "/model_row/trigger_tokens",
       "bounds": "validator (relation) + proposed",
-      "notes": "Must exceed tail_tokens + summary_tokens. On an agent: the row of the model its chats run on (its default execution mode's model, else its Text model) on the agent's Model page. Blank there is the agent's Summary trigger percentage (Context compaction card, default 60%) of that model's ceiling less its output allowance; the app value applies only to models without a known window."
+      "notes": "Must exceed the verbatim tail plus summary_tokens. On an agent: the row of the model its chats run on (its default execution mode's model, else its Text model) on the agent's Model page. Blank there is the agent's Summary trigger percentage (Compaction card, default 60%) of that model's ceiling, never past its fold point (98% of the ceiling less the output reservation); the app value applies only to models without a known window."
     },
     {
       "id": "context.compaction.tail_tokens",
-      "description": "How many tokens of the most recent conversation are kept word for word when history is summarized.",
+      "description": "App-wide upper bound on the verbatim tail, in tokens. Agents set the tail as a share of the ceiling with a token floor on the Model page; this bound stays out of the way.",
       "type": "integer",
       "pointer": "/tail_tokens",
       "layers": [
-        "app",
-        "agent"
+        "app"
       ],
       "examples": [
-        "keep more recent messages when summarizing",
-        "keep the last 20k tokens verbatim"
+        "raise the app-wide limit on the verbatim tail",
+        "cap how much recent history any agent keeps word for word"
       ],
       "areas": [
         "context",
@@ -47,9 +46,56 @@
       ],
       "unit": "tokens",
       "min": 1000,
-      "agent_pointer": "/compaction_thresholds/tail_tokens",
       "bounds": "validator (relation) + proposed",
-      "notes": "Must stay below trigger_tokens - summary_tokens."
+      "notes": "The verbatim tail is tail_percent of the model's ceiling, never below tail_floor_tokens, within this bound."
+    },
+    {
+      "id": "context.compaction.tail_percent",
+      "description": "Share of the model's ceiling, in percent, kept word for word when history is summarized.",
+      "type": "integer",
+      "pointer": "/tail_percent",
+      "layers": [
+        "app",
+        "agent"
+      ],
+      "examples": [
+        "keep more recent messages when summarizing",
+        "keep the last 10% of the context verbatim"
+      ],
+      "areas": [
+        "context",
+        "memory"
+      ],
+      "unit": "%",
+      "min": 1,
+      "max": 90,
+      "agent_pointer": "/compaction_thresholds/tail_percent",
+      "bounds": "validator",
+      "notes": "Never below tail_floor_tokens. On an agent: Verbatim tail on the Model page's Compaction card."
+    },
+    {
+      "id": "context.compaction.tail_floor_tokens",
+      "description": "Least recent conversation, in tokens, kept word for word when history is summarized, whatever the percentage comes to.",
+      "type": "integer",
+      "pointer": "/tail_floor_tokens",
+      "layers": [
+        "app",
+        "agent"
+      ],
+      "examples": [
+        "always keep at least the last 20k tokens verbatim",
+        "keep a minimum of recent messages on small models"
+      ],
+      "areas": [
+        "context",
+        "memory"
+      ],
+      "unit": "tokens",
+      "min": 1,
+      "max": 10000000,
+      "agent_pointer": "/compaction_thresholds/tail_floor_tokens",
+      "bounds": "validator",
+      "notes": "On an agent: the Verbatim tail's Fallback on the Model page's Compaction card."
     },
     {
       "id": "context.compaction.ceiling_tokens",
@@ -72,9 +118,9 @@
       "unit": "tokens",
       "min": 10000,
       "max": 1000000,
-      "agent_pointer": "/model_row/ceiling_tokens",
+      "agent_pointer": "/compaction_thresholds/agent_ceiling_tokens",
       "bounds": "validator + proposed",
-      "notes": "Below trigger_tokens or absent means the trigger; the model's context limit caps it. On an agent: the row of the model its chats run on (its default execution mode's model, else its Text model) on the agent's Model page. Blank there is that model's context window; the run stops to fold at 98% of the ceiling less its output allowance. The app value applies only to models without a known window."
+      "notes": "Below trigger_tokens or absent means the trigger; the model's context limit caps it. On an agent: one ceiling for every model, set on the Model page's Compaction card; a model whose own limit is lower runs at its limit, and blank is each model's own limit. The run stops to fold at 98% of the ceiling less the output reservation. The app value applies only to models without a known window."
     },
     {
       "id": "context.compaction.output_tokens",
@@ -98,15 +144,37 @@
       "unit": "tokens",
       "min": 1024,
       "max": 1000000,
-      "agent_pointer": "/model_row/output_tokens",
+      "agent_pointer": "/compaction_thresholds/agent_output_tokens",
       "bounds": "validator + proposed",
-      "notes": "Capped by the model's published maximum output and by the room left after the prompt. The request is prompt + allowance; the provider rejects the sum above its context window. On an agent: the row of the model its chats run on (its default execution mode's model, else its Text model) on the agent's Model page."
+      "notes": "On an agent: one output reservation for every model, set on the Model page's Compaction card; a model whose published maximum is lower keeps its maximum, and the ceiling less 16,384 tokens caps it."
     },
     {
       "id": "context.compaction.merge_tokens",
-      "description": "Cap, in tokens, on the merge threshold: summary blocks together above 15% of the model's ceiling (or the agent's merge percentage), at most this, merge their oldest blocks into one, keeping the newest two.",
+      "description": "App-wide upper bound on the summary blocks before they merge, in tokens. Agents set the merge threshold as a share of the ceiling with a token floor on the Model page.",
       "type": "integer",
       "pointer": "/merge_tokens",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "raise the app-wide limit on summary blocks",
+        "cap how large summary blocks may grow on any agent"
+      ],
+      "areas": [
+        "context",
+        "memory"
+      ],
+      "unit": "tokens",
+      "min": 1,
+      "max": 10000000,
+      "bounds": "validator",
+      "notes": "The merge threshold is merge_percent of the model's ceiling, never below merge_floor_tokens, within this bound."
+    },
+    {
+      "id": "context.compaction.merge_percent",
+      "description": "Share of the model's ceiling, in percent, the summary blocks together may reach before the oldest merge into one.",
+      "type": "integer",
+      "pointer": "/merge_percent",
       "layers": [
         "app",
         "agent"
@@ -119,11 +187,36 @@
         "context",
         "memory"
       ],
+      "unit": "%",
+      "min": 1,
+      "max": 90,
+      "agent_pointer": "/compaction_thresholds/merge_percent",
+      "bounds": "validator",
+      "notes": "Never below merge_floor_tokens; the newest two blocks stay. On an agent: Total summary allowance on the Model page's Compaction card."
+    },
+    {
+      "id": "context.compaction.merge_floor_tokens",
+      "description": "Size, in tokens, the summary blocks may always reach together before the oldest merge, whatever the percentage comes to.",
+      "type": "integer",
+      "pointer": "/merge_floor_tokens",
+      "layers": [
+        "app",
+        "agent"
+      ],
+      "examples": [
+        "never merge summaries below 10k tokens",
+        "keep a minimum of summary blocks on small models"
+      ],
+      "areas": [
+        "context",
+        "memory"
+      ],
       "unit": "tokens",
       "min": 1,
-      "max": 1000000,
-      "agent_pointer": "/compaction_thresholds/merge_tokens",
-      "bounds": "validator"
+      "max": 10000000,
+      "agent_pointer": "/compaction_thresholds/merge_floor_tokens",
+      "bounds": "validator",
+      "notes": "On an agent: the Total summary allowance's Fallback on the Model page's Compaction card."
     },
     {
       "id": "context.compaction.min_fold_tokens",
@@ -175,12 +268,11 @@
     },
     {
       "id": "context.compaction.max_source_bytes",
-      "description": "Largest summary input, in bytes, the planner may cover in one fold. Raising it lets a fold reach the verbatim tail instead of stopping at the oldest exchange.",
+      "description": "App-wide upper bound, in bytes, on the history one summary call covers. Larger histories are summarized in blocks sized to the Compaction model's window.",
       "type": "integer",
       "pointer": "/max_source_bytes",
       "layers": [
-        "app",
-        "agent"
+        "app"
       ],
       "examples": [
         "summarize everything up to the verbatim tail in one fold",
@@ -194,9 +286,8 @@
       "unit": "bytes",
       "min": 4096,
       "max": 4194304,
-      "agent_pointer": "/compaction_thresholds/max_source_bytes",
       "bounds": "validator + proposed",
-      "notes": "The same-model summarizer reads the chat's own request; the System summarizer receives this source, so the budget must fit its context window."
+      "notes": "Tool outputs are never shortened for a summary; this bound only decides when a fold is summarized in blocks."
     },
     {
       "id": "context.compaction.max_summary_bytes",
@@ -218,9 +309,10 @@
       ],
       "unit": "bytes",
       "min": 4096,
-      "max": 65536,
+      "max": 80000,
       "agent_pointer": "/compaction_thresholds/max_summary_bytes",
-      "bounds": "validator"
+      "bounds": "validator",
+      "notes": "A summary over the limit is retried shorter, up to twice, with the model's own attempt in view, before the run pauses."
     },
     {
       "id": "context.compaction.tool_result_preview_bytes",
@@ -228,8 +320,7 @@
       "type": "integer",
       "pointer": "/tool_result_preview_bytes",
       "layers": [
-        "app",
-        "agent"
+        "app"
       ],
       "examples": [
         "keep more tool output detail in summaries",
@@ -243,9 +334,8 @@
       "unit": "bytes",
       "min": 1024,
       "max": 65536,
-      "agent_pointer": "/compaction_thresholds/tool_result_preview_bytes",
       "bounds": "validator (relation) + proposed",
-      "notes": "Must not exceed dedup_max_output_bytes."
+      "notes": "Previews of large tool results inside the agent's context. Summaries always see tool outputs whole."
     },
     {
       "id": "context.compaction.fork_attempts",

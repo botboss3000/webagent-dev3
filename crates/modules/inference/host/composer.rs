@@ -132,9 +132,10 @@ const OVERLAY: &str = "overlay";
 const MODEL_ROW: &str = "model_row";
 
 /// The row field an agent-layer `/model_row/...` pointer sets: a per-model compaction limit
-/// of the model the agent's chats run on.
+/// of the model the agent's chats run on. Only the trigger: the ceiling and output reservation
+/// are agent-wide settings of the Model page since the slider card.
 fn model_row_field(pointer: &str) -> Option<&'static str> {
-    ["trigger_tokens", "ceiling_tokens", "output_tokens"]
+    ["trigger_tokens"]
         .into_iter()
         .find(|field| pointer.strip_prefix("/model_row/") == Some(*field))
 }
@@ -162,9 +163,9 @@ fn row_value(
     field: &str,
     window: &webagent_models::compaction::ModelWindow,
     output: Option<usize>,
-    trigger_percent: Option<usize>,
+    settings: &webagent_models::compaction::AgentCompaction,
 ) -> Value {
-    webagent_models::compaction::limits(Some(row), window, output, trigger_percent).map_or(
+    webagent_models::compaction::limits(Some(row), window, output, settings).map_or(
         Value::Null,
         |limits| {
             json!(match field {
@@ -192,8 +193,7 @@ fn with_row_value(
         .transpose()?;
     match field {
         "trigger_tokens" => row.trigger_tokens = tokens,
-        "ceiling_tokens" => row.ceiling_tokens = tokens,
-        _ => row.output_tokens = tokens,
+        _ => return Err(bad("This setting can't be changed here yet")),
     }
     Ok(row)
 }
@@ -224,20 +224,23 @@ async fn model_row(
     .ok_or_else(unsupported)?;
     let output =
         crate::context_compaction::Config::read(&app.compaction_config_path)?.output_tokens;
-    let row = roster.compaction.get(&entry).cloned().unwrap_or_default();
-    // The agent's summary trigger percentage sets a blank row trigger.
-    let percent = identity_doc["compaction_thresholds"]["trigger_percent"]
-        .as_u64()
-        .map(|percent| percent as usize);
+    let row = roster
+        .compaction
+        .get(&entry)
+        .cloned()
+        .unwrap_or_default()
+        .agent_row();
+    // The agent-wide ceiling, output reservation and trigger share set a blank row trigger.
+    let settings = crate::agents_api::agent_compaction(app, &agent).await?;
     let blank = with_row_value(row.clone(), field, None)?;
     let overridden = blank != row;
     Ok(Current {
-        value: row_value(&row, field, &window, output, percent),
+        value: row_value(&row, field, &window, output, &settings),
         document: Value::Null,
         revision: json!({"roster_revision": roster.revision, "entry_id": entry}),
         target: MODEL_ROW.into(),
         source: Some(if overridden { "agent" } else { "app" }),
-        inherited: overridden.then(|| row_value(&blank, field, &window, output, percent)),
+        inherited: overridden.then(|| row_value(&blank, field, &window, output, &settings)),
     })
 }
 /// The store owner of an agent's web chat appearance.
@@ -1150,19 +1153,18 @@ mod tests {
             catalog: None,
         };
         let row = ModelCompaction::default();
-        // A blank row shows the default for the window: 60% of 184,000 usable tokens.
+        let wide = webagent_models::compaction::AgentCompaction::default();
+        // A blank row shows the default for the window: 60% of its 200,000-token ceiling.
         assert_eq!(
-            row_value(&row, "trigger_tokens", &window, None, None),
-            json!(110_400)
+            row_value(&row, "trigger_tokens", &window, None, &wide),
+            json!(120_000)
         );
-        let set = with_row_value(row.clone(), "output_tokens", Some(&json!(8_000))).unwrap();
+        // The ceiling and output reservation are agent-wide: a row sets neither.
+        assert!(with_row_value(row.clone(), "output_tokens", Some(&json!(8_000))).is_err());
+        assert_eq!(model_row_field("/model_row/ceiling_tokens"), None);
+        let set = with_row_value(row.clone(), "trigger_tokens", Some(&json!(90_000))).unwrap();
         assert_eq!(
-            row_value(&set, "output_tokens", &window, None, None),
-            json!(8_000)
-        );
-        let set = with_row_value(set, "trigger_tokens", Some(&json!(90_000))).unwrap();
-        assert_eq!(
-            row_value(&set, "trigger_tokens", &window, None, None),
+            row_value(&set, "trigger_tokens", &window, None, &wide),
             json!(90_000)
         );
         assert_eq!(
