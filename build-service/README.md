@@ -2115,7 +2115,7 @@ running or decision-waiting job, up to `DASHBOARD_TASK_JOBS` (10) jobs of each t
 one, the newest job of each other open task, and the newest `DASHBOARD_RECENT_RELEASES` (3)
 finished releases of other tasks (a check alone is not a release). `older` is a light index of
 the next `DASHBOARD_OLDER_INDEX` (30) finished releases (identity, state, times, names, first
-reason line) for "See older builds"; any job stays readable by ID through `v3_build_result`.
+reason line) for the Older chip of the Recent lane; any job stays readable by ID through `v3_build_result`.
 Job rows carry a log excerpt only while live, and check rows name their `check_task`,
 `feature_profile` and `test_filter` (true/false). `resources` leaves out the per-phase rows and
 profiles (`phase_count` remains; the scheduler `resources` action returns them), and the steward

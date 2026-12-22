@@ -1,6 +1,10 @@
 'use strict';
-// The Steward card: broker steward incidents from the dashboard's steward key (read-only). Absent key
-// shows nothing. Open incidents list waiting-on-user first; closed ones are the last 24 hours.
+// The Steward lane: what the broker's steward found stuck, from the dashboard's steward key (read-only). Each open incident
+// is a chip with a card, those that wait on the user first; the ones closed in the last 24 hours fold below the page.
+import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
+import {cardStrip, clock, leaf} from './build-card.js';
+import {cardButton} from './queue-order.js';
+import {section} from './host-access.js';
 
 export const RULE_LABELS = {
   wait_other: 'Waiting on another task',
@@ -12,7 +16,8 @@ export const RULE_LABELS = {
   stage_stalled: 'Stage stalled',
   timer_missed: 'Timer missed',
   provider_error: 'Provider error',
-  uncertain_hold: 'Uncertain release holds the queue',
+  uncertain_hold: 'Release to settle',
+  check_dropped: 'Check dropped by a restart',
 };
 
 // A rule's plain label; unknown rules show their own name.
@@ -47,7 +52,8 @@ function incidentView(incident) {
     rule: ruleLabel(incident.rule),
     title: incident.title || '',
     waited: humanDuration(incident.waited_seconds),
-    action: incident.steward_action || '—',
+    seconds: Number.isFinite(incident.waited_seconds) ? incident.waited_seconds : 0,
+    action: incident.steward_action || '',
     chat: typeof incident.steward_session_id === 'string' && incident.steward_session_id ? sessionHref(incident.steward_session_id) : null,
     cause: incident.cause || '—',
     fix_task: incident.fix_task || '—',
@@ -60,7 +66,7 @@ function byUrgency(a, b) {
   return (b.waiting_on_user === true) - (a.waiting_on_user === true) || (b.waited_seconds || 0) - (a.waited_seconds || 0);
 }
 
-// The card's view model from the dashboard reply, or null when the broker sends no steward key.
+// What the lane shows, from the dashboard reply, or null when the broker sends no steward key.
 export function stewardModel(dashboard) {
   const steward = dashboard?.steward;
   if (!steward || typeof steward !== 'object') return null;
@@ -84,96 +90,61 @@ export function stewardModel(dashboard) {
   };
 }
 
-function el(tag, className, text) {
+const el = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
+  if (text != null) node.textContent = text;
   return node;
-}
+};
 
-// One table; at phone width the CSS stacks each row and shows the column name from data-label.
-function table(caption, columns, rows) {
-  const t = el('table', 'build-steward-table');
-  t.append(el('caption', '', caption));
-  const head = el('thead'); const hr = el('tr');
-  for (const [, label] of columns) { const th = el('th', '', label); th.scope = 'col'; hr.append(th); }
-  head.append(hr);
-  const body = el('tbody');
-  for (const row of rows) {
-    const tr = el('tr', row.waiting_on_user ? 'is-waiting-user' : '');
-    tr.dataset.incident = row.id;
-    for (const [key, label] of columns) {
-      const td = el('td'); td.dataset.label = label;
-      const value = row[key];
-      if (value instanceof Node) td.append(value); else td.textContent = value;
-      tr.append(td);
-    }
-    body.append(tr);
-  }
-  t.append(head, body);
-  return t;
-}
-
-function openRow(view) {
-  const blocked = el('span');
-  blocked.append(el('strong', '', view.task));
-  if (view.session) blocked.append(el('span', 'build-steward-sub', view.session));
-  if (view.waiting_on_user) blocked.append(el('span', 'build-steward-flag', 'Waiting on you'));
-  const by = el('span');
-  by.append(el('span', '', view.rule));
-  if (view.title) by.append(el('span', 'build-steward-sub', view.title));
-  const action = el('span', '', view.action);
-  if (view.chat) {
-    const link = el('a', '', 'Open chat');
-    link.href = view.chat;
-    action.append(' ', link);
-  }
-  return {...view, blocked, by, action};
-}
-
-// The card element and its update(dashboard); content is redrawn only when the model changes and
-// never while focus is inside the card.
-export function stewardCard() {
-  const root = el('section', 'build-steward');
-  root.hidden = true;
-  root.setAttribute('aria-label', 'Steward');
-  let last = '';
-  // Which collapsible parts the user has opened; all start closed and survive redraws.
-  const opened = {card: false, open: false, closed: false};
-  // A collapsible section with a clickable heading whose open state is remembered under name.
-  function fold(name, heading, ...content) {
-    const d = el('details', 'build-steward-fold');
-    d.dataset.fold = name;
-    d.open = opened[name];
-    d.addEventListener('toggle', () => { opened[name] = d.open; });
-    d.append(heading, ...content);
-    return d;
-  }
+// The lane: {list(), more (the closed ones), update(dashboard), chip(view), card(view, options)}. `now()` is the broker's time.
+export function stewardLane(now) {
+  const past = section('Steward, last 24 hours');
+  let model = null, readAt = 0;
+  const id = view => 'steward:' + view.id;
+  // Red waits on the user; yellow is the steward's to clear. Nothing fills: an incident has no usual length.
+  const health = view => () => ({tone: view.waiting_on_user ? 'danger' : 'warning', word: view.waiting_on_user ? 'Waiting on you' : 'Blocked for',
+    seconds: view.seconds + Math.max(0, now() - readAt), box: '', percent: 0});
   function update(dashboard) {
-    const model = stewardModel(dashboard);
-    if (!model) { root.hidden = true; root.replaceChildren(); last = ''; return; }
-    const key = JSON.stringify(model);
-    if (key === last || root.contains(document.activeElement)) { root.hidden = false; return; }
-    last = key;
-    const s = model.summary;
-    const parts = [
-      el('p', 'build-steward-summary', s.open + ' open · longest wait ' + s.longest_wait + ' · ' + s.runs_active + ' steward run' + (s.runs_active === 1 ? '' : 's') + ' active' +
-        (s.waiting_on_user ? ' · ' + s.waiting_on_user + ' waiting on you' : ''))];
-    parts.push(fold('open', el('summary', '', 'Open incidents (' + model.open.length + ')'),
-      model.open.length ? table('Open incidents', [['blocked', 'Blocked'], ['by', 'By'], ['waited', 'For'], ['action', 'Steward did']], model.open.map(openRow))
-        : el('p', 'build-steward-empty', 'No open incidents.')));
-    if (model.closed.length) parts.push(fold('closed', el('summary', '', 'Closed in the last 24 h (' + model.closed.length + ')'),
-      table('Closed in the last 24 h', [['rule', 'Kind'], ['cause', 'Cause'], ['waited', 'Time lost'], ['fix_task', 'Fix task'], ['fix_commit', 'Commit']], model.closed)));
-    if (model.repeats.length) {
-      const list = el('ul', 'build-steward-repeats');
-      list.setAttribute('aria-label', 'Repeats by kind');
-      for (const r of model.repeats) list.append(el('li', r.count > 1 ? 'is-recurring' : '', r.label + ' ×' + r.count));
-      parts.push(list);
-    }
-    const title = el('summary');
-    title.append(el('h3', '', 'Steward'));
-    root.replaceChildren(fold('card', title, ...parts));
-    root.hidden = false;
+    model = stewardModel(dashboard);
+    readAt = Number.isFinite(dashboard?.now) ? dashboard.now : now();
+    const repeats = model?.repeats || [];
+    past.draw([...(model?.closed || []), ...(repeats.length ? [{repeats}] : [])], row => {
+      const item = el('article', 'build-retained-notice');
+      if (row.repeats) {
+        const list = el('ul', 'build-steward-repeats');
+        list.setAttribute('aria-label', 'How often each kind came up');
+        for (const kind of row.repeats) list.append(el('li', kind.count > 1 ? 'is-recurring' : '', kind.label + ' ×' + kind.count));
+        item.append(el('p', '', 'How often each kind came up'), list);
+      } else item.append(el('p', '', row.rule + ' · ' + row.task + ' · ' + row.waited + ' lost'),
+        el('p', '', 'Cause: ' + row.cause + ' · Fix: ' + (row.fix_task === '—' ? 'none yet' : row.fix_task + (row.fix_commit === '—' ? '' : ' (' + row.fix_commit + ')'))));
+      return item;
+    }, (model?.closed || []).length);
   }
-  return {root, update};
+  // `name` is the blocked task's own name; `onShow` opens its build or task card, null when the page has none.
+  function card(view, {name, onShow, onClose}) {
+    const root = el('article', 'build-card task-panel bq-steward'), strip = cardStrip(health(view)), body = el('div', 'bc-body'), titles = el('div', 'tp-titles'), close = el('button', 'tp-close', '×');
+    root.dataset.active = 'true';
+    root.dataset.task = root.dataset.card = id(view);
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close ' + view.rule);
+    close.addEventListener('click', event => { requestTouchVibration(event); onClose(); });
+    strip.root.append(close);
+    titles.append(el('h3', 'tp-name', view.rule), el('p', 'tp-meta', name + (view.session ? ' by ' + view.session : '')));
+    const caption = el('p', 'bc-row bc-caption'), did = leaf(view.action || 'Nothing yet', 'what Steward did');
+    caption.append(el('span', '', 'Since ' + clock(readAt - view.seconds)));
+    // The broker's own words, where they say more than the kind above.
+    const same = text => text.toLowerCase().replace(/[^a-z]/g, '');
+    did.text.textContent = view.title && same(view.title) !== same(view.rule) ? view.title + '.' : '';
+    body.append(titles, caption, did.root);
+    const queue = el('div', 'tp-queue'), bar = el('div', 'tp-queue-bar');
+    queue.dataset.for = id(view);
+    if (onShow) bar.append(cardButton('Show the ' + onShow.kind, 'show', onShow.open));
+    if (view.chat) { const link = el('a', 'bq-link', 'Open Steward’s chat'); link.href = view.chat; bar.append(link); }
+    queue.append(bar);
+    if (bar.childNodes.length) body.append(queue);
+    root.append(strip.root, body);
+    return {root, draw: strip.draw};
+  }
+  return {more: [past.root], update, id, health, card, list: () => model?.open || [], runs: () => model?.summary.runs_active || 0};
 }

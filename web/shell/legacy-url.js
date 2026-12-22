@@ -5,7 +5,8 @@
 
 const TABS = {
   builds: '/admin/builds',
-  'host-admin': '/admin/host-admin',
+  // Host Admin is part of the Builds page.
+  'host-admin': '/admin/builds',
   account: '/account',
   notifications: '/notifications',
   'session-metrics': '/session-metrics',

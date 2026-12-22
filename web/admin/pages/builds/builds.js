@@ -1,14 +1,21 @@
 'use strict';
 import { makeCarousel } from '../../../components/carousel/carousel.js';
 import {schedulerPanel} from './scheduler.js';
-import {queueHoldBanner} from './queue-hold.js';
-import {parkedPanel} from './parked.js';
-import {stewardCard} from './steward.js';
-import {cardModel, detailBlock, plainPhase} from './card-detail.js';
-import {splitSections, checkName, isCheck, combinedParts, age as shortAge, firstLine, receiptStages, OLDER_PAGE} from './sections.js';
+import {holdView, settleHold} from './queue-hold.js';
+import {parkedView, extendPark} from './parked.js';
+import {stewardLane} from './steward.js';
+import {resourceCards} from './resources.js';
+import {laneRows, laneCard, laneOf, markerOf, asideOf, withAside} from './lanes.js';
+import {queueLine, queueControls, sendQueue, cardButton} from './queue-order.js';
+import {cardActions, controlsArea, jobPhases} from './card-controls.js';
+import {hostAccess} from './host-access.js';
+import {productionReleases} from './production.js';
+import {cardModel, stepTable, verdictLine, plainPhase, STUCK_SECONDS} from './card-detail.js';
+import {stagesOf, stripOf, waitLine, expectedStart, middle, whole} from './card-stages.js';
+import {filled, cardStrip, stagePart, queuePart, timeList, clock, asidePart} from './build-card.js';
+import {splitSections, checkName, isCheck, combinedParts, age as shortAge, receiptStages, RECENT_PAGE} from './sections.js';
 import {newVersionNotice} from '../../../components/new-version/new-version.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
-import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
 import { createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
 
 // Operator tasks carry their provenance at the end of the summary:
@@ -55,8 +62,8 @@ const phasesFor = job => [
   'finished'
 ];
 const stoppedStatuses = new Set(['failed', 'cancelled', 'stale', 'uncertain', 'interrupted']);
-// Whether a job is still running, queued or waiting for a decision.
-const isActive = job => job.status !== 'completed' && !stoppedStatuses.has(job.status);
+// Whether a job still runs or waits for something: its turn, a decision, its audit, or someone to settle it.
+const isActive = job => Boolean(job.hold) || job.status !== 'completed' && !stoppedStatuses.has(job.status);
 // The tone, glyph and words that describe a job's status.
 const stateFor = job => job.status === 'needs_decision'
   ? {tone: 'danger', icon: '⚑', label: 'Decision required · source synchronization'}
@@ -67,7 +74,6 @@ const stateFor = job => job.status === 'needs_decision'
     : {tone: 'progress', icon: '●', label: 'In progress · ' + phaseLabel(job.status)};
 
 const FAILED = ['failed', 'stale', 'cancelled', 'uncertain', 'interrupted', 'needs_decision'];
-const STALE_SECONDS = 60;
 const DETAIL_TTL_MS = 10000;
 const LABELS = {queued:'Queued', running:'Running', needs_decision:'Needs a decision', completed:'Completed', failed:'Failed',
   stale:'Stale', cancelled:'Cancelled', uncertain:'Uncertain — needs reconciliation', interrupted:'Interrupted'};
@@ -87,17 +93,30 @@ function liveSeconds(base, snapshotAt, serverOffset, nowMs = Date.now()) {
 function phaseStages(job) {
   const phases = phasesFor(job).filter(phase => phase !== 'finished');
   const at = phases.indexOf(job.phase);
-  const cut = job.status === 'completed' ? phases.length : at >= 0 ? at : isActive(job) ? 0 : phases.length;
+  const works = isActive(job) && !asideOf(job);
+  // A release that waits for its audit has done everything before it goes live.
+  const cut = job.status === 'completed' ? phases.length : job.status === 'parked' ? phases.findIndex(phase => phase === 'indexing_source' || deploymentPhases.includes(phase)) : at >= 0 ? at : works ? 0 : phases.length;
   // Plain step names and no range: these rows only stand in until the broker's step data arrives.
   const stage = (phase, index) => ({id: String(index + 1), stage: plainPhase(phase), seconds: null, normal: null, samples: null});
   const rows = phases.map(stage);
   // The running stand-in row counts from when its phase began (phase history), never from zero.
   const began = [...(job.phase_history || [])].reverse().find(item => item.phase === job.phase)?.at ?? job.started_at;
-  if (at >= 0 && Number.isFinite(began) && isActive(job)) rows[at].seconds = Math.max(0, Date.now() / 1000 - began);
+  if (at >= 0 && Number.isFinite(began) && works) rows[at].seconds = Math.max(0, Date.now() / 1000 - began);
   if (job.status === 'queued') return {finished_stages: [], upcoming_stages: rows};
-  return isActive(job) || job.status !== 'completed' && at >= 0
+  return works || job.status !== 'completed' && at >= 0
     ? {finished_stages: rows.slice(0, cut), running_stages: rows.slice(cut, cut + 1), upcoming_stages: rows.slice(cut + 1)}
     : {finished_stages: rows.slice(0, cut), upcoming_stages: rows.slice(cut)};
+}
+
+// The round marker of a live job (lanes.js markerOf). All flash in step, and a redraw does not restart them.
+const FLASH_MS = 1200;
+function liveDot(marker) {
+  const dot = document.createElement('span');
+  dot.className = 'qdot';
+  dot.setAttribute('aria-hidden', 'true');
+  if (marker) dot.dataset.marker = marker;
+  if (marker === 'building' || marker === 'checking') dot.style.animationDelay = -Math.round(performance.now() % FLASH_MS) + 'ms';
+  return dot;
 }
 
 // The tasks behind the admin job rows, with the newest job of each kept as its main job.
@@ -110,18 +129,23 @@ function groupTasks(jobs) {
   }
   const list = [...groups.values()].map(group => {
     group.jobs.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
-    group.main = group.jobs[0];
-    group.others = group.jobs.slice(1);
+    group.main = group.jobs.find(asideOf) || group.jobs[0];
+    group.others = group.jobs.filter(job => job !== group.main);
     group.active = isActive(group.main);
     group.created = group.main.created_at || 0;
     return group;
   });
   return list.sort((a, b) => taskRank(a) - taskRank(b)
-    || (taskRank(a) === 3 ? b.created - a.created : a.created - b.created));
+    || (taskRank(a) === 3 ? b.created - a.created : queuePlace(a) - queuePlace(b) || a.created - b.created));
 }
 
-// The queue order: running, then queued, then needs a decision, then finished newest first.
+// A waiting task's place in the broker's queue; 0 when the broker sends none, so the age decides as before.
+const queuePlace = group => group.main.status === 'queued' && group.main.queue_place || 0;
+
+// The order of the chips: a release to settle, running, waiting for its audit, queued, needs a decision, then finished newest first.
 function taskRank(group) {
+  const aside = asideOf(group.main);
+  if (aside) return aside === 'settle' ? -1 : .5;
   const status = group.main.status;
   return status === 'running' ? 0 : status === 'queued' ? 1 : status === 'needs_decision' ? 2 : 3;
 }
@@ -133,21 +157,9 @@ function jobProgress(group, detail) {
   // would make every read look fresh and hide a silent broker.
   const offset = Number.isFinite(detail?.now) && Number.isFinite(detail?.clientAt) ? detail.now - detail.clientAt : 0;
   const job = (detail?.task?.jobs || []).find(item => item.job_id === main.job_id);
-  const live = isActive(main);
+  const live = isActive(main) && !asideOf(main);
   const age = live && job?.snapshot_at ? liveSeconds(0, job.snapshot_at, offset) : 0;
   return {job, snapshot: job?.snapshot || {}, live, age, offset, snapshotAt: job?.snapshot_at};
-}
-
-// How long a task has been building or finished in, from its start time or its snapshot.
-function taskElapsed(group, detail) {
-  const main = group.main;
-  const progress = jobProgress(group, detail);
-  const start = main.started_at || main.created_at;
-  if (Number.isFinite(start)) {
-    const end = Number.isFinite(main.finished_at) ? main.finished_at : Date.now() / 1000 + progress.offset;
-    return Math.max(0, end - start);
-  }
-  return ((progress.snapshot.job_seconds || 0) + progress.age) || 0;
 }
 
 // How long one job of the task took, or a dash when it never started.
@@ -183,7 +195,8 @@ function beforeRelease(jobs, detail) {
     const glyph = document.createElement('span');
     glyph.className = 'tp-step-glyph';
     glyph.setAttribute('aria-hidden', 'true');
-    glyph.textContent = tone === 'success' ? '✓' : tone === 'danger' ? '!' : tone === 'idle' ? '○' : '●';
+    const snapshotOf = () => (detail?.task?.jobs || []).find(item => item.job_id === job.job_id)?.snapshot;
+    glyph.append(tone === 'success' ? '✓' : tone === 'danger' ? '!' : tone === 'idle' ? '○' : liveDot(markerOf(job, snapshotOf())));
     const label = document.createElement('span');
     label.className = 'tp-step-name';
     label.textContent = name;
@@ -217,37 +230,44 @@ function beforeRelease(jobs, detail) {
 }
 
 export function mountBuilds(panel, onStatus = () => {}) {
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let stopped = false;
   let loading = false;
   let snapshot = {jobs: [], containers: {}};
   // The last list answer this tab kept (sessionStorage), drawn at once on the next visit; null once a
-  // fresh answer arrived. Older releases shown ("See older builds") and finished cards opened in full.
+  // fresh answer arrived. How many finished releases the Recent lane shows.
   const SAVED_KEY = 'v3-builds-last-answer';
   let savedAt = null;
-  let olderShown = 0;
-  const expanded = new Set();
+  let recentShown = RECENT_PAGE;
+  // What is open: one card, {jobId, from}, or every card of a lane, {lane, ids, closed}; null while all are closed. `from`
+  // says where the card was opened: a lane chip ('lane') or the page address's job_id ('link').
+  // `ids` are the lane's jobs seen while it is open, so one that finishes keeps its card; `closed` the ones shut by hand.
+  let openCard = null;
+  let lastLink = null;
+  // The cards under the lanes, whose chips are marked open.
+  let openIds = new Set();
   let olderJobs = [];
   const cancelRequests = new Map();
-  const cancelMessages = new Map();
-  const cancelling = new Set();
+  // What each job's queue controls show across redraws (queue-order.js): {busy, asking, message, failed}.
+  const queueStates = new Map();
+  // The one open Controls area, of the open card or of a Coming task (card-controls.js): {jobId, asking, reason, busy, message, failed}, or null when shut;
+  // `measured` is the last read of the compile and test steps, `taskRows` tasks past the page's own list.
+  let controls = null;
+  let measured = null;
+  const taskRows = new Map();
   const details = new Map();
   const detailAt = new Map();
   const detailPending = new Set();
   // When each task's progress was first asked for (client seconds), for "Broker did not answer for …".
   const detailAsked = new Map();
-  // Task cards whose "All steps" list is open; kept across the five-second refresh.
-  const allSteps = new Set();
+  // The tab a card shows, by job; without one it follows the stage the build is in.
+  const openTabs = new Map();
+  // The step it shows inside that tab, by job; without one it follows the step at work.
+  const openSteps = new Map();
   let tickers = [];
-  let panelNodes = [];
-  let stripSync = () => {};
-  let flashTimer = null;
+  // One refresh per lane carousel: its chevrons and edge fades (laneCarousel).
+  let stripSyncs = [];
   panel.replaceChildren();
-  const update = document.createElement('button');
-  update.type = 'button';
-  update.className = 'build-update';
-  update.textContent = '↻';
-  update.setAttribute('aria-label', 'Refresh builds');
-  update.title = 'Refresh builds';
   const status = document.createElement('p');
   status.className = 'build-summary';
   status.setAttribute('role', 'status');
@@ -296,26 +316,20 @@ export function mountBuilds(panel, onStatus = () => {}) {
   const reviewErrors = new Map();
   const synchronization = document.createElement('div');
   synchronization.setAttribute('role', 'status');
-  const toolbar = document.createElement('div');
-  toolbar.className = 'build-toolbar';
-  toolbar.append(update);
   const scheduler = schedulerPanel();
   // The scheduler's own resource sentence is replaced by the tiles at the top of the page.
   scheduler.root.querySelector(':scope > p').hidden = true;
-  const loopStrip = document.createElement('section');
-  loopStrip.className = 'bq-loops';
-  loopStrip.setAttribute('aria-label', 'Agent loops');
-  loopStrip.hidden = true;
-  const resources = document.createElement('section');
-  resources.className = 'bq-resources';
-  resources.setAttribute('aria-label', 'Build host resources');
-  // The three secondary sections share one bordered list of identical disclosure rows.
+  const resources = resourceCards();
+  // The Host lane: the lock with its password window, waiting host actions, and production releases beside the dev builds.
+  const news = {redraw: () => { if (!stopped && (snapshot.readAt || savedAt)) redraw(); }};
+  const host = hostAccess(news);
+  const production = productionReleases(news);
+  // The secondary sections share one bordered list of identical disclosure rows.
   const more = document.createElement('div');
   more.className = 'bq-more';
-  more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers);
-  const hold = queueHoldBanner(() => { void load(); });
-  const parked = parkedPanel(() => { void load(); });
-  const steward = stewardCard();
+  more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers, ...host.more);
+  const steward = stewardLane(() => Date.now() / 1000 + serverOffset());
+  more.append(...steward.more);
   // Auditors: the four auditor assignments live in config/system/build-audit.json.
   const auditorRoles = [
     ['prebuild', 'Pre-build auditor', 'Audits the request and intent before the build runs.', 'prebuild_audit'],
@@ -494,40 +508,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   }
   // A tab left open across a UI release offers a reload instead of showing the old card.
   const newVersion = newVersionNotice();
-  panel.append(newVersion.root, toolbar, hold.root, parked.root, steward.root, resources, loopStrip, status, synchronization, auditors, list, scheduler.root, more);
-
-  // Draws the scheduler mode, free memory, reserve, pressure and disk use as small tiles at the top.
-  function renderResources() {
-    const mib = bytes => Number.isFinite(bytes) ? (bytes / 1024 ** 3).toFixed(1) + ' GiB' : '—';
-    const res = snapshot.resources || {};
-    const host = res.host || {};
-    const tone = value => !Number.isFinite(value) ? '' : value >= 80 ? 'danger' : value >= 40 ? 'warning' : 'success';
-    const percent = value => Number.isFinite(value) ? value + '%' : '—';
-    // The Docker guard starts deleting at 80% disk use.
-    const diskTone = value => !Number.isFinite(value) ? '' : value >= 90 ? 'danger' : value >= 80 ? 'warning' : 'success';
-    const tiles = [
-      ['Scheduler', snapshot.scheduler?.mode || 'unavailable', ''],
-      ['Available RAM', mib(host.available), ''],
-      ['Host reserve', mib(res.reserve), ''],
-      ['Memory pressure', percent(host.pressure?.memory), tone(host.pressure?.memory)],
-      ['CPU pressure', percent(host.pressure?.cpu), tone(host.pressure?.cpu)],
-      ['Disk used', percent(host.disk_percent), diskTone(host.disk_percent)]
-    ];
-    resources.replaceChildren();
-    for (const [label, value, level] of tiles) {
-      const tile = document.createElement('div');
-      tile.className = 'bq-res';
-      if (level) tile.dataset.tone = level;
-      const term = document.createElement('span');
-      term.className = 'bq-res-label';
-      term.textContent = label;
-      const amount = document.createElement('span');
-      amount.className = 'bq-res-value';
-      amount.textContent = value;
-      tile.append(term, amount);
-      resources.append(tile);
-    }
-  }
+  panel.append(newVersion.root, resources.root, status, synchronization, auditors, list, scheduler.root, more, host.dialog);
 
   const fact = (facts, label, value) => {
     const item = document.createElement('div');
@@ -565,17 +546,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
   function groupName(group) {
     const detail = details.get(group.task_id);
     const origin = provenance(group.main.summary);
-    return detail?.task?.name || origin.text || group.task_id || group.main.job_id.slice(0, 8);
-  }
-  // How many running or queued tasks sit before and after this one, naming the queue ahead for a queued task.
-  function aheadText(group, index, total, jobSnapshot) {
-    const ahead = index, behind = total - index - 1;
-    if (group.main.status === 'queued' && (jobSnapshot.queued_behind || []).length) {
-      const names = jobSnapshot.queued_behind
-        .map(other => other.name || other.task_id || String(other.job_id || '').slice(0, 8)).join(', ');
-      return ahead + ' ahead: ' + names + ' · ' + behind + ' behind';
-    }
-    return ahead + ' ahead · ' + behind + ' behind';
+    // The broker puts how a job was built before its summary; the lane says that already.
+    return detail?.task?.name || origin.text.replace(/^(Fast release|Shared build|Merged with \d+ others) · /, '') || group.task_id || group.main.job_id.slice(0, 8);
   }
   // One transparent chevron over a faded queue edge, present only while that side can scroll.
   function chevronButton(glyph, label, side) {
@@ -587,28 +559,109 @@ export function mountBuilds(panel, onStatus = () => {}) {
     button.title = label;
     return button;
   }
-  // One chip of the queue strip: its place, status dot, task name and elapsed time.
+  // One lane's carousel: the lane's name and count first, then a chip per running or waiting job (lanes.js).
+  // The Host lane has its shield as `label` and the chips of its own (`chips`).
+  function laneCarousel({lane, items, label = null, chips = null}, total, keepScroll) {
+    const wrap = document.createElement('div');
+    wrap.className = 'qstrip-wrap';
+    const strip = document.createElement('div');
+    strip.className = 'qstrip';
+    strip.dataset.lane = lane.id;
+    strip.setAttribute('role', 'group');
+    strip.setAttribute('aria-label', lane.name + ' lane: ' + items.length + (label ? (items.length === 1 ? ' item' : ' items') : lane.unit ? ' ' + lane.unit + (items.length === 1 ? '' : 's') : chips ? (items.length === 1 ? ' task' : ' tasks') : items.length === 1 ? ' build' : ' builds'));
+    makeCarousel(strip);
+    let name = label?.root;
+    if (label) tickers.push(label.draw);
+    else {
+      // The lane's name opens every card of the lane, and shuts them again.
+      const isOpen = openCard?.lane === lane.id;
+      name = document.createElement('button');
+      name.type = 'button';
+      name.className = 'qlane';
+      name.dataset.all = lane.id;
+      name.textContent = lane.name + ' (' + items.length + ')';
+      name.title = lane.about;
+      name.setAttribute('aria-expanded', String(isOpen));
+      name.setAttribute('aria-label', lane.name + ', ' + items.length + '. ' + (isOpen ? 'Close all cards' : 'Open all cards'));
+      name.addEventListener('click', event => { requestTouchVibration(event); show(isOpen ? null : {lane: lane.id, ids: new Set(), closed: new Set()}); });
+    }
+    strip.append(name, ...(chips || items.map(item => queueChip({...item.group, main: item.job}, item.index, total))));
+    const left = chevronButton('‹', 'Scroll the ' + lane.name + ' lane left', 'left');
+    const right = chevronButton('›', 'Scroll the ' + lane.name + ' lane right', 'right');
+    left.addEventListener('click', () => strip.scrollBy({left: -160, behavior: 'smooth'}));
+    right.addEventListener('click', () => strip.scrollBy({left: 160, behavior: 'smooth'}));
+    wrap.append(left, strip, right);
+    const sync = () => {
+      const max = strip.scrollWidth - strip.clientWidth;
+      const canLeft = strip.scrollLeft > 1;
+      const canRight = max > 1 && strip.scrollLeft < max - 1;
+      left.classList.toggle('visible', canLeft);
+      right.classList.toggle('visible', canRight);
+      strip.classList.toggle('fade-left', canLeft);
+      strip.classList.toggle('fade-right', canRight);
+    };
+    strip.addEventListener('scroll', sync, {passive: true});
+    requestAnimationFrame(() => { strip.scrollLeft = keepScroll; sync(); });
+    stripSyncs.push(sync);
+    return wrap;
+  }
+  // What a job's color strip says now (card-stages.js), on its chip and on its card.
+  function healthOf(job, model, now) {
+    return stripOf({job, model, now, clock, start: job.status === 'queued' ? expectedStart(lineOf(job), now) : null});
+  }
+  // Whether something other than the line itself keeps a waiting job back.
+  const held = steps => ['drain', 'uncertain_release', 'waiting_reason'].includes(steps.queue?.blocker?.kind);
+  // The builds a waiting job lets through first, and itself.
+  function lineOf(job) {
+    const read = other => {
+      const {snapshot: steps, age} = jobProgress({main: other}, details.get(other.task_id));
+      // Nobody can say when a build that went silent ends.
+      return {...steps, remaining_seconds: Array.isArray(steps.remaining_seconds) && !(steps.idle_seconds > STUCK_SECONDS) ? steps.remaining_seconds.map(value => Math.max(0, value - age)) : null};
+    };
+    return waitLine(job, {held: held(read(job)), line: queueLine(snapshot.jobs), running: snapshot.jobs.filter(other => other.status === 'running'), read});
+  }
+  const modelOf = job => cardModel({main: job, snapshot: jobProgress({main: job}, details.get(job.task_id)).snapshot, jobs: snapshot.jobs, now: Date.now() / 1000 + serverOffset(), reason: job.reason});
+  // One chip of a lane: its place in the whole line, status dot, task name and time, filled like its card's strip.
   function queueChip(group, index, total) {
+    const main = group.main, progress = jobProgress(group, details.get(group.task_id)), model = modelOf(main);
+    const aside = asideOf(main);
+    return laneChip({jobId: main.job_id, number: aside ? '' : '#' + (index + 1), whole: false, name: groupName(group), marker: markerOf(main, progress.snapshot),
+      health: () => healthOf(main, model, Date.now() / 1000 + serverOffset())}, (aside === 'settle' ? 'To settle: ' : aside ? 'Waits for its audit: ' : 'Task ' + (index + 1) + ' of ' + total + ': ') + groupName(group));
+  }
+  // The chip itself: `health()` gives its color strip now, `label` opens what a screen reader says.
+  function laneChip({jobId, number = '', name: text, marker, health, dim = false, whole: full = !number}, label) {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'qchip';
-    chip.dataset.tone = stateFor(group.main).tone;
-    const number = document.createElement('span');
-    number.className = 'qchip-num';
-    number.textContent = '#' + (index + 1);
-    const dot = document.createElement('span');
-    dot.className = 'qdot';
-    dot.setAttribute('aria-hidden', 'true');
-    const name = document.createElement('span');
-    name.className = 'qchip-name';
-    name.textContent = groupName(group);
-    const time = document.createElement('span');
-    time.className = 'qchip-time';
-    time.textContent = minutes(taskElapsed(group, details.get(group.task_id))) + ' min';
-    chip.append(number, dot, name, time);
-    chip.setAttribute('aria-label', 'Task ' + (index + 1) + ' of ' + total + ': ' + groupName(group)
-      + ', ' + (LABELS[group.main.status] || group.main.status));
-    chip.addEventListener('click', () => revealPanel(group.key));
+    chip.dataset.job = jobId;
+    if (dim) chip.classList.add('is-dim');
+    const strip = filled('span', 'qchip-face', face => {
+      if (number) {
+        const place = document.createElement('span');
+        place.className = 'qchip-num';
+        place.textContent = number;
+        face.append(place);
+      }
+      const name = document.createElement('span');
+      name.className = full ? 'qchip-name qchip-whole' : 'qchip-name';
+      name.textContent = text;
+      const time = document.createElement('span');
+      time.className = 'qchip-time';
+      face.append(liveDot(marker), name, time);
+    });
+    chip.append(...strip.faces);
+    const draw = () => {
+      const now = health();
+      chip.dataset.tone = now.tone;
+      strip.each('.qchip-time', node => { node.textContent = now.ago ? shortAge(now.seconds) + ' ago' : whole(now.seconds) + (now.left ? ' left' : ''); });
+      strip.fill(now.percent);
+      return now;
+    };
+    chip.setAttribute('aria-label', label + ', ' + draw().word.toLowerCase());
+    tickers.push(draw);
+    const isOpen = openIds.has(jobId), alone = isOpen && !openCard?.lane;
+    chip.setAttribute('aria-expanded', String(isOpen));
+    chip.addEventListener('click', event => { requestTouchVibration(event); show(alone ? null : {jobId, from: 'lane'}); });
     return chip;
   }
   // The queue-compatibility check kept from the previous card, as one compact block.
@@ -699,15 +752,15 @@ export function mountBuilds(panel, onStatus = () => {}) {
     }
     return box;
   }
-  // Everything the old build card carried: facts, containers, sync, phases, log, stop and other jobs.
-  function advancedSection(group, main, ownerText, open) {
+  // Everything else about a job, folded: `first` (its times and steps), then facts, containers, sync, phases, log and other jobs.
+  function advancedSection(group, main, ownerText, open, first) {
     const advanced = document.createElement('details');
     advanced.className = 'tp-advanced';
     advanced.dataset.advanced = '';
     if (open) advanced.open = true;
     const summary = document.createElement('summary');
-    summary.textContent = 'Advanced · job details';
-    advanced.append(summary);
+    summary.textContent = main.status === 'queued' ? 'Details' : 'Every time and details';
+    advanced.append(summary, ...first);
     const facts = document.createElement('dl');
     facts.className = 'build-facts';
     if (main.phase !== 'finished') fact(facts, 'Current phase', phaseLabel(main.phase));
@@ -762,193 +815,427 @@ export function mountBuilds(panel, onStatus = () => {}) {
     downloadReport.textContent = 'Download full report';
     report.append(openReport, ' · ', downloadReport);
     advanced.append(report);
-    const actions = document.createElement('div');
-    actions.className = 'tp-actions';
-    const cancellation = main.cancellation || {};
-    if (cancellation.available
-      || (cancellation.requested && !stoppedStatuses.has(main.status) && main.status !== 'completed')) {
-      const cancel = document.createElement('button');
-      cancel.type = 'button';
-      cancel.textContent = cancellation.requested ? 'Stop requested'
-        : cancellation.mode === 'queued' ? 'Cancel queued job'
-        : cancellation.mode === 'deployment_stop' ? 'Request deployment stop' : 'Stop build';
-      cancel.disabled = cancellation.requested || cancelling.has(main.job_id);
-      cancel.addEventListener('click', async () => {
-        const affected = cancellation.affected_job_ids || [main.job_id];
-        const warning = (affected.length > 1 ? 'This stops all ' + affected.length + ' jobs in the shared build. ' : '')
-          + (cancellation.mode === 'deployment_stop' ? 'Deployment effects have started. Stopping may leave an uncertain release requiring reconciliation. ' : '')
-          + 'Request stop?';
-        if (!window.confirm(warning)) return;
-        const requestId = cancelRequests.get(main.job_id) || crypto.randomUUID();
-        cancelRequests.set(main.job_id, requestId);
-        cancelling.add(main.job_id);
-        cancelMessages.set(main.job_id, 'Requesting stop…');
-        render();
-        try {
-          const identity = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
-          if (!identity.ok) throw Error('Sign in required');
-          const me = await identity.json();
-          if (!me.is_admin || stopped) throw Error('Administrator access required');
-          const response = await fetch('/api/v3/admin/builds/' + encodeURIComponent(main.job_id) + '/cancel', {
-            method: 'POST', credentials: 'same-origin',
-            headers: {'Content-Type': 'application/json', 'x-csrf-token': me.csrf_token},
-            body: JSON.stringify({request_id: requestId, expected_job_ids: affected})
-          });
-          const result = await response.json();
-          if (!response.ok) throw Error(result.error || 'Stop request unavailable (' + response.status + ')');
-          cancelMessages.set(main.job_id, 'Stop result: ' + phaseLabel(result.disposition));
-        } catch (error) {
-          cancelMessages.set(main.job_id, error.message + '. Update status before retrying the same request.');
-        } finally {
-          cancelling.delete(main.job_id);
-          if (!stopped) { render(); void load(); }
-        }
-      });
-      actions.append(cancel);
-    }
-    if (cancelMessages.has(main.job_id)) {
-      const note = document.createElement('p');
-      note.setAttribute('role', 'status');
-      note.textContent = cancelMessages.get(main.job_id);
-      actions.append(note);
-    }
-    if (actions.childNodes.length) advanced.append(actions);
     if (group.others.length) advanced.append(otherJobs(group));
     return advanced;
   }
-  // One task's panel: live stages and counters, with every receipt detail inside Advanced.
-  // `place` is the task's spot among running and queued jobs ({index, total}), or null: a finished card or one
-  // waiting for a decision shows no position.
-  function taskPanel(group, place, first, openKeys, linkedId) {
+  // One task's card (build-card.js): the color strip, when it started and when it should be live, its stages or its
+  // place in line, the queue buttons, and everything else in one fold.
+  function taskPanel(group, openKeys, linkedId) {
     const main = group.main;
     const detail = details.get(group.task_id);
     const progress = jobProgress(group, detail);
     const jobSnapshot = progress.snapshot;
-    const live = progress.live;
+    const live = progress.live, aside = asideOf(main);
     const ageNow = () => (progress.snapshotAt ? liveSeconds(0, progress.snapshotAt, progress.offset) : 0);
+    const serverNow = () => Date.now() / 1000 + progress.offset;
     const origin = provenance(main.summary);
     const ownerText = owner(main.origin || origin.origin, origin.session);
-    const tone = stateFor(main).tone;
-    const card = document.createElement('article');
-    card.className = 'build-card task-panel';
-    card.dataset.status = tone;
-    card.dataset.active = String(live);
-    card.dataset.task = group.key;
-    if (group.jobs.some(job => job.job_id === linkedId)) card.classList.add('linked');
-    if (first && live) card.classList.add('tp-accent');
-    const head = document.createElement('header');
-    head.className = 'tp-head';
-    const glyph = document.createElement('span');
-    glyph.className = 'tp-glyph' + (main.status === 'running' ? ' tp-spin' : '');
-    glyph.textContent = tone === 'success' ? '✓' : tone === 'danger' ? '!' : '●';
-    glyph.setAttribute('role', 'img');
-    glyph.setAttribute('aria-label', stateFor(main).label);
-    const titles = document.createElement('div');
-    titles.className = 'tp-titles';
-    const name = document.createElement('strong');
-    name.className = 'tp-name';
-    name.textContent = groupName(group);
-    const meta = document.createElement('span');
-    meta.className = 'tp-meta';
-    meta.textContent = (group.task_id || main.job_id) + ' · ' + ownerText;
-    titles.append(name, meta);
-    const sessionName = main.session_name || origin.session || '';
-    const sessionId = main.session_id || origin.sessionId || '';
-    if (sessionName || sessionId) {
-      const sessionLine = document.createElement('span');
-      sessionLine.className = 'tp-meta tp-session';
-      sessionLine.append(document.createTextNode('Session: '));
-      if (sessionId) {
-        const link = document.createElement('a');
-        link.className = 'tp-session-link';
-        link.href = '/app?session_id=' + encodeURIComponent(sessionId);
-        link.textContent = sessionName || sessionId.slice(0, 8);
-        link.title = 'Open session';
-        sessionLine.append(link);
-      } else {
-        sessionLine.append(document.createTextNode(sessionName));
-      }
-      titles.append(sessionLine);
-    }
-    head.append(glyph, titles);
-    if (place) {
-      const side = document.createElement('div');
-      side.className = 'tp-side';
-      const position = document.createElement('span');
-      position.className = 'tp-pos';
-      position.textContent = (place.index + 1) + ' of ' + place.total + ' in line';
-      const ahead = document.createElement('span');
-      ahead.className = 'tp-ab';
-      ahead.textContent = aheadText(group, place.index, place.total, jobSnapshot);
-      side.append(position, ahead);
-      head.append(side);
-    }
-    card.append(head);
-    const sequence = document.createElement('div');
-    sequence.className = 'tp-seq';
-    if (first) {
-      const flag = document.createElement('span');
-      flag.className = 'tp-label';
-      flag.textContent = main.status === 'running' ? 'Building now' : 'Next';
-      sequence.append(flag);
-    }
-    const stateWord = document.createElement('span');
-    stateWord.textContent = LABELS[main.status] || main.status;
-    sequence.append(stateWord);
-    if (live && main.phase && main.phase !== 'finished') {
-      sequence.append(document.createTextNode(' · ' + plainPhase(main.phase)));
-    }
-    card.append(sequence);
     // A finished card without a progress read (an older release) draws its steps from its receipt instead.
-    let fromReceipt = null;
-    if (!live && !(jobSnapshot.finished_stages || jobSnapshot.running_stages || jobSnapshot.upcoming_stages)) {
-      fromReceipt = receiptStages(main) || receiptStages(receiptFor(main.job_id));
-    }
-    // Working, waiting or stuck, every step, totals and the failure (card-detail.js).
-    const fallback = !fromReceipt && !(jobSnapshot.finished_stages || jobSnapshot.running_stages || jobSnapshot.upcoming_stages);
-    const serverNow = () => Date.now() / 1000 + progress.offset;
+    const noStages = !(jobSnapshot.finished_stages || jobSnapshot.running_stages || jobSnapshot.upcoming_stages);
+    const fromReceipt = !live && noStages ? receiptStages(main) || receiptStages(receiptFor(main.job_id)) : null;
+    const fallback = !fromReceipt && noStages;
     const model = cardModel({main, snapshot: fromReceipt || (fallback ? {...jobSnapshot, ...phaseStages(main)} : jobSnapshot),
       jobs: snapshot.jobs, now: serverNow(), reason: main.reason});
+    // It stands still on purpose: no step is silent or held.
+    // Why it was cut off stands above its stages.
+    if (aside) Object.assign(model, {mode: aside === 'settle' ? 'failed' : 'done', failure: null});
+    const readAt = progress.job?.snapshot && Number.isFinite(progress.snapshotAt) ? progress.snapshotAt : null;
     const asked = detailAsked.get(group.task_id);
-    const block = detailBlock(model, {all: allSteps.has(group.key), age: ageNow, serverNow, job: main,
-      readAt: progress.job?.snapshot && Number.isFinite(progress.snapshotAt) ? progress.snapshotAt : null,
-      askedAt: () => (asked == null ? null : asked + progress.offset),
-      onToggle: open => { if (open) allSteps.add(group.key); else allSteps.delete(group.key); }});
-    card.append(block.node);
-    if (fallback) {
-      const pending = document.createElement('p');
-      pending.className = 'tp-pending';
-      pending.textContent = !live && receipts.get(main.job_id) === null ? 'Reading the step times from the job record…'
-        : group.task_id && !detailAt.has(group.task_id) && live ? 'Step timings are loading from the broker…'
-        : 'No step timings recorded; steps follow the build phases.';
-      card.append(pending);
-    }
-    card.append(beforeRelease(group.jobs, detail));
-    const stale = document.createElement('p');
-    stale.className = 'tp-stale';
-    card.append(stale);
-    card.append(advancedSection(group, main, ownerText, openKeys.has(group.key)));
-    const draw = () => {
-      block.draw();
-      const age = live ? ageNow() : 0;
-      stale.textContent = age > STALE_SECONDS ? 'Updated ' + minutes(age) + ' min ago' : '';
+    // A read that is too old stops the counts at the moment it was read, and a line below says so.
+    const verdict = () => verdictLine(model, {age: live ? ageNow() : 0, now: serverNow(), readAt, askedAt: asked == null ? null : asked + progress.offset});
+    const silent = () => ['old', 'silent'].includes(verdict()?.tone);
+    const at = () => (live && readAt != null && silent() ? readAt : serverNow());
+    const health = () => healthOf(main, model, at());
+    const parts = [];
+
+    const card = document.createElement('article');
+    card.className = 'build-card task-panel';
+    card.dataset.active = String(live || Boolean(aside));
+    card.dataset.task = group.key;
+    card.dataset.card = main.job_id;
+    if (group.jobs.some(job => job.job_id === linkedId)) card.classList.add('linked');
+    const strip = cardStrip(health);
+    const marker = markerOf(main, jobSnapshot);
+    if (marker && marker !== 'waiting' && model.mode !== 'stuck') for (const word of strip.root.querySelectorAll('.bc-word')) word.before(liveDot(marker));
+    parts.push(strip);
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'tp-close';
+    close.textContent = '×';
+    close.setAttribute('aria-label', 'Close ' + groupName(group));
+    close.addEventListener('click', event => {
+      requestTouchVibration(event);
+      closeCard(main.job_id);
+    });
+    strip.root.append(close);
+    const body = document.createElement('div');
+    body.className = 'bc-body';
+    card.append(strip.root, body);
+
+    const line = (className, text) => {
+      const node = document.createElement('p');
+      node.className = className;
+      node.textContent = text;
+      return node;
     };
+    const titles = document.createElement('div');
+    titles.className = 'tp-titles';
+    const name = document.createElement('h3');
+    name.className = 'tp-name';
+    name.textContent = groupName(group);
+    const sessionName = main.session_name || origin.session || '';
+    const sessionId = main.session_id || origin.sessionId || '';
+    const kind = {full: 'Full build', ui: 'UI release', plugins: 'Plugin release', broker: 'Broker install'}[laneOf(main).id]
+      || 'Check' + (model.check?.[0] && model.check[0] !== 'check' ? ' (' + model.check[0] + ')' : '');
+    const meta = line('tp-meta', kind + (sessionId || sessionName ? ' by ' : ''));
+    if (sessionId) {
+      const link = document.createElement('a');
+      link.className = 'tp-session-link';
+      link.href = '/app?session_id=' + encodeURIComponent(sessionId);
+      link.textContent = sessionName || sessionId.slice(0, 8);
+      link.title = 'Open session';
+      meta.append(link);
+    } else meta.append(sessionName);
+    titles.append(name, meta);
+    body.append(titles);
+
+    const waiting = main.status === 'queued' ? lineOf(main) : null;
+    const queue = queueControls({job: main, line: queueLine(snapshot.jobs), state: queueStates.get(main.job_id), more: controlsFor(group),
+      disabled: Boolean(savedAt), minutes: minutes(jobSeconds(main)),
+      nameOf: job => groupName({key: job.task_id || job.job_id, task_id: job.task_id || '', jobs: [job], main: job}),
+      onMove: (move, to) => { void changeQueue(group, 'queue_move', to, move.id, move.done); },
+      onReturn: to => { void changeQueue(group, 'queue_bump', to, 'ask', ''); },
+      lead: leadOf(group, model),
+      onAsk: asking => { controls = null; queueStates.set(main.job_id, {asking}); render(); focusQueue(asking ? 'next' : 'ask', main.job_id);
+        // The question opens below its button, which can be the last thing on the screen.
+        bringIntoView('.tp-returns'); }});
+    if (queue) queue.dataset.for = main.job_id;
+    const needs = aside === 'settle' ? asidePart(() => holdView(main.hold)) : aside ? asidePart(() => parkedView(main.parking || {}, serverNow(), clock)) : null;
+    if (queue && model.mode === 'stuck') body.append(queue);
+
+    // When it started, and when it should be live.
+    const caption = document.createElement('p');
+    caption.className = 'bc-row bc-caption';
+    const began = document.createElement('span'), ends = document.createElement('span');
+    caption.append(began, ends);
+    const release = laneOf(main).id !== 'checks';
+    began.textContent = main.status === 'queued' ? 'In the queue since ' + clock(main.created_at) : 'Started ' + clock(main.started_at ?? main.created_at);
+    const drawEnd = () => {
+      const left = waiting ? waiting[waiting.length - 1].to : Array.isArray(model.totals.remaining) && !['stuck', 'waiting'].includes(model.mode)
+        ? model.totals.remaining.map(value => Math.max(0, value - ageNow())) : null;
+      ends.textContent = aside === 'audit' ? 'Built ' + clock(main.parking?.parked_at ?? serverNow()) : aside ? 'Cut off ' + clock(main.finished_at ?? serverNow()) : Number.isFinite(main.finished_at) ? (main.status === 'completed' ? (release ? 'Live ' : 'Done ') : (LABELS[main.status] || main.status).split(' ')[0] + ' ') + clock(main.finished_at)
+        : left ? (left[1] <= 0 ? 'Past its usual time' : (release ? 'Live' : 'Done') + ' about ' + clock((waiting ? serverNow() : at()) + middle(left)))
+        : live && !fallback ? 'No end time yet' : '';
+    };
+    drawEnd();
+    parts.push({draw: drawEnd});
+    body.append(caption);
+    if (needs) { parts.push(needs); body.append(needs.root, ...(queue ? [queue] : [])); }
+
+    // The stages, or for a waiting build the line it is in.
+    const onStep = index => {
+      openSteps.set(main.job_id, index);
+      render();
+      inCard(main.job_id, '.bc-step[data-step="' + index + '"]')?.focus({preventScroll: true});
+    };
+    const onPick = index => {
+      openSteps.delete(main.job_id);
+      if (index == null) openTabs.delete(main.job_id); else openTabs.set(main.job_id, index);
+      const from = Number(document.activeElement?.dataset?.tab);
+      render();
+      inCard(main.job_id, '.bc-tab[data-tab="' + (index ?? from) + '"]')?.focus({preventScroll: true});
+    };
+    const read = () => stagesOf(model.rows, {job: main, now: at(), age: live ? Math.max(0, at() - (readAt ?? at())) : 0});
+    const quiet = () => { const idle = model.step?.idle ?? model.idle; return idle == null ? null : idle + Math.max(0, at() - (readAt ?? at())); };
+    const wait = model.wait;
+    const hold = () => {
+      if (!wait) return '';
+      const seconds = wait.since != null ? at() - wait.since : wait.seconds != null ? wait.seconds + ageNow() : null;
+      return 'Waits for ' + wait.what + (seconds != null ? ', for ' + whole(seconds) : '')
+        + (wait.behind?.task ? ', behind ' + wait.behind.task + (wait.behind.session ? ' (session “' + wait.behind.session + '”)' : '') : '') + '.';
+    };
+    const middlePart = waiting ? queuePart({rows: waiting, picked: openTabs.get(main.job_id), onPick, serverNow, health: row => (row.me ? health() : healthOf(row.job, modelOf(row.job), serverNow())), why: held(jobSnapshot) || laneOf(main).id === 'checks' ? wait?.what : '',
+      nameOf: job => groupName({key: job.task_id || job.job_id, task_id: job.task_id || '', jobs: [job], main: job})})
+      : stagePart({read, model, picked: openTabs.get(main.job_id), onPick, pickedStep: openSteps.get(main.job_id), onStep, quiet, hold});
+    if (middlePart) { parts.push(middlePart); body.append(middlePart.root); }
+    if (fallback && !waiting) body.append(line('tp-pending', !live && receipts.get(main.job_id) === null ? 'Reading the step times from the job record…'
+      : group.task_id && !detailAt.has(group.task_id) && live ? 'Step timings are loading from the broker…'
+      : 'No step timings recorded; the stages follow the build phases.'));
+    const stale = line('tp-stale', '');
+    body.append(stale);
+    parts.push({draw: () => {
+      const said = live ? verdict() : null;
+      stale.textContent = said?.tone === 'old' ? 'The broker has not answered for ' + whole(serverNow() - readAt) + '. This is how it stood at ' + clock(readAt) + '.'
+        : said?.tone === 'silent' ? said.text + '.' : '';
+      card.classList.toggle('is-old', Boolean(stale.textContent));
+    }});
+    if (queue && model.mode !== 'stuck' && !needs) body.append(queue);
+
+    // The fold: every clock time, every step, the checks before release, then the job's own facts.
+    const first = [];
+    if (!waiting && model.rows.length) { const times = timeList({job: main, read}); parts.push(times); first.push(times.root); }
+    const facts = [];
+    if (model.check) facts.push('Check: ' + model.check.join(' · '));
+    if (model.merge) {
+      const members = (model.merge.members || []).map(member => String(member.job_id || '').slice(0, 8)
+        + (member.task_id ? ' ' + member.task_id : '') + (member.route ? ' (' + member.route + ')' : ''));
+      facts.push('Merged build' + (model.merge.group ? ' ' + String(model.merge.group).slice(0, 8) : '')
+        + (members.length ? ': ' + members.join(', ') : model.merge.note ? ': ' + model.merge.note : ''));
+    }
+    if (model.pastWait) facts.push(model.pastWait);
+    if (waiting) for (const item of model.waits) facts.push(item.text);
+    first.push(...facts.map(text => line('tp-fact', text)));
+    if (model.rows.length) {
+      const steps = stepTable(model.rows, model.live);
+      parts.push({draw: () => steps.draw(live ? Math.max(0, at() - (readAt ?? at())) : 0)});
+      first.push(steps.table);
+    }
+    first.push(beforeRelease(group.jobs, detail));
+    body.append(advancedSection(group, main, ownerText, openKeys.has(group.key), first));
+    const draw = () => { for (const part of parts) part.draw(); };
     draw();
-    if (live) tickers.push(draw);
+    if (live || aside) tickers.push(draw);
     return card;
   }
-  // Brings a task panel into view and briefly outlines it after its queue chip is tapped.
-  function revealPanel(key) {
-    const entry = panelNodes.find(item => item.key === key);
-    if (!entry) return;
-    entry.node.scrollIntoView({block: 'start', behavior: 'smooth'});
-    entry.node.classList.add('qflash');
-    clearTimeout(flashTimer);
-    flashTimer = setTimeout(() => entry.node.classList.remove('qflash'), 1500);
+  const inCard = (id, selector) => list.querySelector('.task-panel[data-card="' + CSS.escape(id) + '"] ' + selector);
+  function bringIntoView(selector) {
+    list.querySelector(selector)?.scrollIntoView({block: 'nearest', behavior: reducedMotion.matches ? 'auto' : 'smooth'});
+  }
+  // The one thing a card asks for: settle the release, five more minutes for its audit, or stop a stuck build. The first and the
+  // last go through the same question as in Controls.
+  function leadOf(group, model) {
+    const main = group.main, hold = holdView(main.hold);
+    const question = (id, label, tone) => ({label, key: id, tone, onPress: () => {
+      controls = {jobId: main.job_id, name: groupName(group), asking: id};
+      queueStates.delete(main.job_id);
+      render();
+      focusQueue('no', main.job_id);
+      bringIntoView('.tp-control-ask');
+      void readControls(group);
+    }});
+    if (controls?.jobId === main.job_id) return null;
+    if (hold) return hold.action ? question('settle', hold.label, 'ask') : null;
+    if (main.parking) return main.parking.extendable ? {label: '+5 min', key: 'extend', onPress: () => { void extendWait(group); }} : null;
+    return model.mode === 'stuck' && main.cancellation?.available && !main.cancellation.requested ? question('stop', 'Stop build', 'stop') : null;
+  }
+  // Five more minutes for the audit of one release, said on its card.
+  async function extendWait(group) {
+    const jobId = group.main.job_id;
+    if (queueStates.get(jobId)?.busy) return;
+    queueStates.set(jobId, {busy: true, message: 'Adding 5 minutes…'});
+    render();
+    let state = {message: 'Added 5 minutes.'};
+    try { await extendPark(jobId); } catch (error) { state = {message: error.message, failed: true}; }
+    while (loading && !stopped) await new Promise(resolve => setTimeout(resolve, 50));
+    await load();
+    if (stopped) return;
+    queueStates.set(jobId, state);
+    render();
+    if (openIds.has(jobId) && [null, document.body].includes(document.activeElement)) focusQueue('extend', jobId);
+  }
+  // A finished card keeps its Controls while its task is still open; a live card always has them.
+  function controlsFor(group) {
+    const main = group.main, open = controls?.jobId === main.job_id;
+    const task = (snapshot.scheduler?.tasks || []).find(row => row.label === group.task_id) || taskRows.get(group.task_id);
+    if (!isActive(main) && !task && !open) return null;
+    const onToggle = () => {
+      controls = open ? null : {jobId: main.job_id, name: groupName(group)};
+      queueStates.delete(main.job_id);
+      render();
+      focusQueue('controls', main.job_id);
+      if (!open) { bringIntoView('.tp-controls'); void readControls(group); }
+    };
+    if (!open) return {open, onToggle};
+    const state = controls;
+    const area = controlsArea({state, disabled: Boolean(savedAt), loading: isActive(main) && !measured,
+      actions: cardActions({job: main, task, jobs: snapshot.jobs.filter(job => group.task_id ? job.task_id === group.task_id : job.job_id === main.job_id),
+        phases: isActive(main) ? jobPhases(measured, main.job_id) : []}),
+      onAsk: action => {
+        const before = state.asking;
+        Object.assign(state, {asking: action?.id || null, reason: undefined, message: '', failed: false});
+        render();
+        focusQueue(action ? 'no' : 'do-' + before, main.job_id);
+        bringIntoView('.tp-control-ask');
+      },
+      onRun: (action, reason) => { void runControl(group, task, action, reason); }});
+    if (state.message) {
+      const note = document.createElement('p');
+      note.className = 'tp-queue-note';
+      note.setAttribute('role', 'status');
+      if (state.failed) note.dataset.tone = 'danger';
+      note.textContent = state.message;
+      area.append(note);
+    }
+    return {open, onToggle, area};
+  }
+  // What the page's own answer leaves out: the measured steps, and the row of a task past its first page.
+  async function readControls(group) {
+    try { measured = (await scheduler.send({action: 'resources'})).phases || {}; } catch { measured = measured || {}; }
+    if (group.task_id && !(snapshot.scheduler?.tasks || []).some(row => row.label === group.task_id)) {
+      try {
+        const row = (await scheduler.send({action: 'reservations', task_id: group.task_id})).tasks?.find(item => item.label === group.task_id);
+        if (row) taskRows.set(group.task_id, row); else taskRows.delete(group.task_id);
+      } catch { /* the area shows what it knows */ }
+    }
+    if (!stopped && controls?.jobId === group.main.job_id) redraw();
+  }
+  async function stopJob(job) {
+    const identity = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
+    if (!identity.ok) throw Error('Sign in required');
+    const me = await identity.json();
+    if (!me.is_admin) throw Error('Administrator access required');
+    // One ID per job: a repeat after a lost answer is the same request.
+    if (!cancelRequests.has(job.job_id)) cancelRequests.set(job.job_id, crypto.randomUUID());
+    const response = await fetch('/api/v3/admin/builds/' + encodeURIComponent(job.job_id) + '/cancel', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'x-csrf-token': me.csrf_token},
+      body: JSON.stringify({request_id: cancelRequests.get(job.job_id), expected_job_ids: job.cancellation?.affected_job_ids || [job.job_id]})
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || 'The stop request failed (' + response.status + ')');
+    return result.disposition === 'stop_requested' ? 'Stopping. It ends at its next step.' : 'It is now ' + phaseLabel(result.disposition) + '.';
+  }
+  // Runs one action and returns what to say about it.
+  async function applyControl(job, task, action, reason) {
+    const kind = action.id.split(':')[0], phase = action.phase;
+    if (kind === 'stop') return stopJob(job);
+    if (kind === 'extend') { await extendPark(job.job_id); return 'Added 5 minutes.'; }
+    if (kind === 'settle') { await settleHold(holdView(job.hold), reason); return 'Settled. The queue starts again.'; }
+    if (phase) {
+      const args = {job_id: phase.job_id, phase_id: phase.phase_id, expected_revision: phase.revision || 0};
+      if (kind === 'raise' || kind === 'lower') {
+        const priority = (phase.priority || 0) + (kind === 'raise' ? 1 : -1);
+        await scheduler.send({...args, action: 'priority', priority});
+        return 'Priority is now ' + priority + '.';
+      }
+      await scheduler.send({...args, action: kind === 'clear' ? 'reconcile' : kind});
+      return kind === 'pause' ? 'Pausing the compile.' : kind === 'resume' ? 'The compile goes on when memory allows.' : 'Cleared.';
+    }
+    if (kind === 'take') {
+      await scheduler.takeOver(task, await scheduler.takeoverPreview(task), reason);
+      return 'The task is now yours, as a new follow-up task.';
+    }
+    const result = await scheduler.control(task, kind === 'release' ? 'suspend' : 'abandon', reason);
+    // The broker answers "blocked" without an error while work of the task is unsettled.
+    if (result.status === 'blocked') throw Error(result.message || 'The task still has work that is not settled.');
+    return kind === 'release' ? 'Claims released. The task and its edits stay.' : 'The task is abandoned.';
+  }
+  async function runControl(group, task, action, reason) {
+    const state = controls, job = group.main;
+    if (!state || state.busy) return;
+    Object.assign(state, {busy: true, message: 'Working on it…', failed: false});
+    render();
+    // Said once the list shows the change too.
+    let result;
+    try {
+      result = {message: await applyControl(job, task, action, reason), asking: null, reason: undefined};
+    } catch (error) {
+      result = {message: error.message, failed: true};
+    }
+    while (loading && !stopped) await new Promise(resolve => setTimeout(resolve, 50));
+    detailAt.delete(group.task_id);
+    taskRows.delete(group.task_id);
+    await load();
+    if (stopped) return;
+    if (controls === state) await readControls(group);
+    Object.assign(state, result, {busy: false});
+    render();
+    if (controls === state) bringIntoView('.bq-coming-note');
+    if (controls === state && [null, document.body].includes(document.activeElement)) focusQueue('do-' + action.id, job.job_id);
+  }
+  // A redraw replaces the card, which would shut the phone's keyboard: one that comes on its own waits until the
+  // reason has been typed. The short wait after leaving the field lets a tap on a button land first.
+  let redrawDue = false;
+  const typing = () => Boolean(document.activeElement?.closest?.('.tp-control-ask input, .ha-card input, .ha-card select')) && list.contains(document.activeElement);
+  function redraw() {
+    if (typing()) redrawDue = true; else render();
+  }
+  list.addEventListener('focusout', () => setTimeout(() => { if (redrawDue && !stopped && !typing()) render(); }, 600));
+  // Focus on a queue or Controls button of one card or Coming row, or on the nearest one still usable.
+  function focusQueue(key, owner, nearest = true) {
+    const usable = [...list.querySelectorAll('.tp-queue[data-for="' + CSS.escape(owner) + '"] button:not(:disabled)')];
+    (usable.find(node => node.dataset.queue === key) || nearest && usable[0] || null)?.focus({preventScroll: true});
+  }
+  // Moves the card's job in the queue or sends it back there, then reads the new order from the broker.
+  async function changeQueue(group, action, to, key, done) {
+    const jobId = group.main.job_id;
+    if (queueStates.get(jobId)?.busy) return;
+    queueStates.set(jobId, {busy: true, message: action === 'queue_move' ? 'Moving…' : 'Stopping the build…'});
+    render();
+    let state;
+    try {
+      await sendQueue(jobId, action, to);
+      state = {done};
+    } catch (error) {
+      state = {message: error.message, failed: true};
+    }
+    // The read under way may have started before the change: wait for it, then read once more.
+    while (loading && !stopped) await new Promise(resolve => setTimeout(resolve, 50));
+    // The step detail names who is ahead, so it is read again too.
+    detailAt.delete(group.task_id);
+    await load();
+    if (stopped) return;
+    const line = queueLine(snapshot.jobs), at = line.findIndex(job => job.job_id === jobId);
+    if (state.done && at >= 0) state.message = state.done + ': now ' + (at + 1) + ' of ' + line.length + ' waiting.';
+    queueStates.set(jobId, state);
+    render();
+    if (openIds.has(jobId) && [null, document.body].includes(document.activeElement)) focusQueue(key, jobId);
+  }
+  // The card of a production release, where its chip or its row opened it.
+  function productionCard(release, openKeys) {
+    const {root, draw} = production.card(release, {open: openKeys.has('production:' + release.id), dot: () => liveDot('building'), focus: focusQueue,
+      refocus: (name, index) => inCard(release.id, '.bc-' + name + (index == null ? '[aria-pressed=true]' : '[data-' + name + '="' + index + '"]'))?.focus({preventScroll: true}),
+      onClose: () => closeCard(release.id)});
+    root.dataset.card = release.id;
+    if (draw) tickers.push(draw);
+    return root;
+  }
+  // The Host lane: the shield, what waits for approval, then the production releases: the one being built and the finished ones.
+  function hostLane(keepScroll) {
+    const asks = production.live().filter(release => release.status === 'awaiting_approval'), building = production.live().filter(release => !asks.includes(release)), requests = host.waiting();
+    const releaseChip = release => laneChip(production.chip(release, serverOffset()), 'Production release ' + production.chip(release).name), count = asks.length + requests.length + building.length;
+    const past = production.finished(), chips = [...asks.map(releaseChip), ...requests.map(request => laneChip(host.chip(request), 'Host action: ' + host.chip(request).name)), ...building.map(releaseChip), ...past.shown.map(releaseChip)];
+    if (past.more) chips.push(moreChip('Show older production releases', () => production.showAll()));
+    if (past.unavailable) chips.push(Object.assign(document.createElement('span'), {className: 'qnote', textContent: 'Production releases unavailable'}));
+    return laneCarousel({lane: {id: 'host', name: 'Host'}, items: [...Array(count)], label: host.label(count), chips}, count, keepScroll);
+  }
+  function hostCard(request) {
+    const {root, draw} = host.card(request, {focus: focusQueue, onClose: () => closeCard(request.id)});
+    root.dataset.card = request.id;
+    if (draw) tickers.push(draw);
+    return root;
+  }
+  // Shuts one card. In an open lane the others stay; the focus goes to the chip or row it came from, else to the lane's name.
+  function closeCard(id) {
+    const lane = openCard?.lane;
+    if (lane) {
+      openCard.closed.add(id);
+      if (controls?.jobId === id) controls = null;
+      render();
+      if (!openIds.size) { openCard = null; render(); }
+    } else show(null);
+    const from = '[data-job="' + CSS.escape(id) + '"],[data-release="' + CSS.escape(id) + '"]';
+    (list.querySelector(from) || list.querySelector(lane ? '.qlane[data-all="' + lane + '"]' : '.ha-label'))?.focus({preventScroll: true});
+  }
+  // Opens one card, or all of a lane, and closes any other; the same chip again closes it. Focus goes back to the control used.
+  function show(card) {
+    const lane = card?.lane || (!card && openCard?.lane);
+    openCard = card;
+    controls = null;
+    queueStates.forEach((state, id) => { if (!state.busy) queueStates.delete(id); });
+    render();
+    const chip = lane ? list.querySelector('.qlane[data-all="' + lane + '"]') : card && list.querySelector('.qchip[aria-expanded=true]');
+    if (chip) chip.focus({preventScroll: true});
+    if (!card?.lane && card?.from !== 'lane') return;
+    // Low on the screen, the card would open out of sight: bring the lanes up so it shows under them.
+    const node = list.querySelector('.task-panel');
+    if (node && node.getBoundingClientRect().top > window.innerHeight - 200) {
+      list.querySelector('.qlanes')?.scrollIntoView({block: 'start', behavior: reducedMotion.matches ? 'auto' : 'smooth'});
+    }
   }
   // Server clock minus browser clock, from the list answer.
   const serverOffset = () => Number.isFinite(snapshot.now) && Number.isFinite(snapshot.readAt) ? snapshot.now - snapshot.readAt : 0;
-  // A part heading: "Now", "Coming", "Recent releases", with a short count line.
+  // The heading over the lanes, with a short count line.
   function sectionHead(title, note) {
     const head = document.createElement('div');
     head.className = 'bq-head';
@@ -960,81 +1247,79 @@ export function mountBuilds(panel, onStatus = () => {}) {
     head.append(heading, line);
     return head;
   }
-  // One COMING row: task, session, what it changes, where it stands, when opened and last active.
-  function comingNode(row, nowSeconds) {
-    const item = document.createElement('article');
-    item.className = 'bq-row bq-coming-row';
-    item.dataset.tone = row.state.tone;
-    if (row.dim) item.classList.add('bq-dim');
-    const top = document.createElement('div');
-    top.className = 'bq-row-top';
-    const name = document.createElement('strong');
-    name.className = 'bq-row-name';
-    name.textContent = provenance(row.summary).text || row.label;
-    const when = document.createElement('span');
-    when.className = 'bq-row-when';
-    when.textContent = row.lastActivity ? 'active ' + shortAge(nowSeconds - row.lastActivity) + ' ago'
-      : row.lastJob ? 'last job ' + shortAge(nowSeconds - row.lastJob) + ' ago' : 'no job yet';
-    top.append(name, when);
-    const meta = document.createElement('p');
-    meta.className = 'bq-row-meta';
-    meta.textContent = [row.label, row.session ? 'session “' + row.session + '”' : '',
-      row.opened ? 'opened ' + shortAge(nowSeconds - row.opened) + ' ago' : ''].filter(Boolean).join(' · ');
-    const scope = document.createElement('p');
-    scope.className = 'bq-row-meta';
-    scope.textContent = 'Changes: ' + ([...row.modules.slice(0, 4), row.modules.length > 4 ? '+' + (row.modules.length - 4) + ' more' : '']
-      .filter(Boolean).join(', ') || 'no module claims yet') + (row.paths ? ' · ' + row.paths + ' file' + (row.paths === 1 ? '' : 's') : '');
-    const state = document.createElement('p');
-    state.className = 'bq-row-state';
-    state.textContent = row.state.text;
-    item.append(top, meta, scope, state);
-    return item;
+  // A task that is not queued: its name, and its strip, which has no fill because nothing runs. `lastActive` is its last real change.
+  const idleId = row => 'task:' + row.label;
+  const idleName = row => provenance(row.summary).text || row.label;
+  const idleHealth = row => () => ({tone: row.state.tone, word: row.state.word, seconds: Math.max(0, Date.now() / 1000 + serverOffset() - (row.lastActive || row.opened || 0)), box: '', percent: 0});
+  const idleChip = row => laneChip({jobId: idleId(row), name: idleName(row), marker: null, whole: false, dim: row.dim && !openIds.has(idleId(row)), health: idleHealth(row)}, 'Not queued: ' + idleName(row));
+  // One thing the steward found stuck: its chip and its card, which leads to the build or task it is about.
+  const stuckChip = view => laneChip({jobId: steward.id(view), name: view.rule, marker: view.waiting_on_user ? null : 'waiting', whole: true, health: steward.health(view)}, 'Steward: ' + view.rule);
+  function stuckCard(view, now, idle) {
+    const group = now.find(item => item.task_id === view.task), row = idle.find(item => item.label === view.task);
+    const known = group ? groupName(group) : row ? idleName(row) : view.task;
+    const {root, draw} = steward.card(view, {name: known, onClose: () => closeCard(steward.id(view)),
+      onShow: group ? {kind: 'build', open: () => show({jobId: group.main.job_id, from: 'lane'})} : row ? {kind: 'task', open: () => show({jobId: idleId(row), from: 'lane'})} : null});
+    tickers.push(draw);
+    return root;
   }
-  // One RECENT row: a finished release, compact; a failure in red with its first reason line. Tap opens the full card.
-  function recentNode({group, release}, nowSeconds) {
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = 'bq-row bq-recent-row';
-    const failed = release.status !== 'completed';
-    item.dataset.tone = failed ? 'danger' : 'success';
-    const top = document.createElement('span');
-    top.className = 'bq-row-top';
-    const glyph = document.createElement('span');
-    glyph.className = 'bq-row-glyph';
-    glyph.setAttribute('aria-hidden', 'true');
-    glyph.textContent = failed ? '!' : '✓';
-    const name = document.createElement('strong');
-    name.className = 'bq-row-name';
-    name.textContent = groupName(group);
-    const when = document.createElement('span');
-    when.className = 'bq-row-when';
-    const end = release.finished_at || release.created_at;
-    when.textContent = (LABELS[release.status] || release.status) + ' ' + shortAge(nowSeconds - end) + ' ago';
-    top.append(glyph, name, when);
-    const meta = document.createElement('span');
-    meta.className = 'bq-row-meta';
-    const seconds = jobSeconds(release);
-    meta.textContent = [group.task_id, release.session_name ? 'session “' + release.session_name + '”' : '',
-      seconds == null ? '' : 'took ' + minutes(seconds) + ' min'].filter(Boolean).join(' · ');
-    item.append(top, meta);
-    if (failed && release.reason) {
-      const reason = document.createElement('span');
-      reason.className = 'bq-row-state';
-      reason.textContent = firstLine(release.reason);
-      item.append(reason);
+  // Its card, in the form of a build's: where it stands, what it changes, when it was opened and last active.
+  function idleCard(row) {
+    const owner = idleId(row), card = document.createElement('article');
+    card.className = 'build-card task-panel bq-idle';
+    card.dataset.active = 'true';
+    card.dataset.task = card.dataset.card = owner;
+    card.dataset.tone = row.state.tone;
+    const strip = cardStrip(idleHealth(row));
+    tickers.push(strip.draw);
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'tp-close';
+    close.textContent = '×';
+    close.setAttribute('aria-label', 'Close ' + idleName(row));
+    close.addEventListener('click', event => { requestTouchVibration(event); closeCard(owner); });
+    strip.root.append(close);
+    const line = (className, text) => Object.assign(document.createElement('p'), {className, textContent: text});
+    const body = document.createElement('div'), titles = document.createElement('div'), caption = line('bc-row bc-caption', '');
+    body.className = 'bc-body';
+    titles.className = 'tp-titles';
+    titles.append(Object.assign(document.createElement('h3'), {className: 'tp-name', textContent: idleName(row)}), line('tp-meta', row.label + (row.session ? ' by ' + row.session : '')));
+    for (const text of [row.opened ? 'Opened ' + clock(row.opened) : '', row.lastActivity ? 'Last active ' + clock(row.lastActivity) : row.lastJob ? 'Last job ' + clock(row.lastJob) : 'No job yet']) caption.append(Object.assign(document.createElement('span'), {textContent: text}));
+    // The strip says where it stands; a failure adds its reason here.
+    body.append(titles, caption, ...(row.state.tone === 'danger' ? [line('bc-text ha-danger', row.state.text + (/[.!?]$/.test(row.state.text) ? '' : '.'))] : []), line('bc-text', 'Changes: ' + ([...row.modules.slice(0, 4), row.modules.length > 4 ? '+' + (row.modules.length - 4) + ' more' : '']
+      .filter(Boolean).join(', ') || 'no module claims yet') + (row.paths ? ' · ' + row.paths + ' file' + (row.paths === 1 ? '' : 's') : '')));
+    // Nothing of this task runs, so its Controls hold the task's own actions; no job stands behind them.
+    const more = controlsFor({task_id: row.label, main: {job_id: owner, status: 'completed', summary: row.summary}});
+    if (more) {
+      const queue = document.createElement('div'), bar = document.createElement('div'), button = cardButton('Controls', 'controls', more.onToggle);
+      queue.className = 'tp-queue';
+      queue.dataset.for = owner;
+      bar.className = 'tp-queue-bar';
+      button.setAttribute('aria-expanded', String(more.open));
+      button.setAttribute('aria-label', 'Controls of ' + idleName(row));
+      bar.append(button);
+      queue.append(bar);
+      if (more.area) queue.append(more.area);
+      body.append(queue);
     }
-    item.setAttribute('aria-label', groupName(group) + ', ' + (LABELS[release.status] || release.status) + '. Open the full card.');
-    item.addEventListener('click', event => { requestTouchVibration(event); expanded.add(group.key); render(); });
-    return item;
+    card.append(strip.root, body);
+    return card;
   }
-  // A linked job outside the parts above: its full card from the job list, or from its own receipt when older.
-  function linkedCard(jobId, groups) {
-    const group = groups.find(item => item.jobs.some(job => job.job_id === jobId));
-    if (group) {
-      const node = taskPanel(group, null, false, new Set(), jobId);
-      panelNodes.push({key: group.key, node});
-      return node;
-    }
+  // A finished release in the Recent lane: green or red without a fill, with how long ago it ended.
+  const endedAgo = (at, tone, word) => () => ({tone, word, seconds: Math.max(0, Date.now() / 1000 + serverOffset() - at), percent: 0, ago: true});
+  const recentChip = ({group, release, finished}) => laneChip({jobId: release.job_id, name: groupName({...group, main: release}), marker: null, whole: false,
+    health: endedAgo(finished, release.status === 'completed' ? 'success' : 'danger', LABELS[release.status] || release.status)}, 'Finished: ' + groupName({...group, main: release}));
+  // The last chip of a lane that has more to show.
+  function moreChip(label, onPress) {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = 'qmore';
+    node.textContent = 'Older';
+    node.setAttribute('aria-label', label);
+    node.addEventListener('click', event => { requestTouchVibration(event); onPress(); });
+    return node;
+  }
+  // A linked job that is not in the list: its full card from its own receipt.
+  function linkedCard(jobId) {
     const box = document.createElement('div');
     box.className = 'bq-linked';
     const cached = linkedJobs.get(jobId);
@@ -1042,7 +1327,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
       linkedJobs.set(jobId, null);
       fetch('/api/v3/admin/builds/' + encodeURIComponent(jobId) + '/result', {credentials: 'same-origin', cache: 'no-store'})
         .then(response => response.ok ? response.json() : null)
-        .then(data => { linkedJobs.set(jobId, data?.job || false); if (!stopped) render(); })
+        .then(data => { linkedJobs.set(jobId, data?.job || false); if (!stopped) redraw(); })
         .catch(() => { linkedJobs.set(jobId, false); if (!stopped) render(); });
     }
     if (!cached) {
@@ -1054,7 +1339,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     }
     const job = {...cached, job_id: jobId};
     const node = taskPanel({key: 'linked:' + jobId, task_id: job.task_id || '', jobs: [job], main: job, others: [], active: isActive(job)},
-      null, false, new Set(), jobId);
+      new Set(), jobId);
     box.append(node);
     return box;
   }
@@ -1066,21 +1351,18 @@ export function mountBuilds(panel, onStatus = () => {}) {
       receipts.set(jobId, null);
       fetch('/api/v3/admin/builds/' + encodeURIComponent(jobId) + '/result', {credentials: 'same-origin', cache: 'no-store'})
         .then(response => response.ok ? response.json() : null)
-        .then(data => { receipts.set(jobId, data?.job || false); if (!stopped) render(); })
+        .then(data => { receipts.set(jobId, data?.job || false); if (!stopped) redraw(); })
         .catch(() => receipts.set(jobId, false));
     }
     return receipts.get(jobId) || null;
   }
-  // "See older builds": the next ten finished releases, from the jobs already in the list or from the
-  // broker's light index of older releases (`older`), so nothing older is requested at all.
-  function showOlder(known) {
-    if (olderShown < known) { olderShown = Math.min(known, olderShown + OLDER_PAGE); render(); return; }
-    const have = new Set(olderJobs.map(job => job.job_id));
-    const next = (snapshot.older || []).filter(row => !have.has(row.job_id)).slice(0, OLDER_PAGE);
-    if (!next.length) return;
+  // More finished releases: from the jobs already in the list, then from the broker's light index of older ones (`older`), so
+  // nothing older is requested at all.
+  const unlistedOlder = () => (snapshot.older || []).filter(row => !olderJobs.some(job => job.job_id === row.job_id));
+  function fillRecent(known) {
+    const next = known < recentShown ? unlistedOlder().slice(0, recentShown - known) : [];
     olderJobs = [...olderJobs, ...next];
-    olderShown = known + next.length;
-    render();
+    return next.length > 0;
   }
   // Keeps the last list answer and the live tasks' step detail for this tab (sessionStorage), so the next
   // visit draws at once instead of an empty page with a spinner. Best effort: storage may be unavailable.
@@ -1137,14 +1419,13 @@ export function mountBuilds(panel, onStatus = () => {}) {
         detailPending.delete(id);
       }
     }));
-    if (changed && !stopped) render();
+    if (changed && !stopped) redraw();
   }
   function render() {
+    redrawDue = false;
     scheduler.update(snapshot);
-    hold.update(snapshot);
-    parked.update(snapshot);
     steward.update(snapshot);
-    renderResources();
+    resources.update(snapshot);
     // Keep the disclosure node intact so polling never resets its open state.
     leftoverList.replaceChildren();
     const notices = Array.isArray(snapshot.leftovers) ? snapshot.leftovers : [];
@@ -1204,18 +1485,30 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const groups = groupTasks(jobs);
     const nowSeconds = Date.now() / 1000 + serverOffset();
     const parts = splitSections(groups, snapshot.scheduler?.tasks, nowSeconds);
-    const linkedId = new URL(location.href).searchParams.get('job_id');
+    if (fillRecent(parts.recent.length)) { render(); return; }
+    // The address's job_id opens its card once; opening or closing a card afterwards wins over it.
+    const link = new URL(location.href).searchParams.get('job_id');
+    if (link !== lastLink) { lastLink = link; openCard = link ? {jobId: link, from: 'link'} : null; }
+    const linkedId = openCard?.from === 'link' ? openCard.jobId : null;
+    const holds = group => group.jobs.some(job => job.job_id === openCard?.jobId || openCard?.ids?.has(job.job_id));
     status.hidden = true;
-    // Keep each panel's Advanced state and the strip position across a poll.
+    // Keep each panel's Advanced state and each lane's scroll position across a poll.
     const openKeys = new Set();
     for (const node of list.querySelectorAll('.task-panel')) {
       if (node.querySelector('details[data-advanced]')?.open) openKeys.add(node.dataset.task);
     }
-    const previousStrip = list.querySelector('.qstrip');
-    const keepScroll = previousStrip ? previousStrip.scrollLeft : 0;
+    // A redraw replaces the queue buttons; the one in use keeps the keyboard.
+    const queueOwner = list.contains(document.activeElement) ? document.activeElement.closest('.tp-queue')?.dataset.for : null;
+    const queueKey = queueOwner ? document.activeElement.dataset.queue : null;
+    // A stage tab, a step, the fold or a lane chip keeps the keyboard's focus through a refresh too.
+    const held = list.contains(document.activeElement) ? document.activeElement : null;
+    const heldCard = held?.closest('.task-panel')?.dataset.card, within = selector => '.task-panel[data-card="' + CSS.escape(heldCard) + '"] ' + selector;
+    const heldAt = !held || queueKey ? '' : held.matches('.qchip') ? '.qchip[data-job="' + CSS.escape(held.dataset.job) + '"]' : held.matches('.ha-label') ? '.ha-label' : held.dataset.all ? '.qlane[data-all="' + held.dataset.all + '"]'
+      : !heldCard ? '' : held.dataset.tab ? within('.bc-tab[data-tab="' + held.dataset.tab + '"]') : held.dataset.step ? within('.bc-step[data-step="' + held.dataset.step + '"]')
+      : held.matches('.tp-advanced>summary') ? within('.tp-advanced>summary') : held.matches('.tp-close') ? within('.tp-close') : '';
+    const laneScroll = new Map([...list.querySelectorAll('.qstrip')].map(strip => [strip.dataset.lane, strip.scrollLeft]));
     list.replaceChildren();
     tickers = [];
-    panelNodes = [];
     if (savedAt) {
       // Drawn from the last answer this tab kept; replaced in place when the broker answers.
       const old = document.createElement('p');
@@ -1224,88 +1517,69 @@ export function mountBuilds(panel, onStatus = () => {}) {
       old.textContent = 'Showing the list from ' + new Date(savedAt).toLocaleTimeString() + '; asking the broker for a fresh one…';
       list.append(old);
     }
-    // A linked job that is neither running nor among the recent releases is fetched by its ID and shown first.
-    const shownIds = new Set([...parts.now, ...parts.recent.map(item => item.group), ...parts.older.slice(0, olderShown).map(item => item.group)]
-      .flatMap(group => group.jobs.map(job => job.job_id)));
-    if (linkedId && !shownIds.has(linkedId)) list.append(linkedCard(linkedId, groups));
+    // A linked job that is not in the list is fetched by its ID and shown first.
+    if (linkedId && !groups.some(group => group.jobs.some(job => job.job_id === linkedId)) && !production.find(linkedId) && !host.find(linkedId)) list.append(linkedCard(linkedId));
 
-    // NOW: every running or waiting job, full cards, in queue order.
+    // NOW: a chip per running or waiting job, in its lane; a tapped chip opens its card under the lanes.
     const now = parts.now;
     const running = now.filter(group => group.main.status === 'running').length;
     const queued = now.filter(group => group.main.status === 'queued').length;
+    const settle = now.filter(group => asideOf(group.main) === 'settle').length, audits = now.filter(group => asideOf(group.main) === 'audit').length;
     const decisions = now.filter(group => group.main.status === 'needs_decision').length;
-    list.append(sectionHead('Now', now.length ? [running ? running + ' running' : '', queued ? queued + ' waiting' : '',
-      decisions ? decisions + (decisions === 1 ? ' needs a decision' : ' need a decision') : ''].filter(Boolean).join(' · ') : 'nothing running or waiting'));
-    if (now.length) {
-      const stripWrap = document.createElement('div');
-      stripWrap.className = 'qstrip-wrap';
-      const strip = document.createElement('div');
-      strip.className = 'qstrip';
-      makeCarousel(strip);
-      strip.setAttribute('aria-label', 'Running and waiting builds');
-      const leftChevron = chevronButton('‹', 'Scroll the queue left', 'left');
-      const rightChevron = chevronButton('›', 'Scroll the queue right', 'right');
-      leftChevron.addEventListener('click', () => strip.scrollBy({left: -160, behavior: 'smooth'}));
-      rightChevron.addEventListener('click', () => strip.scrollBy({left: 160, behavior: 'smooth'}));
-      now.forEach((group, index) => strip.append(queueChip(group, index, now.length)));
-      stripWrap.append(leftChevron, strip, rightChevron);
-      if (now.length > 1) list.append(stripWrap);
-      stripSync = () => {
-        const max = strip.scrollWidth - strip.clientWidth;
-        const left = strip.scrollLeft > 1;
-        const right = max > 1 && strip.scrollLeft < max - 1;
-        leftChevron.classList.toggle('visible', left);
-        rightChevron.classList.toggle('visible', right);
-        strip.classList.toggle('fade-left', left);
-        strip.classList.toggle('fade-right', right);
-      };
-      strip.addEventListener('scroll', stripSync, {passive: true});
-      requestAnimationFrame(() => { strip.scrollLeft = keepScroll; stripSync(); });
-      now.forEach((group, index) => {
-        const node = taskPanel(group, parts.place.get(group.key) || null, index === 0, openKeys, linkedId);
-        panelNodes.push({key: group.key, node});
-        list.append(node);
-      });
+    const releasing = production.live(), asking = host.waiting().length + releasing.filter(release => release.status === 'awaiting_approval').length, openRelease = openCard ? production.find(openCard.jobId) : null;
+    const openRequest = openCard && !openRelease ? host.find(openCard.jobId) : null;
+    const atWork = running + releasing.filter(release => release.status !== 'awaiting_approval').length;
+    const busy = now.length || releasing.length || asking;
+    list.append(sectionHead('Builds', [busy ? '' : 'nothing running or waiting', settle ? settle + ' to settle' : '', asking ? asking + (asking === 1 ? ' needs approval' : ' need approval') : '', atWork ? atWork + ' running' : '', queued ? queued + ' waiting' : '', audits ? audits + ' in audit' : '',
+      decisions ? decisions + (decisions === 1 ? ' needs a decision' : ' need a decision') : '',
+      parts.coming.length ? parts.coming.length + ' not queued' : ''].filter(Boolean).join(' · ')));
+    // What is open under the lanes: the chip's card, or all of a lane. A build that finishes while its card is open keeps
+    // the card, with its result.
+    const rows = laneRows(now, isActive), idle = parts.coming, all = openCard?.lane;
+    const recent = parts.recent.slice(0, recentShown);
+    if (all === 'recent') for (const item of recent) openCard.ids.add(item.release.job_id);
+    else if (all && all !== 'idle' && all !== 'steward') for (const item of rows.find(row => row.lane.id === all)?.items || []) openCard.ids.add(item.job.job_id);
+    const card = all ? null : laneCard(groups, openCard, isActive);
+    const cards = !all ? [card].filter(Boolean) : [...openCard.ids].filter(id => !openCard.closed.has(id)).map(id => laneCard(groups, {jobId: id, from: 'lane'}, isActive)).filter(Boolean);
+    const idleOpen = idle.filter(row => (all === 'idle' ? !openCard.closed.has(idleId(row)) : openCard?.jobId === idleId(row)));
+    const stuck = steward.list(), stuckOpen = stuck.filter(view => (all === 'steward' ? !openCard.closed.has(steward.id(view)) : openCard?.jobId === steward.id(view)));
+    openIds = new Set([...cards.map(item => item.group.main.job_id), ...stuckOpen.map(steward.id), ...idleOpen.map(idleId), openRelease?.id, openRequest?.id].filter(Boolean));
+    stripSyncs = [];
+    // One carousel per lane that has a running or waiting job, then what the steward found stuck, the open tasks that are not
+    // queued and the finished releases, most recent first. The Host lane always shows: its shield is the lock.
+    const lanes = document.createElement('div');
+    lanes.className = 'qlanes';
+    lanes.append(hostLane(laneScroll.get('host') || 0));
+    for (const row of rows) lanes.append(laneCarousel(row, now.length - settle - audits, laneScroll.get(row.lane.id) || 0));
+    if (stuck.length) lanes.append(laneCarousel({lane: {id: 'steward', name: 'Steward', unit: 'problem', about: 'What the build steward found stuck' + (steward.runs() ? '; it is working on it now' : '')}, items: stuck, chips: stuck.map(stuckChip)}, stuck.length, laneScroll.get('steward') || 0));
+    if (idle.length) lanes.append(laneCarousel({lane: {id: 'idle', name: 'Not queued', about: 'Open tasks with nothing running or waiting'}, items: idle, chips: idle.map(idleChip)}, idle.length, laneScroll.get('idle') || 0));
+    if (recent.length) {
+      const older = parts.recent.length > recentShown || unlistedOlder().length;
+      lanes.append(laneCarousel({lane: {id: 'recent', name: 'Recent', unit: 'release', about: 'Finished releases, newest first'}, items: recent,
+        chips: [...recent.map(recentChip), ...(older ? [moreChip('Show older releases', () => { recentShown += RECENT_PAGE; render(); })] : [])]}, recent.length, laneScroll.get('recent') || 0));
     }
+    list.append(lanes);
+    for (const item of cards) list.append(taskPanel(item.group, openKeys, linkedId));
+    if (openRelease) list.append(productionCard(openRelease, openKeys));
+    else if (openRequest) list.append(hostCard(openRequest));
+    for (const view of stuckOpen) list.append(stuckCard(view, now, idle));
+    for (const row of idleOpen) list.append(idleCard(row));
+    const total = snapshot.scheduler?.total, read = (snapshot.scheduler?.tasks || []).length;
+    if (all === 'idle' && Number.isFinite(total) && total > read) list.append(Object.assign(document.createElement('p'), {className: 'bq-coming-note', textContent: 'The first ' + read + ' of ' + total + ' open tasks.'}));
 
-    // COMING: open broker tasks with nothing running or queued, most recently active first.
-    const total = snapshot.scheduler?.total;
-    list.append(sectionHead('Coming', parts.coming.length
-      ? parts.coming.length + ' open task' + (parts.coming.length === 1 ? '' : 's') + ' with nothing running'
-        + (Number.isFinite(total) && total > (snapshot.scheduler?.tasks || []).length ? ' (first ' + (snapshot.scheduler.tasks || []).length + ' of ' + total + ' open tasks read)' : '')
-      : 'no other open tasks'));
-    if (parts.coming.length) {
-      const box = document.createElement('div');
-      box.className = 'bq-coming';
-      for (const row of parts.coming) box.append(comingNode(row, nowSeconds));
-      list.append(box);
+    // A task or release that its own action took off the list still gets its answer.
+    if (controls?.message && !idle.some(row => idleId(row) === controls.jobId) && !jobs.some(job => job.job_id === controls.jobId)) {
+      const note = document.createElement('p');
+      note.className = 'bq-coming-note';
+      note.setAttribute('role', 'status');
+      note.textContent = controls.name + ': ' + controls.message;
+      list.append(note);
     }
+    if (queueKey) focusQueue(queueKey, queueOwner, false);
 
-    // RECENT: the last three finished releases (a failure first, in red); older ones only on request.
-    list.append(sectionHead('Recent releases', parts.recent.length ? 'last ' + parts.recent.length : 'none yet'));
-    const recentBox = document.createElement('div');
-    recentBox.className = 'bq-recent';
-    for (const item of [...parts.recent, ...parts.older.slice(0, olderShown)]) {
-      if (expanded.has(item.group.key) || item.group.jobs.some(job => job.job_id === linkedId)) {
-        const node = taskPanel(item.group, null, false, openKeys, linkedId);
-        panelNodes.push({key: item.group.key, node});
-        recentBox.append(node);
-      } else recentBox.append(recentNode(item, nowSeconds));
-    }
-    list.append(recentBox);
-    const olderLeft = parts.older.length - olderShown;
-    const indexLeft = (snapshot.older || []).filter(row => !olderJobs.some(job => job.job_id === row.job_id)).length;
-    if (olderLeft > 0 || indexLeft > 0) {
-      const more = document.createElement('button');
-      more.type = 'button';
-      more.className = 'bq-older';
-      more.textContent = 'See older builds';
-      more.addEventListener('click', event => { requestTouchVibration(event); showOlder(parts.older.length); });
-      list.append(more);
-    }
     // Step detail only for what is live, opened or linked; finished rows need no broker read.
-    void loadDetails(groups.filter(group => group.active || expanded.has(group.key)
-      || group.jobs.some(job => job.job_id === linkedId)));
+    if (heldAt) list.querySelector(heldAt)?.focus({preventScroll: true});
+    void loadDetails(groups.filter(group => group.active || holds(group)));
   }
   // Each open note: its text, then which task it is on, who left it and when.
   function renderBoard(feed) {
@@ -1337,40 +1611,38 @@ export function mountBuilds(panel, onStatus = () => {}) {
   async function load() {
     if (loading || stopped || document.hidden) return;
     loading = true;
-    update.disabled = true;
     try {
       const response = await fetch('/api/v3/admin/builds', {credentials: 'same-origin', cache: 'no-store'});
       if (!response.ok) throw Error('Build status unavailable (' + response.status + ')');
       const data = await response.json();
       if (!Array.isArray(data.jobs)) throw Error('Build status response is invalid');
       data.readAt = Date.now() / 1000;
+      withAside(data);
       savedAt = null;
       keep(data);
-      readLoops().then(view => { if (!stopped) { loopStrip.hidden = false; paintLoopsStrip(view, loopStrip); } }).catch(() => {});
-      if (!stopped) { snapshot = data; onStatus(data.jobs.filter(isActive).length); render(); }
+      if (!stopped) { snapshot = data; onStatus(data.jobs.filter(isActive).length); redraw(); }
       void newVersion.check();
     } catch (error) {
       if (!stopped) { leftovers.hidden = true; onStatus(0); status.hidden = false; status.textContent = error.message; }
     } finally {
       loading = false;
-      update.disabled = false;
     }
   }
-  update.addEventListener('click', () => { void load(); });
   restore();
   void load();
   void loadAuditors();
   // Every 10 s: the broker rebuilds its answer only when something changed, so a faster poll adds load, not news.
   const timer = setInterval(load, 10000);
   const ticker = setInterval(() => { for (const draw of tickers) draw(); }, 1000);
-  const onResize = () => stripSync();
+  const onResize = () => { for (const sync of stripSyncs) sync(); };
   window.addEventListener('resize', onResize);
   return () => {
     stopped = true;
     scheduler.destroy();
+    host.destroy();
+    production.destroy();
     clearInterval(timer);
     clearInterval(ticker);
-    clearTimeout(flashTimer);
     window.removeEventListener('resize', onResize);
     onStatus(0);
   };

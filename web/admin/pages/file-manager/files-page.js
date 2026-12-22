@@ -185,7 +185,7 @@ async function showGrantToast(message, action) {
       if (!reply.ok) throw Error(data.error || 'Approval failed');
       box.classList.remove('files-toast-grant');
       grantToastShown = null;
-      showToast('Approved for ' + value + ' h. Revoke it on the Host Admin page.');
+      showToast('Approved for ' + value + ' h. Revoke it under Host access on the Builds page.');
       const retry = afterGrant[action];
       afterGrant[action] = null;
       if (retry) retry();

@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: Broker steward design. An append-only coordination event log, a detector that turns stuck states into incidents, the Builds page Steward card, and a steward agent that clears broker-level blockers, messages owners of session-owned ones and opens fix tasks; it approves no cards.
+summary: Broker steward design. An append-only coordination event log, a detector that turns stuck states into incidents, the Builds page Steward lane, and a steward agent that clears broker-level blockers, messages owners of session-owned ones and opens fix tasks; it approves no cards.
 ---
 
 # Broker steward
@@ -14,7 +14,7 @@ waits behind it with nothing to say why. The steward makes every wait visible an
    the exact gate, claim or path involved.
 2. A **detector** checks rules against the log and the live broker state and opens an
    **incident** for each stuck state.
-3. The **Steward card** on the Builds page shows open and recent incidents.
+3. The **Steward lane** on the Builds page shows open and recent incidents.
 4. The **steward agent** clears blockers no session owns, messages the owner of every other
    blocker, and opens a broker task to fix each cause.
 
@@ -120,23 +120,22 @@ opens. Closed incidents are deleted with the events after 30 days.
 updated_at, closed_at, repeats, summary, waiting_on_user, detail`) and `summary` (`open,
 longest_wait_seconds, runs_active, waiting_on_user, repeats_by_rule`).
 
-## 3. Steward card on the Builds page
+## 3. Steward lane on the Builds page
 
 Current (broker task `steward-builds-card`, commit `a7f38deb`; `web/admin/pages/builds/steward.js`).
 
 The Builds page reads a `steward` key from the build dashboard: `summary` (`open`,
 `longest_wait_seconds`, `runs_active`, `waiting_on_user`), `open` and `recent_closed`
-incidents, and `repeats` per rule. The card shows:
+incidents, and `repeats` per rule. While something is open the page has a Steward lane:
 
-- a top line: open incidents, longest current wait, steward runs active;
-- open incidents: what is blocked, by what (task and owning session), for how long, what the
-  steward did, and a link to its chat;
-- incidents closed in the last 24 hours: cause, time lost, and the fix task with its release
-  and commit;
-- items waiting on the user, highlighted;
-- a repeat counter per rule.
+- a chip per open incident with its kind and how long it has waited, those waiting on the user
+  first and in red;
+- a card per chip: the blocked task and its session, what the steward did, the way to that task's
+  build, and a link to the steward's chat;
+- under the page, folded as "Steward, last 24 hours": closed incidents with cause, time lost, and
+  the fix task with its commit, and a repeat counter per rule.
 
-Rows stack at phone width and form a table on desktop. The dashboard has carried the
+The dashboard has carried the
 `steward` key since the detector release (commit `5a82edff`); `runs_active` reads 0 until
 steward runs exist (section 4).
 

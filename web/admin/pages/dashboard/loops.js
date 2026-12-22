@@ -1,5 +1,5 @@
-// Agent loops: the administrator-only /api/v3/admin/system/loops view, shown on the Dashboard
-// and the Builds page: how many loops run and, for each, its state, heartbeat age, runs in
+// Agent loops: the administrator-only /api/v3/admin/system/loops view, shown on the Dashboard:
+// how many loops run and, for each, its state, heartbeat age, runs in
 // progress and accounts assigned. Read-only; a failed read is "unavailable", never "0 loops".
 const STATES=new Set(['serving','starting','stale','missing']);
 /** The App → Capacity page: run places, databases and container limits beside the loops. */
@@ -42,13 +42,4 @@ export function paintLoops(view,{tile,badge,body,needs},node){
  for(const [label,value] of model.rows){const row=node('div',undefined,'dashboard-field');row.append(node('span',String(label)),node('span',String(value)));body.append(row);}
  const link=node('a','Open the Capacity page');link.href=CAPACITY_PAGE;body.append(link);
  needs.textContent=model.note;
-}
-
-/** Paint the Builds page strip: a heading and one wrapping line per loop. */
-export function paintLoopsStrip(view,strip){
- const model=loopsModel(view);
- strip.dataset.tone=model.state==='live'?'success':model.state==='error'?'danger':'';
- strip.replaceChildren();
- const head=document.createElement('strong');head.textContent='Agent loops · '+model.badge;strip.append(head);
- for(const [label,value] of model.rows){const row=document.createElement('div');row.textContent=label+': '+value;strip.append(row);}
 }
