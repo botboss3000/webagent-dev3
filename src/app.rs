@@ -242,6 +242,7 @@ async fn assembled_agent_instructions(store: &Store, agent_id: &str) -> Result<S
     )
 }
 /// Advance a pinned cursor only for a typed, safe pre-response failure.
+#[cfg(test)]
 fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     webagent_engine::runtime::failure::model_failure(run, error)
 }

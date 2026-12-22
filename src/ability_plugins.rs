@@ -1,7 +1,6 @@
 //! Thin composition of current Abilities catalog and existing trusted worker transport.
 use crate::*;
 pub(crate) use webagent_abilities::package::automation_service;
-pub(crate) use webagent_native_catalog::abilities::current_schemas;
 pub(crate) async fn execute(
     app: &App,
     sid: &str,
