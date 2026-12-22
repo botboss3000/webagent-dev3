@@ -41,9 +41,13 @@ Events that reshape the request:
 The agent sets one **token ceiling** and one **output reservation** for all its models, in
 the Model page's Compaction card (`AgentCompaction` `ceiling_tokens` and `output_tokens`):
 the most one call may hold, request and reply together, and the room kept for the reply.
-Each model's own limit is its window from its provider file
-(`config/models/providers/*.json` `context`, with `max_output` as the output maximum),
-entered by hand for API providers and bridges alike, or its Model Catalog ceiling. A model
+Each model's own limit is its context window, or its Model Catalog ceiling. The window comes
+from the first source that has it (`providers::context`): what the provider or bridge
+reported, the public models.dev catalog, the provider file
+(`config/models/providers/*.json` `context`), else 200,000 (`UNKNOWN_CONTEXT`). A bridge model
+gets 10% less than the limit found (`harness_bridge.context_margin_percent` in
+`models-runtime.json`). See
+[model-assignment.md](model-assignment.md#model-facts-limits-effort-levels-and-image-input). A model
 whose own limit is below the agent's ceiling uses its own limit, and the card lists it as a
 notice; this is not a publish problem. A model with no known window and no agent ceiling
 has no limits: the Model pages show none for it and its runs use the app's default summary

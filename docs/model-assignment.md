@@ -57,6 +57,25 @@ Session naming, Message admission and Manager where those have none. Role-level
 `backup_entry_ids` and `limits` are ignored. The run fields `system_selection_plan` and
 `system_failover_state` keep their old names but hold the **Message admission** plan.
 
+## Model facts: limits, effort levels and image input
+
+`crates/modules/models/src/providers.rs` merges three sources for each model, field by field.
+Context limit and output maximum: reported, then public, then file. Effort levels: the file's
+own row, then reported, then public, and only for a provider whose file shows effort control.
+Image input: reported, then file, then public. Names and measured values
+(`characters_per_token`, cache timeout): the file.
+
+| Source | Saved as (under `state/model-facts/`) | Written when |
+| --- | --- | --- |
+| Reported | `reported-<provider>.json` | An API provider's listing, or a ChatGPT account's model catalog, is read by the model picker; a bridge computer polls. Codex, OpenCode and Gemini report context limits, Claude its effort levels; Grok and Antigravity only names. |
+| Public | `public.json` | models.dev is read by a picker listing, or on a bridge poll once the copy is 6 hours old. A failed fetch keeps the last copy. |
+| Provider file | `config/models/providers/<provider>.json` | By hand; needed only for gaps. |
+
+Only a bridge computer paired on an administrator's or the Model Catalog's link sets facts,
+because every agent uses them (`save_facts` in `host/harness_bridge.rs`). A ChatGPT subscription
+takes nothing from models.dev and Codex no limits from it: it lists the larger API limits. The
+Grok and Antigravity bridges pass text only, so the public catalog never adds image input there.
+
 ## Resolution
 
 - `resolve_role(agent, role)`: the role's own appointment; else the first of

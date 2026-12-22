@@ -265,6 +265,7 @@ impl Provider {
                 )
             })?;
             let (models_dev, openrouter) = super::capabilities::metadata(&self.client).await;
+            crate::facts::save_public(&models_dev);
             let models = discovery
                 .provider_models(provider, rows, &models_dev, &openrouter)
                 .await
@@ -275,6 +276,7 @@ impl Provider {
                         "Provider discovery normalization unavailable",
                     )
                 })?;
+            crate::facts::save_listing(provider, &models);
             Ok(json!({"models":models,"provider_acceptance_verified":false}))
         };
         tokio::select! {

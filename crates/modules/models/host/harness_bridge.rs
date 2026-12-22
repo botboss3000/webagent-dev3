@@ -41,6 +41,9 @@ const PAIRINGS: &str = "pairing:";
 const CLIENTS: &str = "client:";
 /// `{link, client}` keyed by a client secret's digest: the client endpoints' admission.
 const SECRETS: &str = "secret:";
+/// `{user}` per link: whose link it is (null for the Model Catalog's). Only an administrator's or
+/// the catalog's clients may set the model facts every agent uses.
+const OWNERS: &str = "owner:";
 /// Most routes one client process may report.
 const MAX_ROUTES: usize = 32;
 /// Most agents one route may list.
@@ -266,6 +269,8 @@ struct Route {
     agents: Vec<String>,
     /// Model ids the route's harness offers; empty when it reported none (older client).
     models: Vec<String>,
+    /// The limits, effort levels and input kinds the harness gave for those models.
+    facts: Vec<webagent_models::providers::Model>,
 }
 
 impl Route {
@@ -921,6 +926,20 @@ fn parse_routes(input: &Value) -> Result<Vec<Route>, ApiError> {
             }
             _ => return Err(bad("Route models must be a list of at most 512 model ids")),
         };
+        // Facts are advisory: a row that is not about a reported model is dropped, not refused.
+        let facts = models
+            .iter()
+            .filter_map(|id| {
+                row["model_facts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(MAX_ROUTE_MODELS)
+                    .find(|fact| fact["id"] == **id)
+                    .and_then(webagent_models::facts::model)
+                    .or_else(|| webagent_models::facts::model(&json!({"id":id})))
+            })
+            .collect();
         if routes.iter().any(|r| r.id == id) {
             return Err(bad("Duplicate route id"));
         }
@@ -930,9 +949,52 @@ fn parse_routes(input: &Value) -> Result<Vec<Route>, ApiError> {
             sandbox: sandbox.to_owned(),
             agents,
             models,
+            facts,
         });
     }
     Ok(routes)
+}
+
+/// Whether a link is the Model Catalog's or a current administrator's.
+async fn sets_facts(app: &App, db: &Db, link: &str) -> Result<bool> {
+    let Some(owner) = db.get(&format!("{OWNERS}{link}")).await? else {
+        return Ok(false);
+    };
+    let Some(user) = owner["user"].as_str() else {
+        return Ok(true);
+    };
+    let identity = json!({"_user_id":user});
+    Ok(
+        webagent_models::api::administrator(&app.models_runtime(), &identity)
+            .await
+            .is_ok(),
+    )
+}
+
+/// Save the model facts this process reports, when its link is an administrator's or the Model
+/// Catalog's: they set the limits of every agent, so nobody else's computer may.
+async fn save_facts(app: &App, db: &Db, caller: &Caller) -> Result<()> {
+    let mut reported: std::collections::BTreeMap<&str, Vec<webagent_models::providers::Model>> =
+        Default::default();
+    for route in &caller.routes {
+        let rows = reported.entry(&route.provider).or_default();
+        for fact in &route.facts {
+            if !rows.iter().any(|row| row.id == fact.id) {
+                rows.push(fact.clone());
+            }
+        }
+    }
+    reported.retain(|_, rows| !rows.is_empty());
+    if reported.is_empty() {
+        return Ok(());
+    }
+    if !sets_facts(app, db, &caller.link).await? {
+        return Ok(());
+    }
+    for (provider, rows) in reported {
+        webagent_models::facts::save_reported(serde_json::from_value(json!(provider))?, rows)?;
+    }
+    Ok(())
 }
 
 /// Admit only a paired client's secret; the body names the calling process.
@@ -1018,6 +1080,9 @@ async fn mark_seen(app: &App, db: &Db, caller: &Caller) -> Result<(), ApiError> 
         }
     }
     let _guard = app.gate.lock().await;
+    if let Err(error) = save_facts(app, db, caller).await {
+        tracing::warn!("Bridge model facts not saved: {error:#}");
+    }
     let seen_key = format!("{SEEN}{}", caller.link);
     let previous = db.get(&seen_key).await?.unwrap_or(Value::Null);
     let stamp = |field: &str, providers: &mut dyn Iterator<Item = &String>| {
@@ -1092,6 +1157,8 @@ pub async fn next(
     // Every response carries the client's live settings.
     let settings = json!(b.client);
     mark_seen(&app, &db, &caller).await?;
+    let provider = app.provider.clone();
+    webagent_boundary::spawn(async move { provider.refresh_public_facts().await });
     sweep(&db, &b).await?;
     let mut seen_revision = db.revision().await?;
     let mut read_at = std::time::Instant::now();
@@ -1393,7 +1460,15 @@ async fn owned_link(
         }
     }
     .map_err(ApiError::from)?;
-    Ok(link_id(&secret))
+    let link = link_id(&secret);
+    let user = scope.scope.is_none().then(|| identity["_user_id"].clone());
+    let owner = json!({"user":user});
+    let db = Db::open(&app.store).await?;
+    let key = format!("{OWNERS}{link}");
+    if db.get(&key).await?.as_ref() != Some(&owner) {
+        db.put(&key, &owner).await?;
+    }
+    Ok(link)
 }
 
 /// The ids of the caller's own paired clients (never the catalog's), for checking the clients a
@@ -2176,6 +2251,7 @@ mod route_tests {
             sandbox: sandbox.into(),
             agents: agents.iter().map(|a| (*a).to_owned()).collect(),
             models: Vec::new(),
+            facts: Vec::new(),
         }
     }
 
@@ -2255,7 +2331,8 @@ mod route_tests {
     #[test]
     fn reported_routes_are_validated_and_bounded() {
         let ok = json!({"routes":[{"id":"work","provider":"claude_bridge","sandbox":"off-acknowledged","agents":["a1"],
-            "models":["opencode/big-pickle","opencode/big-pickle","deepseek/deepseek-flash"]}]});
+            "models":["opencode/big-pickle","opencode/big-pickle","deepseek/deepseek-flash"],
+            "model_facts":[{"id":"opencode/big-pickle","context":200_000},{"id":"not/listed","context":9000},7]}]});
         let parsed = super::parse_routes(&ok).unwrap();
         assert_eq!(parsed[0].agents, vec!["a1".to_owned()]);
         assert_eq!(
@@ -2263,6 +2340,18 @@ mod route_tests {
             vec![
                 "opencode/big-pickle".to_owned(),
                 "deepseek/deepseek-flash".to_owned()
+            ]
+        );
+        let limits: Vec<_> = parsed[0]
+            .facts
+            .iter()
+            .map(|f| (&*f.id, f.context))
+            .collect();
+        assert_eq!(
+            limits,
+            [
+                ("opencode/big-pickle", Some(200_000)),
+                ("deepseek/deepseek-flash", None)
             ]
         );
         assert_eq!(
@@ -2544,6 +2633,11 @@ mod route_tests {
         mark_seen(&app, &db, &catalog_caller).await.unwrap();
         let bob_caller = caller(&db, &bob_secret, report(json!(["opencode/bob"]))).await;
         mark_seen(&app, &db, &bob_caller).await.unwrap();
+        // Limits apply to every agent: only administrators' and the catalog's computers set them.
+        assert!(sets_facts(&app, &db, &admin_caller.link).await.unwrap());
+        assert!(sets_facts(&app, &db, &catalog_caller.link).await.unwrap());
+        assert!(!sets_facts(&app, &db, &bob_caller.link).await.unwrap());
+        assert!(!sets_facts(&app, &db, "unknown").await.unwrap());
         assert_eq!(
             detected_models(&app, &admin, provider).await.unwrap(),
             vec![

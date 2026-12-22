@@ -149,7 +149,7 @@ impl ProviderSelection {
     }
 
     /// Compaction budget in the four-byte estimate: the provider catalog's context window
-    /// less an 8,192-token output reserve. `None` when the catalog lists no context.
+    /// less an 8,192-token output reserve. `None` for a provider without a file.
     /// This sizes compaction only; calls are not rejected by it (the provider decides).
     pub fn input_budget_bytes(&self) -> Result<Option<usize>> {
         self.input_budget_bytes_with(8_192)
@@ -210,7 +210,11 @@ mod selection_tests {
             luna.input_budget_bytes_with(64_000).unwrap(),
             Some((272_000 - 64_000) * 4)
         );
-        assert_eq!(parsed.input_budget_bytes().unwrap(), None);
+        // A model no source knows gets the cautious default window.
+        assert_eq!(
+            parsed.input_budget_bytes().unwrap(),
+            Some((200_000 - 8_192) * 4)
+        );
         for provider in [json!("other"), json!(null), json!(7), json!("")] {
             assert!(ProviderSelection::parse(
                 &json!({"provider":provider,"model":"valid"}),

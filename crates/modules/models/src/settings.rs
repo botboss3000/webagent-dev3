@@ -53,7 +53,14 @@ pub struct Bridge {
     /// polls in between only read. Must stay below `client_online_seconds`.
     #[serde(default = "default_heartbeat_write_seconds")]
     pub heartbeat_write_seconds: u64,
+    /// Percent kept free of each bridge model's context limit: the harness adds its own text.
+    #[serde(default = "default_context_margin_percent")]
+    pub context_margin_percent: u64,
     pub client: BridgeClient,
+}
+
+fn default_context_margin_percent() -> u64 {
+    10
 }
 
 fn default_max_parallel_calls_per_link() -> u64 {
@@ -100,6 +107,7 @@ impl Default for Settings {
                 max_parallel_calls_per_link: default_max_parallel_calls_per_link(),
                 busy_wait_seconds: default_busy_wait_seconds(),
                 heartbeat_write_seconds: default_heartbeat_write_seconds(),
+                context_margin_percent: default_context_margin_percent(),
                 client: BridgeClient {
                     heartbeat_seconds: 5,
                     stall_seconds: 120,
@@ -183,6 +191,10 @@ impl Settings {
             (
                 b.busy_wait_seconds >= b.unclaimed_call_seconds && b.busy_wait_seconds < b.answer_seconds,
                 "harness_bridge.busy_wait_seconds must be at least unclaimed_call_seconds and below answer_seconds",
+            ),
+            (
+                b.context_margin_percent <= 50,
+                "harness_bridge.context_margin_percent must be 0-50",
             ),
             (
                 (10..=3600).contains(&c.stall_seconds),

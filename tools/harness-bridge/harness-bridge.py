@@ -175,7 +175,7 @@ Per-chat files: work/harness-bridge/sessions/<webagent-session>/. `usage [--json
 bridge keeps on this computer (per-chat folders and the harnesses' session stores); `cleanup [--dry-run]`
 runs the clean-up that also runs on its schedule (cleanup.json; daily 03:00 by default).
 """
-import base64, calendar, ctypes, datetime, difflib, hashlib, hmac, http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import base64, calendar, contextlib, ctypes, datetime, difflib, hashlib, hmac, http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
 try:  # POSIX only; Windows has neither
@@ -433,7 +433,7 @@ def limits_of(keys):
 
 
 # Each bridge route home's detected model ids, keyed by (provider, harness home):
-# {"models": [...], "tried": unix seconds}. Sent with every poll so WebAgent's Models page lists the
+# {"models": [...], "facts": [...], "tried": unix seconds}. Sent with every poll so WebAgent's Models page lists the
 # models the harness offers without a hand-edited provider file. Every lister asks the CLI itself and
 # makes no model call. Copilot (CLI 1.0.120) has no listing (its ACP session offers only "auto") and
 # Muse is not a CLI, so both keep their provider file's list.
@@ -505,6 +505,87 @@ def parse_agy_models(text):
     return valid_models(line.split("\t", 1)[0] for line in text.splitlines() if "\t" in line)
 
 
+def known(row):
+    """The fields of a model-facts row the harness really gave."""
+    return {key: value for key, value in row.items() if value not in (None, "", [])}
+
+
+def claude_facts(text):
+    """Effort levels from Claude's `initialize` reply; it gives no context limit."""
+    for line in text.splitlines():
+        try:
+            reply = json.loads(line)["response"]["response"]
+            return [known({"id": m.get("resolvedModel") or m.get("value"), "efforts": m.get("supportedEffortLevels")})
+                    for m in reply["models"]]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return []
+
+
+def codex_facts(text):
+    """Limits, effort levels and input kinds from `codex debug models` JSON."""
+    try:
+        return [known({"id": m.get("slug"), "name": m.get("display_name"), "context": m.get("context_window"),
+                       "input": m.get("input_modalities"), "default_effort": m.get("default_reasoning_level"),
+                       "efforts": [level.get("effort") for level in m.get("supported_reasoning_levels") or []]})
+                for m in json.loads(text)["models"]]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def gemini_facts(text):
+    """The "Context limit: N input tokens / M output tokens" line under each `gemini --list-models` id."""
+    rows = re.findall(r"(?m)^([A-Za-z0-9._/:-]+) \(.*\n(?:[ \t]+.*\n)*?[ \t]+Context limit: ([\d,]+) input tokens"
+                      r" / ([\d,]+) output", text)
+    return [{"id": model, "context": int(context.replace(",", "")), "max_output": int(output.replace(",", ""))}
+            for model, context, output in rows]
+
+
+def opencode_facts(rows):
+    """Limits and input kinds from OpenCode's own `/api/model` rows; free means every price is zero."""
+    facts = []
+    for m in rows:
+        limit, cost = m.get("limit") or {}, m.get("cost") or []
+        facts.append(known({"id": f"{m.get('providerID')}/{m.get('modelID')}", "name": m.get("name"),
+                            "context": limit.get("context"), "max_output": limit.get("output"),
+                            "input": (m.get("capabilities") or {}).get("input"),
+                            "free": bool(cost) and all(not c.get("input") and not c.get("output") for c in cost)
+                            or None}))
+    return facts
+
+
+def opencode_model_rows(env):
+    """OpenCode's `/api/model` rows from a short-lived private server: only the server lists limits, and it
+    answers with an empty list until its providers have loaded."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    password = secrets.token_hex(16)
+    server = subprocess.Popen([OPENCODE, "serve", "--port", str(port)], cwd=tempfile.gettempdir(),
+                              env={**env, "OPENCODE_SERVER_PASSWORD": password}, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    token = base64.b64encode(f"opencode:{password}".encode()).decode()
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/api/model", headers={"Authorization": f"Basic {token}"})
+    try:
+        deadline = time.time() + MODELS_TIMEOUT_SECS
+        while time.time() < deadline and server.poll() is None:
+            time.sleep(1)
+            try:
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    rows = json.load(response).get("data") or []
+            except (OSError, ValueError):
+                continue
+            if rows:
+                return rows
+        return []
+    finally:
+        with contextlib.suppress(OSError):
+            os.killpg(server.pid, signal.SIGKILL)
+        server.wait()
+
+
+# What each harness says about its models beyond their ids, from the same output as the listing.
+MODEL_FACTS = {"claude_bridge": claude_facts, "codex_bridge": codex_facts, "gemini_bridge": gemini_facts}
 CLAUDE_INIT = '{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}\n'
 MODEL_LISTERS = {
     "opencode_bridge": (lambda: [OPENCODE, "models", "--standalone"], None, parse_opencode_models),
@@ -518,18 +599,26 @@ MODEL_LISTERS = {
 
 
 def harness_models(route):
-    """Ask the route's harness CLI, in its sign-in home, which models it offers; [] when unavailable."""
+    """Ask the route's harness CLI, in its sign-in home, which models it offers and what it says about
+    them: (ids, facts), both empty when unavailable."""
     lister = MODEL_LISTERS.get(route.get("provider"))
     if not lister:
-        return []
+        return [], []
     command, stdin, parse = lister
     env = {**os.environ, "HOME": str(model_home(route))}
     try:
         done = subprocess.run(command(), input=stdin or "", env=env, capture_output=True, text=True,
                               timeout=MODELS_TIMEOUT_SECS, cwd=tempfile.gettempdir())
     except (OSError, subprocess.TimeoutExpired):
-        return []
-    return parse(done.stdout) if done.returncode == 0 or stdin else []
+        return [], []
+    if done.returncode != 0 and not stdin:
+        return [], []
+    models = parse(done.stdout)
+    if route["provider"] == "opencode_bridge":
+        facts = opencode_facts(opencode_model_rows(env)) if models else []
+    else:
+        facts = MODEL_FACTS.get(route["provider"], lambda text: [])(done.stdout)
+    return models, [fact for fact in facts if fact.get("id") in models]
 
 
 def refresh_route_models(routes=None):
@@ -548,16 +637,17 @@ def refresh_route_models(routes=None):
             entry = ROUTE_MODELS.get(key)
         if entry and time.time() - entry.get("tried", 0) < MODELS_REFRESH_SECS:
             continue
-        models = harness_models(route)
+        models, facts = harness_models(route)
         with ROUTE_MODELS_LOCK:
-            previous = ROUTE_MODELS.get(key, {}).get("models", [])
-            ROUTE_MODELS[key] = {"models": models if models else previous, "tried": time.time()}
+            previous = ROUTE_MODELS.get(key, {})
+            ROUTE_MODELS[key] = {"models": models or previous.get("models", []),
+                                 "facts": facts or previous.get("facts", []), "tried": time.time()}
 
 
-def models_for_route(route):
+def models_for_route(route, field="models"):
     with ROUTE_MODELS_LOCK:
         entry = ROUTE_MODELS.get(route_model_key(route))
-        return list(entry.get("models", [])) if entry else []
+        return list(entry.get(field, [])) if entry else []
 
 
 def route_report(route):
@@ -566,6 +656,7 @@ def route_report(route):
     models = models_for_route(route)
     if models:
         row["models"] = models
+        row["model_facts"] = models_for_route(route, "facts")
     return row
 
 
@@ -3816,6 +3907,19 @@ def selftest():
         "claude-opus-5-5", "claude-fable-5-2"]
     assert parse_codex_models('{"models":[{"slug":"gpt-6-luna"},{"slug":"bad slug"}]}') == ["gpt-6-luna"]
     assert parse_codex_models("not json") == []
+    assert codex_facts('{"models":[{"slug":"gpt-x","context_window":500000,"input_modalities":["text"],'
+                       '"supported_reasoning_levels":[{"effort":"low"}]}]}') == [
+        {"id": "gpt-x", "context": 500000, "input": ["text"], "efforts": ["low"]}]
+    assert codex_facts("not json") == [] and claude_facts("not json") == []
+    assert claude_facts('{"response":{"response":{"models":[{"resolvedModel":"claude-x",'
+                        '"supportedEffortLevels":["low","max"]}]}}}') == [{"id": "claude-x", "efforts": ["low", "max"]}]
+    assert gemini_facts("Models:\n\nauto (Auto)\n  Description: x\n  Context limit: 1,048,576 input tokens / 65,536 "
+                        "output tokens\n\nplain (P)\n\ng-2 (g-2)\n  Context limit: 2,000 input tokens / 1,000 output "
+                        "tokens\n") == [{"id": "auto", "context": 1048576, "max_output": 65536},
+                                        {"id": "g-2", "context": 2000, "max_output": 1000}]
+    assert opencode_facts([{"providerID": "opencode", "modelID": "a", "limit": {"context": 9000, "output": 0},
+                            "capabilities": {"input": ["text"]}, "cost": [{"input": 0, "output": 0}]}]) == [
+        {"id": "opencode/a", "context": 9000, "max_output": 0, "input": ["text"], "free": True}]
     assert parse_gemini_models("Available Gemini Models:\n\nauto (Auto)\n  Description: x (y)\n"
                                "gemini-2.5-pro (gemini-2.5-pro)\n") == ["auto", "gemini-2.5-pro"]
     assert parse_grok_models("Default model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n"

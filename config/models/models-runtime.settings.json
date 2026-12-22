@@ -171,6 +171,27 @@
       "bounds": "validator"
     },
     {
+      "id": "models.bridge.context_margin_percent",
+      "description": "Share of each bridge model's context limit kept free, because the harness adds its own text.",
+      "type": "integer",
+      "pointer": "/harness_bridge/context_margin_percent",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "keep a 10 percent margin on bridge model limits"
+      ],
+      "areas": [
+        "models",
+        "bridge",
+        "reliability"
+      ],
+      "unit": "percent",
+      "min": 0,
+      "max": 50,
+      "bounds": "validator"
+    },
+    {
       "id": "models.bridge.heartbeat_write_seconds",
       "description": "How often a bridge client's last-seen time is saved; polls in between only read.",
       "type": "integer",

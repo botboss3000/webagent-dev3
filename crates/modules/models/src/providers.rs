@@ -1,7 +1,8 @@
 //! Provider and model catalogs: one `config/models/providers/<provider>.json` file per
 //! provider. They are live files (listed in `live-files.json`), never
 //! compiled in: every lookup reads the checkout, so the next request or model call
-//! sees an edit.
+//! sees an edit. Limits, effort levels and image input a provider or bridge reports, then
+//! the public catalog's (`crate::facts`), win over a file's, so the files only fill gaps.
 use crate::provider::ProviderId;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,8 @@ use serde_json::{json, Value};
 /// The full reasoning-effort scale, lowest first. Files may use any subset.
 pub const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const FILE_LIMIT: u64 = 64 * 1024;
+/// Context assumed for a model no source gives a limit for.
+pub const UNKNOWN_CONTEXT: u64 = 200_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +62,9 @@ pub struct Provider {
     /// `DEFAULT_CACHE_TIMEOUT_MINUTES`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_timeout_minutes: Option<u64>,
+    /// Serialized request bytes per provider token for models without their own value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub characters_per_token: Option<f64>,
     #[serde(default)]
     pub models: Vec<Model>,
 }
@@ -80,16 +86,16 @@ pub fn bridge_models(provider: ProviderId, reported: &[String]) -> Result<Vec<Va
     if !provider.is_bridge() {
         bail!("Not a bridge provider");
     }
-    let file = load(provider)?.ok_or_else(|| anyhow!("Bridge provider file missing"))?;
+    let file = file(provider)?.ok_or_else(|| anyhow!("Bridge provider file missing"))?;
     if reported.is_empty() {
         return Ok(file.models.iter().map(Model::discovery_row).collect());
     }
+    let facts = crate::facts::reported(provider);
     Ok(reported
         .iter()
         .map(|id| {
-            file.models
-                .iter()
-                .find(|model| &model.id == id)
+            file.resolve(id, &facts)
+                .as_ref()
                 .map(Model::discovery_row)
                 .unwrap_or_else(|| {
                     json!({"id":id,"name":id,"display_name":id,"text_capable":true,
@@ -107,7 +113,108 @@ pub struct Efforts {
     pub default: Option<String>,
 }
 
+/// `margin` percent less than `tokens`.
+fn less_margin(tokens: u64, margin: u64) -> u64 {
+    (tokens / 100) * (100 - margin) + (tokens % 100) * (100 - margin) / 100
+}
+
+/// One model's facts from every source: what the provider or bridge `reported`, then the
+/// `public` catalog, then the provider file's `row`; names and measured values come from the
+/// file first. None when no source knows the model.
+fn merged(
+    provider: &Provider,
+    row: Option<&Model>,
+    reported: Option<&Model>,
+    public: Option<&Model>,
+) -> Option<Model> {
+    let id = row.or(reported).or(public)?.id.clone();
+    let live = [reported, public];
+    let first =
+        |pick: fn(&Model) -> Option<u64>| live.into_iter().chain([row]).flatten().find_map(pick);
+    // Only a provider whose file shows effort control passes a level on to the model.
+    let controlled =
+        !provider.efforts.is_empty() || provider.models.iter().any(|m| m.efforts.is_some());
+    let live_efforts = controlled
+        .then(|| {
+            live.into_iter()
+                .flatten()
+                .find_map(|model| model.efforts.clone().map(|levels| (levels, model)))
+        })
+        .flatten();
+    let (efforts, default_effort) = match (row.and_then(|row| row.efforts.clone()), live_efforts) {
+        (Some(levels), _) => (Some(levels), row.and_then(|row| row.default_effort.clone())),
+        (None, Some((levels, model))) => {
+            let default = provider
+                .default_effort
+                .clone()
+                .filter(|level| levels.contains(level))
+                .or_else(|| model.default_effort.clone());
+            (Some(levels), default)
+        }
+        (None, None) => (None, None),
+    };
+    Some(Model {
+        name: [row, reported, public]
+            .into_iter()
+            .flatten()
+            .find_map(|model| model.name.clone()),
+        input: [reported, row, public]
+            .into_iter()
+            .flatten()
+            .map(|model| model.input.clone())
+            .find(|input| !input.is_empty())
+            .unwrap_or_default(),
+        context: first(|model| model.context).map(|tokens| {
+            if provider.provider.is_bridge() {
+                let margin = crate::settings::Settings::live()
+                    .harness_bridge
+                    .context_margin_percent;
+                less_margin(tokens, margin)
+            } else {
+                tokens
+            }
+        }),
+        max_output: first(|model| model.max_output),
+        efforts,
+        default_effort,
+        characters_per_token: row
+            .and_then(|row| row.characters_per_token)
+            .or(provider.characters_per_token),
+        cache_timeout_minutes: row.and_then(|row| row.cache_timeout_minutes),
+        free: [row, reported]
+            .into_iter()
+            .flatten()
+            .any(|model| model.free),
+        id,
+    })
+}
+
 impl Provider {
+    /// One model's facts from this file and the live sources; `facts` are `facts::reported`.
+    fn resolve(&self, model: &str, facts: &[Model]) -> Option<Model> {
+        let find = |rows: &[Model]| rows.iter().find(|row| row.id == model).cloned();
+        merged(
+            self,
+            find(&self.models).as_ref(),
+            find(facts).as_ref(),
+            crate::facts::public(self.provider, model).as_ref(),
+        )
+    }
+    /// This file with live facts in its rows, plus a row per reported model it does not list.
+    fn enriched(mut self) -> Self {
+        let facts = crate::facts::reported(self.provider);
+        let mut ids: Vec<String> = self.models.iter().map(|row| row.id.clone()).collect();
+        for row in &facts {
+            if !self.models.iter().any(|known| known.id == row.id) {
+                ids.push(row.id.clone());
+            }
+        }
+        self.models = ids
+            .iter()
+            .filter_map(|id| self.resolve(id, &facts))
+            .collect();
+        self
+    }
     pub fn efforts(&self, model: &str) -> Efforts {
         let listed = self.models.iter().find(|row| row.id == model);
         match listed.and_then(|row| row.efforts.clone()) {
@@ -129,6 +236,12 @@ impl Provider {
             bail!("Invalid provider name or base URL");
         }
         scale(&self.efforts, self.default_effort.as_deref())?;
+        if self
+            .characters_per_token
+            .is_some_and(|ratio| !(1.0..=16.0).contains(&ratio))
+        {
+            bail!("Characters per token must be 1 to 16");
+        }
         let mut seen = std::collections::BTreeSet::new();
         for model in &self.models {
             if !crate::valid_model(&model.id) || !seen.insert(&model.id) {
@@ -238,8 +351,8 @@ pub fn validate_folder(folder: &std::path::Path) -> Result<usize> {
     Ok(count)
 }
 
-/// One provider's file, or `None` when the provider has none.
-pub fn load(provider: ProviderId) -> Result<Option<Provider>> {
+/// One provider's file as written, or `None` when the provider has none.
+fn file(provider: ProviderId) -> Result<Option<Provider>> {
     let id = serde_json::to_value(provider)?
         .as_str()
         .unwrap_or_default()
@@ -251,14 +364,19 @@ pub fn load(provider: ProviderId) -> Result<Option<Provider>> {
     read(&name, &id).map(Some)
 }
 
-/// Every provider file, validated providers first, then by name.
+/// One provider's file with live facts merged in, or `None` when the provider has none.
+pub fn load(provider: ProviderId) -> Result<Option<Provider>> {
+    Ok(file(provider)?.map(Provider::enriched))
+}
+
+/// Every provider file with live facts merged in, validated providers first, then by name.
 pub fn load_all() -> Result<Vec<Provider>> {
     let mut providers = Vec::new();
     for name in webagent_configuration::live::list(FOLDER)? {
         let Some(id) = name.strip_suffix(".json") else {
             continue;
         };
-        providers.push(read(&name, id)?);
+        providers.push(read(&name, id)?.enriched());
     }
     providers.sort_by(|a, b| {
         b.validated
@@ -270,23 +388,29 @@ pub fn load_all() -> Result<Vec<Provider>> {
 
 /// Supported levels for a model; empty when the provider has no file.
 pub fn efforts(provider: ProviderId, model: &str) -> Result<Efforts> {
-    Ok(load(provider)?
-        .map(|file| file.efforts(model))
-        .unwrap_or_default())
+    let Some(mut file) = file(provider)? else {
+        return Ok(Efforts::default());
+    };
+    file.models = file
+        .resolve(model, &crate::facts::reported(provider))
+        .into_iter()
+        .collect();
+    Ok(file.efforts(model))
 }
 
 /// The model's measured bytes per token from its provider file, if one is set.
 pub fn characters_per_token(provider: ProviderId, model: &str) -> Result<Option<f64>> {
-    Ok(load(provider)?.and_then(|file| {
+    Ok(file(provider)?.and_then(|file| {
         file.models
             .iter()
             .find(|row| row.id == model)
             .and_then(|row| row.characters_per_token)
+            .or(file.characters_per_token)
     }))
 }
 
-/// The provider's published output maximum for a model, from its live catalog row.
-/// `None` (no or unreadable file, unlisted model, no `max_output`) means no cap is sent.
+/// The provider's output maximum for a model. `None` (no or unreadable file, or no source
+/// gives one) means no cap is sent.
 pub fn max_output(provider: ProviderId, model: &str) -> Option<usize> {
     listed(provider, model)?
         .max_output
@@ -300,7 +424,7 @@ pub const DEFAULT_CACHE_TIMEOUT_MINUTES: u64 = 60;
 /// the provider's, else `DEFAULT_CACHE_TIMEOUT_MINUTES`. After that much idle time the next
 /// call reorders the context, since nothing is left to reuse.
 pub fn cache_timeout_minutes(provider: ProviderId, model: &str) -> u64 {
-    let file = load(provider).ok().flatten();
+    let file = file(provider).ok().flatten();
     file.as_ref()
         .and_then(|file| file.models.iter().find(|row| row.id == model))
         .and_then(|row| row.cache_timeout_minutes)
@@ -308,20 +432,21 @@ pub fn cache_timeout_minutes(provider: ProviderId, model: &str) -> u64 {
         .unwrap_or(DEFAULT_CACHE_TIMEOUT_MINUTES)
 }
 
-/// The provider's published context window (input plus output) for a model.
+/// The context window (input plus output) for a model, less the bridge margin on a bridge;
+/// `UNKNOWN_CONTEXT` when no source gives one, `None` for a provider without a file.
 pub fn context(provider: ProviderId, model: &str) -> Option<usize> {
-    listed(provider, model)?
-        .context
+    file(provider).ok().flatten()?;
+    listed(provider, model)
+        .and_then(|row| row.context)
+        .or(Some(UNKNOWN_CONTEXT))
         .and_then(|n| usize::try_from(n).ok())
 }
 
 fn listed(provider: ProviderId, model: &str) -> Option<Model> {
-    load(provider)
+    file(provider)
         .ok()
         .flatten()?
-        .models
-        .into_iter()
-        .find(|row| row.id == model)
+        .resolve(model, &crate::facts::reported(provider))
 }
 
 /// Keep a requested level only if the model currently supports it, so an edited
@@ -404,6 +529,36 @@ mod tests {
             Some(272_000)
         );
         assert_eq!(max_output(ProviderId::Openrouter, "any"), None);
+        // No source knows it: the cautious default, never the caller's own guess.
+        assert_eq!(context(ProviderId::Openrouter, "any"), Some(200_000));
+    }
+    #[test]
+    fn live_facts_win_over_the_file_and_bridges_keep_a_margin() {
+        let model = |value: Value| crate::facts::model(&value).unwrap();
+        let mut codex = file(ProviderId::CodexBridge).unwrap().unwrap();
+        codex.default_effort = Some("medium".into());
+        let mut row = model(json!({"id":"m","name":"File","input":["text"],"context":256_000}));
+        row.characters_per_token = Some(2.2);
+        let reported = model(json!({"id":"m","name":"Harness","input":["text","image"],
+            "context":500_000,"efforts":["low","medium"],"default_effort":"low"}));
+        let public = model(json!({"id":"m","context":1_050_000,"max_output":128_000}));
+        let all = merged(&codex, Some(&row), Some(&reported), Some(&public)).unwrap();
+        assert_eq!(all.context, Some(450_000));
+        assert_eq!(all.max_output, Some(128_000));
+        assert_eq!(all.name.as_deref(), Some("File"));
+        assert_eq!(all.input, ["text", "image"]);
+        assert_eq!(all.characters_per_token, Some(2.2));
+        assert_eq!(all.efforts.unwrap(), ["low", "medium"]);
+        assert_eq!(all.default_effort.as_deref(), Some("medium"));
+        let gap = merged(&codex, Some(&row), None, None).unwrap();
+        assert_eq!(gap.context, Some(230_400));
+        assert!(merged(&codex, None, None, None).is_none());
+        // An API provider keeps the full limit; one without effort control offers no levels.
+        let router = file(ProviderId::Openrouter).unwrap().unwrap();
+        let api = merged(&router, None, Some(&reported), None).unwrap();
+        assert_eq!(api.context, Some(500_000));
+        assert_eq!(api.efforts, None);
+        assert_eq!(less_margin(1_048_576, 10), 943_718);
     }
     #[test]
     fn candidate_folder_validates_every_file_with_the_one_schema() {

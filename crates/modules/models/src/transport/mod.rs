@@ -789,7 +789,17 @@ impl Provider {
         }
         let value: Value = serde_json::from_slice(&body)
             .map_err(|_| anyhow!("Invalid subscription model catalog"))?;
+        crate::facts::save_subscription(&value);
         discovery.subscription_models(&value).await
+    }
+
+    /// Fetch the public model catalog again when the saved copy is missing or old. The next
+    /// caller tries again after a failed fetch, at most once per `metadata`'s own hour.
+    pub async fn refresh_public_facts(&self) {
+        if crate::facts::public_due() {
+            let (models_dev, _) = capabilities::metadata(&self.client).await;
+            crate::facts::save_public(&models_dev);
+        }
     }
 
     /// Send the host-prepared stateless Responses call with subscription-only credentials; bound waits/output retention and honor cancellation throughout streaming.

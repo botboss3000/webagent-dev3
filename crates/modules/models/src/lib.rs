@@ -15,6 +15,7 @@ pub mod backup_policy;
 pub mod compaction;
 pub mod decision;
 pub mod discovery;
+pub mod facts;
 pub mod model_draft;
 #[path = "selection.rs"]
 pub mod model_selection;

@@ -5,34 +5,31 @@
   "validated": true,
   "efforts": ["low", "medium", "high", "xhigh", "max"],
   "default_effort": "medium",
+  "characters_per_token": 2.2,
   "models": [
     {
       "id": "claude-fable-5-2",
       "name": "Claude Fable 5.2",
       "input": ["text", "image"],
-      "context": 950000,
-      "characters_per_token": 2.2
+      "context": 1000000
     },
     {
       "id": "claude-opus-5-5",
       "name": "Claude Opus 5.5",
       "input": ["text", "image"],
-      "context": 950000,
-      "characters_per_token": 2.2
+      "context": 1000000
     },
     {
       "id": "claude-sonnet-5-5",
       "name": "Claude Sonnet 5.5",
       "input": ["text", "image"],
-      "context": 950000,
-      "characters_per_token": 2.2
+      "context": 1000000
     },
     {
       "id": "claude-haiku-5-5",
       "name": "Claude Haiku 5.5",
       "input": ["text", "image"],
-      "context": 950000,
-      "characters_per_token": 2.2
+      "context": 1000000
     }
   ]
 }
