@@ -21,6 +21,7 @@ dependencies = [
  "cfg-if",
  "cipher",
  "cpufeatures 0.2.17",
+ "zeroize",
 ]
 
 [[package]]
@@ -35,6 +36,7 @@ dependencies = [
  "ctr",
  "ghash",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -568,6 +570,7 @@ checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
 dependencies = [
  "opaque-debug",
  "polyval",
+ "zeroize",
 ]
 
 [[package]]
@@ -2322,6 +2325,7 @@ dependencies = [
  "webagent-configuration",
  "webagent-gate",
  "webagent-notifications",
+ "webagent-platform",
 ]
 
 [[package]]
@@ -2607,6 +2611,7 @@ dependencies = [
 name = "webagent-background-service"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde_json",
  "webagent-background-contracts",
  "webagent-background-dispatch",
@@ -2625,6 +2630,7 @@ dependencies = [
 name = "webagent-boot-service"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde_json",
  "webagent-boot-contracts",
  "webagent-boot-supervisor",
@@ -2703,6 +2709,7 @@ dependencies = [
  "webagent-access",
  "webagent-configuration",
  "webagent-models",
+ "webagent-platform",
  "webagent-webapp",
 ]
 
@@ -3288,6 +3295,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -3331,8 +3339,10 @@ dependencies = [
 name = "webagent-storage"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "aes-gcm",
  "anyhow",
+ "ghash",
  "rand 0.8.8",
  "serde",
  "serde_json",

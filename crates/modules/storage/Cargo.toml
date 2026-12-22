@@ -6,7 +6,11 @@ edition = "2021"
 [dependencies]
 webagent-boundary = { path = "../../boundary" }
 webagent-platform = { path = "../../platform" }
-aes-gcm = "0.10"
+# `zeroize`: the AES round keys (aes) and the GHASH key made from them (aes-gcm, ghash) are
+# wiped when a cipher drops. zeroize 1.9.0 is already in the build through rustls; no new crate.
+aes-gcm = { version = "0.10", features = ["zeroize"] }
+aes = { version = "0.8", features = ["zeroize"] }
+ghash = { version = "0.5", features = ["zeroize"] }
 anyhow = "1"
 rand = "0.8"
 # Exact float parsing: the administrator plaintext envelope authenticates the

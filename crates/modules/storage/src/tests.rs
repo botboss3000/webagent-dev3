@@ -60,7 +60,10 @@ fn installation_key_is_private_stable_and_never_replaced_for_existing_data() {
         .mode()
         & 0o777;
     assert_eq!(mode, 0o600);
-    assert_eq!(codec::load_or_create_key(root.path()).unwrap(), key);
+    assert_eq!(
+        codec::load_or_create_key(root.path()).unwrap().expose(),
+        key.expose()
+    );
     std::fs::remove_file(root.path().join("encryption.key")).unwrap();
     std::fs::create_dir_all(root.path().join("db")).unwrap();
     std::fs::write(root.path().join("db/app.db"), b"").unwrap();
@@ -68,6 +71,19 @@ fn installation_key_is_private_stable_and_never_replaced_for_existing_data() {
     assert!(!root.path().join("encryption.key").exists());
     std::fs::write(root.path().join("encryption.key"), [0u8; 16]).unwrap();
     assert!(codec::load_or_create_key(root.path()).is_err());
+}
+
+/// The installation key is returned in the wiping holder (`SecretBytes` wipes on drop; its own
+/// test in `webagent-platform` checks every byte through a drop hook), and the AES type that
+/// holds every expanded key (installation, agent and model ciphers) wipes its round keys on drop.
+#[test]
+fn loaded_keys_and_key_schedules_are_wiped_on_drop() {
+    use webagent_platform::secret::{wipes_on_drop, SecretBytes};
+    let root = tempfile::tempdir().unwrap();
+    let key: SecretBytes = codec::load_or_create_key(root.path()).unwrap();
+    assert_eq!(key.len(), 32);
+    wipes_on_drop::<SecretBytes>();
+    wipes_on_drop::<aes::Aes256>();
 }
 
 #[test]

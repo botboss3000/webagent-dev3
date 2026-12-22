@@ -139,32 +139,66 @@ pub fn prepare(program: &Path) -> io::Result<PreparedSandbox> {
             k: 0,
         }, // syscall number
     ];
-    // Only tightening prctl operations are exposed to the post-exec service.
+    // Only tightening prctl operations are exposed to the post-exec service:
+    // PR_SET_NO_NEW_PRIVS (38), PR_SET_SECCOMP (22), and PR_SET_DUMPABLE (4) with its second
+    // argument exactly 0 (both 32-bit halves), so a service can keep its memory out of crash
+    // dumps and other processes' reach but never make itself dumpable again. Every other
+    // option, and PR_SET_DUMPABLE with any other value, is refused with EPERM.
     filter.extend([
         Filter {
             code: 0x15,
             jt: 0,
-            jf: 5,
+            jf: 10,
             k: 157,
-        },
+        }, // prctl? else on to the next rule
         Filter {
             code: 0x20,
             jt: 0,
             jf: 0,
             k: 16,
-        },
+        }, // option (args[0])
         Filter {
             code: 0x15,
-            jt: 2,
+            jt: 7,
             jf: 0,
             k: 38,
-        },
+        }, // PR_SET_NO_NEW_PRIVS: allow
+        Filter {
+            code: 0x15,
+            jt: 6,
+            jf: 0,
+            k: 22,
+        }, // PR_SET_SECCOMP: allow
+        Filter {
+            code: 0x15,
+            jt: 0,
+            jf: 4,
+            k: 4,
+        }, // PR_SET_DUMPABLE? else refuse
+        Filter {
+            code: 0x20,
+            jt: 0,
+            jf: 0,
+            k: 24,
+        }, // args[1], low half
+        Filter {
+            code: 0x15,
+            jt: 0,
+            jf: 2,
+            k: 0,
+        }, // not 0: refuse
+        Filter {
+            code: 0x20,
+            jt: 0,
+            jf: 0,
+            k: 28,
+        }, // args[1], high half
         Filter {
             code: 0x15,
             jt: 1,
             jf: 0,
-            k: 22,
-        },
+            k: 0,
+        }, // 0: allow, else refuse
         Filter {
             code: 0x06,
             jt: 0,
@@ -292,6 +326,12 @@ pub fn prepare(program: &Path) -> io::Result<PreparedSandbox> {
 impl PreparedSandbox {
     /// Call only inside Command::pre_exec. Every operation here is a raw syscall;
     /// all memory, descriptors and BPF instructions were prepared in the parent.
+    ///
+    /// # Safety
+    ///
+    /// Must run in the forked child between `fork` and `exec` (`Command::pre_exec`), where
+    /// only async-signal-safe operations are allowed: it allocates nothing and only issues
+    /// system calls on memory prepared by [`prepare`].
     pub unsafe fn apply(&self) -> io::Result<()> {
         // CLOEXEC preserves Rust's private exec-error pipe until successful exec,
         // while ensuring no ambient host descriptors reach replacement code.
@@ -340,13 +380,10 @@ mod tests {
     }
     #[test]
     fn approved_program_starts_but_cannot_read_application_state() {
-        assert!(
-            run(Path::new("/bin/cat"), &["/etc/passwd"])
-                .unwrap()
-                .status
-                .success()
-                == false
-        );
+        assert!(!run(Path::new("/bin/cat"), &["/etc/passwd"])
+            .unwrap()
+            .status
+            .success());
         assert!(run(Path::new("/bin/true"), &[]).unwrap().status.success());
     }
     #[test]
@@ -379,6 +416,11 @@ int main(void) {
  if(prlimit(getppid(), RLIMIT_NOFILE, &limit,0)!=-1 || errno!=EPERM) return 8;
  if(prlimit(0, RLIMIT_NOFILE, &limit,0)!=-1 || errno!=EPERM) return 9;
  if(prctl(PR_SET_DUMPABLE, 1)!=-1 || errno!=EPERM) return 10;
+ if(prctl(PR_SET_DUMPABLE, 0)!=0) return 15;
+ if(syscall(SYS_prctl, PR_SET_DUMPABLE, 1UL<<32, 0, 0, 0)!=-1 || errno!=EPERM) return 16;
+ if(prctl(PR_SET_DUMPABLE, 1)!=-1 || errno!=EPERM) return 17;
+ if(prctl(PR_SET_NAME, "probe", 0, 0, 0)!=-1 || errno!=EPERM) return 18;
+ if(prctl(PR_SET_PTRACER, 0, 0, 0, 0)!=-1 || errno!=EPERM) return 19;
  if(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)!=0) return 11;
  if(getrlimit(RLIMIT_AS,&limit)!=0 || limit.rlim_max!=512*1024*1024) return 12;
  if(getrlimit(RLIMIT_NOFILE,&limit)!=0 || limit.rlim_max!=32) return 13;

@@ -1162,7 +1162,7 @@ mod tests {
         let handles = (0..8)
             .map(|_| {
                 let path = root.path().to_path_buf();
-                std::thread::spawn(move || load_or_create_key(&path).unwrap())
+                std::thread::spawn(move || load_or_create_key(&path).unwrap().expose().to_vec())
             })
             .collect::<Vec<_>>();
         let keys = handles

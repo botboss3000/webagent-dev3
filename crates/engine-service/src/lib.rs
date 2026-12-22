@@ -66,11 +66,30 @@ fn filter(extra: &[libc::c_long]) -> Result<Vec<libc::sock_filter>> {
     Ok(filter)
 }
 
+/// Keep this process's memory out of crash dumps, then [`confine`] it: what every service
+/// started by the loop's or API's launch sandbox uses. Fails closed on unsupported
+/// architectures and when the dumpable flag cannot be cleared.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub fn isolate(extra: &[libc::c_long]) -> Result<()> {
+    // Keep this process's memory (decrypted context, provider requests) out of crash dumps and
+    // other processes' reach, before `confine`'s filter, which allows no prctl. The launch
+    // sandbox allows exactly this call (PR_SET_DUMPABLE with 0); failing to make it refuses to
+    // start. The arguments are full-width zeros: prctl is variadic and the filter checks all
+    // 64 bits.
+    let zero: libc::c_ulong = 0;
+    // SAFETY: prctl with constant integer options; it changes only this process's flag.
+    let set = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, zero, zero, zero, zero) };
+    if set != 0 {
+        bail!("service crash-dump protection unavailable");
+    }
+    confine(extra)
+}
+
 /// Close inherited descriptors above stdio, bound memory and descriptors, and
 /// prohibit ambient files, network and execution: only the pipe syscalls plus
 /// `extra` are allowed. Fails closed on unsupported architectures.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-pub fn isolate(extra: &[libc::c_long]) -> Result<()> {
+fn confine(extra: &[libc::c_long]) -> Result<()> {
     let mut filter = filter(extra)?;
     let program = libc::sock_fprog {
         len: u16::try_from(filter.len())?,
@@ -125,6 +144,11 @@ pub fn isolate(_extra: &[i64]) -> Result<()> {
     bail!("service isolation unsupported");
 }
 
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+fn confine(_extra: &[i64]) -> Result<()> {
+    bail!("service isolation unsupported");
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Call {
@@ -147,6 +171,24 @@ struct Reply {
 /// Accept only fixed computation/release operations; no paths, sockets or ambient credentials.
 pub fn serve(limit: usize, compute: impl Fn(Value) -> Result<Value>) -> Result<()> {
     isolate(&[])?;
+    answer(limit, compute)
+}
+
+/// [`serve`] without clearing the dumpable flag, for the boot planner only: the boot host starts
+/// it through its own root-installed launcher (`boot-supervisor/launcher`), whose launch filter
+/// predates the `PR_SET_DUMPABLE` 0 allowance and refuses the call. The boot planner holds no
+/// secrets (container recovery plans only: no storage, credentials or messages); it keeps the
+/// 0 core-file limit and every other confinement.
+pub fn serve_keeping_dump_flag(
+    limit: usize,
+    compute: impl Fn(Value) -> Result<Value>,
+) -> Result<()> {
+    confine(&[])?;
+    answer(limit, compute)
+}
+
+/// The request loop shared by [`serve`] and [`serve_keeping_dump_flag`].
+fn answer(limit: usize, compute: impl Fn(Value) -> Result<Value>) -> Result<()> {
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
     let stdout = std::io::stdout();

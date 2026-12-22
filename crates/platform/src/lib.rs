@@ -7,6 +7,7 @@
 //! security model (workspace sandbox, UID checks between processes) stays Unix-only.
 
 pub mod egress;
+pub mod secret;
 
 pub mod fs {
     #[cfg(unix)]
@@ -267,9 +268,15 @@ pub mod process {
         }
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
-            // SAFETY: prctl with constant integer options; it changes only this process's flag.
-            if non_dumpable && unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
-                return Err(std::io::Error::last_os_error());
+            // prctl is variadic: pass full-width zeros, not 32-bit `0` literals whose upper
+            // register half the calling convention leaves undefined.
+            let zero: libc::c_ulong = 0;
+            if non_dumpable {
+                // SAFETY: prctl with constant integer options; it changes only this process's flag.
+                let set = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, zero, zero, zero, zero) };
+                if set != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
             }
         }
         #[cfg(not(any(target_os = "linux", target_os = "android")))]

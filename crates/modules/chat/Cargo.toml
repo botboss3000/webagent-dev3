@@ -19,6 +19,8 @@ tempfile = "3"
 tokio = { version = "1", features = ["fs", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 webagent-access = { path = "../access" }
+# SecretBytes: the invitation key and its HMAC pads wiped when dropped.
+webagent-platform = { path = "../../platform" }
 webagent-configuration = { path = "../configuration" }
 webagent-models = { path = "../models" }
 webagent-webapp = { path = "../webapp" }

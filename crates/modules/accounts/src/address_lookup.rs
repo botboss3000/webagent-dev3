@@ -8,6 +8,7 @@ use anyhow::{anyhow, Result};
 use rand::RngCore;
 use ring::hmac;
 use serde_json::json;
+use webagent_platform::secret::SecretBytes;
 
 use crate::{RecordCodec, Repository};
 
@@ -18,7 +19,8 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
-    (text.len() % 2 == 0)
+    text.len()
+        .is_multiple_of(2)
         .then(|| {
             (0..text.len())
                 .step_by(2)
@@ -49,11 +51,11 @@ impl<C: RecordCodec> Repository<'_, C> {
         let sealed = match read().await? {
             Some(sealed) => sealed,
             None => {
-                let mut key = [0u8; 32];
-                rand::rngs::OsRng.fill_bytes(&mut key);
+                let mut key = SecretBytes::zeroed(32);
+                rand::rngs::OsRng.fill_bytes(key.expose_mut());
                 sqlx::query("INSERT OR IGNORE INTO docs(key,value) VALUES(?,?)")
                     .bind(KEY_DOC)
-                    .bind(self.seal(&json!({"key": hex(&key)}))?)
+                    .bind(self.seal(&json!({"key": hex(key.expose())}))?)
                     .execute(self.app_pool)
                     .await?;
                 read()
@@ -61,12 +63,14 @@ impl<C: RecordCodec> Repository<'_, C> {
                     .ok_or_else(|| anyhow!("Address lookup key unavailable"))?
             }
         };
+        // The decoded key is wiped when dropped; ring's `hmac::Key` keeps its own derived pads.
         let key = self.unseal(&sealed)?["key"]
             .as_str()
             .and_then(unhex)
+            .map(SecretBytes::new)
             .filter(|key| key.len() == 32)
             .ok_or_else(|| anyhow!("Address lookup key unreadable"))?;
-        Ok(hmac::Key::new(hmac::HMAC_SHA256, &key))
+        Ok(hmac::Key::new(hmac::HMAC_SHA256, key.expose()))
     }
 
     /// The keyed lookup value of `address` (case-insensitive).

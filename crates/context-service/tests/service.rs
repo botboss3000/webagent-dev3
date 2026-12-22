@@ -120,3 +120,61 @@ fn unknown_invocation_is_rejected_without_a_result() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
 }
+
+/// The context service marks itself non-dumpable before it serves: after one answer, another
+/// process of the same user may not read its memory through `/proc/<pid>/environ`. A root test
+/// process holding CAP_SYS_PTRACE could read it anyway; then only the answer is checked.
+#[test]
+fn real_service_is_not_dumpable_once_serving() {
+    use std::os::unix::fs::MetadataExt;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_webagent-context-service"))
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let mut writer = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let request = input(vec![json!({"role":"user","content":"dump check"})]);
+    writeln!(
+        writer,
+        "{}",
+        json!({"version":1,"id":"dump","run_key":"host-run-generation","input":request})
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(!line.is_empty(), "the service answered");
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let field = |name: &str| {
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .and_then(|v| v.split_whitespace().next())
+            .unwrap_or("")
+            .to_owned()
+    };
+    let root = field("Uid:") == "0";
+    let ptrace = u64::from_str_radix(&field("CapEff:"), 16).unwrap_or(0) & (1 << 19) != 0;
+    let environ = std::fs::read(format!("/proc/{pid}/environ"));
+    let owner = std::fs::metadata(format!("/proc/{pid}/status"))
+        .unwrap()
+        .uid();
+    if !(root && ptrace) {
+        assert_eq!(
+            environ.map_err(|e| e.kind()).err(),
+            Some(std::io::ErrorKind::PermissionDenied),
+            "service memory readable through /proc"
+        );
+        if !root {
+            assert_eq!(
+                owner, 0,
+                "a non-dumpable process's /proc/<pid>/status belongs to root"
+            );
+        }
+    }
+    drop(writer);
+    assert!(child.wait().unwrap().success());
+}

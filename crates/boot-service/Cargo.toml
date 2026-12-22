@@ -8,3 +8,7 @@ webagent-boot-contracts={path="../boot-contracts"}
 webagent-boot-supervisor={path="../boot-supervisor"}
 webagent-engine-service={path="../engine-service"}
 serde_json="1"
+
+[dev-dependencies]
+# Installs a test launch filter (tests/old_launcher.rs).
+libc = "0.2"

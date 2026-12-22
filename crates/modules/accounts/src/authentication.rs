@@ -4,6 +4,7 @@ use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, Pa
 use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
+use webagent_platform::secret::SecretBytes;
 
 static PASSWORD_WORK: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
 static PASSWORD_PENDING: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> =
@@ -26,22 +27,29 @@ async fn password_work<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'sta
     })
     .await?)
 }
+/// Hashes `password`; its buffer is wiped when the work ends.
 pub async fn hash_password(password: String) -> Result<String> {
+    let password = SecretBytes::from(password);
     password_work(move || {
         Argon2::default()
-            .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
+            .hash_password(password.expose(), &SaltString::generate(&mut OsRng))
             .map(|v| v.to_string())
             .map_err(|_| anyhow!("Password hashing failed"))
     })
     .await?
 }
+/// Checks `password` against `hash`; both buffers are wiped when the work ends.
 pub async fn verify_password(hash: String, password: String) -> Result<bool> {
+    let (hash, password) = (SecretBytes::from(hash), SecretBytes::from(password));
     password_work(move || {
-        PasswordHash::new(&hash).ok().is_some_and(|h| {
-            Argon2::default()
-                .verify_password(password.as_bytes(), &h)
-                .is_ok()
-        })
+        std::str::from_utf8(hash.expose())
+            .ok()
+            .and_then(|hash| PasswordHash::new(hash).ok())
+            .is_some_and(|h| {
+                Argon2::default()
+                    .verify_password(password.expose(), &h)
+                    .is_ok()
+            })
     })
     .await
 }

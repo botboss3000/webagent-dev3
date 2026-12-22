@@ -15,15 +15,16 @@ use std::{
     path::Path,
     sync::{Arc, RwLock},
 };
-use webagent_platform::fs::OpenOptionsExt;
+use webagent_platform::{fs::OpenOptionsExt, secret::SecretBytes};
 
 const AGENT_ENVELOPE: &[u8] = b"WAAGENT1";
 
 /// Publish one complete private encryption key atomically; never replace a missing key for existing databases.
-pub fn load_or_create_key(root: &Path) -> Result<Vec<u8>> {
+/// The key comes back in a holder that wipes it when dropped.
+pub fn load_or_create_key(root: &Path) -> Result<SecretBytes> {
     let keypath = root.join("encryption.key");
     let key = match std::fs::read(&keypath) {
-        Ok(key) => key,
+        Ok(key) => SecretBytes::new(key),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             if [
                 "runtime.sqlite",
@@ -40,8 +41,8 @@ pub fn load_or_create_key(root: &Path) -> Result<Vec<u8>> {
                     "Storage encryption key is missing for existing database"
                 ));
             }
-            let mut key = vec![0; 32];
-            rand::thread_rng().fill_bytes(&mut key);
+            let mut key = SecretBytes::zeroed(32);
+            rand::thread_rng().fill_bytes(key.expose_mut());
             let temp_path = root.join(format!(".encryption.key.{}.tmp", uuid::Uuid::new_v4()));
             let mut file = OpenOptions::new()
                 .write(true)
@@ -49,7 +50,7 @@ pub fn load_or_create_key(root: &Path) -> Result<Vec<u8>> {
                 .mode(0o600)
                 .open(&temp_path)?;
             let published = (|| -> Result<bool> {
-                file.write_all(&key)?;
+                file.write_all(key.expose())?;
                 file.sync_all()?;
                 match webagent_platform::link_or_copy(&temp_path, &keypath) {
                     Ok(()) => {
@@ -65,7 +66,7 @@ pub fn load_or_create_key(root: &Path) -> Result<Vec<u8>> {
             if published? {
                 key
             } else {
-                std::fs::read(&keypath)?
+                SecretBytes::new(std::fs::read(&keypath)?)
             }
         }
         Err(e) => return Err(e.into()),
@@ -76,24 +77,27 @@ pub fn load_or_create_key(root: &Path) -> Result<Vec<u8>> {
     Ok(key)
 }
 
-/// Installation-key codec shared by every storage view of one data root.
+/// Installation-key codec shared by every storage view of one data root. Clones share one
+/// expanded key schedule (wiped when the last clone drops) instead of copying it into each
+/// view, future and blocking task.
 #[derive(Clone)]
 pub struct Codec {
-    cipher: Aes256Gcm,
+    cipher: Arc<Aes256Gcm>,
 }
 
 impl Codec {
     /// Build the codec from a 32-byte installation key.
     pub fn new(key: &[u8]) -> Result<Self> {
         Ok(Self {
-            cipher: Aes256Gcm::new_from_slice(key)
-                .map_err(|_| anyhow!("Invalid encryption key"))?,
+            cipher: Arc::new(
+                Aes256Gcm::new_from_slice(key).map_err(|_| anyhow!("Invalid encryption key"))?,
+            ),
         })
     }
     /// Validate the plaintext policy, then load or first-start publish the data-root key.
     pub fn open(root: &Path) -> Result<Self> {
         crate::settings::admin_encryption_enabled(&crate::settings::read_settings(root)?)?;
-        Self::new(&load_or_create_key(root)?)
+        Self::new(load_or_create_key(root)?.expose())
     }
     /// Encode a JSON value with a fresh AES-GCM nonce and authenticated ciphertext.
     pub fn seal(&self, value: &Value) -> Result<Vec<u8>> {
@@ -299,6 +303,12 @@ impl AgentCipher {
     }
 }
 
+/// A wrapped data key (a JSON array of byte values) read straight into a wiping holder,
+/// without the intermediate `Value` clone `serde_json::from_value` would need.
+fn key_from(value: &Value) -> Result<SecretBytes> {
+    Ok(SecretBytes::new(serde::Deserialize::deserialize(value)?))
+}
+
 /// Load the agent's wrapped data key from its own database, or create it and
 /// convert that agent's fixed-schema payloads in the same transaction. A
 /// completed conversion is never repaired by silently creating another key.
@@ -334,8 +344,7 @@ async fn initialize_agent_key_body(
             if value["version"] != 1 || value["agent_id"] != agent_id {
                 return Err(anyhow!("Agent key identity mismatch"));
             }
-            let key: Vec<u8> = serde_json::from_value(value["key"].clone())?;
-            (key, false)
+            (key_from(&value["key"])?, false)
         }
         None => {
             let exists: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
@@ -345,9 +354,10 @@ async fn initialize_agent_key_body(
             if exists.is_some() {
                 return Err(anyhow!("Agent key missing for existing encrypted data"));
             }
-            let mut key = vec![0; 32];
-            rand::thread_rng().fill_bytes(&mut key);
-            let wrapped = codec.seal(&json!({"version":1,"agent_id":agent_id,"key":key}))?;
+            let mut key = SecretBytes::zeroed(32);
+            rand::thread_rng().fill_bytes(key.expose_mut());
+            let wrapped =
+                codec.seal(&json!({"version":1,"agent_id":agent_id,"key":key.expose()}))?;
             sqlx::query("INSERT INTO agent_key_envelopes VALUES(1,?)")
                 .bind(wrapped)
                 .execute(&mut *tx)
@@ -355,7 +365,7 @@ async fn initialize_agent_key_body(
             (key, true)
         }
     };
-    let cipher = AgentCipher::new(&key)?;
+    let cipher = AgentCipher::new(key.expose())?;
     if convert {
         // Fixed schema only; convert each payload and its key envelope in one transaction.
         for (table, column) in [
@@ -503,13 +513,13 @@ async fn initialize_model_key_body(
         sqlx::query_scalar("SELECT envelope FROM model_key_envelope WHERE id=1")
             .fetch_optional(&mut *tx)
             .await?;
-    let key: Vec<u8> = match envelope {
+    let key = match envelope {
         Some(bytes) => {
             let value = codec.unseal(&bytes)?;
             if value["version"] != 1 || value["scope"] != scope {
                 return Err(anyhow!("Model key identity mismatch"));
             }
-            serde_json::from_value(value["key"].clone())?
+            key_from(&value["key"])?
         }
         None => {
             let sealed: Option<i64> =
@@ -520,10 +530,10 @@ async fn initialize_model_key_body(
             if sealed.is_some() {
                 return Err(anyhow!("Model key missing for existing encrypted data"));
             }
-            let mut key = vec![0; 32];
-            rand::thread_rng().fill_bytes(&mut key);
+            let mut key = SecretBytes::zeroed(32);
+            rand::thread_rng().fill_bytes(key.expose_mut());
             sqlx::query("INSERT INTO model_key_envelope VALUES(1,?)")
-                .bind(codec.seal(&json!({"version":1,"scope":scope,"key":key}))?)
+                .bind(codec.seal(&json!({"version":1,"scope":scope,"key":key.expose()}))?)
                 .execute(&mut *tx)
                 .await?;
             key
@@ -531,7 +541,9 @@ async fn initialize_model_key_body(
     };
     tx.commit().await?;
     Ok(ModelCipher {
-        key: Arc::new(Aes256Gcm::new_from_slice(&key).map_err(|_| anyhow!("Invalid model key"))?),
+        key: Arc::new(
+            Aes256Gcm::new_from_slice(key.expose()).map_err(|_| anyhow!("Invalid model key"))?,
+        ),
         scope: Arc::from(scope),
     })
 }

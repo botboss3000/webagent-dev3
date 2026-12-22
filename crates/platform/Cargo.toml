@@ -9,6 +9,8 @@ workspace = true
 
 [dependencies]
 tokio = { version = "1", features = ["net", "signal"] }
+# Already in the build through rustls (Cargo.lock 1.9.0); wipes secrets on drop (secret.rs).
+zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

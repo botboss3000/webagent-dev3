@@ -4222,3 +4222,26 @@ async fn only_plain_guests_can_be_deleted_and_upgraded_or_test_accounts_never() 
         crate::GuestDeletion::NotGuest
     );
 }
+
+/// The password and hash now pass through wiping holders inside `hash_password` and
+/// `verify_password`; the answers are unchanged (right password accepted, wrong one and a
+/// malformed hash refused).
+#[tokio::test]
+async fn password_checks_decide_the_same_through_wiping_holders() {
+    let hash = hash_password("fixture-admin-password".into())
+        .await
+        .unwrap();
+    assert!(
+        verify_password(hash.clone(), "fixture-admin-password".into())
+            .await
+            .unwrap()
+    );
+    assert!(!verify_password(hash, "fixture-other-password".into())
+        .await
+        .unwrap());
+    assert!(
+        !verify_password("not-a-hash".into(), "fixture-admin-password".into())
+            .await
+            .unwrap()
+    );
+}

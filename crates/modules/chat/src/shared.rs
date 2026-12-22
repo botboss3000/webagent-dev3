@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use webagent_platform::secret::SecretBytes;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -80,7 +81,7 @@ pub async fn require_participation_in<C: RecordCodec>(
         .as_str()
         .ok_or_else(|| anyhow!("Run session missing"))?;
     let session = codec
-        .session_record_in(&mut **tx, sid)
+        .session_record_in(tx, sid)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
     let current = participation_state(&session);
@@ -284,11 +285,12 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
                 .fetch_one(&mut *tx)
                 .await?;
         let secret = self.codec.unseal(&raw)?;
-        let secret = hex::decode(
+        // The decoded key and the pads made from it are wiped when dropped.
+        let secret = SecretBytes::new(hex::decode(
             secret
                 .as_str()
                 .ok_or_else(|| anyhow!("Invalid invitation key"))?,
-        )?;
+        )?);
         let existing = sqlx::query("SELECT id,expires_at,requested_ttl FROM shared_invitations WHERE session_id=? AND issuer_id=? AND request_id=?")
             .bind(sid)
             .bind(issuer)
@@ -308,17 +310,17 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
             )
         };
         // HMAC-SHA256 permits identical retries without retaining plaintext tokens.
-        let mut inner = [0x36u8; 64];
-        let mut outer = [0x5cu8; 64];
+        let mut inner = SecretBytes::new(vec![0x36u8; 64]);
+        let mut outer = SecretBytes::new(vec![0x5cu8; 64]);
         if secret.len() != 32 {
             bail!("Invalid invitation key");
         }
-        for (i, b) in secret.iter().enumerate() {
-            inner[i] ^= b;
-            outer[i] ^= b;
+        for (i, b) in secret.expose().iter().enumerate() {
+            inner.expose_mut()[i] ^= b;
+            outer.expose_mut()[i] ^= b;
         }
         let mut hash = Sha256::new();
-        hash.update(inner);
+        hash.update(inner.expose());
         hash.update(serde_json::to_vec(&json!([
             "shared-chat-invitation-v1",
             id,
@@ -328,7 +330,7 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
             expires
         ]))?);
         let mut result = Sha256::new();
-        result.update(outer);
+        result.update(outer.expose());
         result.update(hash.finalize());
         let token = hex::encode(result.finalize());
         sqlx::query("INSERT OR IGNORE INTO shared_invitations(id,session_id,token_hash,issuer_id,request_id,expires_at,requested_ttl) VALUES(?,?,?,?,?,?,?)")

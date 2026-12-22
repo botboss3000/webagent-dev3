@@ -5,6 +5,8 @@ edition = "2021"
 
 [dependencies]
 webagent-gate = { path = "../../gate" }
+# SecretBytes: passwords, hashes and lookup keys wiped when dropped.
+webagent-platform = { path = "../../platform" }
 webagent-configuration = { path = "../configuration" }
 axum = "0.8"
 anyhow = "1"
