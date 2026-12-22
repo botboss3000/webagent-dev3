@@ -504,8 +504,7 @@ pub(crate) async fn policy_put(app: &App, body: &Value) -> Api {
 /// too, so its check needs only the files on disk and the account's level row.
 struct Quiet {
     marks: crate::store::WriteMarks,
-    files: u64,
-    ids: Vec<String>,
+    inputs: webagent_files_host_storage::StorageInputs,
 }
 
 /// Whether a quiet account is still below every level (`None`: unknown, open and check it).
@@ -521,8 +520,7 @@ async fn still_below(app: &App, user: &str, quiet: &Quiet) -> Option<bool> {
     let used = <crate::store::StorageStore as webagent_files_host_storage::AttachmentStoreExt>::storage_used_from(
         &app.store.root,
         user,
-        quiet.files,
-        quiet.ids.clone(),
+        quiet.inputs.clone(),
     )
     .await
     .ok()?;
@@ -611,8 +609,8 @@ pub(crate) async fn service(app: App) {
                 if evaluate(&scoped, true).await.is_err() {
                     tracing::warn!("Storage limit check deferred");
                 } else if known_level(&user) == Some(false) {
-                    if let Ok((files, ids)) = scoped.store.storage_inputs().await {
-                        quiet.insert(user.clone(), Quiet { marks, files, ids });
+                    if let Ok(inputs) = scoped.store.storage_inputs().await {
+                        quiet.insert(user.clone(), Quiet { marks, inputs });
                     }
                 }
             }

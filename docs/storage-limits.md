@@ -1,0 +1,65 @@
+---
+status: current
+summary: Per-user storage limit - what is counted, levels and notices, the storage panel and auto-cleanup, what is never deleted
+---
+
+# Storage limits
+
+## What is counted per user
+
+`AttachmentStoreExt::storage_used` / `storage_used_from`
+(`crates/modules/files/host-storage/src/attachments.rs`) add up:
+
+- the account database's **live pages**: `(page_count - freelist_count) * page_size`, read
+  by `database_live_bytes` (committed pages still in the write-ahead log included; the three
+  reads run outside a transaction, so they may differ by a few pages). Pages freed by deletes stay in the file and are reused by the account's next
+  writes; they are not counted. The `-wal` file is not counted separately (it repeats
+  committed pages and is cut back to 16 MiB at checkpoints). Only the administrator route
+  `POST /api/v3/storage/compact` (VACUUM) returns freed pages to the disk;
+- attachment files, from the `attachment_quota` record;
+- browser and Sandbox folders of the user's sessions, from the worker's
+  `browser-usage.json` / `sandbox-usage.json` (`folder_bytes_of`);
+- saved UI elements in every agent's `ui_elements/users/<id>/`
+  (`webagent_native_tools::sandbox::elements::user_bytes`).
+
+Not counted: the rest of `/workspaces` (administrator app development only), per-account
+compression dictionaries, own skills (per-agent records in the agent's database).
+
+## Limits
+
+`config/access/policy.json` `storage`: `warning_percent` 80, `critical_percent` 90, per tier
+`user_storage_mb`. Parsed by `crates/modules/files/src/storage_policy.rs` (`user_limit`).
+
+## Where it is enforced
+
+- `storage_cleanup::service` (`crates/modules/files/host/api/storage_cleanup.rs`) checks each
+  account every 10 minutes (every minute once past a level). An account found below every
+  level is remembered with its database write marks and its `StorageInputs` (attachment
+  bytes, live database bytes, session keys); while the marks are unchanged it is checked
+  without opening its database, since live bytes change only with a write. `evaluate`
+  writes `storage_state` {level, full, used_bytes, limit_bytes, percent}.
+- New messages are refused while full (`STORAGE_FULL`, HTTP 507,
+  `crates/modules/chat/host/api/message_admission.rs`); runs wait for space.
+- Uploads are refused past the remaining bytes (`crates/modules/files/host/api/uploads.rs`).
+
+## What the user sees
+
+- Notification entries at 80 %, 90 % and full, and after an auto-cleanup ran.
+- The Sessions page storage meter (`GET /api/v3/storage`) opens the storage panel
+  (`web/pages/sessions/js/storage-panel.js`): usage, rule actions (delete archived sessions;
+  delete sessions unused N days; remove files only; clear browser/Sandbox folders), the
+  largest sessions, Preview, two-click permanent delete, "Save as auto-cleanup" and
+  "Turn off". Deleting sessions lowers the counted usage at once, because freed database
+  pages are no longer counted.
+
+## Never offered for deletion
+
+`removable()` in `storage_cleanup.rs`: pinned sessions, Main Chats and already-deleted
+sessions; and everything that is not a session's chat, files or folders (Main Notes,
+agents, own skills, settings, credentials, saved UI elements).
+
+## How session sizes are computed
+
+Per session: `SUM(LENGTH(..))` over `interactions`, `chat`, `events` grouped by session, plus
+attachment records and worker folder files (`storage_limits.rs` `session_bytes`), only when
+the panel opens.

@@ -3,6 +3,6 @@ pub mod attachments;
 pub mod compression_upkeep;
 pub mod storage_limits;
 
-pub use attachments::AttachmentStoreExt;
+pub use attachments::{AttachmentStoreExt, StorageInputs};
 pub use compression_upkeep::CompressionUpkeep;
 pub use storage_limits::StorageLimitsStoreExt;

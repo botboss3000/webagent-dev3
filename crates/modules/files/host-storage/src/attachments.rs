@@ -7,6 +7,35 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use webagent_storage_host::StorageStore;
 
+/// C7: what [`AttachmentStoreExt::storage_used`] reads from the account database.
+#[derive(Clone, Debug)]
+pub struct StorageInputs {
+    /// Attachment quota bytes.
+    pub files: u64,
+    /// Bytes of the database's live pages (see `database_live_bytes`).
+    pub database: u64,
+    /// Session keys whose folders count.
+    pub ids: Vec<String>,
+}
+
+/// Bytes of a database's live pages: `(page_count - freelist_count) * page_size`. The three
+/// reads run outside a transaction, so a write landing between them can make the result
+/// differ by a few pages; fine for a usage meter.
+async fn live_page_bytes(connection: &mut sqlx::SqliteConnection) -> Result<u64> {
+    let page_size: i64 = sqlx::query_scalar("PRAGMA page_size")
+        .fetch_one(&mut *connection)
+        .await?;
+    let pages: i64 = sqlx::query_scalar("PRAGMA page_count")
+        .fetch_one(&mut *connection)
+        .await?;
+    let free: i64 = sqlx::query_scalar("PRAGMA freelist_count")
+        .fetch_one(&mut *connection)
+        .await?;
+    Ok(u64::try_from(pages.saturating_sub(free))
+        .unwrap_or(0)
+        .saturating_mul(u64::try_from(page_size).unwrap_or(0)))
+}
+
 /// Attachment blob storage on the storage handle. Callers use the concrete `StorageStore`, so
 /// the futures' `Send` is known at each call site.
 #[allow(async_fn_in_trait)]
@@ -21,12 +50,12 @@ pub trait AttachmentStoreExt {
     async fn session_keys(&self) -> Result<Vec<String>>;
     async fn folder_bytes_of(ids: Vec<String>) -> Result<std::collections::HashMap<String, u64>>;
     async fn storage_used(&self) -> Result<u64>;
-    async fn storage_inputs(&self) -> Result<(u64, Vec<String>)>;
+    async fn database_live_bytes(&self) -> Result<u64>;
+    async fn storage_inputs(&self) -> Result<StorageInputs>;
     async fn storage_used_from(
         root: &std::path::Path,
         user: &str,
-        files: u64,
-        ids: Vec<String>,
+        inputs: StorageInputs,
     ) -> Result<u64>;
     async fn delete_pending_upload(&self, sid: &str, aid: &str) -> Result<()>;
     /// The record with its bytes in `data` (memory only). Schema 1 and 2 records already carry them.
@@ -154,43 +183,49 @@ impl AttachmentStoreExt for StorageStore {
         })
         .await?)
     }
-    /// Bytes this user stores: the database and its journal, attachment files, browser
+    /// Bytes this user stores: the database's live pages, attachment files, browser
     /// folders, Sandbox folders and saved UI elements.
     async fn storage_used(&self) -> Result<u64> {
-        let (files, ids) = self.storage_inputs().await?;
-        Self::storage_used_from(&self.root, &self.user_id, files, ids).await
+        let inputs = self.storage_inputs().await?;
+        Self::storage_used_from(&self.root, &self.user_id, inputs).await
+    }
+    /// Bytes of the live pages in this user's database: what its records take, without the
+    /// pages deletes freed (SQLite keeps those in the file and reuses them for new writes).
+    /// Includes committed pages still in the write-ahead log. No table scan.
+    async fn database_live_bytes(&self) -> Result<u64> {
+        let mut connection = self.pool.acquire().await?;
+        live_page_bytes(&mut connection).await
     }
     /// C7: what [`Self::storage_used`] reads from the account database: the attachment
-    /// quota's bytes and the session keys whose folders count.
-    async fn storage_inputs(&self) -> Result<(u64, Vec<String>)> {
+    /// quota's bytes, the live database bytes and the session keys whose folders count.
+    async fn storage_inputs(&self) -> Result<StorageInputs> {
         let files = self
             .get(webagent_files::QUOTA_KEY)
             .await?
             .and_then(|quota| quota["bytes"].as_u64())
             .unwrap_or(0);
-        Ok((files, self.session_keys().await?))
+        Ok(StorageInputs {
+            files,
+            database: self.database_live_bytes().await?,
+            ids: self.session_keys().await?,
+        })
     }
     /// [`Self::storage_used`] from inputs read earlier and the files on disk; reads no
     /// database, so the storage-limit pass can check an unchanged account without opening it.
     async fn storage_used_from(
         root: &std::path::Path,
         user: &str,
-        files: u64,
-        ids: Vec<String>,
+        inputs: StorageInputs,
     ) -> Result<u64> {
-        let dir = root.join("user_data").join(user);
-        let mut database = 0u64;
-        for suffix in ["db", "db-wal"] {
-            if let Ok(meta) = tokio::fs::metadata(dir.join(format!("{user}.{suffix}"))).await {
-                database = database.saturating_add(meta.len());
-            }
-        }
-        let folders = Self::folder_bytes_of(ids)
+        // The database counts by its live pages (read with the inputs), not its file sizes:
+        // freed pages stay in the file, and the write-ahead log repeats committed pages.
+        let folders = Self::folder_bytes_of(inputs.ids)
             .await?
             .values()
             .fold(0u64, |total, bytes| total.saturating_add(*bytes));
-        Ok(files
-            .saturating_add(database)
+        Ok(inputs
+            .files
+            .saturating_add(inputs.database)
             .saturating_add(folders)
             .saturating_add({
                 let (root, user) = (root.to_path_buf(), user.to_owned());
@@ -243,5 +278,68 @@ impl AttachmentStoreExt for StorageStore {
             record["data"] = json!(data);
         }
         Ok(record)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::live_page_bytes;
+    use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
+    use sqlx::{ConnectOptions, Connection};
+
+    #[test]
+    fn live_page_bytes_fall_after_deletes_while_the_file_keeps_its_size() {
+        let dir = std::env::temp_dir().join(format!(
+            "live-pages-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("t.db");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut connection = SqliteConnectOptions::new()
+                .filename(&file)
+                .create_if_missing(true)
+                .journal_mode(SqliteJournalMode::Delete)
+                .connect()
+                .await
+                .unwrap();
+            sqlx::query("CREATE TABLE docs(key TEXT PRIMARY KEY, value BLOB)")
+                .execute(&mut connection)
+                .await
+                .unwrap();
+            for n in 0..40 {
+                sqlx::query("INSERT INTO docs VALUES(?, zeroblob(65536))")
+                    .bind(format!("row{n}"))
+                    .execute(&mut connection)
+                    .await
+                    .unwrap();
+            }
+            let (counted_before, file_before) = (
+                live_page_bytes(&mut connection).await.unwrap(),
+                std::fs::metadata(&file).unwrap().len(),
+            );
+            sqlx::query("DELETE FROM docs")
+                .execute(&mut connection)
+                .await
+                .unwrap();
+            let (counted_after, file_after) = (
+                live_page_bytes(&mut connection).await.unwrap(),
+                std::fs::metadata(&file).unwrap().len(),
+            );
+            connection.close().await.unwrap();
+            assert!(
+                counted_after + 2 * 1024 * 1024 < counted_before,
+                "{counted_before} -> {counted_after}"
+            );
+            assert_eq!(file_after, file_before);
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

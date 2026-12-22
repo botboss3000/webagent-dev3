@@ -47,4 +47,66 @@ mod tests {
         store.put(STATE_KEY, &json!({"full":true})).await.unwrap();
         assert!(store.storage_full().await.unwrap());
     }
+
+    /// Text zstd cannot shrink much: a xorshift stream written as hex.
+    fn noisy_text(seed: u64, len: usize) -> String {
+        let mut state = seed | 1;
+        let mut text = String::with_capacity(len + 16);
+        while text.len() < len {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            text.push_str(&format!("{state:016x}"));
+        }
+        text
+    }
+
+    #[tokio::test]
+    async fn deleted_rows_lower_storage_used() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        for n in 0..40u64 {
+            store
+                .put(&format!("turn:big{n}"), &json!({"text": noisy_text(n + 1, 64 * 1024)}))
+                .await
+                .unwrap();
+        }
+        let file = root
+            .path()
+            .join("user_data")
+            .join(&store.user_id)
+            .join(format!("{}.db", store.user_id));
+        let file_size = || std::fs::metadata(&file).map(|meta| meta.len()).unwrap_or(0);
+        let (used_before, file_before) = (store.storage_used().await.unwrap(), file_size());
+        sqlx::query("DELETE FROM docs WHERE key GLOB 'turn:big*'")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let (used_after, file_after) = (store.storage_used().await.unwrap(), file_size());
+        // Counted usage drops by the freed pages, though the file keeps them.
+        assert!(
+            used_after + 1024 * 1024 < used_before,
+            "{used_before} -> {used_after}"
+        );
+        assert!(file_after + 64 * 1024 >= file_before, "{file_before} -> {file_after}");
+    }
+
+    #[tokio::test]
+    async fn quiet_usage_matches_live_usage() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store.put("turn:big1", &json!({"text": noisy_text(7, 32 * 1024)})).await.unwrap();
+        store.put("attachment_quota", &json!({"bytes": 123})).await.unwrap();
+        let inputs = store.storage_inputs().await.unwrap();
+        assert_eq!(
+            store.storage_used().await.unwrap(),
+            <crate::store::StorageStore as AttachmentStoreExt>::storage_used_from(
+                root.path(),
+                &store.user_id,
+                inputs
+            )
+            .await
+            .unwrap()
+        );
+    }
 }
