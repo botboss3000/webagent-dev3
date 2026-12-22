@@ -405,7 +405,18 @@ pub(crate) async fn evaluate(app: &App, automatic: bool) -> Result<Value, ApiErr
     Ok(json!({"state":state,"cleanup":cleanup}))
 }
 
-/// The cleanup panel: `{"actions":[...], "dry_run":true}` previews, without `dry_run` runs.
+/// Digest of every session id the plan touches. A panel run must send back the token its
+/// preview returned, so it deletes only what the owner saw.
+fn plan_token(plan: &Plan) -> String {
+    use sha2::{Digest, Sha256};
+    let ids = |set: &BTreeMap<String, String>| set.keys().cloned().collect::<Vec<_>>();
+    let listed =
+        json!({"delete":ids(&plan.delete),"files":ids(&plan.files),"folders":ids(&plan.folders)});
+    hex::encode(Sha256::digest(listed.to_string().as_bytes()))
+}
+
+/// The cleanup panel: `{"actions":[...], "dry_run":true}` previews (with a `plan_token`);
+/// without `dry_run` runs, only when `plan_token` still matches the plan made now.
 pub(crate) async fn cleanup(app: &App, body: &Value) -> Api {
     let actions = parse_actions(&body["actions"], false)?;
     let dry_run = match body.get("dry_run") {
@@ -414,6 +425,20 @@ pub(crate) async fn cleanup(app: &App, body: &Value) -> Api {
         Some(_) => return Err(bad("dry_run must be true or false")),
     };
     let plan = plan(app, &actions, now()).await?;
+    let token = plan_token(&plan);
+    if !dry_run {
+        match body.get("plan_token") {
+            None | Some(Value::Null) => return Err(bad("Preview the cleanup first")),
+            Some(Value::String(sent)) if *sent == token => {}
+            Some(Value::String(_)) => {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    "The cleanup changed since your preview; preview again.".into(),
+                ))
+            }
+            Some(_) => return Err(bad("plan_token must be a string")),
+        }
+    }
     let sizes = app.store.session_bytes().await?;
     let files = app.store.session_file_bytes().await?;
     let folders = app.store.folder_bytes().await?;
@@ -439,7 +464,7 @@ pub(crate) async fn cleanup(app: &App, body: &Value) -> Api {
             .collect::<Vec<_>>()
     };
     let preview = json!({"delete":plan.delete.len(),"files":plan.files.len(),"folders":plan.folders.len(),
-        "estimated_bytes":estimate,"sessions":listed(&plan.delete),
+        "estimated_bytes":estimate,"plan_token":token,"sessions":listed(&plan.delete),
         "file_sessions":listed(&plan.files),"folder_sessions":listed(&plan.folders)});
     if dry_run {
         return Ok(Json(json!({"preview":preview})));
@@ -655,6 +680,80 @@ mod tests {
         )
         .is_err());
         assert!(parse_actions(&json!([]), true).is_err());
+    }
+
+    /// A real chat (UUID id, revisions) so the run's delete goes through the Sessions lifecycle.
+    async fn archived_chat(app: &App) -> String {
+        use crate::store::session::SessionLifecycle;
+        let sid = crate::runtime_tests::conversation(app).await;
+        let session = app
+            .store
+            .get(&format!("session:{sid}"))
+            .await
+            .unwrap()
+            .unwrap();
+        let body = SessionLifecycle {
+            client_request_id: format!("archive-{sid}"),
+            expected_revision: session["metadata_revision"].as_u64().unwrap_or(0),
+        };
+        crate::api::chat_sessions::archive_session_api(
+            State(app.clone()),
+            axum::extract::Path(sid.clone()),
+            Json(body),
+        )
+        .await
+        .unwrap();
+        sid
+    }
+
+    #[tokio::test]
+    async fn run_requires_the_previewed_plan() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let mut listed = vec![archived_chat(&app).await, archived_chat(&app).await];
+        let active = crate::runtime_tests::conversation(&app).await;
+        let actions = json!([{"kind":"archived_sessions"}]);
+        let token = |reply: Json<Value>| {
+            reply.0["preview"]["plan_token"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let first = token(
+            cleanup(&app, &json!({"actions":actions,"dry_run":true}))
+                .await
+                .unwrap(),
+        );
+        let refused = cleanup(&app, &json!({"actions":actions}))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+        listed.push(archived_chat(&app).await);
+        let stale = cleanup(&app, &json!({"actions":actions,"plan_token":first}))
+            .await
+            .unwrap_err();
+        assert_eq!(stale.0, StatusCode::CONFLICT);
+        let status = |record: Option<Value>| record.unwrap()["status"].clone();
+        for sid in &listed {
+            let record = app.store.get(&format!("session:{sid}")).await.unwrap();
+            assert_eq!(status(record), "archived");
+        }
+        let fresh = token(
+            cleanup(&app, &json!({"actions":actions,"dry_run":true}))
+                .await
+                .unwrap(),
+        );
+        let ran = cleanup(&app, &json!({"actions":actions,"plan_token":fresh}))
+            .await
+            .unwrap();
+        let failed = &ran.0["report"]["failed"];
+        assert_eq!(failed.as_array().map(Vec::len), Some(0), "{failed}");
+        // A permanent delete leaves only a tombstone with status "deleted".
+        for sid in &listed {
+            let record = app.store.get(&format!("session:{sid}")).await.unwrap();
+            assert_eq!(status(record), "deleted");
+        }
+        let kept = app.store.get(&format!("session:{active}")).await.unwrap();
+        assert_eq!(status(kept), "active");
     }
 
     #[tokio::test]

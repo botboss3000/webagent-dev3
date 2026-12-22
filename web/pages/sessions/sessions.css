@@ -1739,6 +1739,8 @@ body.light-mode .sess-agent-badge {
 .storage-panel-largest { max-height: 260px; overflow-y: auto; }
 .storage-panel-preview { margin-top: 12px; min-height: 1em; }
 .storage-panel-preview p { margin: 0 0 6px; }
+.storage-panel-lists { max-height: 40vh; overflow: auto; }
+.storage-panel-lists h4 { margin: 8px 0 4px; }
 .storage-panel-list { margin: 0; padding-left: 18px; color: var(--fg-2); }
 .storage-panel-error { color: var(--danger); }
 .storage-panel-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

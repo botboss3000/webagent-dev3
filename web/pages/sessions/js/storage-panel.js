@@ -114,11 +114,21 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
     return actions;
   }
   let armed = null;
-  function resetConfirm() {
+  // Token of the plan the owner last previewed; Delete runs only that plan.
+  let lastToken = null;
+  // Takes back only the "click again" state; the previewed plan stays usable.
+  function disarm() {
     clearTimeout(armed);
     armed = null;
     deleteButton.textContent = 'Delete permanently';
     deleteButton.classList.remove('armed');
+  }
+  // A changed choice (or a finished delete) also drops the previewed plan.
+  function resetConfirm() {
+    disarm();
+    lastToken = null;
+    deleteButton.disabled = true;
+    deleteButton.title = 'Preview first';
   }
   function showError(error) {
     preview.replaceChildren(el('p', 'storage-panel-error', error.message || String(error)));
@@ -198,9 +208,20 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
     if (!actions.length) { preview.replaceChildren(el('p', 'storage-panel-help', 'Choose at least one action or session.')); return; }
     try {
       const result = await request('/storage/cleanup', 'POST', {actions, dry_run: true});
-      const list = el('ul', 'storage-panel-list');
-      for (const session of result.preview.sessions.slice(0, 10)) list.append(el('li', '', (session.title || 'Untitled session') + ' · ' + formatMB(session.bytes)));
-      preview.replaceChildren(el('p', '', 'Would do: ' + describe(result) + '.'), list);
+      const lists = el('div', 'storage-panel-lists');
+      for (const [heading, key, count] of [['Delete', 'sessions', 'delete'], ['Remove files from', 'file_sessions', 'files'], ['Clear folders of', 'folder_sessions', 'folders']]) {
+        const sessions = result.preview[key] || [];
+        if (!sessions.length) continue;
+        const list = el('ul', 'storage-panel-list');
+        for (const session of sessions) list.append(el('li', '', (session.title || 'Untitled session') + ' · ' + formatMB(session.bytes)));
+        const more = (result.preview[count] || 0) - sessions.length;
+        if (more > 0) list.append(el('li', '', 'and ' + more + ' more'));
+        lists.append(el('h4', '', heading), list);
+      }
+      preview.replaceChildren(el('p', '', 'Would do: ' + describe(result) + '.'), lists);
+      lastToken = result.preview.plan_token || null;
+      deleteButton.disabled = !lastToken;
+      deleteButton.title = '';
     } catch (error) { showError(error); }
   };
   deleteButton.onclick = async () => {
@@ -209,20 +230,23 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
     if (!armed) {
       deleteButton.textContent = 'Click again to delete — this cannot be undone';
       deleteButton.classList.add('armed');
-      armed = setTimeout(resetConfirm, 6000);
+      armed = setTimeout(disarm, 6000);
       return;
     }
+    const token = lastToken;
     resetConfirm();
-    deleteButton.disabled = true;
     try {
-      const result = await request('/storage/cleanup', 'POST', {actions});
+      const result = await request('/storage/cleanup', 'POST', {actions, plan_token: token});
       picked.clear();
       const failed = result.report.failed?.length ? ' ' + result.report.failed.length + ' could not be removed.' : '';
       preview.replaceChildren(el('p', '', 'Done: ' + result.summary + '. Now ' + formatMB(result.used_bytes_after) + ' used.' + failed));
       onChanged();
       await Promise.all([loadStatus(), loadLargest()]);
-    } catch (error) { showError(error); }
-    finally { deleteButton.disabled = false; }
+    } catch (error) {
+      showError(error);
+      // The plan changed since the preview: show the new one; the owner confirms again.
+      if (error.status === 409) { const message = preview.firstChild; await previewButton.onclick(); preview.prepend(message); }
+    }
   };
   saveButton.onclick = async () => {
     const actions = selected({saved: true});
@@ -234,6 +258,7 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
     } catch (error) { showError(error); }
   };
 
+  resetConfirm();
   void loadStatus();
   void loadLargest();
   return {close};

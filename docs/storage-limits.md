@@ -51,6 +51,12 @@ compression dictionaries, own skills (per-agent records in the agent's database)
   largest sessions, Preview, two-click permanent delete, "Save as auto-cleanup" and
   "Turn off". Deleting sessions lowers the counted usage at once, because freed database
   pages are no longer counted.
+- A panel delete runs only the previewed plan: the preview returns a `plan_token` (SHA-256
+  of every session id it lists for deletion, files and folders); the run must send it back
+  and is refused with 409 ("The cleanup changed since your preview; preview again.") when
+  the plan made at run time differs, or 400 without a token. The preview lists up to 50
+  sessions per kind (scrollable, "and N more"). Saved auto-cleanup needs no token: saving
+  the policy is the owner's approval.
 
 ## Never offered for deletion
 
