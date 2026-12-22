@@ -19,3 +19,21 @@ test('a failed batch leaves every row without figures', async () => {
   const fetch = batchedUsage(async () => { throw new Error('502'); });
   assert.deepEqual(await Promise.all([fetch({ model: 'm1' }), fetch({ model: 'm2' })]), [null, null]);
 });
+
+test('more than 30 rows go in requests of 30, one after another', async () => {
+  let open = 0, most = 0;
+  const sizes = [];
+  const fetch = batchedUsage(async query => {
+    open++; most = Math.max(most, open);
+    const items = JSON.parse(query.get('items'));
+    sizes.push(items.length);
+    await new Promise(r => setTimeout(r, 5));
+    open--;
+    return { results: items.map(item => item.model) };
+  });
+  const models = Array.from({ length: 65 }, (_, i) => 'm' + i);
+  const rows = await Promise.all(models.map(model => fetch({ model })));
+  assert.deepEqual(sizes, [30, 30, 5]);
+  assert.equal(most, 1);
+  assert.deepEqual(rows, models);
+});

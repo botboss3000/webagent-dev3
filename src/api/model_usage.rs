@@ -34,10 +34,15 @@ pub(crate) struct UsageArgs {
 /// pass them to the usage-reports service, so parallel requests multiply memory.
 /// One report runs at a time per process; the others wait their turn. Nothing is
 /// shared between requests: each one collects and authorizes its own samples.
+/// Run views read per database page while collecting samples.
+const RUN_PAGE: i64 = 200;
+
 static REPORTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 /// The rows a batched totals request asks for, or None for a single-row request.
-fn totals_items(args: &UsageArgs) -> Result<Option<Vec<webagent_usage::TotalsItem>>, crate::ApiError> {
+fn totals_items(
+    args: &UsageArgs,
+) -> Result<Option<Vec<webagent_usage::TotalsItem>>, crate::ApiError> {
     let Some(raw) = args.items.as_deref() else {
         return Ok(None);
     };
@@ -80,55 +85,66 @@ async fn collect(
             sessions.insert(id.to_owned(), agent_id.to_owned());
         }
     }
-    let rows: Vec<(String, i64, Vec<u8>)> = sqlx::query_as("SELECT r.session_id,r.updated_at,d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id")
-        .fetch_all(&store.pool).await?;
     let mut admitted = HashMap::new();
-    for (session, updated_at, raw) in rows {
-        // Background runs without a listed session have no agent to authorize.
-        let Some(agent_id) = sessions.get(&session) else {
-            continue;
+    // Read the sealed run views a page at a time and keep only a few numbers of
+    // each, so a report never holds every run view at once.
+    let mut after = String::new();
+    loop {
+        let rows: Vec<(String, String, i64, Vec<u8>)> = sqlx::query_as("SELECT r.id,r.session_id,r.updated_at,d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.id>? ORDER BY r.id LIMIT ?")
+            .bind(&after)
+            .bind(RUN_PAGE)
+            .fetch_all(&store.pool).await?;
+        let Some((last, ..)) = rows.last() else {
+            break;
         };
-        if agent.is_some_and(|a| a != agent_id) {
-            continue;
-        }
-        if let Some(user) = user {
-            if !admitted.contains_key(agent_id) {
-                let allowed = store
-                    .live_access(user, agent_id)
-                    .await
-                    .map(|a| a.admitted())
-                    .unwrap_or(false);
-                admitted.insert(agent_id.clone(), allowed);
-            }
-            if !admitted[agent_id] {
+        after = last.clone();
+        for (_, session, updated_at, raw) in rows {
+            // Background runs without a listed session have no agent to authorize.
+            let Some(agent_id) = sessions.get(&session) else {
+                continue;
+            };
+            if agent.is_some_and(|a| a != agent_id) {
                 continue;
             }
-        }
-        let view = store.unseal(&raw)?;
-        let mut usage = webagent_usage::public(&view["usage"]);
-        if !usage.is_object() {
-            continue;
-        }
-        let at = view["updated_at"].as_i64().unwrap_or(updated_at);
-        // Compaction calls count under the model that ran them, marked as compaction (D19).
-        for share in compaction_shares(&view["compaction_usage"], &mut usage) {
+            if let Some(user) = user {
+                if !admitted.contains_key(agent_id) {
+                    let allowed = store
+                        .live_access(user, agent_id)
+                        .await
+                        .map(|a| a.admitted())
+                        .unwrap_or(false);
+                    admitted.insert(agent_id.clone(), allowed);
+                }
+                if !admitted[agent_id] {
+                    continue;
+                }
+            }
+            let view = store.unseal(&raw)?;
+            let mut usage = webagent_usage::public(&view["usage"]);
+            if !usage.is_object() {
+                continue;
+            }
+            let at = view["updated_at"].as_i64().unwrap_or(updated_at);
+            // Compaction calls count under the model that ran them, marked as compaction (D19).
+            for share in compaction_shares(&view["compaction_usage"], &mut usage) {
+                samples.push(Sample {
+                    at,
+                    session: session.clone(),
+                    agent: agent_id.clone(),
+                    entry: share["entry_id"].as_str().unwrap_or("").to_owned(),
+                    model: share["model"].as_str().unwrap_or("").to_owned(),
+                    usage: webagent_usage::report_fields(&share),
+                });
+            }
             samples.push(Sample {
                 at,
-                session: session.clone(),
+                session,
                 agent: agent_id.clone(),
-                entry: share["entry_id"].as_str().unwrap_or("").to_owned(),
-                model: share["model"].as_str().unwrap_or("").to_owned(),
-                usage: share,
+                entry: view["model"]["entry_id"].as_str().unwrap_or("").to_owned(),
+                model: view["model"]["model"].as_str().unwrap_or("").to_owned(),
+                usage: webagent_usage::report_fields(&usage),
             });
         }
-        samples.push(Sample {
-            at,
-            session,
-            agent: agent_id.clone(),
-            entry: view["model"]["entry_id"].as_str().unwrap_or("").to_owned(),
-            model: view["model"]["model"].as_str().unwrap_or("").to_owned(),
-            usage,
-        });
     }
     Ok(())
 }
@@ -192,29 +208,40 @@ mod compaction_share_tests {
     }
 }
 
+/// One usage-reports call: the markers are applied and the totals or the chart computed
+/// in the service, so the samples travel once.
 async fn respond(
     args: &UsageArgs,
     samples: &[Sample],
+    resets: &HashMap<String, serde_json::Value>,
     labels: &HashMap<String, String>,
     totals: bool,
 ) -> Api {
     if totals {
-        if let Some(items) = totals_items(args)? {
-            let results = crate::usage_reports::model_totals_batch(samples, &items).await?;
+        let (items, batch) = match totals_items(args)? {
+            Some(items) => (items, true),
+            None => (
+                vec![webagent_usage::TotalsItem {
+                    entry_id: args.entry_id.clone().unwrap_or_default(),
+                    model: args.model.clone().unwrap_or_default(),
+                    include_unassigned: args.include_unassigned.as_deref() == Some("1"),
+                }],
+                false,
+            ),
+        };
+        let mut results =
+            crate::usage_reports::totals_after_resets(samples, resets, &items).await?;
+        if batch {
             return Ok(Json(serde_json::json!({ "results": results })));
         }
-        return Ok(Json(
-            crate::usage_reports::model_totals(
-                samples,
-                args.entry_id.as_deref().unwrap_or(""),
-                args.model.as_deref().unwrap_or(""),
-                args.include_unassigned.as_deref() == Some("1"),
-            )
-            .await?,
-        ));
+        return results
+            .pop()
+            .map(Json)
+            .ok_or_else(|| anyhow::anyhow!("usage-reports returned no totals").into());
     }
-    crate::usage_reports::analytics(
+    crate::usage_reports::analytics_after_resets(
         samples,
+        resets,
         args.interval.as_deref().unwrap_or("day"),
         args.group_by.as_deref().unwrap_or("models"),
         labels,
@@ -250,16 +277,7 @@ async fn own(app: App, args: UsageArgs, totals: bool) -> Api {
             );
         }
     }
-    let mut kept = Vec::new();
-    for (agent, resets) in &resets {
-        let group: Vec<Sample> = samples
-            .iter()
-            .filter(|s| &s.agent == agent)
-            .cloned()
-            .collect();
-        kept.extend(crate::usage_reports::apply_resets(&group, resets).await?);
-    }
-    respond(&args, &kept, &labels, totals).await
+    respond(&args, &samples, &resets, &labels, totals).await
 }
 
 /// Catalog model runs of every user, keyed by catalog entry. Agents, sessions and
@@ -281,19 +299,18 @@ async fn everyone(app: App, mut args: UsageArgs, totals: bool) -> Api {
         .into_iter()
         .filter(|user| !tests.contains(user))
     {
+        let mut own = Vec::new();
         collect(
             &app.store.for_user(&user).await?,
             None,
             args.agent_id.as_deref(),
-            &mut samples,
+            &mut own,
             &mut labels,
         )
         .await?;
-    }
-    // Adopted catalog models run as `platform:<catalog entry id>`.
-    let samples: Vec<Sample> = samples
-        .into_iter()
-        .filter_map(|sample| {
+        // Adopted catalog models run as `platform:<catalog entry id>`; each user's
+        // other runs are dropped before the next user's are read.
+        samples.extend(own.into_iter().filter_map(|sample| {
             let entry = sample.entry.strip_prefix("platform:")?.to_owned();
             Some(Sample {
                 session: String::new(),
@@ -301,16 +318,18 @@ async fn everyone(app: App, mut args: UsageArgs, totals: bool) -> Api {
                 entry,
                 ..sample
             })
-        })
-        .collect();
+        }));
+    }
     labels.clear();
-    let resets = app
-        .store
-        .get(&reset_key(None, ""))
-        .await?
-        .unwrap_or_default();
-    let samples = crate::usage_reports::apply_resets(&samples, &resets).await?;
-    respond(&args, &samples, &labels, totals).await
+    // One global marker set; every sample's agent is "".
+    let resets = HashMap::from([(
+        String::new(),
+        app.store
+            .get(&reset_key(None, ""))
+            .await?
+            .unwrap_or_default(),
+    )]);
+    respond(&args, &samples, &resets, &labels, totals).await
 }
 
 async fn mark(app: &App, user: Option<&str>, agent: &str, kind: &str, model: &str) -> Api {

@@ -3,7 +3,7 @@
 //! An edit here ships as a module release of the usage-reports service alone.
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use webagent_usage::{Sample, UsageReports};
+use webagent_usage::{Sample, TotalsItem, UsageReports};
 
 pub struct Reports;
 
@@ -26,6 +26,35 @@ impl UsageReports for Reports {
         include_unassigned: bool,
     ) -> anyhow::Result<Value> {
         Ok(model_totals(samples, entry, model, include_unassigned))
+    }
+    async fn totals_after_resets(
+        &self,
+        samples: &[Sample],
+        resets: &HashMap<String, Value>,
+        items: &[TotalsItem],
+    ) -> anyhow::Result<Vec<Value>> {
+        let kept = after_resets(samples, resets);
+        Ok(items
+            .iter()
+            .map(|item| model_totals(&kept, &item.entry_id, &item.model, item.include_unassigned))
+            .collect())
+    }
+    async fn analytics_after_resets(
+        &self,
+        samples: &[Sample],
+        resets: &HashMap<String, Value>,
+        interval: &str,
+        group_by: &str,
+        labels: &HashMap<String, String>,
+        now: i64,
+    ) -> anyhow::Result<Option<Value>> {
+        Ok(analytics(
+            &after_resets(samples, resets),
+            interval,
+            group_by,
+            labels,
+            now,
+        ))
     }
     async fn apply_resets(
         &self,
@@ -235,6 +264,18 @@ pub fn undo_reset(resets: &mut Value) -> bool {
     resets["fields"] = previous["fields"].clone();
     true
 }
+/// The samples left after each one's agent's markers (`resets` keyed by agent).
+fn after_resets(samples: &[Sample], resets: &HashMap<String, Value>) -> Vec<Sample> {
+    samples
+        .iter()
+        .filter_map(|sample| {
+            let mut sample = sample.clone();
+            let markers = resets.get(&sample.agent).unwrap_or(&Value::Null);
+            apply_resets(&mut sample, markers).then_some(sample)
+        })
+        .collect()
+}
+
 /// Apply recorded resets to one sample; false when its model's history was cleared.
 pub fn apply_resets(sample: &mut Sample, resets: &Value) -> bool {
     if resets["models"][sample.model.as_str()]
@@ -424,26 +465,43 @@ mod tests {
         );
     }
 
-    /// A batched totals request gives each row exactly what its own single-row request
-    /// gave: entry matches, unassigned rows folded in or not, compaction shares, and
-    /// resets applied first (a cleared model and a zeroed counter).
+    /// The one-call path (trimmed samples, resets keyed by agent, all rows at once) gives
+    /// the same totals and chart as the old path (full samples, per-agent apply_resets,
+    /// one model_totals per row), with resets, unassigned entries, compaction shares,
+    /// several agents and the administrator view (one global marker set under agent "").
     #[tokio::test]
-    async fn batched_totals_match_one_request_per_row() {
+    async fn usage_report_one_call_matches_old_path() {
+        let full = |mut s: Sample| {
+            for (k, v) in [
+                ("cached_input_tokens", json!(5)),
+                ("cache_write_tokens", json!(2)),
+                ("latest", json!({"input_tokens": 1})),
+                ("cache_estimate", json!({"x": 1})),
+            ] {
+                s.usage[k] = v;
+            }
+            s
+        };
         let mut compacted = sample(200, "a", "e1", "m1", 40, 4, 0.25);
         compacted.usage["compaction"] = json!(true);
-        let samples = [
+        let samples: Vec<Sample> = [
             sample(100, "a", "e1", "m1", 10, 5, 0.5),
             sample(300, "a", "e1", "m1", 3, 1, 0.1),
             compacted,
             sample(300, "a", "", "m1", 7, 2, 0.2),
-            sample(300, "a", "e2", "m2", 9, 9, 1.0),
+            sample(300, "b", "e1", "m1", 11, 6, 0.3),
+            sample(120, "b", "e2", "m2", 9, 9, 1.0),
             sample(50, "a", "e3", "gone", 1, 1, 1.0),
-        ];
-        let mut resets = json!({});
-        assert!(mark_reset(&mut resets, "model", "gone", 60));
-        assert!(mark_reset(&mut resets, "output", "", 150));
-        let kept = Reports.apply_resets(&samples, &resets).await.unwrap();
-        let items: Vec<webagent_usage::TotalsItem> = [
+            sample(50, "b", "e3", "gone", 2, 2, 2.0),
+        ]
+        .into_iter()
+        .map(full)
+        .collect();
+        let (mut a, mut b) = (json!({}), json!({}));
+        assert!(mark_reset(&mut a, "model", "gone", 60));
+        assert!(mark_reset(&mut a, "output", "", 150));
+        assert!(mark_reset(&mut b, "cost", "", 130));
+        let items: Vec<TotalsItem> = [
             ("e1", "m1", true),
             ("e1", "m1", false),
             ("", "m1", false),
@@ -452,29 +510,80 @@ mod tests {
             ("missing", "none", true),
         ]
         .into_iter()
-        .map(|(entry, model, unassigned)| webagent_usage::TotalsItem {
+        .map(|(entry, model, unassigned)| TotalsItem {
             entry_id: entry.into(),
             model: model.into(),
             include_unassigned: unassigned,
         })
         .collect();
-        let batch = webagent_usage::model_totals_batch(&Reports, &kept, &items)
+        let labels = HashMap::new();
+        let trimmed: Vec<Sample> = samples
+            .iter()
+            .cloned()
+            .map(|s| Sample {
+                usage: webagent_usage::report_fields(&s.usage),
+                ..s
+            })
+            .collect();
+        // Each user's own view: markers per agent.
+        let mut old = Vec::new();
+        for (agent, markers) in [("a", &a), ("b", &b)] {
+            let group: Vec<Sample> = samples
+                .iter()
+                .filter(|s| s.agent == agent)
+                .cloned()
+                .collect();
+            old.extend(Reports.apply_resets(&group, markers).await.unwrap());
+        }
+        let per_agent = HashMap::from([("a".to_string(), a.clone()), ("b".to_string(), b.clone())]);
+        let new = Reports
+            .totals_after_resets(&trimmed, &per_agent, &items)
             .await
             .unwrap();
-        assert_eq!(batch.len(), items.len());
-        for (item, got) in items.iter().zip(&batch) {
-            let single = Reports
-                .model_totals(&kept, &item.entry_id, &item.model, item.include_unassigned)
+        for (item, got) in items.iter().zip(&new) {
+            let want = Reports
+                .model_totals(&old, &item.entry_id, &item.model, item.include_unassigned)
                 .await
                 .unwrap();
-            assert_eq!(got, &single);
+            assert_eq!(got, &want);
         }
-        // Folding in the unassigned row and the compaction share both show up.
-        assert_eq!(batch[0]["total_input_tokens"], 60);
-        assert_eq!(batch[1]["total_input_tokens"], 53);
-        assert_eq!(batch[0]["total_compaction_tokens"], 44);
-        // The output reset at 150 zeroed the first run's output only.
-        assert_eq!(batch[0]["total_output_tokens"], 7);
-        assert_eq!(batch[4]["total_input_tokens"], 0);
+        assert_eq!(new[0]["total_input_tokens"], 71);
+        assert_eq!(new[0]["total_compaction_tokens"], 44);
+        let chart = |samples: &[Sample]| analytics(samples, "day", "models", &labels, 400);
+        assert_eq!(
+            Reports
+                .analytics_after_resets(&trimmed, &per_agent, "day", "models", &labels, 400)
+                .await
+                .unwrap(),
+            chart(&old)
+        );
+        // The administrator view: agents blanked, one global marker set under "".
+        let blank = |s: &Sample| Sample {
+            agent: String::new(),
+            session: String::new(),
+            ..s.clone()
+        };
+        let everyone: Vec<Sample> = samples.iter().map(blank).collect();
+        let everyone_trimmed: Vec<Sample> = trimmed.iter().map(blank).collect();
+        let old = Reports.apply_resets(&everyone, &a).await.unwrap();
+        let global = HashMap::from([(String::new(), a.clone())]);
+        let new = Reports
+            .totals_after_resets(&everyone_trimmed, &global, &items)
+            .await
+            .unwrap();
+        for (item, got) in items.iter().zip(&new) {
+            let want = Reports
+                .model_totals(&old, &item.entry_id, &item.model, item.include_unassigned)
+                .await
+                .unwrap();
+            assert_eq!(got, &want);
+        }
+        assert_eq!(
+            Reports
+                .analytics_after_resets(&everyone_trimmed, &global, "day", "models", &labels, 400)
+                .await
+                .unwrap(),
+            chart(&old)
+        );
     }
 }

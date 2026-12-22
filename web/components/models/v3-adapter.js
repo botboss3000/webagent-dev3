@@ -29,16 +29,18 @@ export function usageFetch(base) {
   };
 }
 // Model rows asked for in the same moment share one totals request (`items`), so a page
-// load reads the usage history once instead of once per row. fetchBatch(query) returns
-// {results:[...]} in item order; a failed batch gives every waiting row null.
+// load reads the usage history once per 30 rows instead of once per row. The rows travel
+// in the address, so a request carries at most 30 (about 80 passes the proxy's address
+// limit), and the requests go one after another. fetchBatch(query) returns
+// {results:[...]} in item order; a failed batch gives its waiting rows null.
 export function batchedUsage(fetchBatch,extra={}){
-  let waiting=null;
+  let waiting=null,queue=Promise.resolve();
   const flush=batch=>{
-    for(let i=0;i<batch.length;i+=100){
-      const part=batch.slice(i,i+100);
+    for(let i=0;i<batch.length;i+=30){
+      const part=batch.slice(i,i+30);
       const items=part.map(({args})=>({entry_id:args.entry_id||'',model:args.model||'',include_unassigned:!!args.include_unassigned}));
-      fetchBatch(new URLSearchParams({items:JSON.stringify(items),...extra}))
-        .then(r=>part.forEach((row,j)=>row.resolve(r?.results?.[j]??null)),()=>part.forEach(row=>row.resolve(null)));
+      queue=queue.then(()=>fetchBatch(new URLSearchParams({items:JSON.stringify(items),...extra}))
+        .then(r=>part.forEach((row,j)=>row.resolve(r?.results?.[j]??null)),()=>part.forEach(row=>row.resolve(null))));
     }
   };
   return args=>new Promise(resolve=>{

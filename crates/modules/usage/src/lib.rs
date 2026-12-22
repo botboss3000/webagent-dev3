@@ -240,7 +240,7 @@ pub struct Sample {
 }
 
 /// One model-table row asked for in a batched totals request.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TotalsItem {
     pub entry_id: String,
@@ -251,22 +251,18 @@ pub struct TotalsItem {
 /// Most rows one batched totals request may ask for.
 pub const MAX_TOTALS_ITEMS: usize = 100;
 
-/// Totals for several rows over one already-authorized sample set, in request order.
-/// Each row is the same `model_totals` call a single-row request makes, so figures match.
-pub async fn model_totals_batch(
-    reports: &impl UsageReports,
-    samples: &[Sample],
-    items: &[TotalsItem],
-) -> anyhow::Result<Vec<Value>> {
-    let mut results = Vec::with_capacity(items.len());
-    for item in items {
-        results.push(
-            reports
-                .model_totals(samples, &item.entry_id, &item.model, item.include_unassigned)
-                .await?,
-        );
+/// The only usage fields the reports read: token counts, known cost and the
+/// compaction mark. Samples keep just these so a report holds a few numbers per run.
+pub fn report_fields(usage: &Value) -> Value {
+    let mut kept = json!({
+        "input_tokens": usage["input_tokens"].as_u64().unwrap_or(0),
+        "output_tokens": usage["output_tokens"].as_u64().unwrap_or(0),
+        "known_cost_usd": usage["known_cost_usd"].clone(),
+    });
+    if usage["compaction"] == true {
+        kept["compaction"] = json!(true);
     }
-    Ok(results)
+    kept
 }
 
 /// Usage reports for the Models pages. `webagent-usage-reports` implements it:
@@ -290,6 +286,24 @@ pub trait UsageReports {
         model: &str,
         include_unassigned: bool,
     ) -> anyhow::Result<Value>;
+    /// Totals for each row after applying each sample's agent's reset markers
+    /// (`resets` keyed by `Sample::agent`; an absent agent has none), in one call.
+    async fn totals_after_resets(
+        &self,
+        samples: &[Sample],
+        resets: &HashMap<String, Value>,
+        items: &[TotalsItem],
+    ) -> anyhow::Result<Vec<Value>>;
+    /// The analytics series after applying each sample's agent's reset markers, in one call.
+    async fn analytics_after_resets(
+        &self,
+        samples: &[Sample],
+        resets: &HashMap<String, Value>,
+        interval: &str,
+        group_by: &str,
+        labels: &HashMap<String, String>,
+        now: i64,
+    ) -> anyhow::Result<Option<Value>>;
     /// The samples left after `resets`, with reset counters zeroed.
     async fn apply_resets(&self, samples: &[Sample], resets: &Value)
         -> anyhow::Result<Vec<Sample>>;
