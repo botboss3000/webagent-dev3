@@ -10,7 +10,7 @@ TERMINAL=DONE|{"failed"}
 ROLLBACK=r"webagent-dev-v3(?:-loop|-browser)?-(?:pre|failed)-build-("+UUID+r")"
 ARCHIVE_FILES={"container-config.json","manifest.json","rollback-images.tar"}
 FLOORS={"compile_test":6*1024**3,"compile_linked":6*1024**3,"compile_release":6*1024**3,"package":8*1024**3}
-# Root-owned exact-artifact retention and disk admission. Config: build-service/scheduler-defaults.json -> disk_min_free_bytes, disk_grace_seconds, disk_cleanup_batch.
+# Root-owned exact-artifact retention and disk admission. Config: build-service/scheduler-defaults.json -> disk_min_free_bytes, disk_grace_seconds, disk_cleanup_batch, disk_image_max_age_seconds.
 class Retention:
     """Delete only registered expired V3 outputs; preserve every uncertain dependency."""
     def __init__(self,config,clock=time.time,docker=None,usage=None):
@@ -88,14 +88,18 @@ class Retention:
         self.receipts=seen
         ownership=Path(self.config["state_root"])/"coordination/ownership.sqlite"
         if ownership.is_symlink():raise PermissionError("Ownership database symlink")
-        completed=set()
+        states={}
         if ownership.is_file():
             with contextlib.closing(sqlite3.connect(ownership.as_uri()+"?mode=ro",uri=True,timeout=.5))as db:
                 db.execute("PRAGMA query_only=ON")
-                completed={row[0]for row in db.execute("SELECT id FROM tasks WHERE state='complete'")}
+                states=dict(db.execute("SELECT id,state FROM tasks"))
+        # The broker forgets only settled tasks without claims (scheduler.trim_registry), so a missing row means
+        # finished. A registry without any complete task is not trusted for that: it may be new or damaged.
+        trusted="complete"in states.values()
+        def finished(owner):return states[owner]=="complete"if owner in states else trusted and isinstance(owner,str)and bool(re.fullmatch(r"[a-f0-9]{64}",owner))
         recent=sorted((j for j in result.values()if j["status"]=="completed"and j.get("operation")in {"build_deploy","ui_deploy","plugin_deploy","host_service_deploy"}),key=lambda j:j.get("finished_at",0),reverse=True)[:2]
         for j in result.values():
-            j["_retention_task_complete"]=j.get("ownership_id")in completed
+            j["_retention_task_complete"]=finished(j.get("ownership_id"))
             j["_retention_recent_release"]=any(j["job_id"]==r["job_id"]for r in recent)
         return result
     @staticmethod
@@ -138,15 +142,16 @@ class Retention:
                 if not m or labels.get("webagent.scheduler.instance")!="development"or labels.get("webagent.scheduler.job")!=m[1]or labels.get("webagent.scheduler.phase")!=m[2]or not re.fullmatch(r"[a-f0-9]{64}",container.get("Id",""))or str(uuid.UUID(m[1]))!=job_id:raise PermissionError("Container retention identity invalid")
                 d["containers"].setdefault(container["Id"],{"created":self.clock(),"name":name,"job_id":job_id,"image":image})
             self.save(d);return {"retained":True,"image":image,"job_id":job_id}
-    def protected(self,row,jobs):
+    def protected(self,row,jobs,grace=None):
         """Keep missing/unresolved/pinned jobs and completed jobs inside their grace period."""
+        if grace is None:grace=self.config["scheduler"].get("disk_grace_seconds",7200)
         if row.get("permanent"):return True
         keys=row.get("jobs",[row.get("job_id")])
         if not keys or keys==[None]:return True
         for key in keys:
             j=jobs.get(key)
             if not j or j["status"]not in DONE or not j.get("_retention_task_complete")or j.get("_retention_recent_release"):return True
-            if self.clock()-j.get("finished_at",self.clock())<self.config["scheduler"].get("disk_grace_seconds",7200):return True
+            if self.clock()-j.get("finished_at",self.clock())<grace:return True
         return False
     def disk(self,name,phase,profile=None,finish=False,measured_bytes=0):
         """Reserve conservative future disk demand, retaining measured output footprints by recipe."""
@@ -192,10 +197,11 @@ class Retention:
         return recovered
     def cleanup(self,apply=False,force=False):
         """Recheck each exact deletion under the retention lock; never prune shared Docker caches."""
-        usage=self.usage();pct=100*(usage.total-usage.free)//usage.total
+        policy=self.config["scheduler"];grace=policy.get("disk_grace_seconds",7200);max_age=policy.get("disk_image_max_age_seconds",0)
+        usage=self.usage();pct=100*(usage.total-usage.free)//usage.total;pressure=pct>=80 or force
         report={"applied":apply,"usage_percent":pct,"removed":[],"eligible":[],"protected":[],"preserved":[],"cache_cleanup":"shared builders preserved"}
         report["rollbacks"]=self.rollbacks(apply)
-        if pct<80 and not force:return report
+        if not pressure:return self.aged(report,apply,max(grace,max_age))if max_age else report
         report["reconciled_disk_phases"]=self.reconcile_phases(apply)
         with self.locked():
             d=self.load();jobs=self.jobs()
@@ -203,12 +209,39 @@ class Retention:
             report["protected_count"]=len(protected)
             report["protected"]=[{"image":i,"jobs":r.get("jobs",[])[:16],"job_count":len(r.get("jobs",[])),"logical_image_bytes":r.get("logical_image_bytes",0)}for i,r in protected[:64]]
             candidates=[("container",i)for i,r in d["containers"].items()if not self.protected(r,jobs)]+[("image",i)for i,r in d["images"].items()if not self.protected(r,jobs)]
+        self.remove(candidates,report,apply,grace)
+        report["preserved_count"]=len(report["preserved"]);report["preserved"]=report["preserved"][:64]
+        usage=self.usage();report["target_reached"]=100*(usage.total-usage.free)//usage.total<70
+        self.record(report)
+        return report
+    @staticmethod
+    def building(jobs):
+        """Whether any job is queued or running; a build may use an old image."""
+        return any(j["status"]in {"queued","running"}for j in jobs.values())
+    def aged(self,report,apply,age):
+        """Below the disk trigger, remove finished tasks' images older than the configured age while no job is queued or running."""
+        with self.locked():
+            d=self.load();jobs=self.jobs()
+            if self.building(jobs):report["deferred"]="job queued or running";return report
+            candidates=[("image",i)for i,r in d["images"].items()if not self.protected(r,jobs,age)]
+        self.remove(candidates,report,apply,age,idle=True)
+        report["preserved_count"]=len(report["preserved"]);report["preserved"]=report["preserved"][:64]
+        # Passes that removed nothing stay out of the bounded history.
+        if report["removed"]:self.record(report)
+        return report
+    def record(self,report):
+        """Keep the last cleanup and a bounded history in protected metadata."""
+        with self.locked():
+            d=self.load();d["last_cleanup"]=report;d["cleanup_history"]=(d.get("cleanup_history",[])+[report])[-128:];self.save(d)
+    def remove(self,candidates,report,apply,grace,idle=False):
+        """Remove up to one batch, rechecking each candidate under the lock; idle stops at the first queued or running job."""
         for kind,identity in candidates[:8192]:
             if len(report["eligible"])>=self.config["scheduler"].get("disk_cleanup_batch",4):break
             if not re.fullmatch(r"[a-f0-9]{64}"if kind=="container"else IMAGE,identity):raise ValueError("Registry identity invalid")
             with self.locked():
                 d=self.load();jobs=self.jobs();row=d[kind+"s"].get(identity)
-                if not row or self.protected(row,jobs)or self.clock()-row["created"]<self.config["scheduler"].get("disk_grace_seconds",7200):continue
+                if idle and self.building(jobs):report["deferred"]="job queued or running";break
+                if not row or self.protected(row,jobs,grace)or self.clock()-row["created"]<grace:continue
                 try:v=json.loads(self.docker("image","inspect",identity)if kind=="image"else self.docker("inspect",identity))[0]
                 except FileNotFoundError:
                     if apply:d[kind+"s"].pop(identity);d.pop("intent",None);self.save(d)
@@ -229,12 +262,7 @@ class Retention:
                     self.docker(*(["image","rm",*v["RepoTags"]]if kind=="image"else["rm",identity]))
                     d[kind+"s"].pop(identity);d.pop("intent",None);self.save(d);report["removed"].append({"kind":kind,"id":identity})
             usage=self.usage()
-            if 100*(usage.total-usage.free)//usage.total<70:break
-        report["preserved_count"]=len(report["preserved"]);report["preserved"]=report["preserved"][:64]
-        usage=self.usage();report["target_reached"]=100*(usage.total-usage.free)//usage.total<70
-        with self.locked():
-            d=self.load();d["last_cleanup"]=report;d["cleanup_history"]=(d.get("cleanup_history",[])+[report])[-128:];self.save(d)
-        return report
+            if not idle and 100*(usage.total-usage.free)//usage.total<70:break
     def rollbacks(self,apply=False):
         """Keep rollback containers of the newest releases and image archives of fewer; remove older finished ones."""
         policy=self.config["scheduler"];grace=policy.get("disk_grace_seconds",7200)
@@ -256,7 +284,7 @@ class Retention:
         def expired(keys):return [k for k in keys if jobs.get(k,{}).get("status")in TERMINAL and self.clock()-finished(k)>=grace]
         stale=expired(k for k in order[keep:]if groups[k]["containers"])
         stale_archives=expired([k for k in order if groups[k]["archive"]is not None][keep_archives:])
-        building=any(j["status"]in {"queued","running"}for j in jobs.values())
+        building=self.building(jobs)
         report["pending_releases"]=max(0,len(stale)-24)+max(0,len(stale_archives)-24)
         for key in stale[:24]:
             images=set()

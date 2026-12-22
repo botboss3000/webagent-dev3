@@ -210,7 +210,7 @@ the live checkout or containers by hand. All commands below run **on the server*
    covers the holds housekeeping ends (parked claims, orphaned claims, leases). The owner of an install still
    uncommitted gets a board note at the end of the grace and at 15 minutes ("your broker install ... is live and
    uncommitted for N min; finish TASK", `_install_reminders`, once per install and age, not while its release is
-   queued or running; sent ages are kept in `install-reminders.json` in the job state), and the Builds page
+   queued or running; sent ages are kept in `coordination/install-reminders.json`), and the Builds page
    Steward card shows the Steward incident `install_uncommitted` with its age from the end of the grace until
    the install commits or is reverted.
    The Host Admin `broker_install` first waits WITHOUT draining for a gap (`host_helper.wait_for_gap`): queued
@@ -2773,7 +2773,14 @@ Unknown/foreign images, shared builder caches and referenced images remain
 untouched. Root-owned exact-image/phase records share a short
 cleanup lock with registration and deletion; missing or inconsistent evidence
 defers deletion. Job receipts retain queued, running, review-waiting and unresolved
-work. Completed/cancelled jobs retain a minimum two-hour grace period.
+work. Completed/cancelled jobs retain a minimum two-hour grace period. An image also
+stays while its job's task is not complete. The broker forgets settled tasks after
+registry_retention_seconds, so a task missing from the registry counts as complete.
+
+With disk_image_max_age_seconds set (default 0, off), a guard pass below 80 percent
+also removes images of finished tasks older than that age, up to
+disk_cleanup_batch a pass, whatever the disk usage. It applies the same checks and
+stops as soon as a job is queued or running.
 
 Rollback retention runs on every guard pass, whatever the disk usage. Each
 deploy leaves stopped `-pre-build-`/`-failed-build-` containers and a
@@ -2788,8 +2795,8 @@ uses it, no unfinished job names it and no build is queued or running. An archiv
 folder holding anything besides its three known files is kept.
 
 Config: scheduler-defaults.json -> task_aware_cleanup, disk_min_free_bytes,
-disk_grace_seconds, disk_cleanup_batch, rollback_keep_releases,
-rollback_keep_archives, merged with protected installation JSON.
+disk_grace_seconds, disk_cleanup_batch, disk_image_max_age_seconds,
+rollback_keep_releases, rollback_keep_archives, merged with protected installation JSON.
 Disk admission preserves 8 GiB free plus outstanding phase reservations. Cold
 compiler/package floors are 6/8 GiB; other phases reserve 1 GiB. Recipe-bound
 measured output footprints may raise these estimates. Resource waits identify

@@ -111,7 +111,7 @@ def watcher(owners,state,jobs=None,work=None):
 
 class ReminderTests(unittest.TestCase):
     def setUp(self):
-        self.state=Path(tempfile.mkdtemp());self.addCleanup(shutil.rmtree,self.state)
+        self.state=Path(tempfile.mkdtemp());self.addCleanup(shutil.rmtree,self.state);(self.state/"coordination").mkdir()
         config=patch.dict(host.CONFIG,{**scheduler(install_release_grace_seconds=300),"service_dir":"/releases/r1abcdef99"})
         config.start();self.addCleanup(config.stop)
 
@@ -124,6 +124,8 @@ class ReminderTests(unittest.TestCase):
         self.assertIn("reverted automatically 60 min after",notes[0]["text"])
         self.assertEqual(fake._install_reminders(at+500),[])
         self.assertEqual(fake._install_reminders(at+901),["owner-task"]);self.assertIn("for 15 min",notes[1]["text"])
+        # Every top-level JSON file is read as a job receipt at startup.
+        self.assertEqual(list(self.state.glob("*.json")),[])
         # A restarted broker keeps what it sent.
         again,more=watcher((("owner-task",at),),self.state)
         self.assertEqual(again._install_reminders(at+1200),[]);self.assertEqual(more,[])

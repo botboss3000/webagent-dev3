@@ -5268,6 +5268,10 @@ class Broker:
             if path==self.maintenance_file:continue
             if path.is_symlink():
                 raise ValueError("symlink receipt forbidden")
+            # Brokers before 2026-12-22 kept their install reminders here; without the sent ages one reminder may repeat.
+            if path.name=="install-reminders.json":path.unlink();continue
+            # Receipts are named by job ID. A stray file is skipped; a damaged receipt still stops the start, as it may hold an unresolved release.
+            if not re.fullmatch(r"[0-9a-f-]{36}",path.stem):broker_log(f"skipped {path.name[:120]!r}: not a job receipt");continue
             job = json.loads(path.read_text())
             if not re.fullmatch(r"[0-9a-f-]{36}", job.get("job_id", "")):
                 raise ValueError("invalid durable job")
@@ -7699,7 +7703,7 @@ class Broker:
         beside the job receipts' state. Returns the tasks noted."""
         installs=self._uncommitted_installs(now)
         if not installs:return []
-        running=Path(CONFIG["service_dir"]).name;path=self.state/"install-reminders.json"
+        running=Path(CONFIG["service_dir"]).name;path=self.state/"coordination/install-reminders.json"
         try:kept=json.loads(path.read_text()) if path.is_file() else {}
         except (OSError,ValueError):kept={}
         if not isinstance(kept,dict) or kept.get("release")!=running:kept={"release":running,"sent":[]}

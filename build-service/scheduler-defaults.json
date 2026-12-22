@@ -35,6 +35,7 @@
   "disk_min_free_bytes": 8589934592,
   "disk_grace_seconds": 7200,
   "disk_cleanup_batch": 4,
+  "disk_image_max_age_seconds": 0,
   "rollback_keep_releases": 5,
   "rollback_keep_archives": 2,
   "package_cache_enabled": false,

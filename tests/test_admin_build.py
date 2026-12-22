@@ -2866,6 +2866,27 @@ class BuildTests(unittest.TestCase):
         self.assertEqual("completed", recovered["status"])
         self.assertIn("recovered", recovered["reason"])
 
+    def test_leftover_install_reminders_do_not_stop_the_start(self):
+        self.broker.shutdown()
+        leftover = self.state / "install-reminders.json"
+        leftover.write_text(json.dumps({"release": "r1", "sent": []}))
+        self.broker = host.Broker(self.state, self.runner)
+        self.assertFalse(leftover.exists())
+
+    def test_stray_json_is_skipped_but_a_damaged_receipt_stops_the_start(self):
+        self.broker.shutdown()
+        for name, body in (("review-notes.json", "{}"), ("list.json", "[]"), ("broken.json", "{")):
+            (self.state / name).write_text(body)
+        with patch.object(host, "broker_log") as log:
+            self.broker = host.Broker(self.state, self.runner)
+        self.assertEqual(3, sum("not a job receipt" in str(call) for call in log.call_args_list))
+        self.assertTrue((self.state / "review-notes.json").exists())
+        self.broker.shutdown()
+        damaged = self.state / (str(uuid.uuid4()) + ".json")
+        damaged.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "invalid durable job"):
+            host.Broker(self.state, self.runner)
+
     def test_only_one_broker_and_allowlisted_tar(self):
         with self.assertRaisesRegex(ValueError, "already running"):
             host.Broker(self.state, self.runner)
