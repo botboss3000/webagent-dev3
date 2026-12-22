@@ -1,17 +1,18 @@
 {
   "manifest_version": 3,
   "name": "WebAgent Browser Extension",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Lets your WebAgent agent work in its own Chrome window on the sites your organization allows, while you watch and can take over.",
   "minimum_chrome_version": "116",
+  "icons": { "16": "icon-16.png", "32": "icon-32.png", "48": "icon-48.png", "128": "icon-128.png" },
   "homepage_url": "https://dev.webagent.live",
   "permissions": ["sidePanel", "debugger", "tabs", "tabGroups", "storage", "alarms"],
-  "host_permissions": ["https://dev.webagent.live/*"],
+  "host_permissions": ["https://dev.webagent.live/*", "https://webagent.live/*"],
   "side_panel": { "default_path": "chat.html" },
   "background": { "service_worker": "background.chrome.js", "type": "module" },
   "content_scripts": [
     {
-      "matches": ["https://dev.webagent.live/*"],
+      "matches": ["https://dev.webagent.live/*", "https://webagent.live/*"],
       "js": ["link.js"],
       "all_frames": true,
       "run_at": "document_idle"

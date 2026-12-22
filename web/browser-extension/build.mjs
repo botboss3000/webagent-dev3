@@ -3,7 +3,7 @@
 // zips), for loading by hand or for store signing.
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {BUILDS} from './builds.js';
+import {BUILDS, packed} from './builds.js';
 import {zip} from './zip.js';
 
 const [browser, out] = process.argv.slice(2);
@@ -15,7 +15,7 @@ if (!build || !out) {
 const folder = join(out, browser);
 mkdirSync(folder, {recursive: true});
 const files = Object.entries(build.files).map(([name, source]) => {
-  const bytes = new Uint8Array(readFileSync(new URL(source, import.meta.url)));
+  const bytes = packed(source, new Uint8Array(readFileSync(new URL(source, import.meta.url))));
   writeFileSync(join(folder, name), bytes);
   return {name: build.folder + name, bytes};
 });

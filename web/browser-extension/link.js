@@ -11,7 +11,8 @@
     try {
       if (data.type === 'browser-link-hello') {
         const state = await chrome.runtime.sendMessage({type: 'link-state'});
-        reply({type: 'browser-link-state', linked_user: state?.user_id || null});
+        // Linked to another of the app's sites is not linked to this one.
+        reply({type: 'browser-link-state', linked_user: (state?.origin === location.origin && state.user_id) || null});
       } else if (data.type === 'browser-link' && typeof data.code === 'string') {
         await chrome.runtime.sendMessage({type: 'link', code: data.code, origin: location.origin});
       }

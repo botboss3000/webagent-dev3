@@ -35,6 +35,9 @@ const session = {
   get: async key => (await chrome.storage.session.get(key))[key],
   set: (key, value) => chrome.storage.session.set({[key]: value}),
 };
+// Every app site this build may link to: the agent acts on none of them, linked or not.
+const APP_HOSTS = chrome.runtime.getManifest().content_scripts.flatMap(script => script.matches)
+  .map(match => new URL(match.replace('*', '')).hostname);
 const failure = (message, started = false) => Object.assign(new Error(message), {started});
 
 let driver;
@@ -240,7 +243,7 @@ async function run(link, call) {
   let body;
   try {
     // The app's own hosts: those the server names, plus the one this browser is linked to.
-    const blocked = [...new Set([...(call.blocked_hosts || []), hostOf(link.origin)].filter(Boolean))];
+    const blocked = [...new Set([...(call.blocked_hosts || []), ...APP_HOSTS, hostOf(link.origin)].filter(Boolean))];
     body = {id: call.id, output: await act(call.args, {sites: call.sites || [], blocked, consent: call.consent ?? null,
       look})};
   } catch (error) {
@@ -269,7 +272,7 @@ async function showsOverlay(tabId) {
   const link = await local.get('link');
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !/^https?:/.test(tab.url || '') || !await isAgentTab(tabId)) return false;
-  return forbiddenHost(hostOf(tab.url), [hostOf(link?.origin)].filter(Boolean)) === null;
+  return forbiddenHost(hostOf(tab.url), [...APP_HOSTS, hostOf(link?.origin)].filter(Boolean)) === null;
 }
 
 // The agent's tabs: those it opened that are still in its tab group. A tab the user drags out

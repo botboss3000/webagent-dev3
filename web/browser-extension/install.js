@@ -1,4 +1,4 @@
-import {BUILDS} from './builds.js';
+import {BUILDS, packed} from './builds.js';
 import {zip} from './zip.js';
 
 // Each download button packs its browser's build (builds.js); the install page and zip helper
@@ -13,7 +13,7 @@ for (const button of document.querySelectorAll('button[data-browser]')) {
       const files = await Promise.all(Object.entries(build.files).map(async ([name, source]) => {
         const response = await fetch(new URL(source, import.meta.url), {cache: 'no-store'});
         if (!response.ok) throw new Error(source + ': ' + response.status);
-        return {name: build.folder + name, bytes: new Uint8Array(await response.arrayBuffer())};
+        return {name: build.folder + name, bytes: packed(source, new Uint8Array(await response.arrayBuffer()))};
       }));
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([zip(files)], {type: 'application/zip'}));

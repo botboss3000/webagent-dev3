@@ -1,16 +1,18 @@
 {
   "manifest_version": 3,
   "name": "WebAgent Browser Extension",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Lets your WebAgent agent work in its own Firefox tabs on the sites your organization allows, while you watch and can take over. Desktop and Android.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "browser-extension@webagent.live",
+      "id": "{53e7aa5d-a45f-4d11-81d5-ae18769f7989}",
+      "update_url": "https://dev.webagent.live/web/browser-extension/updates.json",
       "strict_min_version": "128.0",
       "data_collection_permissions": { "required": ["websiteContent", "browsingActivity"] }
     },
     "gecko_android": { "strict_min_version": "128.0" }
   },
+  "icons": { "16": "icon-16.png", "32": "icon-32.png", "48": "icon-48.png", "128": "icon-128.png" },
   "homepage_url": "https://dev.webagent.live",
   "permissions": ["scripting", "tabs", "tabGroups", "storage", "alarms"],
   "host_permissions": ["<all_urls>"],
@@ -18,7 +20,7 @@
   "background": { "scripts": ["background.firefox.js"], "type": "module" },
   "content_scripts": [
     {
-      "matches": ["https://dev.webagent.live/*"],
+      "matches": ["https://dev.webagent.live/*", "https://webagent.live/*"],
       "js": ["link.js"],
       "all_frames": true,
       "run_at": "document_idle"

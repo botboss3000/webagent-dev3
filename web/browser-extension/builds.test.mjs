@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import test from 'node:test';
-import {BUILDS} from './builds.js';
+import {BUILDS, packed} from './builds.js';
 import {driver as chromeDriver} from './driver-cdp.js';
 import {driver as firefoxDriver} from './driver-dom.js';
 
@@ -70,4 +70,35 @@ test('a ref is acted on only when the latest read of that tab listed it', () => 
   // Typing into a drop-down picks an option in both drivers, never typing into another control.
   assert.match(read('driver-cdp.js'), /choosing\.set\(tabId/);
   assert.match(read('page.js'), /el\.tagName === 'SELECT'/);
+});
+
+test('one line renames the packed files, and the message names the app relies on stay', () => {
+  const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
+  for (const {files} of Object.values(BUILDS)) {
+    for (const source of Object.values(files).filter(name => !name.endsWith('.png'))) {
+      const text = decode(packed(source, encode(read(source)), 'Newname'));
+      assert.ok(!text.includes('WebAgent'), source);
+      if (source.endsWith('.json')) JSON.parse(text);
+    }
+  }
+  assert.match(decode(packed('link.js', encode(read('link.js')), 'Newname')), /'webagent-chat', EXTENSION = 'webagent-browser-extension'/);
+  const icon = new Uint8Array([137, 80, 78, 71]);
+  assert.equal(packed('icon-16.png', icon, 'Newname'), icon);
+});
+
+test('every app site is linkable, off limits to the agent, and linked one at a time', () => {
+  for (const file of ['manifest.chrome.json', 'manifest.firefox.json']) {
+    const manifest = JSON.parse(read(file));
+    assert.deepEqual(manifest.content_scripts[0].matches, ['https://dev.webagent.live/*', 'https://webagent.live/*']);
+    for (const [size, icon] of Object.entries(manifest.icons)) {
+      const png = readFileSync(new URL(icon, import.meta.url));
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [Number(size), Number(size)]);
+    }
+  }
+  assert.equal(read('core.js').match(/\.\.\.APP_HOSTS, hostOf\(link/g).length, 2);
+  assert.match(read('link.js'), /state\?\.origin === location\.origin && state\.user_id/);
+  // The permanent Firefox ID names no brand, and the update list is for that ID.
+  const {id} = JSON.parse(read('manifest.firefox.json')).browser_specific_settings.gecko;
+  assert.match(id, /^\{[0-9a-f-]{36}\}$/);
+  assert.deepEqual(Object.keys(JSON.parse(read('updates.json')).addons), [id]);
 });
