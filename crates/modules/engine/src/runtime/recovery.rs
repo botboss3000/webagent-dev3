@@ -269,6 +269,12 @@ impl<
     /// Follow background build tasks: keep the Broker chip current, report a stalled
     /// stage, and report the job's end as a background notice that wakes the agent. After a
     /// session stop the task is quiet: the chip still updates but no notice is sent.
+    /// Called without the loop's lock: each build poll (a broker socket call, up to 3 s) runs
+    /// unlocked and only the writes it leads to take the lock, since the Broker chip record
+    /// (`build_tasks::update`) and `stage_background_notice` (its once-only check and the
+    /// friction list the run step's `improvement_flush` also writes) read and then write
+    /// without a revision check. A claim wait may send an edit to the broker again, so it
+    /// keeps the lock for its whole follow, as before.
     async fn follow_detached_builds(app: &Self) -> Result<()> {
         let tasks = app.store.background_scan(None).await?;
         let newest = newest_claim_waits(&tasks);
@@ -286,6 +292,7 @@ impl<
                 // Only the newest wait of a task sends its edit: an older one would put back
                 // the edit a newer refused edit replaced at the broker.
                 let key = (sid.clone(), broker_id.to_owned());
+                let _guard = app.handles.gate.lock().await;
                 if newest.get(&key).map(String::as_str) != task["id"].as_str() {
                     let result = json!({"status":"success","output":{"status":"superseded",
                         "broker_id":broker_id,"message":"A newer wait follows this task."}});
@@ -298,6 +305,7 @@ impl<
             let poll =
                 tokio::time::timeout(Duration::from_secs(3), Self::build_result(app, &follow))
                     .await;
+            let _guard = app.handles.gate.lock().await;
             let now = now();
             match poll {
                 Ok(Ok(BuildPoll::Waiting(Some(progress)))) => {
@@ -1020,6 +1028,25 @@ impl<
                 app.active.lock().await.keys().cloned().collect()
             };
             let needed = recovery_needed(&runs, &tasks, startup, &mine);
+            // Build polls are broker socket calls (up to 3 s each): made here, before the lock,
+            // and used under it only for a run that is still waiting on the same job.
+            let mut polls = std::collections::HashMap::new();
+            for view in runs.iter().filter(|view| status(view) == "waiting_external") {
+                let Some(id) = view["id"].as_str() else {
+                    continue;
+                };
+                let Ok(run) = user_app.run(id).await else {
+                    continue;
+                };
+                let Some(key) = poll_key(&run) else {
+                    continue;
+                };
+                let poll =
+                    tokio::time::timeout(Duration::from_secs(3), Self::build_result(&user_app, &run))
+                        .await
+                        .unwrap_or_else(|_| Err(anyhow!("Broker read timed out")));
+                polls.insert(id.to_owned(), (key, poll));
+            }
             // Built here, run only under the lock inside `account_turn` (futures are lazy).
             let work = async {
                 for view in user_app.store.active_runs().await? {
@@ -1125,12 +1152,23 @@ impl<
                         {
                             continue;
                         }
-                        let poll = tokio::time::timeout(
-                            Duration::from_secs(3),
-                            Self::build_result(&user_app, &run),
-                        )
-                        .await
-                        .unwrap_or_else(|_| Err(anyhow!("Broker read timed out")));
+                        // A claim wait may send an edit to the broker again: polled here, under the
+                        // lock, as before. A build wait uses the poll made before the lock, only
+                        // when the run re-read under the lock still waits on that job; otherwise
+                        // the next pass (at most one recovery interval later) polls afresh.
+                        let poll = if poll_key(&run).is_none() {
+                            tokio::time::timeout(
+                                Duration::from_secs(3),
+                                Self::build_result(&user_app, &run),
+                            )
+                            .await
+                            .unwrap_or_else(|_| Err(anyhow!("Broker read timed out")))
+                        } else {
+                            match prefetched_poll(&mut polls, id, &run) {
+                                Some(poll) => poll,
+                                None => continue,
+                            }
+                        };
                         Self::follow_build(&user_app, &mut run, poll).await?;
                         continue;
                     }
@@ -1241,15 +1279,19 @@ impl<
                     }
                     user_app.save_override(&mut run).await?;
                 }
-                Self::follow_detached_builds(&user_app).await?;
                 Ok::<(), anyhow::Error>(())
             };
             account_turn(&app.handles.gate, progress, needed, work).await?;
+            // Detached tasks take the lock only around their writes (see the function).
+            if needed {
+                Self::follow_detached_builds(&user_app).await?;
+            }
         }
         // With several loops, the run places of a loop that is gone (killed, still restarting)
         // go back now rather than when that loop starts again.
+        // One DELETE of other processes' rows (this process only adds rows it holds itself, and
+        // other loops run the same statement without this process's lock), so no lock.
         if !startup && own.loops > 1 {
-            let _guard = app.handles.gate.lock().await;
             let released = match app.store.live_loop_owners(None).await {
                 Ok(mut live) => {
                     live.extend(crate::partition::member_owner());
@@ -1876,6 +1918,34 @@ const CLAIM_RETRY_SECONDS: f64 = 60.0;
 
 /// How long a finished release's result waits for the broker's commit and claim release.
 const CLOSEOUT_WAIT_SECONDS: f64 = 120.0;
+
+/// A build wait's job ID and finish task (see [`poll_key`]).
+type PollKey = (Option<String>, Option<String>);
+
+/// What a build poll made before the loop's lock was asked about: a build-waiting run's job ID
+/// (none while only its finish's task receipt is known) and its finish's task. `None` for a
+/// run that is not waiting on a build, or a claim wait (polled under the lock).
+fn poll_key(run: &Value) -> Option<PollKey> {
+    let job = &run["pending"]["external_job"];
+    if status(run) != "waiting_external" || job["claims_for"].is_string() {
+        return None;
+    }
+    Some((
+        job["job_id"].as_str().map(str::to_owned),
+        finish_task(run).map(str::to_owned),
+    ))
+}
+
+/// The poll made before the lock for run `id`, when `run` (re-read under the lock) still waits
+/// on the same job of the same task; a poll for anything else is dropped.
+fn prefetched_poll<P>(
+    polls: &mut std::collections::HashMap<String, (PollKey, P)>,
+    id: &str,
+    run: &Value,
+) -> Option<P> {
+    let (key, poll) = polls.remove(id)?;
+    (poll_key(run)? == key).then_some(poll)
+}
 
 /// What one poll of an in-app build's broker job found.
 enum BuildPoll {
@@ -2534,5 +2604,36 @@ mod tests {
         let ui = passed_check_next(&follow("ui_test")).unwrap();
         assert!(!ui.contains(kept), "{ui}");
         assert!(ui.contains(advisory), "{ui}");
+    }
+
+    /// A build poll made before the loop's lock is used only while the run re-read under the
+    /// lock still waits on the same job of the same task; any change drops it.
+    #[test]
+    fn a_prefetched_build_poll_is_used_only_for_the_same_job_and_task() {
+        let waiting = |job: Option<&str>, task: &str| {
+            json!({"status":"waiting_external","pending":{"arguments":{"task_id":task},
+                "external_job":{"kind":"v3_build","job_id":job}}})
+        };
+        let prefetch = |run: &Value| {
+            let mut polls = std::collections::HashMap::new();
+            polls.insert("r1".to_owned(), (poll_key(run).unwrap(), "poll"));
+            polls
+        };
+        let before = waiting(Some("j1"), "t1");
+        assert_eq!(prefetched_poll(&mut prefetch(&before), "r1", &before), Some("poll"));
+        // Another job, another task, no longer waiting, or another run: dropped.
+        for after in [
+            waiting(Some("j2"), "t1"),
+            waiting(Some("j1"), "t2"),
+            waiting(None, "t1"),
+            json!({"status":"queued","pending":before["pending"].clone()}),
+        ] {
+            assert_eq!(prefetched_poll(&mut prefetch(&before), "r1", &after), None, "{after}");
+        }
+        assert_eq!(prefetched_poll(&mut prefetch(&before), "r2", &before), None);
+        // A claim wait is never prefetched: it is polled under the lock.
+        let mut claim = before.clone();
+        claim["pending"]["external_job"]["claims_for"] = json!("t1");
+        assert_eq!(poll_key(&claim), None);
     }
 }

@@ -202,9 +202,13 @@ kinds of caller take it:
   (`runtime/lane.rs`), the resume of a cut-off call (`runtime/resume.rs`) and the interrupt note
   after a run task ends with an error (`runtime/scheduler.rs`).
 - **The scheduler pass and recovery** take it with `lock`: the pass's shutoff and pause read,
-  each account visit, each claim, the restore sweep and every recovery site
-  (`runtime/scheduler.rs`, `runtime/recovery.rs`). Everything outside the engine (API routes,
-  chat host, manager) also uses `lock`.
+  each account visit, each claim, the restore sweep and recovery's per-account turn and writes
+  (`runtime/scheduler.rs`, `runtime/recovery.rs`). Recovery makes its build polls (broker socket
+  calls, up to 3 s) before taking the gate and applies one only when the run, re-read under the
+  gate, still waits on the same job of the same task; detached build follows take the gate only
+  around their writes; claim waits (which may resend an edit) are still polled under it. The
+  release of gone loops' run places is one database statement and takes no gate. Everything
+  outside the engine (API routes, chat host, manager) also uses `lock`.
 
 Run steps first wait in a line of their own, first come first served, and only the first step
 in that line waits for the gate itself; it leaves the line as soon as the gate is granted. So a
