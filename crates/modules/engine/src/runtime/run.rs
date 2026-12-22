@@ -3848,25 +3848,43 @@ impl<
                         return Ok(());
                     }
                 }
-                regain_or_restart!(app, SkillRead);
                 hold.mark(super::step_counters::Part::SkillRead);
                 // ABILITY-PAGE SKILLS: the instructions keep each prompt-mode skill's text as
                 // frozen at the session's first call or last major reorder, so the cache holds;
                 // at a turn's start a skill loaded or changed since joins the history instead.
+                // GATE-HOLD: the sync state is first read in the window (only this step writes
+                // it, under the gate). A step that would change it takes the gate back and
+                // reads and applies it again there, so what it writes is decided under the gate.
                 let sync_key = super::skill_sync::key(&sid);
+                let turn_start = run["turns"].as_u64() == Some(0) && run["compaction_only"] != true;
+                let stamp = format!("{id}-{}", run["input"].as_array().map_or(0, Vec::len));
+                let unsynced = guidance_blocks.clone();
                 let mut sync_state = app
                     .store
                     .get(&sync_key)
                     .await?
                     .and_then(|value| serde_json::from_value(value).ok());
-                let turn_start = run["turns"].as_u64() == Some(0) && run["compaction_only"] != true;
-                let stamp = format!("{id}-{}", run["input"].as_array().map_or(0, Vec::len));
-                let (sync_rows, sync_changed) = super::skill_sync::apply(
+                let (mut sync_rows, mut sync_changed) = super::skill_sync::apply(
                     &mut guidance_blocks,
                     &mut sync_state,
                     turn_start,
                     &stamp,
                 );
+                if sync_changed || !sync_rows.is_empty() {
+                    regain_or_restart!(app, SkillRead);
+                    guidance_blocks = unsynced;
+                    sync_state = app
+                        .store
+                        .get(&sync_key)
+                        .await?
+                        .and_then(|value| serde_json::from_value(value).ok());
+                    (sync_rows, sync_changed) = super::skill_sync::apply(
+                        &mut guidance_blocks,
+                        &mut sync_state,
+                        turn_start,
+                        &stamp,
+                    );
+                }
                 if sync_changed {
                     app.store
                         .put(&sync_key, &serde_json::to_value(&sync_state)?)
@@ -3880,15 +3898,18 @@ impl<
                 }
                 // Read-only window: provider profile, guidance, gate controls and the
                 // compaction, cache and retention settings are read; a pause takes the gate back.
-                open_window = app
-                    .release_window(
-                        &id,
-                        &mut guard,
-                        &mut hold,
-                        super::step_counters::Part::Guidance,
-                        held_through,
-                    )
-                    .await;
+                // A window still open from the skill read stays open (no sync write was due).
+                if open_window.is_none() {
+                    open_window = app
+                        .release_window(
+                            &id,
+                            &mut guard,
+                            &mut hold,
+                            super::step_counters::Part::Guidance,
+                            held_through,
+                        )
+                        .await;
+                }
                 // A loaded skill's text is its load_skill result; it joins the skills only
                 // once compaction has taken that result out of the history.
                 let in_history = skills_in_history(&run["input"]);
@@ -4291,8 +4312,20 @@ impl<
                     ));
                     gate_schemas.push(schema);
                 }
-                let retention_input = match app
-                    .dedup_prepare_bounded(
+                // Read-only window: dedup computes the projected history on this run copy and
+                // capability preparation reads; the gate is taken back before dedup's save, which
+                // writes only when the run's counter is still the one this copy was read at.
+                open_window = app
+                    .release_window(
+                        &id,
+                        &mut guard,
+                        &mut hold,
+                        super::step_counters::Part::Settings,
+                        held_through,
+                    )
+                    .await;
+                let (retention_input, dedup_changed) = match app
+                    .dedup_compute_bounded(
                         &mut run,
                         compaction_config.tool_result_preview_bytes,
                         compaction_config.dedup_max_output_bytes,
@@ -4300,8 +4333,9 @@ impl<
                     )
                     .await
                 {
-                    Ok(input) => Some(input),
+                    Ok((input, changed)) => (Some(input), changed),
                     Err(error) => {
+                        regain_or_restart!(app, Settings);
                         app.pause_dedup(&mut run, &error).await?;
                         return Ok(());
                     }
@@ -4322,6 +4356,10 @@ impl<
                 {
                     Ok(value) => value,
                     Err(error) => {
+                        regain_or_restart!(app, Settings);
+                        if dedup_changed {
+                            app.save(&mut run).await?;
+                        }
                         Self::pause_context_preparation(
                             &app,
                             &mut run,
@@ -4333,6 +4371,10 @@ impl<
                         return Ok(());
                     }
                 };
+                regain_or_restart!(app, Settings);
+                if dedup_changed {
+                    app.save(&mut run).await?;
+                }
                 if let Some(base) = inclusion.iter_mut().find(|entry| entry.id == "base") {
                     for asset in capability.inclusion.iter().filter(|asset| {
                         asset.kind == webagent_capability_contracts::GuidanceKind::Own
@@ -5490,18 +5532,29 @@ impl<
                 // Pair this request's size with the usage its reply reports (see bytes_per_token).
                 run["token_calibration"] = json!({"model":selection.model,"envelope_bytes":envelope_bytes,
                     "reported_calls":run["usage"]["reported_calls"].as_u64().unwrap_or(0)});
-                app.save(&mut run).await?;
                 let snapshot = workflow::ModelSnapshot {
                     input_digest,
                     instructions_digest: digest(&instructions),
                     schemas_digest: digest(&schemas),
                 };
-                workflow::record(
+                // GATE-HOLD: one save for the call's fields and its receipt. A receipt that
+                // cannot be made leaves the run as the first of the former two saves did:
+                // the call's fields saved, no receipt and no empty workflow block.
+                let had_workflow = run.get("workflow").is_some();
+                if let Err(error) = workflow::record(
                     &mut run,
                     &workflow_policy,
                     &workflow::Input::ContextAssembly(snapshot.clone()),
                     workflow::Decision::Pass,
-                )?;
+                ) {
+                    if !had_workflow {
+                        if let Some(object) = run.as_object_mut() {
+                            object.remove("workflow");
+                        }
+                    }
+                    app.save(&mut run).await?;
+                    return Err(error);
+                }
                 app.save(&mut run).await?;
                 // Effort precedence: the conversation's choice for the chosen entry, then the
                 // agent's default for the candidate in use.

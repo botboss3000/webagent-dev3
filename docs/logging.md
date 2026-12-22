@@ -232,7 +232,12 @@ lets the gate go for read-only windows (`release_window` in `runtime/run.rs`):
 - the source fence and the asset key (before the run limits);
 - tool schemas and gating, capability guidance and the skill guidance read with its retries;
 - the provider profile, guidance, gate controls, and the compaction, cache-warmth and tool-output
-  settings;
+  settings. This window starts already at the tool reads when the skill sync has nothing to write
+  (broker task run-step-hold-2): the sync state is read without the gate, and only a step that
+  changes it takes the gate back, reads it again and writes it under the gate;
+- the tool-result dedup and capability preparation, after the retained-result restore (which
+  decides tool access and stays under the gate): dedup computes on the step's copy of the run,
+  and its save, when it changed the run, follows the regain;
 - a vision model's images;
 - the provider request, from the lineage read on; the gate is then not taken back until the
   dispatch block.
@@ -240,7 +245,9 @@ lets the gate go for read-only windows (`release_window` in `runtime/run.rs`):
 Nothing is written in a window. Before the next write the step takes the gate back (`regain`)
 and reads the run's counter: when anything wrote the run meanwhile, the step writes nothing and
 starts again from the top, reading everything afresh. After two such restarts in a row the step
-keeps the gate through its whole preparation. A pause found inside a window takes the gate back
+keeps the gate through its whole preparation. The step's call fields and its context receipt
+are one save (before run-step-hold-2, two saves in a row). Context projection (Main Notes and
+task list views, history rows) stays under the gate: it writes. A pause found inside a window takes the gate back
 first in the same way. Access inputs read in a window are never trusted by themselves: the
 dispatch block re-reads access, grants, visibility, loaded state, mode, chat choice, workflow
 policy and the source fence under the gate and rebuilds or restarts on any change, as it always

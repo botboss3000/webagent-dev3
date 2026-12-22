@@ -45,6 +45,24 @@ impl<
         dedup_max_bytes: usize,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<Vec<Value>> {
+        let (projected, changed) = self
+            .dedup_compute_bounded(run, preview_bytes, dedup_max_bytes, cancel)
+            .await?;
+        if changed {
+            self.save(run).await?;
+        }
+        Ok(projected)
+    }
+    /// `dedup_prepare_bounded` without its save: the projected history and whether `run` was
+    /// changed. Reads only (settings, template, journal, the context component), so a run step
+    /// calls it without the gate and saves the changed run after taking the gate back.
+    pub async fn dedup_compute_bounded(
+        &self,
+        run: &mut Value,
+        preview_bytes: usize,
+        dedup_max_bytes: usize,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<(Vec<Value>, bool)> {
         let _ = run["session_id"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("Projection session missing"))?;
@@ -73,10 +91,7 @@ impl<
             cancel,
         )
         .await?;
-        if changed {
-            self.save(run).await?;
-        }
-        Ok(projected)
+        Ok((projected, changed))
     }
     pub async fn pause_dedup(&self, run: &mut Value, error: &anyhow::Error) -> Result<()> {
         let app = self;

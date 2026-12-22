@@ -53,13 +53,22 @@ fn tool_names(body: &Value) -> Vec<String> {
 
 /// Run one step of a fresh run to its end; `act` runs at each window the step opens (with the
 /// window's part and how many windows opened before it), before the step goes on.
-async fn run_with<F, Fut>(app: &App, generation: &str, mut act: F) -> (String, Vec<Part>)
+async fn run_with<F, Fut>(app: &App, generation: &str, act: F) -> (String, Vec<Part>)
 where
     F: FnMut(Part, usize, String) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
     let sid = conversation(app).await;
-    let id = queued(app, &sid).await;
+    run_in(app, &sid, generation, act).await
+}
+
+/// `run_with` for a new run in an existing conversation `sid`.
+async fn run_in<F, Fut>(app: &App, sid: &str, generation: &str, mut act: F) -> (String, Vec<Part>)
+where
+    F: FnMut(Part, usize, String) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let id = queued(app, sid).await;
     running(app, &id, generation).await;
     let mut probe = window_probe::watch(&id);
     let step = tokio::spawn(execute_fixture_journey(
@@ -95,7 +104,13 @@ async fn a_tool_switched_off_in_any_window_is_never_offered() {
     let (requests, server) = recording_provider(&mut app).await;
     // Which tools a plain step offers; the revoked one is the first of them.
     let (_, parts) = run_with(&app, "window-baseline", |_, _, _| async {}).await;
-    for part in [Part::Preparation, Part::Tools, Part::Guidance, Part::Record] {
+    for part in [
+        Part::Preparation,
+        Part::Tools,
+        Part::Guidance,
+        Part::Settings,
+        Part::Record,
+    ] {
         assert!(
             parts.contains(&part),
             "no {part:?} window opened: {parts:?}"
@@ -103,9 +118,15 @@ async fn a_tool_switched_off_in_any_window_is_never_offered() {
     }
     let offered = tool_names(&requests.lock().await[0]);
     let tool = offered.first().expect("a plain step offers tools").clone();
-    for (index, part) in [Part::Preparation, Part::Tools, Part::Guidance, Part::Record]
-        .into_iter()
-        .enumerate()
+    for (index, part) in [
+        Part::Preparation,
+        Part::Tools,
+        Part::Guidance,
+        Part::Settings,
+        Part::Record,
+    ]
+    .into_iter()
+    .enumerate()
     {
         set_tool_permission(&app, &tool, access::Permission::Auto).await;
         requests.lock().await.clear();
@@ -354,5 +375,109 @@ async fn a_limit_reached_in_a_window_is_decided_under_the_gate() {
         requests.lock().await.is_empty(),
         "no model call past the limit"
     );
+    server.abort();
+}
+
+/// Follow-up windows: a run written in the dedup and capability window restarts the step, and
+/// dedup's save never writes over it.
+#[tokio::test]
+async fn a_run_written_in_the_settings_window_restarts_the_step() {
+    let (_root, mut app) = fixture().await;
+    let (requests, server) = recording_provider(&mut app).await;
+    let restarts = count(Event::StepRestart);
+    let written = std::sync::atomic::AtomicBool::new(false);
+    let (id, _) = run_with(&app, "window-settings-write", |part, _, id| {
+        let app = app.clone();
+        let first =
+            part == Part::Settings && !written.swap(true, std::sync::atomic::Ordering::SeqCst);
+        async move {
+            if first {
+                let mut run = app.run(&id).await.unwrap();
+                run["window_test_marker"] = json!("settings");
+                app.save(&mut run).await.unwrap();
+            }
+        }
+    })
+    .await;
+    assert!(written.load(std::sync::atomic::Ordering::SeqCst));
+    let run = app.run(&id).await.unwrap();
+    assert_eq!(run["status"], "completed", "{}", run["error"]);
+    assert_eq!(
+        run["window_test_marker"], "settings",
+        "the outside write was kept"
+    );
+    assert!(count(Event::StepRestart) > restarts);
+    assert_eq!(requests.lock().await.len(), 1);
+    server.abort();
+}
+
+/// Skill sync: a later step in the same conversation with no skill change takes no regain for
+/// it, so its window runs on from the tool reads through the guidance reads (no Guidance
+/// window of its own). A tool switched off and a run written in that longer window are still
+/// caught: never offered, and the step restarts instead of saving over the write.
+#[tokio::test]
+async fn a_step_with_no_sync_change_keeps_one_window_and_stays_checked() {
+    let (_root, mut app) = fixture().await;
+    let (requests, server) = recording_provider(&mut app).await;
+    let sid = conversation(&app).await;
+    // The first step freezes the skill texts: a sync write, so a Guidance window of its own.
+    let (_, first) = run_in(&app, &sid, "sync-first", |_, _, _| async {}).await;
+    assert!(first.contains(&Part::Guidance), "{first:?}");
+    let tool = tool_names(&requests.lock().await[0])
+        .first()
+        .expect("a plain step offers tools")
+        .clone();
+    // Nothing changed since: no regain for the sync, one window from Tools to the settings.
+    let (_, later) = run_in(&app, &sid, "sync-unchanged", |_, _, _| async {}).await;
+    assert!(later.contains(&Part::Tools), "{later:?}");
+    assert!(
+        !later.contains(&Part::Guidance),
+        "a sync regain was taken: {later:?}"
+    );
+    // Revoke in that window.
+    requests.lock().await.clear();
+    let revoked = std::sync::atomic::AtomicBool::new(false);
+    let (id, _) = run_in(&app, &sid, "sync-revoke", |part, _, _| {
+        let app = app.clone();
+        let tool = tool.clone();
+        let first = part == Part::Tools && !revoked.swap(true, std::sync::atomic::Ordering::SeqCst);
+        async move {
+            if first {
+                set_tool_permission(&app, &tool, access::Permission::Off).await;
+            }
+        }
+    })
+    .await;
+    assert!(revoked.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(app.run(&id).await.unwrap()["status"], "completed");
+    for body in requests.lock().await.iter() {
+        assert!(
+            !tool_names(body).contains(&tool),
+            "{tool} offered after it was switched off"
+        );
+    }
+    set_tool_permission(&app, &tool, access::Permission::Auto).await;
+    // Write in that window.
+    let restarts = count(Event::StepRestart);
+    let written = std::sync::atomic::AtomicBool::new(false);
+    let (id, _) = run_in(&app, &sid, "sync-write", |part, _, id| {
+        let app = app.clone();
+        let first = part == Part::Tools && !written.swap(true, std::sync::atomic::Ordering::SeqCst);
+        async move {
+            if first {
+                let mut run = app.run(&id).await.unwrap();
+                run["window_test_marker"] = json!("tools");
+                app.save(&mut run).await.unwrap();
+            }
+        }
+    })
+    .await;
+    let run = app.run(&id).await.unwrap();
+    assert_eq!(run["status"], "completed", "{}", run["error"]);
+    assert_eq!(
+        run["window_test_marker"], "tools",
+        "the outside write was kept"
+    );
+    assert!(count(Event::StepRestart) > restarts);
     server.abort();
 }
