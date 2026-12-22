@@ -183,6 +183,8 @@ Their published schema also offers the ledger's optional `_action` metadata (a s
 intended-action `id`); the tool's own argument check sets `_action` aside for these tools
 (`arguments::for_schema`) and the ledger validates and strips it, while any other unknown
 argument is still refused.
+The Abilities page shows each write tool's repeat risk in its tool menu (Advanced
+policies); agent managers also see its agent hint and approval warning.
 The repeat guard (`repeat_guard`, writes default to high risk) holds or asks for an
 identical repeat within one run. "Identical" compares the tool name and its arguments
 after removing the runtime's reserved fields and canonicalizing a copy for identity only:

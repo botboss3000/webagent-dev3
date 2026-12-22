@@ -48,10 +48,16 @@ pub struct Settings<C: ActionCatalog> {
 /// These describe runtime safeguards; they are not configurable permission grants.
 pub fn advanced_policies<C: ActionCatalog>(name: &str) -> Value {
     // Reads and the exempt chat controls have no write safeguards to describe.
-    if C::is_read(name) || C::retry(name).risk == crate::tools::retry_guard::Risk::Exempt {
+    use crate::tools::retry_guard::{Risk, DEFAULT_HINT, DEFAULT_WARNING};
+    let retry = C::retry(name);
+    if C::is_read(name) || retry.risk == Risk::Exempt {
         return Value::Null;
     }
     serde_json::json!({
+        // What the repeat guard does with an identical repeat of this tool.
+        "repeat_risk": retry.risk,
+        "repeat_hint": retry.hint.as_deref().unwrap_or(DEFAULT_HINT),
+        "repeat_warning": retry.warning.as_deref().unwrap_or(DEFAULT_WARNING),
         "uncertain_outcome": "returned_to_agent",
         "retry": "repeat_guard",
         "applies_in_auto": true,

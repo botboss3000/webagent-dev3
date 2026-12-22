@@ -278,6 +278,13 @@ async fn catalog(app: &App, identity: &Value, id: &str, params: &HashMap<String,
                     serde_json::to_value(crate::tool_execution::resolve(&visibility, &name)?)
                         .map_err(anyhow::Error::from)?;
                 tool["advanced_policies"] = crate::tool_execution::advanced_policies(&name);
+                // The agent hint and approval warning are tool-author text: only for managers.
+                if rights["can_manage"] != true {
+                    if let Some(policies) = tool["advanced_policies"].as_object_mut() {
+                        policies.remove("repeat_hint");
+                        policies.remove("repeat_warning");
+                    }
+                }
                 tool["result_deduplication"] =
                     json!(crate::tool_output::dedup_included(&visibility, &name));
                 tool["duplicate_protection_capable"] = json!(crate::actions::supported(&name));
@@ -1100,6 +1107,16 @@ mod tests {
                 );
             }
         }
+        // A manager sees a write tool's repeat risk and the agent hint.
+        let write = response.0["abilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|ability| ability["tools"].as_array().unwrap())
+            .find(|tool| tool["name"] == "file_write")
+            .unwrap();
+        assert_eq!(write["advanced_policies"]["repeat_risk"], "high");
+        assert!(write["advanced_policies"]["repeat_hint"].is_string());
         assert_eq!(
             tool["background_capable"],
             crate::tool_execution::background_capable("file_read")

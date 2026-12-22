@@ -6,6 +6,7 @@ import { _markSaving, _flashSaveCheck } from '../../../../components/models/dom-
 import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
 import {pushBackHandler} from '../../../../shell/history-back.js';
 import { openPopover } from '../../../../components/popover/popover.js';
+import { advancedPolicyItem } from './advanced-policies.js';
 const _noop = () => {};
 function _moreDotsSvg() {
   return '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
@@ -357,20 +358,10 @@ function _buildToolStateControl(toolMeta, opts) {
       out.push({ info: true, label: 'Uses the Identity policy. Every call executes and saves its original output; only successful exact repeats can become references. Does not grant permission or skip actions.' });
     }
     const policies = toolMeta.advanced_policies;
-    if (policies?.uncertain_outcome === 'review') {
+    const policiesItem = advancedPolicyItem(policies);
+    if (policiesItem) {
       out.push({ separator: true });
-      const lines = [
-        'Uncertain outcome: pauses for review after interruption or an unknown result.',
-        'Retry: requires explicit authorization after checking what happened.',
-        'Auto mode: these recovery rules still apply.',
-        'Read-only sessions: this tool is blocked.',
-        'Classification: applies to the whole tool, including read-only commands or actions.',
-      ];
-      if (policies.build_finish === 'reconcile_existing_job') {
-        lines.push('Build finish: reconciles the existing job and returns its result; do not submit finish again.');
-      }
-      out.push({ disclosure: true, label: 'Advanced policies', lines,
-        note: 'Fixed runtime safeguards. Permission settings do not override them.' });
+      out.push(policiesItem);
     }
     if (showExecution && toolMeta.duplicate_protection_capable === true) {
       out.push({ separator: true });

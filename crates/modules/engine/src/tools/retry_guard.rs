@@ -11,8 +11,10 @@ pub const REPEAT_ARG: &str = "_repeat_of";
 pub const REPEAT_REASON_ARG: &str = "_repeat_reason";
 /// Max characters kept from an agent-supplied repeat reason.
 const MAX_REPEAT_REASON_CHARS: usize = 200;
-const DEFAULT_HINT: &str = "check the current state with a read tool before repeating";
-const DEFAULT_WARNING: &str =
+/// Agent hint used when a tool's `repeat_guard` gives none.
+pub const DEFAULT_HINT: &str = "check the current state with a read tool before repeating";
+/// Approval warning used when a tool's `repeat_guard` gives none.
+pub const DEFAULT_WARNING: &str =
     "The agent wants to repeat an action it already ran in this run. Approving may cause \
      the action to happen again.";
 /// Most decisions kept per run; older ones are dropped first.

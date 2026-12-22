@@ -11,7 +11,6 @@ summary: Tool retry-risk framework (parked 2026-11-03) - per-run repeat boundary
   progress ability is ported, consider grouping by task instead.
 - Agent-written approval wording at the approval gate, beside the fixed
   `<tool>.tool.json` warning.
-- Abilities page: show each tool's retry-risk level, agent hint and user warning.
 - Tool audit UI: track repeat approvals/declines per tool to review risk levels.
 - Policy change requests: a "Request policy change" button; requests appear in
   the tool audit with requester, note and an admin-set status. The change itself

@@ -112,6 +112,18 @@ mod tests {
             );
         }
         assert!(advanced_policies("shell")["build_finish"].is_null());
+        use webagent_engine::tools::execution::ActionCatalog;
+        use webagent_engine::tools::retry_guard::DEFAULT_HINT;
+        assert_eq!(advanced_policies("shell")["repeat_risk"], "low");
+        assert_eq!(advanced_policies("commit_and_push")["repeat_risk"], "high");
+        assert_eq!(advanced_policies("unknown")["repeat_risk"], "high");
+        assert_eq!(advanced_policies("unknown")["repeat_hint"], DEFAULT_HINT);
+        for schema in crate::tools::schemas() {
+            let name = schema["name"].as_str().unwrap();
+            if let Some(hint) = NativeActions::retry(name).hint {
+                assert_eq!(advanced_policies(name)["repeat_hint"], hint.as_str(), "{name}");
+            }
+        }
     }
 }
 
