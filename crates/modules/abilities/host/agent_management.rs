@@ -106,4 +106,170 @@ mod tests {
             "archived"
         );
     }
+    /// Lets the default agent run Agent Management's session tools without approval.
+    async fn allow_session_tools(app: &App) {
+        use crate::store::StoreRootExt;
+        use webagent_access_host_storage::{AccessPolicyStore, CapabilityStore};
+        let mut level = app
+            .store
+            .live_access("admin", "shared_default")
+            .await
+            .unwrap()
+            .capability_level;
+        level.ability_exposure.insert(
+            "agent_management".into(),
+            webagent_access::capabilities::Exposure::Loaded,
+        );
+        let revision = app
+            .store
+            .capability_levels("shared_default")
+            .await
+            .unwrap()
+            .revision;
+        app.store
+            .save_capability_level("shared_default", level, revision)
+            .await
+            .unwrap();
+        let grants = app
+            .store
+            .agent_ability_permissions("shared_default")
+            .await
+            .unwrap();
+        let mut permissions: std::collections::BTreeMap<String, crate::access::Permission> =
+            serde_json::from_value(grants["ability_permissions"].clone()).unwrap();
+        permissions.insert("agent_management".into(), crate::access::Permission::Auto);
+        app.store
+            .set_agent_ability_permissions(
+                "shared_default",
+                grants["revision"].as_u64().unwrap(),
+                permissions,
+            )
+            .await
+            .unwrap();
+        for tool in ["list_sessions", "read_session"] {
+            crate::runtime_tests::set_tool_permission(app, tool, crate::access::Permission::Auto)
+                .await;
+        }
+    }
+
+    /// Runs Agent Management tool `name` from session `sid` as an approved pending call.
+    async fn call_tool(app: &App, sid: &str, name: &str, args: Value) -> Value {
+        app.store
+            .put(
+                &format!("session_ability_state:{sid}"),
+                &json!({"revision":1,"active":["base","agent_management"],"suppressed":[]}),
+            )
+            .await
+            .unwrap();
+        let rid = crate::uuid();
+        let pending = crate::uuid();
+        let mut run = json!({"id":rid,"session_id":sid,"agent_id":"shared_default","status":"running",
+            "generation":"fixture","loaded_abilities":["agent_management"],
+            "pending":{"id":pending,"name":name,"state":"executing","arguments":args,"human_approved":true}});
+        app.save_override(&mut run).await.unwrap();
+        crate::tools::native::orchestration::execute(
+            &crate::tools::native_host::Host(app),
+            crate::tools::native::Call {
+                sid,
+                run_id: &rid,
+                generation: "fixture",
+                pending_id: &pending,
+            },
+            name,
+            &args,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Session tools read each listed session's own runs: 205 stopped runs saved ahead of a
+    /// child's live run (which filled the old 200-run window) no longer hide it, and a chat
+    /// stored for another owner is still never listed.
+    #[tokio::test]
+    async fn session_tools_find_a_live_run_past_two_hundred_older_runs() {
+        use crate::store::StoreRootExt as _;
+        use webagent_accounts_host::AccountsStore as _;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        allow_session_tools(&app).await;
+        let parent = crate::runtime_tests::conversation(&app).await;
+        let mut others = Vec::new();
+        for _ in 0..5 {
+            others.push(crate::runtime_tests::conversation(&app).await);
+        }
+        for i in 0..205 {
+            let mut run = json!({"id":format!("stale{i}"),"session_id":others[i % 5],
+                "agent_id":"shared_default","status":"stopped","error":"Stopped by the user"});
+            app.save_override(&mut run).await.unwrap();
+        }
+        // Ten live sub agents: the default concurrent limit.
+        let mut children = Vec::new();
+        for i in 0..10 {
+            let child = crate::runtime_tests::conversation(&app).await;
+            let mut session = app
+                .store
+                .get(&key("session", &child))
+                .await
+                .unwrap()
+                .unwrap();
+            session["parent_session_id"] = json!(parent);
+            app.store
+                .put(&key("session", &child), &session)
+                .await
+                .unwrap();
+            let mut run = json!({"id":format!("live{i}"),"session_id":child,
+                "agent_id":"shared_default","status":"running"});
+            app.save_override(&mut run).await.unwrap();
+            children.push(child);
+        }
+        let mut account = app.store.account_by_id("admin").await.unwrap().unwrap();
+        account["user_id"] = json!("other");
+        account["username"] = json!("other");
+        sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('other','other',?)")
+            .bind(app.store.seal(&account).unwrap())
+            .execute(&app.store.app_pool)
+            .await
+            .unwrap();
+        let foreign_store = app.store.for_user("other").await.unwrap();
+        let foreign = crate::uuid();
+        foreign_store
+            .put(
+                &key("session", &foreign),
+                &json!({"id":foreign,"status":"active","agent_id":"shared_default",
+                    "parent_session_id":parent,"title":"Not yours"}),
+            )
+            .await
+            .unwrap();
+
+        let listed = call_tool(&app, &parent, "list_sessions", json!({"limit":50})).await;
+        let rows = listed["output"]["sessions"].as_array().unwrap().clone();
+        for child in &children {
+            let row = rows.iter().find(|r| r["session_id"] == *child).unwrap();
+            assert_eq!(row["run_status"], "running", "{row}");
+        }
+        assert!(rows.iter().all(|r| r["session_id"] != foreign));
+        assert!(rows.iter().all(|r| r["title"] != "Not yours"));
+
+        let read = call_tool(
+            &app,
+            &parent,
+            "read_session",
+            json!({"session_id":children[0]}),
+        )
+        .await;
+        assert_eq!(read["output"]["run_status"], "running", "{read}");
+
+        // start_spawn counts all ten as live and refuses an eleventh.
+        let refused = crate::tools::native::orchestration::spawn_limits(
+            &crate::tools::native_host::Host(&app),
+            &parent,
+            "start_spawn",
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            refused.to_string().contains("Concurrent sub agent limit"),
+            "{refused}"
+        );
+    }
 }

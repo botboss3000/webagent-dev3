@@ -28,11 +28,11 @@ pub(super) async fn run(host: &dyn NativeHost, sid: &str, target: &str, q: &Args
     let all = turns(&items, limit);
     let total = all.len();
     let (selected, first, to) = window(&all, q, messages_only)?;
-    let active = host.active_runs().await?;
+    let run_status = run_status(host, target).await?;
     Ok(json!({
         "session":{"id":target,"title":session["title"],"agent_id":session["agent_id"],"status":session["status"],
             "relation":relation(sid,&session).unwrap_or("owned")},
-        "run_status":run_status(host,&active,target),
+        "run_status":run_status,
         "current_turn":total,
         "range":[first,to],
         "turns":selected,
@@ -44,9 +44,16 @@ pub(super) async fn run(host: &dyn NativeHost, sid: &str, target: &str, q: &Args
 
 /// Pick the requested turns (only messages when `messages_only`, keeping their turn numbers),
 /// dropping the oldest until the response fits; returns them with the first and last turn covered.
-pub(super) fn window(all: &[Value], q: &Args, messages_only: bool) -> Result<(Vec<Value>, usize, usize)> {
+pub(super) fn window(
+    all: &[Value],
+    q: &Args,
+    messages_only: bool,
+) -> Result<(Vec<Value>, usize, usize)> {
     let total = all.len();
-    let kept: Vec<&Value> = all.iter().filter(|t| !messages_only || is_message(t)).collect();
+    let kept: Vec<&Value> = all
+        .iter()
+        .filter(|t| !messages_only || is_message(t))
+        .collect();
     let (from, to) = if q.all == Some(true) {
         (1, total)
     } else {
@@ -54,8 +61,15 @@ pub(super) fn window(all: &[Value], q: &Args, messages_only: bool) -> Result<(Ve
         let from = q
             .from
             .unwrap_or_else(|| {
-                let before: Vec<usize> = kept.iter().map(|t| number(t)).filter(|n| *n <= to).collect();
-                before.len().checked_sub(DEFAULT_TURNS).map_or(1, |skip| before[skip])
+                let before: Vec<usize> = kept
+                    .iter()
+                    .map(|t| number(t))
+                    .filter(|n| *n <= to)
+                    .collect();
+                before
+                    .len()
+                    .checked_sub(DEFAULT_TURNS)
+                    .map_or(1, |skip| before[skip])
             })
             .max(1);
         (from, to)

@@ -1,8 +1,6 @@
 //! Root composition of the native tools crate (`webagent-native-tools`): the
 //! [`NativeHost`] its handlers call back into for run authority, session identity,
 //! uploads and media lanes.
-use crate::EngineAppExt;
-use webagent_app_models::ModelsAppExt;
 use crate::account_catalog::AccountModelsStoreExt;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::participation::ParticipationStoreExt;
@@ -10,12 +8,14 @@ use crate::store::session::FollowupQueueStoreExt;
 use crate::store::storage_limits::AttachmentStoreExt;
 use crate::store::StoreRootExt;
 use crate::ContextAssetsStoreExt;
+use crate::EngineAppExt;
 use crate::{api, shared_chat, tools, App};
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use webagent_access::{authority::LiveAccess, Relationship, ToolDecision};
 use webagent_access_host_storage::AccessPolicyStore;
+use webagent_app_models::ModelsAppExt;
 use webagent_assets_contracts as assets;
 use webagent_chat_host_storage::{ArtifactStore, SessionSearch, SharedChatStore, TaskListStore};
 use webagent_context_contracts::context_compaction::Config as CompactionConfig;
@@ -356,8 +356,8 @@ impl NativeHost for Host<'_> {
     fn default_agent_model(&self) -> &'static str {
         crate::DEFAULT_AGENT_MODEL
     }
-    fn active_runs(&self) -> Pending<'_, Result<Vec<Value>>> {
-        Box::pin(self.0.store.active_runs())
+    fn active_runs_for<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<Vec<Value>>> {
+        Box::pin(self.0.store.active_runs_for(sid))
     }
     fn followup_queue<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<Value>> {
         Box::pin(self.0.store.followup_queue(sid))

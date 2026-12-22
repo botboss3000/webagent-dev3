@@ -260,8 +260,9 @@ pub trait NativeHost: Sync {
         pending_id: &'a str,
         cancel: CancellationToken,
     ) -> Pending<'a, Result<Value>>;
-    /// Bounded nonterminal run views in admission order.
-    fn active_runs(&self) -> Pending<'_, Result<Vec<Value>>>;
+    /// Session `sid`'s nonterminal run views in admission order, read for that session
+    /// only, so other conversations' runs cannot push its live run out of view.
+    fn active_runs_for<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<Vec<Value>>>;
     /// Session `sid`'s follow-up queue.
     fn followup_queue<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<Value>>;
     /// Whether run `status` is terminal in the Engine's run lifecycle.

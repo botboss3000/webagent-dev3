@@ -1,5 +1,5 @@
 //! start_spawn: sub agent limits a new child inherits; the start runs through session messaging.
-use super::{children, settings};
+use super::{children, run_status, settings};
 use crate::NativeHost;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -37,16 +37,13 @@ pub async fn spawn_limits(host: &dyn NativeHost, sid: &str, name: &str) -> Resul
     if depth > 0 && children.len() as u64 >= max_children {
         return Err(anyhow!("This sub agent's own sub agent budget is used up"));
     }
-    let active = host.active_runs().await?;
     let mut count = 0u64;
     for child in children {
         let child = child["id"]
             .as_str()
             .ok_or_else(|| anyhow!("Sub agent identity missing"))?;
         let queued = host.followup_queue(child).await?;
-        if active
-            .iter()
-            .any(|r| r["session_id"] == child && !host.terminal(r["status"].as_str().unwrap_or("")))
+        if run_status(host, child).await? != "idle"
             || queued["entries"]
                 .as_array()
                 .into_iter()

@@ -1,6 +1,6 @@
 ---
 status: roadmap
-summary: Run lookup and caching gaps (2026-12-18) - native agent-management tools still on the 200-run window, immutable cached UI files, resume busy guard without a session
+summary: Run lookup and caching gaps (2026-12-18) - 200-run window fixed everywhere incl. native agent-management tools; immutable cached UI files fixed; resume busy guard without a session left
 ---
 
 # Run lookup and caching: parked gaps (2026-12-18)
@@ -9,12 +9,13 @@ summary: Run lookup and caching gaps (2026-12-18) - native agent-management tool
 
 Left by the run-lookup/caching work (GitHub PR #3, commit `c5b315ed3`). None is built.
 
-- **Global active-runs window: fixed for the app, left in native tools.** Approvals, shutoff,
+- **Global active-runs window: fixed.** Approvals, shutoff,
   recovery, the orphan check, access-change stops, status views and the run-queue ceiling read
-  runs by status with no window since broker task `run-lookup-active-window`. Still on the
-  200-oldest `active_runs` window: the native agent-management tools `start_spawn`,
-  `list_sessions` and `read_session` (through `NativeHost::active_runs`); they need per-session
-  reads through the native host trait.
+  runs by status with no window since broker task `run-lookup-active-window`. The native
+  agent-management tools `start_spawn` (sub agent concurrency count), `list_sessions` and
+  `read_session` (`run_status`) read each admitted session's own runs through
+  `NativeHost::active_runs_for` since broker task `native-run-lookup`; `NativeHost::active_runs`
+  is gone. `list_sessions` reads run status for the returned page only.
 - **Stamped UI files cached as immutable.** Fixed: live editing uses placeholder stamps since
   `6b5bbe4f`, and starting a draft UI preview now clears the browser cache as stopping one does
   (broker task `ui-preview-cache-clear`).

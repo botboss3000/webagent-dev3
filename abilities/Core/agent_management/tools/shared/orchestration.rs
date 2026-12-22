@@ -228,14 +228,18 @@ pub async fn children(host: &dyn NativeHost, sid: &str) -> Result<Vec<Value>> {
     Ok(items)
 }
 
-/// The run status of `sid`'s unfinished run, or `idle`.
-fn run_status(host: &dyn NativeHost, active: &[Value], sid: &str) -> String {
-    active
+/// The run status of `sid`'s unfinished run, or `idle`. Reads that session's runs only, so
+/// however many runs other conversations hold, its live run is still found. Callers pass
+/// only sessions their access checks already admitted.
+async fn run_status(host: &dyn NativeHost, sid: &str) -> Result<String> {
+    Ok(host
+        .active_runs_for(sid)
+        .await?
         .iter()
-        .find(|r| r["session_id"] == sid && !host.terminal(r["status"].as_str().unwrap_or("")))
+        .find(|r| !host.terminal(r["status"].as_str().unwrap_or("")))
         .and_then(|r| r["status"].as_str())
         .unwrap_or("idle")
-        .to_owned()
+        .to_owned())
 }
 
 /// The active sessions other than `sid` that `sid` may reach, newest first, as list rows
