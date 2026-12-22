@@ -215,18 +215,62 @@ async fn a_timeout_stops_the_command_and_its_descendants() {
     }
     let worker = worker().await;
     let marker = worker.workspace().join("late");
+    // Arguments unique to this run, so the process check below finds only this test's sleeps.
+    let child = format!("120.{}", std::process::id());
+    let command = format!(
+        "(sleep {child}; touch {}) & sleep {child}",
+        marker.display()
+    );
     let started = Instant::now();
-    let result = worker
-        .call(
-            "shell",
-            json!({"command":format!("(sleep 3; touch {}) & sleep 30", marker.display())}),
-            1,
-        )
-        .await;
+    // Watch the process list while the call runs: both sleeps (the command's own and its
+    // background descendant) must be seen, so the "gone" check below cannot pass vacuously.
+    let seen = async {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while sleeps_running(&child) < 2 {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        true
+    };
+    // 3 s rather than 1 s, so a loaded machine still starts both sleeps before the timeout.
+    let (result, seen) = tokio::join!(worker.call("shell", json!({ "command": command }), 3), seen);
     assert_eq!(result["status"], "timeout", "{result}");
-    assert!(started.elapsed() < Duration::from_secs(10));
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(
+        seen,
+        "the command and its descendant were never both seen running"
+    );
+    // Generous for a loaded machine, and still far below the 120 s the command would run.
+    assert!(started.elapsed() < Duration::from_secs(60));
+    // Wait for the event, not a fixed time: both sleeps gone. They would run 120 s on their
+    // own, so only the timeout ends them in time.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while sleeps_running(&child) > 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the command or a descendant outlived the timeout"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert!(!marker.exists(), "a descendant outlived the timeout");
+}
+
+/// How many live processes are `sleep` with exactly this argument; zombies have no command line.
+fn sleeps_running(argument: &str) -> usize {
+    std::fs::read_dir("/proc")
+        .expect("the process list is readable")
+        .flatten()
+        .filter(|entry| {
+            let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
+                return false;
+            };
+            let mut args = cmdline.split(|byte| *byte == 0);
+            args.next()
+                .is_some_and(|program| program.ends_with(b"sleep"))
+                && args.any(|arg| arg == argument.as_bytes())
+        })
+        .count()
 }
 
 async fn a_caller_that_hangs_up_stops_the_command() {
