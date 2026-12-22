@@ -17,7 +17,7 @@ ignored with a one-line `warning` instead of refused.
 | `evidence` | `criterion`, `evidence`, optional `checks` (only when `next_step` asks) |
 | `reconcile`, `rebuild_checkout` | administrators; see their hints |
 | `prepare_dependency_cache`, `retry_verified_failed_release`, `retry_packaging_release` | for "Verified runtime dependency bases unavailable": cache refresh, then retry with `job_id`, `expected_revision`, `expected_epoch` |
-| `production_request` | optional `bump`, `notes`; an administrator approves it on the Host Admin page |
+| `production_request` | optional `bump`, `notes`; an administrator approves it on the Builds page |
 
 ## Checks, in order
 

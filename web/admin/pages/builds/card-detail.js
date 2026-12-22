@@ -1,7 +1,6 @@
 'use strict';
-import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
-// The detail block of a Builds page task card: what the job is doing (working, waiting, possibly
-// stuck), every step as its own row, totals and the failure. It reads the broker's progress
+// What a Builds page task card knows about its job: what it is doing (working, waiting, possibly
+// stuck), every step as its own row, totals and the failure, and the table of every step. It reads the broker's progress
 // snapshot (`v3_build_progress`) and, when the broker sends it, the finer `detail` block
 // (recipe-level steps, structured waits, merge, check and failure facts); without `detail` it
 // falls back to the coarse stages, so the card works against older brokers too.
@@ -47,7 +46,7 @@ export function stepRows(snapshot, failed) {
       state: failed && (step.state === 'running' || step.state === 'waiting') ? 'failed' : step.state || 'upcoming',
       seconds: step.seconds, normal: step.normal || null, samples: step.samples || 0,
       where: step.where || '', waited: step.waited_seconds || 0,
-      idle: step.idle_seconds, line: step.last_line || '', tests: step.tests || null,
+      started: Number.isFinite(step.started_at) ? step.started_at : null, idle: step.idle_seconds, line: step.last_line || '', tests: step.tests || null,
       reused: Boolean(step.reused)
     }));
   }
@@ -221,7 +220,7 @@ export function cardModel({main, snapshot = {}, jobs = [], now = Date.now() / 10
     } else if (main.status === 'queued') {
       const what = blocker.kind === 'drain'
         ? 'a broker install' + (blocker.task_id ? ' by task ' + blocker.task_id : '') + (blocker.session ? ' (session “' + blocker.session + '”)' : '')
-        : blocker.kind === 'uncertain_release' ? 'an uncertain release ' + String(blocker.job_id || '').slice(0, 8) + ' to be reconciled'
+        : blocker.kind === 'uncertain_release' ? 'the release' + (blocker.task_id ? ' of ' + blocker.task_id : ' ' + String(blocker.job_id || '').slice(0, 8)) + ' to be settled'
         : blocker.kind === 'running_job' ? 'the build slot'
         : blocker.kind === 'waiting_reason' ? blocker.detail
         : 'its turn in the queue';
@@ -305,11 +304,10 @@ const el = (tag, className, text) => {
   if (text != null) node.textContent = text;
   return node;
 };
-const HOT = new Set(['running', 'waiting', 'failed']);
 const STATE_TEXT = {done: 'done', upcoming: 'to come', running: 'running', waiting: 'waiting', failed: 'failed', skipped: 'skipped'};
 
-// The step table: every row in DOM, the not-hot ones hidden until "All steps" is open.
-function stepTable(rows, live) {
+// Every step with where it runs, its time, its usual time and its state; draw(age) moves the running ones on.
+export function stepTable(rows, live) {
   const table = el('div', 'tp-stages');
   table.setAttribute('role', 'table');
   table.setAttribute('aria-label', 'Build steps');
@@ -321,7 +319,7 @@ function stepTable(rows, live) {
   table.append(head);
   const tickers = [];
   for (const row of rows) {
-    const line = el('div', 'tp-stage tp-stage-' + row.state + (HOT.has(row.state) ? ' tp-hot' : ' tp-rest'));
+    const line = el('div', 'tp-stage tp-stage-' + row.state);
     line.setAttribute('role', 'row');
     const time = el('span', 'tp-time');
     const state = el('span', 'tp-state');
@@ -362,107 +360,4 @@ function stepTable(rows, live) {
     table.append(line);
   }
   return {table, draw: age => tickers.forEach(paint => paint(age))};
-}
-
-// The whole detail block. `all` says whether every step shows; `onToggle(open)` remembers it.
-// `age()` is seconds since the snapshot was read; `serverNow()` is the server clock now.
-export function detailBlock(model, {all = false, onToggle = () => {}, age = () => 0, serverNow = () => Date.now() / 1000, job,
-  readAt = null, askedAt = () => null}) {
-  const box = el('section', 'tp-detail');
-  box.dataset.mode = model.mode;
-  box.setAttribute('aria-label', 'Build progress');
-  const headline = el('p', 'tp-headline');
-  const modeWord = el('strong', 'tp-mode', {working: 'Working', waiting: 'Waiting', stuck: 'Possibly stuck', done: 'Done', failed: 'Stopped'}[model.mode]);
-  const headText = el('span', 'tp-head-text');
-  headline.append(modeWord, headText);
-  box.append(headline);
-  const waitList = el('ul', 'tp-waits');
-  const waitNodes = model.waits.map(wait => {
-    const item = el('li', 'tp-wait');
-    waitList.append(item);
-    return [wait, item];
-  });
-  if (model.waits.length) box.append(waitList);
-  if (model.check) box.append(el('p', 'tp-fact', 'Check: ' + model.check.join(' · ')));
-  if (model.merge) {
-    const members = (model.merge.members || []).map(member => String(member.job_id || '').slice(0, 8)
-      + (member.task_id ? ' ' + member.task_id : '') + (member.route ? ' (' + member.route + ')' : ''));
-    box.append(el('p', 'tp-fact', 'Merged build' + (model.merge.group ? ' ' + String(model.merge.group).slice(0, 8) : '')
-      + (members.length ? ': ' + members.join(', ') : model.merge.note ? ': ' + model.merge.note : '')));
-  }
-  const totals = el('p', 'tp-totals');
-  box.append(totals);
-  if (model.pastWait) box.append(el('p', 'tp-fact', model.pastWait));
-  if (model.failure) {
-    const failure = el('div', 'tp-failure');
-    failure.setAttribute('role', 'note');
-    if (model.failure.step) failure.append(el('p', '', 'Failed at: ' + model.failure.step));
-    if (model.failure.error) failure.append(el('p', 'tp-error', model.failure.error));
-    if (model.failure.tests.length) {
-      failure.append(el('p', '', 'Failing tests (' + model.failure.tests.length + '): ' + model.failure.tests.slice(0, 8).join(', ')
-        + (model.failure.tests.length > 8 ? ' …' : '')));
-    }
-    if (model.failure.retried) failure.append(el('p', '', 'Broker fault, retried: ' + model.failure.retried));
-    if (failure.childNodes.length) box.append(failure);
-  }
-  const {table, draw: drawRows} = stepTable(model.rows, model.live);
-  table.classList.toggle('tp-compact', !all);
-  const hot = model.rows.filter(row => HOT.has(row.state)).length;
-  const counts = {};
-  for (const row of model.rows) if (!HOT.has(row.state)) counts[row.state] = (counts[row.state] || 0) + 1;
-  const foot = el('div', 'tp-steps-foot');
-  const summary = el('span', 'tp-steps-count', [counts.done ? counts.done + ' done' : '', counts.upcoming ? counts.upcoming + ' to come' : '',
-    counts.skipped ? counts.skipped + ' skipped' : ''].filter(Boolean).join(' · ') || (model.rows.length ? '' : 'No steps recorded yet'));
-  const toggle = el('button', 'tp-allsteps');
-  toggle.type = 'button';
-  const label = open => { toggle.textContent = open ? 'Fewer steps ▴' : 'All ' + model.rows.length + ' steps ▾'; toggle.setAttribute('aria-expanded', String(open)); };
-  label(all);
-  toggle.addEventListener('click', event => {
-    requestTouchVibration(event);
-    const open = table.classList.contains('tp-compact');
-    table.classList.toggle('tp-compact', !open);
-    label(open);
-    onToggle(open);
-  });
-  foot.append(summary);
-  if (model.rows.length > hot) foot.append(toggle);
-  // With nothing running, the compact table keeps only its foot line.
-  table.classList.toggle('tp-none-hot', !hot);
-  box.append(table, foot);
-  const draw = () => {
-    const now = serverNow();
-    // A stale read freezes every count at the moment it was read; the block is greyed (tp-old).
-    const old = model.live && readAt != null && now - readAt > STALE_READ_SECONDS;
-    box.classList.toggle('tp-old', old);
-    const seconds = model.live && !old ? age() : 0;
-    // Running and queued cards: one plain verdict line (verdictLine); finished cards keep their word.
-    const verdict = verdictLine(model, {age: seconds, now, readAt, askedAt: askedAt()});
-    modeWord.hidden = Boolean(verdict);
-    headline.dataset.tone = verdict ? verdict.tone : '';
-    headText.textContent = verdict ? verdict.text : model.headline ? ' · ' + model.headline : '';
-    // No step data has ever arrived and the broker is silent: the verdict says so instead of stand-in rows.
-    const noData = verdict?.tone === 'silent' && readAt == null;
-    table.hidden = noData;
-    foot.hidden = noData;
-    for (const [wait, item] of waitNodes) {
-      // A wait with a start time counts on the server clock; one with seconds counts from the snapshot.
-      const value = wait.since != null ? now - wait.since : wait.seconds != null && !wait.fixed ? wait.seconds + seconds : null;
-      item.textContent = wait.text + (value != null ? ' · ' + minutes(value) + ' min' : '');
-    }
-    const t = model.totals;
-    const parts = [];
-    const clock = old ? readAt : now;
-    if (t.queue != null) parts.push('Queue ' + minutes(job?.status === 'queued' ? clock - job.created_at : t.queue) + ' min');
-    if (Number.isFinite(job?.started_at)) parts.push('build ' + minutes((Number.isFinite(job.finished_at) ? job.finished_at : clock) - job.started_at) + ' min');
-    if (t.normal && model.live) parts.push('normal ' + minutes(t.normal[0]) + '–' + minutes(t.normal[1]));
-    if (Array.isArray(t.remaining) && model.live) {
-      const [low, high] = t.remaining.map(value => value - seconds);
-      parts.push(high <= 0 ? 'past normal' : minutes(Math.max(0, low)) + '–' + minutes(high) + ' min left');
-    }
-    if (t.slowest.length) parts.push('slowest: ' + t.slowest.map(row => row.name + ' ' + minutes(row.seconds)).join(', '));
-    totals.textContent = parts.join(' · ');
-    drawRows(seconds);
-  };
-  draw();
-  return {node: box, draw};
 }

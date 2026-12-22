@@ -12,7 +12,7 @@ use std::sync::{Mutex, OnceLock};
 pub const LIVE_CONFIG: &str = "config/notifications/admin-alerts.json";
 const MAX_BYTES: u64 = 16 * 1024;
 /// Event kinds the host reports.
-/// `host_approval` is one host action waiting on the Host Admin page (raised per request).
+/// `host_approval` is one host action waiting on the Builds page (raised per request).
 /// The `supply_chain_*` kinds come from the dependency scan watch (administration module):
 /// new high or critical findings with a fix, a failed or unreadable scan, a stale scan.
 /// `opt_in_tests_failed` comes from the nightly opt-in test watch: a new set of failed tests.
@@ -255,7 +255,7 @@ impl Raised {
                 self.count
             ),
             "host_approval" => {
-                "A host action is waiting for approval on the Host Admin page".into()
+                "A host action is waiting for approval on the Builds page".into()
             }
             "supply_chain_fixable" => format!(
                 "{} new high or critical {} with a fix available in the deployed release{}; see the Dashboard's dependency scan card",
@@ -543,7 +543,7 @@ mod tests {
         let first = single(&config, "host_approval").unwrap();
         assert_eq!((first.count, first.severity.as_str()), (1, "warning"));
         assert!(single(&config, "host_approval").is_some());
-        assert!(first.message().contains("Host Admin"));
+        assert!(first.message().contains("Builds page"));
         assert_eq!(single(&config, "not_a_kind"), None);
     }
 

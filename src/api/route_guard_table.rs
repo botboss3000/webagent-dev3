@@ -249,6 +249,7 @@ POST /api/v3/admin/builds/scheduler
 POST /api/v3/admin/builds/tasks/{task_id}/control
 POST /api/v3/admin/builds/{job_id}/cancel
 POST /api/v3/admin/builds/{job_id}/extend-park
+POST /api/v3/admin/builds/{job_id}/queue
 POST /api/v3/admin/builds/{job_id}/reconcile
 POST /api/v3/admin/event-readers
 POST /api/v3/admin/guard/probe

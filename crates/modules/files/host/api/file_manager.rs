@@ -14,12 +14,12 @@ const MANAGER_WORKSPACE: &str = "00000000-0000-0000-0000-000000000000";
 /// The page shows these refusals as a toast with the passphrase prompt and stays where it is.
 #[cfg(unix)]
 const NEEDS_GRANT: &str =
-    "Host Admin must authorize browsing outside the checkout. The request is waiting on the Host Admin page.";
+    "Host Admin must authorize browsing outside the checkout. The request is waiting on the Builds page.";
 #[cfg(unix)]
 const NEEDS_SUDO: &str = "Sudo password needed: ";
 #[cfg(unix)]
 const NEEDS_TERMINAL_GRANT: &str =
-    "Host Admin must authorize terminal access. The request is waiting on the Host Admin page.";
+    "Host Admin must authorize terminal access. The request is waiting on the Builds page.";
 /// Terminal actions; they all run in the root host file service (security spec FILES-3).
 const TERMINAL: [&str; 6] = [
     "terminal_open",

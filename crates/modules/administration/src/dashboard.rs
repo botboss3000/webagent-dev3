@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 /// The fixed session the dashboard's broker requests run under.
 pub const DASHBOARD_SESSION: &str = "00000000-0000-0000-0000-000000000000";
 
+/// The latest time a range may name (the year 5138), so it stays an ordinary number for the broker.
+const MAX_EPOCH: u64 = 99_999_999_999;
+
 fn canonical_uuid(value: &str) -> bool {
     uuid::Uuid::parse_str(value).is_ok()
 }
@@ -73,6 +76,46 @@ impl ReconcileRequest {
     }
 }
 
+/// A change of the build queue from the Builds page: move a waiting job, or send a running release
+/// back to the queue. The broker decides whether the job may move.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueueMoveRequest {
+    action: String,
+    place: String,
+    target_job_id: Option<String>,
+    reason: String,
+}
+
+impl QueueMoveRequest {
+    /// Broker arguments to move `job_id`, or `None` when a field is invalid. `before` and `after`
+    /// name another job; `front` and `back` name none.
+    #[must_use]
+    pub fn arguments(&self, job_id: &str) -> Option<Value> {
+        let reason = self.reason.trim();
+        let placed = match self.place.as_str() {
+            "front" | "back" => self.target_job_id.is_none(),
+            "before" | "after" => self
+                .target_job_id
+                .as_deref()
+                .is_some_and(|target| canonical_uuid(target) && target != job_id),
+            _ => false,
+        };
+        let valid = canonical_uuid(job_id)
+            && matches!(self.action.as_str(), "queue_move" | "queue_bump")
+            && placed
+            && (3..=500).contains(&reason.chars().count());
+        valid.then(|| {
+            let mut args = json!({"action": self.action, "job_id": job_id, "place": self.place,
+                "reason": reason});
+            if let Some(target) = &self.target_job_id {
+                args["target_job_id"] = json!(target);
+            }
+            args
+        })
+    }
+}
+
 /// An administrator's suspend (free the claims, keep the edits) or abandon of a task.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,6 +174,8 @@ pub struct SchedulerRequest {
     reason: Option<String>,
     commit: Option<String>,
     acceptance: Option<Vec<Value>>,
+    from: Option<u64>,
+    to: Option<u64>,
 }
 
 impl SchedulerRequest {
@@ -156,7 +201,16 @@ impl SchedulerRequest {
                 | "resume"
                 | "priority"
                 | "reconcile"
+                | "resource_history"
         );
+        // The saved host readings of a time range, in epoch seconds; no other action takes one.
+        let ranged = match (self.from, self.to) {
+            (Some(from), Some(to)) => {
+                self.action == "resource_history" && 0 < from && from < to && to <= MAX_EPOCH
+            }
+            (None, None) => self.action != "resource_history",
+            _ => false,
+        };
         let bounded = self.paths.as_ref().is_none_or(|paths| {
             !paths.is_empty() && paths.len() <= 128 && paths.iter().all(|path| path.len() <= 240)
         }) && self
@@ -176,7 +230,7 @@ impl SchedulerRequest {
                 .is_none_or(|priority| (-2..=2).contains(&priority))
             && self.offset.is_none_or(|offset| offset <= 1000)
             && self.limit.is_none_or(|limit| limit > 0 && limit <= 50);
-        if !known || !bounded {
+        if !known || !bounded || !ranged {
             return None;
         }
         let mut args = json!({"action": self.action});
@@ -197,6 +251,8 @@ impl SchedulerRequest {
             ("reason", json!(self.reason)),
             ("commit", json!(self.commit)),
             ("acceptance", json!(self.acceptance)),
+            ("from", json!(self.from)),
+            ("to", json!(self.to)),
         ] {
             if !value.is_null() {
                 args[key] = value;
@@ -270,6 +326,43 @@ mod tests {
     }
 
     #[test]
+    fn queue_moves_are_closed_and_name_a_target_only_beside_one() {
+        let job = "11111111-1111-4111-8111-111111111111";
+        let other = "22222222-2222-4222-8222-222222222222";
+        let request = |value: Value| -> QueueMoveRequest {
+            serde_json::from_value(value).expect("queue move request")
+        };
+        let front = request(json!({"action":"queue_move","place":"front","reason":" by hand "}));
+        assert_eq!(
+            front.arguments(job),
+            Some(json!({"action":"queue_move","job_id":job,"place":"front","reason":"by hand"}))
+        );
+        assert!(front.arguments("invalid").is_none());
+        let after =
+            json!({"action":"queue_bump","place":"after","target_job_id":other,"reason":"by hand"});
+        assert_eq!(
+            request(after).arguments(job),
+            Some(
+                json!({"action":"queue_bump","job_id":job,"place":"after","target_job_id":other,
+                "reason":"by hand"})
+            )
+        );
+        for bad in [
+            json!({"action":"cancel","place":"front","reason":"by hand"}),
+            json!({"action":"queue_move","place":"middle","reason":"by hand"}),
+            json!({"action":"queue_move","place":"before","reason":"by hand"}),
+            json!({"action":"queue_move","place":"before","target_job_id":"x","reason":"by hand"}),
+            json!({"action":"queue_move","place":"before","target_job_id":job,"reason":"by hand"}),
+            json!({"action":"queue_move","place":"back","target_job_id":other,"reason":"by hand"}),
+            json!({"action":"queue_move","place":"back","reason":" "}),
+        ] {
+            assert!(request(bad.clone()).arguments(job).is_none(), "{bad}");
+        }
+        let extra = json!({"action":"queue_move","place":"front","reason":"by hand","agent":false});
+        assert!(serde_json::from_value::<QueueMoveRequest>(extra).is_err());
+    }
+
+    #[test]
     fn task_control_requests_are_closed_and_bounded() {
         const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let request = |value: Value| -> TaskControlRequest {
@@ -307,12 +400,22 @@ mod tests {
             request(json!({"action":"reservations","offset":10})).arguments(),
             Some(json!({"action":"reservations","offset":10}))
         );
+        assert_eq!(
+            request(json!({"action":"resource_history","from":10,"to":20})).arguments(),
+            Some(json!({"action":"resource_history","from":10,"to":20}))
+        );
         for bad in [
             json!({"action":"delete"}),
             json!({"action":"priority","priority":3}),
             json!({"action":"reserve","paths":[]}),
             json!({"action":"reservations","limit":0}),
             json!({"action":"handoff","reason":""}),
+            json!({"action":"resource_history"}),
+            json!({"action":"resource_history","from":10}),
+            json!({"action":"resource_history","from":20,"to":10}),
+            json!({"action":"resource_history","from":0,"to":10}),
+            json!({"action":"resource_history","from":10,"to":u64::MAX}),
+            json!({"action":"reservations","from":10,"to":20}),
         ] {
             assert!(request(bad.clone()).arguments().is_none(), "{bad}");
         }

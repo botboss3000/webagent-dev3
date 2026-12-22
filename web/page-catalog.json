@@ -6,7 +6,6 @@
     {"id": "builds", "label": "Builds", "order": 2, "admin": true},
     {"id": "notifications", "label": "Notifications", "order": 3},
     {"id": "session-metrics", "label": "Session Metrics", "order": 3},
-    {"id": "host-admin", "label": "Host Admin", "order": 4, "admin": true},
     {"id": "wiki", "label": "Wiki", "order": 4}
   ]
 }

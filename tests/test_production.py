@@ -61,7 +61,7 @@ FILES = {
     "abilities/Administrator/broker_steward/tools/steward_action/steward_action.tool.json": b"{}",
     "ui/main-panel/Administrator/builds/builds-page.js": b"",
     "ui/main-panel/Administrator/host-admin/host-admin-page.js": b"",
-    "web/admin/pages/builds/builds.js": b"", "web/admin/pages/host-admin/page.js": b"",
+    "web/admin/pages/builds/builds.js": b"",
     "ui/main-panel/Administrator/app/app-page.js": b"", "ui/main-panel/Administrator/notifications/alerts.js": b"",
     "ui/main-panel/chat/chat.js": b"",
     "build-service/host.py": b"", "tests/test_x.py": b"", "AGENTS.md": b"", "live-files.json": b"{}",

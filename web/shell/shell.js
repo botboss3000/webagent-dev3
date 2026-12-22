@@ -330,7 +330,6 @@ function renderNav() {
         { iconName: 'search', label: 'All settings', href: '#/admin/all-settings' },
         { iconName: 'folder', label: 'File manager', href: '#/admin/file-manager' },
         { iconName: 'hammer', label: 'Builds', href: '#/admin/builds' },
-        { iconName: 'server', label: 'Host Admin', href: '#/admin/host-admin' },
         { iconName: 'chart', label: 'Session metrics', href: '#/session-metrics' },
         { iconName: 'layers', label: 'Components', href: '#/admin/components' },
       ], { open: false }),
@@ -390,7 +389,7 @@ window.addEventListener('v3:agent-identity-changed', (event) => {
 
 /* ── Router ── */
 // Renamed pages: old addresses open the new one and the address bar shows its new name.
-const RENAMED_ROUTES = { '/admin/models': '/admin/model-catalog' };
+const RENAMED_ROUTES = { '/admin/models': '/admin/model-catalog', '/admin/host-admin': '/admin/builds' };
 function currentRoute() {
   const hash = window.location.hash || '#/sessions';
   const route = hash.startsWith('#') ? hash.slice(1) : hash;

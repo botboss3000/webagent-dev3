@@ -85,6 +85,21 @@ export function schedulerPanel() {
     requests.delete(key);
     return result;
   }
+  /** Read a task for takeover; refused while one of its jobs can still run or has unsettled effects. */
+  async function takeoverPreview(task) {
+    const preview = await send({action: 'takeover_preview', task_id: task.label, task_key: task.id});
+    if (preview.jobs.some(j => ['queued', 'running', 'uncertain', 'needs_decision'].includes(j.status)))
+      throw Error('Stop safe jobs and reconcile uncertain publication effects before takeover.');
+    return preview;
+  }
+  /** Move a task to a new followup task of this administrator; returns the new task's ID. */
+  async function takeOver(task, preview, reason) {
+    const target = 'followup-' + crypto.randomUUID();
+    await send({action: 'create', task_id: target, summary: 'Administrator followup for ' + task.label});
+    await send(taskArgs({...task, revision: preview.task.revision, epoch: preview.task.epoch}, 'takeover',
+      {target_task_id: target, reason}));
+    return target;
+  }
   /** Keep controls disabled during a mutation, then refresh ownership and resource revisions. */
   async function perform(action) {
     if (busy || stopped) return;
@@ -171,16 +186,11 @@ export function schedulerPanel() {
         }, !['owned', 'validating'].includes(task.state));
       } else paragraph(card, 'The owning agent completes acceptance. Administrator takeover is available after execution and effects are reconciled.');
       button(controls, 'Administrator takeover', async () => {
-        const preview = await send({action: 'takeover_preview', task_id: task.label, task_key: task.id});
-        if (preview.jobs.some(j => ['queued', 'running', 'uncertain', 'needs_decision'].includes(j.status)))
-          throw Error('Stop safe jobs and reconcile uncertain publication effects before takeover.');
+        const preview = await takeoverPreview(task);
         const reason = window.prompt('Reason for administrator takeover (required)');
         if (!reason) return;
         if (!window.confirm('Transfer ' + task.label + ' to a new followup task? Previous writers will be fenced.')) return;
-        const target = 'followup-' + crypto.randomUUID();
-        await send({action: 'create', task_id: target, summary: 'Administrator followup for ' + task.label});
-        await send(taskArgs({...task, revision: preview.task.revision, epoch: preview.task.epoch}, 'takeover',
-          {target_task_id: target, reason}));
+        await takeOver(task, preview, reason);
       }, !['owned', 'validating', 'orphaned'].includes(task.state));
       // Administrator release of a whole task: suspend frees its claims and keeps its edits;
       // abandon drops the task. The broker refuses both while a job is queued or running.
@@ -232,6 +242,8 @@ export function schedulerPanel() {
   }
   return {
     root,
+    // The same requests for a build card's Controls (card-controls.js).
+    send, control, takeoverPreview, takeOver,
     async update(value) {
       const revision = ++updateRevision;
       if (stopped) return;

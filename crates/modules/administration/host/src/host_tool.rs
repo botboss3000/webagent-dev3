@@ -1,6 +1,6 @@
 //! The `host_admin` tool: files host-action requests with the root host helper on behalf of
 //! the calling chat, and reads their state. The helper holds every change until an
-//! administrator decides it on the Host Admin page; this tool never decides anything.
+//! administrator decides it on the Builds page; this tool never decides anything.
 use anyhow::{anyhow, bail, Result};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -114,7 +114,7 @@ async fn call_body(args: &Value, sid: &str, user: &str) -> Result<Value> {
         other => bail!("Unknown host_admin action {other:?}; use status, request, check or cancel"),
     };
     let note = match output["state"].as_str() {
-        Some("pending") => "Waiting for an administrator on the Host Admin page. End your turn; a background notice wakes this chat when it is decided and finished.",
+        Some("pending") => "Waiting for an administrator on the Builds page. End your turn; a background notice wakes this chat when it is decided and finished.",
         Some("running") => "Approved and running. A background notice wakes this chat when it finishes.",
         _ => "",
     };

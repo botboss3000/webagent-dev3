@@ -4925,7 +4925,7 @@ def progress_detail(job, jobs, plans, now, session_of=lambda task_id: None, clea
         seconds = row["seconds"] if row["seconds"] is not None else (now - row["start"] if row["start"] else None)
         stat = stats.get(row["name"])
         step = {"name": row["name"], "phase": row["phase"], "state": row["state"], "where": row["where"],
-                "seconds": None if seconds is None else round(max(0, seconds)),
+                "started_at": row["start"], "seconds": None if seconds is None else round(max(0, seconds)),
                 "normal": stat and [stat["p50"], stat["p90"]], "samples": (stat or {}).get("n", 0)}
         if row["reused"]:
             step["reused"] = True
@@ -5046,18 +5046,20 @@ def progress_detail(job, jobs, plans, now, session_of=lambda task_id: None, clea
 DASHBOARD_LIVE = ("queued", "running", "needs_decision")
 
 
-def dashboard_selection(ordered, open_tasks, task_of):
+def dashboard_selection(ordered, open_tasks, task_of, held=None):
     """Which jobs the Builds page answer carries, from all jobs newest first. Returns (jobs, older): jobs are every
-    queued, running or decision-waiting job, up to DASHBOARD_TASK_JOBS jobs of each task that has one (its checks for
+    queued, running or decision-waiting job, every release parked for its audit, the uncertain release holding the
+    queue (held, its job ID), up to DASHBOARD_TASK_JOBS jobs of each task that has one (its checks for
     the card's Before release list), the newest job of each other open task (its Coming row) and the newest
     DASHBOARD_RECENT_RELEASES finished releases; older is the next DASHBOARD_OLDER_INDEX finished releases. A check
     alone is never a release."""
-    live_tasks = {task_of(job) for job in ordered if job["status"] in DASHBOARD_LIVE} - {None}
+    unsettled = lambda job: job["status"] in DASHBOARD_LIVE or job["status"] == "parked" or job["job_id"] == held
+    live_tasks = {task_of(job) for job in ordered if unsettled(job)} - {None}
     chosen, per_task, opened, releases = [], {}, set(), 0
     older = []
     for job in ordered:
         task = task_of(job)
-        live = job["status"] in DASHBOARD_LIVE
+        live = unsettled(job)
         # A release of a task with a live job shows on that task's card, not among the recent releases.
         release = not live and job.get("operation") != "check" and task not in live_tasks
         keep = live or (task in live_tasks and per_task.get(task, 0) < DASHBOARD_TASK_JOBS)
@@ -5080,7 +5082,8 @@ def dashboard_mark(job):
     the answer (Broker.dashboard_changed). Progress inside a running step does not count: the page reads that per card."""
     history = job.get("phase_history") or []
     return (job.get("status"), job.get("phase"), job.get("reason"), job.get("waiting_reason"), len(history),
-            job.get("finished_at"), bool(job.get("cancel_request")), job.get("effects_started"))
+            job.get("finished_at"), bool(job.get("cancel_request")), job.get("effects_started"), job.get("queue_key"),
+            bool(job.get("bump_request")))
 
 
 def dashboard_index_row(view):
@@ -5098,6 +5101,69 @@ def dashboard_resources(snapshot):
     value = {key: item for key, item in snapshot.items() if key not in ("phases", "profiles")}
     value["phase_count"] = len(snapshot.get("phases") or {})
     return value
+
+
+# The Builds page's lane of each job operation (web/admin/pages/builds/lanes.js); any other one shows with the full builds.
+ACTIVITY_LANES = {"ui_deploy": "ui", "plugin_deploy": "plugins", "host_service_deploy": "broker", "check": "checks"}
+ACTIVITY_SPANS = 5000
+
+
+def job_spans(job):
+    """When a job was at work, as [start, end] pairs in epoch seconds, end None while it still is: from its start to its
+    finish, without the time it stood parked for its build audit."""
+    start = job.get("started_at")
+    if not start or job.get("status") == "queued":
+        return []
+    spans, history = [], [entry for entry in job.get("phase_history") or [] if entry.get("at")]
+    for entry in history:
+        parked = entry.get("phase") == "parked_for_audit"
+        if parked and start is not None:
+            spans.append([start, max(start, entry["at"])])
+            start = None
+        elif not parked and start is None:
+            start = entry["at"]
+    if start is not None:
+        end = job.get("finished_at")
+        if end is None and job.get("status") not in ("running", "needs_decision"):
+            # A record cut off without a finish: it worked at least until its last step began.
+            end = history[-1]["at"] if history else start
+        # A release that ended while parked has no work after it.
+        if not spans or end is None or end - start >= 1:
+            spans.append([start, None if end is None else max(start, end)])
+    return spans
+
+
+def activity_lanes(jobs, releases, start, end):
+    """{since, lanes: {lane: [[start, end], ...]}} of what the broker worked on between start and end (README "Resource
+    history"): whole seconds, end None while the work goes on, since the oldest record. A merged build counts once, as
+    its group. Only the newest ACTIVITY_SPANS spans are kept, and since then says how far back they reach."""
+    rows, oldest = [], None
+    def add(lane, spans):
+        nonlocal oldest
+        for began, ended in spans:
+            oldest = began if oldest is None else min(oldest, began)
+            if began < end and (ended is None or ended > start):
+                rows.append((int(began), None if ended is None else int(ended), lane))
+    jobs = list(jobs)
+    known = {job["job_id"] for job in jobs}
+    for job in jobs:
+        # The pinned recovery record is far older than the rest, which would claim the time between as idle.
+        if job["job_id"] == PINNED_JOB or (scheduler_module.merge_member(job)
+                                             and job["merge"].get("group") in known):
+            continue
+        add(ACTIVITY_LANES.get(job.get("operation"), "full"), job_spans(job))
+    for release in releases:
+        starts = [stage["started_at"] for stage in (release.get("stages") or {}).values() if stage.get("started_at")]
+        if starts:
+            add("production", [[min(starts), release.get("finished_at")]])
+    rows.sort(key=lambda row: row[0])
+    if len(rows) > ACTIVITY_SPANS:
+        rows = rows[-ACTIVITY_SPANS:]
+        oldest = rows[0][0]
+    lanes = {lane: [] for lane in ("production", "full", "ui", "plugins", "broker", "checks")}
+    for began, ended, lane in rows:
+        lanes[lane].append([began, ended])
+    return {"since": None if oldest is None else int(oldest), "lanes": lanes}
 
 
 STEWARD_FIELDS = ("id", "rule", "title", "task", "task_session", "task_session_id", "waited_seconds", "waiting_on_user",
@@ -7751,7 +7817,9 @@ class Broker:
                 # Open tasks (work items not closed or abandoned): the newest job of each feeds its Coming row.
                 open_tasks = {item.get("task_id") for item in self.work.values()
                               if item.get("task_id") and item.get("status") == "open"}
-                selected, older_jobs = dashboard_selection(ordered, open_tasks, task_of)
+                queue_hold = self._queue_hold(serving=True)
+                selected, older_jobs = dashboard_selection(ordered, open_tasks, task_of, (queue_hold or {}).get("job_id"))
+                queue_places = {job["job_id"]: place for place, job in enumerate(self._queue_order()[0], 1)}
                 for job in selected + older_jobs:
                     # A row without a log excerpt skips the log scrub (the slow part of _view for a finished job).
                     view = self._view(job if job["status"] in DASHBOARD_LIVE else {**job, "log": ""}, administrator=True)
@@ -7796,6 +7864,12 @@ class Broker:
                     if job["status"] == "queued" and job.get("waiting_reason"):
                         view["waiting_reason"] = job["waiting_reason"]
                         view["waiting_checked_at"] = job.get("waiting_checked_at")
+                    # What the card's queue buttons need: the job's place in line (none for the release of a live broker
+                    # install, which always goes first), and whether a running release can still go back to the queue.
+                    if job["job_id"] in queue_places:
+                        view["queue_place"] = queue_places[job["job_id"]]
+                    if job["status"] == "running" and job["operation"] == "build_deploy":
+                        view["bump"] = {"available": self._bump_available(job), "requested": bool(job.get("bump_request"))}
                     if job["operation"] in HOT_OPERATIONS:
                         legacy_tests = {"status": "not_required",
                             "summary": "Compatible assets/plugin; no core Rust build required"}
@@ -7815,8 +7889,8 @@ class Broker:
                 leftovers = self._leftover_views(administrator=True)
                 release_id = self._release_id()
                 busy = self.active is not None or self.active_ui is not None
-                queue_hold = self._queue_hold(serving=True)
                 parked = self._parked_views()
+                activity = self._activity(time.time() - 86400, time.time())
                 # Housekeeping runs on the broker's 60 s tick (scheduler_housekeeping), not on every page read.
                 scheduler_rows = self.scheduler.list(trusted, workspace, True, housekeeping=False)
                 # Each open task's last real change (work item content), for the page's Coming rows: the rows'
@@ -7837,11 +7911,29 @@ class Broker:
                      "leftovers": leftovers, "leftover_total": len(leftovers), "leftover_policy": policy,
                      "jobs": jobs, "older": older, "busy": busy, "queue_hold": queue_hold, "parked": parked, "now": time.time(),
                      "containers": containers, "synchronization": self._dashboard_sync(release_id),
-                     "scheduler": scheduler_rows, "resources": dashboard_resources(self.resources.snapshot()), "steward": steward}
+                     "scheduler": scheduler_rows, "steward": steward,
+                     "resources": {**dashboard_resources(self.resources.snapshot()), "host_history": self.resources.history.recent(),
+                                   "broker_activity": activity}}
             # Each caller gets its own copy, decoded from the cached JSON, so nobody shares or mutates the cache. The change
             # count read before the build: a change during the build makes the next read rebuild again.
             self._dashboard_cache = (time.monotonic(), json.dumps(value), changes)
             return value
+
+    def _activity(self, start, end):
+        """What each lane worked on between start and end, from the job and production release records."""
+        with self.lock:
+            return activity_lanes(self.jobs.values(), self.production.records(), start, end)
+
+    def _resource_history(self, args, trusted):
+        """Scheduler action resource_history {from, to} (epoch seconds): the saved host readings of that time and what the
+        broker worked on in it, for the Builds page's larger graphs. Read outside the broker lock; administrators only."""
+        if set(args) != {"action", "from", "to"}:
+            raise ValueError("resource_history takes from and to")
+        if not self.administrator(trusted):
+            raise PermissionError("Administrator scheduler denied")
+        self._incoming_lease(trusted)
+        value = self.resources.history.read(args["from"], args["to"])
+        return {**value, "activity": self._activity(args["from"], args["to"])}
 
     def _final_progress_keep(self, job, workspace, value):
         """Keeps a finished job's progress as read by the administrator Builds page (its fixed session ADMIN_WORKSPACE,
@@ -8539,6 +8631,14 @@ class Broker:
         if not members or any(m.get("bump_request") for m in members):
             raise ValueError("Bump refused: already bumped, or nothing waits in the merged build")
         return members, stopping["job_id"], []
+
+    def _bump_available(self, job):
+        """Whether queue_bump would accept this running release now. Caller holds self.lock."""
+        try:
+            self._queue_move_subject(job, True, [], "front", None)
+        except ValueError:
+            return False
+        return True
 
     def _queue_move_notes(self, job, members, passed, own, bump, mover, place, target, reason):
         """(task, text) board notes: one per other session whose jobs were passed, and one to the moved job's task
@@ -14043,7 +14143,7 @@ class Broker:
     def _parked_views(self):
         """The Builds page's waiting releases: each parked release, its deadline and whether +5 min is still allowed."""
         return [{"job_id": job["job_id"], "task_id": job.get("task_id"), "summary": job.get("summary"),
-                 "parked_at": job.get("parked_at"), "park_expires_at": job.get("park_expires_at"),
+                 "operation": job.get("operation"), "parked_at": job.get("parked_at"), "park_expires_at": job.get("park_expires_at"),
                  "extendable": job.get("park_expires_at", 0) < job.get("parked_at", 0) + PARK_MAX_SECONDS,
                  "reason": str((job.get("audit_gate") or {}).get("reason", ""))[:200]}
                 for job in sorted(self.jobs.values(), key=lambda job: job.get("parked_at", 0))
@@ -14336,6 +14436,8 @@ class Broker:
                 raise PermissionError("administrator build dashboard denied")
             self._incoming_lease(trusted)
             return self._build_dashboard(trusted, workspace)
+        if name == "v3_build_scheduler" and args.get("action") == "resource_history":
+            return self._resource_history(args, trusted)  # before any broker-lock hold: it reads up to 30 days of files
         # The normalized recursive call carries legacy task_id and cannot create/select again.
         with self.lock:
             normalized,context=self.broker_arguments(request,args)

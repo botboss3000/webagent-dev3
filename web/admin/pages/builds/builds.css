@@ -1,19 +1,15 @@
-#tab-builds{width:100%;padding:clamp(16px,2vw,32px);color:var(--fg-1)}
+/* The shell's page area gives the side margins; the page adds none of its own, and stops growing at one width. */
+#tab-builds{width:100%;max-width:1200px;margin-inline:auto;color:var(--fg-1)}
 #tab-builds .build-list,#tab-builds .build-summary{max-width:1200px;margin-left:auto;margin-right:auto}
-#tab-builds .build-toolbar{max-width:1200px;margin:0 auto 14px;display:flex;align-items:center;gap:12px;overflow-x:auto;padding:2px 2px 6px}
 #tab-builds .build-filters,#tab-builds .build-clear-controls{display:flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
 #tab-builds .build-clear-controls{margin-left:auto}
 #tab-builds .build-filter-chip,#tab-builds .build-clear-controls button,#tab-builds .build-clear-controls select{font:inherit;font-size:.78rem;line-height:1.2;padding:6px 9px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer}
 #tab-builds .build-filter-chip{display:inline-flex;align-items:center;gap:5px;border-radius:999px;color:var(--fg-3)}
 #tab-builds .build-filter-chip[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--fg-1)}
 #tab-builds .build-filter-chip:hover,#tab-builds .build-clear-controls button:hover{background:var(--accent-soft)}
-#tab-builds .build-toolbar :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #tab-builds .build-summary{max-width:1200px;margin-left:auto;margin-right:auto}
 #tab-builds .build-summary{margin-top:14px;margin-bottom:14px;color:var(--fg-2)}
 #tab-builds .build-list{display:grid;gap:14px}
-#tab-builds .build-update{display:inline-flex;align-items:center;justify-content:center;flex:none;width:30px;height:30px;padding:0;font-size:22px;line-height:1;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer}
-#tab-builds .build-update:hover{background:var(--accent-soft)}
-#tab-builds .build-update:disabled{opacity:.6;cursor:wait}
 #tab-builds .build-card{min-width:0;padding:18px 20px;border:var(--border-width) solid var(--border);border-radius:var(--r-lg);background:var(--bg-elev)}
 /* Active work stands out; retained history recedes without changing status colours. */
 #tab-builds .build-card[data-active="false"]{background:color-mix(in srgb,var(--bg-elev) 94%,black)}
@@ -99,7 +95,7 @@ body.v3-build-active:has(#tab-builds.active) #mobile-back-main-btn::after{conten
 /* The strip wrapper anchors the overlay chevrons without letting them take width. */
 #tab-builds .qstrip-wrap{position:relative;min-width:0}
 /* The queue strip is one horizontally scrolling row of chips. */
-#tab-builds .qstrip{display:flex;gap:6px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px 0}
+#tab-builds .qstrip{display:flex;align-items:center;gap:4px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:3px}
 /* Hides the strip's native scrollbar; the chevrons and fades show that more exists. */
 #tab-builds .qstrip::-webkit-scrollbar{display:none}
 /* Fades the left edge only while there is content to the left. */
@@ -108,28 +104,62 @@ body.v3-build-active:has(#tab-builds.active) #mobile-back-main-btn::after{conten
 #tab-builds .qstrip.fade-right{-webkit-mask-image:linear-gradient(to left,transparent 0,#000 32px);mask-image:linear-gradient(to left,transparent 0,#000 32px)}
 /* Fades both edges when the strip can scroll either way. */
 #tab-builds .qstrip.fade-left.fade-right{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 32px,#000 calc(100% - 32px),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 32px,#000 calc(100% - 32px),transparent 100%)}
-/* One queue chip shows its place, status dot, short name and elapsed time on a single line. */
-#tab-builds .qchip{display:inline-flex;align-items:center;gap:6px;flex:none;max-width:240px;height:30px;padding:0 10px;font:inherit;font-size:.78rem;line-height:1;border:var(--border-width) solid var(--border-soft);border-radius:999px;background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
-/* Hovering a chip tints it with the accent wash. */
-#tab-builds .qchip:hover{background:var(--accent-soft)}
+/* The lanes stack one carousel per row. */
+#tab-builds .qlanes{display:grid;gap:1px;min-width:0;scroll-margin-top:16px}
+/* The first chip names the lane, counts its builds and opens all their cards; one width for all, so the builds line up from lane to lane. */
+#tab-builds .qlane{display:inline-flex;box-sizing:border-box;border:none;font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;align-items:center;flex:none;position:relative;min-width:104px;height:24px;padding:0 9px;border-radius:999px;background:var(--bg-tint);color:var(--fg-1);font-size:.74rem;font-weight:700;line-height:1;white-space:nowrap}
+/* One queue chip shows its place, status dot, short name and time on one line. It fills from the left as its build goes:
+   the face is there twice, light and in full color, and the colored one is cut off where the build stands. */
+#tab-builds .qchip,#tab-builds .bc-strip{--tone:var(--success);--on-tone:var(--bg-0)}
+#tab-builds :is(.qchip,.bc-strip)[data-tone=warning]{--tone:var(--warning)}
+#tab-builds :is(.qchip,.bc-strip)[data-tone=danger]{--tone:var(--danger)}
+/* A task that is not queued has no fill: gray while edited, else light green, yellow or red by where it stands. */
+#tab-builds :is(.qchip,.bc-strip)[data-tone=idle]{--tone:var(--fg-3)}
+#tab-builds :is(.qchip,.bc-strip)[data-tone=progress]{--tone:var(--warning)}
+body.light-mode #tab-builds :is(.qchip,.bc-strip):not([data-tone=danger]){--on-tone:var(--fg-1)}
+#tab-builds .qchip{position:relative;flex:none;height:24px;padding:0;font:inherit;font-size:.74rem;line-height:1;border:none;border-radius:999px;background:none;color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .qchip-face{display:flex;align-items:center;gap:5px;height:100%;padding:0 8px;border-radius:999px;box-sizing:border-box;background:color-mix(in srgb,var(--tone) 24%,var(--bg-elev))}
+#tab-builds .qchip-face.is-fill{position:absolute;inset:0;background:var(--tone);color:var(--on-tone)}
+/* Hovering a chip deepens its unfilled part. */
+#tab-builds .qchip:hover .qchip-face:not(.is-fill){background:color-mix(in srgb,var(--tone) 34%,var(--bg-elev))}
+#tab-builds .qlane:not(.ha-label):hover{background:color-mix(in srgb,var(--fg-1) 9%,var(--bg-tint))}
+#tab-builds .qlane:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#tab-builds .qchip.is-dim{opacity:.6}
+/* The chip whose card is open has a ring, and so has the name of a lane that is all open. */
+#tab-builds :is(.qchip,.qlane)[aria-expanded=true]{box-shadow:0 0 0 1px var(--bg-0),0 0 0 2.5px var(--fg-1)}
+/* The chips are low; a finger may land a little above or below one. */
+#tab-builds :is(.qchip,.qlane,.qmore)::before{content:"";position:absolute;inset:-4px -2px}
+/* The last chip of a lane that has more to show, and a line of text in place of chips. */
+#tab-builds .qmore{position:relative;flex:none;height:24px;padding:0 9px;font:inherit;font-size:.74rem;line-height:1;border:var(--border-width) solid var(--border);border-radius:999px;background:none;color:var(--fg-2);cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .qmore:hover{color:var(--fg-1);border-color:var(--border-strong)}
+#tab-builds .qmore:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#tab-builds .qnote{flex:none;font-size:.74rem;color:var(--fg-3);white-space:nowrap}
 /* Keyboard focus on a chip keeps a visible accent ring. */
-#tab-builds .qchip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-/* The chip's queue number is muted with steady digits. */
-#tab-builds .qchip-num{color:var(--fg-3);font-variant-numeric:tabular-nums}
+#tab-builds .qchip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+/* The chip's queue number has steady digits. */
+#tab-builds .qchip-num{font-variant-numeric:tabular-nums}
 /* The chip's task name truncates rather than widening the chip. */
-#tab-builds .qchip-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-/* The chip's elapsed time is muted with steady digits. */
-#tab-builds .qchip-time{color:var(--fg-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+#tab-builds .qchip-name{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;line-height:1.3}
+/* The chip's time has steady digits. */
+#tab-builds .qchip-time{font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:480px){#tab-builds .qchip-name{max-width:108px}}
 /* The status dot is a small neutral circle by default. */
 #tab-builds .qdot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--fg-4)}
-/* A running or queued task's dot is amber. */
-#tab-builds .qchip[data-tone=progress] .qdot{background:var(--warning)}
-/* A finished task's dot is green. */
-#tab-builds .qchip[data-tone=success] .qdot{background:var(--success)}
-/* A failed task's dot is red. */
-#tab-builds .qchip[data-tone=danger] .qdot{background:var(--danger)}
+/* A release at work flashes green, a check at work flashes yellow, and a job that waits is solid yellow. */
+#tab-builds .qdot[data-marker]{background:var(--marker)}
+#tab-builds .qdot[data-marker=building]{--marker:var(--success)}
+#tab-builds .qdot:is([data-marker=checking],[data-marker=waiting]){--marker:var(--warning)}
+#tab-builds .qdot:is([data-marker=building],[data-marker=checking]){animation:bq-flash 1.2s ease-in-out infinite}
+@keyframes bq-flash{50%{opacity:.15}}
+/* Without motion, a ring around the dot says that the job is at work. */
+@media(prefers-reduced-motion:reduce){#tab-builds .qdot:is([data-marker=building],[data-marker=checking]){animation:none;box-shadow:0 0 0 2px var(--bg-elev),0 0 0 3.5px var(--marker)}}
+/* On the colored part a dot takes the color of the words. */
+#tab-builds .is-fill .qdot[data-marker]{--marker:var(--on-tone)}
+/* A job that waits for a decision has a red dot. */
+#tab-builds .qchip:is([data-tone=danger],[data-tone=success],[data-tone=progress]) .qchip-face:not(.is-fill) .qdot:not([data-marker]){background:var(--tone)}
+#tab-builds .qchip .is-fill .qdot:not([data-marker]){background:var(--on-tone)}
 /* The strip chevrons are transparent chip-height arrows laid over the faded edge. */
-#tab-builds .qchev{position:absolute;top:50%;z-index:1;display:none;align-items:center;justify-content:center;width:30px;height:30px;padding:0;margin-top:-15px;font:inherit;font-size:24px;line-height:1;border:none;background:none;color:var(--fg-2);cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .qchev{position:absolute;top:50%;z-index:1;display:none;align-items:center;justify-content:center;width:26px;height:26px;padding:0;margin-top:-13px;font:inherit;font-size:20px;line-height:1;border:none;background:none;color:var(--fg-2);cursor:pointer;-webkit-tap-highlight-color:transparent}
 /* A chevron shows only while its side can still scroll. */
 #tab-builds .qchev.visible{display:inline-flex}
 /* Hovering a chevron brightens its glyph. */
@@ -142,56 +172,136 @@ body.v3-build-active:has(#tab-builds.active) #mobile-back-main-btn::after{conten
 #tab-builds .qchev-right{right:0}
 
 /* A task panel is a calm compact card with the task-progress card's small type. */
-#tab-builds .build-card.task-panel{position:relative;display:grid;gap:8px;padding:14px 16px;font-size:.8rem;border-color:var(--border-soft);scroll-margin-top:16px}
+#tab-builds .build-card.task-panel{position:relative;display:grid;gap:0;padding:0;font-size:.84rem;border-color:var(--border-soft);overflow:hidden}
 /* Live task panels keep the themed elevated surface in light mode too. */
 body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{background:var(--bg-elev)}
 /* Finished task panels recede onto a quieter mixed surface. */
 #tab-builds .build-card.task-panel[data-active="false"]{background:color-mix(in srgb,var(--bg-elev) 55%,transparent)}
-/* The building or next task gets an accent edge on its left. */
-#tab-builds .build-card.task-panel.tp-accent{box-shadow:inset 3px 0 0 var(--accent)}
-/* A panel reached from the strip briefly flashes an accent outline. */
-#tab-builds .build-card.task-panel.qflash{animation:qflash 1.4s ease-out}
-/* The flash fades the accent outline away. */
-@keyframes qflash{0%{outline:2px solid var(--accent);outline-offset:2px}100%{outline:2px solid transparent;outline-offset:6px}}
-/* Reduced motion keeps the flash as a plain outline without the fade. */
-@media(prefers-reduced-motion:reduce){#tab-builds .build-card.task-panel.qflash{animation:none;outline:2px solid var(--accent);outline-offset:2px}}
 
-/* The panel header lines up the status glyph, task titles and queue position. */
-#tab-builds .tp-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:10px}
-/* The status glyph is a small coloured mark. */
-#tab-builds .tp-glyph{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;font-size:.85rem;font-weight:700;line-height:1;color:var(--fg-3)}
-/* A finished task's glyph is green. */
-#tab-builds .task-panel[data-status=success] .tp-glyph{color:var(--success)}
-/* A failed task's glyph is red. */
-#tab-builds .task-panel[data-status=danger] .tp-glyph{color:var(--danger)}
-/* A live task's glyph is amber. */
-#tab-builds .task-panel[data-status=progress] .tp-glyph{color:var(--warning)}
-/* A running task's glyph pulses gently. */
-#tab-builds .tp-spin{animation:tp-pulse 1.4s ease-in-out infinite}
-/* The pulse dims and restores the running glyph. */
-@keyframes tp-pulse{50%{opacity:.35}}
-/* Reduced motion keeps the running glyph still. */
-@media(prefers-reduced-motion:reduce){#tab-builds .tp-spin{animation:none}}
+/* Close sits at the right end of the strip. */
+#tab-builds .tp-close{position:absolute;right:0;top:0;display:inline-flex;align-items:center;justify-content:center;width:44px;height:46px;padding:0;border:none;background:none;color:var(--fg-1);font-size:22px;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .bc-strip.is-full .tp-close{color:var(--on-tone)}
+#tab-builds .tp-close:focus-visible{outline:2px solid currentColor;outline-offset:-6px;border-radius:var(--r-md)}
+#tab-builds .tp-step-glyph .qdot{display:inline-block;width:8px;height:8px}
 /* The titles column stacks the task name over its id and owner. */
 #tab-builds .tp-titles{display:grid;gap:2px;min-width:0}
-/* The task name is clamped to two lines. */
-#tab-builds .tp-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.92rem;line-height:1.3;overflow-wrap:anywhere}
+/* The task name wraps in full. */
+#tab-builds .tp-name{margin:0;font-size:1rem;font-weight:700;line-height:1.28;text-wrap:balance;overflow-wrap:anywhere}
 /* The task id and owner line is muted and may wrap. */
-#tab-builds .tp-meta{font-size:.74rem;color:var(--fg-3);overflow-wrap:anywhere}
-#tab-builds .tp-session-link{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+#tab-builds .tp-meta{margin:0;font-size:.8rem;color:var(--fg-3);overflow-wrap:anywhere}
+#tab-builds .tp-session-link{color:var(--fg-2);text-decoration:underline;text-underline-offset:2px}
 #tab-builds .tp-session-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
-/* The side column shows the queue position over the ahead and behind counts. */
-#tab-builds .tp-side{display:grid;gap:2px;justify-items:end;text-align:right;font-size:.74rem;color:var(--fg-3);font-variant-numeric:tabular-nums}
-/* The queue position reads stronger than the ahead line. */
-#tab-builds .tp-pos{font-weight:700;color:var(--fg-2)}
-/* The ahead and behind line may wrap on narrow screens. */
-#tab-builds .tp-ab{max-width:220px;overflow-wrap:anywhere}
-/* The sequence line holds the state label and current phase. */
-#tab-builds .tp-seq{display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:var(--fg-2)}
-/* The "Building now" or "Next" label is a small accent pill. */
-#tab-builds .tp-label{padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:.72rem;font-weight:700}
 /* An empty stale line takes no space. */
 #tab-builds .tp-stale:empty{display:none}
+/* The strip is one line: the state and its time, and a box where builds like this one usually finish. */
+#tab-builds .bc-strip{position:relative;height:46px}
+#tab-builds .bc-face{position:absolute;inset:0;display:flex;align-items:center;gap:7px;padding-left:16px;font-size:.92rem;white-space:nowrap;background:color-mix(in srgb,var(--tone) 24%,var(--bg-elev));color:var(--fg-1)}
+#tab-builds .bc-face.is-fill{background:var(--tone);color:var(--on-tone)}
+#tab-builds .bc-face .qdot{width:9px;height:9px}
+#tab-builds .bc-time{font-variant-numeric:tabular-nums}
+#tab-builds .bc-finish{position:absolute;left:57%;width:31%;top:9px;bottom:9px;display:grid;place-items:center;box-sizing:border-box;border:2px solid currentColor;border-radius:7px;font-size:.78rem;line-height:1;font-variant-numeric:tabular-nums}
+@media(max-width:380px){#tab-builds .bc-face{gap:5px;padding-left:12px;font-size:.84rem}#tab-builds .bc-finish{font-size:.74rem}}
+#tab-builds .bc-body{display:grid;gap:12px;min-width:0;padding:14px 16px 6px}
+#tab-builds .bc-row{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px}
+#tab-builds .bc-caption{margin:0;color:var(--fg-2);font-variant-numeric:tabular-nums}
+#tab-builds .is-old :is(.bc-strip,.bc-part){opacity:.55}
+/* The stages, or the builds in line, are tabs; the open one is joined to the panel below. */
+#tab-builds .bc-part{display:grid;min-width:0}
+#tab-builds .bc-tabs{display:flex;gap:3px;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+#tab-builds .bc-tabs::-webkit-scrollbar{display:none}
+#tab-builds .bc-tab{flex:1 0 auto;min-width:44px;min-height:48px;padding:6px 5px 8px;border:none;border-radius:9px 9px 0 0;background:none;font:inherit;font-size:.78rem;line-height:1.25;color:var(--fg-2);text-align:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .bc-tab span{display:block;max-width:132px;margin:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tab-builds .bc-bar{display:block;height:14px;margin-bottom:6px;border-radius:4px;background:var(--border);overflow:hidden}
+#tab-builds .bc-bar i{display:block;height:100%;background:var(--fg-2)}
+#tab-builds .bc-tab[data-state=current] .bc-bar i{background:var(--card-tone,var(--success))}
+#tab-builds .bc-tab[data-state=running] .bc-bar i{background:var(--success)}
+#tab-builds .task-panel:has(>.bc-strip[data-tone=warning]){--card-tone:var(--warning)}
+#tab-builds .task-panel:has(>.bc-strip[data-tone=danger]){--card-tone:var(--danger)}
+#tab-builds .bc-tab[data-state=failed] .bc-bar i{background:var(--danger)}
+#tab-builds .bc-tab:hover{color:var(--fg-1)}
+#tab-builds .bc-tab[aria-pressed=true]{background:var(--bg-tint);color:var(--fg-1);font-weight:700}
+#tab-builds .bc-tab:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+#tab-builds .bc-leaf{min-width:0;padding:13px 14px;border-radius:10px;background:var(--bg-tint)}
+#tab-builds .bc-big{font-size:1.3rem;font-weight:650;line-height:1.15;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+#tab-builds .bc-side{color:var(--fg-2);font-variant-numeric:tabular-nums}
+#tab-builds .bc-text{margin:5px 0 0;color:var(--fg-2);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#tab-builds .bc-text:empty{display:none}
+#tab-builds .bc-error{color:var(--fg-1)}
+/* The steps inside the stage: one bar in parts, each filling as its step goes; the open one has a ring. */
+#tab-builds .bc-steps{display:flex;gap:4px;margin:8px -5px 0;padding:5px 5px 0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+#tab-builds .bc-steps::-webkit-scrollbar{display:none}
+#tab-builds .bc-step{flex:1 1 0;min-width:58px;padding:0;border:none;background:none;font:inherit;font-size:.76rem;line-height:1.3;color:var(--fg-2);text-align:start}
+#tab-builds button.bc-step{cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .bc-step-bar{display:block;height:26px;border-radius:6px;background:var(--border);overflow:hidden}
+#tab-builds .bc-step-bar i{display:block;height:100%;background:var(--fg-2)}
+#tab-builds .bc-step[data-state=running] i{background:var(--card-tone,var(--success))}
+#tab-builds .bc-step:is([data-state=failed],[data-state=stuck]) i{background:var(--danger)}
+#tab-builds .bc-step-name{display:block;min-height:22px;padding-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tab-builds .bc-step[aria-pressed=true]{color:var(--fg-1);font-weight:700}
+#tab-builds .bc-step[aria-pressed=true] .bc-step-bar{box-shadow:0 0 0 2px var(--bg-tint),0 0 0 4px var(--fg-1)}
+#tab-builds .bc-step:focus-visible{outline:none}
+#tab-builds .bc-step:focus-visible .bc-step-bar{outline:2px solid var(--accent);outline-offset:4px}
+#tab-builds .bc-detail{display:grid;gap:8px;margin-top:6px}
+#tab-builds .bc-detail [hidden],#tab-builds .bc-output:empty,#tab-builds .bc-facts:empty{display:none}
+#tab-builds .bc-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px 12px;margin:0}
+#tab-builds .bc-facts .is-wide{grid-column:span 2}
+#tab-builds .bc-facts dt{font-size:.72rem;color:var(--fg-3)}
+#tab-builds .bc-facts dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+#tab-builds .bc-output{margin:0;padding:7px 9px;border-radius:var(--r-sm);background:var(--bg-elev);font-family:ui-monospace,monospace;font-size:.74rem;line-height:1.4;color:var(--fg-2);overflow-wrap:anywhere}
+/* The silence ruler: green while quiet is normal, a mark where it counts as stuck, and a hand for now. */
+#tab-builds :is(.bc-hush,.bc-line){margin-top:12px;padding-top:12px;border-top:var(--border-width) solid var(--border)}
+#tab-builds .bc-hush strong{font-variant-numeric:tabular-nums}
+#tab-builds .bc-hush[data-tone=danger] strong{color:var(--danger)}
+#tab-builds .bc-ruler{position:relative;height:10px;margin-top:8px;border-radius:5px;background:var(--border)}
+#tab-builds .bc-ruler i{position:absolute;display:block}
+#tab-builds .bc-calm{inset:0 auto 0 0;border-radius:4px;background:var(--success-mid)}
+#tab-builds .bc-stuck{top:-3px;width:2px;height:16px;background:var(--fg-1)}
+#tab-builds .bc-hand{top:-4px;width:4px;height:18px;margin-left:-2px;border-radius:2px;background:var(--fg-1);box-shadow:0 0 0 2px var(--bg-tint)}
+#tab-builds .bc-hush[data-tone=danger] .bc-hand{background:var(--danger)}
+#tab-builds .bc-marks{position:relative;height:1.3em;margin-top:4px;font-size:.76rem;line-height:1.3;color:var(--fg-3);font-variant-numeric:tabular-nums}
+#tab-builds .bc-marks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+#tab-builds .bc-marks span[data-edge=start]{left:0;transform:none}
+#tab-builds .bc-marks span[data-edge=end]{transform:translateX(-100%)}
+/* The line on a clock: one part a build, as long as it should take. */
+#tab-builds .bc-track{display:flex;gap:2px;height:14px}
+#tab-builds .bc-track i{flex:1 1 0;min-width:3px;border-radius:4px;background:var(--fg-3);opacity:.55}
+#tab-builds .bc-track i[data-me]{background:var(--warning)}
+#tab-builds .bc-track i[data-on]{opacity:1}
+#tab-builds .bc-track i[data-on]:not([data-me]){background:var(--fg-1)}
+/* Every clock time, in the fold. */
+#tab-builds .bc-log{display:grid;margin:0 0 12px;padding:0;list-style:none}
+#tab-builds .bc-log li{display:grid;grid-template-columns:3.4em minmax(0,1fr) auto;gap:10px;padding:7px 0;border-top:var(--border-width) solid var(--border-soft)}
+#tab-builds .bc-log time{color:var(--fg-3);font-variant-numeric:tabular-nums}
+/* Stop on a stuck build is the one filled button. */
+#tab-builds .tp-queue button[data-tone=stop]{border-color:var(--danger);background:var(--danger);color:var(--bg-0)}
+/* What a release that stands aside asks for: to be settled, or time for its audit. */
+#tab-builds .bc-aside .bc-text{color:var(--fg-1)}
+/* The queue controls: four equal move buttons, or one button that sends a running build back. */
+#tab-builds .tp-queue{display:grid;gap:6px;justify-items:start;min-width:0}
+#tab-builds .tp-queue p{margin:0}
+#tab-builds .tp-queue p{color:var(--fg-2);overflow-wrap:anywhere}
+#tab-builds .tp-queue-note[data-tone=danger]{color:var(--danger)}
+#tab-builds .tp-queue-bar{display:flex;flex-wrap:wrap;gap:6px;max-width:100%}
+#tab-builds .tp-queue-bar.tp-moves{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;width:100%;max-width:420px}
+#tab-builds .tp-returns{display:grid;gap:6px;width:100%;max-width:360px;scroll-margin-bottom:24px}
+#tab-builds .tp-queue button{min-width:0;max-width:100%;min-height:32px;padding:5px 12px;font:inherit;font-size:.78rem;font-weight:600;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);overflow-wrap:anywhere;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .tp-moves button{padding:5px 4px}
+#tab-builds .tp-moves [data-queue=controls]{padding:5px 8px}
+#tab-builds .tp-queue button:hover:not(:disabled){background:var(--accent-soft)}
+#tab-builds .tp-queue button:active:not(:disabled),#tab-builds .tp-queue button[aria-expanded=true]{border-color:var(--accent)}
+#tab-builds .tp-queue button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#tab-builds .tp-queue button:disabled{opacity:.45;cursor:default}
+@media(pointer:coarse){#tab-builds .tp-queue button{min-height:44px}}
+/* The Controls area: one action a row, its button beside what it does; a question opens under its row. */
+#tab-builds .tp-controls{display:grid;gap:8px;width:100%;box-sizing:border-box;padding:10px;border:var(--border-width) solid var(--border-soft);border-radius:var(--r-md);background:var(--bg-tint);scroll-margin:16px}
+#tab-builds .tp-control{display:grid;grid-template-columns:132px minmax(0,1fr);align-items:center;gap:10px}
+#tab-builds .tp-queue button[data-tone=danger]{color:var(--danger)}
+#tab-builds .tp-queue button[data-tone=danger]:hover:not(:disabled){background:rgba(var(--danger-rgb),.12)}
+#tab-builds .tp-control-ask{display:grid;gap:8px;margin:0 0 4px;padding:10px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);scroll-margin:16px}
+#tab-builds .tp-control-ask label{display:grid;gap:4px;color:var(--fg-2)}
+#tab-builds .tp-control-ask input{box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;font:inherit;font-size:16px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-1);color:var(--fg-1)}
+#tab-builds .tp-control-ask input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#tab-builds .tp-control-buttons{display:flex;flex-wrap:wrap;gap:6px}
 
 /* The stage table is a hairline-divided list of rows. */
 #tab-builds .tp-stages{display:grid;min-width:0;border-top:var(--border-width) solid var(--border-soft)}
@@ -233,68 +343,25 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .tp-sub-phone{display:none}
 /* A waiting row is amber and never reads as work. */
 #tab-builds .tp-stage-waiting,#tab-builds .tp-stage-waiting .tp-state{color:var(--warning);font-weight:600}
-/* Compact: only running, waiting and failed rows show until All steps is open. */
-#tab-builds .tp-stages.tp-compact .tp-rest{display:none}
-/* Compact with nothing running: the table heading hides too. */
-#tab-builds .tp-stages.tp-compact.tp-none-hot{display:none}
-/* The steps foot holds the done/to-come count and the All steps toggle. */
-#tab-builds .tp-steps-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;font-size:.78rem;color:var(--fg-3)}
-/* The All steps toggle is a small bordered button with a 44px tap height on touch screens. */
-#tab-builds .tp-allsteps{font:inherit;font-size:.78rem;padding:5px 10px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
-#tab-builds .tp-allsteps:hover{background:var(--accent-soft)}
-#tab-builds .tp-allsteps:active{border-color:var(--accent)}
-#tab-builds .tp-allsteps:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media(pointer:coarse){#tab-builds .tp-allsteps{min-height:44px}}
-/* The detail block stacks headline, waits, facts, totals, failure and steps; its own width picks the column layout. */
-#tab-builds .tp-detail{display:grid;gap:6px;min-width:0;container-type:inline-size}
-/* The headline names the mode first: working, waiting, possibly stuck, done or stopped. */
-#tab-builds .tp-headline{margin:0;color:var(--fg-2);overflow-wrap:anywhere}
-#tab-builds .tp-mode{text-transform:uppercase;letter-spacing:.03em;font-size:.8rem}
-/* The verdict line: one plain sentence, coloured by what it says. */
-#tab-builds .tp-headline[data-tone]:not([data-tone=""]){font-weight:600;color:var(--fg-1)}
-#tab-builds .tp-headline[data-tone=working]{color:var(--accent)}
-#tab-builds .tp-headline[data-tone=waiting],#tab-builds .tp-headline[data-tone=quiet],#tab-builds .tp-headline[data-tone=silent]{color:var(--warning)}
-#tab-builds .tp-headline[data-tone=stuck]{color:var(--danger)}
-/* A hidden step table or foot takes no space (they are grid and flex boxes). */
-#tab-builds .tp-stages[hidden],#tab-builds .tp-steps-foot[hidden]{display:none}
-#tab-builds .tp-detail[data-mode=working] .tp-mode{color:var(--accent)}
-#tab-builds .tp-detail[data-mode=waiting] .tp-mode{color:var(--warning)}
-#tab-builds .tp-detail[data-mode=stuck] .tp-mode,#tab-builds .tp-detail[data-mode=failed] .tp-mode{color:var(--danger)}
-#tab-builds .tp-detail[data-mode=done] .tp-mode{color:var(--success)}
-/* Wait lines: why the job is not working and behind whom. */
-#tab-builds .tp-waits{margin:0;padding:0 0 0 1.1em;display:grid;gap:2px;color:var(--fg-2);font-size:.84rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 /* Check and merge facts are one muted line each. */
 #tab-builds .tp-fact{margin:0;font-size:.8rem;color:var(--fg-2);overflow-wrap:anywhere}
-/* Totals: queue, build, remaining and the slowest steps. */
-#tab-builds .tp-totals{margin:0;font-size:.82rem;color:var(--fg-2);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-#tab-builds .tp-totals:empty{display:none}
-/* The failure block: step, first error line, failing tests. */
-#tab-builds .tp-failure{display:grid;gap:2px;padding:6px 8px;border-left:3px solid var(--danger);background:var(--bg-elev);font-size:.82rem;overflow-wrap:anywhere}
-#tab-builds .tp-failure p{margin:0}
-#tab-builds .tp-error{font-family:ui-monospace,monospace;color:var(--danger)}
 /* The stale-data note is amber. */
 #tab-builds .tp-stale{margin:0;color:var(--warning)}
 
 /* Advanced details sit behind a quiet disclosure row. */
-#tab-builds .build-card .tp-advanced{margin-top:2px;border-top:var(--border-width) solid var(--border-soft);padding-top:8px}
+#tab-builds .build-card .tp-advanced{margin:0}
+#tab-builds .build-card .tp-advanced[open]{padding-bottom:12px}
 /* The Advanced summary is small and muted. */
-#tab-builds .tp-advanced>summary{font-size:.78rem;color:var(--fg-3)}
+#tab-builds .tp-advanced>summary{display:flex;align-items:center;min-height:44px;font-size:.84rem;font-weight:600;color:var(--fg-2);list-style:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .tp-advanced>summary::-webkit-details-marker{display:none}
+#tab-builds .tp-advanced>summary::after{content:"";width:6px;height:6px;margin:-3px 0 0 9px;border:solid;border-width:0 2px 2px 0;transform:rotate(45deg)}
+#tab-builds .tp-advanced[open]>summary::after{margin-top:4px;transform:rotate(225deg)}
 /* Keyboard focus on the Advanced summary keeps a visible ring. */
 #tab-builds .tp-advanced>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--r-sm)}
 /* Facts inside Advanced use tighter spacing. */
 #tab-builds .tp-advanced .build-facts{gap:8px 18px;margin:12px 0}
 /* The sanitized log stays inside a bounded scrolling block. */
 #tab-builds .tp-log{max-height:220px;overflow:auto;margin:0;padding:8px 10px;border-radius:var(--r-sm);background:var(--bg-1);font-size:.74rem;white-space:pre-wrap;overflow-wrap:anywhere}
-/* Stop controls and their messages wrap in one row. */
-#tab-builds .tp-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
-/* The stop button matches the page's small bordered buttons. */
-#tab-builds .tp-actions button{font:inherit;padding:5px 10px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer}
-/* Hovering the stop button tints it with the danger wash. */
-#tab-builds .tp-actions button:hover{background:rgba(var(--danger-rgb),.12)}
-/* A disabled stop button looks inactive. */
-#tab-builds .tp-actions button:disabled{opacity:.55;cursor:default}
-/* The stop message is plain muted text. */
-#tab-builds .tp-actions p{margin:0;color:var(--fg-2)}
 /* The full-report links sit in one small row under the log. */
 #tab-builds .tp-report{margin:12px 0 0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.78rem}
 /* The full-report links use the page accent. */
@@ -336,24 +403,112 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 /* A release not started yet is muted. */
 #tab-builds .tp-step[data-tone=idle]{color:var(--fg-3)}
 
-/* The toolbar wraps onto more lines instead of widening the page. */
-#tab-builds .build-toolbar{flex-wrap:wrap;overflow-x:visible}
 /* The status filter chips wrap to the next line when they do not fit. */
 #tab-builds .build-filters{flex:1 1 0;flex-wrap:wrap;min-width:0;white-space:normal}
 /* The clear controls wrap too and stay at the end of the toolbar. */
 #tab-builds .build-clear-controls{flex-wrap:wrap}
 
 /* Host resources sit at the top of the page as a row of small tiles that wraps on phones. */
-#tab-builds .bq-loops{display:grid;gap:2px;max-width:1200px;margin:0 auto 14px;padding:8px 12px;border:1px solid var(--border,currentColor);border-radius:8px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-#tab-builds .bq-loops[data-tone=danger]{border-color:var(--danger,#c33)}
-#tab-builds .bq-loops[data-tone=success]{border-color:var(--success,#2a7)}
-#tab-builds .bq-resources{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,104px),1fr));gap:8px;max-width:1200px;margin:0 auto 14px}
-/* One resource tile shows a small label over its value. */
-#tab-builds .bq-res{display:grid;gap:2px;min-width:0;padding:8px 10px;border:var(--border-width) solid var(--border-soft);border-radius:var(--r-md);background:var(--bg-elev)}
+#tab-builds .bq-resources{max-width:1200px;margin:0 auto 10px;container-type:inline-size}
+/* Three small cards to a row on a phone; one row of narrow ones where all six fit. */
+#tab-builds .bq-res-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:5px}
+@container(min-width:700px){#tab-builds .bq-res-grid{grid-template-columns:repeat(6,minmax(0,160px));gap:6px}}
+/* The two cards without a graph share the last place. */
+#tab-builds .bq-res-side{display:grid;gap:4px;min-width:0}
+#tab-builds .bq-res-side .bq-res{align-content:center;gap:0;padding-block:3px}
+/* One small card: its name, its figure, and for most a graph with one line of text. */
+#tab-builds .bq-res{display:grid;align-content:start;gap:1px;min-width:0;padding:5px 7px;border:var(--border-width) solid var(--border-soft);border-radius:var(--r-md);background:var(--bg-elev)}
 /* The resource label is small, muted and uppercase like the stage table heading. */
-#tab-builds .bq-res-label{font-size:.68rem;color:var(--fg-3);text-transform:uppercase;letter-spacing:.03em;overflow-wrap:anywhere}
+#tab-builds .bq-res-label{font-size:.66rem;line-height:1.25;color:var(--fg-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* The resource value is a steady-digit figure. */
-#tab-builds .bq-res-value{font-size:.9rem;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#tab-builds .bq-res-value{font-size:.84rem;line-height:1.2;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+/* The last 30 minutes as one thin line; a finger or pointer on it reads any moment. */
+#tab-builds .bq-graph{display:block;position:relative;height:24px;margin-top:4px;touch-action:pan-y}
+#tab-builds .bq-graph svg{display:block;width:100%;height:100%;overflow:visible}
+#tab-builds .bq-graph-line{fill:none;stroke:var(--fg-2);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+#tab-builds .bq-graph-base{stroke:var(--border);stroke-width:1;vector-effect:non-scaling-stroke}
+/* The dot marks the newest reading, or the one being read. */
+#tab-builds .bq-graph-dot{position:absolute;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--fg-1);box-shadow:0 0 0 2px var(--bg-elev);pointer-events:none}
+#tab-builds .bq-graph-at{position:absolute;top:0;bottom:0;width:1px;background:var(--border-strong);pointer-events:none}
+#tab-builds .bq-graph [hidden]{display:none}
+#tab-builds .bq-graph-note{font-size:.64rem;line-height:1.3;color:var(--fg-3);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+/* A card with a graph is a button; its arrow says it opens, its outline that it is open. */
+#tab-builds .bq-res-open .bq-res-label{padding-right:7px}
+#tab-builds .bq-res-open{position:relative;width:100%;font:inherit;text-align:start;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .bq-res-open::after{content:"";position:absolute;top:7px;right:6px;width:4px;height:4px;border:solid var(--fg-3);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+#tab-builds .bq-res-open:hover{border-color:var(--border-strong)}
+#tab-builds .bq-res-open[aria-expanded=true]{border-color:var(--accent)}
+#tab-builds .bq-res-open[aria-expanded=true]::after{top:11px;transform:rotate(225deg)}
+#tab-builds .bq-res-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* The larger graph opens under the cards. */
+#tab-builds .bq-history{display:grid;margin-top:6px;gap:10px;min-width:0;padding:12px 14px;border:var(--border-width) solid var(--accent);border-radius:var(--r-md);background:var(--bg-elev);scroll-margin:12px}
+#tab-builds .bq-history[hidden],#tab-builds .bq-custom[hidden],#tab-builds .bq-plot[hidden]{display:none}
+#tab-builds .bq-history p{margin:0}
+#tab-builds .bq-history-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px}
+#tab-builds .bq-history-title{margin:0;font-size:.92rem}
+#tab-builds .bq-history-value{font-weight:600;color:var(--fg-2);font-variant-numeric:tabular-nums}
+#tab-builds .bq-close{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;margin:-6px -8px -6px 0;padding:0;border:none;border-radius:var(--r-md);background:none;color:var(--fg-2);font-size:22px;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .bq-close:hover{background:var(--accent-soft);color:var(--fg-1)}
+#tab-builds .bq-close:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* The range buttons are the page's pills; the chosen one is filled. */
+#tab-builds .bq-ranges{display:flex;flex-wrap:wrap;gap:6px}
+#tab-builds .bq-range[hidden]{display:none}
+#tab-builds .bq-range,#tab-builds .bq-custom-show{min-height:32px;padding:0 14px;font:inherit;font-size:.8rem;border:var(--border-width) solid var(--border);border-radius:999px;background:transparent;color:var(--fg-2);cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .bq-range:hover,#tab-builds .bq-custom-show:hover{background:var(--accent-soft)}
+#tab-builds .bq-range[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--fg-1);font-weight:600}
+#tab-builds .bq-range:focus-visible,#tab-builds .bq-custom-show:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* From, To and Show sit in one row where they fit and stack on a phone. */
+#tab-builds .bq-custom{display:flex;flex-wrap:wrap;align-items:end;gap:10px}
+#tab-builds .bq-custom-field{display:grid;gap:4px;flex:1 1 230px;min-width:0;max-width:280px;font-size:.76rem;color:var(--fg-3)}
+#tab-builds .bq-custom-field .ac-input{min-width:0;margin:0;font-size:16px;color-scheme:dark}
+body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
+#tab-builds .bq-custom-show{border-color:var(--accent);color:var(--fg-1);font-weight:600}
+#tab-builds .bq-custom-problem{flex:1 0 100%;font-size:.8rem;color:var(--danger)}
+#tab-builds .bq-history-range{font-size:.8rem;color:var(--fg-3)}
+#tab-builds :is(.bq-history-readout,.ba-readout){font-size:.88rem;font-weight:600;font-variant-numeric:tabular-nums}
+/* Scale on the left, times underneath, the graph between them. */
+#tab-builds .bq-plot{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 8px;border-radius:var(--r-sm)}
+#tab-builds .bq-plot:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+#tab-builds .bq-plot-levels{display:flex;flex-direction:column;justify-content:space-between;margin-block:-.5em;font-size:.72rem;line-height:1;color:var(--fg-3);text-align:end;font-variant-numeric:tabular-nums}
+#tab-builds .bq-plot-area{position:relative;height:180px;touch-action:pan-y;cursor:crosshair}
+#tab-builds .bq-plot-area svg{display:block;width:100%;height:100%;overflow:visible}
+#tab-builds .bq-plot-area [hidden]{display:none}
+#tab-builds .bq-plot-grid{stroke:var(--border-soft);stroke-width:1;vector-effect:non-scaling-stroke}
+#tab-builds .bq-plot-band{fill:var(--fg-3);opacity:.28}
+#tab-builds .bq-plot-times{grid-column:2;position:relative;height:1.2em;font-size:.72rem;line-height:1.2;color:var(--fg-3);font-variant-numeric:tabular-nums}
+#tab-builds .bq-plot-times span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+#tab-builds .bq-plot-times span[data-edge=start]{transform:translateX(-25%)}
+#tab-builds .bq-plot-times span[data-edge=end]{transform:translateX(-85%)}
+#tab-builds .bq-history-message{font-size:.8rem;color:var(--fg-2)}
+@media(pointer:coarse){#tab-builds .bq-range,#tab-builds .bq-custom-show{min-height:44px;padding:0 15px}#tab-builds .bq-close{width:44px;height:44px;margin:-12px -12px -12px 0}}
+/* The broker card is as big as the others; it has a row for each lane: green while a build runs, yellow for checks. */
+#tab-builds .ba-aside{font-size:.66rem;font-weight:500;color:var(--fg-2)}
+/* A narrow card leaves out the range of its graph and says the builds in a row with a number alone. */
+@container(max-width:699.98px){#tab-builds .bq-graph-span{display:none}#tab-builds .bq-resources .ba-aside{font-size:0}#tab-builds .ba-aside::after{content:attr(data-short);font-size:.66rem}#tab-builds .bq-res-label{font-size:.61rem;letter-spacing:-.01em}}
+#tab-builds .ba-card[hidden],#tab-builds .ba-view[hidden]{display:none}
+#tab-builds .ba-rows{display:grid;grid-auto-rows:minmax(0,1fr);gap:2px;height:24px;margin-top:4px}
+#tab-builds .ba-row{display:grid;min-width:0;min-height:0}
+#tab-builds .ba-track{display:block;min-width:0;border-radius:2px;background:var(--bg-tint);overflow:hidden}
+#tab-builds .ba-track svg{display:block;width:100%;height:100%}
+#tab-builds .ba-bar{fill:var(--success)}
+#tab-builds .ba-row[data-lane=checks] .ba-bar{fill:var(--warning)}
+#tab-builds .ba-unknown{fill:var(--border)}
+#tab-builds .ba-view{display:grid;gap:10px;min-width:0}
+/* Opened, each row has its lane's name and time; the space the finger reads lies over the rows. */
+#tab-builds .ba-plot{position:relative;display:grid;gap:6px;border-radius:var(--r-sm)}
+#tab-builds .ba-rows.is-named{grid-auto-rows:auto;gap:10px;height:auto;margin:0}
+#tab-builds .is-named .ba-row{grid-template-columns:minmax(0,1fr) auto;gap:4px 10px}
+#tab-builds .is-named .ba-track{grid-column:1/-1;height:14px;border-radius:var(--r-sm)}
+#tab-builds .ba-name{font-size:.78rem;color:var(--fg-2);white-space:nowrap}
+#tab-builds .ba-time{font-size:.78rem;font-weight:600;text-align:end;white-space:nowrap;font-variant-numeric:tabular-nums}
+#tab-builds .ba-area{position:absolute;top:0;bottom:1.7em;left:0;right:0;touch-action:pan-y;cursor:crosshair}
+#tab-builds .ba-area .bq-graph-at{width:2px;background:var(--fg-1)}
+#tab-builds .ba-area .bq-graph-at[hidden]{display:none}
+#tab-builds .ba-plot .bq-plot-times{grid-column:auto}
+#tab-builds .ba-plot:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+#tab-builds .ba-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px 16px;margin:0}
+#tab-builds .ba-facts dt{font-size:.72rem;color:var(--fg-3)}
+#tab-builds .ba-facts dd{margin:0;font-size:.86rem;font-weight:600;font-variant-numeric:tabular-nums}
 /* Low pressure reads green. */
 #tab-builds .bq-res[data-tone=success] .bq-res-value{color:var(--success)}
 /* Moderate pressure reads amber. */
@@ -421,8 +576,7 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 
 /* On phones the panel header stacks the position under the titles and the stage table drops the normal column. */
 @media(max-width:600px){
-  #tab-builds .tp-head{grid-template-columns:auto minmax(0,1fr)}
-  #tab-builds .tp-side{grid-column:2;justify-items:start;text-align:left}
+  #tab-builds .tp-close{grid-column:3;grid-row:1}
   #tab-builds .tp-stage{grid-template-columns:1.8em minmax(0,1fr) 4.4em 7.4em}
   #tab-builds .tp-normal,#tab-builds .tp-where{display:none}
   #tab-builds .tp-sub-phone{display:inline}
@@ -431,63 +585,16 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
   #tab-builds .tp-job-kind,#tab-builds .tp-job-time{display:none}
   #tab-builds .tp-step{grid-template-columns:1.2em minmax(0,1fr) auto auto}
   #tab-builds .tp-step-id{display:none}
-  #tab-builds .build-card.task-panel{padding:12px}
 }
-#tab-builds .build-hold{margin:12px 0;padding:14px 16px;border:var(--border-width) solid var(--danger);border-radius:var(--r-lg);background:color-mix(in srgb,var(--danger) 8%,var(--bg-elev))}
-#tab-builds .build-hold h3{margin:0 0 6px;font-size:1rem;color:var(--danger)}
-#tab-builds .build-hold p{margin:4px 0;color:var(--fg-2);overflow-wrap:anywhere}
-#tab-builds .build-hold button{font:inherit;min-height:40px;padding:8px 14px;margin-top:8px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
-#tab-builds .build-hold button[type=submit]{border-color:var(--danger);color:var(--danger)}
-#tab-builds .build-hold button:hover{background:var(--accent-soft)}
-#tab-builds .build-hold button:active{border-color:var(--accent)}
-#tab-builds .build-hold button:focus-visible,#tab-builds .build-hold input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#tab-builds .build-hold button:disabled{opacity:.6;cursor:default}
-#tab-builds .build-hold-confirm label{display:flex;flex-direction:column;gap:4px;margin-top:8px;color:var(--fg-2)}
-#tab-builds .build-hold-confirm input{font:inherit;padding:8px 10px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg);color:var(--fg-1)}
-#tab-builds .build-hold-buttons{display:flex;flex-wrap:wrap;gap:8px}
-@media (max-width:600px){#tab-builds .build-hold-buttons{flex-direction:column}#tab-builds .build-hold button{width:100%}}
-/* The Waiting releases panel: parked releases, each with a countdown and a +5 min button. */
-#tab-builds .build-parked{margin:12px 0;padding:14px 16px;border:var(--border-width) solid var(--warning);border-radius:var(--r-lg);background:color-mix(in srgb,var(--warning) 8%,var(--bg-elev))}
-#tab-builds .build-parked h3{margin:0 0 6px;font-size:1rem;color:var(--warning)}
-#tab-builds .build-parked ul{list-style:none;margin:0;padding:0}
-#tab-builds .build-parked li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:8px 0;border-top:var(--border-width) solid var(--border-soft)}
-#tab-builds .build-parked li:first-child{border-top:0}
-#tab-builds .build-parked strong{flex:1 1 60%;color:var(--fg-1);overflow-wrap:anywhere}
-#tab-builds .build-parked li>span{flex:0 1 100%;order:1;color:var(--fg-2);overflow-wrap:anywhere}
-#tab-builds .build-parked .build-parked-left{order:0;flex:0 0 auto;color:var(--fg-1);font-variant-numeric:tabular-nums}
-#tab-builds .build-parked button{font:inherit;min-height:40px;padding:8px 14px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
-#tab-builds .build-parked button:hover{background:var(--accent-soft)}
-#tab-builds .build-parked button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#tab-builds .build-parked button:disabled{opacity:.6;cursor:default}
-#tab-builds .build-parked p{margin:4px 0;color:var(--fg-2)}
-#tab-builds .build-parked p:empty{display:none}
-/* The Steward card: broker steward incidents as tables on desktop, stacked rows on a phone. */
-#tab-builds .build-steward{margin:12px 0;padding:14px 16px;border:var(--border-width) solid var(--border);border-radius:var(--r-lg);background:var(--bg-elev)}
-#tab-builds .build-steward h3{margin:0 0 6px;font-size:1rem;color:var(--fg-1)}
-#tab-builds .build-steward p{margin:4px 0;color:var(--fg-2);overflow-wrap:anywhere}
-#tab-builds .build-steward-table{width:100%;border-collapse:collapse;margin:10px 0 0;font-size:.9rem}
-#tab-builds .build-steward-table caption{text-align:left;font-weight:600;color:var(--fg-1);padding:0 0 4px}
-#tab-builds .build-steward-table th{text-align:left;font-weight:500;color:var(--fg-3);padding:4px 8px;border-bottom:var(--border-width) solid var(--border-soft)}
-#tab-builds .build-steward-table td{vertical-align:top;padding:6px 8px;color:var(--fg-2);border-top:var(--border-width) solid var(--border-soft);overflow-wrap:anywhere}
-#tab-builds .build-steward-table strong{color:var(--fg-1)}
-#tab-builds .build-steward-sub{display:block;color:var(--fg-3);font-size:.85em}
-#tab-builds .build-steward-flag{display:inline-block;margin-top:2px;padding:0 6px;border:var(--border-width) solid var(--warning);border-radius:var(--r-md);color:var(--warning);font-size:.8em}
-#tab-builds .build-steward-table tr.is-waiting-user td{background:color-mix(in srgb,var(--warning) 10%,transparent)}
-#tab-builds .build-steward-table tr.is-waiting-user td:first-child{box-shadow:inset 3px 0 0 var(--warning)}
-#tab-builds .build-steward a{color:var(--accent)}
-#tab-builds .build-steward a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* A Steward card: a link beside its button, and in the fold how often each kind of problem came up. */
+#tab-builds .bq-steward .bc-body{padding-bottom:16px}
+#tab-builds .bq-link{display:inline-flex;align-items:center;min-height:36px;padding:0 8px;color:var(--fg-2);text-decoration:underline;text-underline-offset:2px}
+#tab-builds .bq-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--r-sm)}
+@media(pointer:coarse){#tab-builds .bq-link{min-height:44px}}
 #tab-builds .build-steward-repeats{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0;padding:0}
 #tab-builds .build-steward-repeats li{padding:2px 8px;border:var(--border-width) solid var(--border-soft);border-radius:var(--r-md);color:var(--fg-2);font-size:.85rem}
 #tab-builds .build-steward-repeats li.is-recurring{border-color:var(--warning);color:var(--fg-1)}
-@media (max-width:640px){
- #tab-builds .build-steward-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
- #tab-builds .build-steward-table,#tab-builds .build-steward-table tbody,#tab-builds .build-steward-table tr,#tab-builds .build-steward-table td{display:block;width:100%}
- #tab-builds .build-steward-table caption{display:block}
- #tab-builds .build-steward-table tr{padding:6px 0;border-top:var(--border-width) solid var(--border-soft)}
- #tab-builds .build-steward-table td{border-top:0;padding:2px 8px}
- #tab-builds .build-steward-table td::before{content:attr(data-label);display:block;color:var(--fg-3);font-size:.8em}
-}
-#tab-builds .build-auditors{max-width:750px;margin:18px auto 0}
+#tab-builds .build-auditors{max-width:1200px;margin:4px auto 0}
 #tab-builds .build-auditors-title{margin:0;font-size:.95rem}
 /* The Auditors disclosure heading: chevron, title, saved count and unsaved note on one wrapping line. */
 #tab-builds .build-auditors-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:44px;list-style:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -506,30 +613,77 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 /* NOW / COMING / RECENT parts (sections.js). Rows are compact; a recent row opens the full card. */
 #tab-builds .bq-saved{margin:0 0 10px;font-size:.85rem;color:var(--fg-3)}
 #tab-builds .bq-head + .bq-head{margin-top:4px}
-#tab-builds .bq-coming,#tab-builds .bq-recent{display:grid;gap:8px;margin-bottom:18px}
-#tab-builds .bq-row{display:grid;gap:3px;width:100%;min-width:0;padding:10px 12px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);font:inherit;text-align:left;-webkit-tap-highlight-color:transparent}
-#tab-builds button.bq-row{cursor:pointer}
-#tab-builds button.bq-row:hover{border-color:var(--accent)}
-#tab-builds button.bq-row:active{background:var(--accent-soft)}
-#tab-builds button.bq-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#tab-builds .bq-row-top{display:flex;align-items:baseline;gap:8px;min-width:0}
-#tab-builds .bq-row-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#tab-builds .bq-row-when{flex:none;font-size:.8rem;color:var(--fg-3)}
-#tab-builds .bq-row-meta{margin:0;font-size:.8rem;color:var(--fg-3);overflow-wrap:anywhere}
-#tab-builds .bq-row-state{margin:0;font-size:.85rem;color:var(--fg-2);overflow-wrap:anywhere}
-#tab-builds .bq-row-glyph{flex:none;font-weight:700}
-#tab-builds .bq-row[data-tone=success] .bq-row-glyph,#tab-builds .bq-coming-row[data-tone=success] .bq-row-state{color:var(--success)}
-#tab-builds .bq-row[data-tone=danger]{border-color:color-mix(in srgb,var(--danger) 55%,var(--border))}
-#tab-builds .bq-row[data-tone=danger] .bq-row-glyph,#tab-builds .bq-row[data-tone=danger] .bq-row-state{color:var(--danger)}
-#tab-builds .bq-dim{opacity:.6}
-#tab-builds .bq-older{justify-self:start;margin:0 0 18px;font:inherit;font-size:.85rem;padding:7px 12px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
-#tab-builds .bq-older:hover{border-color:var(--accent)}
-#tab-builds .bq-older:active{background:var(--accent-soft)}
+#tab-builds .bq-coming-note{margin:0;color:var(--fg-2);overflow-wrap:anywhere}
 #tab-builds .bq-linked{margin-bottom:14px}
-/* A stale progress read: the last known verdict and steps stay, greyed, with the time they were read. */
-#tab-builds .tp-detail.tp-old .tp-stages,#tab-builds .tp-detail.tp-old .tp-totals,#tab-builds .tp-detail.tp-old .tp-steps-foot{opacity:.55}
-#tab-builds .tp-headline[data-tone=old]:not([data-tone=""]){color:var(--fg-3);font-weight:500}
 /* A combined check's parts, under its Before release row. */
 #tab-builds .tp-step-parts{margin:0 0 6px 22px;font-size:.8rem;color:var(--fg-2);overflow-wrap:anywhere}
 #tab-builds .tp-step-parts [data-tone=danger]{color:var(--danger)}
 #tab-builds .tp-step-parts [data-tone=idle]{color:var(--fg-3)}
+
+/* The Host lane's name chip: a shield, the count, and while something is unlocked the time left, as a fill that runs out. */
+#tab-builds .ha-label{position:relative;padding:0;border:none;font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .ha-face{display:flex;align-items:center;gap:5px;width:100%;height:100%;padding:0 9px 0 6px;border-radius:999px;box-sizing:border-box}
+#tab-builds .ha-face.is-fill{position:absolute;inset:0}
+#tab-builds .ha-label[data-open=true] .ha-face{background:color-mix(in srgb,var(--danger) 16%,var(--bg-elev))}
+#tab-builds .ha-label[data-open=true] .ha-face.is-fill{background:color-mix(in srgb,var(--danger) 46%,var(--bg-elev))}
+#tab-builds .ha-label:hover .ha-face:not(.is-fill){background:color-mix(in srgb,var(--fg-1) 9%,var(--bg-tint))}
+#tab-builds .ha-label[data-open=true]:hover .ha-face:not(.is-fill){background:color-mix(in srgb,var(--danger) 26%,var(--bg-elev))}
+#tab-builds .ha-label:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#tab-builds .ha-rest{font-weight:500;font-variant-numeric:tabular-nums}
+#tab-builds .ha-shield{flex:none;width:18px;height:18px;color:var(--success)}
+#tab-builds .ha-shield[data-open=true]{color:var(--danger)}
+#tab-builds .ha-shield svg{display:block;width:100%;height:100%}
+#tab-builds .ha-shield-body{fill:currentColor}
+#tab-builds .ha-shield-mark{fill:none;stroke:var(--bg-0);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+
+/* The window behind the shield. */
+#tab-builds .ha-dialog{box-sizing:border-box;width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 24px);margin:auto;padding:0 16px 16px;overflow:auto;border:var(--border-width) solid var(--border);border-radius:var(--r-lg);background:var(--bg-elev);color:var(--fg-1);font-size:.86rem}
+#tab-builds .ha-dialog::backdrop{background:rgb(0 0 0 / .5)}
+#tab-builds .ha-dialog[open]{display:grid;gap:12px}
+#tab-builds .ha-dialog [hidden]{display:none}
+#tab-builds .ha-dialog p{margin:0;overflow-wrap:anywhere}
+#tab-builds .ha-head{display:flex;align-items:center;gap:9px;margin-right:-12px}
+#tab-builds .ha-head h3{flex:1 1 auto;margin:0;font-size:1.05rem}
+#tab-builds .ha-head .ha-shield{width:24px;height:24px}
+#tab-builds .ha-dialog .ha-close{width:44px;height:52px;padding:0;border:none;background:none;color:var(--fg-1);font-size:22px;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .ha-words{color:var(--fg-2);font-variant-numeric:tabular-nums}
+#tab-builds .ha-meter{height:10px;border-radius:999px;background:color-mix(in srgb,var(--danger) 20%,var(--bg-elev));overflow:hidden}
+#tab-builds .ha-meter i{display:block;height:100%;border-radius:inherit;background:var(--danger)}
+#tab-builds .ha-opener{display:grid;gap:12px}
+#tab-builds .ha-field{display:grid;gap:5px;min-width:0;color:var(--fg-2)}
+#tab-builds .ha-card .ha-field{width:100%;max-width:420px}
+#tab-builds .ha-field input{box-sizing:border-box;width:100%;min-height:44px;padding:8px 12px;font:inherit;font-size:16px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-1);color:var(--fg-1)}
+#tab-builds .ha-field input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#tab-builds .ha-limits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:3px;border-radius:var(--r-md);background:var(--bg-1)}
+#tab-builds .ha-dialog button:not(.ha-close){min-height:44px;padding:6px 14px;font:inherit;font-weight:600;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .ha-dialog .ha-limits button{min-height:40px;padding:6px 2px;border-color:transparent;background:none;color:var(--fg-2)}
+#tab-builds .ha-dialog .ha-limits button[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--fg-1)}
+#tab-builds .ha-dialog button.ha-main,#tab-builds .tp-queue button.is-main{border-color:var(--fg-1);background:var(--fg-1);color:var(--bg-0)}
+#tab-builds .ha-dialog button:not(.ha-main,.ha-close):hover{background:var(--accent-soft)}
+#tab-builds .ha-dialog button.ha-main:hover:not(:disabled),#tab-builds .tp-queue button.is-main:hover:not(:disabled){background:var(--fg-2)}
+#tab-builds .ha-dialog button:focus-visible,#tab-builds .ha-card select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#tab-builds .ha-dialog button:disabled{opacity:.5;cursor:default}
+#tab-builds .ha-help{color:var(--fg-3);font-size:.8rem}
+#tab-builds :is(.ha-dialog,.ha-card) code{padding:1px 6px;border-radius:var(--r-sm);background:var(--bg-1);color:var(--fg-1);overflow-wrap:anywhere}
+#tab-builds .ha-note{color:var(--fg-2)}
+#tab-builds .ha-note:empty{display:none}
+#tab-builds .ha-note[data-tone=danger],#tab-builds .ha-danger{color:var(--danger)}
+#tab-builds .ha-open{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+#tab-builds .ha-open:empty{display:none}
+#tab-builds .ha-open li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:8px;border-top:var(--border-width) solid var(--border-soft);color:var(--fg-2);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#tab-builds .ha-open strong{color:var(--fg-1)}
+#tab-builds .ha-open button{flex:none}
+
+/* A host action that waits: exactly what it does, then the decision. */
+#tab-builds .ha-preview{margin:0;padding:10px 12px;max-height:220px;overflow:auto;border-radius:var(--r-md);background:var(--bg-1);color:var(--fg-1);font-size:.78rem;white-space:pre-wrap;overflow-wrap:anywhere}
+#tab-builds .ha-card .bc-body{padding-bottom:16px}
+#tab-builds .ha-card .tp-queue{gap:10px}
+#tab-builds .ha-card .tp-queue-bar{align-items:center}
+#tab-builds .ha-for{display:inline-flex;align-items:center;gap:6px;color:var(--fg-2)}
+#tab-builds .ha-card select{min-height:36px;padding:6px 8px;font:inherit;font-size:.82rem;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1)}
+@media(pointer:coarse){#tab-builds .ha-card select{min-height:44px}}
+#tab-builds .bq-more .ha-preview{margin:6px 0}
+
+/* A production release: its chip says its version and state in full, and its notes stand above the stages. */
+#tab-builds .qchip-name.qchip-whole{max-width:none}
+#tab-builds .bq-idle .bc-body{padding-bottom:16px}

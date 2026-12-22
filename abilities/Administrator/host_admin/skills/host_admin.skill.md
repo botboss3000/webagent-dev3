@@ -2,7 +2,7 @@
 
 Changes to the server itself go through the root host helper, never through shell or
 file tools. You file a request with `host_admin`; an administrator approves or denies it
-on the Host Admin page (https://dev.webagent.live/app?tab=host-admin). Nothing changes
+on the Builds page (https://dev.webagent.live/app?tab=builds). Nothing changes
 until they do. This ability also owns the build broker tools `build_edit`, `build_release` and `build_status` (calls run as the internal `build_work`) (isolated source
 tasks, checks and releases; see its tool skill). Both are development-server tools and
 never ship in a production release. Editing app code, prompts and configuration stays in

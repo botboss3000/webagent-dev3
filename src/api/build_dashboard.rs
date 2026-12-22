@@ -8,7 +8,7 @@ use crate::tools::administrator::Host;
 #[cfg(test)]
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_administration::dashboard::{
-    CancelRequest, ReconcileRequest, SchedulerRequest, TaskControlRequest,
+    CancelRequest, QueueMoveRequest, ReconcileRequest, SchedulerRequest, TaskControlRequest,
 };
 use webagent_administration_host::dashboard;
 
@@ -21,6 +21,7 @@ pub(super) fn admin_router() -> Router<App> {
         .route("/admin/builds/{job_id}/cancel", post(cancel))
         .route("/admin/builds/{job_id}/reconcile", post(reconcile))
         .route("/admin/builds/{job_id}/extend-park", post(extend_park))
+        .route("/admin/builds/{job_id}/queue", post(queue_move))
         .route("/admin/builds/tasks/{task_id}/control", post(task_control))
         .route("/admin/builds/leftovers/{id}/review", post(review_leftover))
         .route("/admin/production", get(production))
@@ -74,6 +75,17 @@ pub(crate) async fn extend_park(State(app): State<App>, Path(job_id): Path<Strin
     Ok(Json(dashboard::extend_park(&Host(&app), &job_id).await?))
 }
 
+/// The Builds page's queue buttons: move a waiting job, or send a running release back.
+pub(crate) async fn queue_move(
+    State(app): State<App>,
+    Path(job_id): Path<String>,
+    Json(request): Json<QueueMoveRequest>,
+) -> Api {
+    Ok(Json(
+        dashboard::queue_move(&Host(&app), &job_id, &request).await?,
+    ))
+}
+
 pub(crate) async fn task_control(
     State(app): State<App>,
     Path(task_id): Path<String>,
@@ -88,7 +100,7 @@ pub(crate) async fn production(State(app): State<App>) -> Api {
     Ok(Json(dashboard::production(&Host(&app)).await?))
 }
 
-/// A production release decision from the Host Admin page.
+/// A production release decision from the Builds page.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProductionDecision {
@@ -201,9 +213,10 @@ mod tests {
         );
     }
 
-    /// The +5 min on a parked release needs a sign-in and the CSRF token before any broker call.
+    /// The +5 min on a parked release and the queue buttons need a sign-in and the CSRF token
+    /// before any broker call.
     #[tokio::test]
-    async fn extend_park_route_requires_auth_and_csrf() {
+    async fn extend_park_and_queue_routes_require_auth_and_csrf() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let token = uuid();
         let auth_key = format!("auth:{}", digest(&json!(token)));
@@ -214,11 +227,11 @@ mod tests {
             )
             .await
             .unwrap();
-        let path = format!("/api/v3/admin/builds/{}/extend-park", uuid());
-        let request = |cookie: bool, csrf: &str| {
+        let job = uuid();
+        let request = |action: &str, cookie: bool, csrf: &str| {
             let mut builder = Request::builder()
                 .method("POST")
-                .uri(&path)
+                .uri(format!("/api/v3/admin/builds/{job}/{action}"))
                 .header("x-csrf-token", csrf);
             if cookie {
                 builder = builder.header("cookie", format!("v3_session={token}"));
@@ -235,11 +248,16 @@ mod tests {
                     .status()
             }
         };
-        assert_eq!(
-            status(request(false, "expected")).await,
-            StatusCode::UNAUTHORIZED
-        );
-        assert_eq!(status(request(true, "wrong")).await, StatusCode::FORBIDDEN);
+        for action in ["extend-park", "queue"] {
+            assert_eq!(
+                status(request(action, false, "expected")).await,
+                StatusCode::UNAUTHORIZED
+            );
+            assert_eq!(
+                status(request(action, true, "wrong")).await,
+                StatusCode::FORBIDDEN
+            );
+        }
     }
 
     /// The Builds page's task read needs an administrator sign-in: an anonymous read is

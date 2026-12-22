@@ -44,3 +44,7 @@ test('the first page: a phone link with a session opens its chat, desktop shows 
   assert.equal(start('', '#/chat', true), '#/chat');
   assert.equal(start('?session_id=../x', '', true), '#/sessions', 'a malformed id opens nothing');
 });
+
+test('the old Host Admin address opens the Builds page, which holds it now', () => {
+  assert.equal(at('?tab=host-admin').hash, '#/admin/builds');
+});

@@ -1799,7 +1799,7 @@ release can be cancelled like a queued one.
 
 `production.py` publishes the app to the public repository `botboss3000/webagent`. Any agent
 (build_work `production_request`) or the operator (`buildctl production request [--bump
-patch|minor|major] [--notes TEXT]`) asks; only an administrator's Approve on the Host Admin page
+patch|minor|major] [--notes TEXT]`) asks; only an administrator's Approve on the Builds page
 starts it (the app's `v3_production_decide`; the operator cannot approve). One release runs at a
 time and is not a queue job: dev releases keep building beside it. While one runs, the host
 helper counts it as busy, so a `broker_install` drains and waits for it like a running job.
@@ -1824,7 +1824,7 @@ one to the chat that requested the release as a background notice; releases the 
 requests have no requesting chat. Operators follow one with `buildctl production watch <id>`
 (local: `tools/broker-monitor.py --production <id>`): it prints new stages and events and exits
 0 when published, 1 when failed, denied or interrupted, and 4 on an alert (relaunch to go on
-following). The Host Admin page shows every release's stage table. The tag is pushed on its
+following). The Builds page shows every release's stage table. The tag is pushed on its
 own, after `main`, so the production repository's macOS workflow starts on it.
 
 **Where it builds, and limits.** The installation JSON's `scheduler` may set:
@@ -2115,7 +2115,7 @@ running or decision-waiting job, up to `DASHBOARD_TASK_JOBS` (10) jobs of each t
 one, the newest job of each other open task, and the newest `DASHBOARD_RECENT_RELEASES` (3)
 finished releases of other tasks (a check alone is not a release). `older` is a light index of
 the next `DASHBOARD_OLDER_INDEX` (30) finished releases (identity, state, times, names, first
-reason line) for "See older builds"; any job stays readable by ID through `v3_build_result`.
+reason line) for the Older chip of the Recent lane; any job stays readable by ID through `v3_build_result`.
 Job rows carry a log excerpt only while live, and check rows name their `check_task`,
 `feature_profile` and `test_filter` (true/false). `resources` leaves out the per-phase rows and
 profiles (`phase_count` remains; the scheduler `resources` action returns them), and the steward
@@ -3319,6 +3319,35 @@ appended to the job's `queue_moves` (who, session, agent or not, place, target, 
 IDs, outcome; newest 20 kept). Each other session whose jobs were passed gets one board note naming
 who moved which job where and why, and the owning task of a job someone else moved or bumped gets
 one note too. `wait_cycles` counts a queued job as ahead in the same start order.
+
+On the Builds page an open build card has the buttons First, Up, Down and Last for a waiting job and
+"Send back to the queue" for a running release (`web/admin/pages/builds/queue-order.js`, app route
+`POST /api/v3/admin/builds/{job_id}/queue`). `v3_build_dashboard` tells it what is possible: a queued
+job's `queue_place` (1 starts first; none for the release of a live broker install), and a running
+`build_deploy`'s `bump`: `available` (the checks of `queue_bump` pass now) and `requested`.
+
+### Resource history
+
+The Builds page draws CPU use, available RAM, memory pressure and disk over time, and what each lane
+worked on (`resources.History`, `host.activity_lanes`).
+
+- Last half hour: one reading per 15 s, 120 at most, kept in memory. `v3_build_dashboard` sends it as
+  `resources.host_history`: `step_seconds`, `until` (the newest reading) and the lists `cpu`,
+  `available`, `memory` and `disk`, oldest first, null for a missed reading. `resources.host.cpu_percent`
+  is the use of all CPUs together over the last 15 s, from `/proc/stat`.
+- Saved: one line a minute with the average, lowest and highest of each, in
+  `<state_root>/scheduler/history/<UTC day>.jsonl` (about 150 KB a day), kept for 30 days
+  (`History.KEEP_DAYS`). A restart fills the half hour from it. A failure to save never stops the
+  resource controller.
+- Scheduler action `resource_history` with `from` and `to` (whole epoch seconds; administrators only)
+  answers `from`, `step_seconds`, `earliest` and, for each measure, `avg`, `low` and `high` lists of at
+  most about 290 steps, null where nothing was saved, plus `activity`. It is answered before the broker
+  lock.
+- Lane times: `resources.broker_activity` (the last 24 hours) and `activity` hold `since` (the oldest
+  record) and `lanes` with `[start, end]` pairs for `production`, `full`, `ui`, `plugins`, `broker` and
+  `checks`, end null while the work goes on. They come from the job and production release records, so
+  time before this shipped shows too. Time parked for an audit does not count, and a merged build counts
+  once.
 
 ### Re-merge after each release
 

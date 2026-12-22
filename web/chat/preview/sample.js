@@ -146,11 +146,11 @@ const PANEL_PARTS = {
       title: 'Agent form', data: { prompt: 'This is a form panel.', fields: [{ name: 'email', label: 'Email', type: 'text', required: true },
         { name: 'note', label: 'Note', type: 'text' }] }, lifecycle: {} } }],
   }),
-  // A host request is decided on the Host Admin page; in the chat the agent reports it waiting.
+  // A host request is decided on the Builds page; in the chat the agent reports it waiting.
   host: () => ({
-    messages: [message(8, 'assistant', 'This message files a host request: the status panel below shows it waiting for an administrator on the Host Admin page.', { run_id: 'pr3' })],
+    messages: [message(8, 'assistant', 'This message files a host request: the status panel below shows it waiting for an administrator on the Builds page.', { run_id: 'pr3' })],
     components: [{ revision: 2, run_id: 'pr3', created_at: T, after_seq: 8, component: { id: 'p_host', type: 'status', authority: 'display_only',
-      title: 'Host request', data: { sections: [{ label: 'Action', value: 'Restart webagent-dev-v3' }, { label: 'Status', value: 'Waiting for approval on Host Admin' }] }, lifecycle: {} } }],
+      title: 'Host request', data: { sections: [{ label: 'Action', value: 'Restart webagent-dev-v3' }, { label: 'Status', value: 'Waiting for approval on Builds' }] }, lifecycle: {} } }],
   }),
   // The sign-in panel itself is a dialog (preview.js opens it); the message sits behind it.
   signin: () => ({
