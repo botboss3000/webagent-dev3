@@ -84,6 +84,12 @@ class HelperTests(unittest.TestCase):
         self.helper.handle(ROOT, {"op": "allow", "session": "*", "seconds": 600, "admin": "host:ar"})  # page-wide
         self.assertEqual(("done", "done"), (app("s9")["state"], self.request()["state"]))
         self.assertIn("*", self.helper.handle(APP, {"op": "list"})["windows"])
+        # The page's time bar: when each live window was opened, never for one that ended.
+        opened = self.now
+        self.now += 60
+        self.assertEqual({"*": opened}, self.helper.handle(APP, {"op": "list"})["window_starts"])
+        self.helper.handle(ROOT, {"op": "allow", "session": "*", "seconds": 0, "admin": "host:ar"})
+        self.assertEqual({}, self.helper.handle(APP, {"op": "list"})["window_starts"])
         with self.assertRaises(ValueError):
             self.helper.handle(ROOT, {"op": "allow", "session": "s1", "seconds": 86401, "admin": "host:ar"})
 

@@ -6,7 +6,7 @@ const incident = (over = {}) => ({id: 'i1', rule: 'wait_other', title: 'Waiting 
   task_session: 'Build chat', task_session_id: 's1', waited_seconds: 300, waiting_on_user: false,
   steward_action: null, steward_session_id: null, cause: null, fix_task: null, fix_commit: null, ...over});
 
-test('no steward key means no card', () => {
+test('no steward key means no lane', () => {
   assert.equal(stewardModel({jobs: []}), null);
   assert.equal(stewardModel(null), null);
 });
@@ -26,7 +26,7 @@ test('open incidents list waiting-on-user first, then the longest wait', () => {
       incident({id: 'c', waited_seconds: 600})], recent_closed: [], repeats: {}}});
   assert.deepEqual(model.open.map(i => i.id), ['b', 'a', 'c']);
   assert.equal(model.summary.longest_wait, '1h 5m');
-  assert.equal(model.open[0].action, '—');
+  assert.equal(model.open[0].action, '');
   assert.equal(model.open[0].rule, 'Waiting on another task');
 });
 
@@ -43,5 +43,5 @@ test('repeats count per rule, most recurring first, zeros dropped', () => {
   const model = stewardModel({steward: {repeats: {queued_idle: 1, stage_stalled: 4, timer_missed: 0, odd_rule: 2}}});
   assert.deepEqual(model.repeats.map(r => [r.label, r.count]), [['Stage stalled', 4], ['odd_rule', 2], ['Queued but idle', 1]]);
   assert.equal(ruleLabel('provider_error'), 'Provider error');
-  assert.equal(ruleLabel('uncertain_hold'), 'Uncertain release holds the queue');
+  assert.equal(ruleLabel('uncertain_hold'), 'Release to settle');
 });

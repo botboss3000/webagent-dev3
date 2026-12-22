@@ -1,12 +1,12 @@
 'use strict';
 import {plainPhase} from './card-detail.js';
 // The Builds page in three parts: NOW (running or waiting jobs), COMING (open broker tasks with no
-// job running or queued) and RECENT (the last finished releases). Pure functions; builds.js draws them.
+// job running or queued) and RECENT (the finished releases, newest first). Pure functions; builds.js draws them.
 
 const STOPPED = new Set(['failed', 'cancelled', 'stale', 'uncertain', 'interrupted']);
 const FINISHED = status => status === 'completed' || STOPPED.has(status);
-export const RECENT_RELEASES = 3;
-export const OLDER_PAGE = 10;
+// How many finished releases the Recent lane shows, and adds each time.
+export const RECENT_PAGE = 10;
 export const IDLE_DIM_SECONDS = 86400;
 
 // A check job of the broker (any `buildctl check`), as opposed to a release.
@@ -45,9 +45,7 @@ export function splitSections(groups, tasks = [], now = Date.now() / 1000) {
     if (release) releases.push({group, release, finished: release.finished_at || release.created_at || 0});
   }
   releases.sort((a, b) => b.finished - a.finished);
-  const recent = releases.slice(0, RECENT_RELEASES)
-    .sort((a, b) => Number(b.release.status !== 'completed') - Number(a.release.status !== 'completed') || b.finished - a.finished);
-  return {now: live, place, coming, recent, older: releases.slice(RECENT_RELEASES)};
+  return {now: live, place, coming, recent: releases};
 }
 
 // One COMING row: what the task changes and where it stands, in plain words.
@@ -70,19 +68,19 @@ export function comingRow(task, group, now) {
     jobId: last?.job_id || null};
 }
 
-// Where an open task stands, from its broker state and its newest job.
+// Where an open task stands, from its broker state and its newest job: a short `word` for its strip and the whole `text`.
 export function comingState(task, last) {
-  if (task.state === 'orphaned') return {tone: 'danger', text: 'Owner stopped sending keep-alives'};
-  if (task.state === 'waiting_install' || task.install_waiting) return {tone: 'progress', text: 'Waiting for an install turn'};
+  if (task.state === 'orphaned') return {tone: 'danger', word: 'Session gone', text: 'Owner stopped sending keep-alives'};
+  if (task.state === 'waiting_install' || task.install_waiting) return {tone: 'progress', word: 'Waiting to install', text: 'Waiting for an install turn'};
   if (last && STOPPED.has(last.status) && !isCheck(last)) {
-    return {tone: 'danger', text: 'Parked after a failed release' + (last.reason ? ': ' + firstLine(last.reason) : '')};
+    return {tone: 'danger', word: 'Release failed', text: 'Parked after a failed release' + (last.reason ? ': ' + firstLine(last.reason) : '')};
   }
-  if (last && isCheck(last) && last.status === 'completed') return {tone: 'success', text: 'Checks passed, ready to release'};
+  if (last && isCheck(last) && last.status === 'completed') return {tone: 'success', word: 'Ready to release', text: 'Checks passed, ready to release'};
   if (last && isCheck(last) && STOPPED.has(last.status)) {
-    return {tone: 'danger', text: 'Last check failed' + (last.reason ? ': ' + firstLine(last.reason) : '')};
+    return {tone: 'danger', word: 'Check failed', text: 'Last check failed' + (last.reason ? ': ' + firstLine(last.reason) : '')};
   }
-  if (last && !isCheck(last) && last.status === 'completed') return {tone: 'success', text: 'Released; not yet closed'};
-  return {tone: 'idle', text: 'Editing'};
+  if (last && !isCheck(last) && last.status === 'completed') return {tone: 'success', word: 'Released, still open', text: 'Released; not yet closed'};
+  return {tone: 'idle', word: 'Editing', text: 'Editing'};
 }
 
 export function firstLine(text) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {splitSections, checkName, comingState, receiptStages, combinedParts, RECENT_RELEASES} from './sections.js';
+import {splitSections, checkName, comingState, receiptStages, combinedParts} from './sections.js';
 
 const NOW = 1_800_000_000;
 const group = (task, jobs) => {
@@ -22,7 +22,7 @@ test('only running and queued jobs hold a place in line; a decision or a finishe
   assert.equal(parts.place.get('d'), undefined);
 });
 
-test('recent keeps the last three finished releases, a failure first; checks alone do not count', () => {
+test('recent holds the finished releases, newest first; checks alone do not count', () => {
   const groups = [
     group('ok1', [job('r1', 'completed', {finished_at: NOW - 100})]),
     group('ok2', [job('r2', 'completed', {finished_at: NOW - 200})]),
@@ -30,9 +30,7 @@ test('recent keeps the last three finished releases, a failure first; checks alo
     group('old', [job('r4', 'completed', {finished_at: NOW - 400})]),
     group('checks', [job('k1', 'completed', {operation: 'check', check_task: 'test', finished_at: NOW - 50})])];
   const parts = splitSections(groups, [], NOW);
-  assert.equal(parts.recent.length, RECENT_RELEASES);
-  assert.deepEqual(parts.recent.map(item => item.release.job_id), ['r3', 'r1', 'r2']);
-  assert.deepEqual(parts.older.map(item => item.release.job_id), ['r4']);
+  assert.deepEqual(parts.recent.map(item => item.release.job_id), ['r1', 'r2', 'r3', 'r4']);
 });
 
 test('a failed release with a live retry shows once, on its task card in Now, not among recent releases', () => {
@@ -41,7 +39,7 @@ test('a failed release with a live retry shows once, on its task card in Now, no
   const parts = splitSections(groups, [], NOW);
   assert.deepEqual(parts.now.map(item => item.key), ['fix']);
   assert.deepEqual(parts.now[0].jobs.map(item => item.job_id), ['retry', 'failed']);
-  assert.deepEqual([...parts.recent, ...parts.older].map(item => item.release.job_id), ['r1']);
+  assert.deepEqual(parts.recent.map(item => item.release.job_id), ['r1']);
 });
 
 test('coming lists open tasks with nothing running, newest activity first, and dims a task idle over a day', () => {

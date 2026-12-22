@@ -40,7 +40,7 @@ These have no approval card and no owner to ask; they are what you resolve.
   the job is still queued afterwards, the reply's `status` and `waiting_reason` say why;
   record that and open a fix task when it repeats.
 - A stopped cleanup timer (`timer_missed`): request Host Admin `unit_restart` for its unit.
-  The Host Admin page decides it under the user's approval window; you never decide it.
+  The Builds page decides it under the user's approval window; you never decide it.
   Record the request with `action: "record"`.
 - After acting, tell the task's owner what you did (board note with `note_owner`);
   `resubmit_check` already does this.
@@ -75,7 +75,7 @@ same cause, add the new incident to its board and `link_fix` it to that task ins
 ## Never
 
 - Approve, deny or open-for-someone any approval card. Broker installs are approved by
-  the user on the Host Admin page.
+  the user on the Builds page.
 - Force an install over another task's change.
 - Cancel, abandon, take over or edit another session's task.
 - Change any agent's model or backup model.

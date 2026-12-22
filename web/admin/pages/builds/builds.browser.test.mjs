@@ -31,7 +31,7 @@ const models={
 };
 let config={_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-c',docs:''};
 let digest='digest-1';
-// The Steward card's data: one open incident, one waiting on the user, one closed, and repeats.
+// The Steward lane's data: one open incident, one waiting on the user, one closed, and repeats.
 const steward={summary:{open:2,longest_wait_seconds:3900,runs_active:1,waiting_on_user:1},
  open:[{id:'i-a',rule:'stage_stalled',title:'Compile stage silent for 40 min with a long title that must wrap on a phone',task:'very-long-task-label-for-wrapping-checks',task_session:'Build chat',waited_seconds:3900,waiting_on_user:false,steward_action:'Nudged the owner',steward_session_id:'st-1'},
   {id:'i-b',rule:'approval_waiting',title:'Approval card open',task:'task-b',task_session:'Other chat',waited_seconds:120,waiting_on_user:true,steward_action:null,steward_session_id:null}],
@@ -109,7 +109,7 @@ const auditStyle=page=>page.evaluate(()=>{
  const rows=[...document.querySelectorAll('#tab-builds .build-auditors .cfr-row')];
  const selects=[...document.querySelectorAll('#tab-builds .build-auditors select')];
  const save=document.querySelector('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary');
- // Each control is scrolled into view first, so cards above it (the Steward card) never push it off screen.
+ // Each control is scrolled into view first, so what stands above it never pushes it off screen.
  const box=element=>{element.scrollIntoView({block:'center'});const r=element.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
   hit:(()=>{const x=r.left+r.width/2,y=r.top+r.height/2;const found=document.elementFromPoint(x,y);return found===element||element.contains(found);})()};};
  const warning=[...document.querySelectorAll('#tab-builds .build-auditor-warning')].find(w=>!w.hidden);
@@ -172,30 +172,26 @@ try{
    assert.ok(style.warning.color&&style.warning.color!=='rgba(0, 0, 0, 0)'&&style.warning.color!=='transparent','the warning has a painted colour');
    assert.equal(style.warning.left>=-0.5&&style.warning.right<=style.innerWidth+0.5,true,'the warning wraps inside the viewport');
    assert.ok(style.fg,'the design tokens are loaded');
-   // The Steward card and its Open/Closed sections start collapsed; clicking each heading opens it.
-   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-steward details')].map(d=>d.dataset.fold+':'+d.open)),['card:false','open:false','closed:false']);
-   for(const name of ['card','open','closed']){await page.locator('#tab-builds .build-steward details[data-fold="'+name+'"] > summary').click();}
-   assert.equal(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-steward details')].every(d=>d.open)),true);
-   // The Steward card shows near the top: waiting-on-user first, a chat link, the closed fix and repeats.
-   const card=await page.evaluate(()=>{const c=document.querySelector('#tab-builds .build-steward');const r=c.getBoundingClientRect();
-    const rows=[...c.querySelectorAll('tbody tr')];const td=rows[0]?.querySelector('td');
-    return {hidden:c.hidden,text:c.innerText,first:rows[0]?.dataset.incident,firstWaiting:rows[0]?.classList.contains('is-waiting-user'),
-     href:c.querySelector('a')?.getAttribute('href'),left:r.left,right:r.right,display:td?getComputedStyle(td).display:''};});
-   assert.equal(card.hidden,false);
-   assert.equal(card.first,'i-b');
-   assert.equal(card.firstWaiting,true);
-   assert.equal(card.href,'/app?session=st-1');
-   assert.match(card.text,/2 open · longest wait 1h 5m · 1 steward run active/);
-   assert.match(card.text,/stale claim/);
-   assert.match(card.text,/abcdef01/);
-   assert.match(card.text,/Queued but idle ×3/);
-   assert.equal(card.left>=-0.5&&card.right<=style.innerWidth+0.5,true,'the steward card stays inside the viewport');
-   assert.equal(card.display,mobile?'block':'table-cell','phone stacks rows; desktop keeps a table');
-   // A finished release is one compact Recent row; tapping it opens the full card.
-   await page.waitForFunction(()=>document.querySelector('#tab-builds .bq-recent-row, #tab-builds .build-card.task-panel'));
-   assert.equal(await page.evaluate(()=>{const row=document.querySelector('#tab-builds .bq-recent-row');
-    if(row)row.click();return document.querySelector('#tab-builds .tp-pos')?.textContent||'';}),'',
-    'a finished card shows no queue position');
+   // The Steward lane: waiting on the user first; its name opens every card, with the steward's chat, and shuts them again.
+   await page.waitForSelector('#tab-builds .qstrip[data-lane=steward]');
+   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .qstrip[data-lane=steward] .qchip')].map(c=>c.dataset.job+' '+c.dataset.tone)),['steward:i-b danger','steward:i-a warning']);
+   await page.locator('#tab-builds .qlane[data-all=steward]').click();
+   const stuck=await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .bq-steward')].map(c=>{const r=c.getBoundingClientRect();
+    return {text:c.innerText,href:c.querySelector('.bq-link')?.getAttribute('href')||'',left:r.left,right:r.right,inner:c.scrollWidth<=c.clientWidth+1};}));
+   assert.equal(stuck.length,2);
+   assert.match(stuck[0].text,/Waiting on you[\s\S]*Awaiting approval[\s\S]*Nothing yet/);
+   assert.match(stuck[1].text,/Blocked for[\s\S]*Stage stalled[\s\S]*by Build chat[\s\S]*Nudged the owner[\s\S]*Compile stage silent/);
+   assert.deepEqual(stuck.map(card=>card.href),['','/app?session=st-1']);
+   for(const card of stuck)assert.equal(card.left>=-0.5&&card.right<=style.innerWidth+0.5&&card.inner,true,'a Steward card stays inside the viewport');
+   await page.locator('#tab-builds .qlane[data-all=steward]').click();
+   assert.equal(await page.locator('#tab-builds .bq-steward').count(),0);
+   // The closed ones and the repeats fold at the bottom.
+   const past=page.locator('#tab-builds .build-retained',{hasText:'Steward, last 24 hours'});
+   await past.locator('summary').click();
+   assert.match(await past.innerText(),/stale claim[\s\S]*abcdef01[\s\S]*Queued but idle ×3/);
+   await past.locator('summary').click();
+   // A finished release is a chip of the Recent lane; tapping it opens the full card.
+   await page.locator('#tab-builds .qstrip[data-lane=recent] .qchip').first().click();
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-card.task-panel'));
    // A stage with no auditor leaves no mark on the task card, even from an older job that carries one.
    assert.equal(await page.locator('#tab-builds .tp-audit-skipped').count(),0);

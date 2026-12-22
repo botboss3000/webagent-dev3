@@ -69,7 +69,7 @@ Each socket authenticates its peer by `SO_PEERCRED` uid and grants per-uid opera
   `build_work`. Both run only when the agent's owner and the caller are administrators
   (TOOL-3). The app passes `administrator: true` in the broker's trusted identity for such a
   caller.
-- **Administrator (human)**: approves host requests on the Host Admin page (admin cookie, CSRF,
+- **Administrator (human)**: approves host requests on the Builds page (admin cookie, CSRF,
   Origin; HOSTACT-2), using the host approval passphrase for root-equivalent actions
   (HOSTACT-3, HOSTACT-5).
 - **Operator**: anyone with `ar`'s SSH key (the T480 control project, Claude Code, Codex,
@@ -98,7 +98,8 @@ inside a live allow window (HOSTACT-1).
 Root-equivalent actions need the passphrase from the app unless an allow window covers the
 request. Windows are opened by the profile's `window_openers` (dev: `app` with the passphrase,
 `host` over SSH), last at most 24 h, never cover boot, disk or grant actions (HOSTACT-4), and
-are shown and logged (HOSTACT-6). While an allow-all window (`session: "*"`) is live, any
+are shown and logged (HOSTACT-6); the helper's `list` answer gives each one's end (`windows`) and
+start (`window_starts`) for the time bar on the Builds page. While an allow-all window (`session: "*"`) is live, any
 administrator agent's root-equivalent requests run without a prompt; this is an accepted risk
 (security spec section 6). Agents never approve their own requests, and neither do operator
 agents: decisions belong to the human administrator.
@@ -149,9 +150,9 @@ which answers only uid 1100 (the app). The sidebar can step up from the checkout
 
 ### Sidebar browsing and editing (`files_grant`)
 
-- The first request outside the checkout files a `files_grant` on Host Admin and the page says
+- The first request outside the checkout files a `files_grant` on the Builds page (Host lane) and the page says
   it is waiting. Approval needs the host approval passphrase every time; no allow window covers
-  it. The approver sets its length (1 h default, 24 h maximum); Host Admin revokes it without
+  it. The approver sets its length (1 h default, 24 h maximum); the Builds page revokes it without
   the passphrase. Live grants: `/var/lib/webagent-host/file-grants.json`.
 - Operations: `tree` (at most 2000 entries, hidden files on request), `read` and `write` (files
   up to 1 MB; a write states the digest it read, so a changed file is not overwritten),
@@ -168,7 +169,7 @@ which answers only uid 1100 (the app). The sidebar can step up from the checkout
   (`webagent-dev3/runtime`), `/proc`, `/sys`, `/dev`, the checkout by its real path (open it as
   `/live-checkout`), and deleting or moving a folder that contains any of them.
 - Every write, create, rename and delete is logged to `/var/lib/webagent-host/files-log.jsonl`
-  and shown on Host Admin. Reads are not logged.
+  and shown on the Builds page. Reads are not logged.
 
 ### Terminals (`terminal_grant`)
 

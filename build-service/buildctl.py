@@ -948,7 +948,7 @@ def main():
                                "checks-task TASK: only that task's checks (measurements before it goes on)")
     sidekick.add_argument("task",nargs="?")
     sidekick.add_argument("--reason",default="")
-    prod=commands.add_parser("production",help="production releases: request one (approved on the Host Admin page), list, status, "
+    prod=commands.add_parser("production",help="production releases: request one (approved on the Builds page), list, status, "
         "or watch one (exits 0 published, 1 failed/denied/interrupted, 4 on an alert: slow stage, sidekick fallback, installers failed)")
     prod.add_argument("action",choices=("request","list","status","watch"))
     prod.add_argument("release_id",nargs="?")
