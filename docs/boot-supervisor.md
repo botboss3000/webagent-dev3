@@ -36,10 +36,16 @@ supervision remains outside this conversion. Desired/manual/uncertain state is s
 before effects. A changed container identity/start generation aborts the effect.
 Three recoveries per hour trigger a manual guard; sustained healthy recovery clears
 attempts after one 120-second deadline. Docker transport faults use a 30-second retry.
-Broker jobs conservatively fence autonomous effects until terminal. Manual
-Start/Stop/Restart is fenced only by the effects lease below, which the broker holds from
-deploy admission through its health checks, so queued jobs and checks never block it; a
-refusal names the deploying job. A protected
+Automatic recovery and manual Start/Stop/Restart are fenced only by the effects lease below
+(since broker task boot-auto-recovery; before it any unfinished job held automatic recovery back, so an app that hung
+while the queue was busy was not restarted). While any job is running the unhealthy grace before a restart is
+180 s instead of 45 s (an unreadable job receipt counts as running), so a server slowed by compiling is not
+restarted in a loop; three recoveries per hour still trigger the manual guard. `adoption.json` records
+`recovery` (on, waiting for a named deploy, guarded, paused, off, with a reason) and Host Admin shows it as the
+Boot recovery card (host helper `list` reply `boot`, administrators only). `tests/test_boot_supervisor.py`
+`LeaseHoldersTests` lists every build-service call that stops, starts, renames, removes, kills or updates a
+container, so a new one cannot bypass the lease unreviewed. The broker holds the lease from
+deploy admission through its health checks; a refused manual action names the deploying job. A protected
 effects.lock lease also serializes host recovery/manual actions with broker catalog
 switches and container deployment/rollback, closing the admission race. Host adapters
 are installed as reviewed immutable broker modules; their permissions and root run

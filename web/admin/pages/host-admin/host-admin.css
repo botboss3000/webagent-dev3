@@ -70,3 +70,6 @@
 #tab-host-admin .tp-stage-failed,#tab-host-admin .tp-stage-failed .tp-state{color:var(--danger);font-weight:600}
 #tab-host-admin .tp-stage-upcoming{color:var(--fg-3)}
 @media(max-width:600px){#tab-host-admin .tp-stage{grid-template-columns:1.4em minmax(0,1fr) 4.6em 5.6em 4.8em;gap:6px}}
+#tab-host-admin .host-boot{display:grid;gap:6px;min-width:0;padding:10px 14px;border:var(--border-width) solid var(--border);border-left-width:4px;border-left-color:var(--success,var(--accent));border-radius:var(--r-lg);background:var(--bg-elev)}
+#tab-host-admin .host-boot[data-state=waiting],#tab-host-admin .host-boot[data-state=off]{border-left-color:var(--warning)}
+#tab-host-admin .host-boot[data-state=guarded],#tab-host-admin .host-boot[data-state=paused],#tab-host-admin .host-boot[data-state=unknown]{border-left-color:var(--danger)}

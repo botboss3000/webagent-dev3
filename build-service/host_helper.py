@@ -417,6 +417,25 @@ class Helper:
     def boot_home(self):
         return Path(self.build_config()["install_root"]).parent / "boot-supervisor"
 
+    def boot_recovery(self):
+        """The boot host's automatic recovery state for Host Admin, from its adoption.json:
+        known state words only, short reasons, "unknown" when the file is missing or unreadable."""
+        states = {"on", "waiting", "guarded", "paused", "off"}
+        def clean(value):
+            state = value.get("state") if isinstance(value, dict) else None
+            reason = value.get("reason") if isinstance(value, dict) else None
+            return {"state": state if state in states else "unknown",
+                    "reason": reason[:200] if isinstance(reason, str) else ""}
+        try:
+            raw = (self.boot_home() / "adoption.json").read_bytes()
+            if len(raw) > 65536: raise ValueError("adoption bounds")
+            recovery = json.loads(raw).get("recovery")
+            if not isinstance(recovery, dict): raise ValueError("no recovery")
+        except (OSError, ValueError, AttributeError, KeyError):
+            return {"state": "unknown", "reason": "boot host state unreadable", "services": {}}
+        services = recovery.get("services") if isinstance(recovery.get("services"), dict) else {}
+        return {**clean(recovery), "services": {str(k)[:80]: clean(v) for k, v in list(services.items())[:8]}}
+
     def boot_unit(self):
         return "webagent-boot-" + self.build_config()["instance"] + ".service"
 
@@ -1408,7 +1427,7 @@ class Helper:
             return {"pending": pending, "recent": recent, "windows": self.windows(),
                     "window_openers": self.profile["window_openers"], "approvers": self.profile["approvers"],
                     "file_grants": self.grants("files_grant"), "terminal_grants": self.grants("terminal_grant"),
-                    "file_log": self.file_log(50)}
+                    "file_log": self.file_log(50), "boot": self.boot_recovery()}
         # Root is the host operator over SSH (sudo): its decisions and windows never pass through the app.
         if op == "decide" and (app or root):
             return self.decide(message, "app" if app else "host")

@@ -196,7 +196,7 @@ class Host:
         self.state=bounded_json(self.path) if self.path.exists() else {"version":1,"services":{},"pending":True}
         if self.state.get("version")!=1:raise ValueError("Boot host state version")
         for name in self.names:self.state["services"].setdefault(name,{"desired":True,"uncertain":False,"attempts":[],"after":0,"unhealthy_since":None,"healthy_since":None})
-        self.observations={};self.paused=True;self.deadline=None
+        self.observations={};self.paused=True;self.deadline=None;self.waiting=None
         self.host_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     @contextlib.contextmanager
     def effect_lease(self):
@@ -210,40 +210,61 @@ class Host:
         """Revalidate authority under the shared lease before durably admitting a recovery."""
         try:
             with self.effect_lease():
-                if self.busy() or not self.engine.adopt() or self.engine.identity!=generation:return
+                # Fenced by the lease alone, like manual actions: every broker path that changes the
+                # app containers holds it (tests/test_boot_supervisor.py LeaseHoldersTests).
+                if not self.engine.adopt() or self.engine.identity!=generation:return
                 rt=self.state["services"][name]
+                if not rt["desired"]:return  # a Stop landed after the plan: nothing to recover
                 rt["attempts"].append(wall);rt["after"]=wall+30000;rt["uncertain"]=True
                 atomic(self.path,self.state)
                 try:self.docker.action(name,operation,observation);rt["uncertain"]=False
                 except (OSError,RuntimeError,http.client.HTTPException):pass
         except BlockingIOError:
             # A real fault was ready while deployment held its lease: one bounded retry.
+            self.waiting=self.deploying()
             self.deadline=min(self.deadline or time.monotonic()*1000+1000,time.monotonic()*1000+1000)
-    def busy(self):
-        """Any unfinished broker release fences autonomous container effects."""
+    def loaded(self):
+        """A job is running (a compile or release loads the server): health checks may be slow.
+        An unreadable receipt counts as running, so it lengthens the grace instead of blocking."""
         for path in Path(self.cfg["state_root"]).glob("*.json"):
             if path.name=="maintenance.json":continue
-            try:
-                job=json.loads(path.read_bytes())
-                if job.get("job_id") and job.get("status") not in TERMINAL:return True
+            try:job=json.loads(path.read_bytes())
             except (OSError,ValueError):return True
+            if job.get("job_id") and job.get("status")=="running":return True
         return False
+    def recovery(self):
+        """Why automatic recovery would or would not act now, for Host Admin."""
+        def one(rt,o,wall):
+            if not rt["desired"]:return "off","stopped by an administrator"
+            if self.paused:return "paused","boot planner unavailable"
+            if rt["uncertain"]:return "guarded","last action uncertain: use Start or Restart"
+            if len([t for t in rt["attempts"] if wall-t<3600000])>=3:return "guarded","3 recoveries in the last hour: use Start or Restart"
+            if self.waiting:return "waiting","a release is replacing containers ("+self.waiting+")"
+            return "on",""
+        wall=time.time()*1000;services={}
+        for name in self.names:
+            state,reason=one(self.state["services"][name],self.observations.get(name,{}),wall)
+            services[name]={"state":state,"reason":reason}
+        order=["paused","waiting","guarded","off","on"]
+        overall=min((v for v in services.values()),key=lambda v:order.index(v["state"])) if services else {"state":"unknown","reason":""}
+        return {"state":overall["state"],"reason":overall["reason"],"services":services}
     def snapshot(self):
         return {"version":1,"mode":"live","revision":self.engine.revision,
             "host_sha256":self.host_sha256,"required":self.engine.required,
             "controls_revision":self.engine.control_revision,"component_paused":self.paused,
             "pending":self.state["pending"],"services":{name:{**self.state["services"][name],
             "observation":self.observations.get(name,{})} for name in self.names},
-            "artifact_sha256":self.engine.identity[0] if self.engine.identity else None}
+            "artifact_sha256":self.engine.identity[0] if self.engine.identity else None,
+            "recovery":self.recovery()}
     def reconcile(self,now=None):
         """Retain pending input while unavailable; fresh host predicates fence restored effects."""
         now=time.monotonic()*1000 if now is None else now
-        wall=time.time()*1000;self.deadline=None;self.state["pending"]=True
+        wall=time.time()*1000;self.deadline=None;self.state["pending"]=True;self.waiting=None
         available=False
         try:available=self.engine.adopt()
         except (OSError,ValueError,KeyError):self.engine.retire();self.deadline=now+30000
         self.paused=not available
-        busy=self.busy()
+        grace=180000 if self.loaded() else 45000
         projection=[]
         for name in self.names:
             rt=self.state["services"][name]
@@ -261,11 +282,11 @@ class Host:
                 if rt["unhealthy_since"] is None:rt["unhealthy_since"]=wall
             else:rt["unhealthy_since"]=None
             # Wall-clock deadlines survive host restarts; projection uses monotonic time.
-            due=max(rt["after"],(rt["unhealthy_since"] or 0)+45000 if unhealthy else 0)
+            due=max(rt["after"],(rt["unhealthy_since"] or 0)+grace if unhealthy else 0)
             recent=[t for t in rt["attempts"] if wall-t<3600000]
             state="unknown" if o.get("unknown") else "missing" if not o.get("exists") else "restarting" if o.get("restarting") else "running" if o.get("running") else "stopped"
             projection.append({"state":state,"unhealthy":unhealthy,
-                "eligible":rt["desired"] and not rt["uncertain"] and len(recent)<3 and not busy,
+                "eligible":rt["desired"] and not rt["uncertain"] and len(recent)<3,
                 "dependency_ready":True,"safe_after_ms":int(now+max(0,due-wall))})
         if available:
             try:
@@ -304,7 +325,7 @@ class Host:
         if name not in self.names or operation not in {"start","stop","restart"}:raise ValueError("Boot control denied")
         # Only the effects lease fences a manual action: the broker holds it from deploy admission through its
         # health checks (host.py boot_effect_lease), so queued jobs, checks and builds before deploy never block
-        # Start/Stop/Restart. Automatic recovery keeps the wider busy() fence.
+        # Start/Stop/Restart, fenced by the same lease as automatic recovery.
         try:lease=self.effect_lease();lease.__enter__()
         except BlockingIOError:raise ValueError("A release is deploying ("+self.deploying()+"); try again when it ends") from None
         try:

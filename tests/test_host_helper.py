@@ -1237,6 +1237,16 @@ class BootLauncherTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_boot_recovery_summary_is_bounded_and_unknown_when_unreadable(self):
+        self.assertEqual(self.helper.boot_recovery()["state"], "unknown")
+        (self.home / "adoption.json").write_text("{")
+        self.assertEqual(self.helper.boot_recovery()["state"], "unknown")
+        (self.home / "adoption.json").write_text(self.json.dumps({"recovery": {"state": "waiting", "reason": "<b>" + "x" * 500,
+            "services": {"api": {"state": "on", "reason": ""}, "loop": {"state": "bogus", "reason": 5}}}}))
+        summary = self.helper.boot_recovery()
+        self.assertEqual((summary["state"], len(summary["reason"])), ("waiting", 200))
+        self.assertEqual(summary["services"]["loop"], {"state": "unknown", "reason": ""})
+
     def tick(self, seconds):
         self.now += seconds
 

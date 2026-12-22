@@ -45,7 +45,7 @@ class BootTests(unittest.TestCase):
     def test_log_churn_does_not_refresh_healthy_host(self):
         self.host.reconcile(100)
         self.assertFalse(self.host.needs_job_refresh())
-        self.docker.state[self.names[0]]["running"]=False
+        self.docker.state[self.names[0]]["health"]="unhealthy"  # a fault inside its grace stays pending
         (Path(self.cfg["state_root"])/"job.json").write_text(json.dumps({"job_id":"fixture","status":"running"}))
         self.host.reconcile(101);self.assertTrue(self.host.state["pending"])
         self.assertTrue(self.host.needs_job_refresh())
@@ -83,7 +83,8 @@ class BootTests(unittest.TestCase):
         self.host.manual(self.names[0],"stop");self.assertEqual(self.docker.effects,[(self.names[0],"stop")])
         (jobs/"q.json").write_text(json.dumps({"job_id":"queued-release","status":"queued","operation":"build_deploy"}))
         self.docker.state[self.names[0]]["running"]=False;self.host.reconcile(100)
-        self.assertEqual(self.docker.effects,[(self.names[0],"stop")])  # automatic recovery keeps the wide fence
+        self.assertEqual(self.docker.effects,[(self.names[0],"stop")])  # stopped by an administrator: recovery stays off
+        self.assertEqual(self.host.recovery()["services"][self.names[0]]["state"],"off")
     def test_manual_action_waits_for_a_deploy_holding_the_lease(self):
         import fcntl,os
         (Path(self.cfg["state_root"])/"d.json").write_text(json.dumps({"job_id":"deploying-job","status":"running","operation":"build_deploy"}))
@@ -112,10 +113,50 @@ class BootTests(unittest.TestCase):
         def raced(name,operation,expected):raise RuntimeError("Changed generation")
         self.docker.action=raced;self.host.reconcile(100);self.host.reconcile(200)
         self.assertTrue(self.host.state["services"][name]["uncertain"]);self.assertFalse(self.engine.requests[-1]["services"][0]["eligible"])
-    def test_release_fences_recovery(self):
-        (Path(self.cfg["state_root"])/"job.json").write_text(json.dumps({"job_id":"fixture","status":"running"}))
+    def test_jobs_do_not_fence_recovery(self):
+        jobs=Path(self.cfg["state_root"])
+        (jobs/"q.json").write_text(json.dumps({"job_id":"queued","status":"queued","operation":"build_deploy"}))
+        (jobs/"c.json").write_text(json.dumps({"job_id":"check","status":"running","operation":"check"}))
         self.docker.state[self.names[0]]["running"]=False;self.host.reconcile(100)
-        self.assertEqual(self.docker.effects,[])
+        self.assertEqual(self.docker.effects,[(self.names[0],"start")])
+    def test_running_job_lengthens_unhealthy_grace(self):
+        from unittest.mock import patch
+        jobs=Path(self.cfg["state_root"]);name=self.names[0]
+        for loaded,grace in ((False,45000),(True,180000),("unreadable",180000)):
+            with self.subTest(loaded=loaded):
+                for f in jobs.glob("*.json"):f.unlink()
+                if loaded is True:(jobs/"r.json").write_text(json.dumps({"job_id":"r","status":"running","operation":"check"}))
+                if loaded=="unreadable":(jobs/"r.json").write_text("{")
+                self.docker.state[name].update(running=True,health="unhealthy");self.host.state["services"][name].update(unhealthy_since=None,attempts=[],after=0)
+                with patch.object(m.time,"time",return_value=1000.0):self.host.reconcile(100)
+                self.assertEqual(self.docker.effects,[])
+                self.assertEqual(self.engine.requests[-1]["services"][0]["safe_after_ms"],100+grace)
+    def test_held_lease_shows_waiting_with_the_job(self):
+        import fcntl,os
+        (Path(self.cfg["state_root"])/"d.json").write_text(json.dumps({"job_id":"deploy123456","status":"running","operation":"build_deploy"}))
+        self.docker.state[self.names[0]]["running"]=False
+        fd=os.open(self.host.lock_path,os.O_RDWR|os.O_CREAT)
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX);self.host.reconcile(100)
+            self.assertEqual(self.docker.effects,[])
+            snap=json.loads((self.host.home/"adoption.json").read_text())["recovery"]
+            self.assertEqual(snap["state"],"waiting");self.assertIn("job deploy12",snap["reason"])
+        finally:os.close(fd)
+    def test_stop_between_plan_and_recovery_is_not_an_attempt(self):
+        name=self.names[0];self.docker.state[name]["running"]=False;plan=self.engine.plan
+        def stopped_meanwhile(r):
+            self.host.state["services"][name]["desired"]=False  # an administrator Stop lands here
+            return plan(r)
+        self.engine.plan=stopped_meanwhile;self.host.reconcile(100)
+        rt=self.host.state["services"][name]
+        self.assertEqual((self.docker.effects,rt["attempts"],rt["uncertain"]),([],[],False))
+    def test_recovery_state_guarded_and_paused(self):
+        name=self.names[0];self.host.reconcile(100)
+        self.assertEqual(self.host.recovery()["state"],"on")
+        self.host.state["services"][name]["attempts"]=[m.time.time()*1000]*3
+        self.assertEqual(self.host.recovery()["state"],"guarded")
+        self.engine.available=False;self.host.reconcile(200)
+        self.assertEqual(self.host.recovery()["state"],"paused")
     def test_healthy_restart_forgery_rejected(self):
         self.engine.plan=lambda r:{"version":1,"actions":[{"index":0,"operation":"restart"}],"next_deadline_ms":None}
         self.host.reconcile(100);self.assertTrue(self.host.paused);self.assertEqual(self.docker.effects,[])
@@ -171,4 +212,38 @@ class NetworkTests(unittest.TestCase):
         with patch.object(d,"inspect",return_value=before),patch.object(d,"connection",return_value=peer):
             with self.assertRaises(RuntimeError):d.action("api","restart",before)
         self.assertEqual(peer.request.call_count,1)
+class LeaseHoldersTests(unittest.TestCase):
+    """Automatic and manual boot recovery are fenced by effects.lock alone, so every build-service call
+    that stops, starts, renames, removes, kills or updates a container is listed here with why it cannot
+    race them. A new one fails this test until it is reviewed: hold boot_effect_lease, or say why not."""
+    KNOWN={
+        # Deploy, automatic restore and worker/browser sync: called only inside the deploy's lease
+        # (host.py boot_guard) or operator recovery / UI publication, which take it themselves.
+        ("host.py","stop","stop"),("host.py","start","start"),("host.py","rename","rename"),("host.py","remove","rm"),
+        # Live limit change at broker start: no restart, health unaffected.
+        ("host.py","apply_capacity","update"),
+        # The job's own build/check/test containers, never the app containers.
+        ("host.py","guard","stop"),("host.py","workspace_task","stop"),("host.py","workspace_task","rm"),
+        ("host.py","_remove_job_containers","rm"),("host.py","compiler_runtime","rm"),("host.py","core_compile_inputs","rm"),
+        ("host.py","preflight_runtime_mounts","rm"),("host.py","prepare_app_runtime","rm"),("host.py","index_command","start"),
+        ("host.py","retain_ui_test_runtime","start"),("executor.py","_packager","start"),("executor.py","_phase_workload","start"),
+        ("executor.py","create_phase_container","rm"),("executor.py","stop_early","kill"),("performance.py","kill","rm"),
+        ("sidekick.py","cmd_run","kill"),("sidekick.py","cmd_run","rm"),("sidekick.py","cmd_run","start"),("sidekick.py","kill_containers","rm"),
+        ("sidekick.py","run_installers","kill"),("sidekick.py","run_installers","rm"),("sidekick.py","run_installers","start"),
+        ("host_helper.py","boot_extract","rm"),
+        # Not under the lease, reviewed: Host Admin container_restart (an approved host request) and
+        # reconfigure.apply (operator tool; needs an idle drained broker; the old busy() fence did not cover it either).
+        ("host_helper.py","execute","restart"),("reconfigure.py","apply","rm"),
+    }
+    def test_container_changing_calls_are_reviewed(self):
+        import ast
+        verbs={"stop","restart","kill","rename","rm","start","update","pause"};found=set()
+        for f in sorted((ROOT/"build-service").glob("*.py")):
+            for fn in ast.walk(ast.parse(f.read_text())):
+                if not isinstance(fn,(ast.FunctionDef,ast.AsyncFunctionDef)):continue
+                for node in ast.walk(fn):
+                    if (isinstance(node,ast.List) and len(node.elts)>=2 and all(isinstance(e,ast.Constant) for e in node.elts[:2])
+                            and node.elts[0].value=="docker" and node.elts[1].value in verbs):
+                        found.add((f.name,fn.name,node.elts[1].value))
+        self.assertEqual(sorted(found-self.KNOWN),[],"new container-changing docker call: hold boot_effect_lease or list it with why")
 if __name__=="__main__":unittest.main()

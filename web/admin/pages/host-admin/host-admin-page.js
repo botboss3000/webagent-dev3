@@ -351,8 +351,27 @@ export function start(mount) {
     return box;
   }
 
+  // The boot host's automatic container recovery: on, waiting for a deploy, guarded, paused or off.
+  // Text only (textContent); the helper already bounds the reasons.
+  const BOOT_WORDS = {on: 'On', waiting: 'Waiting', guarded: 'Needs a manual Start', paused: 'Paused', off: 'Off', unknown: 'Unknown'};
+  function bootRecovery(boot) {
+    const value = boot || {state: 'unknown', reason: 'Host helper too old to report it', services: {}};
+    const box = el('section', 'host-boot');
+    box.dataset.state = value.state in BOOT_WORDS ? value.state : 'unknown';
+    const top = el('div', 'host-top');
+    top.append(el('strong', '', 'Boot recovery'), el('span', 'host-pill', BOOT_WORDS[box.dataset.state]));
+    box.append(top);
+    if (value.reason) box.append(el('span', 'host-meta', value.reason));
+    for (const [name, service] of Object.entries(value.services || {})) {
+      if (service.state === value.state && service.reason === value.reason) continue;
+      box.append(el('span', 'host-meta', name + ': ' + (BOOT_WORDS[service.state] || 'Unknown') + (service.reason ? ' (' + service.reason + ')' : '')));
+    }
+    return box;
+  }
+
   function render(page, production) {
     const wrap = el('div', 'host-wrap');
+    wrap.append(bootRecovery(page.boot));
     // A live File Manager approval: pin it to the top so Revoke is one tap away.
     const pinned = hasGrants(page);
     if (pinned) wrap.append(fileAccess(page));
