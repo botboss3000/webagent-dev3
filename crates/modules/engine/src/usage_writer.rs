@@ -76,9 +76,11 @@ pub enum Record {
         flush: Option<(String, RunParty, RunTotals)>,
         at: i64,
     },
-    /// A finished, stopped, paused or parked run's usage feed flush, as of `at`.
+    /// A run's usage feed flush as of `at`: when it finished, stopped, paused or parked
+    /// (`party` none: the mark's), or for the earlier model when its model changed.
     Flush {
         run: String,
+        party: Option<RunParty>,
         totals: RunTotals,
         at: i64,
     },
@@ -554,8 +556,13 @@ async fn write(pool: &SqlitePool, batch: &[Record]) -> Result<()> {
                     usage_ledger::flush_in(&mut tx, run, Some(party), *totals, *at).await?;
                 }
             }
-            Record::Flush { run, totals, at } => {
-                usage_ledger::flush_in(&mut tx, run, None, *totals, *at).await?;
+            Record::Flush {
+                run,
+                party,
+                totals,
+                at,
+            } => {
+                usage_ledger::flush_in(&mut tx, run, party.as_ref(), *totals, *at).await?;
             }
             Record::Reconcile | Record::Action(..) => {}
         }
@@ -878,6 +885,7 @@ mod tests {
             &pool,
             Record::Flush {
                 run: "r1".into(),
+                party: None,
                 totals: totals(20),
                 at: day * 86_400,
             },

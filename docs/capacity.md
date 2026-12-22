@@ -434,7 +434,9 @@ in `config/engine/loop-runtime.json`. A full queue makes the run step wait; noth
   turns are missing from the daily counts (`usage_daily`), so usage is under-counted by that much.
 - **What repairs it:** the usage feed (`usage_turns`, owner and agent totals) is repaired at the
   run's next flush, which adds the difference from the run record's own totals in the account
-  database (the durable source). The daily turn counts are not repaired. Before the Plus tier bills
+  database (the durable source). The daily turn counts are not repaired. A flush also happens when a
+  run's model changes (failover, a mode or composer change), charging the earlier model's tokens
+  to it; after a loop restart the first switch is not split. Before the Plus tier bills
   from `usage_daily`, add a reconcile from the run records' totals.
 - **Also queued (R2):** the requester-slot reconcile after a run finishes (one per drain, after
   that drain's records; a crash before it leaves the slot to the next reconcile, so the next

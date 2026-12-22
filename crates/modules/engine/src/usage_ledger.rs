@@ -11,7 +11,9 @@
 //! totals, and `usage_agent`, each agent's day and month totals per model (its owner's
 //! Dashboard page reads them). A run flushes during a model call at most once a minute (inside
 //! that call's ledger transaction) and once when it finishes, stops, pauses or parks; nothing
-//! else is written per model or tool call. `usage_marks` holds what each run has flushed, so a repeated or
+//! else is written per model or tool call. A flush also happens when a run's model changes
+//! (failover, a mode or composer change), charging the earlier model's tokens to it; after a loop
+//! restart the first switch is not split. `usage_marks` holds what each run has flushed, so a repeated or
 //! recovered flush adds only the difference. In a loop process both writes are queued for its
 //! shared-database writer ([`crate::usage_writer`]) instead of being made inside the run step.
 use anyhow::Result;
@@ -203,13 +205,26 @@ pub fn charges_agent(principal: &webagent_access::Principal) -> bool {
 pub async fn record(pool: &SqlitePool, access: &LiveAccess, turn: Turn, run: &Value) -> Result<()> {
     let agent = charges_agent(&access.principal).then_some(access.agent_id.as_str());
     let now = now();
-    let due = run["id"].as_str().filter(|id| flush_due(id, now));
+    let party = RunParty::of(access, run);
+    let totals = RunTotals::of(run);
+    let mut switched = false;
+    if let Some(id) = run["id"].as_str() {
+        if let Some((old, old_totals)) = model_switch(id, &party, totals) {
+            // The earlier model's unflushed calls, as of the end of its last call, go under it;
+            // the new model's call below then flushes at once, so the mark names it.
+            switched = true;
+            submit_flush(pool, id, Some(old), old_totals, now).await?;
+        }
+    }
+    let due = run["id"]
+        .as_str()
+        .filter(|id| switched || flush_due(id, now));
     let record = crate::usage_writer::Record::Turn {
         requester: access.principal.user_id.clone(),
         agent: agent.map(str::to_owned),
         day: today(),
         turn,
-        flush: due.map(|id| (id.to_owned(), RunParty::of(access, run), RunTotals::of(run))),
+        flush: due.map(|id| (id.to_owned(), party, totals)),
         at: now,
     };
     if let Err(crate::usage_writer::Record::Turn {
@@ -834,6 +849,53 @@ fn flushed(run: &str, now: i64, ended: bool) {
     last.insert(run.to_owned(), now);
 }
 
+/// Each run's party and totals at its previous model call in this process.
+static LAST_SEEN: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, (RunParty, RunTotals)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Note `run`'s call by `party` with `totals`; when the previous call in this process was by a
+/// different model (or catalog flag), that party and its totals, whose unflushed usage must be
+/// flushed under it first.
+fn model_switch(run: &str, party: &RunParty, totals: RunTotals) -> Option<(RunParty, RunTotals)> {
+    let mut seen = LAST_SEEN.lock().unwrap_or_else(|error| error.into_inner());
+    // Runs that ended in another process are never forgotten here; bound the map.
+    if seen.len() >= 10_000 {
+        seen.clear();
+    }
+    seen.insert(run.to_owned(), (party.clone(), totals))
+        .filter(|(old, _)| old.model != party.model || old.catalog != party.catalog)
+}
+
+/// Flush `run`'s usage as `party` (or the mark's party) with `totals`: queued for the loop's
+/// writer, or written here when there is none.
+async fn submit_flush(
+    pool: &SqlitePool,
+    run: &str,
+    party: Option<RunParty>,
+    totals: RunTotals,
+    at: i64,
+) -> Result<()> {
+    let record = crate::usage_writer::Record::Flush {
+        run: run.to_owned(),
+        party,
+        totals,
+        at,
+    };
+    if let Err(crate::usage_writer::Record::Flush {
+        run,
+        party,
+        totals,
+        at,
+    }) = crate::usage_writer::submit(pool, record).await
+    {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        flush_in(&mut tx, &run, party.as_ref(), totals, at).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
 /// Whether a saved run in this state flushes its usage: it finished, stopped, paused or parked.
 #[must_use]
 pub fn flushes_when_saved(run: &Value) -> bool {
@@ -851,19 +913,12 @@ pub async fn flush_saved(pool: &SqlitePool, run: &Value) -> Result<()> {
     let Some(id) = run["id"].as_str() else {
         return Ok(());
     };
-    let record = crate::usage_writer::Record::Flush {
-        run: id.to_owned(),
-        totals: RunTotals::of(run),
-        at: now(),
-    };
-    if let Err(crate::usage_writer::Record::Flush { run, totals, at }) =
-        crate::usage_writer::submit(pool, record).await
-    {
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        flush_in(&mut tx, &run, None, totals, at).await?;
-        tx.commit().await?;
-    }
+    submit_flush(pool, id, None, RunTotals::of(run), now()).await?;
     flushed(id, 0, true);
+    LAST_SEEN
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(id);
     Ok(())
 }
 
@@ -1523,6 +1578,98 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(periods, vec!["month".to_owned()]);
+    }
+
+    /// One model call of run `id` by `party` with run totals `t` at `now`, flushed as
+    /// [`record`] does (switch flush first, then the call's own flush when due or switched).
+    async fn call(pool: &SqlitePool, id: &str, party: &RunParty, t: RunTotals, now: i64) {
+        let switched = model_switch(id, party, t);
+        if let Some((old, old_totals)) = &switched {
+            submit_flush(pool, id, Some(old.clone()), *old_totals, now)
+                .await
+                .unwrap();
+        }
+        if switched.is_some() || flush_due(id, now) {
+            flush(pool, id, Some(party), t, now).await;
+            flushed(id, now, false);
+        }
+    }
+
+    async fn per_model(pool: &SqlitePool) -> Vec<(String, i64, i64, i64)> {
+        sqlx::query_as("SELECT model,SUM(input_tokens),SUM(output_tokens),SUM(calls) FROM usage_agent WHERE period='day' GROUP BY model ORDER BY model")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn owner_total(pool: &SqlitePool) -> (i64, i64) {
+        sqlx::query_as("SELECT input_tokens,output_tokens FROM usage_owner WHERE period='day'")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_model_switch_flushes_the_earlier_model_first() {
+        let pool = pool().await;
+        let now = 20_000 * 86_400 + 100;
+        let run = "switch-first";
+        // Calls on a: 500/50, then 300/30 in the same minute (not due); then b: 100/10.
+        call(&pool, run, &party("a", true), totals(500, 50, 0), now).await;
+        call(&pool, run, &party("a", true), totals(800, 80, 0), now + 5).await;
+        call(&pool, run, &party("b", true), totals(900, 90, 0), now + 10).await;
+        assert_eq!(
+            per_model(&pool).await,
+            vec![("a".into(), 800, 80, 80), ("b".into(), 100, 10, 10)]
+        );
+        // The sum over models is the run's total, and the owner's total matches it.
+        assert_eq!(owner_total(&pool).await, (900, 90));
+        // The end-of-run flush adds nothing more.
+        assert!(!flush(&pool, run, None, totals(900, 90, 0), now + 20).await);
+        assert_eq!(owner_total(&pool).await, (900, 90));
+    }
+
+    #[tokio::test]
+    async fn run_end_after_a_switch_charges_the_last_model() {
+        let pool = pool().await;
+        let now = 20_000 * 86_400 + 100;
+        let run = "switch-end";
+        call(&pool, run, &party("a", true), totals(500, 50, 0), now).await;
+        call(&pool, run, &party("b", false), totals(600, 60, 0), now + 5).await;
+        call(&pool, run, &party("b", false), totals(700, 70, 0), now + 10).await;
+        // Run ends with b's last call unflushed: it goes to b, not a.
+        assert!(flush(&pool, run, None, totals(700, 70, 0), now + 20).await);
+        assert_eq!(
+            per_model(&pool).await,
+            vec![("a".into(), 500, 50, 50), ("b".into(), 200, 20, 20)]
+        );
+        assert_eq!(owner_total(&pool).await, (700, 70));
+        // b is an own model: its rows carry its own catalog flag.
+        let flags: Vec<(String, bool)> =
+            sqlx::query_as("SELECT DISTINCT model,catalog FROM usage_turns ORDER BY model")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(flags, vec![("a".into(), true), ("b".into(), false)]);
+    }
+
+    #[tokio::test]
+    async fn a_switch_back_flushes_again() {
+        let pool = pool().await;
+        let now = 20_000 * 86_400 + 100;
+        let run = "switch-back";
+        call(&pool, run, &party("a", true), totals(100, 10, 0), now).await;
+        call(&pool, run, &party("a", true), totals(200, 20, 0), now + 1).await;
+        call(&pool, run, &party("b", true), totals(300, 30, 0), now + 2).await;
+        call(&pool, run, &party("b", true), totals(400, 40, 0), now + 3).await;
+        call(&pool, run, &party("a", true), totals(500, 50, 0), now + 4).await;
+        call(&pool, run, &party("a", true), totals(600, 60, 0), now + 5).await;
+        assert!(flush(&pool, run, None, totals(600, 60, 0), now + 6).await);
+        assert_eq!(
+            per_model(&pool).await,
+            vec![("a".into(), 400, 40, 40), ("b".into(), 200, 20, 20)]
+        );
+        assert_eq!(owner_total(&pool).await, (600, 60));
     }
 
     #[tokio::test]
