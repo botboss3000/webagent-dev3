@@ -3675,6 +3675,21 @@ class CommandObservationTests(unittest.TestCase):
   self.assertEqual(host.scrub(plain),plain)
   self.assertEqual(host.scrub('BEGIN and END of a test, base64 QUJD'),'BEGIN and END of a test, base64 QUJD')
 
+ def test_failed_check_excerpt_keeps_the_first_compiler_error(self):
+  # 12-22: check f7d14f94's compiler error was beyond the last 8,000 characters of its log.
+  cut=fixtures.host.executor_module.failure_log_excerpt
+  error='error[E0716]: temporary value dropped while borrowed\n  --> src/x.rs:3:9\n'
+  log='Compiling a\n'+error+'\n'+'warning: unused\n'*2000+'error: could not compile `w`\n'
+  out=cut(log)
+  self.assertLessEqual(len(out),8000);self.assertTrue(out.startswith(error.rstrip('\n')))
+  self.assertTrue(out.endswith('error: could not compile `w`\n'));self.assertIn('[... first error above',out)
+  self.assertEqual(cut('short log\n'),'short log\n')
+  # A key block cut by the head piece is masked there and does not swallow the end of the log.
+  begin='-----BEGIN '+'RSA PRIVATE'+' KEY-----'
+  end='-----END '+'RSA PRIVATE'+' KEY-----'
+  out=cut('error: x\n'+begin+'\n'+'QUJD'*600+'\n'+end+'\n\n'+'warning: y\n'*2000+'final line\n')
+  self.assertNotIn('QUJDQUJD',out);self.assertTrue(out.endswith('final line\n'))
+
  def test_unfinished_record_is_withheld_until_final_flush(self):
   out=[];parser=fixtures.host.CommandOutput([],out.append)
   parser.feed(b'finished without newline');self.assertEqual(out,[])

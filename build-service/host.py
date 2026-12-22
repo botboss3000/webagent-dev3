@@ -2254,7 +2254,23 @@ def broker_change(job):
     """A release whose changed paths include broker files: it runs the broker test gate whatever its operation
     (12-22: ui_deploy job 2fb78177 released build-service/*.py with no gate because web/ files chose its operation)."""
     return job.get("operation") == "host_service_deploy" or any(
-        str(p).startswith(("v3/build-service/", "build-service/")) for p in job.get("changed_paths") or ())
+        str(p).startswith(("v3/build-service/", "build-service/")) for p in job.get("changed_paths") or ()) or bool(
+        job.get("release_root") and broker_test_files(job["release_root"], job.get("changed_paths") or ()))
+
+def test_file_refs(text):
+    """Module names a test file imports or loads by file name (`load('host.py')`)."""
+    return set(re.findall(r"^\s*(?:from|import)\s+(\w+)",text,re.M))|set(re.findall(r"[\"'/](\w+)\.py[\"']",text))
+
+def broker_test_files(root,changed):
+    """Changed tests/test_*.py files that are broker tests: they import or load a build-service module (12-22:
+    a release changing only broker tests ran no broker gate). Other test files never start the gate."""
+    modules={p.stem for p in (Path(root)/"v3/build-service").glob("*.py")}
+    found=[]
+    for p in changed:
+        name=re.fullmatch(r"(?:v3/)?tests/(test_\w+)\.py",str(p))
+        path=Path(root)/"v3/tests"/(name[1]+".py")if name else None
+        if path and path.is_file()and test_file_refs(path.read_text(errors="replace"))&modules:found.append(name[1])
+    return found
 
 def merge_parts_note(parts):
     """Why a combined check cannot admit its release to a merged build (it needs a compile part that builds test code
@@ -2335,11 +2351,12 @@ def hung_test(text):
 # Top-level broker test files that import a changed broker module, directly or through another test module.
 def broker_gate_tests(root,changed):
     reach={p.rsplit("/",1)[1][:-3]for p in changed if re.fullmatch(r"v3/build-service/\w+\.py",p)}
+    # A changed broker test file runs itself and every test file that imports it.
+    reach|=set(broker_test_files(root,changed))
     if not reach:return[]
     refs={}
     for path in sorted((Path(root)/"v3/tests").glob("test_*.py")):
-        text=path.read_text(errors="replace")
-        refs[path.stem]=set(re.findall(r"^\s*(?:from|import)\s+(\w+)",text,re.M))|set(re.findall(r"[\"'/](\w+)\.py[\"']",text))
+        refs[path.stem]=test_file_refs(path.read_text(errors="replace"))
     while more:={name for name,used in refs.items()if name not in reach and used&reach}:
         reach|=more
     return sorted(name for name in refs if name in reach)

@@ -99,6 +99,23 @@ class ReleaseGateTests(unittest.TestCase):
                              ["test_fix", "test_uses"])
             self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/docs/x.md"]), [])
 
+    def test_a_changed_broker_test_file_alone_starts_the_gate(self):
+        """12-22: a release changing only broker tests (no build-service file) ran no broker gate."""
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, "v3/build-service").mkdir(parents=True); Path(temp, "v3/build-service/host.py").write_text("")
+            tests = Path(temp, "v3/tests"); tests.mkdir(parents=True)
+            (tests / "test_fix.py").write_text("host = load('host.py')\n")
+            (tests / "test_uses.py").write_text("import test_fix as fixtures\n")
+            (tests / "test_app.py").write_text("import json\n")
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/tests/test_fix.py"]), ["test_fix", "test_uses"])
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/tests/test_app.py"]), [])
+            # A merged build whose other member changed Rust: the broker test file still starts the gate.
+            merged = {"operation": "build_deploy", "release_root": temp, "merge_members": ["a", "b"],
+                      "changed_paths": ["v3/src/main.rs", "v3/tests/test_fix.py"]}
+            self.assertTrue(host.broker_change(merged))
+            self.assertTrue(host.broker_change({**merged, "changed_paths": ["v3/src/main.rs", "v3/build-service/host.py"]}))
+            self.assertFalse(host.broker_change({**merged, "changed_paths": ["v3/src/main.rs", "v3/tests/test_app.py"]}))
+
     def test_a_host_only_release_runs_its_gate_before_publication_starts(self):
         # A gate failure must fail the release before any publication effect, never leave it uncertain.
         with tempfile.TemporaryDirectory() as temp:

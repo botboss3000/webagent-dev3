@@ -1,6 +1,10 @@
 """Attributable compilation/testing and artifact-fed packaging in the pinned toolchain."""
 import contextlib,fcntl,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,threading,time,types,uuid,tomllib
 from pathlib import Path
+import importlib.util
+# The broker's one credential-masking function (board_host.mask_credentials), applied to each piece of a cut log.
+_mask_spec=importlib.util.spec_from_file_location("v3_board_masking_executor",Path(__file__).with_name("board_host.py"))
+_masking=importlib.util.module_from_spec(_mask_spec);_mask_spec.loader.exec_module(_masking)
 # core: the release compile_test core-features check (no administrator, no local worker), so a check catches
 # unguarded optional-crate uses before the release does (#264).
 FEATURE_PROFILES={"default":(),"live":("--no-default-features","--features","live-context"),
@@ -393,6 +397,22 @@ BASE_TEST_COMPARE_LIMIT=10
 BASE_TEST_COMPILE_SECONDS=150
 BASE_TEST_RUN_SECONDS=90
 BASE_COMPILE_TEST_ARGV=["sh","-c","set -e\ncargo test --workspace --locked --offline --no-run --message-format=json-render-diagnostics > /output/test-artifacts.json\ncargo build --workspace --exclude webagent-v3 --locked --offline --bins --message-format=json-render-diagnostics >> /output/test-artifacts.json"]
+FIRST_ERROR_CHARS=2000
+def failure_log_excerpt(log,limit=8000):
+    """The end of a failed check's log, at most `limit` characters, that still shows the first compiler error.
+
+    The first `error[...]`/`error:` block (to its first blank line, at most FIRST_ERROR_CHARS) leads, then a marker,
+    then the end of the log. Each piece is masked on its own, so a key block cut by either cut never swallows
+    the other piece (12-22: check f7d14f94's error was beyond its last 8,000 characters)."""
+    log=_masking.mask_credentials(log)
+    if len(log)<=limit:return log
+    tail=log[-limit:]
+    first=re.search(r"(?m)^error(?:\[E\d+\])?:",log)
+    if not first or first.start()>=len(log)-limit:return _masking.mask_credentials(tail)
+    end=log.find("\n\n",first.start())
+    head=log[first.start():end if end!=-1 else len(log)][:FIRST_ERROR_CHARS]
+    marker="\n[... first error above; end of the log below ...]\n"
+    return _masking.mask_credentials(head)+marker+_masking.mask_credentials(log[-(limit-len(head)-len(marker)):])
 def test_failure_report(output):
     """failed_tests and failure_excerpt read from cargo test output; {} when it names no failed test.
 
@@ -2349,7 +2369,7 @@ class Executor:
         log="\n".join(logs)+"\n"+self.parts_summary(job)
         bad=[row for row in job["check_parts_result"]if row["status"]in("failed","not_run")]
         if bad:
-            error=RuntimeError(log[-8000:]+"\nFailed parts: "+", ".join(row["part"]+" ("+row["status"]+")"for row in bad))
+            error=RuntimeError(failure_log_excerpt(log)+"\nFailed parts: "+", ".join(row["part"]+" ("+row["status"]+")"for row in bad))
             error.failed_tests=[name for row in bad for name in row.get("failing_tests",[])]
             raise error
         return log

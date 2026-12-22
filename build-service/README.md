@@ -140,7 +140,9 @@ the live checkout or containers by hand. All commands below run **on the server*
    or `plugin_deploy` chosen for its `web/` or ability files and a `build_deploy` with Rust files too; 12-22: ui_deploy
    2fb78177 released `boot_host.py` untested) runs the same check before it switches or publishes (`broker_gate_tests`:
    every top-level `tests/test_*.py` that imports or names a changed `build-service/*.py`
-   module, directly or through another test module) and fails on a new failure; releases with no broker file
+   module, directly or through another test module; a changed broker test file, one that imports or loads a
+   `build-service/*.py` module, also starts the gate on its own, with itself and its importers, 12-22, also inside a
+   merged build; other `tests/` files never do) and fails on a new failure; releases with no broker file
    never run these tests. The gate is the release's `broker_tests` phase (12-21: group G's gate ran 75 files,
    2,004 tests, about 5.5 min with no phase, so its job read "admitted"). `python_tests: ["gate"]`
    (`--python-test gate`) runs exactly the gate's file set as a check (receipt `python_gate_files`); the
@@ -2750,7 +2752,9 @@ Each part keeps the certificate binding of the single check of its kind (task, p
 part already passed on these inputs, by a single or a combined check, is skipped as `reused` (`reused_from`), and a
 combined job whose parts are all reused compiles nothing. A failed part names itself; a failed test build marks the
 test parts `not_run` (and a covered `compile:default` `failed`) while independent parts still finish, so one job
-reports everything wrong at once. The receipt (`check_parts_result`, and `parts` in `check_result`) is a list in the
+reports everything wrong at once. A failed combined check's log excerpt (at most 8,000 characters) leads with the
+first `error[...]`/`error:` block (up to 2,000 characters) and a marker before the end of the log, each piece
+masked on its own (`failure_log_excerpt`, 12-22), so a first compiler error far from the end stays visible. The receipt (`check_parts_result`, and `parts` in `check_result`) is a list in the
 request's order of `{part, status: passed|failed|not_run|reused, seconds, reason?, failing_tests?, reused_from?,
 covered_by?, tests_compiled? (compile parts), where? (compile:live, compile:core, compile:stable: sidekick|server), rerun_passed_alone?}`, plus
 `combined_test_build {status, seconds, covers_default}`; the log ends with one `Part <part>: <status> in <s> s` line

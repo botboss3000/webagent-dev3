@@ -18,3 +18,7 @@ output `buildctl` prints, comes back empty. Seen on filtered checks that pass `-
   - Risk that stopped it: the excerpt is bounded (8,000 characters) and read by the failure
     reason and the board notices; and `build-service/` changes need a broker install, so it waits for a
     broker-code task.
+
+Still open after broker task `broker-excerpt-gate` (12-22): that task made a failed combined check's
+log excerpt keep the first compiler error (`failure_log_excerpt` in `executor.py`), a different function;
+`test_failure_report` was not changed.
