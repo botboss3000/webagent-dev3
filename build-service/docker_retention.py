@@ -219,12 +219,11 @@ class Retention:
         """Whether any job is queued or running; a build may use an old image."""
         return any(j["status"]in {"queued","running"}for j in jobs.values())
     def aged(self,report,apply,age):
-        """Below the disk trigger, remove finished tasks' images older than the configured age while no job is queued or running."""
+        """Below the disk trigger, remove finished tasks' images older than the configured age, also while builds run: a build reuses only its own, a retried failed release's or a container's image, and those stay."""
         with self.locked():
             d=self.load();jobs=self.jobs()
-            if self.building(jobs):report["deferred"]="job queued or running";return report
             candidates=[("image",i)for i,r in d["images"].items()if not self.protected(r,jobs,age)]
-        self.remove(candidates,report,apply,age,idle=True)
+        self.remove(candidates,report,apply,age,target=False)
         report["preserved_count"]=len(report["preserved"]);report["preserved"]=report["preserved"][:64]
         # Passes that removed nothing stay out of the bounded history.
         if report["removed"]:self.record(report)
@@ -233,14 +232,15 @@ class Retention:
         """Keep the last cleanup and a bounded history in protected metadata."""
         with self.locked():
             d=self.load();d["last_cleanup"]=report;d["cleanup_history"]=(d.get("cleanup_history",[])+[report])[-128:];self.save(d)
-    def remove(self,candidates,report,apply,grace,idle=False):
-        """Remove up to one batch, rechecking each candidate under the lock; idle stops at the first queued or running job."""
+    def remove(self,candidates,report,apply,grace,target=True):
+        """Remove up to one batch, rechecking each candidate under the lock; target stops once disk use is below 70 percent."""
         for kind,identity in candidates[:8192]:
             if len(report["eligible"])>=self.config["scheduler"].get("disk_cleanup_batch",4):break
             if not re.fullmatch(r"[a-f0-9]{64}"if kind=="container"else IMAGE,identity):raise ValueError("Registry identity invalid")
+            # Leave the lock free long enough for a waiting build to take it (locked() polls every 20 ms).
+            time.sleep(.05)
             with self.locked():
                 d=self.load();jobs=self.jobs();row=d[kind+"s"].get(identity)
-                if idle and self.building(jobs):report["deferred"]="job queued or running";break
                 if not row or self.protected(row,jobs,grace)or self.clock()-row["created"]<grace:continue
                 try:v=json.loads(self.docker("image","inspect",identity)if kind=="image"else self.docker("inspect",identity))[0]
                 except FileNotFoundError:
@@ -262,7 +262,7 @@ class Retention:
                     self.docker(*(["image","rm",*v["RepoTags"]]if kind=="image"else["rm",identity]))
                     d[kind+"s"].pop(identity);d.pop("intent",None);self.save(d);report["removed"].append({"kind":kind,"id":identity})
             usage=self.usage()
-            if not idle and 100*(usage.total-usage.free)//usage.total<70:break
+            if target and 100*(usage.total-usage.free)//usage.total<70:break
     def rollbacks(self,apply=False):
         """Keep rollback containers of the newest releases and image archives of fewer; remove older finished ones."""
         policy=self.config["scheduler"];grace=policy.get("disk_grace_seconds",7200)

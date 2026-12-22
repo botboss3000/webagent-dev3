@@ -16,7 +16,7 @@ import time
 import unittest
 from types import SimpleNamespace
 import uuid
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, Mock, patch
 
 PATH = Path(__file__).resolve().parents[1] / "build-service/host.py"
 spec = importlib.util.spec_from_file_location("admin_build", PATH)
@@ -2865,6 +2865,19 @@ class BuildTests(unittest.TestCase):
         recovered = self.call("v3_worker_job", {"job_id": deployed["job_id"]})
         self.assertEqual("completed", recovered["status"])
         self.assertIn("recovered", recovered["reason"])
+
+    def test_retention_request_waits_only_for_the_cleanup_lock(self):
+        busy = RuntimeError("Protected resource operation retention_pin failed: TimeoutError: Cleanup busy")
+        runner = SimpleNamespace(resource_request=Mock(side_effect=[busy, busy, {"retained": True}]))
+        with patch.object(host.time, "sleep"):
+            self.assertEqual({"retained": True}, host.Runner.retention_request(runner, {}))
+            runner.resource_request = Mock(side_effect=RuntimeError("Image identity changed"))
+            with self.assertRaisesRegex(RuntimeError, "identity"):
+                host.Runner.retention_request(runner, {})
+            self.assertEqual(1, runner.resource_request.call_count)
+            runner.resource_request = Mock(side_effect=busy)
+            with self.assertRaisesRegex(RuntimeError, "Cleanup busy"):
+                host.Runner.retention_request(runner, {}, wait=0)
 
     def test_leftover_install_reminders_do_not_stop_the_start(self):
         self.broker.shutdown()

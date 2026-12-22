@@ -83,20 +83,24 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(len(self.guard.cleanup()["eligible"]),1);self.assertIn(self.image,self.images)
         self.assertEqual(self.guard.cleanup(True)["removed"],[{"kind":"image","id":self.image}])
         self.assertEqual(len(self.guard.load()["cleanup_history"]),1)
-    def test_age_cleanup_waits_for_idle_broker(self):
+    def test_age_cleanup_runs_during_builds_and_keeps_their_images(self):
+        used="sha256:"+"b"*64;self.add_image(used,["webagent-v3-api-"+str(uuid.uuid4())+":latest"]);self.guard.pin(used,self.job)
         self.pin_old();self.free=50*G;self.now+=86400;self.config["scheduler"]["disk_image_max_age_seconds"]=86400
-        other=str(uuid.uuid4());self.receipt(other,"running")
-        r=self.guard.cleanup(True);self.assertEqual((r["removed"],r["deferred"]),([],"job queued or running"))
-        self.receipt(other);self.assertEqual(len(self.guard.cleanup(True)["removed"]),1)
-    def test_age_cleanup_stops_when_a_job_queues_midway(self):
-        for n in range(2):
+        self.receipt(str(uuid.uuid4()),"running",images={"api":used})
+        self.assertEqual(self.guard.cleanup(True)["removed"],[{"kind":"image","id":self.image}]);self.assertIn(used,self.images)
+    def test_a_waiting_build_gets_the_lock_between_removals(self):
+        for n in range(3):
             image="sha256:"+("%064x"%(n+1));self.add_image(image,["webagent-v3-api-"+str(uuid.uuid4())+":latest"]);self.guard.pin(image,self.job)
-        self.free=50*G;self.now+=90000;self.config["scheduler"]["disk_image_max_age_seconds"]=86400;old=self.guard.docker
-        def queue(*args):
-            if args[:2]==("image","rm"):self.receipt(str(uuid.uuid4()),"queued")
+        self.now+=90000;old=self.guard.docker;started=threading.Event();order=[]
+        def slow(*args):
+            if args[:2]==("image","rm"):started.set();time.sleep(.1);order.append("rm")
             return old(*args)
-        self.guard.docker=queue;r=self.guard.cleanup(True)
-        self.assertEqual((len(r["removed"]),r["deferred"]),(1,"job queued or running"))
+        self.guard.docker=slow
+        with concurrent.futures.ThreadPoolExecutor()as pool:
+            cleaning=pool.submit(self.guard.cleanup,True);started.wait(2)
+            with self.guard.locked():order.append("build")
+            self.assertEqual(len(cleaning.result(5)["removed"]),3)
+        self.assertLess(order.index("build"),3)
     def test_recent_completed_job_retains_old_image(self):
         self.pin_old();self.receipt(self.job,finished_at=self.now);self.assertEqual(self.guard.cleanup(True)["removed"],[])
     def test_new_registration_has_grace(self):
