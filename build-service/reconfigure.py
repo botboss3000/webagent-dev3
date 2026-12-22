@@ -1,9 +1,35 @@
 """Root operator reconfiguration of retained binaries; never a model tool."""
-import copy,hashlib,importlib.util,json,os,socket,subprocess,time,uuid
+import contextlib,copy,fcntl,hashlib,importlib.util,json,os,socket,stat,subprocess,time,uuid
 from pathlib import Path
 def module(name,path):
     """Load an exact reviewed local operator module; callers never choose an application executable."""
     spec=importlib.util.spec_from_file_location(name,path);value=importlib.util.module_from_spec(spec);spec.loader.exec_module(value);return value
+LEASE_OWNER=0
+LEASE_WAIT_SECONDS=120
+@contextlib.contextmanager
+def effects_lease(install_root,wait=None):
+    """Hold the boot host's effects.lock (the lock deploys, boot recovery and manual Start/Stop take)
+    for a whole container replacement, so no automatic restart lands mid-swap. A busy lock is waited
+    for up to `wait` seconds, then refused before anything is touched. Its own descriptor, so a lock
+    this process already holds elsewhere would wait and time out, never deadlock."""
+    path=Path(install_root).parent/"boot-supervisor"/"effects.lock"
+    if not path.exists():
+        # No boot host installed: nothing to serialize with (as host.py boot_effect_lease).
+        if path.with_name("ui.sock").exists():raise RuntimeError("Boot effect lease missing")
+        yield;return
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode)or info.st_uid!=LEASE_OWNER or info.st_nlink!=1 or info.st_mode&0o022:
+            raise RuntimeError("Boot effect lease identity")
+        deadline=time.monotonic()+(LEASE_WAIT_SECONDS if wait is None else wait)
+        while True:
+            try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+            except BlockingIOError:
+                if time.monotonic()>=deadline:raise RuntimeError("Boot effects lock busy (a deploy or boot recovery holds it); nothing was changed") from None
+                time.sleep(0.2)
+        yield
+    finally:os.close(fd)
 def plan(previous,candidate):
     """Reject migrations and select only listener, origin or API-resource consumers for retained-image replacement."""
     changed={key for key in previous if previous[key]!=candidate.get(key)}
@@ -64,35 +90,47 @@ def apply(config_path,candidate_path,task_id,dry_run=False):
     save()
     lifecycle=module("reconfiguration_lifecycle",folder/"lifecycle.py")
     unit="webagent-build-"+previous["instance"]+".service"
-    try:subprocess.run(["systemctl","stop",unit],check=True)
+    lease=effects_lease(previous["install_root"])
+    try:lease.__enter__()
     except BaseException:
         receipt["status"]="failed_no_application_effects";save();raise
-    renamed=[];created=[]
+    # The broker restarts only after the lease is let go, so a broker that takes the lease
+    # while starting cannot wait on this process.
+    stopped=[]
     try:
-        receipt["status"]="reconfiguring";save()
-        # The config archive contains installation topology, never application data.
-        lifecycle.atomic(root/"previous.json",old_raw)
-        lifecycle.atomic(config_path,new_raw)
-        for role in change["services"]:
-            name=previous[role+"_container"];backup=name+"-reconfigure-"+receipt_id
-            runner.stop(name);runner.rename(name,backup);renamed.append((name,backup))
-            selected=copy.deepcopy(before[role])
-            if role=="api":
-                selected["HostConfig"]["PidsLimit"]=candidate["api_pids_limit"]
-                selected["HostConfig"]["PortBindings"]={"8080/tcp":[{"HostIp":candidate["bind_address"],"HostPort":str(candidate["port"])}]}
-            selected["Config"]["Env"]=[v for v in selected["Config"].get("Env",[])if not v.startswith("V3_PUBLIC_ORIGIN=")]+["V3_PUBLIC_ORIGIN="+candidate["public_origin"]]
-            runner.create(name,before[role]["Image"],selected);created.append(name);runner.start(name)
-        for role in change["services"]:
-            if not runner.healthy(previous[role+"_container"],before[role]["Image"]):raise RuntimeError("Reconfigured service failed readiness")
-        for role in set(before)-set(change["services"]):
-            if runner.inspect(previous[role+"_container"])["Id"]!=before[role]["Id"]:raise RuntimeError("Unrelated service changed")
-        receipt["status"]="completed";save()
-    except BaseException:
-        receipt["status"]="rolling_back";save()
-        for name in created:
-            subprocess.run(["docker","rm","-f",name],check=True,stdout=subprocess.DEVNULL)
-        for name,backup in reversed(renamed):runner.rename(backup,name);runner.start(name)
-        lifecycle.atomic(config_path,old_raw)
-        receipt["status"]="rolled_back";save();raise
-    finally:subprocess.run(["systemctl","start",unit],check=True)
+        with contextlib.ExitStack() as stack:
+            stack.push(lease)
+            try:subprocess.run(["systemctl","stop",unit],check=True)
+            except BaseException:
+                receipt["status"]="failed_no_application_effects";save();raise
+            renamed=[];created=[]
+            stopped.append(unit)
+            try:
+                receipt["status"]="reconfiguring";save()
+                # The config archive contains installation topology, never application data.
+                lifecycle.atomic(root/"previous.json",old_raw)
+                lifecycle.atomic(config_path,new_raw)
+                for role in change["services"]:
+                    name=previous[role+"_container"];backup=name+"-reconfigure-"+receipt_id
+                    runner.stop(name);runner.rename(name,backup);renamed.append((name,backup))
+                    selected=copy.deepcopy(before[role])
+                    if role=="api":
+                        selected["HostConfig"]["PidsLimit"]=candidate["api_pids_limit"]
+                        selected["HostConfig"]["PortBindings"]={"8080/tcp":[{"HostIp":candidate["bind_address"],"HostPort":str(candidate["port"])}]}
+                    selected["Config"]["Env"]=[v for v in selected["Config"].get("Env",[])if not v.startswith("V3_PUBLIC_ORIGIN=")]+["V3_PUBLIC_ORIGIN="+candidate["public_origin"]]
+                    runner.create(name,before[role]["Image"],selected);created.append(name);runner.start(name)
+                for role in change["services"]:
+                    if not runner.healthy(previous[role+"_container"],before[role]["Image"]):raise RuntimeError("Reconfigured service failed readiness")
+                for role in set(before)-set(change["services"]):
+                    if runner.inspect(previous[role+"_container"])["Id"]!=before[role]["Id"]:raise RuntimeError("Unrelated service changed")
+                receipt["status"]="completed";save()
+            except BaseException:
+                receipt["status"]="rolling_back";save()
+                for name in created:
+                    subprocess.run(["docker","rm","-f",name],check=True,stdout=subprocess.DEVNULL)
+                for name,backup in reversed(renamed):runner.rename(backup,name);runner.start(name)
+                lifecycle.atomic(config_path,old_raw)
+                receipt["status"]="rolled_back";save();raise
+    finally:
+        if stopped:subprocess.run(["systemctl","start",unit],check=True)
     return {**change,"status":receipt["status"],"receipt_id":receipt_id}

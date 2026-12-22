@@ -76,3 +76,52 @@ class StartupReadinessTests(unittest.TestCase):
  def test_startup_readiness_wait_is_bounded(self):
   for bad in (9,901,"90",90.5,True):
    with self.assertRaises(ValueError,msg=repr(bad)):self.config.validate({**self.config.defaults(),"scheduler":{"startup_ready_seconds":bad}})
+class EffectsLeaseTests(unittest.TestCase):
+ """apply holds the boot host's effects.lock for the whole swap (fakes only, never the live app)."""
+ def setUp(self):
+  import fcntl,os,tempfile,types
+  from unittest.mock import patch
+  self.fcntl,self.os=fcntl,os
+  self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);root=Path(self.tmp.name)
+  (root/"boot-supervisor").mkdir();self.lock=root/"boot-supervisor/effects.lock";self.lock.write_text("");self.lock.chmod(0o644)
+  self.previous={"install_root":str(root/"build-service"),"state_root":str(root/"jobs"),"instance":"development","port":8081,
+   "bind_address":"127.0.0.1","public_origin":"https://a.test","api_pids_limit":256,"api_container":"api","loop_container":"loop","service_dir":str(root)}
+  self.candidate={**self.previous,"api_pids_limit":512}
+  test=self;self.calls=[];self.healthy=True
+  class Runner:
+   capacity_on_start=True
+   def inspect(self,name):return {"Id":name+"-id","Image":name+"-image","HostConfig":{},"Config":{"Env":[]}}
+   def stop(self,name):test.calls.append(("stop",test.held()))
+   def rename(self,a,b):test.calls.append(("rename",test.held()))
+   def create(self,name,image,value):test.calls.append(("create",test.held()))
+   def start(self,name):test.calls.append(("start",test.held()))
+   def healthy(self,name,image):return test.healthy
+  cfg=types.SimpleNamespace(load=lambda p:self.previous if p=="old" else self.candidate,defaults=lambda:self.previous)
+  host=types.SimpleNamespace(Runner=Runner);life=types.SimpleNamespace(atomic=lambda p,v:None)
+  mods={"reconfiguration_config":cfg,"reconfiguration_host":host,"reconfiguration_lifecycle":life}
+  def run(argv,**kw):self.calls.append((" ".join(argv[:2]),self.held()));return types.SimpleNamespace(returncode=0)
+  self.patches=[patch.object(reconfigure,"module",lambda name,path:mods[name]),patch.object(reconfigure,"operator",lambda *a:{"drained":True,"task_id":"t"}),
+   patch.object(reconfigure,"ensure_reconciled",lambda s:None),patch.object(reconfigure,"LEASE_OWNER",os.getuid()),
+   patch.object(reconfigure.os,"geteuid",lambda:0),patch.object(reconfigure.subprocess,"run",run),patch.dict(reconfigure.os.environ)]
+  for p in self.patches:p.start();self.addCleanup(p.stop)
+ def held(self):
+  fd=self.os.open(self.lock,self.os.O_RDONLY)
+  try:
+   try:self.fcntl.flock(fd,self.fcntl.LOCK_EX|self.fcntl.LOCK_NB);return False
+   except BlockingIOError:return True
+  finally:self.os.close(fd)
+ def test_lock_is_held_for_the_whole_swap_and_the_broker_restarts_after_it(self):
+  reconfigure.apply("old","new","t")
+  self.assertTrue(all(held for step,held in self.calls if step!="systemctl start"),self.calls)
+  self.assertEqual(self.calls[-1],("systemctl start",False));self.assertFalse(self.held())
+ def test_lock_is_released_after_a_failed_swap(self):
+  self.healthy=False
+  with self.assertRaises(RuntimeError):reconfigure.apply("old","new","t")
+  self.assertIn(("rename",True),self.calls);self.assertFalse(self.held())
+ def test_busy_lock_changes_nothing(self):
+  from unittest.mock import patch
+  fd=self.os.open(self.lock,self.os.O_RDONLY);self.fcntl.flock(fd,self.fcntl.LOCK_EX)
+  try:
+   with patch.object(reconfigure,"LEASE_WAIT_SECONDS",0.3),self.assertRaisesRegex(RuntimeError,"nothing was changed"):reconfigure.apply("old","new","t")
+  finally:self.os.close(fd)
+  self.assertEqual(self.calls,[])

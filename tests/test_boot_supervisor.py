@@ -231,9 +231,10 @@ class LeaseHoldersTests(unittest.TestCase):
         ("sidekick.py","cmd_run","kill"),("sidekick.py","cmd_run","rm"),("sidekick.py","cmd_run","start"),("sidekick.py","kill_containers","rm"),
         ("sidekick.py","run_installers","kill"),("sidekick.py","run_installers","rm"),("sidekick.py","run_installers","start"),
         ("host_helper.py","boot_extract","rm"),
-        # Not under the lease, reviewed: Host Admin container_restart (an approved host request) and
-        # reconfigure.apply (operator tool; needs an idle drained broker; the old busy() fence did not cover it either).
-        ("host_helper.py","execute","restart"),("reconfigure.py","apply","rm"),
+        # Rollback inside reconfigure.apply's effects_lease (tests/test_reconfiguration.py EffectsLeaseTests).
+        ("reconfigure.py","apply","rm"),
+        # Not under the lease, reviewed: Host Admin container_restart (an approved host request).
+        ("host_helper.py","execute","restart"),
     }
     def test_container_changing_calls_are_reviewed(self):
         import ast

@@ -44,7 +44,8 @@ restarted in a loop; three recoveries per hour still trigger the manual guard. `
 `recovery` (on, waiting for a named deploy, guarded, paused, off, with a reason) and Host Admin shows it as the
 Boot recovery card (host helper `list` reply `boot`, administrators only). `tests/test_boot_supervisor.py`
 `LeaseHoldersTests` lists every build-service call that stops, starts, renames, removes, kills or updates a
-container, so a new one cannot bypass the lease unreviewed. The broker holds the lease from
+container, so a new one cannot bypass the lease unreviewed. Lifecycle reconfigure
+(`reconfigure.py apply`) holds the lease for its whole container swap and rollback too. The broker holds the lease from
 deploy admission through its health checks; a refused manual action names the deploying job. A protected
 effects.lock lease also serializes host recovery/manual actions with broker catalog
 switches and container deployment/rollback, closing the admission race. Host adapters

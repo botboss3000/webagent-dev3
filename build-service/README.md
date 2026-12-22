@@ -843,7 +843,10 @@ Python or standalone executable packages publish independently; the installed
 engine validates the complete candidate and API/loop adoption is verified.
 Existing native adapters keep their core interfaces. Runtime configuration changes
 use domain APIs; protected infrastructure changes use lifecycle reconfigure, which
-retains images and replaces only affected services.
+retains images and replaces only affected services. It holds the boot host's effects.lock
+(the lock deploys and boot recovery take) from before the broker stops until the swap or its
+rollback ends, so no automatic restart lands mid-swap; a lock still busy after 120 s refuses
+the change before anything is touched (receipt `failed_no_application_effects`).
 
 Codebase Admin interface 1 is an independent Python executable package under
 abilities/Administrator/codebase_admin. Its build manifest lists runner.py
