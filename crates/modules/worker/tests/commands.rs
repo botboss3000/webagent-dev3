@@ -239,7 +239,10 @@ async fn a_timeout_stops_the_command_and_its_descendants() {
     assert_eq!(result["status"], "timeout", "{result}");
     assert!(
         seen,
-        "the command and its descendant were never both seen running"
+        "the command and its descendant were never both seen running; reply: {}; {}; {}",
+        short(&result),
+        matching_sleeps(&child),
+        own_processes()
     );
     // Generous for a loaded machine, and still far below the 120 s the command would run.
     assert!(started.elapsed() < Duration::from_secs(60));
@@ -319,7 +322,7 @@ async fn a_run_stop_stops_the_workspace_commands() {
     let worker = worker().await;
     let marker = worker.workspace().join("after-run-stop");
     let nap = format!("121.{}", std::process::id());
-    let (stream, ()) = worker
+    let (mut stream, ()) = worker
         .send(
             "shell",
             json!({"command":format!("sleep {nap}; touch {}", marker.display())}),
@@ -327,7 +330,7 @@ async fn a_run_stop_stops_the_workspace_commands() {
         )
         .await;
     // Stop only once the command runs; a loaded machine may start it late.
-    wait_for_sleeps(&nap, 1, "the command never started").await;
+    wait_for_sleeps_on(&nap, 1, "the command never started", Some(&mut stream)).await;
     let stopped = worker.call("run_stop", json!({}), 30).await;
     assert_eq!(stopped, json!({"status":"success"}));
     let mut line = Vec::new();
@@ -346,11 +349,120 @@ async fn a_run_stop_stops_the_workspace_commands() {
 /// Waits until exactly `count` of this test's `sleep` processes run, failing after a generous
 /// minute. The sleeps last 120 s, so reaching zero within it means they were stopped.
 async fn wait_for_sleeps(argument: &str, count: usize, failure: &str) {
+    wait_for_sleeps_on(argument, count, failure, None).await;
+}
+
+/// As [`wait_for_sleeps`]; on failure the message also carries the call's reply, when one
+/// arrives on `stream` within two seconds (a refused fork ends the command early), and
+/// this test's own processes. Reply first: the broker keeps only about 2 KB of a panic.
+async fn wait_for_sleeps_on(
+    argument: &str,
+    count: usize,
+    failure: &str,
+    stream: Option<&mut UnixStream>,
+) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while sleeps_running(argument) != count {
-        assert!(Instant::now() < deadline, "{failure}");
+        if Instant::now() >= deadline {
+            let reply = match stream {
+                Some(stream) => {
+                    let mut line = Vec::new();
+                    let mut reader = BufReader::new(stream);
+                    let read = reader.read_until(b'\n', &mut line);
+                    match tokio::time::timeout(Duration::from_secs(2), read).await {
+                        Ok(_) => String::from_utf8_lossy(&line).chars().take(600).collect(),
+                        Err(_) => "none yet".to_owned(),
+                    }
+                }
+                None => "not read".to_owned(),
+            };
+            panic!(
+                "{failure}; reply: {reply}; {}; {}",
+                matching_sleeps(argument),
+                own_processes()
+            );
+        }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// This test's `sleep` processes (found as [`sleeps_running`] finds them) as "pid ppid
+/// state", wherever they now belong: a detached child is re-parented outside the test's
+/// own processes.
+fn matching_sleeps(argument: &str) -> String {
+    let mut lines = Vec::new();
+    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+        let mut args = cmdline.split(|byte| *byte == 0);
+        let matches = args
+            .next()
+            .is_some_and(|program| program.ends_with(b"sleep"))
+            && args.any(|arg| arg == argument.as_bytes());
+        if !matches {
+            continue;
+        }
+        let stat = std::fs::read_to_string(entry.path().join("stat")).unwrap_or_default();
+        let tail = stat.rsplit_once(')').map_or("", |(_, tail)| tail);
+        let mut fields = tail.split_whitespace();
+        let state = fields.next().unwrap_or("?");
+        let ppid = fields.next().unwrap_or("?");
+        lines.push(format!(
+            "{} {ppid} {state}",
+            entry.file_name().to_string_lossy()
+        ));
+    }
+    format!("matching sleeps ({}): {}", lines.len(), lines.join(", "))
+}
+
+/// A reply cut to 600 characters, so the process list still fits the kept excerpt.
+fn short(reply: &Value) -> String {
+    reply.to_string().chars().take(600).collect()
+}
+
+/// This test process's descendants (the worker runs in-process, so its commands are among
+/// them) as "pid ppid state name", at most 25. Names only: no command lines or environment.
+fn own_processes() -> String {
+    let mut parents = Vec::new();
+    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        // "pid (name) state ppid ...": the name may hold spaces, so split at the last ')'.
+        let Some((head, tail)) = stat.rsplit_once(')') else {
+            continue;
+        };
+        let name = head.split_once('(').map_or("", |(_, name)| name).to_owned();
+        let mut fields = tail.split_whitespace();
+        let state = fields.next().unwrap_or("?").to_owned();
+        let ppid = fields
+            .next()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0);
+        parents.push((pid, ppid, state, name));
+    }
+    let mut found = vec![std::process::id()];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (pid, ppid, _, _) in &parents {
+            if !found.contains(pid) && found.contains(ppid) {
+                found.push(*pid);
+                changed = true;
+            }
+        }
+    }
+    let lines: Vec<String> = parents
+        .iter()
+        .filter(|(pid, ..)| found[1..].contains(pid))
+        .take(25)
+        .map(|(pid, ppid, state, name)| format!("{pid} {ppid} {state} {name}"))
+        .collect();
+    format!("own processes ({}): {}", found.len() - 1, lines.join(", "))
 }
 
 const DOUBLE_FORK: &str = "import os,time\n\
@@ -370,9 +482,15 @@ async fn a_cancelled_command_takes_its_double_forked_new_session_child_with_it()
          os.execvp('sh',['sh','-c','sleep {nap}; echo bad > detached-survived'])\n\
          time.sleep(300)\n"
     );
-    let (stream, ()) = worker.send("python", json!({ "code": code }), 300).await;
+    let (mut stream, ()) = worker.send("python", json!({ "code": code }), 300).await;
     // Cancel only once the detached child runs; a loaded machine may start it late.
-    wait_for_sleeps(&nap, 1, "the detached child never started").await;
+    wait_for_sleeps_on(
+        &nap,
+        1,
+        "the detached child never started",
+        Some(&mut stream),
+    )
+    .await;
     drop(stream);
     wait_for_sleeps(&nap, 0, "the detached child outlived the cancel").await;
     // A shell that survived its sleep would write the file a moment later.
