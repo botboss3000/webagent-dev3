@@ -1,7 +1,8 @@
 //! Thin reusable confined pipe wrapper; no Docker, persistence or host credentials.
-//! Started by the boot host's own launcher, so it keeps the dumpable flag (no secrets here).
+//! Started by the boot host's launcher (Host Admin `boot_launcher_update`), whose filter allows
+//! `PR_SET_DUMPABLE` 0, so it becomes non-dumpable like the other engine services.
 fn main() {
-    let result = webagent_engine_service::serve_keeping_dump_flag(65536, |value| {
+    let result = webagent_engine_service::serve(65536, |value| {
         let input: webagent_boot_contracts::Request = serde_json::from_value(value)?;
         let plan = webagent_boot_supervisor::plan(&input)?;
         Ok(

@@ -174,20 +174,7 @@ pub fn serve(limit: usize, compute: impl Fn(Value) -> Result<Value>) -> Result<(
     answer(limit, compute)
 }
 
-/// [`serve`] without clearing the dumpable flag, for the boot planner only: the boot host starts
-/// it through its own root-installed launcher (`boot-supervisor/launcher`), whose launch filter
-/// predates the `PR_SET_DUMPABLE` 0 allowance and refuses the call. The boot planner holds no
-/// secrets (container recovery plans only: no storage, credentials or messages); it keeps the
-/// 0 core-file limit and every other confinement.
-pub fn serve_keeping_dump_flag(
-    limit: usize,
-    compute: impl Fn(Value) -> Result<Value>,
-) -> Result<()> {
-    confine(&[])?;
-    answer(limit, compute)
-}
-
-/// The request loop shared by [`serve`] and [`serve_keeping_dump_flag`].
+/// The request loop of [`serve`].
 fn answer(limit: usize, compute: impl Fn(Value) -> Result<Value>) -> Result<()> {
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();

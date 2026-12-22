@@ -1,5 +1,7 @@
-//! The boot planner runs under the boot host's own root-installed launcher, whose launch filter
-//! predates the `PR_SET_DUMPABLE` 0 allowance and refuses that call. It must still start there.
+//! The boot planner makes itself non-dumpable (`serve`), so it needs a launcher whose filter
+//! allows `PR_SET_DUMPABLE` 0 (Host Admin `boot_launcher_update`). Under an older launcher that
+//! refuses the call it must refuse to start rather than run dumpable; this is also why reverting
+//! the launcher after this change fails the boot host's health check (docs/security-spec.md DATA-10).
 #![allow(clippy::unwrap_used)]
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use std::os::unix::process::CommandExt;
@@ -77,7 +79,7 @@ pub fn status_under_old_filter(program: &str) -> std::process::ExitStatus {
 }
 
 #[test]
-fn boot_planner_starts_when_its_launcher_refuses_the_dumpable_call() {
+fn boot_planner_refuses_to_start_when_its_launcher_refuses_the_dumpable_call() {
     let status = status_under_old_filter(env!("CARGO_BIN_EXE_webagent-boot-service"));
-    assert!(status.success(), "boot planner refused to start: {status}");
+    assert!(!status.success(), "boot planner ran without becoming non-dumpable: {status}");
 }
