@@ -132,7 +132,7 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.4.0', browser);
+    assert.equal(manifest.version, '0.6.0', browser);
   }
   assert.match(source, /'x-webagent-extension': VERSION/);
   assert.match(source, /response\.status === 426/);

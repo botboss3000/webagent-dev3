@@ -503,6 +503,7 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/config/web/chat/{file}"),
     public("/config/web/{*path}"),
     public("/embed/{id}"),
+    public("/panel"),
     public("/"),
     public("/health/live"),
     public("/health/ready"),

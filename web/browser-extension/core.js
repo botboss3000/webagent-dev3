@@ -10,10 +10,13 @@
 // never acts on a site outside the agent's list, and never on this app's own address or a
 // private one (guard.js, checked at every action and again before each input).
 import {consentRefusal, describeTab, forbiddenHost, frameRefusal, hostOf, siteAllowed, tabRefusal} from './guard.js';
+import {overlayLook} from './look.js';
 
 const API = '/api/v3/browser';
 const VERSION = chrome.runtime.getManifest().version;
-const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION};
+// This install's own address, so the server can let its side panel, and no other page, frame the chat.
+const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
+  'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
 // How long a declined link to another account is not asked about again.
 const DECLINE_MS = 10 * 60 * 1000;
 const READ_LIMIT = 12000;
@@ -136,6 +139,7 @@ async function unlink() {
   const link = await local.get('link');
   if (link) await api(link, '/unlink').catch(() => {});
   await chrome.storage.local.remove('link');
+  await session.set('chat', null);
 }
 
 // The sender's origin: Chrome names it, Firefox only gives the address.
@@ -164,7 +168,8 @@ function onMessage(message, sender, respond) {
     if (message.type === 'link-state') {
       const link = await local.get('link');
       return {user_id: link?.user_id || null, username: link?.username || null, origin: link?.origin || null,
-        online: polling, paused: await session.get('paused') || false, outdated: await local.get('outdated') || null};
+        online: polling, paused: await session.get('paused') || false, outdated: await local.get('outdated') || null,
+        chat: await session.get('chat') || null};
     }
     const origin = originOf(sender);
     if (message.type === 'link' && fromPage && allowedOrigin(origin) && origin === message.origin) {
@@ -229,11 +234,15 @@ async function poll() {
 async function run(link, call) {
   const ack = await api(link, '/ack', {id: call.id});
   if (!ack.ok) return;
+  const look = overlayLook(call.look);
+  // The conversation the side panel opens on.
+  if (call.session) await session.set('chat', {session: call.session, name: look.name});
   let body;
   try {
     // The app's own hosts: those the server names, plus the one this browser is linked to.
     const blocked = [...new Set([...(call.blocked_hosts || []), hostOf(link.origin)].filter(Boolean))];
-    body = {id: call.id, output: await act(call.args, {sites: call.sites || [], blocked, consent: call.consent ?? null})};
+    body = {id: call.id, output: await act(call.args, {sites: call.sites || [], blocked, consent: call.consent ?? null,
+      look})};
   } catch (error) {
     body = {id: call.id, error: String(error.message || error), started: error.started === true};
   }
@@ -305,7 +314,7 @@ async function guard(tabId, action, rules) {
   return tab;
 }
 
-async function openTab(url) {
+async function openTab(url, agent) {
   const tabs = await agentTabs();
   let tab;
   if (tabs.length || typeof chrome.windows?.create !== 'function') {
@@ -326,7 +335,7 @@ async function openTab(url) {
   if (GROUPS) {
     const groupId = await chrome.tabs.group({tabIds: [tab.id], ...(tabs[0]?.groupId > -1
       ? {groupId: tabs[0].groupId} : {createProperties: {windowId: tab.windowId}})});
-    await chrome.tabGroups.update(groupId, {title: 'WebAgent', color: 'purple'});
+    await chrome.tabGroups.update(groupId, {title: agent === 'WebAgent' ? agent : `WebAgent · ${agent}`, color: 'purple'});
     await session.set('group', groupId);
   } else {
     await session.set('group', OWN);
@@ -349,8 +358,15 @@ async function setPaused(paused) {
   }
 }
 
+// Draws the overlay as the working agent. A new page starts with the plain overlay, so this
+// runs before and after each action, and never on a page the overlay does not belong on.
+async function dress(tabId, look) {
+  if (driver.attached(tabId) && await showsOverlay(tabId)) await driver.overlay(tabId, 'agent', look).catch(() => {});
+}
+
 // The tab after an action; one that has left the list shows only its host.
 async function page(tabId, rules) {
+  await dress(tabId, rules.look);
   return describeTab(await ownTab(tabId), await context(rules));
 }
 
@@ -400,7 +416,7 @@ async function act(args, rules) {
   const unagreed = (action === 'open' || action === 'navigate') && consentRefusal(args.url, rules.sites, rules.consent);
   if (unagreed) throw failure(unagreed);
   if (action === 'open') {
-    const tab = await openTab(args.url);
+    const tab = await openTab(args.url, rules.look.name);
     await driver.attach(tab.id);
     await driver.settle(tab.id);
     // A redirect to a forbidden host lets go of the tab and says so.
@@ -419,6 +435,7 @@ async function act(args, rules) {
   const still = () => guard(tab.id, action, rules);
   const overlay = (...call) => driver.overlay(tab.id, ...call);
   await driver.attach(tab.id);
+  await dress(tab.id, rules.look);
   await overlay('user', false);
   if (action === 'navigate') {
     await overlay('caption', 'Opening ' + args.url);

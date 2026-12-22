@@ -35,6 +35,8 @@ const CONSENTS: &str = "administrator_browser:extension_consent:";
 const LIVE_ASKS: usize = 20;
 /// The header the extension sends its version in with every request (D4).
 const VERSION_HEADER: &str = "x-webagent-extension";
+/// The header the extension sends its own address in: the only page that may frame `/panel`.
+const ORIGIN_HEADER: &str = "x-webagent-extension-origin";
 /// Unexpired link codes one user may hold; issuing another drops their oldest.
 const LIVE_CODES: usize = 3;
 /// How often a waiting side re-reads the call document.
@@ -259,6 +261,11 @@ pub(crate) async fn next(
         .get(VERSION_HEADER)
         .and_then(|v| v.to_str().ok())
         .map(|v| v.chars().take(20).collect());
+    let origin: Option<String> = headers
+        .get(ORIGIN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(rules::extension_origin)
+        .map(str::to_owned);
     let minimum = rules::limits::Limits::live().min_extension_version;
     let supported = rules::extension_supported(version.as_deref(), minimum);
     loop {
@@ -267,6 +274,7 @@ pub(crate) async fn next(
             if let Some(mut record) = app.store.get(&device_key).await? {
                 record["last_seen"] = json!(now());
                 record["version"] = json!(version);
+                record["origin"] = json!(origin);
                 app.store.put(&device_key, &record).await?;
             }
             // An outdated extension is seen (so the agent can say "update it") but gets no work.
@@ -313,7 +321,8 @@ fn offer(call: &Value) -> Value {
         _ => json!(blocked_hosts()),
     };
     json!({"id":call["id"],"args":call["args"],"sites":call["sites"],
-        "blocked_hosts":blocked,"consent":call["consent"],"session":call["session"]})
+        "blocked_hosts":blocked,"consent":call["consent"],"session":call["session"],
+        "look":call["look"]})
 }
 
 fn call_id(input: &Value) -> Result<&str, ApiError> {
@@ -391,6 +400,68 @@ pub(crate) async fn result(
     }
     app.store.put(&key, &call).await?;
     Ok(Json(json!({"accepted":true})))
+}
+
+/// The chat for the extension's side panel. The page itself is public code; what is decided here
+/// is who may frame it: only an extension install linked to the signed-in caller, while the
+/// sign-in that linked it is live. Everyone else, websites included, gets `'none'`.
+pub(crate) async fn panel(
+    State(app): State<App>,
+    identity: Option<Extension<Value>>,
+    axum::extract::Query(args): axum::extract::Query<HashMap<String, String>>,
+) -> Result<Response, ApiError> {
+    let origin = args.get("origin").map_or("", String::as_str);
+    let framer = panel_framer(&app.store, identity.as_ref().map(|Extension(i)| i), origin).await?;
+    let html = webagent_webapp::pages::web_page("panel/panel.html")
+        .await
+        .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Chat panel unavailable".into()))?;
+    let policy = format!("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-ancestors {framer}; base-uri 'self'; form-action 'self'");
+    let mut response = axum::response::Html(html).into_response();
+    response.headers_mut().insert(
+        "content-security-policy",
+        policy
+            .parse()
+            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "Invalid origin".into()))?,
+    );
+    Ok(response)
+}
+
+/// The one page the caller's panel may be framed by, or `'none'`.
+async fn panel_framer<'a>(
+    store: &Store,
+    identity: Option<&Value>,
+    origin: &'a str,
+) -> Result<&'a str> {
+    let user = identity.and_then(|identity| identity["_user_id"].as_str());
+    Ok(match (user, rules::extension_origin(origin)) {
+        (Some(user), Some(origin)) if own_extension(store, user, origin).await? => origin,
+        _ => "'none'",
+    })
+}
+
+/// Whether `origin` is an extension linked to `user` whose linking sign-in is still live.
+async fn own_extension(store: &Store, user: &str, origin: &str) -> Result<bool> {
+    for device in store.list(&format!("{DEVICES}{user}:")).await? {
+        if device["origin"] != origin {
+            continue;
+        }
+        let secret = device["secret"].as_str().unwrap_or_default();
+        let Some(admission) = store.get(&format!("{SECRETS}{secret}")).await? else {
+            continue;
+        };
+        let Some(source) = admission["source"].as_str() else {
+            continue;
+        };
+        if admission["user"] == user
+            && store
+                .accounts_repository()
+                .session_reference_live(source, user, &admission["generation"], now())
+                .await?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The caller's linked browsers.
@@ -584,6 +655,44 @@ async fn agent_sites(
         .as_str()
         .unwrap_or("");
     Ok(rules::extension_sites(setting, &blocked_hosts()))
+}
+
+/// The agent's name and saved widget colours for the extension's on-page overlay, or null when
+/// they cannot be read: the look is decoration and never holds up an action.
+async fn agent_look(app: &App, agent: &str) -> Value {
+    read_look(app, agent).await.unwrap_or_default()
+}
+
+async fn read_look(app: &App, agent: &str) -> Result<Value> {
+    use webagent_chat::agent_config as overlays;
+    use webagent_webapp::web_config;
+    let store = app.store.for_agent(agent).await?;
+    let (name, color): (String, String) =
+        sqlx::query_as("SELECT name,avatar_color FROM agents WHERE id=?")
+            .bind(agent)
+            .fetch_one(&store.agent_pool)
+            .await?;
+    let widget = async {
+        let loaded = web_config::load_live()?;
+        let stored =
+            overlays::read(&store.agent_pool, &store, agent, overlays::WEB_DOCUMENT).await?;
+        let resolve = |overlay: &Value| -> Result<Value> {
+            Ok(
+                web_config::resolve_file(&loaded.base, "chat-widget.json", "widget", overlay)
+                    .map_err(|error| anyhow::anyhow!("{error}"))?
+                    .map_or(Value::Null, |found| found.document),
+            )
+        };
+        let shipped = resolve(&json!({}))?;
+        // An overlay the files no longer accept is ignored, as in the widget itself.
+        let own = match web_config::check(&loaded.base, &stored["overlay"]) {
+            Ok(_) => resolve(&stored["overlay"])?,
+            Err(_) => shipped.clone(),
+        };
+        anyhow::Ok((own, shipped))
+    };
+    let (own, shipped) = widget.await.unwrap_or_default();
+    Ok(rules::look(&name, &color, &own, &shipped))
 }
 
 fn install_url() -> String {
@@ -1679,7 +1788,8 @@ pub(crate) async fn execute(
             .put(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites,
-                    "blocked_hosts":blocked,"consent":consent,"state":"pending","created":now()}),
+                    "blocked_hosts":blocked,"consent":consent,"look":agent_look(app, &agent).await,
+                    "state":"pending","created":now()}),
             )
             .await?;
     }
@@ -2054,6 +2164,80 @@ mod tests {
             };
             assert_eq!(call["blocked_hosts"], expected, "{call}");
         }
+    }
+
+    #[tokio::test]
+    async fn only_the_callers_own_live_extension_may_frame_the_chat() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let (key, identity) = sign_in(&app).await;
+        let mut device = linked_device(&app, &identity).await;
+        let own = "moz-extension://11111111-2222-3333-4444-555555555555";
+        // Not known until the device names its address in a poll.
+        assert!(!own_extension(&app.store, "admin", own).await.unwrap());
+        device.insert(ORIGIN_HEADER, own.parse().unwrap());
+        queue_read(&app, 1).await;
+        next(State(app.clone()), device.clone()).await.unwrap();
+        assert!(own_extension(&app.store, "admin", own).await.unwrap());
+        // Another account, and another install, are refused.
+        assert!(!own_extension(&app.store, "someone", own).await.unwrap());
+        let other = "moz-extension://99999999-2222-3333-4444-555555555555";
+        assert!(!own_extension(&app.store, "admin", other).await.unwrap());
+        // A website can never become a framer, even named by a linked device.
+        device.insert(ORIGIN_HEADER, "https://evil.test".parse().unwrap());
+        queue_read(&app, 2).await;
+        next(State(app.clone()), device.clone()).await.unwrap();
+        assert!(!own_extension(&app.store, "admin", "https://evil.test")
+            .await
+            .unwrap());
+        // Signing out ends it at once, before the device next polls.
+        device.insert(ORIGIN_HEADER, own.parse().unwrap());
+        queue_read(&app, 3).await;
+        next(State(app.clone()), device.clone()).await.unwrap();
+        assert!(own_extension(&app.store, "admin", own).await.unwrap());
+        app.store.delete(&key).await.unwrap();
+        assert!(!own_extension(&app.store, "admin", own).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn the_panel_names_only_a_linked_extension_as_its_framer() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let (_, identity) = sign_in(&app).await;
+        let mut device = linked_device(&app, &identity).await;
+        let own = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+        device.insert(ORIGIN_HEADER, own.parse().unwrap());
+        queue_read(&app, 1).await;
+        next(State(app.clone()), device).await.unwrap();
+        for (who, origin, framer) in [
+            (Some(identity.clone()), own, own),
+            (Some(identity.clone()), "https://evil.test", "'none'"),
+            (Some(identity), "", "'none'"),
+            (None, own, "'none'"),
+        ] {
+            let named = panel_framer(&app.store, who.as_ref(), origin)
+                .await
+                .unwrap();
+            assert_eq!(named, framer);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_extension_gets_the_agents_own_name_and_colour() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let store = app.store.for_agent("shared_default").await.unwrap();
+        sqlx::query(
+            "UPDATE agents SET name='Nova',avatar_color='#0a7d55' WHERE id='shared_default'",
+        )
+        .execute(&store.agent_pool)
+        .await
+        .unwrap();
+        let look = agent_look(&app, "shared_default").await;
+        assert_eq!(look["name"], "Nova");
+        assert_eq!(look["color"], "#0a7d55");
+        // An agent that cannot be read has no look, and that is not an error.
+        assert_eq!(agent_look(&app, "no-such-agent").await, Value::Null);
+        // The queued look reaches the extension; a call queued without one still works.
+        assert_eq!(offer(&json!({"look":look}))["look"]["name"], "Nova");
+        assert_eq!(offer(&json!({}))["look"], Value::Null);
     }
 
     #[tokio::test]

@@ -12,7 +12,7 @@ pub mod pages;
 pub mod queue;
 
 use anyhow::{bail, Result};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// Tools served by this module: the extension's, then Browser Control's.
 pub const TOOLS: &[&str] = &[
@@ -372,6 +372,37 @@ pub fn device_secret() -> String {
     )
 }
 
+/// The address of one browser-extension install, exactly as a browser names it: Chrome's 32
+/// letters a-p, or Firefox's random UUID. Anything else, a website above all, is refused.
+pub fn extension_origin(text: &str) -> Option<&str> {
+    let valid = match text.split_once("://")? {
+        ("chrome-extension", id) => {
+            id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
+        }
+        ("moz-extension", id) => {
+            id.len() == 36
+                && uuid::Uuid::try_parse(id).is_ok()
+                && !id.bytes().any(|b| b.is_ascii_uppercase())
+        }
+        _ => false,
+    };
+    valid.then_some(text)
+}
+
+/// How the extension draws an agent on the page: its name, its avatar colour, and the widget
+/// colours it saved for itself. `shipped` is the widget file without the agent's own values: an
+/// accent the agent never changed is left out, so the avatar colour stands for it.
+pub fn look(name: &str, avatar_color: &str, widget: &Value, shipped: &Value) -> Value {
+    let accent = &widget["launcher"]["accent"];
+    json!({
+        "name": name.chars().take(60).collect::<String>(),
+        "color": avatar_color,
+        "accent": if *accent == shipped["launcher"]["accent"] { &Value::Null } else { accent },
+        "background": widget["window"]["background"],
+        "theme": widget["window"]["theme"],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -629,6 +660,42 @@ mod tests {
             &json!({"state":"replied","created":1000}),
             1000 + ANSWER_SECS
         ));
+    }
+
+    #[test]
+    fn only_an_exact_extension_address_is_an_extension_origin() {
+        let chrome = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+        let firefox = "moz-extension://11111111-2222-3333-4444-55555555abcd";
+        assert_eq!(extension_origin(chrome), Some(chrome));
+        assert_eq!(extension_origin(firefox), Some(firefox));
+        for refused in [
+            "",
+            "moz-extension:",
+            "chrome-extension://*",
+            "https://example.com",
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnoz",
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop https://evil.test",
+            "moz-extension://11111111-2222-3333-4444-55555555ABCD",
+            "moz-extension://11111111-2222-3333-4444-55555555abcd; script-src *",
+        ] {
+            assert_eq!(extension_origin(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_look_carries_only_the_accent_the_agent_chose() {
+        let shipped =
+            json!({"window":{"background":null,"theme":null},"launcher":{"accent":"#4f46e5"}});
+        let plain = look("Nova", "#0a7d55", &shipped, &shipped);
+        assert_eq!(plain["accent"], Value::Null);
+        assert_eq!(plain["color"], "#0a7d55");
+        let own = json!({"window":{"background":{"light":"#fff","dark":"#111"},"theme":"light"},
+            "launcher":{"accent":{"light":"#aa0000","dark":"#ff5555"}}});
+        let chosen = look(&"n".repeat(200), "", &own, &shipped);
+        assert_eq!(chosen["accent"]["light"], "#aa0000");
+        assert_eq!(chosen["background"]["dark"], "#111");
+        assert_eq!(chosen["theme"], "light");
+        assert_eq!(chosen["name"].as_str().unwrap().len(), 60);
     }
 
     #[test]

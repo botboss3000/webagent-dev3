@@ -70,6 +70,20 @@ pub fn checkout_web_root() -> PathBuf {
     webagent_configuration::paths::checkout().join("web")
 }
 
+/// An HTML page under `web/`, from the checkout while live UI editing is on, else the release.
+pub async fn web_page(path: &str) -> std::io::Result<String> {
+    let live = checkout_web_root().join(path);
+    let editing =
+        crate::configuration::app_settings(Path::new(crate::configuration::LIVE_SETTINGS))
+            .is_ok_and(|s| s["development"]["live_ui_editing"] == true);
+    let file = if editing && live.is_file() {
+        live
+    } else {
+        release_web_root().join(path)
+    };
+    tokio::fs::read_to_string(file).await
+}
+
 /// Decodes `%XX` escapes as the file server does; malformed escapes stay as written.
 fn percent_decoded(path: &str) -> Vec<u8> {
     let bytes = path.as_bytes();

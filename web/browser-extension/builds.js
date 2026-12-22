@@ -1,7 +1,7 @@
 // What each browser's download holds, as published name -> source file in this folder. The
 // background, page driver and manifest are per browser; everything else is shared. Used by the
 // install page (zipped in the browser) and by build.mjs (zipped on disk, for signing).
-const SHARED = ['core.js', 'guard.js', 'link.js', 'overlay.js', 'popup.html', 'popup.js', 'confirm.html', 'confirm.js'];
+const SHARED = ['core.js', 'guard.js', 'look.js', 'link.js', 'overlay.js', 'popup.html', 'popup.js', 'confirm.html', 'confirm.js', 'chat.html', 'chat.js'];
 const same = names => Object.fromEntries(names.map(name => [name, name]));
 
 export const BUILDS = {

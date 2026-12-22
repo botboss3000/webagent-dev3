@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebAgent chat</title>
+<style>
+  :root{color-scheme:light dark}
+  html,body{height:100%;margin:0}
+  body{display:flex;flex-direction:column;font:14px/1.5 system-ui,sans-serif;background:#1f1d2b;color:#f2f1f7}
+  iframe{flex:1;width:100%;min-height:0;border:0}
+  #note{padding:16px;display:grid;gap:12px;justify-items:start}
+  #note p{margin:0}
+  #moved{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 12px}
+  #moved span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  button{font:inherit;flex:none;min-height:36px;border:1px solid #7c5cff;background:transparent;color:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+  button:hover,button:focus-visible{background:#7c5cff;outline:none}
+  @media (prefers-color-scheme:light){body{background:#fff;color:#1f1d2b}button{color:#1f1d2b}button:hover,button:focus-visible{color:#fff}}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="moved" role="status" hidden><span></span><button id="switch" type="button">Open its chat</button></div>
+<div id="note" role="status"><p>Opening the chat…</p><button id="open-app" type="button" hidden>Open WebAgent</button><button id="retry" type="button" hidden>Try again</button></div>
+<script type="module" src="chat.js"></script>
+</body>
+</html>

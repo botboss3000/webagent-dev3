@@ -1,0 +1,7 @@
+/* The chat fills the browser's side panel; there is no app sidebar to open here. */
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { background: var(--bg-0); color: var(--fg-1); font-family: var(--font-sans); }
+#chat-panel { position: relative; display: flex; flex-direction: column; width: 100%; height: 100dvh; }
+/* Edge to edge: the phone page's card margin and corners would only cost width here. */
+#chat-panel > .chat-surface { flex: 1; min-height: 0; margin: 0 !important; border-radius: 0 !important; }
+#chat-panel .chat-panel-head .sidebar-button { display: none; }

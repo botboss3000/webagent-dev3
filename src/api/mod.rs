@@ -674,6 +674,8 @@ pub(super) fn router(app: App) -> Router {
     let web = webagent_webapp::pages::release_web_root();
     Router::new().merge(event_aliases).route("/api/v3/pages/catalog",get(ui_pages::catalog))
         .route("/embed/{id}",get(embed::page))
+        // The chat for the browser extension's side panel; framed only by the caller's own linked extension.
+        .route("/panel",get(crate::browser::panel).layer(middleware::from_fn_with_state(app.clone(),optional_auth::optional)))
         // The app's chat files, resolved for a profile and the signed-in caller's agent; before the plain `/config/web/{*path}` route below.
         .route("/config/web/chat/{file}",get(crate::chat_config::resolved).layer(middleware::from_fn_with_state(app.clone(),optional_auth::optional)))
         .route("/wiki",get(wiki::public_index))

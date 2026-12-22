@@ -636,21 +636,7 @@ pub(super) async fn page(
     let origin = args.get("origin").map(String::as_str).unwrap_or("");
     allowed(&app, &id, origin).await?;
     widget_serves(&app, &id).await?;
-    let root = webagent_webapp::pages::release_web_root()
-        .to_string_lossy()
-        .into_owned();
-    let live = webagent_webapp::pages::checkout_web_root();
-    let root = if webagent_webapp::configuration::app_settings(std::path::Path::new(
-        webagent_webapp::configuration::LIVE_SETTINGS,
-    ))
-    .is_ok_and(|s| s["development"]["live_ui_editing"] == true)
-        && live.join("embed/embed.html").is_file()
-    {
-        live.to_string_lossy().into_owned()
-    } else {
-        root
-    };
-    let html = tokio::fs::read_to_string(format!("{root}/embed/embed.html"))
+    let html = webagent_webapp::pages::web_page("embed/embed.html")
         .await
         .map_err(|_| bad("Embed UI unavailable"))?;
     let mut response = axum::response::Html(html).into_response();
