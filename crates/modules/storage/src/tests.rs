@@ -893,6 +893,38 @@ fn allocator_setting_is_validated_on_save_and_falls_back_at_start() {
 }
 
 #[test]
+/// MEMORY-SECRECY R3: the freed-memory wipe and glibc's perturb byte ship off, absence is off,
+/// and a save refuses a value out of range.
+fn wipe_settings_ship_off_and_are_validated() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../config/storage/storage-settings.json"
+    ))
+    .unwrap();
+    let shipped = settings::parse(&bytes).unwrap();
+    assert_eq!(settings::wipe(&shipped).unwrap(), (false, 0));
+    assert_eq!(settings::wipe(&json!({})).unwrap(), (false, 0));
+    let set = |allocator: Value| json!({"process": {"allocator": allocator}});
+    assert_eq!(
+        settings::wipe(&set(json!({"wipe_on_free": true, "perturb_byte": 255}))).unwrap(),
+        (true, 255)
+    );
+    assert!(settings::validate(&set(json!({"wipe_on_free": true, "perturb_byte": 1}))).is_ok());
+    for bad in [
+        json!({"perturb_byte": 256}),
+        json!({"perturb_byte": -1}),
+        json!({"wipe_on_free": 1}),
+        json!({"wipe_on_free": "yes"}),
+    ] {
+        let value = set(bad.clone());
+        assert!(settings::wipe(&value).is_err(), "{bad}");
+        assert!(settings::validate(&value).is_err(), "{bad}");
+        // The glibc values are read on their own.
+        assert!(settings::allocator(&value).is_ok(), "{bad}");
+    }
+}
+
+#[test]
 /// DICTIONARY-BOUND: the budget ships at 64 MiB, absence keeps it, a save refuses an
 /// out-of-range value or an unknown key in the section.
 fn dictionary_budget_ships_at_64_mib_and_is_validated() {

@@ -64,7 +64,10 @@ export function memoryFields(view){
   fields.push(object(a)&&count(a.in_use)?plain(name+' allocator',bytes(a.in_use)+' in use'+(count(own)?' · '+bytes(keptFree(own,a.in_use+(count(a.mapped)?a.mapped:0)))+' kept free':'')):{label:name+' allocator',value:'Unavailable',level:'unavailable'});
   // What this process applied at its own start (not the file's current text): 0 is glibc's own value.
   const set=report?.allocator_setting;
-  if(object(set)&&count(set.arena_max)&&count(set.trim_threshold_bytes))fields.push(plain(name+' allocator settings','memory pools '+(set.arena_max?'at most '+set.arena_max:'glibc default')+' · trim at '+(set.trim_threshold_bytes?bytes(set.trim_threshold_bytes):'glibc default')));
+  if(object(set)&&count(set.arena_max)&&count(set.trim_threshold_bytes))fields.push(plain(name+' allocator settings','memory pools '+(set.arena_max?'at most '+set.arena_max:'glibc default')+' · trim at '+(set.trim_threshold_bytes?bytes(set.trim_threshold_bytes):'glibc default')
+    // Freed-memory wiping (R3), shown once the process reports it.
+    +(typeof set.wipe_on_free==='boolean'?' · freed memory '+(set.wipe_on_free?'wiped':'not wiped'):'')
+    +(count(set.perturb_byte)?' · glibc perturb '+(set.perturb_byte?set.perturb_byte:'off'):'')));
   const r=report?.auto_release;
   if(object(r))fields.push(plain(name+' automatic release',!r.enabled?'off':'on every '+r.interval_seconds+' s from '+bytes(r.min_free_bytes)+' kept · '+plural(r.releases,'release')+(r.releases?', last '+bytes(r.last_given_back_bytes)+' given back, longest '+r.longest_ms+' ms':'')));
   // The file on disk now holds other allocator values than this process started with.

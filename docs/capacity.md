@@ -163,7 +163,8 @@ answering API process, `loops` for each agent-loop process as it recorded them a
 The Capacity page's Memory section shows, per process (the API and each loop), the allocator
 values that process applied when it started, as the answer's `memory` part: `allocator_setting`
 (`arena_max`, `trim_threshold_bytes`; 0 is glibc's own value, also when the file was invalid or
-glibc refused the value) and `auto_release` (`enabled`, `interval_seconds`, `min_free_bytes`, with
+glibc refused the value; `wipe_on_free` and `perturb_byte`, the freed-memory wipe of the security
+spec's DATA-12, both shipped off with their processor cost not measured yet) and `auto_release` (`enabled`, `interval_seconds`, `min_free_bytes`, with
 its counters). Each process records them itself at its start (`webagent_system::memory`; the
 loops report them in their counters row), so they are not the settings file's current text.
 `memory.file` is what the file holds now, read the way a starting process reads it (an invalid

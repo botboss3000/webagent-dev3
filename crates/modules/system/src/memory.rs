@@ -157,12 +157,19 @@ pub struct AllocatorSetting {
     /// Free bytes at the top of an arena before it is given back (`M_TRIM_THRESHOLD`); 0 =
     /// glibc's dynamic default.
     pub trim_threshold_bytes: u64,
+    /// MEMORY-SECRECY R3 option A: glibc fills freed chunks with this byte and new ones with its
+    /// complement (`M_PERTURB`); 0 = off. Blocks in glibc's per-thread cache escape it.
+    pub perturb_byte: u64,
+    /// MEMORY-SECRECY R3 option B: every freed Rust heap block is zeroed before it goes back
+    /// ([`crate::wipe`]).
+    pub wipe_on_free: bool,
 }
 
 impl AllocatorSetting {
     /// The setting as the Capacity answer shows it: 0 keeps glibc's own value.
     fn to_value(self) -> Value {
-        json!({"arena_max": self.arena_max, "trim_threshold_bytes": self.trim_threshold_bytes})
+        json!({"arena_max": self.arena_max, "trim_threshold_bytes": self.trim_threshold_bytes,
+            "perturb_byte": self.perturb_byte, "wipe_on_free": self.wipe_on_free})
     }
 }
 
@@ -170,6 +177,8 @@ impl AllocatorSetting {
 static ALLOCATOR_IN_FORCE: Mutex<AllocatorSetting> = Mutex::new(AllocatorSetting {
     arena_max: 0,
     trim_threshold_bytes: 0,
+    perturb_byte: 0,
+    wipe_on_free: false,
 });
 
 /// Record what this process runs with; values glibc refused stay 0.
@@ -188,10 +197,16 @@ pub fn allocator_in_force() -> AllocatorSetting {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Apply `setting` with `mallopt`. Call it first in `main`, before any thread or runtime
-/// exists (arenas made earlier keep glibc's values). Returns what could not be applied.
+/// glibc's `M_PERTURB` (`malloc.h`), not exported by every `libc` crate version.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const M_PERTURB: libc::c_int = -6;
+
+/// Apply `setting` with `mallopt` and switch the freed-block wipe. Call it first in `main`,
+/// before any thread or runtime exists (arenas made earlier keep glibc's values). Returns what
+/// could not be applied.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub fn apply(setting: AllocatorSetting) -> Result<(), String> {
+    crate::wipe::switch(setting.wipe_on_free);
     let mut refused = Vec::new();
     for (name, parameter, value) in [
         ("arena_max", libc::M_ARENA_MAX, setting.arena_max),
@@ -200,6 +215,7 @@ pub fn apply(setting: AllocatorSetting) -> Result<(), String> {
             libc::M_TRIM_THRESHOLD,
             setting.trim_threshold_bytes,
         ),
+        ("perturb_byte", M_PERTURB, setting.perturb_byte),
     ] {
         if value == 0 {
             continue;
@@ -209,7 +225,7 @@ pub fn apply(setting: AllocatorSetting) -> Result<(), String> {
             continue;
         };
         // SAFETY: `mallopt` only changes the allocator's tuning parameters; it is called here
-        // from `main` before any other thread exists, as glibc requires for these two.
+        // from `main` before any other thread exists, as glibc requires for these.
         if unsafe { libc::mallopt(parameter, value) } != 1 {
             refused.push(name);
         }
@@ -225,6 +241,12 @@ pub fn apply(setting: AllocatorSetting) -> Result<(), String> {
         } else {
             setting.trim_threshold_bytes
         },
+        perturb_byte: if refused.contains(&"perturb_byte") {
+            0
+        } else {
+            setting.perturb_byte
+        },
+        wipe_on_free: crate::wipe::is_on(),
     });
     if refused.is_empty() {
         Ok(())
@@ -239,7 +261,20 @@ pub fn apply(setting: AllocatorSetting) -> Result<(), String> {
 /// No glibc: nothing to apply; a non-zero setting is reported as not applied.
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 pub fn apply(setting: AllocatorSetting) -> Result<(), String> {
-    if setting == AllocatorSetting::default() {
+    // The wipe is ours, not glibc's: it works on every platform.
+    crate::wipe::switch(setting.wipe_on_free);
+    *ALLOCATOR_IN_FORCE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = AllocatorSetting {
+        wipe_on_free: setting.wipe_on_free,
+        ..AllocatorSetting::default()
+    };
+    if setting
+        == (AllocatorSetting {
+            wipe_on_free: setting.wipe_on_free,
+            ..AllocatorSetting::default()
+        })
+    {
         Ok(())
     } else {
         Err("allocator setting not applied: no glibc on this platform".into())
@@ -423,7 +458,18 @@ pub fn restart_pending(report: &Value, file: FileSetting) -> Option<bool> {
         file.allocator.trim_threshold_bytes,
         file.auto_release.enabled,
     );
-    if running != wanted {
+    // A process started before these two were reported ran with both off.
+    let wipe_running = (
+        allocator
+            .get("perturb_byte")
+            .map_or(Some(0), Value::as_u64)?,
+        allocator
+            .get("wipe_on_free")
+            .map_or(Some(false), Value::as_bool)?,
+    );
+    if running != wanted
+        || wipe_running != (file.allocator.perturb_byte, file.allocator.wipe_on_free)
+    {
         return Some(true);
     }
     if !running.2 {
@@ -695,6 +741,7 @@ mod tests {
             allocator: AllocatorSetting {
                 arena_max,
                 trim_threshold_bytes: trim,
+                ..AllocatorSetting::default()
             },
             auto_release: AutoRelease {
                 enabled,
@@ -731,6 +778,16 @@ mod tests {
             restart_pending(&off, file(0, 32 * MIB, true, 60, 256 * MIB)),
             Some(true)
         );
+        // The wipe settings count; a row from before they were reported ran with both off.
+        let mut wiping = file(0, 32 * MIB, true, 300, 1024 * MIB);
+        wiping.allocator.wipe_on_free = true;
+        assert_eq!(restart_pending(&running, wiping), Some(true));
+        wiping.allocator.wipe_on_free = false;
+        wiping.allocator.perturb_byte = 0x5a;
+        assert_eq!(restart_pending(&running, wiping), Some(true));
+        let mut reported = running.clone();
+        reported["allocator_setting"]["perturb_byte"] = json!(0x5a);
+        assert_eq!(restart_pending(&reported, wiping), Some(false));
         // A report without the setting, or with a damaged one, is not guessed at.
         assert_eq!(
             restart_pending(&json!({}), file(0, 0, false, 60, 256 * MIB)),
@@ -751,12 +808,14 @@ mod tests {
             allocator: AllocatorSetting {
                 arena_max: 2,
                 trim_threshold_bytes: 33_554_432,
+                ..AllocatorSetting::default()
             },
             auto_release: AUTO_RELEASE_OFF,
         });
         assert_eq!(
             shown,
-            json!({"allocator_setting": {"arena_max": 2, "trim_threshold_bytes": 33_554_432},
+            json!({"allocator_setting": {"arena_max": 2, "trim_threshold_bytes": 33_554_432,
+                    "perturb_byte": 0, "wipe_on_free": false},
                 "auto_release": {"enabled": false, "interval_seconds": 60,
                     "min_free_bytes": 268_435_456}})
         );
@@ -767,6 +826,8 @@ mod tests {
         let answer = report(Container::default(), None, 0);
         assert!(answer["allocator_setting"]["arena_max"].is_u64());
         assert!(answer["allocator_setting"]["trim_threshold_bytes"].is_u64());
+        assert!(answer["allocator_setting"]["perturb_byte"].is_u64());
+        assert!(answer["allocator_setting"]["wipe_on_free"].is_boolean());
     }
 
     #[test]

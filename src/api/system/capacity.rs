@@ -443,12 +443,19 @@ fn allocator_file() -> webagent_system::memory::FileSetting {
     use webagent_system::memory::{AllocatorSetting, AutoRelease, FileSetting, AUTO_RELEASE_OFF};
     let roots = webagent_configuration::live::roots();
     FileSetting {
-        allocator: webagent_storage::settings::start_allocator(&roots)
-            .map(|(arena_max, trim_threshold_bytes)| AllocatorSetting {
+        allocator: {
+            // Read the way `main` reads them: each part falls back to off on its own.
+            let (arena_max, trim_threshold_bytes) =
+                webagent_storage::settings::start_allocator(&roots).unwrap_or((0, 0));
+            let (wipe_on_free, perturb_byte) =
+                webagent_storage::settings::start_wipe(&roots).unwrap_or((false, 0));
+            AllocatorSetting {
                 arena_max,
                 trim_threshold_bytes,
-            })
-            .unwrap_or_default(),
+                perturb_byte,
+                wipe_on_free,
+            }
+        },
         auto_release: webagent_storage::settings::start_auto_release(&roots)
             .map(|(enabled, interval_seconds, min_free_bytes)| AutoRelease {
                 enabled,

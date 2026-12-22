@@ -113,6 +113,7 @@ pub fn validate(value: &Value) -> Result<()> {
     // Checked on save only: at start an invalid value keeps glibc's own (`start_allocator`)
     // and leaves the automatic release off (`start_auto_release`).
     allocator(value)?;
+    wipe(value)?;
     auto_release(value)?;
     let object = value
         .as_object()
@@ -298,10 +299,16 @@ pub fn allocator(settings: &Value) -> Result<(u64, u64)> {
     let entries = section
         .as_object()
         .ok_or_else(|| anyhow!("storage-settings.json process.allocator must be an object"))?;
-    if let Some(key) = entries
-        .keys()
-        .find(|key| !["arena_max", "trim_threshold_bytes", "auto_release"].contains(&key.as_str()))
-    {
+    if let Some(key) = entries.keys().find(|key| {
+        ![
+            "arena_max",
+            "trim_threshold_bytes",
+            "auto_release",
+            "perturb_byte",
+            "wipe_on_free",
+        ]
+        .contains(&key.as_str())
+    }) {
         return Err(anyhow!("Unknown storage setting process.allocator.{key}"));
     }
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
@@ -322,6 +329,32 @@ pub fn allocator(settings: &Value) -> Result<(u64, u64)> {
         number("arena_max", 1, 8 * processors)?,
         number("trim_threshold_bytes", 64 * 1024, 1 << 30)?,
     ))
+}
+
+/// MEMORY-SECRECY R3: `process.allocator` (wipe_on_free, perturb_byte); absence is (false, 0),
+/// both off. `wipe_on_free` is true or false, `perturb_byte` 0 (off) to 255.
+pub fn wipe(settings: &Value) -> Result<(bool, u64)> {
+    let Some(section) = settings.pointer("/process/allocator") else {
+        return Ok((false, 0));
+    };
+    let wipe_on_free = match section.get("wipe_on_free") {
+        None => false,
+        Some(value) => value.as_bool().ok_or_else(|| {
+            anyhow!("storage-settings.json process.allocator.wipe_on_free must be true or false")
+        })?,
+    };
+    let perturb_byte = match section.get("perturb_byte") {
+        None => 0,
+        Some(value) => value.as_u64().filter(|n| *n <= 255).ok_or_else(|| {
+            anyhow!("storage-settings.json process.allocator.perturb_byte must be 0 (off) or a whole number from 1 to 255")
+        })?,
+    };
+    Ok((wipe_on_free, perturb_byte))
+}
+
+/// [`wipe`] from the live settings file, read once at process start.
+pub fn start_wipe(roots: &[PathBuf]) -> Result<(bool, u64)> {
+    wipe(&read_live_settings_from(roots)?)
 }
 
 /// MEMORY-BOUND M1b: `process.allocator.auto_release` as (enabled, interval_seconds,

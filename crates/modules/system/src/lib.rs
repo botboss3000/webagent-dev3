@@ -2,6 +2,7 @@
 pub mod dashboard;
 pub mod memory;
 mod metrics;
+pub mod wipe;
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};

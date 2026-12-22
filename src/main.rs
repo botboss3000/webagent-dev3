@@ -297,6 +297,13 @@ fn sandbox_exec() -> i32 {
 
 // Choose one role for this process. The API serves requests; the loop owns
 // recovery and execution; health only checks a recent loop heartbeat.
+/// MEMORY-SECRECY R3: every Rust heap allocation of every role goes through this wrapper; it
+/// wipes freed blocks only when `process.allocator.wipe_on_free` switched it on at the top of
+/// `main` (off: one relaxed atomic load per free).
+#[global_allocator]
+static ALLOCATOR: webagent_system::wipe::WipeOnFree<std::alloc::System> =
+    webagent_system::wipe::WipeOnFree(std::alloc::System);
+
 fn main() -> Result<()> {
     // MEMORY-SECRECY: before anything reads a key or a message, keep this process's memory out
     // of crash dumps: no core file for any role or anything it starts. The roles started
@@ -324,17 +331,25 @@ fn main() -> Result<()> {
     // MEMORY-BOUND: `process.allocator` before any thread or runtime exists (arenas made
     // before it keep glibc's values). An invalid or unreadable value keeps glibc's own values
     // and is reported here, once.
-    let allocator = webagent_storage::settings::start_allocator(&roots).and_then(
-        |(arena_max, trim_threshold_bytes)| {
-            webagent_system::memory::apply(webagent_system::memory::AllocatorSetting {
-                arena_max,
-                trim_threshold_bytes,
-            })
-            .map_err(|reason| anyhow!(reason))
-        },
-    );
-    if let Err(error) = allocator {
-        eprintln!("process.allocator ignored, glibc defaults kept: {error:#}");
+    // MEMORY-SECRECY R3: the freed-memory wipe and glibc's perturb byte come from the same
+    // section; an invalid value leaves both off.
+    let (wipe_on_free, perturb_byte) = webagent_storage::settings::start_wipe(&roots)
+        .unwrap_or_else(|error| {
+            eprintln!("process.allocator wipe settings ignored, left off: {error:#}");
+            (false, 0)
+        });
+    let (arena_max, trim_threshold_bytes) = webagent_storage::settings::start_allocator(&roots)
+        .unwrap_or_else(|error| {
+            eprintln!("process.allocator ignored, glibc defaults kept: {error:#}");
+            (0, 0)
+        });
+    if let Err(reason) = webagent_system::memory::apply(webagent_system::memory::AllocatorSetting {
+        arena_max,
+        trim_threshold_bytes,
+        perturb_byte,
+        wipe_on_free,
+    }) {
+        eprintln!("process.allocator: {reason}, glibc defaults kept for those");
     }
     // MEMORY-BOUND M1b: the automatic release of kept free memory, read once; an invalid value
     // leaves it off and is reported here, once.

@@ -132,4 +132,6 @@ test('each process shows the allocator settings it started with and a marker whe
   assert.equal(row('Loop 0 settings file').value,'differs from these values · takes effect at next restart');
   assert.equal(row('Loop 1 allocator settings'),undefined);
   assert.equal(row('Loop 1 settings file'),undefined);
+  const wiping=memoryFields(view({memory:{api:report({restart_pending:false,allocator_setting:{arena_max:0,trim_threshold_bytes:mib(32),wipe_on_free:true,perturb_byte:90}}),loops:[]}}));
+  assert.equal(wiping.find(f=>f.label==='API allocator settings').value,'memory pools glibc default · trim at 32 MiB · freed memory wiped · glibc perturb 90');
 });
