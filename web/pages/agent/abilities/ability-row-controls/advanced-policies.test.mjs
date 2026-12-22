@@ -28,3 +28,13 @@ test('an unguarded write is not shown as high risk', () => {
   assert.match(text, /not guarded/);
   assert.doesNotMatch(text, /High risk/);
 });
+
+test('the repeat approval text shows only where a repeat needs approval', () => {
+  const warning = 'may write twice';
+  for (const risk of ['none', 'low']) {
+    const text = advancedPolicyItem({ repeat_risk: risk, repeat_warning: warning }).lines.join('\n');
+    assert.doesNotMatch(text, /approve a repeat/);
+  }
+  const guarded = advancedPolicyItem({ repeat_risk: 'high', repeat_warning: warning }).lines.join('\n');
+  assert.match(guarded, /What you are shown when asked to approve a repeat: may write twice/);
+});

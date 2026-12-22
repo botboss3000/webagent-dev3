@@ -364,6 +364,14 @@ body.light-mode .ac-state-flag[data-tone="request"] { --flag: #ea580c; }
 .ac-menu-field { display: flex; flex-direction: column; gap: 4px; padding: 6px 12px 8px; font-size: 12px; color: var(--fg-2); }
 .ac-menu-field input { min-height: 32px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--bg-0); color: var(--fg-1); font: inherit; font-size: 13px; }
+/* Runtime card (runtime.js): one label above its field per row; a guard's hint under its label. */
+.v3-runtime-field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 13px; color: var(--fg-2); }
+.v3-runtime-field input { box-sizing: border-box; min-height: 32px; max-width: 100%; padding: 4px 10px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--bg-0); color: var(--fg-1); font: inherit; }
+.v3-runtime-guard { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; row-gap: 2px; align-items: center;
+  margin: 10px 0; font-size: 13px; color: var(--fg-1); }
+.v3-runtime-guard small { grid-column: 2; color: var(--fg-2); font-size: 12px; }
+.v3-runtime-notice:not(:empty) { margin-top: 8px; font-size: 13px; color: var(--fg-2); }
 .ac-tool-policies { padding: 6px 12px; color: var(--fg-2); font-size: 12px; }
 .ac-tool-policies summary { cursor: pointer; color: var(--fg-1); }
 .ac-tool-policies summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

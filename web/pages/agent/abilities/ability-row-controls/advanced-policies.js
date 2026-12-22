@@ -11,7 +11,8 @@ export function advancedPolicyItem(policies) {
       : ['Repeat of an identical call: High risk.',
         "A repeat needs the agent's reason and your approval, in every execution mode."];
   if (policies.repeat_hint) lines.push(`What the agent is told to check first: ${policies.repeat_hint}`);
-  if (policies.repeat_warning) lines.push(`What you are shown when asked to approve a repeat: ${policies.repeat_warning}`);
+  // Only a high-risk repeat asks for approval (none and low run without one), so only it shows the approval text.
+  if (policies.repeat_warning && risk !== 'none' && risk !== 'low') lines.push(`What you are shown when asked to approve a repeat: ${policies.repeat_warning}`);
   lines.push('Interrupted or unknown result: reported to the agent as uncertain; the call is never re-run automatically.');
   if (policies.applies_in_auto && risk !== 'none' && risk !== 'low') lines.push('Auto mode: a high-risk repeat still needs your approval.');
   if (policies.build_finish === 'reconcile_existing_job') {
