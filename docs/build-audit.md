@@ -501,6 +501,15 @@ draws an "Open auditor chat" link (`web/chat/panels/auditor-link.js`); the id is
 once, when the card is delivered. The builder receives only the outcome as a note with its
 next message and sees held criteria in the snapshot, never the auditor's wording.
 
+A card or open audit whose owner has no app account (for example a task opened by the local
+operator, owner `t480`) cannot be delivered. The watcher checks the owner with
+`account_exists` first (`owner_app` in `audit_watch.rs`): when the account is gone it gives the
+delivery up, writing `audit_delivery_given_up:card:<id>` or `audit_delivery_given_up:audit:<id>`
+with the owner and reason into the administrator's store and logging "Build audit delivery
+given up" once; later polls skip it silently. A failed lookup (database busy, store not ready)
+is never taken as gone and is retried on the next poll, and nothing is ever delivered to
+another account. The card stays open on the broker. Tests: `audit_watch.rs` `owner_tests`.
+
 The link opens `/app?session_id=<auditor chat>`. An auditor chat is created with its
 builder chat (`audit_builder_session_id`) and audit (`audit_id`) on its session record, so
 the session tree nests it under the builder chat. The owner-only route

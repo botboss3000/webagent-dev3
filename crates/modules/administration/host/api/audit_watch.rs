@@ -2,16 +2,17 @@
 //! App-side build-audit bridge: starts the auditor chats the build broker asks for,
 //! acknowledges them with the agent's model and delivers open audit cards into builder
 //! chats. The broker records verdicts through the audit tools themselves.
-use crate::EngineAppExt;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
 use crate::tools::administrator::Host;
+use crate::EngineAppExt;
 use crate::{App, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
 use std::time::Duration;
+use webagent_accounts_host::AccountsStore;
 use webagent_administration::dashboard::DASHBOARD_SESSION;
 
 /// Polls the broker for pending auditor launches every 5 seconds until the app stops.
@@ -49,7 +50,7 @@ async fn tick(app: &App) -> anyhow::Result<()> {
         }
     }
     for card in page["cards"].as_array().cloned().unwrap_or_default() {
-        if let Err(error) = deliver_card(app, &card).await {
+        if let Err(error) = deliver_card(&caller, app, &card).await {
             // The card stays open on the broker; the next poll retries its delivery.
             tracing::error!(%error, "Build audit card delivery deferred");
         }
@@ -103,8 +104,9 @@ async fn forward_later_messages(admin: &App, app: &App, open: &Value) -> anyhow:
     if audit_id.is_empty() || !session_id(&sid) || owner.is_empty() {
         anyhow::bail!("Open build audit is missing its chat or owner");
     }
-    let mut builder = app.clone();
-    builder.store = app.store.for_user(owner).await?;
+    let Some(builder) = owner_app(admin, app, owner, &format!("audit:{audit_id}")).await? else {
+        return Ok(());
+    };
     let (mut rows, _) = builder.store.chat_snapshot(&sid).await?;
     // message_kind (operator, agent_message, after_stop) lives in message metadata.
     crate::shared_projection::messages(&builder, &mut rows).await?;
@@ -328,15 +330,16 @@ async fn file_feedback(app: &App, item: &Value) -> anyhow::Result<()> {
 
 /// Delivers one open audit card into its builder chat as a server-built `audit_card`
 /// component; a card whose delivery fails stays in the broker's list and is retried.
-async fn deliver_card(app: &App, card: &Value) -> anyhow::Result<()> {
+async fn deliver_card(admin: &App, app: &App, card: &Value) -> anyhow::Result<()> {
     let id = card["id"].as_str().unwrap_or_default().to_owned();
     let sid = card["session_id"].as_str().unwrap_or_default().to_owned();
     let owner = card["user_id"].as_str().unwrap_or_default();
     if !component_id(&id) || !session_id(&sid) || owner.is_empty() {
         anyhow::bail!("Build audit card is missing its session or owner");
     }
-    let mut builder = app.clone();
-    builder.store = app.store.for_user(owner).await?;
+    let Some(builder) = owner_app(admin, app, owner, &format!("card:{id}")).await? else {
+        return Ok(());
+    };
     if builder.store.base_component(&sid, &id).await?.is_some() {
         return Ok(());
     }
@@ -367,6 +370,53 @@ async fn deliver_card(app: &App, card: &Value) -> anyhow::Result<()> {
         .await?;
     builder.store.base_component_changed(&sid, &id, 1).await?;
     Ok(())
+}
+
+/// The app acting as a delivery's owner account, or none once that account is really gone
+/// (an operator task's owner such as `t480` never is an app account). `key` names the delivery.
+async fn owner_app(admin: &App, app: &App, owner: &str, key: &str) -> anyhow::Result<Option<App>> {
+    let exists = app.store.accounts_repository().account_exists(owner).await;
+    if !owner_exists(admin, owner, key, exists).await? {
+        return Ok(None);
+    }
+    let mut builder = app.clone();
+    builder.store = app.store.for_user(owner).await?;
+    Ok(Some(builder))
+}
+
+/// Settles an owner lookup: true when the account exists; false when it is gone, recording the
+/// reason in the administrator's store and logging it once (later polls stay silent); a failed
+/// lookup (database busy, store not ready) is an error, so the poll retries it as before.
+async fn owner_exists(
+    admin: &App,
+    owner: &str,
+    key: &str,
+    exists: anyhow::Result<bool>,
+) -> anyhow::Result<bool> {
+    if exists? {
+        return Ok(true);
+    }
+    let record = format!("audit_delivery_given_up:{key}");
+    if admin.store.get(&record).await?.is_none() {
+        let reason = "the builder chat's owner account does not exist";
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        admin
+            .store
+            .put(
+                &record,
+                &json!({"owner": owner, "reason": reason, "at": at}),
+            )
+            .await?;
+        tracing::warn!(
+            delivery = key,
+            owner,
+            reason,
+            "Build audit delivery given up"
+        );
+    }
+    Ok(false)
 }
 
 /// Sends one audit card's answer to the build broker as the signed-in user and returns
@@ -691,6 +741,70 @@ fn model_family(model: &str) -> String {
         .next()
         .unwrap_or(short)
         .to_lowercase()
+}
+
+#[cfg(test)]
+mod owner_tests {
+    use super::owner_exists;
+    use crate::store::StoreRootExt;
+
+    #[tokio::test]
+    async fn a_gone_owner_is_given_up_once_with_a_recorded_reason() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        assert!(!owner_exists(&app, "t480", "card:card-1", Ok(false))
+            .await
+            .unwrap());
+        let record = app
+            .store
+            .get("audit_delivery_given_up:card:card-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(record["owner"], "t480");
+        assert_eq!(
+            record["reason"],
+            "the builder chat's owner account does not exist"
+        );
+        // A later poll keeps the first record and still delivers nothing.
+        assert!(!owner_exists(&app, "t480", "card:card-1", Ok(false))
+            .await
+            .unwrap());
+        let again = app
+            .store
+            .get("audit_delivery_given_up:card:card-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again, record);
+    }
+
+    #[tokio::test]
+    async fn a_failed_lookup_is_retried_and_never_counts_as_gone() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let busy = owner_exists(
+            &app,
+            "u1",
+            "card:card-2",
+            Err(anyhow::anyhow!("database is locked")),
+        )
+        .await;
+        assert!(busy.is_err());
+        assert!(app
+            .store
+            .get("audit_delivery_given_up:card:card-2")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(owner_exists(&app, "u1", "card:card-2", Ok(true))
+            .await
+            .unwrap());
+        assert!(app
+            .store
+            .get("audit_delivery_given_up:card:card-2")
+            .await
+            .unwrap()
+            .is_none());
+    }
 }
 
 #[cfg(test)]
