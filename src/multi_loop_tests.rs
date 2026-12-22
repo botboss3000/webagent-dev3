@@ -193,8 +193,9 @@ async fn scripted_model(app: &App) {
         concat!("api", "_key").into(),
         json!(concat!("loadtest", "-link")),
     );
+    // Credentials are read only from the owner's own model database (per-user model databases).
     app.store
-        .put(reference, &Value::Object(link))
+        .put_model_credential(&catalog.owner_id, reference, &Value::Object(link))
         .await
         .unwrap();
     let connection = catalog.connections.get_mut("default-subscription").unwrap();
