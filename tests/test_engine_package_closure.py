@@ -46,6 +46,31 @@ class ClosureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"changed"):self.worker.test_manifest(self.artifacts)
         support.write_bytes(original);support.unlink()
         with self.assertRaisesRegex(ValueError,"changed"):self.worker.test_manifest(self.artifacts)
+    def many(self,count=12):
+        """The retained closure with count test executables, as a workspace has (102 on 12-21)."""
+        for index in range(count):
+            name="deps/more%02d-%016x"%(index,index+1);path=self.output/"target/debug"/name;path.write_bytes(b"\x7fELF"+name.encode())
+            self.rows.append({"reason":"compiler-artifact","package_id":"official","target":{"name":"more%02d"%index,"src_path":"/build/src/lib.rs","kind":["lib"]},"profile":{"test":True},"executable":"/output/target/debug/"+name})
+        self.write_metadata();return self.worker.retain_test_manifest(self.output,self.artifacts)
+    def test_each_folder_is_hashed_once(self):
+        # 12-21 ea410210: the whole tests folder was hashed again for each of its files, 36.9 s twice per reusing release.
+        whole=module.Executor.artifact_hashes;hashed=[]
+        def counted(folder):hashed.append(folder.name);return whole(folder)
+        with patch.object(module.Executor,"artifact_hashes",staticmethod(counted)):
+            manifest=self.many();self.assertEqual([],hashed)  # keeping them hashes each file alone
+            self.assertEqual(self.worker.test_manifest(self.artifacts),manifest)
+        self.assertEqual(["debug","tests"],sorted(hashed))
+        self.assertEqual({item["file"].removeprefix("tests/"):item["sha256"]for item in manifest["tests"]},whole(self.artifacts/"tests"))
+    def test_a_changed_file_anywhere_in_the_test_folder_is_still_refused(self):
+        manifest=self.many()
+        for item in manifest["tests"]:
+            path=self.artifacts/item["file"];saved=path.read_bytes();path.chmod(0o755)
+            path.write_bytes(saved[:-1]+bytes([saved[-1]^1]))  # same size, one bit
+            with self.assertRaisesRegex(ValueError,"Retained test output changed"):self.worker.test_manifest(self.artifacts)
+            path.write_bytes(saved)
+        self.assertEqual(self.worker.test_manifest(self.artifacts),manifest)
+        first=self.artifacts/manifest["tests"][0]["file"];target=self.root/"elsewhere";target.write_bytes(first.read_bytes());first.unlink();first.symlink_to(target)
+        with self.assertRaises(ValueError):self.worker.test_manifest(self.artifacts)
 class PackageTests(unittest.TestCase):
     def run_package(self,first=None,last=None):
         cap=4026531840;identity="a"*64;calls=[];finished=[];entries=[];stats=iter([first or {"container_id":identity,"memory_max":cap,"swap_max":0,"oom_kills":0},last or {"container_id":identity,"memory_max":cap,"swap_max":0,"oom_kills":0}])

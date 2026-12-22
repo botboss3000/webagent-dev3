@@ -2827,6 +2827,11 @@ class Executor:
         if mine:raise ValueError(task+" findings in this task's changed Rust files:\n"+"\n".join(mine[:400])+cut+("\nApply these exact changes with file_edit; rustfmt never rewrites draft files here." if task=="fmt"else""))
         return log+"No "+task+" findings in this task's "+str(len(paths))+" changed Rust files.\n"
     @staticmethod
+    def file_sha256(path):
+        """One output file's sha256, read back from disk; a link is refused, as artifact_hashes refuses it."""
+        if path.is_symlink():raise ValueError("Artifact symlink")
+        with path.open("rb")as stream:return hashlib.file_digest(stream,"sha256").hexdigest()
+    @staticmethod
     def artifact_hashes(folder):
         """Bind every packaged output, including descriptors and offline registry, to its exact bytes."""
         if folder.is_symlink():raise ValueError("Artifact symlink")
@@ -4363,12 +4368,12 @@ class Executor:
                 record={"file":"test-support/debug/"+binary,"destination":"target/debug/"+binary,"package_id":value["package_id"],"source_path":target["src_path"],"profile":"debug"}
                 if binary in official_records:
                     with source.open("rb")as stream:source_hash=hashlib.file_digest(stream,"sha256").hexdigest()
-                    if official_records[binary]!=record or source_hash!=self.artifact_hashes(destination.parent)[destination.name]:raise ValueError("Repeated official service provenance changed")
+                    if official_records[binary]!=record or source_hash!=self.file_sha256(destination):raise ValueError("Repeated official service provenance changed")
                     continue
                 official_records[binary]=record.copy()
                 if binary=="webagent-context-service":support=record
                 else:additional_support.append(record)
-            shutil.copyfile(source,destination);destination.chmod(0o555);record["sha256"]=self.artifact_hashes(destination.parent)[destination.name]
+            shutil.copyfile(source,destination);destination.chmod(0o555);record["sha256"]=self.file_sha256(destination)
         if not support or not any(item["target_name"]=="service"and item["kind"]==["test"]and item["source_path"]=="/build/crates/context-service/tests/service.rs"and item["package_id"]==support["package_id"]for item in tests):raise ValueError("Official service integration/support provenance missing")
         manifest={"schema_version":1,"tests":sorted(tests,key=lambda item:item["file"]),"support":support,"additional_support":additional_support}
         (artifacts/"test-manifest.json").write_text(json.dumps(manifest,sort_keys=True)+"\n")
@@ -4394,12 +4399,18 @@ class Executor:
             if binary=="webagent-context-service":continue
             if any(test.get("kind")==["test"]and test.get("source_path","").startswith(source.split("/src/")[0]+"/tests/")for test in value["tests"])and binary not in seen:raise ValueError("Service support inventory incomplete")
         support_files={item["file"]for item in [support,*extra]}
+        # Each folder is hashed once, every file in it from its own bytes. Hashing the whole folder for each of its 102
+        # files took 36.9 s, twice in every release that reuses a build (12-21 ea410210); once takes under 2 s.
+        folders={}
+        def recorded(path):
+            if path.parent not in folders:folders[path.parent]=self.artifact_hashes(path.parent)
+            return folders[path.parent].get(path.name)
         names=[]
         for item in [*value["tests"],support,*extra]:
             name=item.get("file","")
             if name in names or not(name in support_files or re.fullmatch(r"tests/[a-z0-9_]+-[a-f0-9]{16}",name)):raise ValueError("Retained test path invalid")
             names.append(name);path=artifacts/name
-            if path.is_symlink()or not path.is_file()or path.stat().st_nlink!=1 or self.artifact_hashes(path.parent)[path.name]!=item.get("sha256"):raise ValueError("Retained test output changed")
+            if path.is_symlink()or not path.is_file()or path.stat().st_nlink!=1 or not item.get("sha256")or recorded(path)!=item["sha256"]:raise ValueError("Retained test output changed")
         if {p.relative_to(artifacts).as_posix()for p in (artifacts/"tests").iterdir()}!={item["file"]for item in value["tests"]}:raise ValueError("Retained test manifest inventory mismatch")
         return value
     @staticmethod
