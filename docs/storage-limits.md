@@ -19,6 +19,9 @@ summary: Per-user storage limit - what is counted, levels and notices, the stora
 - attachment files, from the `attachment_quota` record;
 - browser and Sandbox folders of the user's sessions, from the worker's
   `browser-usage.json` / `sandbox-usage.json` (`folder_bytes_of`);
+  the API's startup sweep (`sweep_browser_folders`) recounts every browser folder; a
+  call or purge updates one. A restarted worker starts from the last published
+  `browser-usage.json`, so its first purge keeps the other folders' sizes;
 - saved UI elements in every agent's `ui_elements/users/<id>/`
   (`webagent_native_tools::sandbox::elements::user_bytes`).
 

@@ -194,14 +194,21 @@ fn invalid(output: &str) -> Value {
 }
 
 impl Browsers {
-    /// An empty pool whose session processes use `settings`.
+    /// An empty pool whose session processes use `settings`. Folder sizes start from the
+    /// last published `browser-usage.json`: only the API's startup sweep recounts every
+    /// folder, so a worker restarted after it would otherwise publish an empty list at its
+    /// first purge and drop every other folder from the count.
     #[must_use]
     pub fn new(settings: Settings) -> Self {
+        let usage = std::fs::read(usage_path(&settings.root))
+            .ok()
+            .and_then(|body| serde_json::from_slice(&body).ok())
+            .unwrap_or_default();
         Self {
             settings,
             limits: Limits::default(),
             inner: Mutex::new(Inner::default()),
-            usage: StdMutex::new(BTreeMap::new()),
+            usage: StdMutex::new(usage),
         }
     }
 
@@ -886,6 +893,36 @@ mod queue_tests {
         // The kept session keeps its folder but not the signed-in profile.
         assert!(root.join(kept).join("owner.json").exists());
         assert!(!root.join(kept).join("chrome").exists());
+    }
+
+    #[tokio::test]
+    async fn a_restarted_pool_keeps_other_folders_when_it_purges_one() {
+        let top = tempfile::tempdir().unwrap();
+        let root = top.path().join("browser");
+        let (kept, purged) = (
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+        );
+        for sid in [kept, purged] {
+            std::fs::create_dir_all(root.join(sid).join("artifacts")).unwrap();
+            std::fs::write(root.join(sid).join("artifacts/a.png"), vec![0; 100]).unwrap();
+        }
+        let settings = || Settings {
+            root: root.clone(),
+            origin: "https://example.test".into(),
+            host: None,
+            sandbox: false,
+        };
+        // The API's startup sweep counts both folders, then the worker restarts.
+        Browsers::new(settings())
+            .sweep(&[kept.to_owned(), purged.to_owned()])
+            .await;
+        let restarted = Browsers::new(settings());
+        restarted.purge(purged).await;
+        assert!(!root.join(purged).exists());
+        let published: BTreeMap<String, u64> =
+            serde_json::from_slice(&std::fs::read(usage_path(&root)).unwrap()).unwrap();
+        assert_eq!(published, BTreeMap::from([(kept.to_owned(), 100)]));
     }
 
     #[test]
