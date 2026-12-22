@@ -1,7 +1,7 @@
 //! Engine-owned claimed-run execution, context reconstruction and first-poll/tool fences.
 use super::cache_estimate::Warmth;
 use super::failure::{
-    response_start, role_dispatch_run, system_dispatch_run, terminal, validate_system_summary_input,
+    response_start, role_dispatch_run, terminal, validate_system_summary_input,
 };
 use super::ports::{
     AgentPolicy, ChatAuthority, ContextDiagnostics, CredentialBindings, FollowupQueue,
