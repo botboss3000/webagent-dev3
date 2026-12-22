@@ -15,7 +15,7 @@ pub trait ManagerStoreExt {
 }
 impl ManagerStoreExt for Store {
     fn manager_repository(&self) -> webagent_manager::storage::Repository<'_, crate::Store> {
-        webagent_manager::storage::Repository::new(&self.pool, (self))
+        webagent_manager::storage::Repository::new(&self.pool, self)
     }
     #[cfg(any(test, feature = "test-support"))]
     async fn claim_manager_review(&self, id: &str) -> Result<Option<Value>> {

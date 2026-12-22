@@ -397,7 +397,7 @@ pub async fn panel_list(
 /// administrator and Agent Operator audit views. Callers authorize first.
 pub async fn audit_list(base: &Store, agent: Option<&str>) -> Result<Vec<Value>> {
     let mut rows = Vec::new();
-    for user in webagent_engine::runtime::ports::ScopedStorage::all_user_ids((base)).await? {
+    for user in webagent_engine::runtime::ports::ScopedStorage::all_user_ids(base).await? {
         rows.extend(panel_list(&base.for_user(&user).await?, None, agent).await?);
     }
     rows.sort_by_key(|row| {

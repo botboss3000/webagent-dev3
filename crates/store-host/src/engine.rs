@@ -17,11 +17,11 @@ impl EngineRepositoryExt for Store {
             &self.pool,
             &self.app_pool,
             &self.agent_id,
-            (self),
-            (self),
-            (self),
-            (self),
-            (self),
+            self,
+            self,
+            self,
+            self,
+            self,
         )
     }
 }

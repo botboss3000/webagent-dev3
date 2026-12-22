@@ -376,7 +376,7 @@ impl StoreExt for Store {
             &self.agent_pool,
             &self.agent_id,
             self.current_user_id(),
-            (self),
+            self,
         )
     }
     /// Create or revise a prompt slot through the shared validated transaction without an action receipt.
@@ -605,7 +605,7 @@ impl StoreExt for Store {
     }
     /// Copy and verify the legacy single database into the split authorities once.
     async fn migrate_legacy(&self, root: &Path) -> Result<()> {
-        webagent_storage::migration::migrate_legacy_split(root, self.planes(), (self)).await
+        webagent_storage::migration::migrate_legacy_split(root, self.planes(), self).await
     }
     /// Write a document; run documents also update the run index in the same
     /// transaction. Every other key goes through `StoreCore::put`.
@@ -1142,7 +1142,7 @@ impl StoreExt for Store {
             &self.agent_pool,
             &self.agent_id,
             &self.user_id,
-            (self),
+            self,
         )
     }
     fn models_repository(&self) -> webagent_models::storage::Repository<'_, crate::Store> {
@@ -1152,7 +1152,7 @@ impl StoreExt for Store {
             &self.agent_pool,
             &self.agent_id,
             &self.user_id,
-            (self),
+            self,
         )
     }
 }
