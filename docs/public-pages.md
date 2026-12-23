@@ -1,6 +1,7 @@
 ---
 status: living
 summary: Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings
+covers: crates/modules/webapp/src/pages.rs, crates/modules/webapp/src/configuration.rs, config/webapp/app-settings.json
 ---
 
 # Public pages: landing page and search tags

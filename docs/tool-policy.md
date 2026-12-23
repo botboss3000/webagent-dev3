@@ -231,7 +231,7 @@ absent a `task` value, the task gate.
 Every call's full arguments and result are saved in the session's history. Once the
 conversation has moved past a call (behind the compaction point, or in a session idle for
 `storage.trim_idle_days` in `config/access/policy.json`), the cleanup
-(`crates/modules/files/host/storage/history_retention.rs`) trims the stored row to the
+(`crates/store-host/src/history_retention.rs`) trims the stored row to the
 tool's `retention` level in its `tool.json`:
 
 | Level | Tools | What the stored row keeps |

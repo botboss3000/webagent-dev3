@@ -1,5 +1,5 @@
 ---
-status: product
+status: spec
 summary: Manager review states, claims, scheduler
 ---
 

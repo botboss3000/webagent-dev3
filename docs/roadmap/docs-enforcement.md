@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: Roadmap, partly shipped. Shipped so far - covers front matter and a docs reviewer launched after each release and daily (docs/build-audit.md "Docs reviewer launches"). Not built yet - the docs decision at finish, the release-time pointer check with follow-ups, and the one-off cleanup.
+summary: Roadmap, partly shipped. Shipped so far - covers front matter and a docs reviewer launched after each release and daily (docs/build-audit.md "Docs reviewer launches"). In progress - the one-off cleanup (broker task docs-cleanup-top). Not built yet - the docs decision at finish, the release-time pointer check with follow-ups, and the daily review of busy docs.
 ---
 
 # Docs enforcement and cleanup (roadmap)
@@ -42,7 +42,7 @@ Planned 1). Everything else below is not built yet.
   match the changed paths, and a daily timer queues one run on open docs follow-up issues
   (`DocsLaunchStore`, `docs_review_message`; `_docs_release_launch` and
   `docs_daily_request` in `build-service/host.py`). The reviewer never holds or blocks a
-  build. Only `docs/build-audit.md` has `covers` today. Details and limits:
+  build. Which docs have `covers`, and what it costs: **Planned 2** below. Details and limits:
   `docs/build-audit.md` "Docs reviewer launches".
 - **Audit pipeline.** Pre- and post-build auditors judge against a frozen intent record
   (`docs/build-audit.md`); they have no docs-specific criterion.
@@ -94,14 +94,50 @@ never refuses a release or edits source. Repeated misses feed the audit feedback
 
 ## Planned 2: docs cleanup
 
-Not built yet. One-off pass, one broker task per docs folder:
+In progress (broker task `docs-cleanup-top`), one broker task per docs area:
 
 1. Give every doc flat front matter with `status` and `summary` (docs relying on inline
-   `Status:` lines move to front matter).
-2. Add `covers` to each current back-end doc.
+   `Status:` lines move to front matter). Done except `docs/improvements/README.md`.
+2. Add `covers` to each current back-end doc. Each release whose changed code matches any
+   doc's `covers` queues one docs reviewer run, which runs on the docs agent's own model. On
+   the last 200 commits, the 14 docs that have `covers` would have started a run for 40
+   releases. `docs-cleanup-top` adds it only where the covered code changes rarely
+   (`chat-scrolling`, `drop-in-abilities`, `feedback`, `main-chat-main-notes`,
+   `public-pages`, `diagnostics-background-issues`, `ui-pages`): 46 of 200. The docs below
+   wait for a decision; together they would raise it to 70 of 200. "Load" is how many of the
+   last 200 commits changed a file their proposed `covers` would match (proposed globs:
+   `proposed-covers.json` in the control project's `work/roadmap-prs/docs-cleanup-pass/`).
+
+   | Doc | Load | Doc | Load |
+   | --- | --- | --- | --- |
+   | host-administrator | 11 | broker-steward | 3 |
+   | agent-chat-templates | 5 | removable-modules | 3 |
+   | capacity | 5 | security-spec | 3 |
+   | person-limits | 5 | chat-widget | 2 |
+   | manager | 4 | live-activity | 1 |
+   | outbound-notifications | 4 | logging | 0 |
+   | widget-triggers | 4 | web-chat-config | 0 |
+   |  |  | workflow-foundation | 0 |
+
+   Reviewing these once a day instead of after each release is planned below (**Daily
+   review of busy docs**).
 3. Fix dead pointers found by a dry run of the pointer check.
 4. Mark shipped roadmap docs current or archive them; flip `Planned` marks whose code
    has released.
+
+### Daily review of busy docs
+
+Planned, with the broker part of the docs rules. Today the daily run only fixes open docs
+follow-up issues and is given no docs, and each release whose code matches any `covers`
+queues its own reviewer run (launches are never merged). Measured on the last 200 commits:
+46 of 200 releases start a run with the docs that have `covers` now, 70 of 200 if the busy
+docs above get it too.
+
+The change: a second front matter key, `covers_daily`, in the same form as `covers`.
+Release launches skip it; the daily request lists the docs whose `covers_daily` matches a
+path changed since the previous daily run, and the reviewer checks those in the same run that
+fixes open follow-up issues. Busy docs then cost one run a day however many releases touch
+their code.
 
 ## Open questions
 

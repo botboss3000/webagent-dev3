@@ -1,5 +1,5 @@
 ---
-status: living gate
+status: living
 summary: Unified plan gates every new build is checked against
 ---
 

@@ -1,13 +1,14 @@
 ---
 status: spec
 summary: Main chat / main notes settings, one per user per agent
+covers: crates/store-host/src/main_notes.rs, abilities/Core/main_notes/*, config/configuration/prompts/main_chat.json, web/pages/agent/abilities/main-chat.js
 ---
 
 # Main Chat and Main Notes
 
 Main Chat is the permanent private coordination conversation. Main Notes is a
 user-scoped cross-session document stored independently of transcript compaction.
-Both names are editable on Identity. The canonical session ID and protected
+Both names are editable in the Main Chat section of the Main Notes ability page. The canonical session ID and protected
 session metadata establish identity; a display name never does.
 
 ## One per user per agent (2026-12-11)
@@ -16,9 +17,9 @@ Every user with access to an agent has their own Main Chat and Main Notes with i
 members, and website widget visitors alike. The notes live in the agent's database under the
 owner's original keys (`main_chat`, `main_chat_pending`, `main_notes_emitted`) for the owner and
 under `main_chat:user:<user_id>` (and the matching journal and emitted keys) for everyone else
-(`storage/main_notes.rs` `notes_keys`); each user's Main Chat session and transition receipts live
-in that user's own database. The agent's settings (on/off, names, write mode, context size,
-reporting, schedule approval and guidance overrides) stay in the owner's state; every other
+(`crates/store-host/src/main_notes.rs` `notes_keys`); each user's Main Chat session and transition receipts live
+in that user's own database. The agent's settings (on/off, names, write mode, schedule approval and
+guidance overrides) stay in the owner's state; every other
 user's state takes them from there on each read and change (`agent_settings_into`), so a
 manager's change applies to everyone. A non-owner's Main Chat is created the first time they
 open it: `POST /api/v3/models/agents/{id}/main-chat/open` returns `{session_id}` (null while
@@ -41,14 +42,17 @@ it saves the Operator level's `ability_exposure`, and its tools then follow thei
 modes. The stored `enabled` setting follows the ability. The Main Chat settings panel
 (`web/pages/agent/abilities/main-chat.js`) shows on the ability's page while it is on.
 
-GET/PUT `/api/v3/models/agents/{id}/main-chat` reads or changes `enabled`, `chat_name`,
-`notes_name`, `context_limit_bytes`, `write_mode` and `reporting`. Defaults are
-false, Main Chat, Main Notes, 262144 bytes, new_topics and meaningful. Names are
-bounded to 200 bytes; context accepts 1024 through 4194304 bytes and remains
-subject to the existing workflow context ceiling. There is no clearing action.
+GET/PUT `/api/v3/models/agents/{id}/main-chat` reads or changes `settings` (`enabled`,
+`chat_name`, `notes_name`, `write_mode`, `schedule_approval`) and `skill_overrides`.
+Defaults are false, Main Chat, Main Notes (names from `main_chat.json`), automatic and
+tool (`Settings` in `crates/modules/chat/src/main_chat.rs`). Names are bounded to 200
+bytes; `write_mode` is every_write, new_topics or automatic; `schedule_approval` is
+tool, each, recurring or free. There is no clearing action.
 Disabling retains the session and document; ordinary Compact remains available.
 
-Settings live in encrypted `module_state:main_chat`, not a JSON config file.
+The state is stored in the agent database under the document key `main_chat`, or
+`main_chat:user:<user_id>` for users other than the owner
+(`crates/store-host/src/main_notes.rs`), not in a JSON config file.
 Automation has separate effective settings/ceilings, declared in
 `abilities/Core/automation/automation.json` under `config.settings`.
 Installation, tier, agent, tool, approval and execution permissions still apply.
@@ -74,7 +78,7 @@ carry `expected_revision` and a stable `request_id`; settings renames also carry
 `expected_session_revision`. Retrying the same ID with different content fails.
 Browser mutations use existing cookie authentication and CSRF checks.
 
-`src/storage/main_notes.rs::main_chat_change` reserves the SQLite writer before
+`main_chat_change` in `crates/store-host/src/main_notes.rs` reserves the SQLite writer before
 reading, compares revisions/fingerprints, and commits encrypted notes, chat
 initialization/rename documents and committed-change notifications together.
 State is bounded to 3 MiB, 256 topics, 256 entries per topic, 256 proposals and
@@ -100,26 +104,24 @@ The Automation reducer consumes changes with a durable cursor and deduplicated
 version occurrence IDs. New evidence or intent still wakes review; Main Chat's
 progress-only writes remain observable without triggering a review loop.
 
-The review skill is
-`abilities/Core/automation/skills/main_notes_review.skill.md`. It chooses
+The review guidance is `main_chat_prompt` in
+`config/configuration/prompts/main_chat.json`. It chooses
 an already authorized action, a permitted schedule/reminder, an input/approval
 request, or waiting. Main Chat owns note-bound scheduling. The host verifies its
 stable ID, destination and current intent again before admission. A retimed or
 terminal entry cannot reuse an obsolete schedule. Time-based work wakes through
 the existing Automation scheduler; update events alone cannot wake a due action.
 
-At original acceptance the account's Automation capability tier denied the
-ability. The subscription/model/restart journeys were therefore not enabled or
-claimed passed. Do not treat installation or a Notes approval as a tier override.
+Installation or a Notes approval is not a tier override.
 
 ## Backend function reference
 
 These contracts supplement the source's transaction, privacy and wake-boundary
 comments. They describe implementation responsibilities rather than new authority.
 
-| Function in src/main_chat.rs | Purpose and boundary |
+| Function in crates/modules/chat/src/main_chat.rs | Purpose and boundary |
 | --- | --- |
-| Settings::default / validate | Create opt-in defaults; reject invalid names, context bounds and modes. |
+| Settings::default / validate | Create opt-in defaults; reject invalid names, write modes and schedule approvals. |
 | empty | Construct the initial private aggregate without creating a conversation. |
 | identifier | Bound durable IDs and receipt keys to portable characters. |
 | Contribution::validate | Bound IDs, text, optional timing, references and states before any write. |
@@ -130,20 +132,24 @@ comments. They describe implementation responsibilities rather than new authorit
 | scheduled_entry_current | Reject redirected, terminal, retimed or otherwise obsolete schedule bindings. |
 | public | Strip private idempotency receipts from the API projection. |
 | request_fields | Require the global revision and stable request identity on every mutation. |
+| owns | Identify the native Notes tools; grants no tool permission. |
+
+| Function in crates/modules/chat/host/main_chat.rs | Purpose and boundary |
+| --- | --- |
 | error | Map state/revision errors to the existing HTTP conflict response. |
 | read_api | Project private state with the canonical session's current name and review status. |
 | configure_api | Initialize once or rename with aggregate and session metadata fences; disabling retains identity. |
 | write_api | Commit an authenticated human contribution without executing its action. |
 | decide_api | Decide the exact pending proposal, rejecting stale topic revisions. |
-| owns / schemas | Identify and describe bounded native Notes adapters; grant no tool permission. |
-| tool | Enforce private caller identity, page reads and submit policy-gated agent contributions. |
+| tool_state / tool_contribute | Read the caller's notes and submit policy-gated agent contributions for the Notes tools in `abilities/Core/main_notes/tools/`, whose `*.tool.json` files hold the schemas. |
 | contribution (test helper) | Build a small actionable fixture with an explicit source reference. |
-| modes_scope_merge_and_self_loop | Check approval scopes, duplicate merging and progress-only wake suppression. |
-| new_evidence_from_main_requires_review_but_progress_does_not | Distinguish new evidence from quiet coordinator progress. |
-| storage_receipts_isolation_events_and_restart | Exercise encrypted durability, exact retries, isolation, events and store reopening. |
-| identity_names_stable_session_and_exact_proposals | Check persistent identity, naming and exact revision-fenced proposal decisions. |
+| storage_receipts_isolation_events_and_restart (test) | Exercise encrypted durability, exact retries, isolation, events and store reopening. |
 
-In `src/storage/main_notes.rs`, `main_chat_state` loads the encrypted aggregate
+The tests `modes_scope_merge_and_self_loop` (approval scopes, duplicate merging and
+progress-only wake suppression) and `new_evidence_from_main_requires_review_but_progress_does_not`
+(new evidence versus quiet coordinator progress) are in `crates/modules/chat/src/tests.rs`.
+
+In `crates/store-host/src/main_notes.rs`, `main_chat_state` loads the encrypted aggregate
 or returns an initial value without writing. `main_chat_change` acquires the writer
 reservation before reading, validates request fingerprints/revisions and commits
 notes, initialization/rename documents and notifications atomically. Its receipt
@@ -155,24 +161,24 @@ does not make note content an execution authorization.
 
 | Owner and function | Verified feature responsibility |
 | --- | --- |
-| ability_plugins::automation_contract | Accept the legacy native package or its exact Notes-tool/skill extension; keep native identity validation strict. |
-| agent_loop/run::execute_run_inner | Apply the permanent chat context ceiling, load the review skill and contribute requester-specific policy only for the current model call. |
-| tools/dispatch::call_raw_inner | Dispatch Notes through the native adapter after existing tool authorization. |
-| tools::is_read / native_schemas | Classify the bounded read and register both native tool schemas. |
-| api/auth::auth | Apply the existing chat-page permission boundary to Main Chat and Notes routes. |
-| api/chat::events / opening_main_owner | Refresh the private widget without transcript messages or revealing Notes revisions to shared observers. |
-| api/user::router | Register the account-scoped settings, contribution and proposal-decision endpoints. |
-| app::policy_default | Give Notes read the existing read default and Notes write the independent approval default. |
-| modules::tool_call | Restrict note-bound schedules to Main Chat and stamp current host-derived intent and destination. |
-| modules::binding_valid / admit | Recheck enabled state and current schedule intent before admission or further tool effects. |
-| modules::package_service | Retain wake generations received during an in-flight reducer; same-second writes are not lost. |
-| modules::tick_package | Bootstrap one fixed review subscription and supply up to 128 ordered changes after its durable cursor. |
-| storage/session::public_session | Expose role and deletion capability independently of the conversation title. |
-| storage/session::lifecycle_session / delete_session | Reject archive and delete of the permanent Main Chat. |
-| storage/session::prepare_session_document | Preserve the immutable role across partial checkpoint and compaction writes. |
-| storage/module_records::module_events | Resolve committed Notes notification versions back to their bounded change metadata. |
-| storage/notifications::stage_notification | Stage the recognized Notes update kind in the caller's transaction. |
-| automation/service/engine::dispatch / reduce / tick | Validate reducer context; bootstrap fixed identity; consume Notes versions and queue bounded deduplicated review occurrences under current settings. |
+| `crates/modules/abilities/src/package.rs` automation_contract | Accept the legacy native package or its exact Notes-tool/skill extension; keep native identity validation strict. |
+| `crates/modules/engine/src/context/assets.rs` (`main_guidance`) | Add the Main Notes guidance for the current model call. |
+| `crates/modules/engine/src/tools/dispatch.rs` call_inner | Dispatch Notes through the native adapter after existing tool authorization. |
+| `crates/modules/abilities/catalog/src/lib.rs` is_read, `schemas.rs` native_schemas | Classify the bounded read and register both native tool schemas. |
+| `src/api/auth.rs` auth | Apply the existing chat-page permission boundary to Main Chat and Notes routes. |
+| `src/api/chat.rs` events / opening_main_owner | Refresh the private widget without transcript messages or revealing Notes revisions to shared observers. |
+| `src/api/user.rs` router | Register the agent's Main Chat settings, open, contribution and proposal-decision endpoints. |
+| tool.json `default_policy` | `main_notes_read`: operator allow, member and visitor require approval; `main_notes_write`: operator allow. |
+| `crates/modules/extensions/host/modules.rs` tool_call | Restrict note-bound schedules to Main Chat and stamp current host-derived intent and destination. |
+| same file, binding_valid / admit | Recheck enabled state and current schedule intent before admission or further tool effects. |
+| same file, package_service | Retain wake generations received during an in-flight reducer; same-second writes are not lost. |
+| same file, tick_package | Bootstrap one fixed review subscription and supply up to 128 ordered changes after its durable cursor. |
+| `crates/modules/chat/src/session.rs` public_session | Expose role and deletion capability independently of the conversation title. |
+| `crates/store-host/src/session.rs` lifecycle_session / delete_session | Reject archive and delete of the permanent Main Chat. |
+| `crates/modules/chat/src/session.rs` prepare_session_document | Preserve the immutable role across partial checkpoint and compaction writes. |
+| `crates/store-host/src/module_records.rs` module_events | Resolve committed Notes notification versions back to their bounded change metadata. |
+| `crates/host-core/src/notifications.rs` stage_notification | Stage the `main_notes.updated` kind in the caller's transaction. |
+| `abilities/Core/automation/service/engine.rs` dispatch / reduce / tick | Validate reducer context; bootstrap fixed identity; consume Notes versions and queue bounded deduplicated review occurrences under current settings. |
 
 The integration modules also retain their pre-existing unrelated responsibilities.
 The ordinary storage/module declarations wire the feature into the existing crate;
@@ -180,12 +186,12 @@ no additional runtime configuration or execution authority comes from a declarat
 
 ## UI ownership
 
-Identity's `renderMainChat` owns account preferences and exact uncertain-write
-retries. The Notes element owns its private SSE connection, edit revision fences,
-lossless untouched fields, proposal controls and teardown. The panel mounts it in
-the measured header extension; embed disables it because embed authority is
-session-scoped. The dropdown and Sessions page guard deletion independently of
-visibility. Backend archive and delete refusals remain authoritative protections.
+`renderMainChat` (`web/pages/agent/abilities/main-chat.js`, on the Main Notes ability
+page) owns the agent's Main Chat settings and exact uncertain-write retries. The Notes element owns its private SSE connection, edit revision fences,
+lossless untouched fields, proposal controls and teardown. The session details
+panel (`web/chat/session/details.js`) mounts it. The session menu (`web/components/session-menu/session-menu.js`) and the
+Sessions page adapter (`web/pages/sessions/js/adapter.js`) guard archive and deletion
+independently of visibility. Backend archive and delete refusals remain authoritative protections.
 
 Automation management recognizes fixed review IDs and note-managed action IDs.
 It retains Pause/Resume/History, hides generic Edit/Run now for managed intent,
@@ -211,8 +217,7 @@ on the next open while a fresh one loads (`web/chat/session/shelf-pages.js`).
 
 | Owner | Contract |
 | --- | --- |
-| session-dropdown/list.js::label | Synchronizes the selected trigger's Main Chat wavy class versus ordinary pinned-circle class. Clears stale classes on selection changes; existing visibility/deletion guards remain. |
-| session-dropdown/list.js::render | Stable-partitions visible active rows, putting Main Chat first and retaining other supplied ordering and search snippet/session associations. Does not inject nonmatching results or reorder archived rows. Main Chat's wavy class takes precedence over its pin. |
+| web/chat/session/shelf.js and web/chat/controls/session-title/session-title.js | Use the wavy `session-row-agent-main` class for `main_chat === true`, else the pinned `sess-title-agent-warning` halo; the server supplies Main-Chat-first order. |
 | sessions/js/adapter.js::compareSessionsByPinnedOrder | Main Chat, pins, descending last_active_at, then stable ID tie-breaks. Archived-origin rows receive neither role nor pin priority. Inputs are not mutated. |
 | sessions/js/sessions-page.js::_applySort | Sorts a copy using the adapter for default recent order. Explicit column sorts retain Main Chat/pin priority, existing pinned sort_order and column handling within groups. |
 | sessions/js/sessions-page.js::_renderTitleCell | Chooses the wavy Main Chat class or existing pinned halo; retains escaped labels, avatar slots and family disclosure controls. |
@@ -224,38 +229,5 @@ with that file; no config/web/chat file sets them. Sessions column sorting is an
 existing browser-local preference. Priority and wave geometry have no new JSON
 settings. Ring color/amplitude are potential future preferences, not implemented
 configuration.
-
-Fixtures cover rename versus same-named ordinary chats, pinned/unpinned Main Chat,
-selection changes, existing pinned circles, dark/light and desktop/mobile dropdowns,
-and Sessions recent/title sorts. Fixture refresh preserves the tested selection.
-Release `f5eb894e-ffa0-46c1-a6da-c1449b0b5a9a`, commit
-`a8068ca9a65161b32bd548b8483d57249793e2e1`, passed 22 frontend files.
-Nine frozen/promoted files and all six served JS/CSS assets matched; readiness
-returned 200 and API/loop IDs/images/PIDs were retained. Superseded attempt
-`b6b8b8b2-4829-4907-8f3a-43ea38438e26` failed before publication on two
-fixture-selection assertions. No live interactive authenticated journey is claimed.
-Receipts: `build-jobs/checks/main-chat-list-priority-final-20261019/acceptance/`.
-
-## Release evidence and maintenance
-
-Originating chat: 01a1357b-0ff4-7201-99ba-c1aaffdbbab9. The backend release is
-446bf9c3-5b10-42af-b516-e8b38ad4a9b9 (commit f973f745); Identity is
-da1f5864-539c-46c3-8e73-df56b73c0c1f (277f9405); Notes UI is
-77a53f63-1eb3-40c5-b8c0-1a6c9a93e44d (df36c17a); session protections are
-e3ee88a7-2754-4d30-969d-db1edbe406c6 (0ba5edb3); final Automation UI is
-456e5ed4-f5c4-45a7-be5a-4e0551ef5ec4 (9441c786).
-
-Backend acceptance passed 859 tests with five ignored, four focused Main Notes
-tests and default/live compile profiles. Separate frontend fixtures covered
-responsive layout, exact retries, proposal rendering, lossless timing, revocation,
-renamed session protections and teardown. Live served bytes and healthy retained
-API/loop identities were checked. Interactive live-browser/model/restart journeys
-under an allowed Automation tier remain separate from those fixture results.
-
-Release-bound maintenance receipts and remaining-work records live under
-`build-jobs/checks/main-chat-maintenance-20261018/`. A scan does not certify a human
-review. Final maintenance status must come from the current source/index bindings
-and named review records, not this prose. The maintained execution tour is the
-control project's local docs/code-tour.md; do not update the historical server copy.
 
 Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

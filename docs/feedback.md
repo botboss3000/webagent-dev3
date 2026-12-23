@@ -1,6 +1,7 @@
 ---
 status: spec
 summary: In-app feedback relay
+covers: crates/modules/webapp/host/feedback.rs, crates/modules/webapp/src/feedback.rs
 ---
 
 # Send feedback: specification
@@ -15,9 +16,6 @@ developers from the app's account menu. Each report becomes a GitHub issue in th
 project's private feedback repository, where the developers review it. The repository is
 separate from the application source. The app never holds GitHub credentials: a separate
 relay service files the issue.
-
-This ports the v2 feature (`app/api/feedback.py` and `ui/shared/js/feedback.js` in
-<https://github.com/botboss3000/webagent-dev2>) to v3.
 
 ## How a report travels
 

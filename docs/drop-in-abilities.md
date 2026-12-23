@@ -1,6 +1,7 @@
 ---
 status: contract
 summary: Plugin/ability package contract, publication lane
+covers: crates/modules/abilities/src/ability_access.rs, crates/modules/abilities/src/drift.rs
 ---
 
 # Drop-in abilities and live publication
