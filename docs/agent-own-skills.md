@@ -1,7 +1,7 @@
 ---
 status: living
 summary: Agents' own skills - selectable skills saved for one agent without a release - and the single skill argument of load_skill that loads them beside bundled skills.
-covers: crates/modules/storage/host/src/own_skills.rs, crates/modules/abilities/host/base/skills_adapter.rs, abilities/Core/agent_management/tools/manage_agent_skills/*, crates/modules/abilities/src/own_skill_names_tests.rs, crates/modules/extensions/host/plugins.rs, abilities/Core/self_editing/tools/save_own_skill/*, abilities/Core/self_editing/tools/remove_own_skill/*, abilities/Core/self_editing/tools/shared/self_edit.rs, crates/modules/access/src/authority.rs
+covers: crates/modules/storage/host/src/own_skills.rs, crates/modules/abilities/host/base/skills_adapter.rs, abilities/Core/agent_management/tools/manage_agent_skills/*, crates/modules/abilities/src/own_skill_names_tests.rs, crates/modules/extensions/host/plugins.rs, abilities/Core/self_editing/tools/save_own_skill/*, abilities/Core/self_editing/tools/remove_own_skill/*, abilities/Core/self_editing/tools/shared/self_edit.rs, crates/modules/access/src/authority.rs, abilities/Core/agent_management/plugin/lib.rs
 ---
 
 # Agents' own skills
@@ -23,21 +23,26 @@ Two routes write the same store:
   belong to that chat and agent (`abilities/Core/self_editing/tools/shared/self_edit.rs`).
   They also require agent administration: live access turns them off for anyone but the
   agent's owner or an appointed agent administrator (`tool_decision_for_abilities` in
-  `crates/modules/access/src/authority.rs`), and the call is refused with "Self-edit tool
-  unavailable under current access".
+  `crates/modules/access/src/authority.rs`), so they are not offered to anyone else, and a
+  call is refused before it runs with "Tool invocation denied: this caller may not use this
+  tool". The tools recheck access themselves before writing and refuse with "Self-edit tool
+  unavailable under current access" if it changed after that check.
 
 Rules for each saved skill:
 
 - **Name:** a `manage_agent_skills` save needs `own_` followed by 1-58 lowercase letters,
-  digits or underscores; any other name is refused with "Own skill names start with own_ and
-  continue with lowercase letters, digits or underscores". The store itself, and so
-  `save_own_skill`, accepts any name of 1-64 lowercase letters, digits or underscores, with or
-  without `own_`.
+  digits or underscores. A name over 64 characters is rejected as invalid arguments before the
+  tool runs; a name with any character other than ASCII letters, digits, `_` or `-` is refused
+  with "Invalid identifier" (the tool's own argument check); any other wrong name with "Own
+  skill names start with own_ and continue with lowercase letters, digits or underscores". The store itself, and
+  so `save_own_skill`, accepts any name of 1-64 lowercase letters, digits or underscores, with
+  or without `own_` (issue #502).
 - **Revision:** each own skill has its own `revision`. `save` and `remove` require
   `expected_revision`, the named skill's current revision (0 to create it). A value that
   does not match is refused with "Own-skill revision mismatch", so two writers cannot
-  overwrite each other; `remove` with 0 is refused earlier, with "Invalid own-skill selector
-  or revision". A retried call returns the first result instead of
+  overwrite each other. A `manage_agent_skills` remove with 0 is refused earlier, with
+  "Invalid own-skill selector or revision"; `remove_own_skill`'s schema requires at least 1,
+  so 0 is rejected as invalid arguments before the tool runs. A retried call returns the first result instead of
   writing twice. The agent's list also has a list revision, which is part of the
   `list_skills` and `load_skill` fingerprint.
 - **Mode:** every saved record is `selectable`. Loading refuses a record in any other mode.
@@ -100,6 +105,8 @@ Agents pass no version; the server keeps it:
 ## Where the code is
 
 - `abilities/Core/agent_management/tools/manage_agent_skills/manage_agent_skills.tool.json`: the tool's arguments
+- `abilities/Core/agent_management/plugin/lib.rs`: `skills` and `Arguments::id` (the tool's
+  argument checks, "Invalid identifier")
 - `crates/modules/extensions/host/plugins.rs`: `skills` (authorization, name rule, revision)
 - `abilities/Core/self_editing/tools/save_own_skill/save_own_skill.rs`, `remove_own_skill/remove_own_skill.rs`
   and `shared/self_edit.rs`: the Self Editing route and its access checks
