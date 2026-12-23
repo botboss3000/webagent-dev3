@@ -56,6 +56,16 @@ Missed recurring ticks during downtime are skipped. Overdue one-shots fire once
 unless expired. Work serializes per definition; distinct event occurrences use
 bounded queues. Retries default off and require reconciled prior effects.
 
+A tick acts only on active definitions its gates let through, checked fresh on every tick: the
+agent's access, its automation settings (recurring schedules, event subscriptions, approval), and
+for Main Notes definitions the agent's Main Notes being on in the same chat. The next deadline
+counts only those definitions, so a blocked one cannot keep the account re-ticking (broker task
+automation-gated-deadline). A definition its agent's access or settings stop shows
+`agent_not_allowed` as its last error on the Automations page until it can run again. Its
+schedule is kept: once unblocked it runs on the next tick, within the 60 s fallback or at once
+on a wake. A missed one-shot then fires once; a recurring one fires once for the missed time
+and continues from its next scheduled time (not the startup rule above, which skips it).
+
 Outbound webhooks use HMAC-SHA256 signing and stable delivery IDs. Receiver
 addresses must be public HTTPS destinations, with DNS resolution pinned and
 redirects disabled. External delivery is at-least-once; receivers deduplicate IDs.

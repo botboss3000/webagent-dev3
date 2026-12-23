@@ -897,6 +897,9 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
     };
     Ok((result, vec![], false))
 }
+/// `last_error` of an active definition its agent's access or automation settings stop.
+const NOT_ALLOWED: &str = "agent_not_allowed";
+
 fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), String> {
     let now = r.now_ms;
     let mut errors = Vec::new();
@@ -938,6 +941,16 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
                 && cfg["allow_event_subscriptions"] == false
             || cfg["require_approval"] == true && !d.armed_by_user)
     };
+    // A definition tied to an agent's Main Notes waits while those notes are off or moved.
+    let main_notes_open = |d: &Definition| -> bool {
+        !((d.trigger["kind"] == "main_notes" || d.id.starts_with("main-notes-action-"))
+            && (r.args["main_notes_agents"][&d.agent_id]["enabled"] != true
+                || r.args["main_notes_agents"][&d.agent_id]["session_id"]
+                    != d.destination["session_id"]))
+    };
+    // What this tick can act on, read fresh every tick: the firing loop and the next deadline
+    // share it, so a definition the tick skips never holds the deadline in the past.
+    let actionable = |d: &Definition| d.status == "active" && allowed(d) && main_notes_open(d);
     for mut d in definitions
         .iter()
         .filter(|d| d.trigger["kind"] == "main_notes" && d.status == "active" && allowed(d))
@@ -995,16 +1008,15 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
         }
     }
     for d in &definitions {
-        if (d.trigger["kind"] == "main_notes" || d.id.starts_with("main-notes-action-"))
-            && (r.args["main_notes_agents"][&d.agent_id]["enabled"] != true
-                || r.args["main_notes_agents"][&d.agent_id]["session_id"]
-                    != d.destination["session_id"])
-        {
+        if !actionable(d) {
+            // Shown on the Automations page: on, but its agent's access or settings stop it.
+            if d.status == "active" && !allowed(d) && d.last_error.as_deref() != Some(NOT_ALLOWED) {
+                state.definitions.get_mut(&d.id).unwrap().last_error = Some(NOT_ALLOWED.into());
+            }
             continue;
         }
-
-        if d.status != "active" || !allowed(d) {
-            continue;
+        if d.last_error.as_deref() == Some(NOT_ALLOWED) {
+            state.definitions.get_mut(&d.id).unwrap().last_error = None;
         }
         let mut effective = d.clone();
         let cfg = if r.args["agent_settings"].is_object() {
@@ -1174,7 +1186,7 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
     let next = state
         .definitions
         .values()
-        .filter(|d| d.status == "active")
+        .filter(|d| actionable(d))
         .filter_map(|d| d.next_ms)
         .min();
     Ok((
@@ -1497,12 +1509,35 @@ mod policy_tests {
         let mut state: State = serde_json::from_value(created["state"].clone()).unwrap();
         let mut job = state.definitions["job"].clone();
         job.daily_cap = 1;
-        queue(&mut state, &job, 100000, "job:manual:r".into(), json!({}), vec![]).unwrap();
+        queue(
+            &mut state,
+            &job,
+            100000,
+            "job:manual:r".into(),
+            json!({}),
+            vec![],
+        )
+        .unwrap();
         assert_eq!(
-            queue(&mut state, &job, 100000, "job:manual:r2".into(), json!({}), vec![]),
+            queue(
+                &mut state,
+                &job,
+                100000,
+                "job:manual:r2".into(),
+                json!({}),
+                vec![]
+            ),
             Err("daily_cap".into())
         );
-        assert!(queue(&mut state, &job, 100000, "scheduled".into(), json!({}), vec![]).is_ok());
+        assert!(queue(
+            &mut state,
+            &job,
+            100000,
+            "scheduled".into(),
+            json!({}),
+            vec![]
+        )
+        .is_ok());
     }
     #[test]
     fn safe_retry_waits_and_preserves_occurrence_identity() {
@@ -1931,6 +1966,50 @@ mod read_scope_tests {
         assert_eq!(orphan["result"]["items"].as_array().unwrap().len(), 1);
         let missing = request(state, "list_automations", json!({}), "A", Value::Null);
         assert!(missing["result"]["items"].as_array().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod gated_deadline_tests {
+    use super::*;
+    fn tick(state: Value, now: u64, allowed: bool) -> Value {
+        dispatch(
+            json!({"protocol":1,"operation":"tick","args":{"agent_allowed":{"a":allowed}},"state":state,"now_ms":now,"context":{"user_id":"u","agent_id":"a","interactive_user":true}}),
+        )
+    }
+    /// A due definition its agent may not run neither runs nor holds the next deadline in the
+    /// past (that re-ticked the account every millisecond); it says why, and runs on the first
+    /// tick after its agent is allowed again, which the host makes within its 60 s fallback.
+    #[test]
+    fn a_blocked_definition_does_not_hold_the_deadline_and_runs_once_unblocked() {
+        let created = dispatch(
+            json!({"protocol":1,"operation":"schedule_task","args":{"request_id":"job","prompt":"p","trigger":{"kind":"once","at_ms":99999},"destination":{"kind":"silent"}},"state":{},"now_ms":90000,"context":{"user_id":"u","agent_id":"a","interactive_user":true}}),
+        );
+        let blocked = tick(created["state"].clone(), 100000, false);
+        assert!(blocked["result"]["next_deadline_ms"].is_null(), "{blocked}");
+        let job = &blocked["state"]["definitions"]["job"];
+        assert_eq!(job["status"], "active");
+        assert_eq!(job["next_ms"], 99999);
+        assert_eq!(job["last_error"], NOT_ALLOWED);
+        assert!(blocked["admissions"].as_array().is_none_or(Vec::is_empty));
+        // Still blocked hours later: nothing runs and nothing changes.
+        let later = tick(blocked["state"].clone(), 100000 + 3_600_000, false);
+        assert_eq!(
+            later["state"]["definitions"],
+            blocked["state"]["definitions"]
+        );
+        // Allowed again: the next tick runs it once and clears the note.
+        let open = tick(later["state"].clone(), 100000 + 3_600_000, true);
+        let job = &open["state"]["definitions"]["job"];
+        assert!(job["last_error"].is_null(), "{open}");
+        assert!(job["next_ms"].is_null());
+        let queued = open["state"]["occurrences"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|o| o["automation_id"] == "job")
+            .count();
+        assert_eq!(queued, 1, "{open}");
     }
 }
 
