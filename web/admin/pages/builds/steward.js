@@ -18,6 +18,8 @@ export const RULE_LABELS = {
   provider_error: 'Provider error',
   uncertain_hold: 'Release to settle',
   check_dropped: 'Check dropped by a restart',
+  helper_outdated: 'Host helper out of date',
+  install_uncommitted: 'Broker install not released',
 };
 
 // A rule's plain label; unknown rules show their own name.
