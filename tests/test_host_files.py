@@ -107,6 +107,9 @@ class FilesTests(FilesBase):
         # A symlink does not open a way into a locked folder.
         (self.home / "projects" / "link").symlink_to(self.home / "state")
         self.assertIn("Locked", self.call("read", path=str(self.home / "projects" / "link" / "encryption.key"))["output"])
+        rows = {e["name"]: e for e in self.ok("tree", path=str(self.home / "projects"), show_hidden=True)["entries"]}
+        self.assertTrue(rows["link"].get("locked"))  # from where the link leads, not its own path
+        self.assertNotIn("target", rows["link"])
         # Folders holding a locked folder cannot be deleted or moved.
         self.assertIn("locked", self.call("delete", path=str(self.home))["output"])
         self.assertIn("locked", self.call("rename", path=str(self.home), new_path=str(self.root / "moved"))["output"])
@@ -157,6 +160,344 @@ class FilesTests(FilesBase):
         small = self.home / "projects" / "small.bin"
         small.write_bytes(b"\xff\x00")
         self.assertEqual("base64", self.ok("read", path=str(small))["encoding"])
+
+
+MINE = hashlib.sha256(b"mine\n").hexdigest()
+
+
+class SwapTests(FilesBase):
+    """A program that controls a folder may swap a name for a link between the File Manager's check
+    and its change. Real folders on disk; the swap is made at that exact moment. Every operation must
+    act on the checked folder and file or refuse, never on the link's target, both as the operator
+    account and in the elevated repeat (`elevated=True`: the account is denied and the same call
+    runs again in this process, as it does as root)."""
+
+    def setUp(self):
+        super().setUp()
+        self.work = self.home / "projects" / "work"
+        self.work.mkdir()
+        (self.work / "notes.txt").write_text("mine\n")
+        self.outside = self.root / "outside"  # stands for a root-only folder such as /etc
+        self.outside.mkdir()
+        (self.outside / "notes.txt").write_text("keep\n")
+        (self.outside / "secret.txt").write_text("keep\n")
+        self.grant()
+
+    def outside_unchanged(self):
+        self.assertEqual(["notes.txt", "secret.txt"], sorted(os.listdir(self.outside)))
+        self.assertEqual("keep\n", (self.outside / "notes.txt").read_text())
+        self.assertEqual("keep\n", (self.outside / "secret.txt").read_text())
+
+    def run_op(self, op, elevated, **args):
+        from unittest import mock
+        if not elevated:
+            return self.call(op, **args)
+        def denied(admin, op, message):
+            raise PermissionError(13, "Permission denied")
+        ok = type("R", (), {"returncode": 0})()
+        with mock.patch.object(self.files, "as_operator", denied), \
+                mock.patch.object(files_module.subprocess, "run", lambda command, **_: ok):
+            reply = self.call(op, **args)
+        return reply
+
+    def swap_folder_after_check(self, folder):
+        """Right after the service checked `folder`, replace it with a link to the outside folder."""
+        from unittest import mock
+        check, done = self.files.check, []
+        def check_then_swap(real):
+            check(real)
+            if real == str(folder) and not done:
+                done.append(True)
+                os.rename(folder, str(folder) + ".moved")
+                os.symlink(self.outside, folder)
+        return mock.patch.object(self.files, "check", check_then_swap)
+
+    def swap_file_after_compare(self, path, target):
+        """Right after the service hashed `path` to compare it, replace the name with a link."""
+        from unittest import mock
+        digest, done = files_module.sha256, []
+        def hash_then_swap(data):
+            if not done:
+                done.append(True)
+                os.rename(path, str(path) + ".moved")
+                os.symlink(target, path)
+            return digest(data)
+        return mock.patch.object(files_module, "sha256", hash_then_swap)
+
+    def test_a_save_writes_only_the_file_it_compared(self):
+        from unittest import mock
+        for elevated in (False, True):
+            for someone_elses in (False, True):
+                with self.subTest(elevated=elevated, someone_elses=someone_elses):
+                    notes = self.work / "notes.txt"
+                    for leftover in (notes, Path(str(notes) + ".moved")):
+                        if leftover.is_symlink() or leftover.exists():
+                            leftover.unlink()
+                    notes.write_text("mine\n")
+                    expected = hashlib.sha256(b"mine\n").hexdigest()
+                    owner = os.geteuid() + (1 if someone_elses else 0)  # in place when the file is not ours
+                    with mock.patch.object(files_module.os, "geteuid", lambda: owner), \
+                            self.swap_file_after_compare(notes, self.outside / "secret.txt"):
+                        reply = self.run_op("write", elevated, path=str(notes), content="changed\n",
+                                            encoding="utf-8", expected_sha256=expected)
+                    self.outside_unchanged()
+                    self.assertEqual("success", reply["status"], reply)
+                    if someone_elses:  # rewritten through the descriptor it compared
+                        self.assertEqual("changed\n", Path(str(notes) + ".moved").read_text())
+                    else:  # the new file took the name; the link was replaced, not followed
+                        self.assertFalse(notes.is_symlink())
+                        self.assertEqual("changed\n", notes.read_text())
+
+    # Each case starts from fresh folders, with the outside file holding the same bytes as the
+    # compared one and names that do not exist outside, so a followed link would change it.
+    def fresh(self):
+        FilesBase.tearDown(self)
+        self.doCleanups()
+        self.setUp()
+        (self.outside / "notes.txt").write_text("mine\n")
+        (self.work / "sub").mkdir()
+        (self.outside / "sub").mkdir()
+        (self.outside / "sub" / "x").write_text("keep\n")
+
+    def listing(self, top):
+        return {str(p.relative_to(top)): (p.read_text() if p.is_file() else "dir") for p in sorted(top.rglob("*"))}
+
+    def swap(self, folder, link_to):
+        os.rename(folder, str(folder) + ".moved")
+        os.symlink(link_to, folder)
+
+    def cases(self):
+        w = str(self.work)
+        return [("save own", "write", dict(path=w + "/notes.txt", content="x", encoding="utf-8", expected_sha256=MINE)),
+                ("save new", "write", dict(path=w + "/fresh.txt", content="x", encoding="utf-8", expected_sha256="")),
+                ("new file", "create", dict(path=w + "/planted.txt", kind="file")),
+                ("new folder", "create", dict(path=w + "/made", kind="dir")),
+                ("delete file", "delete", dict(path=w + "/notes.txt")),
+                ("delete folder", "delete", dict(path=w + "/sub")),
+                ("rename away", "rename", dict(path=w + "/notes.txt", new_path=str(self.home / "projects" / "taken.txt"))),
+                ("rename into", "rename", dict(path=str(self.home / "projects" / "notes.txt"), new_path=w + "/planted.txt")),
+                ("rename inside", "rename", dict(path=w + "/notes.txt", new_path=w + "/planted.txt")),
+                ("read", "read", dict(path=w + "/notes.txt")),
+                ("list", "tree", dict(path=w, show_hidden=True))]
+
+    def each(self, arrange, refused=True):
+        for elevated in (False, True):
+            for index in range(len(self.cases())):
+                self.fresh()  # new folders: the case's paths are taken after it
+                label, op, args = self.cases()[index]
+                (self.home / "projects" / "notes.txt").write_text("theirs\n")
+                if not refused:  # the opened folder is used: the outside file must differ from it
+                    (self.outside / "notes.txt").write_text("outside text, longer than the compared one\n")
+                with self.subTest(label=label, elevated=elevated):
+                    manager = arrange()
+                    before = self.listing(self.outside)
+                    with manager:
+                        reply = self.run_op(op, elevated, **args)
+                    self.assertEqual(before, self.listing(self.outside), (label, reply))
+                    self.assertNotIn("keep", json.dumps(reply))
+                    if refused:
+                        self.assertIn("goes through a link", json.dumps(reply), (label, reply))
+                    else:
+                        self.assertEqual("success", reply["status"], (label, reply))
+                        moved = Path(str(self.work) + ".moved")
+                        if op == "tree":
+                            self.assertEqual(sorted(os.listdir(moved)),
+                                             sorted(e["name"] for e in reply["output"]["entries"]))
+                        if op == "read":
+                            self.assertEqual("mine\n", reply["output"]["content"])
+
+    def test_a_folder_that_was_a_link_before_the_call_is_refused_and_named(self):
+        from unittest import mock
+        def arrange():
+            self.swap(self.work, self.outside)
+            return mock.patch.object(self, "fresh", self.fresh)  # nothing to patch: the link is in place
+        self.each(arrange)
+
+    def test_a_folder_swapped_for_a_link_after_the_check_is_refused(self):
+        from unittest import mock
+        def arrange():
+            check, done = self.files.check, []
+            def check_then_swap(real):
+                check(real)
+                if real.startswith(str(self.work)) and not done:
+                    done.append(True)
+                    self.swap(self.work, self.outside)
+            return mock.patch.object(self.files, "check", check_then_swap)
+        self.each(arrange)
+
+    def test_a_folder_higher_up_swapped_after_the_check_is_refused(self):
+        from unittest import mock
+        def arrange():
+            (self.outside / "work").mkdir()
+            (self.outside / "work" / "notes.txt").write_text("mine\n")
+            (self.outside / "work" / "sub").mkdir()
+            (self.outside / "notes.txt").write_text("theirs\n")
+            check, done, upper = self.files.check, [], self.home / "projects"
+            def check_then_swap(real):
+                check(real)
+                if real.startswith(str(self.work)) and not done:
+                    done.append(True)
+                    self.swap(upper, self.outside)
+            return mock.patch.object(self.files, "check", check_then_swap)
+        self.each(arrange)
+
+    def test_a_swap_after_the_folder_was_opened_changes_only_the_opened_folder(self):
+        from unittest import mock
+        def arrange():
+            opened, done, work = self.files.open_folder, [], self.work
+            def open_then_swap(real, *args, **kwargs):
+                fd = opened(real, *args, **kwargs)
+                if real == str(work) and not done:
+                    done.append(True)
+                    self.swap(work, self.outside)
+                return fd
+            return mock.patch.object(self.files, "open_folder", open_then_swap)
+        self.each(arrange, refused=False)
+
+    def test_a_name_swapped_between_the_look_and_the_open_of_a_save_is_not_followed(self):
+        from unittest import mock
+        for elevated in (False, True):
+            for someone_elses in (False, True):
+                self.fresh()
+                notes = self.work / "notes.txt"
+                (self.outside / "secret.txt").write_text("mine\n")
+                with self.subTest(elevated=elevated, someone_elses=someone_elses):
+                    real_stat, done = os.stat, []
+                    def stat_then_swap(path, *args, **kwargs):
+                        value = real_stat(path, *args, **kwargs)
+                        if path == "notes.txt" and not done:
+                            done.append(True)
+                            os.rename(notes, str(notes) + ".moved")
+                            os.symlink(self.outside / "secret.txt", notes)
+                        return value
+                    owner = os.geteuid() + (1 if someone_elses else 0)
+                    with mock.patch.object(files_module.os, "geteuid", lambda: owner), \
+                            mock.patch.object(files_module.os, "stat", stat_then_swap):
+                        reply = self.run_op("write", elevated, path=str(notes), content="changed\n",
+                                            encoding="utf-8", expected_sha256=MINE)
+                    self.assertEqual("mine\n", (self.outside / "secret.txt").read_text(), reply)
+
+    def test_a_rename_never_moves_a_file_into_or_out_of_a_linked_folder(self):
+        cases = [("into", lambda: self.swap(self.home / "projects" / "out", self.outside),
+                  "in/a.sh", "out/a.sh"),
+                 ("out of", lambda: self.swap(self.home / "projects" / "in", self.outside),
+                  "in/secret.txt", "out/secret.txt")]
+        for elevated in (False, True):
+            for label, plant, source, target in cases:
+                self.fresh()
+                for name in ("in", "out"):
+                    (self.home / "projects" / name).mkdir()
+                (self.home / "projects" / "in" / "a.sh").write_text("echo hi\n")
+                with self.subTest(label=label, elevated=elevated):
+                    plant()
+                    before = self.listing(self.outside)
+                    reply = self.run_op("rename", elevated, path=str(self.home / "projects" / source),
+                                        new_path=str(self.home / "projects" / target))
+                    self.assertEqual(before, self.listing(self.outside), reply)
+                    self.assertIn("goes through a link", json.dumps(reply), reply)
+
+    def test_a_stale_save_of_a_file_this_account_cannot_write_says_it_changed(self):
+        from unittest import mock
+        notes = self.work / "notes.txt"
+        notes.chmod(0o444)
+        owner = os.geteuid() + 1  # someone else's file: rewritten in place, which needs write access
+        with mock.patch.object(files_module.os, "geteuid", lambda: owner):
+            stale = self.call("write", path=str(notes), content="x", encoding="utf-8", expected_sha256="0" * 64)
+        self.assertIn("File changed", json.dumps(stale), stale)
+        self.assertNotIn("sudo", json.dumps(stale))
+
+    def test_no_handle_stays_open_after_any_call(self):
+        self.fresh()
+        handles = lambda: len(os.listdir("/proc/self/fd"))
+        rows = self.cases() + [
+            ("read missing", "read", dict(path=str(self.work / "nope"))),
+            ("read a folder", "read", dict(path=str(self.work))),
+            ("save in a missing folder", "write", dict(path=str(self.work / "no" / "x"), content="x",
+                                                       encoding="utf-8", expected_sha256="")),
+            ("save stale", "write", dict(path=str(self.outside / "secret.txt"), content="x", encoding="utf-8",
+                                         expected_sha256="0" * 64)),
+            ("new file over one", "create", dict(path=str(self.outside / "secret.txt"), kind="file")),
+            ("rename onto one", "rename", dict(path=str(self.outside / "secret.txt"),
+                                               new_path=str(self.outside / "notes.txt"))),
+            ("delete missing", "delete", dict(path=str(self.work / "nope"))),
+            ("through a link", "read", dict(path=str(self.home / "projects" / "linked" / "notes.txt")))]
+        os.symlink(self.work, self.home / "projects" / "linked")
+        leaks = {}
+        for elevated in (False, True):
+            for label, op, args in rows:
+                before = handles()
+                reply = self.run_op(op, elevated, **args)
+                if handles() != before:
+                    leaks[(label, elevated)] = reply.get("output")
+        self.assertEqual({}, leaks)
+
+    def test_deleting_a_folder_that_became_a_link_after_the_check_removes_nothing_outside(self):
+        from unittest import mock
+        doomed = self.work / "doomed"
+        doomed.mkdir()
+        (doomed / "inside.txt").write_text("x\n")
+        locked_check = self.files.no_locked_inside
+        def check_then_swap(real):
+            locked_check(real)
+            if real == str(doomed) and not doomed.is_symlink():
+                os.rename(doomed, str(doomed) + ".moved")
+                os.symlink(self.outside, doomed)
+        for elevated in (False, True):
+            with self.subTest(elevated=elevated):
+                with mock.patch.object(self.files, "no_locked_inside", check_then_swap):
+                    reply = self.run_op("delete", elevated, path=str(doomed))
+                self.assertNotEqual("success", reply.get("status"), reply)
+                self.outside_unchanged()
+                self.assertTrue(doomed.is_symlink())
+                doomed.unlink()
+                os.rename(str(doomed) + ".moved", doomed)
+
+    def test_a_file_in_the_middle_of_a_path_is_not_called_a_link(self):
+        (self.home / "projects" / "plain").write_text("x\n")
+        for elevated in (False, True):
+            with self.subTest(elevated=elevated):
+                reply = self.run_op("read", elevated, path=str(self.home / "projects" / "plain" / "a.txt"))
+                self.assertIn("folder on this path changed", json.dumps(reply), reply)
+                self.assertNotIn("link", json.dumps(reply))
+
+    def test_a_save_keeps_the_files_group(self):
+        groups = [g for g in os.getgroups() if g != os.getegid()]
+        if not groups:
+            self.skipTest("the test account has no second group")
+        notes = self.work / "notes.txt"
+        os.chown(notes, -1, groups[0])
+        saved = self.call("write", path=str(notes), content="new\n", encoding="utf-8", expected_sha256=MINE)
+        self.assertEqual("success", saved["status"], saved)
+        self.assertEqual(groups[0], os.stat(notes).st_gid)
+
+    def test_ordinary_use_works_and_a_linked_folder_is_named_not_followed(self):
+        linked = self.home / "projects" / "linked"
+        os.symlink(self.work, linked)
+        for elevated in (False, True):
+            with self.subTest(elevated=elevated):
+                refused = self.run_op("create", elevated, path=str(linked) + "/x", kind="dir")
+                self.assertIn("open its real location " + str(self.work), json.dumps(refused), refused)
+                listed = self.run_op("tree", elevated, path=str(self.home / "projects"), show_hidden=True)
+                link_row = [e for e in listed["output"]["entries"] if e["name"] == "linked"][0]
+                self.assertTrue(link_row.get("symlink"))
+                self.assertEqual(str(self.work), link_row.get("target"))
+                base = str(self.work) + ("/up" if elevated else "/plain")
+                self.assertEqual("success", self.run_op("create", elevated, path=base, kind="dir")["status"])
+                self.assertEqual(0o700, os.stat(base).st_mode & 0o777)
+                saved = self.run_op("write", elevated, path=base + "/a.txt", content="a", encoding="utf-8",
+                                    expected_sha256="")
+                self.assertEqual("success", saved["status"], saved)
+                read = self.run_op("read", elevated, path=base + "/a.txt")
+                self.assertEqual("a", read["output"]["content"])
+                again = self.run_op("write", elevated, path=base + "/a.txt", content="b", encoding="utf-8",
+                                    expected_sha256=read["output"]["sha256"])
+                self.assertEqual("success", again["status"], again)
+                self.assertEqual("success", self.run_op("rename", elevated, path=base + "/a.txt",
+                                                        new_path=base + "/b.txt")["status"])
+                self.assertEqual("b", Path(base, "b.txt").read_text())
+                self.assertEqual("success", self.run_op("delete", elevated, path=base)["status"])
+                self.assertFalse(os.path.exists(base))
+        self.outside_unchanged()
 
 
 class SudoTests(FilesBase):

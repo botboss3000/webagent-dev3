@@ -13346,6 +13346,8 @@ class Broker:
         return job["job_id"]
 
     RUNNING_HELPER = Path("/usr/local/lib/webagent-host/host_helper.py")
+    # The File Manager's root file service: the same supervisor_update installs it.
+    RUNNING_FILES = Path("/usr/local/lib/webagent-host/host_files.py")
 
     def helper_drift(self):
         """Whether the running root host helper is older than this broker release: a broker install does not update
@@ -13359,12 +13361,27 @@ class Broker:
             ours = hashlib.sha256(release.read_bytes()).hexdigest()
         except OSError:
             return None
-        if running == ours:
+        files_stale = False
+        files = getattr(self, "RUNNING_FILES", None)
+        if files is not None:
+            try:
+                files_ours = hashlib.sha256(_broker_module_file("host_files.py").read_bytes()).hexdigest()
+                files_stale = hashlib.sha256(files.read_bytes()).hexdigest() != files_ours
+                ours = hashlib.sha256((ours + files_ours).encode()).hexdigest() if files_stale else ours
+            except OSError:
+                files_stale = False
+        if running == ours and not files_stale:
             return {"current": True, "sha256": ours}
+        if running == hashlib.sha256(release.read_bytes()).hexdigest():
+            return {"current": False, "running_sha256": running, "release_sha256": ours,
+                    "running_mtime": int(files.stat().st_mtime), "files": True,
+                    "text": "host file service is older than the broker; File Manager changes are not active "
+                            "(the Builds page's supervisor_update action installs it)"}
         return {"current": False, "running_sha256": running, "release_sha256": ours,
-                "running_mtime": int(self.RUNNING_HELPER.stat().st_mtime),
-                "text": "host helper is older than the broker; changes to install behaviour are not active "
-                        "(the Builds page's supervisor_update action installs it)"}
+                "running_mtime": int(self.RUNNING_HELPER.stat().st_mtime), "files": files_stale,
+                "text": "host helper " + ("and host file service are" if files_stale else "is")
+                        + " older than the broker; changes to install behaviour are not active "
+                          "(the Builds page's supervisor_update action installs it)"}
 
     def _helper_incidents(self, now):
         """The Steward incident for a running host helper older than this broker release (Builds page Steward card)."""
@@ -13374,6 +13391,12 @@ class Broker:
         key = "helper_outdated:" + drift["release_sha256"][:16]
         text = ("The installed host helper is older than the broker, so recent changes to how broker installs run are "
                 "not active yet. Update the host helper in Host Admin.")
+        if drift.get("files"):
+            text = ("The installed File Manager file service is older than the broker, so its recent changes are not "
+                    "active yet. Update the host helper in Host Admin (it installs both).")
+            if "host helper and" in drift["text"]:
+                text = ("The installed host helper and File Manager file service are older than the broker, so recent "
+                        "changes are not active yet. Update the host helper in Host Admin (it installs both).")
         return {key: {"rule": "helper_outdated", "key": key, "since": drift["running_mtime"], "summary": text,
                       "task": None, "session_name": None, "session_id": None, "timer": None,
                       "detail": {k: drift[k] for k in ("running_sha256", "release_sha256", "running_mtime")},

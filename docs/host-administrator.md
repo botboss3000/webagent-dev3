@@ -160,8 +160,12 @@ which answers only uid 1100 (the app). The sidebar can step up from the checkout
 - Each operation first runs in a child process as the operator account `ar`, with its groups
   minus `terminal_drop_groups` (`docker`, which is root without a password). New files are
   `ar:ar 600`, folders 700; edits keep owner and mode.
+- No link is followed: a path that goes through a link is refused for listing, opening and
+  changing, and the answer names the real place; a listing row for a link carries `target`.
+  Saving a file keeps its group where the saving account may set it.
 - When `ar` is denied, the operation can run as root after a sudo check: at once while `ar` has
-  passwordless sudo (true on the development host, HOST-7), otherwise after the page asks for
+  passwordless sudo (on the development host only while development work has it switched on,
+  HOST-7; not always), otherwise after the page asks for
   `ar`'s sudo password (checked by sudo itself, never stored or logged), then without asking for
   15 minutes. Five wrong passwords lock it for 15 minutes. Results run as root carry
   `as_root: true`.

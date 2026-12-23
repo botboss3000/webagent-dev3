@@ -36,6 +36,24 @@ class HelperDriftTests(unittest.TestCase):
         self.assertFalse(drift["current"]);self.assertIn("host helper is older",drift["text"])
         with patch.object(host,"__file__","/proc/self/fd/11"),patch.object(host,"_module_root",root):
             self.assertTrue(self.broker(b"# the release's helper\n").helper_drift()["current"])
+    def test_an_older_file_service_is_named_too(self):
+        fake=self.broker(RELEASE.read_bytes())
+        folder=Path(tempfile.mkdtemp());fake.RUNNING_FILES=folder/"host_files.py"
+        fake.RUNNING_FILES.write_bytes(RELEASE.with_name("host_files.py").read_bytes())
+        self.assertTrue(fake.helper_drift()["current"])
+        fake.RUNNING_FILES.write_bytes(b"# an older file service\n")
+        drift=fake.helper_drift()
+        self.assertFalse(drift["current"]);self.assertIn("file service is older",drift["text"])
+        (key,incident),=host.Broker._helper_incidents(fake,0).items()
+        self.assertIn("File Manager",incident["summary"])
+    def test_an_older_helper_and_file_service_are_both_named(self):
+        fake=self.broker(b"# an older helper\n")
+        folder=Path(tempfile.mkdtemp());fake.RUNNING_FILES=folder/"host_files.py"
+        fake.RUNNING_FILES.write_bytes(b"# an older file service\n")
+        drift=fake.helper_drift()
+        self.assertFalse(drift["current"]);self.assertIn("host helper and host file service are older",drift["text"])
+        (key,incident),=host.Broker._helper_incidents(fake,0).items()
+        self.assertIn("File Manager",incident["summary"]);self.assertIn("host helper",incident["summary"])
     def test_an_unreadable_helper_is_not_reported(self):
         fake=types.SimpleNamespace(RUNNING_HELPER=Path("/nonexistent/host_helper.py"))
         self.assertIsNone(host.Broker.helper_drift(fake))

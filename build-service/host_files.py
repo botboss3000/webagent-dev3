@@ -21,6 +21,7 @@ pseudo-terminal as the operator account with the same groups, like a login on th
 after 30 idle minutes, or on request; only their opening and closing are logged.
 """
 import base64
+import errno
 import fcntl
 import grp
 import hashlib
@@ -205,15 +206,58 @@ class Files:
             raise Refused(reason)
 
     def entry(self, raw):
-        """An entry to change: its real parent folder plus its own name (not followed)."""
+        """An entry to change, exactly as the page named it: no link on the way is followed (the
+        walk refuses one), so the text checked against the locked list is the place changed."""
         path = self.absolute(raw)
         if path == "/":
             raise Refused("The root folder cannot be changed")
-        parent = os.path.realpath(os.path.dirname(path))
-        real = os.path.join(parent, os.path.basename(path))
-        self.check(parent)
-        self.check(real)
-        return real
+        self.check(os.path.dirname(path))
+        self.check(path)
+        return path
+
+    def through_link(self, path):
+        """The refusal for `path` when a name on it is a link: it names the real place, so an
+        administrator who means it can open that on purpose (a locked place is only called locked)."""
+        real = os.path.realpath(path)
+        return Refused(self.lock_reason(real)
+                       or "This path goes through a link; open its real location " + real + " instead")
+
+    def not_a_folder(self, folder, name, path):
+        """The refusal when `name` inside `folder` is not a folder: a link is named as one, anything
+        else changed since the page showed it."""
+        try:
+            is_link = stat.S_ISLNK(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode)
+        except OSError:
+            is_link = False
+        return self.through_link(path) if is_link else Refused("A folder on this path changed; reload and try again")
+
+    def open_folder(self, path, readable=False):
+        """Folder `path`, opened one name at a time from the root without following any link, so
+        everything after happens inside the folder that was checked: a link on the path, made
+        before the request or swapped in during it, is refused. `readable` opens the folder itself
+        for listing; otherwise it is a path-only handle."""
+        names = [part for part in path.split("/") if part]
+        last = os.O_RDONLY if readable else os.O_PATH
+        fd = os.open("/", (last if not names else os.O_PATH) | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            for index, name in enumerate(names):
+                flags = (last if index == len(names) - 1 else os.O_PATH) | os.O_DIRECTORY | os.O_NOFOLLOW
+                try:
+                    step = os.open(name, flags | os.O_CLOEXEC, dir_fd=fd)
+                except OSError as error:
+                    if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                        raise self.not_a_folder(fd, name, path) from None
+                    raise
+                # A path-only open of a link with O_NOFOLLOW opens the link itself, not a folder.
+                if not stat.S_ISDIR(os.fstat(step).st_mode):
+                    os.close(step)
+                    raise self.not_a_folder(fd, name, path)
+                os.close(fd)
+                fd = step
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
 
     def no_locked_inside(self, real):
         """Deleting or moving a folder must not take a locked folder or the checkout with it."""
@@ -333,43 +377,64 @@ class Files:
 
     # Operations --------------------------------------------------------------------------
     def tree(self, raw, show_hidden):
-        path = os.path.realpath(self.absolute(raw))
+        path = self.absolute(raw)
         self.check(path)
         entries = []
         truncated = False
-        with os.scandir(path) as listing:
-            for item in listing:
-                if not show_hidden and item.name.startswith("."):
-                    continue
-                if len(entries) >= MAX_ENTRIES:
-                    truncated = True
-                    break
-                full = os.path.join(path, item.name)
-                try:
-                    info = os.stat(full)  # follows a symlink to show what it points at
-                except OSError:
-                    continue
-                if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
-                    continue
-                is_dir = stat.S_ISDIR(info.st_mode)
-                real = os.path.realpath(full)
-                value = {"name": item.name, "path": self.shown(real) if real == self.checkout else full,
-                         "is_dir": is_dir, "size": 0 if is_dir else info.st_size}
-                reason = self.lock_reason(real)
-                if reason and real != self.checkout:
-                    value["locked"] = True
-                if item.is_symlink():
-                    value["symlink"] = True
-                entries.append((not is_dir, item.name.lower(), item.name, value))
+        folder = self.open_folder(path, readable=True)
+        try:
+            with os.scandir(folder) as listing:
+                for item in listing:
+                    if not show_hidden and item.name.startswith("."):
+                        continue
+                    if len(entries) >= MAX_ENTRIES:
+                        truncated = True
+                        break
+                    full = os.path.join(path, item.name)
+                    try:
+                        info = os.stat(item.name, dir_fd=folder)  # follows a symlink to show what it points at
+                    except OSError:
+                        continue
+                    if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                        continue
+                    is_dir = stat.S_ISDIR(info.st_mode)
+                    real = os.path.realpath(full) if item.is_symlink() else full
+                    value = {"name": item.name, "path": self.shown(real) if real == self.checkout else full,
+                             "is_dir": is_dir, "size": 0 if is_dir else info.st_size}
+                    reason = self.lock_reason(real)
+                    if reason and real != self.checkout:
+                        value["locked"] = True
+                        value["size"] = 0
+                    if item.is_symlink():
+                        value["symlink"] = True
+                        if not value.get("locked"):
+                            value["target"] = self.shown(real)  # the page may offer to open it
+                    entries.append((not is_dir, item.name.lower(), item.name, value))
+        finally:
+            os.close(folder)
         entries.sort(key=lambda e: e[:3])
         return {"path": path, "parent": None if path == "/" else os.path.dirname(path),
                 "project_root": CHECKOUT_VIRTUAL, "host": True, "truncated": truncated,
                 "entries": [e[3] for e in entries]}
 
     def read(self, raw):
-        real = os.path.realpath(self.absolute(raw))
+        real = self.absolute(raw)
         self.check(real)
-        fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        parent, name = os.path.split(real)
+        if not name:
+            raise Refused("Only regular files can be opened")
+        folder = self.open_folder(parent)
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                raise self.through_link(real) from None
+            raise
+        finally:
+            os.close(folder)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):  # checked before fdopen, which would leak a folder's fd
+            os.close(fd)
+            raise Refused("Only regular files can be opened")
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode):
@@ -398,9 +463,19 @@ class Files:
         if not isinstance(expected, str):
             raise Refused("Expected file digest required")
         real = self.entry(raw)
-        parent = os.path.dirname(real)
+        folder = self.open_folder(os.path.dirname(real))
         try:
-            old = os.lstat(real)
+            return self.write_in(admin, folder, real, data, expected)
+        finally:
+            os.close(folder)
+
+    def write_in(self, admin, folder, real, data, expected):
+        """Save `data` as `real`'s name inside the open `folder`. The file is compared and, when it
+        belongs to someone else, rewritten through the one descriptor that was compared; a new or own
+        file is written to a temporary file that then takes the name, never following a link."""
+        name = os.path.basename(real)
+        try:
+            old = os.stat(name, dir_fd=folder, follow_symlinks=False)
         except FileNotFoundError:
             old = None
         if old is None:
@@ -410,68 +485,134 @@ class Files:
         else:
             if not stat.S_ISREG(old.st_mode):
                 raise Refused("Only regular files can be saved")
-            with open(real, "rb") as stream:
+            in_place = old.st_uid != os.geteuid()  # someone else's file this account may write: keep its owner
+            flags = (os.O_RDWR if in_place else os.O_RDONLY) | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+            try:
+                fd = os.open(name, flags, dir_fd=folder)
+            except PermissionError:
+                # Not writable here: say a stale save is stale before anyone is asked for sudo. The
+                # read-only handle only ever refuses; nothing is written through it.
+                self.refuse_if_changed(folder, name, old, expected)
+                raise
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                os.close(fd)
+                raise Refused("File changed; reload before saving")
+            with os.fdopen(fd, "r+b" if in_place else "rb") as stream:
+                now = os.fstat(stream.fileno())
+                if not stat.S_ISREG(now.st_mode) or (now.st_dev, now.st_ino) != (old.st_dev, old.st_ino):
+                    raise Refused("File changed; reload before saving")
                 if sha256(stream.read(MAX_FILE + 1)) != expected:
                     raise Refused("File changed; reload before saving")
-            mode = stat.S_IMODE(old.st_mode)
-            if old.st_uid != os.geteuid():
-                # Someone else's file this account may write: rewrite it in place, keeping its owner.
-                with open(real, "r+b") as stream:
+                mode = stat.S_IMODE(now.st_mode)
+                if in_place:
+                    stream.seek(0)
                     stream.write(data)
                     stream.truncate()
                     stream.flush()
                     os.fsync(stream.fileno())
-                self.log(admin, "write", real, bytes=len(data))
-                return {"path": real, "size": len(data), "status": "ok", "sha256": sha256(data)}
-        temporary = os.path.join(parent, ".webagent-files-" + uuid.uuid4().hex)
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+                    self.log(admin, "write", real, bytes=len(data))
+                    return {"path": real, "size": len(data), "status": "ok", "sha256": sha256(data)}
+        temporary = ".webagent-files-" + uuid.uuid4().hex
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                     dir_fd=folder)
         try:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(data)
                 stream.flush()
+                if old is not None:  # keep the replaced file's group, where this account may set it
+                    try:
+                        os.fchown(stream.fileno(), -1, old.st_gid)
+                    except PermissionError:
+                        pass
                 os.fchmod(stream.fileno(), mode)
                 os.fsync(stream.fileno())
-            if old is None:
-                os.link(temporary, real)  # never replaces a file created meanwhile
+            if old is None:  # never replaces a file created meanwhile
+                os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
             else:
-                os.replace(temporary, real)
+                os.replace(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
         finally:
             try:
-                os.unlink(temporary)
+                os.unlink(temporary, dir_fd=folder)
             except FileNotFoundError:
                 pass
         self.log(admin, "write", real, bytes=len(data))
         return {"path": real, "size": len(data), "status": "ok", "sha256": sha256(data)}
 
+    @staticmethod
+    def refuse_if_changed(folder, name, old, expected):
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+        except OSError:
+            return
+        try:
+            now = os.fstat(fd)
+            if not stat.S_ISREG(now.st_mode) or (now.st_dev, now.st_ino) != (old.st_dev, old.st_ino):
+                raise Refused("File changed; reload before saving")
+            with os.fdopen(os.dup(fd), "rb") as stream:
+                if sha256(stream.read(MAX_FILE + 1)) != expected:
+                    raise Refused("File changed; reload before saving")
+        finally:
+            os.close(fd)
+
     def create(self, admin, raw, kind):
         if kind not in ("file", "dir"):
             raise Refused("Invalid entry kind")
         real = self.entry(raw)
-        if kind == "dir":
-            os.mkdir(real, 0o700)
-        else:
-            os.close(os.open(real, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
-        os.chmod(real, 0o700 if kind == "dir" else 0o600)
+        name = os.path.basename(real)
+        folder = self.open_folder(os.path.dirname(real))
+        try:
+            if kind == "dir":
+                os.mkdir(name, 0o700, dir_fd=folder)
+                fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder)
+            else:
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                             dir_fd=folder)
+            try:
+                os.fchmod(fd, 0o700 if kind == "dir" else 0o600)  # the entry just made, not whatever the name is now
+            finally:
+                os.close(fd)
+        finally:
+            os.close(folder)
         self.log(admin, "create", real, kind=kind)
         return {"path": real, "kind": kind, "status": "ok"}
 
     def rename(self, admin, raw, new_raw):
         source, target = self.entry(raw), self.entry(new_raw)
         self.no_locked_inside(source)
-        if os.path.lexists(target):
-            raise Refused("An entry with that name already exists")
-        os.rename(source, target)
+        source_folder = self.open_folder(os.path.dirname(source))
+        try:
+            # Inside one folder both names use the one open folder, so the rename cannot span two.
+            same = os.path.dirname(source) == os.path.dirname(target)
+            target_folder = source_folder if same else self.open_folder(os.path.dirname(target))
+            try:
+                try:
+                    os.stat(os.path.basename(target), dir_fd=target_folder, follow_symlinks=False)
+                    raise Refused("An entry with that name already exists")
+                except FileNotFoundError:
+                    pass
+                os.rename(os.path.basename(source), os.path.basename(target),
+                          src_dir_fd=source_folder, dst_dir_fd=target_folder)
+            finally:
+                if not same:
+                    os.close(target_folder)
+        finally:
+            os.close(source_folder)
         self.log(admin, "rename", source, to=target)
         return {"from": source, "to": target, "status": "ok"}
 
     def delete(self, admin, raw):
         real = self.entry(raw)
-        info = os.lstat(real)
-        if stat.S_ISDIR(info.st_mode):
-            self.no_locked_inside(real)
-            shutil.rmtree(real)  # removes symlinks inside, never what they point at
-        else:
-            os.unlink(real)
+        name = os.path.basename(real)
+        folder = self.open_folder(os.path.dirname(real))
+        try:
+            info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                self.no_locked_inside(real)
+                shutil.rmtree(name, dir_fd=folder)  # descriptor-based: removes links inside, never what they point at
+            else:
+                os.unlink(name, dir_fd=folder)
+        finally:
+            os.close(folder)
         self.log(admin, "delete", real)
         return {"path": real, "status": "deleted"}
 
