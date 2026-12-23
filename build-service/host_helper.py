@@ -116,6 +116,8 @@ BOOT_LAUNCHER_MAX = 32 * 1024 * 1024
 # Written before a launcher swap and removed once the boot host answers; a helper that starts and finds it restores
 # the pair it names (an interrupted swap leaves launcher and launcher.json disagreeing and the boot planner paused).
 BOOT_MARKER = "boot-launcher-swap.json"
+# A refusal names the running deploy from receipts written this recently (a running job rewrites its receipt).
+LOCK_HOLDER_RECENT_SECONDS = 6 * 3600
 # How often the helper looks for the broker's automatic revert request (Helper.auto_revert).
 ROLLBACK_SECONDS = 30
 # lifecycle.py trial's exit status for "wait, then try again" (lifecycle.TRIAL_WAIT).
@@ -570,9 +572,19 @@ class Helper:
                                    + "); nothing was changed, try again after it")
 
     def boot_lock_holder(self):
-        """Which release holds the effects lock, read only on a refusal."""
+        """Which release holds the effects lock, read only on a refusal. A running job rewrites its receipt as it
+        goes, so only receipts written in the last LOCK_HOLDER_RECENT_SECONDS are read, newest first: the folder
+        keeps thousands of finished receipts and a refusal used to parse every one."""
         try:
-            for path in Path(self.build_config()["state_root"]).glob("*.json"):
+            cutoff = time.time() - LOCK_HOLDER_RECENT_SECONDS
+            recent = []
+            for entry in os.scandir(self.build_config()["state_root"]):
+                if entry.name.endswith(".json") and entry.is_file(follow_symlinks=False):
+                    mtime = entry.stat(follow_symlinks=False).st_mtime
+                    if mtime >= cutoff:
+                        recent.append((mtime, entry.path))
+            for _, name in sorted(recent, reverse=True):
+                path = Path(name)
                 try:
                     job = json.loads(path.read_bytes())
                 except (OSError, ValueError):
@@ -1504,20 +1516,29 @@ class Helper:
         if action == "broker_install":
             # One request per task and tree: a repeat (a rerun after the caller was stopped) gets the request already
             # waiting, running, or done and still the running broker, so it reports where that one stands.
-            # The tree hash names the task's tree folder, not its bytes: a task that corrects its code after an install
-            # keeps the hash, so the broker files' content decides too (12-22: a correction got the old request back).
+            # The tree hash names the task's tree folder, not its bytes, so the broker files' content decides alone:
+            # a correction in the same folder is a new request (12-22), and the same bytes from a new folder (a reopen
+            # or rebase) are the same request.
             running = Path(self.build_config()["service_dir"]).name
             content = self.tree_content(args["tree_hash"])
             with self.lock:
                 for path in sorted((self.state / "requests").glob("*.json"), reverse=True):
                     earlier = self.load(path.stem)
                     if earlier["action"] != "broker_install" or earlier["args"].get("task_id") != args.get("task_id") \
-                            or earlier["args"].get("tree_hash") != args.get("tree_hash") or earlier.get("content") != content \
+                            or earlier.get("content") != content \
                             or bool(earlier["args"].get("allow_stale_tree")) != bool(args.get("allow_stale_tree")):
                         continue
                     if earlier["state"] in ("pending", "approved", "running") or (
                             earlier["state"] == "done" and not earlier.get("reverted_by")
                             and (earlier.get("result") or {}).get("installed_release") == running):
+                        if earlier["state"] == "pending" and earlier["args"]["tree_hash"] != args["tree_hash"]:
+                            # Still waiting for approval: install from the task's current folder, since a reopen or
+                            # rebase may prune the old one. Only pending moves (decide() reads it under this lock):
+                            # nothing re-checks the folder's bytes at install time, so an approved request keeps the
+                            # folder the approver saw.
+                            earlier["args"] = {**earlier["args"], "tree_hash": args["tree_hash"]}
+                            earlier["preview"] = self.preview(action, earlier["args"])
+                            self.save(earlier)
                         return {**earlier, "repeat": True}
         record = {"id": secrets.token_hex(16), "action": action, "args": args, "preview": self.preview(action, args),
                   # What the approver saw; boot_launcher_update refuses to install anything else.

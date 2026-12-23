@@ -1,6 +1,8 @@
 """Root host helper: approvals, expiry, allow-all windows and caller checks (no root needed)."""
 import importlib.util
 import os
+import shutil
+import time
 import tempfile
 import unittest
 from unittest import mock
@@ -693,6 +695,47 @@ class SupervisorTests(unittest.TestCase):
         self.assertNotEqual(second["id"], first["id"])
         self.assertFalse(second.get("repeat"))
         self.assertEqual(ask()["id"], second["id"])  # and repeating the correction gets the correction
+
+    def test_the_same_bytes_from_another_tree_folder_are_a_repeat(self):
+        """12-23: a repeat is recognised by the broker files' content, not by the tree folder's name."""
+        first = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                         "args": {"task_id": "t-1", "tree_hash": self.TREE}})
+        other = "cd" * 32
+        shutil.copytree(self.helper.tree_root(self.TREE), self.helper.tree_root(other))
+        again = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                         "args": {"task_id": "t-1", "tree_hash": other}})
+        self.assertEqual((again["id"], again["repeat"]), (first["id"], True))
+        # Review 12-23: a request not started yet moves to the new folder, so pruning the old one cannot break it.
+        shutil.rmtree(self.helper.tree_root(self.TREE))
+        self.assertEqual(again["args"]["tree_hash"], other)
+        self.assertEqual(self.helper.load(first["id"])["args"]["tree_hash"], other)
+        self.assertIn(other[:12], self.helper.load(first["id"])["preview"])
+        # An approved request never switches folders: a third folder with the same bytes gets it back unchanged.
+        record = self.helper.load(first["id"])
+        record["state"] = "approved"
+        self.helper.save(record)
+        third = "ef" * 32
+        shutil.copytree(self.helper.tree_root(other), self.helper.tree_root(third))
+        kept = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                        "args": {"task_id": "t-1", "tree_hash": third}})
+        self.assertEqual((kept["id"], kept["args"]["tree_hash"]), (first["id"], other))
+        (self.helper.tree_root(other) / "v3/build-service/host.py").write_text("# changed\n")
+        changed = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                           "args": {"task_id": "t-1", "tree_hash": other}})
+        self.assertNotEqual(changed["id"], first["id"])
+
+    def test_the_lock_holder_reads_only_recent_receipts(self):
+        """12-23: a refusal used to parse every receipt in build-jobs; old ones are now skipped by mtime alone."""
+        import json
+        root = Path(self.helper.build_config()["state_root"])
+        old = root / "old.json"
+        old.write_text(json.dumps({"status": "running", "operation": "deploy", "job_id": "11111111-old"}))
+        stamp = time.time() - helper_module.LOCK_HOLDER_RECENT_SECONDS - 60
+        os.utime(old, (stamp, stamp))
+        (root / "broken.json").write_text("{not json")
+        self.assertEqual(self.helper.boot_lock_holder(), "a reconfigure, boot recovery or boot launcher update")
+        (root / "new.json").write_text(json.dumps({"status": "running", "operation": "build_deploy", "job_id": "22222222-new"}))
+        self.assertEqual(self.helper.boot_lock_holder(), "running deploy: job 22222222")
 
     def test_a_repeat_request_with_another_stale_tree_choice_is_a_new_request(self):
         """Review 12-20 #6: the idempotent match ignored allow_stale_tree."""
