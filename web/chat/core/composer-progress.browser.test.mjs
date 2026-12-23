@@ -130,6 +130,25 @@ test('staged files sit inside the composer bar, follow it across a rebuild and l
   await page.close();
 });
 
+test('a file over the size limit is refused with the limit named and never sent', async () => {
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const result = await page.evaluate(async () => {
+    const { mountAttachments } = await import('/web/chat/session/attachments.js');
+    const sent = [], notes = [];
+    const client = { upload: async (_, body) => { sent.push(body.name); return {}; }, removeUpload: async () => {},
+      controls: async () => ({ composer: { attachment_limits: { max_file_size_mb: 2 } } }) };
+    const staging = mountAttachments({ surface: document.body, composer: document.getElementById('composer'), sessionId: 's1', client, note: (text) => notes.push(text) });
+    const file = (name, bytes) => new File([new Uint8Array(bytes)], name, { type: 'text/plain' });
+    const limit = 2 * 1024 * 1024;
+    document.body.dispatchEvent(new CustomEvent('chat:attach-files', { detail: { files: [file('fits.txt', limit), file('large.txt', limit + 1)] } }));
+    for (let i = 0; i < 100 && !(sent.length && notes.length); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    return { sent, notes, count: staging.count() };
+  });
+  assert.deepEqual(result, { sent: ['fits.txt'], notes: ['large.txt: larger than the 2 MB limit for one file.'], count: 1 });
+  await page.close();
+});
+
 test('the first staged file opens the row and only a newly added thumbnail pops in', async () => {
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`);

@@ -83,6 +83,16 @@ fn envelope_follows_chat_attachment_limits() {
     // The account's storage limit bounds the request too; the smaller of the two counts.
     assert_eq!(envelope_limit(open, Some(3000)), 4000 + 65536);
     assert_eq!(envelope_limit(limits, Some(3000)), 4000 + 65536);
+    // The refusal names the limit that applied.
+    let mb = 1024 * 1024;
+    assert_eq!(
+        too_large_message(limits, Some(20 * mb)),
+        "File exceeds configured 1 MB limit"
+    );
+    assert_eq!(
+        too_large_message(open, Some(20 * mb)),
+        "File exceeds the account's whole storage limit of 20 MB"
+    );
     assert_eq!(
         envelope_limit(limits, Some(u64::MAX)),
         envelope_limit(limits, None)

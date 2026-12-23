@@ -40,11 +40,11 @@ pub(super) async fn run(
         return Err(anyhow!("Unsupported file media type"));
     }
     let limits = host.attachment_limits(sid).await?;
-    if limits
+    if let Some(mb) = limits
         .max_file_size_mb
-        .is_some_and(|n| bytes.len() > n.saturating_mul(1024 * 1024))
+        .filter(|mb| bytes.len() > mb.saturating_mul(1024 * 1024))
     {
-        return Err(anyhow!("File exceeds configured attachment limit"));
+        return Err(anyhow!("File exceeds configured {mb} MB limit"));
     }
     let record = json!({"name":q.name,"media_type":media,"bytes":bytes.len(),"data":STANDARD.encode(&bytes),
         "sha256":hex::encode(Sha256::digest(&bytes))});

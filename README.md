@@ -915,10 +915,10 @@ a build stale even if compilation passed.
 
 ### Attachment limits in chat.json
 
-Configure the live file config/ui/chat/chat.json under
+Configure the live file config/chat/chat-preferences.json under
 chat_limits.attachments:
 
-    { "max_file_size_mb": null, "max_per_message": null }
+    { "max_file_size_mb": 100, "max_per_message": null }
 
 Missing or null keys mean no application size/count limit. Positive integers
 restrict file size in MiB and attachment count; there are no fixed configuration
@@ -926,8 +926,8 @@ ceilings beyond machine numeric representation. Invalid values reject attachment
 operations. The former 256 MiB storage quota is removed; physical storage limits
 still apply. Rust reads settings on upload/message admission, and the composer
 receives them through session controls. Refresh the browser after a configuration
-change. The current JSON sets both keys to null (no application size or count
-limit); set positive integers to restrict them again.
+change. The current JSON limits each file to 100 MB for every account, administrators
+included, and sets no count limit.
 
 The current encrypted-record upload transport buffers JSON/base64 and decoded
 file data in memory. Removing application caps does not remove memory, SQLite,

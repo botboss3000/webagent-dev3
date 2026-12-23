@@ -6,6 +6,18 @@ import { encodeBytes } from '../controls/audio-capture.js';
 import { allowedFile, inferMedia } from '../controls/composer-media.js';
 import { openChatImageGallery } from '../core/image-preview.js';
 
+// The most bytes one upload can carry: Chrome's longest string, less the base64 growth of a third.
+const BROWSER_MB = 380;
+/** Why `file` cannot be uploaded, or ''. The server enforces the limit; this saves sending the file for nothing. */
+async function tooLarge(file, sessionId, client) {
+  const mb = file.size / (1024 * 1024);
+  if (mb <= 1) return '';
+  const state = await client.controls?.(sessionId).catch(() => null);
+  const limit = state?.composer?.attachment_limits?.max_file_size_mb;
+  if (limit && mb > limit) return `larger than the ${limit} MB limit for one file.`;
+  return mb > BROWSER_MB ? `larger than the ${BROWSER_MB} MB this browser can send.` : '';
+}
+
 const CSS = new URL('./attachments.css', import.meta.url).href;
 
 /** Mounts staging for `sessionId` inside the bar of `composer`, so the bar grows to hold the files. */
@@ -91,6 +103,9 @@ export function mountAttachments({ surface, composer, sessionId, client, note = 
     item.error = '';
     paint();
     try {
+      const refusal = await tooLarge(item.file, sessionId, client);
+      if (item.removed) return;
+      if (refusal) { note(item.file.name + ': ' + refusal); drop(item); return; }
       const data = encodeBytes(new Uint8Array(await item.file.arrayBuffer()));
       const info = await client.upload(sessionId, { client_upload_id: item.id, name: item.file.name, media_type: inferMedia(item.file), data });
       item.uploaded = true;

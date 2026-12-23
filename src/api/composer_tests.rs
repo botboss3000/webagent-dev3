@@ -526,6 +526,56 @@ async fn an_upload_over_the_account_storage_limit_is_refused_while_it_arrives() 
     assert_eq!(within.0, StatusCode::BAD_REQUEST);
 }
 
+/// The file limit holds while the body arrives, whatever size the request declares.
+#[tokio::test]
+async fn an_upload_over_the_file_limit_is_refused_while_it_arrives() {
+    let (root, mut app) = fixture().await;
+    let sid = session(&app).await;
+    app.chat_preferences_path = root.path().join("chat.json");
+    let config = json!({"chat_limits":{"attachments":{"max_file_size_mb":1}}});
+    std::fs::write(&app.chat_preferences_path, config.to_string()).unwrap();
+    let limit = 1024 * 1024;
+    let body = |bytes: usize| {
+        json!({"client_upload_id":uuid(),"name":"size.txt","media_type":"text/plain",
+            "data":STANDARD.encode(vec![b'x';bytes])})
+        .to_string()
+    };
+    let request = |declared: Option<&str>, body: String| {
+        let mut request = Request::builder().header("content-type", "application/json");
+        if let Some(declared) = declared {
+            request = request.header("content-length", declared);
+        }
+        request.body(Body::from(body)).unwrap()
+    };
+    // At the limit the file is saved; one byte more is refused by its real size.
+    for (bytes, fits) in [(limit, true), (limit + 1, false)] {
+        let parsed = uploads::request_body(&app, &sid, request(None, body(bytes)))
+            .await
+            .unwrap();
+        let saved = upload(State(app.clone()), Path(sid.clone()), Json(parsed)).await;
+        assert_eq!(saved.is_ok(), fits, "{bytes}");
+        if let Err(error) = saved {
+            assert_eq!(error.0, StatusCode::PAYLOAD_TOO_LARGE);
+            assert_eq!(error.1, "File exceeds configured 1 MB limit");
+        }
+    }
+    // Far over it, reading stops: no declared size, one too small, one that is no number, and
+    // a large declared size whose body never needs to arrive.
+    let large = body(2 * limit);
+    for (declared, body) in [
+        (None, large.clone()),
+        (Some("10"), large.clone()),
+        (Some("many"), large),
+        (Some("99999999999"), String::new()),
+    ] {
+        let error = uploads::request_body(&app, &sid, request(declared, body))
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, StatusCode::PAYLOAD_TOO_LARGE, "{declared:?}");
+        assert_eq!(error.1, "File exceeds configured 1 MB limit");
+    }
+}
+
 #[tokio::test]
 async fn unrestricted_attachment_defaults_remove_size_count_and_storage_caps() {
     let (root, mut app) = fixture().await;

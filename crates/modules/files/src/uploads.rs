@@ -22,6 +22,20 @@ pub fn envelope_limit(limits: AttachmentLimits, storage: Option<u64>) -> usize {
         .unwrap_or(usize::MAX)
 }
 
+/// What a person reads when [`envelope_limit`] refuses their file: the limit that applied.
+pub fn too_large_message(limits: AttachmentLimits, storage: Option<u64>) -> String {
+    let storage_mb = storage.map(|bytes| bytes / (1024 * 1024));
+    match (limits.max_file_size_mb, storage_mb) {
+        (Some(file), Some(account)) if account < file as u64 => account_message(account),
+        (Some(file), _) => format!("File exceeds configured {file} MB limit"),
+        (None, Some(account)) => account_message(account),
+        (None, None) => "File is too large".into(),
+    }
+}
+fn account_message(mb: u64) -> String {
+    format!("File exceeds the account's whole storage limit of {mb} MB")
+}
+
 pub fn allowed_media(media: &str) -> bool {
     ["image/", "audio/", "video/", "text/"]
         .iter()

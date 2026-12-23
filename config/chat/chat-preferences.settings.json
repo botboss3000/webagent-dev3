@@ -51,7 +51,7 @@
     },
     {
       "id": "chat.limits.attachments.max_file_size_mb",
-      "description": "Largest file, in megabytes, that can be attached to a chat message; null means no limit.",
+      "description": "Largest file, in megabytes, that anyone can upload to a chat, administrators included; null means no limit.",
       "nullable": true,
       "type": "number",
       "pointer": "/chat_limits/attachments/max_file_size_mb",

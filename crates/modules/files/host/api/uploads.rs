@@ -154,15 +154,26 @@ pub(crate) async fn request_body(
             "Attachment upload requires JSON".into(),
         ));
     }
-    let maximum = files::envelope_limit(limits(app, sid).await?, account_limit(app).await?);
+    let (limits, storage) = (limits(app, sid).await?, account_limit(app).await?);
+    let maximum = files::envelope_limit(limits, storage);
+    let too_large = || {
+        ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            files::too_large_message(limits, storage),
+        )
+    };
+    // A declared size over the limit is refused unread. The declaration is not trusted: what
+    // arrives is counted too, and reading stops at the limit.
+    let declared = request
+        .headers()
+        .get("content-length")
+        .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
+    if declared.is_some_and(|bytes| bytes > maximum as u64) {
+        return Err(too_large());
+    }
     let bytes = axum::body::to_bytes(request.into_body(), maximum)
         .await
-        .map_err(|_| {
-            ApiError(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "File exceeds the configured file size or the account's whole storage limit".into(),
-            )
-        })?;
+        .map_err(|_| too_large())?;
     serde_json::from_slice(&bytes).map_err(|_| bad("Invalid attachment JSON"))
 }
 pub(crate) async fn upload(
