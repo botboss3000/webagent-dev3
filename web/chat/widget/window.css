@@ -9,6 +9,9 @@ body>.wa-chat-window,body>.wa-chat-launcher{z-index:10000}
    a bottom launcher stands above it so Send and the microphone stay reachable. A dragged launcher
    keeps the place it was dragged to (inline top/left). */
 body>.wa-chat-launcher:not([data-position^=top]){bottom:84px}
+/* While a chat composer outside the corner chat holds a draft, its text can grow under the launcher: hide the launcher
+   until the draft is sent or cleared (:placeholder-shown needs the input's placeholder). */
+body:has(.composer-input[placeholder]:not(:placeholder-shown):not(.site-chat-panel *))>.wa-chat-launcher{visibility:hidden}
 
 #chat-float-btn{font:inherit;font-size:14px;border:0;background:transparent;color:inherit;padding:0 8px;cursor:pointer}
 :host([data-theme=light]){--fg-1:#222;--bg-1:#fff;--bg-elev:#f5f5f5;--border:#ccc}

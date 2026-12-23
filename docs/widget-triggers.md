@@ -128,7 +128,8 @@ or dark on its window and chat (`data-theme-mode`, which `web/shell/tokens.css` 
 base as in the website widget; the column keeps the address bar, the chat toggle and the
 screen-wake control. Its closed launcher stands 84 px above the bottom edge (a bottom position;
 `body>.wa-chat-launcher` in `web/chat/widget/window.css`) so it never covers the chat column's
-Send and microphone buttons; a launcher the user dragged keeps its place. Suggestions wait by the launcher and a tap sends them from the corner chat;
+Send and microphone buttons; a launcher the user dragged keeps its place. While a chat composer
+outside the corner chat holds a draft, the launcher is hidden, so a growing draft never runs under it. Suggestions wait by the launcher and a tap sends them from the corner chat;
 auto-run rules send a Page event into its open session once no run is going (with no session yet
 they wait as suggestions). A run that ends while the window is closed rings the launcher as above.
 
