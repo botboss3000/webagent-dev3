@@ -95,7 +95,7 @@ installation may override single keys, each bounded by `config.STEWARD_LIMITS`.
 | --- | --- | --- | --- |
 | `wait_other` | A queued job has a `waiting_reason` (a queue hold), or a live task's `claim_waited` has no later grant or release; build-slot and compile-token waits never count | `wait_other_seconds` | 300 (> 5 min) |
 | `queued_idle` | A job stays queued while the broker is not busy | `queued_idle_seconds` | 180 (> 3 min) |
-| `revoked_not_terminal` | A job is revoked or its lease expired but it is not terminal | `revoked_not_terminal_seconds` | 0 (immediately) |
+| `revoked_not_terminal` | A job is revoked but not finished (a job that ended `stale` is finished) | `revoked_not_terminal_seconds` | 0 (immediately) |
 | `needs_input` | A session owning a live task ended its turn needing input and has done nothing since | `needs_input_seconds` | 300 (> 5 min) |
 | `approval_waiting` | An `approval_opened` has no matching `approval_decided` (matched on `approval_id`, `card_id`, `request_id`, `action_id`, `call_id` or `id`) | `approval_waiting_seconds` | 600 (> 10 min) |
 | `install_refused` | A tree's last install event is a refusal and its task is live | `install_refused_seconds` | 0 (immediately) |
@@ -131,9 +131,15 @@ incidents, and `repeats` per rule. While something is open the page has a Stewar
 - a chip per open incident with its kind and how long it has waited, those waiting on the user
   first and in red;
 - a card per chip: the blocked task and its session, what the steward did, the way to that task's
-  build, and a link to the steward's chat;
+  build, a link to the steward's chat, and **Clear**;
+- the lane's name opens every card, with a small card first that has **Clear all**;
 - under the page, folded as "Steward, last 24 hours": closed incidents with cause, time lost, and
   the fix task with its commit, and a repeat counter per rule.
+
+Clear and Clear all call `POST /api/v3/admin/builds/steward/dismiss` with the incident ids shown
+(broker request `steward_dismiss`, administrators only, 1-100 ids). They only take the incident off
+the open list: the job, task and claim stay as they are. A dismissed incident closes when its
+cause ends, and shows again if a later occurrence begins.
 
 The dashboard has carried the
 `steward` key since the detector release (commit `5a82edff`); `runs_active` reads 0 until

@@ -262,6 +262,23 @@ impl SchedulerRequest {
     }
 }
 
+/// The Builds page's Clear buttons: the open steward incidents to take off the Steward lane.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StewardDismissRequest {
+    incident_ids: Vec<u64>,
+}
+
+impl StewardDismissRequest {
+    /// Broker arguments, or `None` without 1 to 100 incident numbers.
+    #[must_use]
+    pub fn arguments(&self) -> Option<Value> {
+        let bounded =
+            (1..=100).contains(&self.incident_ids.len()) && !self.incident_ids.contains(&0);
+        bounded.then(|| json!({"incident_ids": self.incident_ids}))
+    }
+}
+
 /// Whether a successful broker reply to `name` has the shape the dashboard shows.
 #[must_use]
 pub fn reply_complete(name: &str, response: &Value) -> bool {
@@ -271,6 +288,7 @@ pub fn reply_complete(name: &str, response: &Value) -> bool {
             || response["output"]["available"].is_boolean())
         && (!matches!(name, "v3_build_result" | "v3_build_cancel")
             || response["output"].get("job").is_some())
+        && (name != "steward_dismiss" || response["output"]["cleared"].is_array())
 }
 
 #[cfg(test)]
@@ -289,19 +307,33 @@ mod tests {
             let path = call["path"].as_str().unwrap_or_default();
             let body = call["body"].clone();
             let built = match call["kind"].as_str().expect("kind") {
-                "task_control" => {
-                    serde_json::from_value::<TaskControlRequest>(body).unwrap().arguments(path)
-                }
-                "cancel" => serde_json::from_value::<CancelRequest>(body).unwrap().arguments(path),
-                "reconcile" => {
-                    serde_json::from_value::<ReconcileRequest>(body).unwrap().arguments(path)
-                }
-                "queue" => serde_json::from_value::<QueueMoveRequest>(body).unwrap().arguments(path),
-                "scheduler" => serde_json::from_value::<SchedulerRequest>(body).unwrap().arguments(),
+                "task_control" => serde_json::from_value::<TaskControlRequest>(body)
+                    .unwrap()
+                    .arguments(path),
+                "cancel" => serde_json::from_value::<CancelRequest>(body)
+                    .unwrap()
+                    .arguments(path),
+                "reconcile" => serde_json::from_value::<ReconcileRequest>(body)
+                    .unwrap()
+                    .arguments(path),
+                "queue" => serde_json::from_value::<QueueMoveRequest>(body)
+                    .unwrap()
+                    .arguments(path),
+                "scheduler" => serde_json::from_value::<SchedulerRequest>(body)
+                    .unwrap()
+                    .arguments(),
+                "steward_dismiss" => serde_json::from_value::<StewardDismissRequest>(body)
+                    .unwrap()
+                    .arguments(),
                 // Routes without a body: the host builds `{field: path}` itself (host dashboard.rs).
                 _ => continue,
             };
-            assert_eq!(built.as_ref(), Some(&call["arguments"]), "{}", call["control"]);
+            assert_eq!(
+                built.as_ref(),
+                Some(&call["arguments"]),
+                "{}",
+                call["control"]
+            );
             checked += 1;
         }
         assert!(checked >= 25, "contract too small: {checked}");
@@ -419,6 +451,27 @@ mod tests {
         let extra = json!({"action":"abandon","task_key":KEY,"reason":"owner gone",
             "request_id":"control-1","force":true});
         assert!(serde_json::from_value::<TaskControlRequest>(extra).is_err());
+    }
+
+    #[test]
+    fn steward_dismissals_are_closed_and_bounded() {
+        let arguments = |value: Value| {
+            serde_json::from_value::<StewardDismissRequest>(value)
+                .ok()
+                .and_then(|request| request.arguments())
+        };
+        let valid = json!({"incident_ids":[2, 7]});
+        assert_eq!(arguments(valid.clone()), Some(valid));
+        for bad in [
+            json!({}),
+            json!({"incident_ids":[]}),
+            json!({"incident_ids":[0]}),
+            json!({"incident_ids":["2"]}),
+            json!({"incident_ids":vec![1; 101]}),
+            json!({"incident_ids":[2],"all":true}),
+        ] {
+            assert!(arguments(bad.clone()).is_none(), "{bad}");
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 'use strict';
-// The Steward lane: what the broker's steward found stuck, from the dashboard's steward key (read-only). Each open incident
-// is a chip with a card, those that wait on the user first; the ones closed in the last 24 hours fold below the page.
+// The Steward lane: what the broker's steward found stuck, from the dashboard's steward key. Each open incident
+// is a chip with a card that can clear it, those that wait on the user first; the ones closed in the last 24 hours fold below the page.
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {cardStrip, clock, leaf} from './build-card.js';
 import {cardButton} from './queue-order.js';
@@ -97,6 +97,25 @@ const el = (tag, className, text) => {
   return node;
 };
 
+// Clear or Clear all: the button and, after a refusal, why. `clear` is {busy, message, run}.
+function clearControls(clear, label, about) {
+  const button = cardButton(label, 'clear', clear.run), note = clear.message ? el('p', 'tp-queue-note', clear.message) : null;
+  button.disabled = clear.busy;
+  button.setAttribute('aria-label', about);
+  if (note) { note.dataset.tone = 'danger'; note.setAttribute('role', 'status'); }
+  return {button, note};
+}
+
+// The small card before a fully opened lane's cards: clears every problem shown.
+export function clearAllCard(count, clear) {
+  const root = el('article', 'build-card task-panel bq-steward-all'), queue = el('div', 'tp-queue'), bar = el('div', 'tp-queue-bar');
+  const {button, note} = clearControls(clear, clear.busy ? 'Clearing…' : 'Clear all', 'Clear all ' + count + ' Steward problems');
+  bar.append(el('p', '', count + (count === 1 ? ' problem' : ' problems')), button);
+  queue.append(bar, ...(note ? [note] : []));
+  root.append(queue);
+  return root;
+}
+
 // The lane: {list(), more (the closed ones), update(dashboard), chip(view), card(view, options)}. `now()` is the broker's time.
 export function stewardLane(now) {
   const past = section('Steward, last 24 hours');
@@ -121,8 +140,8 @@ export function stewardLane(now) {
       return item;
     }, (model?.closed || []).length);
   }
-  // `name` is the blocked task's own name; `onShow` opens its build or task card, null when the page has none.
-  function card(view, {name, onShow, onClose}) {
+  // `name` is the blocked task's own name; `clear` takes it off the lane (clearControls); `onShow` opens its build or task card, null when the page has none.
+  function card(view, {name, onShow, onClose, clear}) {
     const root = el('article', 'build-card task-panel bq-steward'), strip = cardStrip(health(view)), body = el('div', 'bc-body'), titles = el('div', 'tp-titles'), close = el('button', 'tp-close', '×');
     root.dataset.active = 'true';
     root.dataset.task = root.dataset.card = id(view);
@@ -141,8 +160,10 @@ export function stewardLane(now) {
     queue.dataset.for = id(view);
     if (onShow) bar.append(cardButton('Show the ' + onShow.kind, 'show', onShow.open));
     if (view.chat) { const link = el('a', 'bq-link', 'Open Steward’s chat'); link.href = view.chat; bar.append(link); }
-    queue.append(bar);
-    if (bar.childNodes.length) body.append(queue);
+    const {button, note} = clearControls(clear, 'Clear', 'Clear ' + view.rule + ' of ' + name);
+    bar.append(button);
+    queue.append(bar, ...(note ? [note] : []));
+    body.append(queue);
     root.append(strip.root, body);
     return {root, draw: strip.draw};
   }

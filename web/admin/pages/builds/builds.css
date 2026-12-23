@@ -596,6 +596,9 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 }
 /* A Steward card: a link beside its button, and in the fold how often each kind of problem came up. */
 #tab-builds .bq-steward .bc-body{padding-bottom:16px}
+/* The small first card of the opened lane: how many, and Clear all. */
+#tab-builds .build-card.bq-steward-all{padding:8px 12px}
+#tab-builds .bq-steward-all .tp-queue-bar{align-items:center;gap:12px}
 #tab-builds .bq-link{display:inline-flex;align-items:center;min-height:36px;padding:0 8px;color:var(--fg-2);text-decoration:underline;text-underline-offset:2px}
 #tab-builds .bq-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--r-sm)}
 @media(pointer:coarse){#tab-builds .bq-link{min-height:44px}}

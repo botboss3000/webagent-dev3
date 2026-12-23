@@ -32,9 +32,10 @@ const models={
 let config={_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-c',docs:''};
 let digest='digest-1';
 // The Steward lane's data: one open incident, one waiting on the user, one closed, and repeats.
+const cleared=[];let refuseClear=false;
 const steward={summary:{open:2,longest_wait_seconds:3900,runs_active:1,waiting_on_user:1},
- open:[{id:'i-a',rule:'stage_stalled',title:'Compile stage silent for 40 min with a long title that must wrap on a phone',task:'very-long-task-label-for-wrapping-checks',task_session:'Build chat',waited_seconds:3900,waiting_on_user:false,steward_action:'Nudged the owner',steward_session_id:'st-1'},
-  {id:'i-b',rule:'approval_waiting',title:'Approval card open',task:'task-b',task_session:'Other chat',waited_seconds:120,waiting_on_user:true,steward_action:null,steward_session_id:null}],
+ open:[{id:1,rule:'stage_stalled',title:'Compile stage silent for 40 min with a long title that must wrap on a phone',task:'very-long-task-label-for-wrapping-checks',task_session:'Build chat',waited_seconds:3900,waiting_on_user:false,steward_action:'Nudged the owner',steward_session_id:'st-1'},
+  {id:2,rule:'approval_waiting',title:'Approval card open',task:'task-b',task_session:'Other chat',waited_seconds:120,waiting_on_user:true,steward_action:null,steward_session_id:null}],
  recent_closed:[{id:'i-c',rule:'queued_idle',title:'Idle queue',task:'task-c',waited_seconds:600,cause:'stale claim',fix_task:'fix-claims',fix_commit:'abcdef0123456789'}],
  repeats:{queued_idle:3,stage_stalled:1}};
 const puts=[];
@@ -43,7 +44,13 @@ const server=http.createServer(async(req,res)=>{
  const reply=body=>{res.end(JSON.stringify(body));};
  if(url.pathname==='/api/v3/auth/me'){reply({is_admin:true,csrf_token:'fixture-csrf'});return;}
  if(url.pathname==='/api/v3/admin/builds'){reply({jobs:[{job_id:'job-skip-1',task_id:'task-skip',operation:'deploy',status:'completed',phase:'finished',created_at:1,started_at:1,finished_at:2,
-  summary:'Skipped audit fixture',audit_skipped:['prebuild','docs'],log:'compile output line',session_name:'Owner chat',session_id:'sess-owner-1'}],resources:{},leftovers:[],board:{notes:[]},synchronization:null,steward});return;}
+  summary:'Skipped audit fixture',audit_skipped:['prebuild','docs'],log:'compile output line',session_name:'Owner chat',session_id:'sess-owner-1'}],resources:{},leftovers:[],board:{notes:[]},synchronization:null,steward:{...steward,open:steward.open.filter(i=>!cleared.includes(i.id))}});return;}
+ if(url.pathname==='/api/v3/admin/builds/steward/dismiss'){
+  let raw='';for await(const chunk of req)raw+=chunk;
+  if(refuseClear){res.statusCode=409;reply({error:'The broker is busy'});return;}
+  assert.equal(req.headers['x-csrf-token'],'fixture-csrf');
+  const {incident_ids}=JSON.parse(raw);cleared.push(...incident_ids);reply({cleared:incident_ids});return;
+ }
  if(url.pathname==='/api/v3/admin/system/loops'){reply({loops:[]});return;}
  // An older job, outside the list: the direct link reads its receipt.
  if(url.pathname==='/api/v3/admin/builds/job-old-9/result'){reply({job:{job_id:'job-old-9',task_id:'task-old',operation:'ui_deploy',status:'failed',
@@ -174,7 +181,7 @@ try{
    assert.ok(style.fg,'the design tokens are loaded');
    // The Steward lane: waiting on the user first; its name opens every card, with the steward's chat, and shuts them again.
    await page.waitForSelector('#tab-builds .qstrip[data-lane=steward]');
-   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .qstrip[data-lane=steward] .qchip')].map(c=>c.dataset.job+' '+c.dataset.tone)),['steward:i-b danger','steward:i-a warning']);
+   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .qstrip[data-lane=steward] .qchip')].map(c=>c.dataset.job+' '+c.dataset.tone)),['steward:2 danger','steward:1 warning']);
    await page.locator('#tab-builds .qlane[data-all=steward]').click();
    const stuck=await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .bq-steward')].map(c=>{const r=c.getBoundingClientRect();
     return {text:c.innerText,href:c.querySelector('.bq-link')?.getAttribute('href')||'',left:r.left,right:r.right,inner:c.scrollWidth<=c.clientWidth+1};}));
@@ -185,6 +192,7 @@ try{
    for(const card of stuck)assert.equal(card.left>=-0.5&&card.right<=style.innerWidth+0.5&&card.inner,true,'a Steward card stays inside the viewport');
    await page.locator('#tab-builds .qlane[data-all=steward]').click();
    assert.equal(await page.locator('#tab-builds .bq-steward').count(),0);
+   assert.equal(await page.locator('#tab-builds .bq-steward-all').count(),0);
    // The closed ones and the repeats fold at the bottom.
    const past=page.locator('#tab-builds .build-retained',{hasText:'Steward, last 24 hours'});
    await past.locator('summary').click();
@@ -239,6 +247,37 @@ try{
    assert.equal(errors.length,0);
    await context.close();
   }
+ }
+ // Clearing Steward problems, on a phone and a desktop.
+ for(const viewport of [{width:390,height:844},{width:1280,height:900}]){
+  const phone=viewport.width<768,context=await browser.newContext({viewport,isMobile:phone,hasTouch:phone});
+  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
+  await page.waitForSelector('#tab-builds .qstrip[data-lane=steward]');
+  // One chip's card has its own Clear and no Clear all; the opened lane starts with the small Clear all card.
+  await page.locator('#tab-builds .qstrip[data-lane=steward] .qchip').first().click();
+  assert.equal(await page.locator('#tab-builds .bq-steward-all').count(),0);
+  refuseClear=true;
+  await page.locator('#tab-builds .bq-steward [data-queue=clear]').click();
+  await page.locator('#tab-builds .bq-steward .tp-queue-note',{hasText:'The broker is busy'}).waitFor();
+  refuseClear=false;
+  await page.locator('#tab-builds .bq-steward [data-queue=clear]').click();
+  await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .qstrip[data-lane=steward] .qchip').length===1&&!document.querySelector('#tab-builds .bq-steward'));
+  assert.deepEqual(cleared,[2]);
+  cleared.length=0;
+  await page.reload();
+  await page.waitForSelector('#tab-builds .qlane[data-all=steward]');
+  await page.locator('#tab-builds .qlane[data-all=steward]').click();
+  const first=await page.evaluate(()=>{const cards=[...document.querySelectorAll('#tab-builds .bq-steward-all,#tab-builds .bq-steward')],all=cards[0].getBoundingClientRect(),next=cards[1].getBoundingClientRect();
+   return {count:cards.length,first:cards[0].classList.contains('bq-steward-all'),text:cards[0].innerText,small:all.height<next.height,above:all.bottom<=next.top+0.5,fits:all.left>=-0.5&&all.right<=innerWidth+0.5};});
+  assert.deepEqual({...first,text:null},{count:3,first:true,text:null,small:true,above:true,fits:true});
+  assert.match(first.text,/2 problems[\s\S]*Clear all/);
+  await page.locator('#tab-builds .bq-steward-all button').click();
+  await page.waitForFunction(()=>!document.querySelector('#tab-builds .qstrip[data-lane=steward]')&&!document.querySelector('#tab-builds .bq-steward-all,#tab-builds .bq-steward'));
+  assert.deepEqual(cleared.slice().sort(),[1,2]);
+  cleared.length=0;
+  assert.equal(errors.length,0);
+  await context.close();
  }
  // Direct job links: a job in the list opens its full card; an older one is read from its receipt and shown first.
  {

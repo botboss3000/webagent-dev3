@@ -274,6 +274,25 @@
    }
   },
   {
+   "control": "Clear, Clear all (Steward lane)",
+   "route": "POST /admin/builds/steward/dismiss",
+   "kind": "steward_dismiss",
+   "path": null,
+   "body": {
+    "incident_ids": [
+     1,
+     2
+    ]
+   },
+   "tool": "steward_dismiss",
+   "arguments": {
+    "incident_ids": [
+     1,
+     2
+    ]
+   }
+  },
+  {
    "control": "Resume when safe",
    "route": "POST /admin/builds/scheduler",
    "kind": "scheduler",

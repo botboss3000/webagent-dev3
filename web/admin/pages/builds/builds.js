@@ -3,7 +3,7 @@ import { makeCarousel } from '../../../components/carousel/carousel.js';
 import {schedulerPanel} from './scheduler.js';
 import {holdView, settleHold} from './queue-hold.js';
 import {parkedView, extendPark} from './parked.js';
-import {stewardLane} from './steward.js';
+import {clearAllCard, stewardLane} from './steward.js';
 import {resourceCards} from './resources.js';
 import {laneRows, laneCard, laneOf, markerOf, asideOf, withAside} from './lanes.js';
 import {queueLine, queueControls, sendQueue, cardButton} from './queue-order.js';
@@ -1281,10 +1281,39 @@ export function mountBuilds(panel, onStatus = () => {}) {
   const idleChip = row => laneChip({jobId: idleId(row), name: idleName(row), marker: null, whole: false, dim: row.dim && !openIds.has(idleId(row)), health: idleHealth(row)}, 'Not queued: ' + idleName(row));
   // One thing the steward found stuck: its chip and its card, which leads to the build or task it is about.
   const stuckChip = view => laneChip({jobId: steward.id(view), name: view.rule, marker: view.waiting_on_user ? null : 'waiting', whole: true, health: steward.health(view)}, 'Steward: ' + view.rule);
+  // Clearing takes problems off the lane, nothing else; one that happens again comes back. `clearing` is the last press.
+  let clearing = null;
+  const clearOf = (key, views) => ({busy: clearing?.busy === true, message: clearing?.key === key ? clearing.message : '', run: () => void clearStuck(key, views)});
+  async function clearStuck(key, views) {
+    if (clearing?.busy) return;
+    clearing = {key, busy: true, message: ''};
+    render();
+    let message = '';
+    try {
+      const identity = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
+      if (!identity.ok) throw Error('Sign in required');
+      const me = await identity.json();
+      const response = await fetch('/api/v3/admin/builds/steward/dismiss', {method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json', 'x-csrf-token': me.csrf_token}, body: JSON.stringify({incident_ids: views.map(view => Number(view.id))})});
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw Error(result.error || 'Clearing failed (' + response.status + '); try again.');
+    } catch (error) { message = error.message; }
+    // A read under way may be from before the change: wait for it, then read once more.
+    while (loading && !stopped) await new Promise(resolve => setTimeout(resolve, 50));
+    await load();
+    if (stopped) return;
+    clearing = {key, busy: false, message};
+    const left = steward.list();
+    if ((openCard?.lane === 'steward' && !left.length) || (openCard?.jobId === key && !left.some(view => steward.id(view) === key))) openCard = null;
+    render();
+    if ([null, document.body].includes(document.activeElement)) {
+      (list.querySelector('.tp-queue[data-for="' + CSS.escape(key) + '"] [data-queue=clear]') || list.querySelector('.bq-steward-all button') || list.querySelector('.qlane[data-all=steward]') || list.querySelector('.qlane'))?.focus({preventScroll: true});
+    }
+  }
   function stuckCard(view, now, idle) {
     const group = now.find(item => item.task_id === view.task), row = idle.find(item => item.label === view.task);
     const known = group ? groupName(group) : row ? idleName(row) : view.task;
-    const {root, draw} = steward.card(view, {name: known, onClose: () => closeCard(steward.id(view)),
+    const {root, draw} = steward.card(view, {name: known, onClose: () => closeCard(steward.id(view)), clear: clearOf(steward.id(view), [view]),
       onShow: group ? {kind: 'build', open: () => show({jobId: group.main.job_id, from: 'lane'})} : row ? {kind: 'task', open: () => show({jobId: idleId(row), from: 'lane'})} : null});
     tickers.push(draw);
     return root;
@@ -1606,6 +1635,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     for (const item of cards) list.append(taskPanel(item.group, openKeys, linkedId));
     if (openRelease) list.append(productionCard(openRelease, openKeys));
     else if (openRequest) list.append(hostCard(openRequest));
+    if (all === 'steward' && stuck.length) list.append(clearAllCard(stuck.length, clearOf('steward', stuck)));
     for (const view of stuckOpen) list.append(stuckCard(view, now, idle));
     for (const row of idleOpen) list.append(idleCard(row));
     const total = snapshot.scheduler?.total, read = (snapshot.scheduler?.tasks || []).length;

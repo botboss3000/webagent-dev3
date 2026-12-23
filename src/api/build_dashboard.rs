@@ -8,7 +8,8 @@ use crate::tools::administrator::Host;
 #[cfg(test)]
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_administration::dashboard::{
-    CancelRequest, QueueMoveRequest, ReconcileRequest, SchedulerRequest, TaskControlRequest,
+    CancelRequest, QueueMoveRequest, ReconcileRequest, SchedulerRequest, StewardDismissRequest,
+    TaskControlRequest,
 };
 use webagent_administration_host::dashboard;
 
@@ -24,7 +25,11 @@ pub(super) fn admin_router() -> Router<App> {
         .route("/admin/builds/{job_id}/queue", post(queue_move))
         .route("/admin/builds/tasks/{task_id}/control", post(task_control))
         .route("/admin/builds/leftovers/{id}/review", post(review_leftover))
-        .route("/admin/builds/archived/{id}/restore", post(restore_archived))
+        .route(
+            "/admin/builds/archived/{id}/restore",
+            post(restore_archived),
+        )
+        .route("/admin/builds/steward/dismiss", post(steward_dismiss))
         .route("/admin/production", get(production))
         .route(
             "/admin/production/{release_id}/decision",
@@ -41,6 +46,13 @@ pub(crate) async fn list(State(app): State<App>) -> Api {
 
 pub(crate) async fn review_leftover(State(app): State<App>, Path(id): Path<String>) -> Api {
     Ok(Json(dashboard::review_leftover(&Host(&app), &id).await?))
+}
+
+pub(crate) async fn steward_dismiss(
+    State(app): State<App>,
+    Json(body): Json<StewardDismissRequest>,
+) -> Api {
+    Ok(Json(dashboard::steward_dismiss(&Host(&app), &body).await?))
 }
 
 pub(crate) async fn restore_archived(State(app): State<App>, Path(id): Path<String>) -> Api {

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use webagent_administration::dashboard::{
     reply_complete, valid_job_id, CancelRequest, QueueMoveRequest, ReconcileRequest,
-    SchedulerRequest, TaskControlRequest, DASHBOARD_SESSION,
+    SchedulerRequest, StewardDismissRequest, TaskControlRequest, DASHBOARD_SESSION,
 };
 use webagent_administration::notices::{reviewed, valid_notice_id};
 use webagent_host_core::{bad, digest, ApiError};
@@ -73,6 +73,7 @@ async fn broker(
             | "v3_build_work"
             | "v3_build_queue_move"
             | "v3_build_task_restore"
+            | "steward_dismiss"
     ) && response["status"] != "success"
     {
         let message = response["output"]
@@ -150,6 +151,17 @@ pub async fn restore_archived(host: &dyn AdministrationHost, id: &str) -> Result
         return Err(bad("Invalid archive identifier"));
     }
     broker(host, "v3_build_task_restore", json!({"archive_id": id})).await
+}
+
+/// Take open steward incidents off the Builds page's Steward lane; the jobs and tasks stay as they are.
+pub async fn steward_dismiss(
+    host: &dyn AdministrationHost,
+    request: &StewardDismissRequest,
+) -> Result<Value, ApiError> {
+    let Some(arguments) = request.arguments() else {
+        return Err(bad("Name 1 to 100 steward problems"));
+    };
+    broker(host, "steward_dismiss", arguments).await
 }
 
 /// Mark one retained-work notice reviewed.
