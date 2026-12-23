@@ -4,6 +4,7 @@ use super::ports::{
 };
 use super::{config, Runtime};
 use crate::ports::{AdmissionEffects, ChatEffects, NotificationEffects, UsageEffects};
+use crate::tools::failure::recheck_refused;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use webagent_access::{self as access, authority::LiveAccess};
@@ -184,37 +185,45 @@ impl<
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<Value> {
         let mut run = self.run(rid).await?;
-        let pending = crate::runtime::batch::pending_call(&run, pending_id).unwrap_or(Value::Null);
-        if cancel.is_cancelled()
-            || self.shutoff().await?
-            || run["session_id"] != sid
+        let pending =
+            crate::runtime::batch::dispatched_call(&run, pending_id).unwrap_or(Value::Null);
+        // A stop is not a refusal: it keeps its interruption handling.
+        if cancel.is_cancelled() || self.shutoff().await? {
+            return Err(anyhow!("Core invocation is no longer authorized"));
+        }
+        if run["session_id"] != sid
             || run["status"] != "running"
             || run["generation"] != generation
             || pending["name"] != name
             || pending["state"] != "executing"
-            || pending["arguments"] != *args
+            || super::actions::dispatched_arguments::<S, A>(&pending["arguments"]) != *args
             || !self
                 .chat
                 .participation_allows_run(self.store.records(), &run)
                 .await?
         {
-            return Err(anyhow!("Core invocation is no longer authorized"));
+            return Err(recheck_refused("Core invocation is no longer authorized"));
         }
         let agent = self.session_agent_id(sid).await?;
         if run["agent_id"].as_str().unwrap_or("shared_default") != agent {
-            return Err(anyhow!("Run agent changed"));
+            return Err(recheck_refused("Run agent changed"));
         }
         if !self
             .live_tool_allowed(sid, &agent, name, &run, &pending)
             .await?
         {
-            return Err(anyhow!(
-                "Core tool access changed; obtain fresh authorization"
+            return Err(recheck_refused(
+                "Core tool access changed; obtain fresh authorization",
             ));
         }
         self.store
             .records()
-            .native_fence(sid, rid, pending_id, generation)
+            .native_fence(
+                sid,
+                rid,
+                pending["id"].as_str().unwrap_or(pending_id),
+                generation,
+            )
             .await?;
         run["pending"] = pending;
         Ok(run)

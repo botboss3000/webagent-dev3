@@ -2305,6 +2305,135 @@ async fn the_critical_tool_guard_lets_a_matched_call_run_and_records_the_request
     assert_eq!(action["requests"][0]["label"], "u1");
 }
 
+/// A running, approved call of `name` in a new conversation, saved as the model sent it.
+async fn approved_call(app: &App, ability: &str, name: &str, args: &Value) -> (String, String) {
+    enable_ability(app, ability).await;
+    let sid = conversation(app).await;
+    let rid = queued(app, &sid).await;
+    running(app, &rid, "action-id").await;
+    let mut run = app.run(&rid).await.unwrap();
+    run["loaded_abilities"] = json!([ability]);
+    let (mode_revision, visibility, state) = ability_controls(app, &sid).await.unwrap();
+    let access = app
+        .store
+        .live_access(app.store.current_user_id(), "shared_default")
+        .await
+        .unwrap();
+    run["pending"] = json!({
+        "id":"action-id-pending","name":name,"call_id":"action-id-call",
+        "arguments":args,"digest":digest(args),
+        "mode_revision":mode_revision,"visibility_revision":visibility["revision"],
+        "ability_state_revision":state["revision"],"access_revision":access.revision,
+        "state":"executing","decision":"consumed","human_approved":true
+    });
+    app.save(&mut run).await.unwrap();
+    (sid, rid)
+}
+
+/// Issues #177 and #253: dispatch removes `_action` before a tool runs, so the tool's own
+/// permission recheck must compare the saved call without it too. The second case is an action
+/// proposed under an earlier call ID, as after a retry or a settings change during approval.
+#[tokio::test]
+async fn a_protected_tool_called_with_an_action_id_runs_once() {
+    for proposed_earlier in [false, true] {
+        let (_root, app) = fixture().await;
+        let args = json!({"name":"Orders","_action":{"id":"orders-inbox"}});
+        let (sid, rid) = approved_call(&app, "webhooks", "register_webhook", &args).await;
+        if proposed_earlier {
+            let mut run = app.run(&rid).await.unwrap();
+            run["pending"]["id"] = json!("first-proposal");
+            let visibility = session_agent_abilities(&app, &sid).await.unwrap();
+            let held =
+                crate::actions::preflight(&app, &mut run, "register_webhook", &args, &visibility)
+                    .await
+                    .unwrap();
+            assert!(held.is_none(), "{held:?}");
+            run["pending"]["id"] = json!("action-id-pending");
+            app.save(&mut run).await.unwrap();
+        }
+        let result = tools::call(
+            app.clone(),
+            sid,
+            rid,
+            "action-id".into(),
+            "register_webhook".into(),
+            args,
+            "action-id-pending".into(),
+            0,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["status"], "success", "{:?}", result.content);
+        assert_eq!(app.store.list("core_webhook:").await.unwrap().len(), 1);
+        let action = app.store.action_get("orders-inbox").await.unwrap().unwrap();
+        assert_eq!(action["state"], "completed");
+    }
+}
+
+/// The recheck of an Agent Management call sets aside only the runtime's own fields: a changed,
+/// added or missing argument is still refused, and that refusal is known to have had no effect.
+#[tokio::test]
+async fn the_native_recheck_ignores_only_the_runtimes_own_fields() {
+    let (_root, app) = fixture().await;
+    let args = json!({"request":{"name":"Helper"},"_execution_mode":"foreground",
+        "_repeat_of":"earlier","_repeat_reason":"second one","_action":{"id":"make-helper"}});
+    let (sid, rid) = approved_call(&app, "agent_management", "create_agent", &args).await;
+    let cancel = CancellationToken::new();
+    let check = |pending: &'static str, args: Value| {
+        let (app, sid, rid, cancel) = (app.clone(), sid.clone(), rid.clone(), cancel.clone());
+        async move {
+            tools::core_authority::enter(
+                &app,
+                &sid,
+                &rid,
+                "action-id",
+                pending,
+                "create_agent",
+                &args,
+                &cancel,
+            )
+            .await
+        }
+    };
+    let clean = json!({"request":{"name":"Helper"}});
+    check("action-id-pending", clean.clone()).await.unwrap();
+    for changed in [
+        json!({"request":{"name":"Other"}}),
+        json!({"request":{"name":"Helper"},"extra":1}),
+        json!({"request":{"name":"Helper"},"_action":{"id":"make-helper"}}),
+        json!({}),
+    ] {
+        let error = check("action-id-pending", changed).await.unwrap_err();
+        let refused = tools::failure::no_effect(&error).expect("refused before any effect");
+        assert_eq!(refused["no_effect"], true);
+        let settled = webagent_actions::outcome::outcome(&Ok(refused));
+        assert_eq!(settled.state, "confirmed_failed");
+    }
+    // A retry of the same action runs under the ID of the call that first proposed it.
+    assert!(check("first-attempt", clean.clone()).await.is_err());
+    let mut run = app.run(&rid).await.unwrap();
+    run["pending"]["action_pending_id"] = json!("first-attempt");
+    app.save(&mut run).await.unwrap();
+    check("first-attempt", clean.clone()).await.unwrap();
+    assert!(check("first-attempt", json!({"request":{"name":"Other"}}))
+        .await
+        .is_err());
+    // The write fence follows the same two IDs, and only while the call is executing.
+    let fence = |id: &'static str| app.store.core_native_fence(&sid, &rid, id, "action-id");
+    fence("action-id-pending").await.unwrap();
+    fence("first-attempt").await.unwrap();
+    assert!(fence("unrelated").await.is_err());
+    let mut run = app.run(&rid).await.unwrap();
+    run["pending"]["state"] = json!("requested");
+    app.save(&mut run).await.unwrap();
+    assert!(fence("first-attempt").await.is_err());
+    // A stop is an interruption, not a refusal.
+    cancel.cancel();
+    let stopped = check("action-id-pending", clean).await.unwrap_err();
+    assert!(tools::failure::no_effect(&stopped).is_none());
+}
+
 /// Release when passed (build-service README): outside Auto mode a finish asks first, so the
 /// early finish a check with `then_release` asks for is refused while build work stays allowed.
 #[tokio::test]

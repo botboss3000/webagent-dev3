@@ -293,6 +293,11 @@ fn admit_binds_new_actions_and_refuses_duplicates() {
         outcome::admit(&mut run, &conflict, &json!({})).unwrap()["status"],
         "denied"
     );
+    let unmatched = json!({"kind":"unmatched","action":null});
+    let refused = outcome::admit(&mut run, &unmatched, &json!({})).unwrap();
+    assert_eq!(refused["status"], "denied");
+    let text = refused["output"].as_str().unwrap();
+    assert!(text.contains("separate_from") && !text.contains("already used"));
     let purchase = json!({"kind":"duplicate","action":{"id":"a","tool":"test_owner_purchase",
         "arguments_digest":"other","state":"completed"}});
     let refused = outcome::admit(
@@ -431,7 +436,7 @@ async fn ledger_prepares_claims_and_fences_late_finishes() {
             .prepare(&candidate("c", 1, "new"), Some("a"))
             .await
             .unwrap()["kind"],
-        "conflict"
+        "unmatched"
     );
     let first = ledger.claim("a", false).await.unwrap();
     assert_eq!(first["claimed"], true);
@@ -524,6 +529,32 @@ async fn separate_intent_needs_fresh_origin_and_approval() {
     // A still-prepared action is the only one marked not dispatched.
     ledger.not_dispatched("b").await.unwrap();
     assert_eq!(ledger.get("b").await.unwrap().unwrap()["state"], "running");
+}
+
+/// A critical tool's calls never share an intent key, so `separate_from` finds its earlier
+/// action by ID: a failed one is accepted, any other one is not.
+#[tokio::test]
+async fn separate_from_accepts_a_named_failed_action_without_a_matching_intent() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = pool(&dir).await;
+    let ledger = Ledger::new(&TaggedCodec, &pool, "admin");
+    let first = candidate("a", 1, "one");
+    ledger.prepare(&first, None).await.unwrap();
+    let named = ledger.prepare(&candidate("b", 2, "two"), Some("a")).await;
+    assert_eq!(named.unwrap()["kind"], "unmatched");
+    let unknown = ledger.prepare(&candidate("b", 2, "two"), Some("no")).await;
+    assert_eq!(unknown.unwrap()["kind"], "unmatched");
+    ledger.not_dispatched("a").await.unwrap();
+    let mut other = candidate("b", 2, "two");
+    other["tool"] = json!("save_own_skill");
+    let foreign = ledger.prepare(&other, Some("a")).await.unwrap();
+    assert_eq!(foreign, json!({"kind":"unmatched","action":null}));
+    let accepted = ledger
+        .prepare(&candidate("b", 2, "two"), Some("a"))
+        .await
+        .unwrap();
+    assert_eq!(accepted["kind"], "created");
+    assert_eq!(accepted["action"]["separate_from"], "a");
 }
 
 #[tokio::test]

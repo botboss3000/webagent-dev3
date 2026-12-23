@@ -100,7 +100,9 @@ pub trait NativeHost: Sync {
     /// The user a session acts for: the caller, or a shared chat's owner.
     fn actor(&self) -> &str;
     /// Fresh run authority for tool `name` with `args` at `call`'s position: the current
-    /// run, or an error when the call may no longer run.
+    /// run, or an error when the call may no longer run. A refusal is reported as having had
+    /// no effect, so call it before the tool changes anything; a later recheck must replace
+    /// the error with its own.
     fn authorize<'a>(
         &'a self,
         call: Call<'a>,

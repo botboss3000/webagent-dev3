@@ -465,7 +465,7 @@ impl<
         }
         let mut scoped=app.clone();
         scoped.store=scoped.store.for_agent(&agent_id).await.context(failure::Step::AgentAbilities)?;
-        let clean=A::strip(&args);
+        let clean=crate::runtime::actions::dispatched_arguments::<S,A>(&args);
         let execution_id=pending["action_pending_id"].as_str().unwrap_or(&pending_id).to_owned();
         #[cfg(any(test,feature="test-support"))] if name=="test_owner_purchase" {
             if let Some(claimed)=&claimed {return scoped.native.test_purchase(scoped.native_view(),&run,&claimed["action"],&clean).await;}
@@ -499,6 +499,11 @@ impl<
                 }
             }
             if let Some(claimed) = claimed {
+                // A refusal proven to come before any effect settles as failed, not uncertain.
+                let result = result.or_else(|error| match failure::no_effect(&error) {
+                    Some(refused) => Ok(refused),
+                    None => Err(error),
+                });
                 return app
                     .actions
                     .finish(app.store.records(), &run, &claimed["action"], &result)
@@ -581,12 +586,8 @@ impl<
                             crate::tools::scout::judged_as(name, args),
                             args,
                         );
-                    let mut expected_args = pending["arguments"].clone();
-                    if let Some(object) = expected_args.as_object_mut() {
-                        object.remove("_execution_mode");
-                        object.remove(crate::tools::retry_guard::REPEAT_ARG);
-                        object.remove(crate::tools::retry_guard::REPEAT_REASON_ARG);
-                    }
+                    let expected_args =
+                        crate::tools::retry_guard::without_reserved(&pending["arguments"]);
                     let before_model = run["session_id"] == sid
                         && run["generation"] == generation
                         && run["status"] == "running"

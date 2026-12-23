@@ -107,6 +107,23 @@ pub fn pending_call(run: &Value, id: &str) -> Option<Value> {
     })
 }
 
+/// The saved call a native tool runs as: the call `id`, or the call that retries the ledger
+/// action first proposed by `id` (receipts stay keyed by that first call).
+pub fn dispatched_call(run: &Value, id: &str) -> Option<Value> {
+    pending_call(run, id).or_else(|| {
+        std::iter::once(&run["pending"])
+            .chain(
+                run["batch"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|item| &item["pending"]),
+            )
+            .find(|pending| pending["action_pending_id"] == id)
+            .cloned()
+    })
+}
+
 pub fn executing_write<A: tool_execution::ActionCatalog>(run: &Value) -> bool {
     run["batch"].as_array().is_some_and(|items| {
         items.iter().any(|item| {

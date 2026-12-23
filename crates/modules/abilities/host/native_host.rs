@@ -51,7 +51,7 @@ impl NativeHost for Host<'_> {
         cancel: &'a CancellationToken,
     ) -> Pending<'a, Result<Value>> {
         Box::pin(async move {
-            tools::core_authority::check(
+            tools::core_authority::enter(
                 self.0,
                 call.sid,
                 call.run_id,

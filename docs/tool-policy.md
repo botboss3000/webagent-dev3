@@ -183,6 +183,16 @@ Their published schema also offers the ledger's optional `_action` metadata (a s
 intended-action `id`); the tool's own argument check sets `_action` aside for these tools
 (`arguments::for_schema`) and the ledger validates and strips it, while any other unknown
 argument is still refused.
+A tool runs with the call's arguments minus the runtime's own fields (`_execution_mode`,
+`_repeat_of`, `_repeat_reason`, `_action`), and its permission recheck compares them with the
+saved call minus the same fields (`dispatched_arguments`, `runtime/actions.rs`); any other
+difference is refused. A permission refusal by a tool's first recheck, before it did anything,
+returns `no_effect: true` and settles the action as failed, so it may be retried with the same
+`_action.id`. A refusal by a later recheck, a stop, a lost run lease and a worker request that
+failed inside the tool stay an unknown outcome.
+`_action.separate_from` names the earlier action of an additional matching call. It is also
+accepted for an earlier action of the same tool that is recorded as failed; naming any other
+action is refused with its own message, and the `_action.id` stays unused.
 The Abilities page shows each write tool's repeat risk in its tool menu (Advanced
 policies); agent managers also see its agent hint and approval warning.
 The repeat guard (`repeat_guard`, writes default to high risk) holds or asks for an

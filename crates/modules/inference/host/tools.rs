@@ -72,7 +72,7 @@ pub async fn execute(
     args: &Value,
     cancel: CancellationToken,
 ) -> Result<Value> {
-    super::core_authority::check(app, sid, rid, generation, pending, name, args, &cancel).await?;
+    super::core_authority::enter(app, sid, rid, generation, pending, name, args, &cancel).await?;
     let actor = shared_chat::actor(app).to_owned();
     let account = app
         .store

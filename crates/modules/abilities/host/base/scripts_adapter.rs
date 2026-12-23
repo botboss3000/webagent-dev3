@@ -380,7 +380,7 @@ pub async fn execute(
     args: &Value,
     cancel: CancellationToken,
 ) -> Result<Value> {
-    let run = tools::core_authority::check(
+    let run = tools::core_authority::enter(
         app,
         call.sid,
         call.run_id,

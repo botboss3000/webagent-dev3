@@ -45,14 +45,17 @@ impl StoreCore {
             return Err(anyhow!("Task run generation changed"));
         }
         if let Some(pending_id) = pending_id {
-            let single =
-                run["pending"]["id"] == pending_id && run["pending"]["state"] == "executing";
+            // A retried ledger action runs under the ID of the call that first proposed it.
+            let is_call = |pending: &serde_json::Value| {
+                pending["id"] == pending_id || pending["action_pending_id"] == pending_id
+            };
+            let single = is_call(&run["pending"]) && run["pending"]["state"] == "executing";
             // A parallel batch item, or a session script's nested step.
             let parallel = ["batch", "script_steps"].iter().any(|field| {
                 run[*field].as_array().is_some_and(|items| {
-                    items.iter().any(|item| {
-                        item["pending"]["id"] == pending_id && item["state"] == "executing"
-                    })
+                    items
+                        .iter()
+                        .any(|item| is_call(&item["pending"]) && item["state"] == "executing")
                 })
             });
             if !single && !parallel {

@@ -141,7 +141,9 @@ pub fn strip(args: &Value) -> Value {
     canonicalize(&without_reserved(args))
 }
 
-fn without_reserved(args: &Value) -> Value {
+/// Arguments without the runtime's execution mode and repeat fields, values unchanged.
+#[must_use]
+pub fn without_reserved(args: &Value) -> Value {
     let mut clean = args.clone();
     if let Some(object) = clean.as_object_mut() {
         object.remove(REPEAT_ARG);
@@ -927,13 +929,19 @@ mod tests {
         assert_eq!(admission, Admission::Run);
         let mut result = json!({"status":"success"});
         add_repeat_warning(&mut result, warning.as_ref().unwrap());
-        assert!(result["repeat_warning"].as_str().unwrap().contains("Held: same call"));
+        assert!(result["repeat_warning"]
+            .as_str()
+            .unwrap()
+            .contains("Held: same call"));
         let mut text = json!("plain");
         add_repeat_warning(&mut text, &json!("x"));
         assert_eq!(text["result"], "plain");
         let held = Admission::Held(json!({"output":"Held"}));
         assert!(matches!(warn_only(held, true), (Admission::Held(_), None)));
-        assert!(matches!(warn_only(Admission::Approve, false), (Admission::Approve, None)));
+        assert!(matches!(
+            warn_only(Admission::Approve, false),
+            (Admission::Approve, None)
+        ));
     }
 
     #[test]

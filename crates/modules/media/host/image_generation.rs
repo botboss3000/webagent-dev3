@@ -45,7 +45,7 @@ pub async fn execute(
     args: &Value,
     cancel: CancellationToken,
 ) -> Result<Value> {
-    super::core_authority::check(
+    super::core_authority::enter(
         app,
         sid,
         rid,

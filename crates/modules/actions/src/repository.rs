@@ -79,8 +79,9 @@ impl<'a, C: RecordCodec> Ledger<'a, C> {
     }
 
     /// Record `candidate` unless it already exists or duplicates a prior intent. Returns
-    /// `{kind, action}` where kind is `created`, `existing`, `duplicate` or `conflict`.
-    /// `separate_from` names the prior action a fresh, approved additional intent replaces.
+    /// `{kind, action}` where kind is `created`, `existing`, `duplicate`, `conflict` or
+    /// `unmatched`. `separate_from` names the prior action a fresh, approved additional intent
+    /// replaces, or an earlier failed action of the same tool; anything else is `unmatched`.
     pub async fn prepare(&self, candidate: &Value, separate_from: Option<&str>) -> Result<Value> {
         if candidate["requester"] != self.requester {
             return Err(anyhow!("Action requester mismatch"));
@@ -141,8 +142,29 @@ impl<'a, C: RecordCodec> Ledger<'a, C> {
             }
             record["requires_new_intent_approval"] = json!(true);
             record["separate_from"] = old["id"].clone();
-        } else if separate_from.is_some() {
-            return Ok(json!({"kind":"conflict","action":Value::Null}));
+        } else if let Some(prior_id) = separate_from {
+            // No recorded action has this intent. The named one may still be an attempt that
+            // is known to have failed: it had no effect, so this call repeats nothing.
+            let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+                .bind(record_key(prior_id))
+                .fetch_optional(&mut *tx)
+                .await?;
+            let named = raw
+                .map(|raw| self.codec.unseal(&raw))
+                .transpose()?
+                .filter(|old| {
+                    old["requester"] == self.requester
+                        && old["resource"] == candidate["resource"]
+                        && old["tool"] == candidate["tool"]
+                });
+            match named {
+                Some(old) if old["state"] == "confirmed_failed" => {
+                    record["separate_from"] = old["id"].clone();
+                }
+                named => {
+                    return Ok(json!({"kind":"unmatched","action":named.unwrap_or(Value::Null)}));
+                }
+            }
         }
         record["state"] = json!("prepared");
         record["attempt"] = json!(0);

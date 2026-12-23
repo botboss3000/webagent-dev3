@@ -21,6 +21,22 @@ pub async fn check(
         .await
 }
 
+/// [`check`] as a tool's first step, before it does anything: a refusal had no effect.
+pub async fn enter(
+    app: &App,
+    sid: &str,
+    rid: &str,
+    generation: &str,
+    pending_id: &str,
+    name: &str,
+    args: &Value,
+    cancel: &CancellationToken,
+) -> Result<Value> {
+    check(app, sid, rid, generation, pending_id, name, args, cancel)
+        .await
+        .map_err(tools::failure::before_effect)
+}
+
 /// A wrapper cannot use another ability's implementation to bypass its live tool denial.
 pub async fn dependency(app: &App, sid: &str, run: &Value, name: &str) -> Result<()> {
     app.engine().authorize_dependency(sid, run, name).await

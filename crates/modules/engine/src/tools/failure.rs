@@ -23,6 +23,8 @@ pub enum Code {
     InternalError,
     InvalidRequest,
     AuthorizationRejected,
+    /// The live permission recheck of a running call refused it ([`recheck_refused`]).
+    RecheckRefused,
     ScopeChanged,
     AuthorityStopped,
     LegacyAuthorizationRejected,
@@ -176,6 +178,33 @@ pub fn request(error: anyhow::Error, args: &Value) -> anyhow::Error {
     failure.request_id = identifier(&args["request_id"]).as_str().map(str::to_owned);
     failure.into()
 }
+/// The permission recheck refused a running call. Tools also recheck after an effect, so this
+/// alone does not say that nothing happened: see [`before_effect`].
+pub fn recheck_refused(reason: &'static str) -> anyhow::Error {
+    anyhow::Error::from(Failure::new(
+        Stage::Authorization,
+        Code::RecheckRefused,
+        Delivery::PossiblySent,
+    ))
+    .context(reason)
+}
+/// Marks a [`recheck_refused`] error of a tool's first recheck, which runs before the tool does
+/// anything, as having had no effect. Other errors are unchanged.
+pub fn before_effect(mut error: anyhow::Error) -> anyhow::Error {
+    if let Some(failure) = error.downcast_mut::<Failure>() {
+        if matches!(failure.code, Code::RecheckRefused) {
+            failure.delivery = Delivery::NotSent;
+        }
+    }
+    error
+}
+/// The tool result of a refusal marked by [`before_effect`], if `error` is one. A transport
+/// failure never counts: it covers one worker request, and the tool may have acted before it.
+pub fn no_effect(error: &anyhow::Error) -> Option<Value> {
+    let failure = error.downcast_ref::<Failure>()?;
+    (matches!(failure.code, Code::RecheckRefused) && matches!(failure.delivery, Delivery::NotSent))
+        .then(|| refused_result(failure))
+}
 // Preserve historical labels only for records without typed evidence. This is presentation metadata.
 /// A failure that proves the call had no effect: a refusal recorded before any request
 /// byte left the process, or a call the tool worker never took although the transport
@@ -188,6 +217,7 @@ pub fn refused_before_dispatch(value: &Value) -> Option<Failure> {
         && (matches!(
             failure.code,
             Code::AuthorizationRejected
+                | Code::RecheckRefused
                 | Code::LegacyAuthorizationRejected
                 | Code::DeploymentAuthorizationRejected
                 | Code::InvalidRequest
@@ -210,7 +240,7 @@ pub fn refused_result(failure: &Failure) -> Value {
             "code":failure.code,
             "output":"The tool did not start: the broker or tool worker could not be reached, most likely because it is restarting. No effect occurred; retry in 30 s."});
     }
-    json!({"status":"error","error_kind":"refused_before_dispatch","code":failure.code,
+    json!({"status":"error","error_kind":"refused_before_dispatch","no_effect":true,"code":failure.code,
         "output":"Refused before dispatch: this tool is not authorized or the request is invalid for this agent, mode or account. No effect occurred."})
 }
 /// Add the recorded failure's stage, code and step to tool result `result`, so an unknown
@@ -233,11 +263,18 @@ mod with_cause_tests {
 
     #[test]
     fn an_unknown_outcome_names_its_recorded_failure() {
-        let failure = json!(Failure::new(Stage::Execution, Code::InternalError, Delivery::PossiblySent));
+        let failure = json!(Failure::new(
+            Stage::Execution,
+            Code::InternalError,
+            Delivery::PossiblySent
+        ));
         let result = with_cause(json!({"status":"error","output":"Failed."}), &failure);
         assert_eq!(result["cause"]["stage"], "execution");
         assert_eq!(result["cause"]["code"], "internal_error");
-        assert!(result["output"].as_str().unwrap().contains("Execution/InternalError"));
+        assert!(result["output"]
+            .as_str()
+            .unwrap()
+            .contains("Execution/InternalError"));
         let bare = with_cause(json!({"output":"Failed."}), &Value::Null);
         assert!(bare["cause"].is_null());
     }
@@ -406,6 +443,11 @@ mod tests {
         let result = refused_result(&failure);
         assert_eq!(result["code"], "legacy_authorization_rejected");
         assert_eq!(result["status"], "error");
+        assert_eq!(result["no_effect"], true);
+        // A recheck refusal counts only when it was the tool's first step.
+        assert!(no_effect(&recheck_refused("changed")).is_none());
+        assert!(no_effect(&before_effect(recheck_refused("changed"))).is_some());
+        assert!(no_effect(&before_effect(anyhow::anyhow!("database locked"))).is_none());
         for value in [
             refusal(
                 Stage::Authorization,
@@ -425,6 +467,12 @@ mod tests {
         ] {
             assert!(refused_before_dispatch(&value).is_none(), "{value}");
         }
+        // One worker request of a tool refused or not started says nothing about its other steps.
+        let mut unreached =
+            Failure::new(Stage::Connect, Code::ConnectionRefused, Delivery::NotSent);
+        unreached.retried = true;
+        assert!(no_effect(&before_effect(unreached.into())).is_none());
+        assert!(no_effect(&before_effect(failure.into())).is_none());
         // Retried through the whole schedule: did not start, no effect. A retried stop
         // or a possibly-sent failure never counts.
         let retried = |stage, code, delivery| {

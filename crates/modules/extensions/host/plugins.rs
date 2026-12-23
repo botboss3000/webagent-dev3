@@ -61,7 +61,7 @@ pub(crate) async fn execute(call: Call<'_>) -> Result<Value> {
         args,
         ..
     } = call;
-    tools::core_authority::check(
+    tools::core_authority::enter(
         app,
         sid,
         run_id,

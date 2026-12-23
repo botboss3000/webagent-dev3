@@ -300,7 +300,7 @@ async fn preflight_inner(app: &App, run: &mut Value, name: &str, args: &Value) -
     if !owns(name) {
         return Ok(());
     }
-    let b = binding(app, run, name, args).await?;
+    let b = binding(app, run, name, &dispatched_arguments(args)).await?;
     if run["pending"]["messaging_binding"] != b {
         if run["pending"]["messaging_binding"].is_object() {
             run["pending"]["id"] = json!(uuid());
@@ -344,6 +344,13 @@ pub(crate) fn stamp(prepared: &mut api::chat::PreparedMessage, b: &Value) {
         }
     }
 }
+/// The arguments the saved call `saved` runs with, as dispatch hands them to the tool.
+fn dispatched_arguments(saved: &Value) -> Value {
+    webagent_engine::runtime::actions::dispatched_arguments::<
+        crate::store::Store,
+        webagent_native_catalog::tool_execution::NativeActions,
+    >(saved)
+}
 /// Execute one authorized send; its immutable receipt precedes retry-time capacity checks.
 pub(crate) async fn execute(
     app: &App,
@@ -357,25 +364,21 @@ pub(crate) async fn execute(
 ) -> Result<Value> {
     let _guard = app.gate.lock().await;
     let run = app.run(rid).await?;
-    let pending = if run["pending"]["id"] == pending_id {
-        run["pending"].clone()
-    } else {
-        run["batch"]
-            .as_array()
-            .and_then(|xs| xs.iter().find(|x| x["pending"]["id"] == pending_id))
-            .map(|x| x["pending"].clone())
-            .unwrap_or(Value::Null)
-    };
+    let pending =
+        webagent_engine::runtime::batch::dispatched_call(&run, pending_id).unwrap_or(Value::Null);
     if run["session_id"] != sid
         || run["generation"] != generation
         || run["status"] != "running"
         || pending["name"] != name
         || pending["state"] != "executing"
-        || pending["arguments"] != *args
+        || dispatched_arguments(&pending["arguments"]) != *args
         || !app.store.participation_allows_run(&run).await?
-        || cancel.is_cancelled()
-        || app.shutoff().await?
     {
+        return Err(tools::failure::before_effect(
+            tools::failure::recheck_refused("Messaging execution authority unavailable"),
+        ));
+    }
+    if cancel.is_cancelled() || app.shutoff().await? {
         bail!("Messaging execution authority unavailable");
     }
     let receipt_key = format!(
@@ -1213,6 +1216,27 @@ mod tests {
                 .unwrap(),
             Value::Null
         );
+    }
+    /// `_action` belongs to the action ledger: a message sent with it is delivered, and changed
+    /// text is still refused.
+    #[tokio::test]
+    async fn a_message_with_an_action_id_is_delivered_and_changed_text_is_refused() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let target = crate::runtime_tests::conversation(&app).await;
+        let args = json!({"session_id":target,"text":"diagnosis","_action":{"id":"tell-them"}});
+        let (_, mut run) = prepared(&app, "message_session", args, false, false).await;
+        run["pending"]["arguments"] = json!({"session_id":target,"text":"something else"});
+        let refused = execute_run(&app, &run).await.unwrap_err();
+        assert!(tools::failure::no_effect(&refused).is_some());
+        run["pending"]["arguments"] = json!({"session_id":target,"text":"diagnosis"});
+        // A retried action runs under the ID of the call that first proposed it.
+        let mut saved = app.run(run["id"].as_str().unwrap()).await.unwrap();
+        saved["pending"]["action_pending_id"] = json!("first-proposal");
+        app.save(&mut saved).await.unwrap();
+        run["pending"]["id"] = json!("first-proposal");
+        execute_run(&app, &run).await.unwrap();
+        let queue = app.store.followup_queue(&target).await.unwrap();
+        assert_eq!(queue["entries"].as_array().unwrap().len(), 1);
     }
     #[tokio::test]
     async fn new_session_and_initial_delivery_are_atomic_and_retry_stable() {

@@ -63,7 +63,10 @@ pub(super) async fn run(
             ));
         }
     } else {
-        host.authorize(call, "promote_spawn", args, cancel).await?;
+        // The agent exists by now, so this refusal is not one without effect.
+        host.authorize(call, "promote_spawn", args, cancel)
+            .await
+            .map_err(|error| anyhow!("Agent created without its prompt: {error}"))?;
         host.agent_request(
             "PUT",
             format!("/agents/{agent}/slots/core_helper"),
