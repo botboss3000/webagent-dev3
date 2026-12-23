@@ -136,7 +136,8 @@ The original is unchanged.
 **Carried over:** the copied messages and what the model saw up to that reply; the model choice
 and effort; the mode; the summary, when it ends at or before the fork point; the cache key the
 ChatGPT subscription uses; attachments (remapped to new ids); the task list as it stood at that
-reply, its open items marked "carried over, verify the workspace before redoing".
+reply. Its sections stay the original chat's: each is marked as inherited from it and shown
+as read-only history (see [Task list](#task-list)).
 
 **Not carried over:** runs that could still execute, approvals, queued messages, background
 tasks, the workspace (the fork gets its own), keep-alive state.
@@ -171,6 +172,12 @@ Each task-list revision is stamped with the chat position it was written at. For
 revision at the fork point; Undo restores the revision at the undo point as a new revision.
 Older revisions without a stamp are matched by time. Request labels follow the copied messages
 (renamed in a fork, dropped in an undo).
+
+In a fork every copied section records the original chat (`inherited_from`): the original
+still answers for that work. The fork gets no turn-end reminder, step line, request filing or
+reply settling for those sections, and a task write naming one is refused with the advice to
+start a new section. Work the user asks of the fork goes in its own new sections, which work
+as usual. An undo restores sections as the chat's own.
 
 ## Roadmap
 

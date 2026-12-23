@@ -37,5 +37,5 @@
 Results: `output.state` is pending, running, done, failed or denied (expired only if the host profile sets a request time limit); `note` says
 what to do next. Approval only starts the work: it succeeded only at `state: done`, and a
 failure can still arrive after "Approved and running". Read `check` (or wait for the
-background notice) before telling the user it worked. A refusal (path not editable, unit not listed) changed nothing; explain it
+background notice) before telling the user it worked. A refusal (path not editable, unit not listed) comes back as `rejected` "Not filed": nothing was filed, so no approval or notice follows; explain it
 to the user rather than trying another path.

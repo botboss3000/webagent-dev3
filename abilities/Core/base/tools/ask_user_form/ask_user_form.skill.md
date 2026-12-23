@@ -50,7 +50,7 @@ A choice:
 
 ## Text length
 
-Aim for: titles and option labels under 60 characters, field labels under 100, hints and prompts under 200. Text over the hard limit (80, 120 and 400) is trimmed, not refused, and the result names what was cut; rewrite it shorter next time.
+Aim for: titles and option labels under 60 characters, field labels under 100, hints and prompts under 200. Text over the hard limit (80, 120 and 400; status labels 80, status values 1200, checklist labels 240) is trimmed, not refused, and the result names what was cut; rewrite it shorter next time.
 
 ## Answers
 

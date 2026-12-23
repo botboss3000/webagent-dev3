@@ -290,20 +290,27 @@ async fn production_notice(
 /// Wake the chat that filed `request` with a background notice of its outcome, the same
 /// delivery that reports a finished build or background tool call.
 async fn wake(app: &App, request: &Value) -> anyhow::Result<()> {
-    let (Some(user), Some(sid), Some(id)) = (
-        request["requester"]["user"].as_str(),
-        request["requester"]["session"].as_str(),
-        request["id"].as_str(),
-    ) else {
+    let Some((user, key, notice)) = outcome_notice(request, crate::now()) else {
         return Ok(());
     };
-    let state = request["state"].as_str().unwrap_or("settled");
-    let event = format!("host:{id}:{state}");
-    let key = format!("background_notice:{sid}:{event}");
     let store = app.store.for_user(user).await?;
     if store.get(&key).await?.is_some() {
         return Ok(());
     }
+    store.put(&key, &notice).await?;
+    crate::wake::notify(app).await;
+    Ok(())
+}
+
+/// The requesting user, store key and background notice for one settled request, or `None`
+/// for a request no chat filed (File Manager grants, SSH requests).
+fn outcome_notice(request: &Value, now: u64) -> Option<(&str, String, Value)> {
+    let user = request["requester"]["user"].as_str()?;
+    let sid = request["requester"]["session"].as_str()?;
+    let id = request["id"].as_str()?;
+    let state = request["state"].as_str().unwrap_or("settled");
+    let event = format!("host:{id}:{state}");
+    let key = format!("background_notice:{sid}:{event}");
     let reply = match state {
         "done" => format!("Result: {}", request["result"]),
         "failed" => format!("Error: {}", request["error"].as_str().unwrap_or("unknown")),
@@ -319,16 +326,10 @@ async fn wake(app: &App, request: &Value) -> anyhow::Result<()> {
         ),
         _ => "Expired without a decision. Ask the user before filing it again.".into(),
     };
-    store
-        .put(
-            &key,
-            &json!({"source":"tool","title":format!("host_admin {}", request["action"].as_str().unwrap_or("")),
-            "status":state,"task_id":id,"reply":reply,"key":key,"event_key":event,
-            "session_id":sid,"created_at":crate::now()}),
-        )
-        .await?;
-    crate::wake::notify(app).await;
-    Ok(())
+    let notice = json!({"source":"tool","title":format!("host_admin {}", request["action"].as_str().unwrap_or("")),
+        "status":state,"task_id":id,"reply":reply,"key":key,"event_key":event,
+        "session_id":sid,"created_at":now});
+    Some((user, key, notice))
 }
 
 /// Pending requests (with their exact effect and undo class) and the recent decided ones.
@@ -391,4 +392,33 @@ pub(crate) async fn allow(
         message["passphrase"] = json!(passphrase);
     }
     Ok(Json(helper(message).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #52: an approved app request that finished becomes a notice for the chat that filed it,
+    /// carrying the helper's result; a request with no chat makes none.
+    #[test]
+    fn a_finished_request_notifies_the_chat_that_filed_it() {
+        let request = json!({"id":"r1","action":"file_write","state":"done","result":{"written":"/x"},
+            "requester":{"channel":"app","session":"s1","user":"admin"}});
+        let (user, key, notice) = outcome_notice(&request, 7).unwrap();
+        assert_eq!(
+            (user, key.as_str()),
+            ("admin", "background_notice:s1:host:r1:done")
+        );
+        assert_eq!(notice["session_id"], "s1");
+        assert_eq!(notice["title"], "host_admin file_write");
+        assert!(notice["reply"].as_str().unwrap().contains("/x"));
+        let failed = json!({"id":"r2","action":"file_write","state":"failed","error":"E: no",
+            "requester":{"channel":"app","session":"s1","user":"admin"}});
+        assert_eq!(
+            outcome_notice(&failed, 7).unwrap().2["reply"],
+            "Error: E: no"
+        );
+        let grant = json!({"id":"r3","state":"done","requester":{"channel":"app","user":"admin"}});
+        assert!(outcome_notice(&grant, 7).is_none());
+    }
 }

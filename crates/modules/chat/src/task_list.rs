@@ -108,6 +108,10 @@ pub struct Section {
     /// Docs the work opened or changed, which its closeout step settles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub docs: Vec<Doc>,
+    /// The session this section was carried over from by a fork (#390): it is that chat's
+    /// work, kept here as read-only history, never this chat's open work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inherited_from: Option<String>,
 }
 
 /// What became of a doc a section's work opened or changed.
@@ -315,12 +319,17 @@ fn evidence(ids: Vec<String>) -> Result<Vec<String>> {
         .collect()
 }
 
+/// Whether `section` is this chat's open work: open, and not inherited from a fork's parent.
+fn owned_open(section: &Section) -> bool {
+    section.status == Status::Open && section.inherited_from.is_none()
+}
+
 /// The open sections of `list` by id and title, for a refusal that names a wrong id.
 fn open_sections(list: &List) -> String {
     let open = list
         .sections
         .iter()
-        .filter(|section| section.status == Status::Open)
+        .filter(|section| owned_open(section))
         .map(|section| format!("{} \"{}\"", section.id, section.title))
         .collect::<Vec<_>>();
     if open.is_empty() {
@@ -415,6 +424,7 @@ pub fn apply(list: &List, mut write: Write, now: u64) -> Result<(List, Vec<Strin
                 plan_id: write.plan_id.clone(),
                 requests: Vec::new(),
                 docs: Vec::new(),
+                inherited_from: None,
             };
             changes.push(format!("{} added: {}", section.id, section.title));
             next.sections.push(section);
@@ -422,6 +432,14 @@ pub fn apply(list: &List, mut write: Write, now: u64) -> Result<(List, Vec<Strin
         }
     };
     let section = &mut next.sections[index];
+    if let Some(parent) = &section.inherited_from {
+        bail!(
+            "{} belongs to the chat this one was forked from ({parent}); it is history here and \
+             that chat answers for it. Start a new section (a title, no id) for your own work, \
+             citing the request",
+            section.id
+        );
+    }
     if existing {
         if let Some(title) = write.section.title.as_deref() {
             section.title = text(title, 3, 120, "A section title")?;
@@ -789,7 +807,7 @@ pub fn record_doc(
     edited: bool,
     now: u64,
 ) -> Result<Option<(List, Vec<String>)>> {
-    let open = |section: &&Section| section.status == Status::Open;
+    let open = |section: &&Section| owned_open(section);
     let Some(id) = list
         .sections
         .iter()
@@ -1116,7 +1134,7 @@ pub fn gate(list: &List, requests: &Requests, every_tool: bool) -> Gate {
         .sections
         .iter()
         .rev()
-        .find(|section| section.status == Status::Open)
+        .find(|section| owned_open(section))
     {
         return Gate::File(Write {
             section: SectionWrite {
@@ -1196,7 +1214,7 @@ pub fn settle(
     );
     for section in &list.sections {
         if flat.is_some()
-            && section.status == Status::Open
+            && owned_open(section)
             && !section
                 .steps
                 .iter()
@@ -1263,11 +1281,7 @@ pub fn missing_reasons(before: &List, after: &List) -> Vec<String> {
 #[must_use]
 pub fn left_at_turn_end(list: &List, worked: bool) -> Option<String> {
     let mut parts = Vec::new();
-    for section in list
-        .sections
-        .iter()
-        .filter(|section| section.status == Status::Open)
-    {
+    for section in list.sections.iter().filter(|section| owned_open(section)) {
         if section.steps.is_empty() {
             if worked {
                 parts.push(format!(
@@ -1382,7 +1396,7 @@ pub fn step_line(list: &List, texts: &Value) -> Option<String> {
     let parts = list
         .sections
         .iter()
-        .filter(|section| section.status == Status::Open)
+        .filter(|section| owned_open(section))
         .filter_map(|section| {
             let open = section
                 .steps
@@ -1426,15 +1440,16 @@ pub fn step_line(list: &List, texts: &Value) -> Option<String> {
         .sections
         .iter()
         .any(|section| matches!(section.status, Status::Done | Status::Cancelled));
-    let waiting = list.sections.iter().find(|section| {
-        section.status == Status::Open && !section.steps.is_empty() && !started(section)
-    });
+    let waiting = list
+        .sections
+        .iter()
+        .find(|section| owned_open(section) && !section.steps.is_empty() && !started(section));
     let hint = text_field(texts, "fold_hint");
     // A section whose only unfinished step is its Close out: the hint to settle it now, with
     // its docs to decide.
     let closing = list.sections.iter().find(|section| {
         let mut open = section.steps.iter().filter(|step| step.status.unfinished());
-        section.status == Status::Open
+        owned_open(section)
             && open.next().is_some_and(|step| step.closeout)
             && open.next().is_none()
     });
@@ -1481,6 +1496,9 @@ pub fn overview(list: &List) -> Vec<String> {
             );
             if !section.summary.is_empty() {
                 line.push_str(&format!(" · summary: {}", section.summary));
+            }
+            if section.inherited_from.is_some() {
+                line.push_str(" · forked from another chat: its work, read-only here");
             }
             line
         })
@@ -1577,8 +1595,10 @@ fn open_work(section: &Section) -> bool {
 /// The list a fork starts from or an undo restores, from `list` as it stood at that point:
 /// labels `known` no longer holds are dropped, and each section with work still open gets
 /// `note` (the work may have gone on elsewhere, so it is checked before it is redone).
+/// A fork passes the parent session as `inherited_from`: every section then stays that
+/// chat's, read-only history here (#390); an undo passes `None`.
 #[must_use]
-pub fn carry_over(list: &List, note: &str, known: &Requests) -> List {
+pub fn carry_over(list: &List, note: &str, known: &Requests, inherited_from: Option<&str>) -> List {
     let labels: std::collections::HashSet<&str> =
         known.items.iter().map(|item| item.id.as_str()).collect();
     let mut list = list.clone();
@@ -1592,6 +1612,9 @@ pub fn carry_over(list: &List, note: &str, known: &Requests) -> List {
         }
         if open_work(section) {
             note_ahead(section, note);
+        }
+        if let Some(parent) = inherited_from {
+            section.inherited_from = Some(parent.to_owned());
         }
     }
     list.set_aside
@@ -1651,12 +1674,51 @@ mod tests {
     fn carry_over_notes_open_work_and_drops_unknown_labels() {
         let mut known = Requests::default();
         known.add("m1", "first", 1);
-        let list = carry_over(&history_list(), "Carried over", &known);
+        let list = carry_over(&history_list(), "Carried over", &known, None);
         assert_eq!(list.sections[0].notes, "");
         assert!(list.sections[1].notes.starts_with("Carried over"));
         assert_eq!(list.sections[1].requests, vec!["u1".to_owned()]);
         assert!(list.sections[1].steps[1].requests.is_empty());
         assert!(list.set_aside.is_empty());
+        assert!(list.sections.iter().all(|s| s.inherited_from.is_none()));
+    }
+
+    /// #390: a fork keeps the parent's sections as history: no turn-end reminder, no step
+    /// line, no writes; its own new section is reminded as usual.
+    #[test]
+    fn a_fork_does_not_take_over_the_parents_sections() {
+        let mut known = Requests::default();
+        known.add("m1", "first", 1);
+        let mut parent = history_list();
+        parent.sections[1].status = Status::Open;
+        let owned = carry_over(&parent, "Carried over", &known, None);
+        assert!(left_at_turn_end(&owned, true).is_some());
+        let fork = carry_over(&parent, "Carried over", &known, Some("parent-sid"));
+        assert_eq!(
+            fork.sections[1].inherited_from.as_deref(),
+            Some("parent-sid")
+        );
+        assert_eq!(left_at_turn_end(&fork, true), None);
+        let texts = serde_json::json!({"step_line":"Open: {sections}"});
+        assert!(step_line(&owned, &texts).is_some());
+        assert_eq!(step_line(&fork, &texts), None);
+        let refused = apply(
+            &fork,
+            serde_json::from_value(serde_json::json!({"section":{"id":"s2","status":"done"}}))
+                .unwrap(),
+            1,
+        );
+        assert!(format!("{:#}", refused.unwrap_err()).contains("forked from (parent-sid)"));
+        let (own, _) = apply(
+            &fork,
+            serde_json::from_value(serde_json::json!({"section":{"title":"My own work"},
+                "steps":[{"label":"Do it"}]}))
+            .unwrap(),
+            1,
+        )
+        .unwrap();
+        // The reminder names the fork's own open step.
+        assert!(left_at_turn_end(&own, true).unwrap().contains("\"Do it\""));
     }
 
     #[test]

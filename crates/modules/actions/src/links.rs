@@ -104,7 +104,8 @@ pub fn linked<'a>(
     let cited: Vec<&String> = list
         .into_iter()
         .flat_map(|list| &list.sections)
-        .filter(|section| section.status == Status::Open)
+        // A fork's inherited sections are the parent chat's work, never this call's (#390).
+        .filter(|section| section.status == Status::Open && section.inherited_from.is_none())
         .flat_map(|section| {
             section
                 .steps

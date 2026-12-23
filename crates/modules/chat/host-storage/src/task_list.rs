@@ -707,7 +707,9 @@ impl TaskListStore for StorageStore {
         if from == to && restored.revision == current.revision {
             return Ok(());
         }
-        let mut list = webagent_chat::task_list::carry_over(&restored, note, &requests);
+        // A fork (another session) keeps the parent's sections as that chat's history (#390).
+        let parent = (from != to).then_some(from);
+        let mut list = webagent_chat::task_list::carry_over(&restored, note, &requests, parent);
         if from == to {
             webagent_chat::task_list::note_undone_completions(&mut list, &current);
         }

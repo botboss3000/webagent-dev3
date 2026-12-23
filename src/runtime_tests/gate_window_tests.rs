@@ -583,12 +583,30 @@ async fn steps_of_two_accounts_side_by_side_all_complete() {
     let (_root, mut app) = fixture().await;
     app.gate = Arc::new(webagent_gate::Gate::with_step_parallelism(4));
     let (requests, server) = recording_provider(&mut app).await;
-    let user = app
-        .store
-        .create_user_account("side_by_side_six", "fixture-only-password-hash")
-        .await
-        .unwrap();
-    let user = user["user_id"].as_str().unwrap().to_owned();
+    // Two accounts on one of the gate's 64 stripes share a lock by design, so B's step would
+    // wait for A's there. Account ids are random: take one on another stripe than this one,
+    // which the test then shows really runs side by side (it failed 1 run in 64 before).
+    let owner = webagent_gate::stripe(app.store.current_user_id());
+    let mut user = String::new();
+    for attempt in 0..16 {
+        let made = app
+            .store
+            .create_user_account(
+                &format!("side_by_side_six_{attempt}"),
+                "fixture-only-password-hash",
+            )
+            .await
+            .unwrap();
+        user = made["user_id"].as_str().unwrap().to_owned();
+        if webagent_gate::stripe(&user) != owner {
+            break;
+        }
+    }
+    assert_ne!(
+        webagent_gate::stripe(&user),
+        owner,
+        "an account on another stripe"
+    );
     app.store
         .update_account_access(&user, 1, access::AccountStatus::Active, "free")
         .await

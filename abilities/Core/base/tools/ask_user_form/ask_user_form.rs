@@ -113,7 +113,7 @@ pub(super) fn component_with_notes(
             let mut clean = Vec::new();
             for (n, item) in items.iter().enumerate() {
                 clean.push(json!({"id":format!("item-{}",n+1),
-                    "label":text(item["label"].as_str().ok_or_else(||anyhow!("Checklist label required"))?,240)?,
+                    "label":fit(item["label"].as_str().ok_or_else(||anyhow!("Checklist label required"))?,240,&format!("item {} label",n+1),&mut trimmed)?,
                     "done":item["done"].as_bool().unwrap_or(false)}));
             }
             json!({"items":clean})
@@ -128,8 +128,8 @@ pub(super) fn component_with_notes(
             }
             let mut clean = Vec::new();
             for section in sections {
-                clean.push(json!({"label":text(section["label"].as_str().ok_or_else(||anyhow!("Status label required"))?,80)?,
-                    "value":text(section["value"].as_str().unwrap_or(""),1200)?,
+                clean.push(json!({"label":fit(section["label"].as_str().ok_or_else(||anyhow!("Status label required"))?,SHORT_TEXT,"status label",&mut trimmed)?,
+                    "value":fit(section["value"].as_str().unwrap_or(""),1200,"status value",&mut trimmed)?,
                     "status":section["status"].as_str().filter(|s|matches!(*s,"good"|"warning"|"danger"))}));
             }
             json!({"sections":clean})
@@ -500,6 +500,48 @@ mod tests {
         assert!(form(json!([{"name":"x","type":"html"}])).is_err());
     }
 
+    /// #79: a status or checklist label over its hard limit is trimmed and named, never refused
+    /// with "Text exceeds 80 bytes" (that refusal reached the agent as base_task_rejected).
+    #[test]
+    fn overlong_status_and_checklist_labels_are_trimmed_not_refused() {
+        let (_, spec, _, trimmed) = component_with_notes(
+            serde_json::from_value(
+                json!({"type":"status","expected_revision":0,"title":"Build",
+                "data":{"sections":[{"label":"é".repeat(90),"value":"v".repeat(1300)}]}}),
+            )
+            .unwrap(),
+            "c",
+        )
+        .unwrap();
+        let section = &spec["data"]["sections"][0];
+        assert_eq!(
+            section["label"].as_str().unwrap().chars().count(),
+            SHORT_TEXT
+        );
+        assert_eq!(section["value"].as_str().unwrap().chars().count(), 1200);
+        assert_eq!(
+            trimmed,
+            [
+                "status label trimmed to 80 characters",
+                "status value trimmed to 1200 characters"
+            ]
+        );
+        let (_, spec, _, trimmed) = component_with_notes(
+            serde_json::from_value(
+                json!({"type":"todo_list","expected_revision":0,"title":"Steps",
+                "data":{"items":[{"label":"ok"},{"label":"x".repeat(300)}]}}),
+            )
+            .unwrap(),
+            "c",
+        )
+        .unwrap();
+        assert_eq!(
+            spec["data"]["items"][1]["label"].as_str().unwrap().len(),
+            240
+        );
+        assert_eq!(trimmed, ["item 2 label trimmed to 240 characters"]);
+    }
+
     /// Text over its hard limit is trimmed and named, not refused; text under it is kept.
     #[test]
     fn overlong_text_is_trimmed_and_named_instead_of_refused() {
@@ -514,8 +556,22 @@ mod tests {
         .unwrap();
         assert_eq!(spec["title"].as_str().unwrap().chars().count(), SHORT_TEXT);
         assert!(spec["data"]["prompt"].as_str().unwrap().chars().count() <= PANEL_TEXT);
-        assert_eq!(spec["data"]["fields"][0]["hint"].as_str().unwrap().chars().count(), PANEL_TEXT);
-        assert_eq!(spec["data"]["fields"][0]["options"][1].as_str().unwrap().chars().count(), SHORT_TEXT);
+        assert_eq!(
+            spec["data"]["fields"][0]["hint"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count(),
+            PANEL_TEXT
+        );
+        assert_eq!(
+            spec["data"]["fields"][0]["options"][1]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count(),
+            SHORT_TEXT
+        );
         assert_eq!(trimmed.len(), 4, "{trimmed:?}");
         let next = next_step("form", &trimmed);
         assert!(next.contains("End your turn now") && next.contains("title trimmed to 80"));

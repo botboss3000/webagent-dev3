@@ -16,10 +16,20 @@ fn socket() -> std::path::PathBuf {
         .join("host/helper.sock")
 }
 
-async fn helper(message: &Value) -> Result<Value> {
-    let mut stream = UnixStream::connect(socket())
-        .await
-        .map_err(|_| anyhow!("The host helper is unavailable"))?;
+/// What became of one message to the helper.
+enum Reply {
+    /// The helper answered with success and this output.
+    Done(Value),
+    /// Nothing was filed or changed: the helper refused (its reason) or could not be reached.
+    NotFiled(String),
+}
+
+/// One message to the helper's socket at `path`. Only a failure after the message was sent
+/// leaves the outcome unknown (an `Err`); a refusal or an unreachable helper filed nothing.
+async fn helper_at(path: &std::path::Path, message: &Value) -> Result<Reply> {
+    let Ok(mut stream) = UnixStream::connect(path).await else {
+        return Ok(Reply::NotFiled("The host helper is unavailable".into()));
+    };
     let mut line = serde_json::to_vec(message)?;
     line.push(b'\n');
     stream.write_all(&line).await?;
@@ -29,14 +39,14 @@ async fn helper(message: &Value) -> Result<Value> {
         .await?;
     let value: Value = serde_json::from_slice(&reply)?;
     if value["status"] != "success" {
-        bail!(
-            "{}",
+        return Ok(Reply::NotFiled(
             value["output"]
                 .as_str()
                 .unwrap_or("The host helper refused the request")
-        );
+                .to_owned(),
+        ));
     }
-    Ok(value["output"].clone())
+    Ok(Reply::Done(value["output"].clone()))
 }
 
 /// The helper message that cancels an approved install that has not started, recording `user`
@@ -59,6 +69,72 @@ mod tests {
             cancel_message(Some("r1".into()), "admin").unwrap()
         );
         assert!(cancel_message(None, "admin").is_err());
+    }
+
+    /// A one-reply stub of the host helper at `dir/helper.sock`: answers the first message
+    /// with `reply` and hands that message back.
+    fn stub(dir: &std::path::Path, reply: Value) -> tokio::task::JoinHandle<Value> {
+        let listener = tokio::net::UnixListener::bind(dir.join("helper.sock")).unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            let mut line = Vec::new();
+            BufReader::new(read)
+                .read_until(b'\n', &mut line)
+                .await
+                .unwrap();
+            let mut out = serde_json::to_vec(&reply).unwrap();
+            out.push(b'\n');
+            write.write_all(&out).await.unwrap();
+            serde_json::from_slice(&line).unwrap()
+        })
+    }
+
+    /// #52: a request the helper refuses was never filed, so the chat is told that (not an
+    /// unknown outcome, and not to wait for a notice).
+    #[tokio::test]
+    async fn a_refused_request_reads_as_not_filed() {
+        let dir = tempfile::tempdir().unwrap();
+        let seen = stub(
+            dir.path(),
+            json!({"status":"error","output":"path not in the host profile"}),
+        );
+        let args = json!({"action":"request","host_action":"file_write",
+            "host_args":{"path":"/home/ar/x.md","content":"x"}});
+        let reply = call_at(&dir.path().join("helper.sock"), &args, "s1", "admin")
+            .await
+            .unwrap();
+        assert_eq!(reply["status"], "rejected");
+        assert_eq!(reply["error_kind"], "not_started");
+        let output = reply["output"].as_str().unwrap();
+        assert!(output.starts_with("Not filed") && output.contains("path not in the host profile"));
+        assert_eq!(
+            seen.await.unwrap()["requester"],
+            json!({"session":"s1","user":"admin"})
+        );
+        let gone = call_at(&dir.path().join("missing.sock"), &args, "s1", "admin")
+            .await
+            .unwrap();
+        assert_eq!(gone["status"], "rejected");
+    }
+
+    /// A filed request names this chat as requester and tells the agent the notice will come.
+    #[tokio::test]
+    async fn a_filed_request_waits_for_its_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let _seen = stub(
+            dir.path(),
+            json!({"status":"success","output":{"id":"r1","state":"pending"}}),
+        );
+        let args = json!({"action":"request","host_action":"noop"});
+        let reply = call_at(&dir.path().join("helper.sock"), &args, "s1", "admin")
+            .await
+            .unwrap();
+        assert_eq!(reply["status"], "success");
+        assert!(reply["note"]
+            .as_str()
+            .unwrap()
+            .contains("background notice"));
     }
 }
 
@@ -87,31 +163,44 @@ pub fn call<'a>(
     webagent_boundary::future(call_body(args, sid, user))
 }
 async fn call_body(args: &Value, sid: &str, user: &str) -> Result<Value> {
+    call_at(&socket(), args, sid, user).await
+}
+async fn call_at(path: &std::path::Path, args: &Value, sid: &str, user: &str) -> Result<Value> {
     let args: Arguments = Arguments::deserialize(args)
         .map_err(|error| anyhow!("host_admin: invalid arguments: {error}"))?;
     let requester = json!({"session": sid, "user": user});
-    let output = match args.action.as_str() {
-        "status" => {
-            helper(&json!({"op":"request","action":"host_status","args":{},"requester":requester}))
-                .await?
-        }
+    let message = match args.action.as_str() {
+        "status" => json!({"op":"request","action":"host_status","args":{},"requester":requester}),
         "request" => {
             let action = args
                 .host_action
                 .filter(|a| !a.is_empty())
                 .ok_or_else(|| anyhow!("request needs host_action"))?;
             let host_args = Value::Object(args.host_args.unwrap_or_default());
-            helper(&json!({"op":"request","action":action,"args":host_args,"requester":requester}))
-                .await?
+            json!({"op":"request","action":action,"args":host_args,"requester":requester})
         }
         "check" => {
             let id = args
                 .request_id
                 .ok_or_else(|| anyhow!("check needs request_id"))?;
-            helper(&json!({"op":"status","id":id})).await?
+            json!({"op":"status","id":id})
         }
-        "cancel" => helper(&cancel_message(args.request_id, user)?).await?,
+        "cancel" => cancel_message(args.request_id, user)?,
         other => bail!("Unknown host_admin action {other:?}; use status, request, check or cancel"),
+    };
+    let filing = args.action == "request";
+    let output = match helper_at(path, &message).await? {
+        Reply::Done(output) => output,
+        // #52: a refused request (for example a path outside the host profile) filed nothing,
+        // so no decision or notice will follow; say so instead of an unknown outcome.
+        Reply::NotFiled(reason) => {
+            let output = if filing {
+                format!("Not filed; nothing changed and no notice will follow. {reason}")
+            } else {
+                format!("Nothing changed. {reason}")
+            };
+            return Ok(json!({"status":"rejected","error_kind":"not_started","output":output}));
+        }
     };
     let note = match output["state"].as_str() {
         Some("pending") => "Waiting for an administrator on the Builds page. End your turn; a background notice wakes this chat when it is decided and finished.",

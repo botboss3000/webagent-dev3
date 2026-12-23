@@ -539,7 +539,7 @@ impl ConversationHistoryStoreExt for Store {
                 .find(|row| row.get::<i64, _>("seq") == target_seq)
                 .map_or(0, |row| row.get::<i64, _>("created_at"));
             let note = format!(
-                "Carried over from \"{}\" at the fork point: that chat may have done this work since, so check the workspace before redoing it.",
+                "Carried over from \"{}\" at the fork point: that chat owns this work and may have done it since; here it is read-only history. Put work the user asks of this chat in a new section.",
                 session["title"].as_str().unwrap_or("the original chat")
             );
             self.task_list_rewind(
