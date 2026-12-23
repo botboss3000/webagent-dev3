@@ -77,15 +77,17 @@ class SchedulerBrokerTests(unittest.TestCase):
         first_unfenced=self.call("build_work",unfenced)
         self.assertEqual(self.call("build_work",unfenced),first_unfenced)
         self.assertEqual(set(self.journal_files()),before)
-        # A new heartbeat renews; the stale fence still refuses an old pair.
+        # A new heartbeat renews the time only (#404: it keeps the revision, so it never makes a take-over stale).
         later=self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-fast-2"})
-        self.assertGreater(later["revision"],first_unfenced["revision"])
+        self.assertEqual(later["revision"],first_unfenced["revision"])
+        self.assertGreaterEqual(self.broker.scheduler.store.get(item["key"])["heartbeat"],value["heartbeat"])
+        # A claim change in the same handler still writes its intent/completion record, and moves the revision.
+        self.action("heartbeat-fast","reserve",paths=["README.md"])
+        self.assertEqual(len(set(self.journal_files())-before),1)
+        # Now the old pair is stale and refused.
         with self.assertRaisesRegex(ValueError,"Stale ownership revision or epoch"):
             self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-fast-3",
                 "expected_revision":first["revision"],"expected_epoch":first["epoch"]})
-        # A claim change in the same handler still writes its intent/completion record.
-        self.action("heartbeat-fast","reserve",paths=["README.md"])
-        self.assertEqual(len(set(self.journal_files())-before),1)
     def test_startup_closes_a_heartbeat_left_pending_by_a_restart_but_keeps_other_pending_records(self):
         """12-21: a beat interrupted by the 04:43 restart stayed pending and fenced its task until recovery."""
         scheduler=self.broker.scheduler;item=self.begin("heartbeat-interrupted");other=self.begin("claim-interrupted")

@@ -1689,7 +1689,12 @@ class Scheduler:
             item=self.item(args,trusted,workspace,admin);value=self.store.get(item["key"])if admin else self.ensure(item,trusted,workspace)
             if self.pending(item["key"]):raise ValueError("Previous scheduler request requires recovery")
             if type(args.get("expected_revision"))is not int or type(args.get("expected_epoch"))is not int:raise ownership.unfenced(value)
-            if value["revision"]!=args["expected_revision"]or value["epoch"]!=args["expected_epoch"]:raise ownership.stale(value)
+            if value["revision"]!=args["expected_revision"]or value["epoch"]!=args["expected_epoch"]:
+                # #404: heartbeats no longer move the revision, so a changed one means the task really changed (claims,
+                # owner, state or a new epoch) after the administrator looked at it; that is refused, said plainly.
+                if action=="takeover":raise ValueError("This task changed after you opened it: its claims, owner or state are "
+                    "different now. Open its Controls again to see it as it is, then take it over.")
+                raise ownership.stale(value)
             if action=="continue"and value["state"]not in {"owned","validating"}:raise ValueError("Recover editing ownership before continuation")
             record={"digest":digest,"state":"pending","action":action,"request_id":args["request_id"],"task_key":item["key"],"value":value,"previous_job":item.get("job_id")}
             self.write_record(path,record)

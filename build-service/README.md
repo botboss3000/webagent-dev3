@@ -2482,6 +2482,12 @@ claim row with no work record can never resume and is freed at once. The retired
 `scheduler.orphan_release_seconds` is still accepted in installed configs and ignored.
 A closed task never keeps queued requests, so it cannot block other writers.
 
+A heartbeat that changes nothing but the time (the state stays as it is) keeps the ownership row's CAS `revision`, as
+`touch` does (#404); every real change (claims, requests, owner, epoch, state, evidence) still advances it. So an
+administrator's Builds page Take over, which fences on the revision its preview showed, goes through while the owner
+keeps beating, and is refused when the task really changed after the preview, with the plain answer "This task
+changed after you opened it ... Open its Controls again". Taking over from a live owner is allowed for administrators.
+
 ## Task registry trimming
 
 The ownership registry (`coordination/ownership.sqlite`) and the work registry

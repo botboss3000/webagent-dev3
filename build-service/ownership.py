@@ -570,7 +570,16 @@ class Ownership:
             """Refresh activity while preserving validating ownership and existing reservations."""
             value=self.check(task,owner,revision,epoch,db)
             if value["state"]in {"complete","abandoned","takeover_pending"}:raise ValueError("Ownership not renewable")
-            return self.update(db,value,heartbeat=self.clock(),state=value["state"]if value["state"]=="validating"else("owned"if value["scopes"]or value["evidence"].get("post_deployment_release")else"waiting"))
+            state=value["state"]if value["state"]=="validating"else("owned"if value["scopes"]or value["evidence"].get("post_deployment_release")else"waiting")
+            if state==value["state"]:
+                # #404: a renewal that changes nothing but the time keeps the CAS revision (as touch does), so it never
+                # makes an administrator's take-over or any other fenced call stale; every real change still advances it.
+                now=self.clock()
+                db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(now,value["id"]))
+                # The event row stays: idle() (keep_alive, registry trim) dates a task's last activity from events.
+                db.execute("INSERT INTO events(task,at,event)VALUES(?,?,?)",(value["id"],now,canonical({"heartbeat":now})))
+                return self.get(value["id"],db)
+            return self.update(db,value,heartbeat=self.clock(),state=state)
         # A pure renewal (the state stays as it is) commits with synchronous=NORMAL: in WAL that is an append with no
         # fsync, so a power cut can lose only the last renewals, renewed on the next call. A heartbeat that changes
         # the state (an orphaned task revived, owned without claims back to waiting) stays FULL like every claim,
@@ -676,7 +685,7 @@ class Ownership:
         def operation(db):
             """Fence the previous owner and move all claims atomically to an empty destination."""
             value=self.get(task,db)
-            if value["revision"]!=revision or value["epoch"]!=epoch:raise ValueError("Stale takeover")
+            if value["revision"]!=revision or value["epoch"]!=epoch:raise ValueError("Stale takeover: the task changed after it was read; read it again and retry")
             if not administrator and value["owner"]!=owner:raise PermissionError("Owner handoff required")
             if value["state"]not in ACTIVE:raise ValueError("Active ownership required")
             destination=self.get(target,db)
