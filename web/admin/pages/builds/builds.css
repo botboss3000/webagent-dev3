@@ -612,6 +612,7 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .build-auditor-warning{flex:0 1 100%;order:2;margin:0;font-size:.78rem;color:var(--warning);overflow-wrap:anywhere}
 /* NOW / COMING / RECENT parts (sections.js). Rows are compact; a recent row opens the full card. */
 #tab-builds .bq-saved{margin:0 0 10px;font-size:.85rem;color:var(--fg-3)}
+#tab-builds .bq-stale{color:var(--fg-1);font-weight:600;border-left:3px solid var(--warning);padding-left:8px}
 #tab-builds .bq-head + .bq-head{margin-top:4px}
 #tab-builds .bq-coming-note{margin:0;color:var(--fg-2);overflow-wrap:anywhere}
 #tab-builds .bq-linked{margin-bottom:14px}

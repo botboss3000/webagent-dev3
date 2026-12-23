@@ -238,6 +238,15 @@ export function mountBuilds(panel, onStatus = () => {}) {
   // fresh answer arrived. How many finished releases the Recent lane shows.
   const SAVED_KEY = 'v3-builds-last-answer';
   let savedAt = null;
+  // A read that hangs must not freeze the page: it gives up after READ_LIMIT_MS. A shown answer older than
+  // STALE_SECONDS says so with its time, and the actions that act on it are off until a fresh one arrives.
+  const READ_LIMIT_MS = 15000;
+  const STALE_SECONDS = 30;
+  const isStale = () => !savedAt && Number.isFinite(snapshot.readAt) && Date.now() / 1000 - snapshot.readAt > STALE_SECONDS;
+  const frozen = () => Boolean(savedAt) || isStale();
+  let wasStale = false;
+  // The read in flight, so a return to the page or the network can drop a hung one and read again at once.
+  let reading = null;
   let recentShown = RECENT_PAGE;
   // What is open: one card, {jobId, from}, or every card of a lane, {lane, ids, closed}; null while all are closed. `from`
   // says where the card was opened: a lane chip ('lane') or the page address's job_id ('link').
@@ -901,7 +910,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
 
     const waiting = main.status === 'queued' ? lineOf(main) : null;
     const queue = queueControls({job: main, line: queueLine(snapshot.jobs), state: queueStates.get(main.job_id), more: controlsFor(group),
-      disabled: Boolean(savedAt), minutes: minutes(jobSeconds(main)),
+      disabled: frozen(), minutes: minutes(jobSeconds(main)),
       nameOf: job => groupName({key: job.task_id || job.job_id, task_id: job.task_id || '', jobs: [job], main: job}),
       onMove: (move, to) => { void changeQueue(group, 'queue_move', to, move.id, move.done); },
       onReturn: to => { void changeQueue(group, 'queue_bump', to, 'ask', ''); },
@@ -1037,7 +1046,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
   function controlsFor(group) {
     const main = group.main, open = controls?.jobId === main.job_id;
     const task = (snapshot.scheduler?.tasks || []).find(row => row.label === group.task_id) || taskRows.get(group.task_id);
-    if (!isActive(main) && !task && !open) return null;
+    // A task the broker no longer lists has ended (released or abandoned): its Controls close.
+    if (!isActive(main) && !task) { if (open) controls = null; return null; }
     const onToggle = () => {
       controls = open ? null : {jobId: main.job_id, name: groupName(group)};
       queueStates.delete(main.job_id);
@@ -1047,7 +1057,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     };
     if (!open) return {open, onToggle};
     const state = controls;
-    const area = controlsArea({state, disabled: Boolean(savedAt), loading: isActive(main) && !measured,
+    const area = controlsArea({state, disabled: frozen(), loading: isActive(main) && !measured,
       actions: cardActions({job: main, task, jobs: snapshot.jobs.filter(job => group.task_id ? job.task_id === group.task_id : job.job_id === main.job_id),
         phases: isActive(main) ? jobPhases(measured, main.job_id) : []}),
       onAsk: action => {
@@ -1456,7 +1466,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
       button.type = 'button';
       button.textContent = 'Mark reviewed';
       button.title = 'Clear this reminder after investigation. Retained work remains intact.';
-      button.disabled = reviewed.has(notice.id);
+      button.disabled = reviewed.has(notice.id) || frozen();
       button.addEventListener('click', async () => {
         reviewed.add(notice.id); reviewErrors.delete(notice.id); render();
         try {
@@ -1515,6 +1525,13 @@ export function mountBuilds(panel, onStatus = () => {}) {
       old.className = 'bq-saved';
       old.setAttribute('role', 'status');
       old.textContent = 'Showing the list from ' + new Date(savedAt).toLocaleTimeString() + '; asking the broker for a fresh one…';
+      list.append(old);
+    } else if (isStale()) {
+      const old = document.createElement('p');
+      old.className = 'bq-saved bq-stale';
+      old.setAttribute('role', 'status');
+      old.textContent = 'This list is from ' + new Date(snapshot.readAt * 1000).toLocaleTimeString() +
+        '; the broker has not answered since. Actions are off until it does.';
       list.append(old);
     }
     // A linked job that is not in the list is fetched by its ID and shown first.
@@ -1611,8 +1628,10 @@ export function mountBuilds(panel, onStatus = () => {}) {
   async function load() {
     if (loading || stopped || document.hidden) return;
     loading = true;
+    const abort = reading = new AbortController();
+    const limit = setTimeout(() => abort.abort(new DOMException('The read timed out', 'TimeoutError')), READ_LIMIT_MS);
     try {
-      const response = await fetch('/api/v3/admin/builds', {credentials: 'same-origin', cache: 'no-store'});
+      const response = await fetch('/api/v3/admin/builds', {credentials: 'same-origin', cache: 'no-store', signal: abort.signal});
       if (!response.ok) throw Error('Build status unavailable (' + response.status + ')');
       const data = await response.json();
       if (!Array.isArray(data.jobs)) throw Error('Build status response is invalid');
@@ -1623,8 +1642,12 @@ export function mountBuilds(panel, onStatus = () => {}) {
       if (!stopped) { snapshot = data; onStatus(data.jobs.filter(isActive).length); redraw(); }
       void newVersion.check();
     } catch (error) {
-      if (!stopped) { leftovers.hidden = true; onStatus(0); status.hidden = false; status.textContent = error.message; }
+      // Dropped on purpose by a return to the page (wake): a fresh read follows at once, so say nothing.
+      if (error?.name === 'AbortError') return;
+      const text = error?.name === 'TimeoutError' ? 'The broker did not answer within ' + READ_LIMIT_MS / 1000 + ' s; trying again.' : error.message;
+      if (!stopped) { leftovers.hidden = true; onStatus(0); status.hidden = false; status.textContent = text; }
     } finally {
+      clearTimeout(limit);
       loading = false;
     }
   }
@@ -1633,7 +1656,19 @@ export function mountBuilds(panel, onStatus = () => {}) {
   void loadAuditors();
   // Every 10 s: the broker rebuilds its answer only when something changed, so a faster poll adds load, not news.
   const timer = setInterval(load, 10000);
-  const ticker = setInterval(() => { for (const draw of tickers) draw(); }, 1000);
+  const ticker = setInterval(() => {
+    for (const draw of tickers) draw();
+    if (isStale() !== wasStale) { wasStale = !wasStale; redraw(); }
+  }, 1000);
+  // Back on the page or the network: read at once instead of waiting for the next poll.
+  const wake = () => {
+    if (document.hidden) return;
+    if (!loading) { void load(); return; }
+    reading?.abort();
+    (async () => { while (loading && !stopped) await new Promise(resolve => setTimeout(resolve, 50)); void load(); })();
+  };
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('online', wake);
   const onResize = () => { for (const sync of stripSyncs) sync(); };
   window.addEventListener('resize', onResize);
   return () => {
@@ -1644,6 +1679,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
     clearInterval(timer);
     clearInterval(ticker);
     window.removeEventListener('resize', onResize);
+    document.removeEventListener('visibilitychange', wake);
+    window.removeEventListener('online', wake);
     onStatus(0);
   };
 }
