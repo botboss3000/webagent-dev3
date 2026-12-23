@@ -2501,8 +2501,10 @@ way; anything whose check fails. The owner's chat gets a passive note. Policy ke
 (`report`, the default: decide and report only, or `on`), `orphan_release_seconds`, `archive_after_seconds`, `keep`.
 Each pass writes `coordination/stale-task-report.json`; `buildctl leftovers` shows it (`stale_tasks`) with the archives
 of the last 14 days (`archived_tasks`, also on the dashboard answer). `buildctl restore-task ID` opens a new task
-`<task>-rN` for the caller and applies the archived patch to it; when it no longer applies the task stays empty and the
-answer names the patch and its base.
+`<task>-rN` for the caller and applies the archived patch to it (once: while that task is open, restoring the same
+archive again returns it; it holds no claims, and a chat continues it with `build_work take_over task_id <task>-rN`;
+left alone it is judged again from the restore time, so archived 7 days later); when it no longer applies the task stays empty and the
+answer names the patch and its base (a repeat says so too; abandon that empty task to restore again).
 `buildctl archive-task TASK` makes the same verified archive of one open (or failed-release) task by hand and
 leaves the task, its claims and its working copy as they are.
 

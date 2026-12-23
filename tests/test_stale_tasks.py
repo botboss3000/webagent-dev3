@@ -95,10 +95,29 @@ class StaleTaskTests(unittest.TestCase):
         self.assertEqual((new / "src" / "new.bin").read_bytes(), b"\x00\x01binary")
         self.assertFalse((new / "src" / "a.txt").exists())
         self.assertEqual(json.loads((folder / "meta.json").read_text())["restored_as"], "unique-work-r1")
+        again = self.call("v3_build_task_restore", {"archive_id": folder.name}, trusted=dict(self.trusted, local_caller=True))
+        self.assertEqual((again["task_id"], again.get("already_restored")), ("unique-work-r1", True))
+        self.assertEqual(sum(i["task_id"].startswith("unique-work-r") for i in self.broker.work.values()), 1)
+        # Restored today: the next passes neither archive nor close it (its time counts from the restore).
+        for days in (0.5, 3):
+            rows = self.prune(days)
+            self.assertNotIn(rows.get("unique-work-r1", {}).get("action"), ("archive", "close", "archive_raw"))
+        self.assertEqual(new.is_dir(), True)
         with self.assertRaises(PermissionError):
             self.call("v3_build_task_restore", {"archive_id": folder.name})
         with self.assertRaises(ValueError):
             self.call("v3_build_task_restore", {"archive_id": "../x"}, trusted=dict(self.trusted, local_caller=True))
+
+    def test_restore_that_does_not_apply_says_so_twice(self):
+        tree, key, item = self.begin("misfit-task")
+        (tree / "README.md").write_text("draft\n")
+        local = dict(self.trusted, local_caller=True)
+        name = self.call("v3_build_task_archive", {"task_id": "misfit-task"}, trusted=local)["archive_id"]
+        self.runner.blob = fixtures.context(extra={"v3/README.md": "moved on\n", "v3/src/a.txt": "a\n"})
+        first = self.call("v3_build_task_restore", {"archive_id": name}, trusted=local)
+        again = self.call("v3_build_task_restore", {"archive_id": name}, trusted=local)
+        self.assertEqual((first["restored"], again["restored"], again["task_id"]), (False, False, first["task_id"]))
+        self.assertIn("by hand", again["message"])
 
     def test_crash_between_archive_and_close_finishes_on_next_pass(self):
         tree, key, item = self.begin("crashy-task")

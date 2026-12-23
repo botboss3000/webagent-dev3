@@ -6655,6 +6655,17 @@ class Broker:
         meta = json.loads((folder / "meta.json").read_text())
         if meta.get("restore") == "by hand":
             raise ValueError("Archive " + meta["id"] + " holds raw files (base/ and draft/ beside meta.json): restore it by hand")
+        # One restore per archive while its task is open: a second press (or a retried request) gets the same task.
+        # The whole call runs under the broker lock, so two presses at once cannot both begin a task.
+        if meta.get("restored_as"):
+            current = [item for item in self.work.values() if item["task_id"] == meta["restored_as"] and item["status"] == "open"]
+            if current:
+                applied = meta.get("restored_ok", True)
+                return {"task_id": meta["restored_as"], "status": "open", "restored": applied, "already_restored": True,
+                        "archive_id": meta["id"], "changed_paths": meta.get("changed_paths", [])[:50] if applied else [],
+                        "workspace_path": current[0].get("workspace_path"),
+                        **({} if applied else {"message": "The patch did not apply to current source, so that task is empty. "
+                            "Abandon it and apply " + str(folder / "patch.diff") + " by hand (base: baseline.tar beside it)."})}
         # Archived labels are valid task ids (8-80 of A-Za-z0-9_-); the suffix keeps the new id within 80.
         stem = re.sub(r"[^A-Za-z0-9_-]", "-", meta["task"])[:70]
         existing = {item["task_id"] for item in self.work.values()}
@@ -6664,14 +6675,14 @@ class Broker:
                                            "summary": ("Restored " + meta["task"] + ": " + meta.get("summary", ""))[:200]}})
         tree = Path(begun["workspace_path"]).parent
         result = subprocess.run(["git", "apply", "--binary", str(folder / "patch.diff")], cwd=tree, capture_output=True, timeout=120)
+        meta["restored_as"], meta["restored_ok"] = task_id, result.returncode == 0
+        temporary = folder / "meta.json.tmp"
+        temporary.write_text(json.dumps(meta, indent=1))
+        os.replace(temporary, folder / "meta.json")
         if result.returncode:
             return {"task_id": task_id, "status": "open", "restored": False, "archive_id": meta["id"],
                     "message": "The patch does not apply to current source; the new task is empty. Apply " + str(folder / "patch.diff")
                     + " by hand (base: baseline.tar beside it): " + result.stderr.decode(errors="replace")[:300]}
-        meta["restored_as"] = task_id
-        temporary = folder / "meta.json.tmp"
-        temporary.write_text(json.dumps(meta, indent=1))
-        os.replace(temporary, folder / "meta.json")
         return {"task_id": task_id, "status": "open", "restored": True, "archive_id": meta["id"],
                 "changed_paths": meta.get("changed_paths", [])[:50], "workspace_path": begun["workspace_path"]}
 
