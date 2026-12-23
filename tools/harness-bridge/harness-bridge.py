@@ -1959,6 +1959,9 @@ def cmd_next(session):
         print(render(message, folder))
 
 
+IMITATED = re.compile(r"^\[(?:tool result[^\]\n]*|user|assistant)\][ \t]*$", re.M)
+
+
 def parse_reply(raw, body):
     """Validate a reply against the call's tools and build the chat-completions message."""
     reply = json.loads(raw)
@@ -1974,6 +1977,8 @@ def parse_reply(raw, body):
                       "function": {"name": name, "arguments": json.dumps(arguments)}})
     message = {"role": "assistant", "content": reply.get("content") or ""}
     if calls:
+        # Text beside tool calls that copies the transcript's own labels is invented: no result has arrived yet.
+        message["content"] = IMITATED.split(message["content"], maxsplit=1)[0].rstrip()
         message["tool_calls"] = calls
     return message
 
@@ -2609,7 +2614,7 @@ def claude_command(body, stub):
     # Partial messages stream the reply as it is written, so a stopped call can hand it back.
     command = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                "--system-prompt", AUTO_PROMPT,
-               "--tools", "Read",
+               "--tools", "Read", "--max-turns", "1",
                "--mcp-config", json.dumps(mcp), "--allowedTools", "mcp__harness", "--model", body.get("model", ""),
                *BARE]
     if body.get("reasoning_effort"):
@@ -2617,10 +2622,39 @@ def claude_command(body, stub):
     return command
 
 
-def run_claude(command, prompt, folder):
+# Runs one model message may take when it opens images or calls tools Claude refuses (see run_claude).
+CLAUDE_RUNS = 20
+
+
+def run_claude(command, prompt, folder, stub=None):
+    """One model message from `claude -p`, as its JSON output. The run ends with the message that calls tools
+    (--max-turns 1): WebAgent's results only come with the next prompt, and a model asked to go on before that
+    wrote invented "[tool result …]" text and judged on it (12-23, issue 536). When no call reached WebAgent
+    (the model opened an image itself, or used a name Claude refuses) the same session goes on, because that
+    answer is already there. stub is the folder this run records its calls in, the chat folder by default."""
+    started = time.time()
+    for _ in range(CLAUDE_RUNS):
+        output = run_claude_once(command, prompt, folder)
+        if output.get("subtype") != "error_max_turns" or stub_calls(stub or folder):
+            break
+        kept, skip = [], False
+        for part in command:
+            if skip:
+                skip = False
+            elif part in ("--session-id", "--resume"):
+                skip = True
+            elif part != "--fork-session":
+                kept.append(part)
+        command, prompt = kept + ["--resume", output["session_id"]], "Continue."
+    else:
+        raise RuntimeError(f"claude ran {CLAUDE_RUNS} times without a reply or a WebAgent tool call")
+    output["_started"] = started
+    return output
+
+
+def run_claude_once(command, prompt, folder):
     """Run one `claude -p` in the chat folder (its sessions live under that project); return its JSON output."""
     # Prompt on stdin: a fresh chat's full history exceeds Linux's 128 KiB single-argument limit.
-    started = time.time()
     process = start_harness(command, cwd=folder, env={**os.environ, **CLAUDE_ENV})
     try:
         stdout, stderr = process.communicate(prompt, timeout=HARNESS_SECS)
@@ -2628,7 +2662,7 @@ def run_claude(command, prompt, folder):
         interrupt(process)
         stdout, stderr = process.communicate()
     check_stopped(lambda: stopped_text(stdout, "claude"))
-    output = None
+    output, texts = None, []
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -2638,17 +2672,22 @@ def run_claude(command, prompt, folder):
             continue
         if event.get("type") == "result":
             output = event
+        elif event.get("type") == "assistant":
+            texts += [block.get("text") or "" for block in (event.get("message") or {}).get("content") or []
+                      if block.get("type") == "text"]
         elif event.get("type") == "rate_limit_event":
             claude_limits(event.get("rate_limit_info") or {})
     if output is None:
         if limit_notice(stderr, stdout):
             raise limit_failure("claude", process.returncode, stderr[:300], stdout)
         raise RuntimeError(f"claude failed ({process.returncode}): {stderr[:300]}")
+    if output.get("subtype") == "error_max_turns":
+        # The normal end of a message that calls tools; it carries no result text of its own.
+        output.update(is_error=False, result="\n\n".join(texts))
     if output.get("is_error"):
         if limit_notice(str(output.get("result")), stderr):
             raise limit_failure("claude", process.returncode, str(output.get("result"))[:300], stderr)
         raise RuntimeError(f"claude error: {str(output.get('result'))[:300]}")
-    output["_started"] = started
     return output
 
 
@@ -2705,6 +2744,7 @@ def claude_usage(output, folder=None):
     estimated as one request's: the CLI sums every request of a run (a tool call and the reply after it
     are two), so its total is divided by the run's request count. Checkpoint runs are not the call's
     request and are left out."""
+    # The estimate below sees only the last run of a reply that opened images first; the log covers them all.
     if folder and output.get("session_id") and "_started" in output:
         exact = claude_session_usage(folder, output["session_id"], output["_started"])
         if exact:
@@ -2842,7 +2882,7 @@ def fork_claude(call):
     try:
         (stub / "tools.json").write_text(json.dumps([t["function"] for t in tools_of(body).values()]))
         output = run_claude(claude_command(body, stub) + ["--resume", session, "--fork-session"],
-                            prompt_for(call, delta, False, listed=False, prefix=CLAUDE_TOOL_PREFIX), folder)
+                            prompt_for(call, delta, False, listed=False, prefix=CLAUDE_TOOL_PREFIX), folder, stub)
         calls = stub_calls(stub)
     finally:
         shutil.rmtree(stub, ignore_errors=True)

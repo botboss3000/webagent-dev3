@@ -185,6 +185,11 @@ The server sends bridge calls the same assembled request as a chat-completions b
 paired client (`tools/harness-bridge/harness-bridge.py`, served at `/api/v3/harness-bridge/harness-bridge.py`) turns it into prompts for its own
 harness session, which it resumes while the history only grows.
 
+- One Claude run is one model message (`--max-turns 1` in `claude_command`): it ends at the message that calls
+  tools, because their results only arrive with the next prompt. A model that was asked to go on wrote invented
+  results and judged on them. When no call reached WebAgent (it opened an image itself, or used a tool name Claude
+  refuses), the same session goes on (`run_claude`). For every
+  harness, text beside tool calls that copies the transcript labels (`[tool result …]`) is dropped (`parse_reply`).
 - The snapshot travels in the instructions; on a resumed session a changed instruction text
   is sent to the harness as a text diff.
 - The per-step guidance message is stripped from the recorded history and re-sent only when

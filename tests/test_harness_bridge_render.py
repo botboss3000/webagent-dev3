@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import tempfile
 import types
@@ -35,6 +36,99 @@ class RenderToolNameTests(unittest.TestCase):
 
     def test_other_harnesses_keep_the_bare_name(self):
         self.assertIn("→ build_work({})", bridge.render(CALL, self.folder, full=True))
+
+
+class OneMessagePerCallTests(unittest.TestCase):
+    """WebAgent's tool results come with the next prompt, so a run must end with the message that asks for them."""
+
+    def setUp(self):
+        self.chat = Path(tempfile.mkdtemp())
+
+    def run_claude(self, *runs, stub=None):
+        """Each run is its events; a mcp__harness__ call among them is recorded, as the MCP stub does."""
+        commands, prompts, pending = [], [], list(runs)
+
+        def start(command, **_):
+            commands.append(command)
+            events = pending.pop(0)
+            for event in events:
+                for block in (event.get("message") or {}).get("content") or []:
+                    if str(block.get("name")).startswith("mcp__harness__"):
+                        with open((stub or self.chat) / "calls.jsonl", "a") as log:
+                            log.write(json.dumps({"name": block["name"][len("mcp__harness__"):], "arguments": {}}) + "\n")
+            lines = "\n".join(json.dumps(event) for event in events)
+
+            def communicate(prompt=None, timeout=None):
+                prompts.append(prompt)
+                return lines, ""
+            return types.SimpleNamespace(communicate=communicate, returncode=1)
+        with mock.patch.object(bridge, "start_harness", start), mock.patch.object(bridge, "check_stopped"):
+            command = bridge.claude_command({"model": "m"}, stub or self.chat) + ["--resume", "base", "--fork-session"]
+            return bridge.run_claude(command, "go", self.chat, *([stub] if stub else [])), commands, prompts
+
+    @staticmethod
+    def calls(*names, text=None):
+        """The events of a run that ends at --max-turns after one message calling these tools."""
+        blocks = ([{"type": "text", "text": text}] if text else []) + [{"type": "tool_use", "name": n} for n in names]
+        return [{"type": "assistant", "message": {"content": blocks}},
+                {"type": "result", "subtype": "error_max_turns", "is_error": True, "session_id": "s1"}]
+
+    DONE = [{"type": "result", "subtype": "success", "is_error": False, "result": "A cat.", "session_id": "s1"}]
+
+    def test_a_message_with_tool_calls_ends_the_run_with_its_own_text(self):
+        for names in (["mcp__harness__file_read"], ["Read", "mcp__harness__file_read"]):
+            (self.chat / "calls.jsonl").unlink(missing_ok=True)
+            output, commands, _ = self.run_claude(self.calls(*names, text="I'll read it."))
+            self.assertEqual(len(commands), 1)
+            self.assertEqual(commands[0][commands[0].index("--max-turns") + 1], "1")
+            self.assertEqual((output["result"], output["is_error"]), ("I'll read it.", False))
+            self.assertEqual([c["name"] for c in bridge.stub_calls(self.chat)], ["file_read"])
+
+    def test_without_a_webagent_call_the_model_goes_on_in_the_same_session(self):
+        for name in ("Read", "file_read"):  # an image it opened itself; a bare name Claude refuses
+            output, commands, prompts = self.run_claude(self.calls(name, text="Looking."), self.DONE)
+            self.assertEqual((output["result"], prompts), ("A cat.", ["go", "Continue."]))
+            self.assertEqual(commands[1][-2:], ["--resume", "s1"])
+            self.assertNotIn("--fork-session", commands[1])
+            self.assertEqual(commands[1].count("--resume"), 1)
+
+    def test_a_fork_looks_at_its_own_recorded_calls(self):
+        stub = self.chat / "forks" / "c1"
+        stub.mkdir(parents=True)
+        _, commands, _ = self.run_claude(self.calls("mcp__harness__file_read"), stub=stub)
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(bridge.stub_calls(self.chat), [])
+
+    def test_a_fork_call_passes_its_stub_folder(self):
+        seen = []
+
+        def run(command, prompt, folder, stub=None):
+            seen.append((folder, stub))
+            raise RuntimeError("enough")
+        call = {"id": "c9", "session": "s", "body": {"model": "m"}}
+        with mock.patch.object(bridge, "run_claude", run), \
+                mock.patch.object(bridge, "fork_delta", return_value=(self.chat, {"claude_session": "base"}, {})), \
+                mock.patch.object(bridge, "fork_plan", return_value={}), mock.patch.object(bridge, "prompt_for"):
+            with self.assertRaisesRegex(RuntimeError, "enough"):
+                bridge.fork_claude(call)
+        self.assertEqual(seen, [(self.chat, self.chat / "forks" / "c9")])
+
+    def test_runs_without_a_reply_or_a_call_fail_instead_of_ending_half_way(self):
+        for name in ("Read", "file_read"):
+            with self.assertRaisesRegex(RuntimeError, "without a reply"):
+                self.run_claude(*[self.calls(name, text="Half")] * bridge.CLAUDE_RUNS)
+
+    def test_other_failures_still_raise(self):
+        with self.assertRaisesRegex(RuntimeError, "claude error"):
+            self.run_claude([{"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "x"}])
+
+    def test_invented_results_beside_tool_calls_are_dropped_and_a_final_answer_is_kept(self):
+        body = {"tools": [{"type": "function", "function": {"name": "file_read"}}]}
+        text = "Reading it.\n\n[user]\n[tool result call_1]\n{\"made\": \"up\"}"
+        calls = [{"name": "file_read", "arguments": {}}]
+        reply = bridge.parse_reply(json.dumps({"content": text, "tool_calls": calls}), body)
+        self.assertEqual(reply["content"], "Reading it.")
+        self.assertEqual(bridge.parse_reply(json.dumps({"content": text}), body)["content"], text)
 
 
 if __name__ == "__main__":
