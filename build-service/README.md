@@ -2242,6 +2242,25 @@ fill completes scans inside the request. Each full scan also saves the index bes
 other-folder file falls back to the scan (12-21 group K: the cold scan held the lock 30 s after each restart). (12-21: the rescan inside heartbeats held the lock
 2-37 s; the cold scan after a restart parses all ~207,000 records.)
 
+Faults and restarts (#409). An unexpected exception (not a refusal) no longer leaves its record
+`pending`: it is written `failed` with the error type and first line, and a replay of the same
+request (same `request_id` and arguments) runs it again. Only a rebase whose draft swap may be partial
+stays `pending`. A rebase saves its target in the work item (`rebase_pending`) before the swap and the
+new base before removing the old tree; a failed removal of the old tree is logged and not fatal. At
+startup `Scheduler.reconcile_pending` settles the pending records the journal index names (never a full
+journal read; with no saved index it waits for the out-of-lock `journal_rescan`):
+heartbeat -> abandoned; rebase -> done when the draft was swapped (finishing the work item), interrupted
+when nothing was swapped, kept pending when unclear; any other store action -> done only when its store
+receipt exists, otherwise kept pending. A pending record of a task that ended (abandoned or complete, no
+claims left) is marked `closed` ("task ended, outcome unknown", all fields kept) at startup and when the task
+ends; it no longer fences the key, and a replay of its request_id is refused, never answered as done. A rebase
+refuses while its draft tree is missing or an old `.premerge` copy its item cannot prove finished is left. The read-only schedule action `{"action":"pending_requests"}`
+(administrator; `"backlog":true` reads every record, ~207,000 files and about a minute, outside the broker
+lock) lists what it would do. A request refused because an
+earlier one is pending names it: request_id, action, age and the fence it was sent with, and says to replay
+it unchanged. `broker-cycle.py` replays only its own pending `<task>-rebase-<n>` once. `serve()` logs
+unexpected exceptions with type and code location to broker-error.log, without request content.
+
 The Builds dashboard (`v3_build_dashboard`) is built outside the broker lock by one caller
 at a time and shared for `READ_CACHE_SECONDS`; it takes the broker lock only while it
 copies broker state (job views, work items, leftovers, queue hold, parked jobs, the
@@ -3415,6 +3434,18 @@ It is a release request made early, so:
   mode); otherwise the check is refused with that reason. The app's renewal pass re-checks that authority, so a
   change revokes the check and nothing is released.
 
+#### Which check finish --if-checked relies on (#420)
+
+Per check kind (`check_task`): a red result on these inputs blocks the finish only when it is newer than that kind's
+newest pass; a newer red still wins. A `ui_test` pass counts only as a full selection; kinds never outweigh each other.
+A pass outweighs a red check only when it covers at least what the red one ran: same feature profile, the same or
+more `check_parts`, and for `test_filter`, `python_test_selection` and `ui_test_selection` a full run, a superset
+list or an equal value; a lighter pass never hides a failure. Cancelled, stale and interrupted checks count as
+neither, and so does a setup or infrastructure failure that named no failing test (`failure_kind` input-drift or
+authority with `failing_tests` empty), older or newer than the pass. `contract` (the catch-all, where a clippy or
+unmarked compile error lands) and `dependency` (a change's own new crate can cause it) stay red. `evidence_choice`
+names the check relied on (`job_id`) and any older red checks it outweighed (`outweighed_failed`).
+
 ### Early release work (trial, off by default)
 
 Why it is off and what was measured: `docs/switched-off-build-features.md`, "Early release work beside a check".
@@ -3712,3 +3743,30 @@ answer as `broker_failures`, the read the app's alert watch already makes; no me
 wake on them. A note wake says that the job is still running and that the wake is not its outcome (12-22: three monitors
 exited on old install notices while their releases ran). A check with `then_release` and `check=combined` must have a
 `compile:core` part. It is refused at request time (#399), so it never runs to the end and is refused afterwards.
+
+## Re-merge folders of ended tasks (#414)
+
+Live re-merges work in `coordination/trees/<key>.remerge` and `.premerge`, and an interrupted one can leave them
+behind (36 MB each). `artifact_prune.py --merge-folders` also removes those of ended tasks (abandoned, or closed with
+a finished release) past the same grace age. It removes a folder only when every file is generated `__pycache__`
+output (`.pyc`/`.pyo` in `__pycache__`) or a blob that the checkout's Git object store already holds (known to Git, not necessarily reachable from a commit). Special files (FIFOs, devices) keep the folder and are never opened in a blocking way. A folder with any other file, a link or an unreadable file is
+kept, and listed with the reason (`kept_merge_folders`). Without `--apply` it only prints `would remove` lines.
+
+**Not active on the host.** Every broker install copies `artifact_prune.py` to `/usr/local/sbin/v3-artifact-prune`
+(lifecycle.py), but `webagent-dev-artifact-prune.service` runs only `--apply`. The rule stays off until the user adds
+`--merge-folders` to that unit, which is a host change.
+
+## Failing tests the change did not cause (#476)
+
+A finished job with `failing_tests` also gets two lists when they were measured, in its record and
+in every job view (the agent view drops them like other fields, before the reason head, when it
+runs over its size budget): `failing_on_published`, the failing tests that also fail
+on the published base (`rust_test_base`), and `passed_alone`, those that passed when rerun on their
+own (`rust_test_rerun`, likely flaky). Each name is byte-identical to its entry in `failing_tests`
+and in the same order, and both are cut at 20 like it (`test_fault_lists`); in practice at most 10, as the base comparison and
+rerun measure the first `BASE_TEST_COMPARE_LIMIT` names. An empty or absent list
+means not measured. A refused request's `error_kind` is set by its raise site when it knows it:
+a private draft edit whose `old_text` matched nothing is `old_text_not_found`, one that matched
+several times `ambiguous_match` (the Rust worker's own `file_edit` still names a zero match
+`ambiguous_match`). Otherwise the kind is read from the message and the answer carries
+`kind_guessed: true`, so readers may count it but should not key repeated errors on it.

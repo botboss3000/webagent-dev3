@@ -600,12 +600,8 @@ def source_text_bound(action, path, size):
                       % (action, SOURCE_TEXT_LIMIT // 1024 ** 2, SOURCE_TEXT_LIMIT, path, size))
 
 
-def glob_filter(pattern, scope):
-    """Whether a source-relative path matches file_glob, by the published search's rules: the whole path, its name or
-    its part below scope; * also crosses /, dir/**/x includes dir/x, and {a,b} braces are alternatives."""
-    import fnmatch
-    if not isinstance(pattern, str) or not 1 <= len(pattern) <= 200 or any(ord(c) < 32 or c == "\\" for c in pattern):
-        raise ValueError("file_glob must be a 1-200 character file name or path pattern")
+def brace_patterns(pattern, field):
+    """The patterns a glob names: {a,b} braces are alternatives, at most 64 in all."""
     patterns = [pattern]
     while any(re.search(r"\{[^{}]*\}", p) for p in patterns):
         grown = []
@@ -614,8 +610,17 @@ def glob_filter(pattern, scope):
             grown += [p[:brace.start()] + part + p[brace.end():] for part in brace.group(1).split(",")] if brace else [p]
         patterns = grown
         if len(patterns) > 64:
-            raise ValueError("file_glob braces expand to more than 64 patterns")
-    patterns = {q for p in patterns for q in (p, p.replace("**/", ""))}
+            raise ValueError("%s braces expand to more than 64 patterns" % field)
+    return patterns
+
+
+def glob_filter(pattern, scope):
+    """Whether a source-relative path matches file_glob, by the published search's rules: the whole path, its name or
+    its part below scope; * also crosses /, dir/**/x includes dir/x, and {a,b} braces are alternatives."""
+    import fnmatch
+    if not isinstance(pattern, str) or not 1 <= len(pattern) <= 200 or any(ord(c) < 32 or c == "\\" for c in pattern):
+        raise ValueError("file_glob must be a 1-200 character file name or path pattern")
+    patterns = {q for p in brace_patterns(pattern, "file_glob") for q in (p, p.replace("**/", ""))}
 
     def matches(path):
         below = path.removeprefix(scope).lstrip("/") if scope else path
@@ -735,6 +740,20 @@ QUEUED_CHECK_SECONDS = 4 * 3600
 # limit a running check may go before its pending release ends by the clock (the check is taken as lost).
 THEN_RELEASE_KINDS = ("test", "check", "combined", "ui_test")
 THEN_RELEASE_GRACE_SECONDS = 300
+
+
+class KindedError(ValueError):
+    """A refusal whose raise site knows its kind (`error_kind`), so it is never guessed from the text."""
+
+    def __init__(self, message, kind):
+        super().__init__(message)
+        self.error_kind = kind
+
+
+def rejection_kind_guessed(error):
+    """True when [`rejection_kind`] has to guess the kind from the message (#476): the raise site set none."""
+    explicit = getattr(error, "error_kind", None)
+    return not (isinstance(explicit, str) and explicit)
 
 
 def rejection_kind(error, text):
@@ -1287,6 +1306,31 @@ def failure_fields(error,limit=20):
             line=(type(error).__name__+" at "+Path(frame.filename).name+":"+str(frame.lineno)+" in "+frame.name+": "+text)[:500]
     return {"failure_kind":kind,"failing_tests":tests[:limit],"failure_line":line}
 
+TEST_FAULT_LIMIT = 20
+
+
+def test_fault_lists(job):
+    """#476: which of a failed job's `failing_tests` are not the change's doing, as two lists of the
+    same names (byte-identical entries of `failing_tests`, in its order, cut like it at 20):
+    `failing_on_published` also fail on the published base (`rust_test_base`), `passed_alone`
+    passed when rerun on their own (`rust_test_rerun`, likely flaky). Empty lists are left out:
+    absent means not measured. The outcome records key tests by the runner's own name; a
+    `failing_tests` entry is matched exactly, else by that name cut to the entry's 160 chars."""
+    tests = [name for name in job.get("failing_tests") or [] if isinstance(name, str)][:TEST_FAULT_LIMIT]
+
+    def outcome(record, name):
+        found = (record or {}).get("tests") if isinstance(record, dict) else None
+        if not isinstance(found, dict):
+            return None
+        if name in found:
+            return found[name]
+        return next((value for key, value in found.items() if isinstance(key, str) and key[:160] == name), None)
+
+    lists = {"failing_on_published": [name for name in tests if outcome(job.get("rust_test_base"), name) == "failed"],
+             "passed_alone": [name for name in tests if outcome(job.get("rust_test_rerun"), name) == "passed"]}
+    return {key: value for key, value in lists.items() if value}
+
+
 def bounded_text(raw, limit):
     """The last bytes of a stored log, decoded and trimmed so the text never exceeds the byte limit."""
     text = raw[-limit:].decode("utf-8", "replace")
@@ -1627,8 +1671,9 @@ def text_edit_span(before, label, old, new, notes):
         at = before.index(old)
         return at, at + len(old), new
     if matches > 1:
-        raise ValueError("%s must match exactly once but matched %d times; no edit was applied. "
-                         "Add surrounding lines to old_text until it matches only once" % (label, matches))
+        raise KindedError("%s must match exactly once but matched %d times; no edit was applied. "
+                          "Add surrounding lines to old_text until it matches only once" % (label, matches),
+                          "ambiguous_match")
     plain = unescaped_once(old)
     if plain != old and before.count(plain) == 1:
         at = before.index(plain)
@@ -1639,9 +1684,10 @@ def text_edit_span(before, label, old, new, notes):
     if span is not None:
         notes.append("%s matched only when leading and trailing spaces were ignored" % label)
         return span[0], span[1], new
-    raise ValueError("%s must match exactly once but matched 0 times; no edit was applied. "
-                     "Reread the file and copy old_text exactly, including whitespace.%s%s"
-                     % (label, closest_line_hint(before, old), LINE_EDIT_HINT))
+    # Its own kind (#476): the nearest-line hint quotes file text, which must not decide the kind.
+    raise KindedError("%s must match exactly once but matched 0 times; no edit was applied. "
+                      "Reread the file and copy old_text exactly, including whitespace.%s%s"
+                      % (label, closest_line_hint(before, old), LINE_EDIT_HINT), "old_text_not_found")
 
 
 def line_edit_span(before, label, edit, hashed):
@@ -5676,6 +5722,9 @@ class Broker:
     def _save(self, job):
         """A state save: the snapshot, then its synced write, before the caller replies. Callers that change state hold
         the broker lock, so the snapshot is a whole state."""
+        if job.get("status") in FINAL_JOB_STATUSES and job.get("failing_tests"):
+            # The job record keeps them too (#476), not only the view.
+            job.update(test_fault_lists(job))
         data, sequence = Broker._job_snapshot(self, job)
         Broker._write_job(self, job, data, sequence, sync_directory=True)
         Broker.dashboard_changed(self, job)
@@ -8606,6 +8655,8 @@ class Broker:
         self._save_work()
         try: self._lifecycle().leave_install_queue(self.state, item.get("key") or "")
         except Exception as error: broker_log("install queue leave failed: " + type(error).__name__)  # noqa: BLE001
+        try: self.scheduler.close_ended(item.get("key") or "")
+        except Exception as error: broker_log("closing ended task records failed: " + type(error).__name__)  # noqa: BLE001
     def _lifecycle(self):
         """The installed lifecycle.py (install lineage, trial and rollback rules), loaded once."""
         if getattr(self,"_lifecycle_module",None) is None:
@@ -9967,9 +10018,13 @@ class Broker:
         for key in ("publication_wait","resource_waiting"):
             if view.get(key,{}).get("state","waiting")=="waiting"and view.get(key,{}).get("since"):
                 view[key]={**view[key],"elapsed_seconds":round(max(0,time.time()-view[key]["since"]),3)}
-        for key in ("failure_kind", "failing_tests", "failure_line"):
-            if job.get(key):
-                view[key] = scrub(job[key], self.runner.secrets) if isinstance(job[key], str) else [scrub(name, self.runner.secrets) for name in job[key]]
+        # #476: the failing tests the change did not cause, as the same names as failing_tests.
+        found = {**job, **test_fault_lists(job)}
+        for key in ("failure_kind", "failing_tests", "failure_line", "failing_on_published", "passed_alone"):
+            if found.get(key):
+                # Not `raw`: that name holds the log bytes this view reads below.
+                value = found[key]
+                view[key] = scrub(value, self.runner.secrets) if isinstance(value, str) else [scrub(name, self.runner.secrets) for name in value]
         if "reason" in job:
             # Compiler failures are at the end of a bounded build transcript.
             reason = scrub(job["reason"], self.runner.secrets).encode("utf-8")[-4096:].decode("utf-8", "ignore")
@@ -12152,11 +12207,21 @@ class Broker:
                                        + lines + ". Your draft is unchanged; edit those lines so they hold the released version plus your change.",
                                        # #385: a suspended task's chat is not woken for each overlapping release; it reads this on return.
                                        passive=self._suspended(other))
+                    with self.lock:
+                        self._move_queued_checks(other, tree, item, "the release of task " + item["task_id"]
+                                                 + " changed the same lines as the draft")
                     continue
                 if not self._remerge_still_open(other, tree, fingerprint):
+                    if other.get("status") == "open" and self._draft_fingerprint(tree) != fingerprint:
+                        with self.lock:
+                            self._move_queued_checks(other, tree, item, "the draft changed while the release of task "
+                                                     + item["task_id"] + " was merged into it")
                     continue
                 # Built beside the tree, unlocked; only the re-check and the two renames take the broker lock.
                 staged, previous = self._stage_draft_base(tree, merged, live, checkout), None
+                # #451/#474: the merged draft's digest, computed here so the lock never reads the task tree. A wrong
+                # value only ends a moved check as stale (_restore_queued_check snapshots the draft at its turn).
+                merged_digest = context_digest(self.scheduler_preserve_inspection(merged, tree))[0]
                 try:
                     with self.lock:
                         held = time.monotonic()
@@ -12172,6 +12237,7 @@ class Broker:
                             staged = None
                             other["base_inputs_sha256"] = context_digest(live)[0]
                             drafts[other["task_id"]] = changed
+                            self._move_queued_checks(other, tree, item, new=merged_digest)
                         finally:
                             holds.append(time.monotonic() - held)
                 finally:
@@ -12195,6 +12261,33 @@ class Broker:
                     self._draft_notice(target, "Automatic: open task " + peer + " also changes " + ", ".join(shared[:6])
                                        + ". Both drafts merge at release when their lines differ; coordinate on the board if you change the same lines.",
                                        passive=True)
+
+    def _move_queued_checks(self, other, tree, item, why=None, new=None):
+        """#451, under the broker lock: a check of this draft that is queued and not started follows a re-merge. After a
+        clean merge with the owner's bytes unchanged (why None) it moves to the merged inputs, with its release-when-passed
+        (_restore_queued_check rebuilds it from the draft at its turn; new is the merged digest, computed before the
+        lock); otherwise it ends now with one note saying why."""
+        queued = [j for j in self.jobs.values() if j.get("operation") == "check" and j.get("status") == "queued"
+                  and j.get("ownership_id") == other.get("key") and scheduler_module.never_started(j)]
+        if not queued:
+            return
+        for job in queued:
+            self.check_runs.pop(job["job_id"], None)
+            if why is None:
+                job.setdefault("moved_inputs", []).append({"from": job.get("inputs_sha256"), "to": new, "at": time.time(),
+                                                           "release_task": item["task_id"]})
+                job["inputs_sha256"] = new
+                self._save(job)
+                continue
+            self.job_cancellations.get(job["job_id"], threading.Event()).set()
+            job.update(status="cancelled", phase="finished", finished_at=time.time(),
+                       reason="check ended before it started: " + why + "; nothing ran, run the check again")
+            self._save(job)
+            if (other.get("then_release") or {}).get("check") == job["job_id"]:
+                self._then_release_end(other, "not released: " + why + " before its check started", note=True)
+            else:
+                self._draft_notice(other, "Automatic: queued check " + job["job_id"][:8] + " ended before it started: " + why
+                                   + ". Nothing ran; run the check again on the draft.")
 
     # Replace a draft tree with its merged files and make the live release its new base.
     def _remerge_still_open(self, other, tree, fingerprint):
@@ -12222,8 +12315,14 @@ class Broker:
                         pending.append(entry.path)
         return hashlib.sha256(repr(sorted(rows)).encode()).hexdigest()
 
-    def _swap_draft_base(self, tree, merged, live, checkout=None):
-        shutil.rmtree(self._install_draft_base(tree, self._stage_draft_base(tree, merged, live, checkout)))
+    @staticmethod
+    def _drop_old_base(previous):
+        # #409: the swap and the item are already saved, so a failed cleanup must not fail the rebase (its journal record
+        # stayed pending and fenced the task). The next swap removes a leftover .premerge first.
+        try:
+            shutil.rmtree(previous)
+        except OSError as error:
+            broker_log("rebase: old draft tree not removed (" + type(error).__name__ + "): " + str(previous))
 
     def _stage_draft_base(self, tree, merged, live, checkout=None):
         """The merged draft and its new baseline, built beside the tree (the slow part; no lock needed)."""
@@ -12251,6 +12350,10 @@ class Broker:
     def rebase_draft(self, item, keep_draft=(), take_live=(), revert=()):
         self._then_release_frozen(item, "A rebase")
         tree = Path(item["workspace_path"]).parent
+        if not tree.exists():
+            # A stop between the swap's two renames leaves only .premerge/.remerge: never rebase (or unfence) that.
+            raise ValueError("Rebase refused: the draft tree " + tree.name + " is missing (a rebase may have stopped mid-swap); "
+                             "an operator must restore it from its .premerge or .remerge copy")
         named = lambda paths: {"v3/" + p.removeprefix("v3/").lstrip("/") for p in paths}
         keep_draft, take_live, revert = named(keep_draft), named(take_live), named(revert)
         try:
@@ -12309,19 +12412,65 @@ class Broker:
         return self._rebased(item, tree, merged, live, checkout, dropped)
 
     def _rebased(self, item, tree, merged, live, checkout, dropped):
-        self._swap_draft_base(tree, merged, live, checkout)
         onto = context_digest(live)[0]
-        item["base_inputs_sha256"] = onto
-        item.pop("checks_carried", None)
-        item["rebased"] = {"rebased": True, "rebased_onto": onto,
-                           "check_evidence": "stale: earlier check results ran on a different base; check again"}
+        # A .premerge left by a failed cleanup would make an interrupted staging read as swapped (settle_pending).
+        leftover = tree.parent / (tree.name + ".premerge")
+        if leftover.exists():
+            # Only the old tree of a swap this item recorded as finished (its base is that swap's target) is removed.
+            done = item.get("rebased") or {}
+            # It is also a finished swap's when nothing is unsettled: no rebase_pending marker (this broker saves it before
+            # staging and clears it only once the swap is saved) and no pending journal record of this task other than
+            # this request (an older broker's cut-off rebase stays pending). A later clean re-merge resets the base, so
+            # the first test alone refused every later rebase after one failed cleanup.
+            # This request's own record counts only when this broker wrote it (marker_first): a replay of an older
+            # broker's cut-off rebase (it swapped before saving the task, so its base and `rebased` still read as the
+            # earlier finished swap) may find the .premerge holding the only unswapped copy; it is never removed then.
+            try:
+                fence = self.scheduler.pending(item["key"])
+            except Exception:  # noqa: BLE001 - unknown is not settled
+                fence = False
+            own = fence is not None and fence == item.get("rebase_request")
+            unmarked = own and not (self.scheduler.pending_record(item["key"], fence) or {}).get("marker_first")
+            settled = bool(done.get("rebased")) and (fence is None or own)
+            if not item.get("rebase_pending") and not unmarked and (settled or done.get("rebased_onto") and done["rebased_onto"] == item.get("base_inputs_sha256")):
+                self._drop_old_base(leftover)
+            if leftover.exists():
+                raise ValueError("Rebase refused: an old draft copy " + leftover.name + " is left from an earlier rebase this task "
+                                 "cannot confirm finished; check and remove it, then send the rebase again with a new request_id (this one is recorded as refused)")
+        # #409: the target is saved before the swap and the item finished before the old tree goes, so a restart at any
+        # point can tell a swapped draft from an untouched one (Scheduler.reconcile_pending).
+        item["rebase_pending"] = {"onto": onto, "request_id": item.pop("rebase_request", None)}
         self._save_work()
+        try:
+            staged = self._stage_draft_base(tree, merged, live, checkout)
+        except BaseException:  # nothing swapped yet: the draft is untouched
+            item.pop("rebase_pending", None)
+            self._save_work()
+            raise
+        previous = self._install_draft_base(tree, staged)  # a failure here keeps rebase_pending: the swap may be partial
+        self.finish_rebase(item)
+        self._drop_old_base(previous)
         reply = {"status": "rebased", "rebased_onto": onto, "check_evidence": "stale"}
         if dropped:
             reply["deleted_changed"] = dropped[:20]
             reply["message"] = ("The draft still deletes " + ", ".join(dropped[:10]) + ", which current source changed after the "
                                 "draft began; the delete is kept. Restore a file in the draft if its new content should stay.")
         return reply
+
+    def finish_rebase(self, item):
+        """Record a swapped draft's new base (also called by the startup reconcile for a swap a restart cut short)."""
+        pending = item["rebase_pending"]
+        onto = pending["onto"]
+        item["base_inputs_sha256"] = onto
+        item.pop("checks_carried", None)
+        item["rebased"] = {"rebased": True, "rebased_onto": onto, "request_id": pending.get("request_id"),
+                           "check_evidence": "stale: earlier check results ran on a different base; check again"}
+        item.pop("rebase_pending")
+        try:
+            self._save_work()
+        except BaseException:  # unsaved: keep the marker so the journal record stays pending and fencing
+            item["rebase_pending"] = pending
+            raise
 
     def _carry_checks(self, other, item, released, changed, draft):
         """Scoped re-check after a clean re-merge: keep the draft's earlier check when the landed and draft crates are independent."""
@@ -12445,7 +12594,7 @@ class Broker:
             run = job["closeout_runs"] = job.get("closeout_runs", 0) + 1
             # A live heartbeat can move the revision between the read and the release; reread and retry.
             for attempt in range(5):
-                row = next(r for r in self.scheduler.store.list() if r["id"] == item["key"])
+                row = self.scheduler.store.get(item["key"])
                 try:
                     result = self.handle({"id": str(uuid.uuid4()), "name": "build_work", "workspace": job["workspace"], "trusted": trusted,
                                           "arguments": {"action": "release_claims", "task_id": item["task_id"], "scopes": row["scopes"],
@@ -13855,6 +14004,8 @@ class Broker:
         item.pop("ownership_inputs_sha256",None);self._save_work()
         self.scheduler.notify_waiters(item["task_id"],args.get("scopes"),args.get("reason"))
         self.scheduler.write_record(path,{**record,"state":"done","result":result})
+        try:self.scheduler.close_ended(item["key"])
+        except Exception as error:broker_log("closing ended task records failed: "+type(error).__name__)  # noqa: BLE001
         self._start_next()
         return result
 
@@ -15868,6 +16019,15 @@ class Broker:
 
     def handle(self, request):
         """Answer one broker request; finish and check replies name an uncertain release holding the queue."""
+        args = request.get("arguments")
+        if (request.get("name") in {"build_work", "v3_build_work"} and isinstance(args, dict)
+                and args.get("action") == "pending_requests" and args.get("backlog") is True):
+            # #409: the backlog listing reads every journal record (~207,000, about a minute): never under the broker lock.
+            if not self.administrator(request.get("trusted") or {}):
+                raise PermissionError("Administrator required")
+            if set(args) - {"action", "backlog"}:
+                raise ValueError("pending_requests takes only backlog")
+            return {"pending": self.scheduler.reconcile_pending(dry_run=True, backlog=True)}
         self._preflight_prewarm(request)
         outer = getattr(_PERF_LOCAL, "active", None)
         try:
@@ -16427,9 +16587,10 @@ class Broker:
                 pattern = args.get("pattern")
                 if pattern is not None:
                     # A pattern lists matching files at any depth below path, by whole file name.
-                    if not isinstance(pattern, str) or not 1 <= len(pattern) <= 200:
-                        raise ValueError("source list pattern must be a 1-200 character glob")
+                    if not isinstance(pattern, str) or not 1 <= len(pattern) <= 1000:
+                        raise ValueError("source list pattern must be a 1-1000 character glob")
                     import fnmatch
+                    names = brace_patterns(pattern, "source list pattern")
                     entries, scanned = [], 0
                     for child in source.rglob("*"):
                         scanned += 1
@@ -16437,7 +16598,8 @@ class Broker:
                             raise ValueError("source list pattern scan exceeds the 200000-entry bound; narrow path")
                         relative = child.relative_to(source_root).as_posix()
                         segments = relative.split("/")
-                        if (child.is_symlink() or not child.is_file() or not fnmatch.fnmatchcase(child.name, pattern)
+                        if (child.is_symlink() or not child.is_file()
+                                or not any(fnmatch.fnmatchcase(child.name, name) for name in names)
                                 or (not parts and segments[0] not in SOURCE_LIST_DIRS | SOURCE_LIST_FILES)
                                 or any(s in (".git", "target", "node_modules", "__pycache__") for s in segments)
                                 or not re.fullmatch(r"[A-Za-z0-9_./-]{1,240}", relative)):
@@ -17410,18 +17572,63 @@ class Broker:
                                                    (folder / "baseline.tar").read_bytes(), context_digest, allow_empty=True)
                     rust_changed = any(scheduler_module.rust_path(p) for p in planned)
                     def red(j):
-                        """A test or page result that failed on exactly these inputs."""
+                        """A test or page result that failed on exactly these inputs (a stopped check is neither red nor
+                        green, and a setup or infrastructure failure that named no failing test is not red: only input-drift and authority,
+                        never contract, the catch-all a clippy or unmarked compile error falls to, nor dependency, which a
+                        change's own new crate can cause)."""
                         ui = j.get("ui_test_result") or {}
-                        return (j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))
-                                and ((j.get("status") == "failed" and not check_stopped_before_work(j))
+                        return (j.get("status") not in ("cancelled", "stale", "interrupted")
+                                and j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))
+                                and ((j.get("status") == "failed" and not check_stopped_before_work(j)
+                                      and not (j.get("failure_kind") in ("input-drift", "authority") and not j.get("failing_tests")))
                                      or (j.get("rust_tests") or {}).get("status") == "failed"
                                      or (j.get("check_task") == "ui_test" and ui.get("status") == "failed")
                                      or any(r.get("status") == "failed" for r in j.get("check_parts_result") or [])))
                     try:
                         if not latest and not own:
                             refused("this task has no check job.", "Run check=test or check=ui_test for these inputs, then finish --if-checked.")
-                        # A known red result on these exact inputs is never outweighed by an older pass (review 12-22).
-                        failed_here = sorted((j for j in own if red(j)), key=lambda j: -(j.get("created_at") or 0))
+                        # #420: per check kind, a red result on these inputs blocks only when it is newer than that kind's
+                        # newest pass (a ui_test pass counts only as a full selection); a newer red still wins (review 12-22).
+                        def green(j):
+                            if red(j):
+                                return False
+                            try:
+                                qualify(j)
+                            except ValueError:
+                                return False
+                            return True
+                        def wider(passed, failed):
+                            """A pass's selection covers the failure's: a full run (none) covers any; lists by superset;
+                            anything else only when equal. Unknown shapes do not cover."""
+                            if not passed:
+                                return True
+                            if not failed:
+                                return False
+                            if isinstance(passed, (list, tuple)) and isinstance(failed, (list, tuple)):
+                                try:
+                                    return set(map(str, passed)) >= set(map(str, failed))
+                                except TypeError:
+                                    return False
+                            return passed == failed
+
+                        def covers(passed, failed):
+                            """Review 12-23: a lighter pass (fewer parts or a narrower test selection) never hides a failure."""
+                            if passed.get("check_task") != failed.get("check_task"):
+                                return False
+                            if (passed.get("feature_profile") or "default") != (failed.get("feature_profile") or "default"):
+                                return False
+                            try:
+                                if not set(passed.get("check_parts") or ()) >= set(failed.get("check_parts") or ()):
+                                    return False
+                            except TypeError:
+                                return False
+                            return all(wider(passed.get(key), failed.get(key))
+                                       for key in ("test_filter", "python_test_selection", "ui_test_selection"))
+
+                        passes = [j for j in own if green(j)]
+                        outweighed = [j["job_id"] for j in own if red(j) and any(
+                            (p.get("created_at") or 0) > (j.get("created_at") or 0) and covers(p, j) for p in passes)]
+                        failed_here = sorted((j for j in own if red(j) and j["job_id"] not in outweighed), key=lambda j: -(j.get("created_at") or 0))
                         if failed_here:
                             refused("check " + str(failed_here[0].get("job_id"))[:8] + " (" + str(failed_here[0].get("check_task"))
                                     + ") failed on these inputs.", "Fix the failures and run the check again, then finish --if-checked.")
@@ -17457,7 +17664,9 @@ class Broker:
                         if strict or soft:
                             evidence_choice = {"source": "if_checked" if strict else "if_checked_default",
                                                "job_id": check_job["job_id"], "check_task": check_evidence["check_task"],
-                                               "route": check_evidence["route"]}
+                                               "route": check_evidence["route"],
+                                               # #420: older red checks a newer pass of the same kind outweighed.
+                                               **({"outweighed_failed": outweighed[:10]} if outweighed else {})}
                         else:
                             evidence_choice = {"source": "none", "reason": "finish was sent without if_checked; check "
                                                + check_job["job_id"][:8] + " would have qualified"}
@@ -18908,10 +19117,18 @@ async def serve(broker, listener):
                                *(now - before for now, before in zip(_process_io(), (read, written))), action=action)
             response = {"id": request.get("id"), "status": "success", "output": result}
         except Exception as error:
+            if not isinstance(error, (ValueError, PermissionError)):
+                # #409: an unexpected fault left no trace; log its type and the last build-service frame, no request content.
+                frames = [f for f in traceback.extract_tb(error.__traceback__) if Path(f.filename).parent == Path(__file__).parent] or traceback.extract_tb(error.__traceback__)
+                where = (Path(frames[-1].filename).name + ":" + frames[-1].name + ":" + str(frames[-1].lineno)) if frames else "?"
+                broker_log("unexpected broker error " + type(error).__name__ + " at " + where)
             details = getattr(error, "details", scrub(str(error), broker.runner.secrets))
             response = {"id": request.get("id") if isinstance(request, dict) else None,
                         "status": "failed", "output": details,
-                        "error_kind": rejection_kind(error, details)}
+                        "error_kind": rejection_kind(error, details),
+                        # A kind read from the message text is a guess (#476); readers may count it but
+                        # should not key repeated errors on it.
+                        **({"kind_guessed": True} if rejection_kind_guessed(error) else {})}
             if getattr(error, "no_effect", False):
                 # The raise site proved nothing changed, so a repeat is not a duplicate.
                 response["no_effect"] = True

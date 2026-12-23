@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """V3-only development artifact retention. Never operates Docker resources."""
-import argparse, fcntl, hashlib, json, os, pathlib, re, shutil, subprocess, time
+import argparse, fcntl, hashlib, json, os, pathlib, re, shutil, stat, subprocess, time
 ROOT = pathlib.Path("/home/ar/webagent-dev3/build-jobs")
 PIN = "4f605f3b-4444-4447-a511-3a9d4b9677df"
 AGE = 7200
@@ -60,7 +60,60 @@ def status(root, reason):
     new={"checked_at":now,"last_ran_at":now if ok else old.get("last_ran_at"),"deferred_since":None if ok else since,"reason":reason}
     if not ok and now-since>=STALL_WARN:print("warning: pruning deferred for %.1f h: %s"%((now-since)/3600,reason))
     tmp=path.with_suffix(".new");tmp.write_text(json.dumps(new)+"\n");os.replace(tmp,path)
-def plan(root, items, jobs, mounts, now, grace=604800):
+# #414: re-merge working copies (trees/<key>.remerge, .premerge) of ended tasks. Off unless --merge-folders is given
+# (the service unit passes only --apply): a folder goes only when every file is generated (__pycache__) or a blob Git
+# object store already holds (a blob Git knows, not necessarily reachable from a commit); anything else, a link, a
+# special file or an unreadable file keeps the folder and it is listed with the reason.
+MERGE_SUFFIXES = (".remerge", ".premerge")
+CHECKOUT = ROOT.parent / "code"
+def blob_id(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+def file_blob_id(full):
+    """The Git blob id of a regular file, read in chunks without following a link or blocking on a FIFO."""
+    fd=os.open(full,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):raise OSError("not a regular file")
+        digest=hashlib.sha1(b"blob %d\0" % info.st_size)
+        while chunk:=os.read(fd,1<<20):digest.update(chunk)
+        return digest.hexdigest()
+    finally:os.close(fd)
+_REACHABLE=None
+def git_reachable():
+    """Every object id reachable from a ref (one `git rev-list --objects --all` per run, cached): a blob only in the
+    object store and in no commit can be removed by gc, so it does not make a file regenerable. Empty when Git cannot
+    be asked."""
+    global _REACHABLE
+    if _REACHABLE is None:
+        try:out=subprocess.run(["git","-c","safe.directory=*","-C",str(CHECKOUT),"rev-list","--objects","--all"],
+                                capture_output=True,text=True,timeout=300,check=True).stdout
+        except (OSError,subprocess.SubprocessError):
+            # Cached for the rest of the run (up to 300 s each, under the prune lock): every folder is then kept.
+            _REACHABLE=frozenset();return _REACHABLE
+        _REACHABLE={line.split(" ",1)[0] for line in out.splitlines() if line}
+    return _REACHABLE
+def git_known(ids):
+    """The ids Git holds reachable from its history; empty when Git cannot be asked."""
+    if not ids:return set()
+    return set(ids)&git_reachable()
+def merge_folder_reason(path):
+    """None when every file in the folder is __pycache__ output or a blob Git holds; else why it is kept."""
+    ids={}
+    for top,dirs,files in os.walk(path,followlinks=False):
+        if any(os.path.islink(os.path.join(top,d)) for d in dirs):return "contains a link"
+        for name in files:
+            full=os.path.join(top,name)
+            info=os.lstat(full)
+            if stat.S_ISLNK(info.st_mode):return "contains a link"
+            if not stat.S_ISREG(info.st_mode):return "contains a special file "+os.path.relpath(full,path)
+            # Python bytecode is build output; any other file in __pycache__ is checked like the rest.
+            if "__pycache__" in pathlib.Path(full).relative_to(path).parts and name.endswith((".pyc",".pyo")):continue
+            try:ids[file_blob_id(full)]=os.path.relpath(full,path)
+            except OSError:return "unreadable file "+os.path.relpath(full,path)
+    missing=sorted(ids[i] for i in set(ids)-git_known(set(ids)))
+    if missing:return "%d file(s) in no Git history, e.g. %s"%(len(missing),", ".join(missing[:3]))
+    return None
+def plan(root, items, jobs, mounts, now, grace=604800, merge_folders=False, kept=None):
     protected = [pathlib.Path(m).resolve() for m in mounts]
     def blocked(path):
         p=path.resolve()
@@ -79,6 +132,13 @@ def plan(root, items, jobs, mounts, now, grace=604800):
         if now - finished < AGE: continue
         for path in [root/"coordination/trees"/key,root/"checks"/key]:
             if old(path) and not blocked(path):out.append(path)
+        for suffix in MERGE_SUFFIXES if merge_folders else ():
+            path=root/"coordination/trees"/(key+suffix)
+            if not path.exists() and not path.is_symlink():continue
+            if blocked(path) or not old(path):reason="a link, mounted or younger than the grace age"
+            else:reason=merge_folder_reason(path)
+            if reason is None:out.append(path)
+            elif kept is not None:kept.append({"path":str(path),"task_id":t.get("task_id"),"reason":reason})
     # Keep the two newest releases the broker can use as its base (host.py _current_release_blob:
     # isolated, completed or adopted, by finish time); check jobs never count, as well as all mounted paths.
     completed=sorted((j for j in jobs.values() if j.get("isolated") and (j.get("status")=="completed" or j.get("operator_adopted_at"))),
@@ -116,7 +176,9 @@ def steward_spool(state_root,kind,detail):
     finally:
         for fd in fds:os.close(fd)
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--apply",action="store_true");args=ap.parse_args()
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--apply",action="store_true")
+    # #414: also the ended tasks' .remerge/.premerge folders; off unless given (the user adds it to the service unit).
+    ap.add_argument("--merge-folders",action="store_true");args=ap.parse_args()
     # Every run is a heartbeat, deferred or not; the steward learns the period from the gaps between runs.
     steward_spool(ROOT,"timer_heartbeat",{"timer":"v3-artifact-prune","apply":args.apply})
     with (ROOT/".v3-prune.lock").open("a") as lock:
@@ -133,19 +195,29 @@ def main():
         current=ROOT/"ui-assets/current"
         if current.exists():mounts.append(str(current.resolve()))
         # Broad /live-checkout mount is intentionally not a blanket artifact pin.
-        grace=closeout_grace();candidates=plan(ROOT,items,jobs,mounts,time.time(),grace)
+        grace=closeout_grace();kept=[]
+        candidates=plan(ROOT,items,jobs,mounts,time.time(),grace,args.merge_folders,kept)
         total=0;removed=[]
         for path in candidates:
             size=int(subprocess.check_output(["du","-sk",str(path)],text=True).split()[0])*1024
             if args.apply:
                 if before!=fingerprint(ROOT,jobs) or build_busy(ROOT):print("deferred: job records or build phase changed; cleanup stopped");break
                 # Task records change during builds, so re-plan instead of fingerprinting items.json.
-                if path not in plan(ROOT,load(ROOT/"coordination/items.json"),jobs,mounts,time.time(),grace):continue
+                fresh=load(ROOT/"coordination/items.json")
+                if path.name.endswith(MERGE_SUFFIXES):
+                    # Re-check this folder only (not every merge folder again): still an ended task's, still safe.
+                    key=path.name.rsplit(".",1)[0]
+                    if path not in [p for p in plan(ROOT,{key:fresh[key]} if key in fresh else {},jobs,mounts,time.time(),grace,True)]:continue
+                elif path not in plan(ROOT,fresh,jobs,mounts,time.time(),grace):continue
                 shutil.rmtree(path)
             total+=size;removed.append({"path":str(path),"bytes":size})
         report={"applied":args.apply,"count":len(removed),"GiB":round(total/1024**3,3),"artifacts":removed,"preserved_job":PIN,
+                **({"kept_merge_folders":kept} if args.merge_folders else {}),
                 "held_for_closeout":[{"job_id":k,"task_id":v} for k,v in closeout_holds(items,jobs,time.time(),grace).items()]}
         print(json.dumps({k:v for k,v in report.items() if k!="artifacts"}))
+        for row in kept:print("kept %s (%s): %s"%(row["path"],row["task_id"],row["reason"]))
+        if args.merge_folders and not args.apply:
+            for row in removed:print("would remove "+row["path"])
         if report["held_for_closeout"]:print("held for a pending closeout: "+", ".join(h["task_id"] or h["job_id"][:8] for h in report["held_for_closeout"]))
         if args.apply:status(ROOT,None)
         if args.apply and removed:

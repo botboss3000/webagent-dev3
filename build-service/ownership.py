@@ -339,11 +339,13 @@ class Ownership:
         row=db.execute("SELECT * FROM tasks WHERE id=?",(task,)).fetchone()
         if row is None:raise ValueError("Logical task not found")
         return self.decode(row)
-    def list(self,db=None):
-        """Bound the visible coordination inventory; omit retry capabilities and source text."""
+    def list(self,db=None,open_only=False):
+        """Bound the visible coordination inventory; omit retry capabilities and source text. open_only filters
+        finished rows before the bound (#409: past 1,000 finished rows the newest open tasks were cut off)."""
         if db is None:
-            with self.connect()as connection:return self.list(connection)
-        return [self.decode(r)for r in db.execute("SELECT * FROM tasks ORDER BY created,id LIMIT 1000")]
+            with self.connect()as connection:return self.list(connection,open_only)
+        where=" WHERE state NOT IN ('complete','abandoned')"if open_only else""
+        return [self.decode(r)for r in db.execute("SELECT * FROM tasks"+where+" ORDER BY created,id LIMIT 1000")]
     def mutate(self,request,body,operation,sync="FULL"):
         """Exactly-once durable mutations, including rejected acquisitions that enter the queue."""
         if not isinstance(request,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",request):raise ValueError("Stable request ID required")

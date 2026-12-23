@@ -392,6 +392,266 @@ class DraftRemergeTests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.rebase_action(draft,revert=["docs/r.md"],take_live=["docs/r.md"])
 
+class PendingRecordTests(unittest.TestCase):
+    """#409: a rebase fault or restart never leaves its journal record pending with nothing naming it."""
+    _base=DraftRemergeTests._base;_d=DraftRemergeTests
+    setUp=_d.setUp;tearDown=_d.tearDown;call=_d.call;begin=_d.begin;write=_d.write;publish=_d.publish;land=_d.land;doc=_d.doc
+    def stored(self,item):return self.broker.work[item["key"]]
+    def moved(self,label):
+        draft=self.begin(label);released=self.begin(label+"-released")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/other.md","x\n")
+        self.land(released,"docs/other.md");return draft
+    def rebase(self,item,rid):
+        from unittest import mock
+        value=self.broker.scheduler.store.get(item["key"])
+        with mock.patch.object(self.broker,"_current_release_blob",return_value=self.runner.blob):
+            return self.call("build_work",{"action":"rebase","task_id":item["task_id"],"expected_revision":value["revision"],
+                                           "expected_epoch":value["epoch"],"request_id":rid})
+    def record(self,item,rid):
+        scheduler=self.broker.scheduler
+        return json.loads(scheduler.journal_path(scheduler.owner(self.trusted,self.workspace),rid,item["key"]).read_text())
+    def test_a_failed_old_tree_cleanup_still_records_done_and_saves_the_base(self):
+        draft=self.moved("cleanup-fails");real=fixtures.host.shutil.rmtree
+        def rmtree(path,*a,**k):
+            if str(path).endswith(".premerge"):raise OSError("busy")
+            return real(path,*a,**k)
+        with patch.object(fixtures.host.shutil,"rmtree",rmtree):result=self.rebase(draft,"cleanup-fails-1")
+        self.assertEqual(result["status"],"rebased")
+        self.assertEqual(self.record(draft,"cleanup-fails-1")["state"],"done")
+        self.assertEqual(self.stored(draft)["base_inputs_sha256"],result["rebased_onto"])
+        self.assertNotIn("rebase_pending",self.stored(draft))
+        self.assertEqual(self.rebase(draft,"cleanup-fails-2")["status"],"current")
+    def test_a_fault_before_the_swap_records_failed_and_a_replay_runs_it(self):
+        draft=self.moved("stage-fails")
+        with patch.object(type(self.broker),"_stage_draft_base",side_effect=RuntimeError("disk")):
+            with self.assertRaises(RuntimeError):self.rebase(draft,"stage-fails-1")
+        record=self.record(draft,"stage-fails-1")
+        self.assertEqual(record["state"],"failed");self.assertIn("RuntimeError",record["error"])
+        self.assertNotIn("rebase_pending",self.stored(draft));self.assertIsNone(self.broker.scheduler.pending(draft["key"]))
+        self.assertEqual(self.rebase(draft,"stage-fails-1")["status"],"rebased")
+        self.assertEqual(self.record(draft,"stage-fails-1")["state"],"done")
+        self.assertEqual(self.doc(draft),"A\nb\nc\nd\ne\n")
+    def test_a_restart_between_swap_and_record_is_reconciled_at_startup(self):
+        draft=self.moved("restart-swap")
+        with patch.object(type(self.broker),"finish_rebase",side_effect=KeyboardInterrupt):  # the process stops here
+            with self.assertRaises(KeyboardInterrupt):self.rebase(draft,"restart-swap-1")
+        scheduler=self.broker.scheduler;tree=Path(self.stored(draft)["workspace_path"]).parent
+        self.assertEqual(self.record(draft,"restart-swap-1")["state"],"pending")
+        self.assertTrue((tree.parent/(tree.name+".premerge")).exists())
+        with self.assertRaisesRegex(ValueError,"restart-swap-1.*rebase.*Replay the same request"):self.rebase(draft,"restart-swap-2")
+        scheduler.journal_rescan()
+        dry=scheduler.reconcile_pending(dry_run=True)
+        self.assertEqual([(r["request_id"],r["decision"])for r in dry],[("restart-swap-1","done: swapped; work item finished")])
+        self.assertEqual(self.record(draft,"restart-swap-1")["state"],"pending")  # a dry run changes nothing
+        self.assertEqual(self.call("build_work",{"action":"pending_requests"})["pending"],dry)
+        onto=self.stored(draft)["rebase_pending"]["onto"]
+        scheduler.reconcile_pending()
+        self.assertEqual(self.record(draft,"restart-swap-1")["state"],"done")
+        self.assertEqual(self.stored(draft)["base_inputs_sha256"],onto)
+        self.assertFalse((tree.parent/(tree.name+".premerge")).exists())
+        self.assertEqual(self.rebase(draft,"restart-swap-1")["rebased_onto"],onto)  # the replay returns the result
+        self.assertEqual(self.rebase(draft,"restart-swap-3")["status"],"current")
+    def test_startup_keeps_an_unknown_store_action_pending_and_the_refusal_names_it(self):
+        scheduler=self.broker.scheduler;item=self.begin("store-unknown");owner=scheduler.owner(self.trusted,self.workspace)
+        value=scheduler.store.get(item["key"])
+        args={"action":"reserve","task_id":item["task_id"],"request_id":"store-unknown-1","paths":["README.md"],
+              "expected_revision":value["revision"],"expected_epoch":value["epoch"]}
+        digest=hashlib.sha256(fixtures.host.scheduler_module.ownership.canonical([owner,args]).encode()).hexdigest()
+        scheduler.write_record(scheduler.journal_path(owner,"store-unknown-1",item["key"]),{"digest":digest,"state":"pending",
+            "action":"reserve","request_id":"store-unknown-1","task_key":item["key"],"value":value,"previous_job":None})
+        self.assertEqual(scheduler.reconcile_pending(),[])  # no trusted index yet: deferred, never a full read
+        scheduler.journal_rescan()  # out of the lock: fills the index, then runs the deferred reconcile
+        self.assertEqual([r["decision"]for r in scheduler.reconcile_pending()],["pending: no store receipt"])
+        with self.assertRaisesRegex(ValueError,"request_id store-unknown-1 \\(reserve, pending"):
+            self.call("build_work",{**args,"request_id":"store-unknown-2"})
+        self.call("build_work",args)  # the replay settles it
+        self.assertEqual(self.record(item,"store-unknown-1")["state"],"done")
+
+    def test_a_leftover_old_tree_of_a_finished_swap_is_removed_so_a_later_interruption_is_not_done(self):
+        draft=self.moved("leftover");real=fixtures.host.shutil.rmtree
+        def rmtree(path,*a,**k):
+            if str(path).endswith(".premerge"):raise OSError("busy")
+            return real(path,*a,**k)
+        with patch.object(fixtures.host.shutil,"rmtree",rmtree):self.rebase(draft,"leftover-1")
+        tree=Path(self.stored(draft)["workspace_path"]).parent;previous=tree.parent/(tree.name+".premerge")
+        self.assertTrue(previous.exists())
+        other=self.begin("leftover-more");self.write(other,"docs/more.md","y\n");self.write(other,"README.md","second release\n")
+        self.land(other,"docs/more.md")
+        seen=[]
+        def stage(*a,**k):  # the process is killed while staging B: what would startup decide?
+            seen.append((previous.exists(),self.broker.scheduler.settle_pending(
+                {"action":"rebase","request_id":"leftover-2","task_key":draft["key"],"marker_first":True},dry_run=True)[0]))
+            raise RuntimeError("killed")
+        with patch.object(type(self.broker),"_stage_draft_base",side_effect=stage):
+            with self.assertRaises(RuntimeError):self.rebase(draft,"leftover-2")
+        self.assertEqual(seen[0][0],False);self.assertTrue(seen[0][1].startswith("interrupted"),seen)
+    def test_a_leftover_of_a_finished_rebase_goes_even_after_a_remerge_moved_the_base(self):
+        """Review 12-23: a clean re-merge resets base_inputs_sha256, so a leftover its own cleanup could not remove no
+        longer matched rebased_onto and every later rebase was refused; with nothing unsettled (no marker, no other
+        pending record) it is removed."""
+        draft=self.moved("leftover-remerged");self.rebase(draft,"leftover-remerged-1")
+        tree=Path(self.stored(draft)["workspace_path"]).parent;previous=tree.parent/(tree.name+".premerge")
+        other=self.begin("leftover-remerged-more");self.write(other,"docs/r.md","a\nb\nc\nd\nE\n")
+        self.write(other,"README.md","remerge release\n");real=fixtures.host.shutil.rmtree
+        def rmtree(path,*a,**k):  # the re-merge's own cleanup of the old tree fails quietly
+            if str(path).endswith(".premerge")and k.get("ignore_errors"):return None
+            return real(path,*a,**k)
+        with patch.object(fixtures.host.shutil,"rmtree",rmtree):self.land(other,"docs/r.md")
+        self.assertNotEqual(self.stored(draft)["rebased"]["rebased_onto"],self.stored(draft)["base_inputs_sha256"])
+        self.assertTrue(previous.exists())
+        third=self.begin("leftover-remerged-third");self.write(third,"docs/third.md","z\n")
+        self.write(third,"README.md","third release\n");self.land(third,"docs/third.md")  # the draft now needs a rebase
+        self.assertEqual(self.rebase(draft,"leftover-remerged-2")["status"],"rebased")
+        self.assertFalse(previous.exists())
+    def test_a_replay_of_an_older_brokers_rebase_keeps_the_leftover_and_is_refused(self):
+        """Review 12-23: that broker swapped before saving, so the .premerge may be the only unswapped copy; a replay
+        under its request_id (no marker_first on the record) must not count as settled."""
+        draft=self.moved("old-replay");self.rebase(draft,"old-replay-1")
+        tree=Path(self.stored(draft)["workspace_path"]).parent;previous=tree.parent/(tree.name+".premerge");previous.mkdir()
+        third=self.begin("old-replay-third");self.write(third,"docs/third.md","z\n")
+        self.write(third,"README.md","third release\n");self.land(third,"docs/third.md")
+        scheduler=self.broker.scheduler;owner=scheduler.owner(self.trusted,self.workspace);value=scheduler.store.get(draft["key"])
+        args={"action":"rebase","task_id":draft["task_id"],"expected_revision":value["revision"],"expected_epoch":value["epoch"],
+              "request_id":"old-replay-2"}
+        digest=hashlib.sha256(fixtures.host.scheduler_module.ownership.canonical([owner,args]).encode()).hexdigest()
+        scheduler.write_record(scheduler.journal_path(owner,"old-replay-2",draft["key"]),{"digest":digest,"state":"pending",
+            "action":"rebase","request_id":"old-replay-2","task_key":draft["key"],"value":value,"previous_job":None})
+        with self.assertRaisesRegex(ValueError,"cannot confirm finished"):self.rebase(draft,"old-replay-2")
+        self.assertTrue(previous.exists())
+    def test_an_older_brokers_cut_off_rebase_with_no_marker_stays_pending(self):
+        """Review 12-23: the older broker swapped before saving the task, so no marker and no folders do not prove
+        nothing was swapped; only a record this broker wrote (marker_first) is safe to replay."""
+        draft=self.moved("old-broker");scheduler=self.broker.scheduler
+        old={"action":"rebase","request_id":"old-broker-1","task_key":draft["key"]}
+        self.assertTrue(scheduler.settle_pending(old,dry_run=True)[0].startswith("pending: written by an older broker"))
+        self.assertIsNone(scheduler.settle_pending(old,dry_run=True)[1])
+        self.assertTrue(scheduler.settle_pending({**old,"marker_first":True},dry_run=True)[0].startswith("interrupted"))
+    def test_a_new_rebase_record_carries_marker_first(self):
+        draft=self.moved("marker-first");self.rebase(draft,"marker-first-1")
+        self.assertIs(self.record(draft,"marker-first-1").get("marker_first"),True)
+    def test_the_deferred_reconcile_removes_the_old_tree_after_the_lock(self):
+        draft=self.moved("drop-unlocked")
+        with patch.object(type(self.broker),"finish_rebase",side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):self.rebase(draft,"drop-unlocked-1")
+        scheduler=self.broker.scheduler;tree=Path(self.stored(draft)["workspace_path"]).parent
+        seen=[];real=fixtures.host.shutil.rmtree
+        def rmtree(path,*a,**k):
+            if str(path).endswith(".premerge"):seen.append(self.broker.lock._lock._is_owned())
+            return real(path,*a,**k)
+        scheduler.reconcile_due=True
+        with patch.object(fixtures.host.shutil,"rmtree",rmtree):scheduler.journal_rescan()
+        self.assertEqual(self.record(draft,"drop-unlocked-1")["state"],"done")
+        self.assertEqual(seen,[False]);self.assertFalse((tree.parent/(tree.name+".premerge")).exists())
+    def test_a_restart_with_no_index_closes_an_interrupted_heartbeat(self):
+        scheduler=self.broker.scheduler;item=self.begin("beat-noindex");owner=scheduler.owner(self.trusted,self.workspace)
+        index=scheduler.close_ended.__func__.__globals__["JOURNAL_INDEX"]
+        path=scheduler.journal_path(owner,"beat-noindex-1",item["key"])
+        scheduler.write_record(path,{"digest":"d","state":"pending","action":"heartbeat","request_id":"beat-noindex-1",
+                                     "task_key":item["key"],"value":scheduler.store.get(item["key"])})
+        with index.lock:index.folder=None;index.pending={}  # a restart with no trusted index
+        with patch.object(scheduler,"_load_saved_index",return_value=False):
+            self.assertEqual(scheduler.close_interrupted_heartbeats(),[])  # deferred
+            self.assertTrue(scheduler.__dict__.get("reconcile_due"))
+            scheduler._pending_scan(path.parent,None)  # the index fills: the listing now shows the heartbeat
+            self.assertEqual([r["action"]for r in scheduler.reconcile_pending(dry_run=True)],["heartbeat"])
+            scheduler.journal_rescan()
+        self.assertEqual(json.loads(path.read_text())["state"],"abandoned")
+        self.assertIsNone(scheduler.pending(item["key"]))
+    def test_an_unproven_leftover_old_tree_refuses_the_rebase_and_is_kept(self):
+        draft=self.moved("leftover-unproven");tree=Path(self.stored(draft)["workspace_path"]).parent
+        previous=tree.parent/(tree.name+".premerge");previous.mkdir()
+        with self.assertRaisesRegex(ValueError,"cannot confirm finished"):self.rebase(draft,"leftover-unproven-1")
+        self.assertTrue(previous.exists())
+    def test_an_unsaved_finish_keeps_the_marker_and_the_record_pending(self):
+        draft=self.moved("finish-unsaved");item=self.stored(draft);real=type(self.broker)._save_work
+        def save(broker,*a,**k):
+            if "rebased"in item and "rebase_pending"not in item:raise OSError("disk full")
+            return real(broker,*a,**k)
+        with patch.object(type(self.broker),"_save_work",save):
+            with self.assertRaises(OSError):self.rebase(draft,"finish-unsaved-1")
+        self.assertIn("rebase_pending",item)
+        self.assertEqual(self.record(draft,"finish-unsaved-1")["state"],"pending")
+    def test_a_missing_tree_mid_swap_refuses_plainly_and_stays_fenced(self):
+        draft=self.moved("tree-missing");item=self.stored(draft);tree=Path(item["workspace_path"]).parent
+        item["rebase_pending"]={"onto":"x","request_id":"tree-missing-1"}
+        tree.rename(tree.parent/(tree.name+".premerge"))  # stopped between the two renames
+        with self.assertRaisesRegex(ValueError,"is missing"):self.rebase(draft,"tree-missing-1")
+        self.assertIn("rebase_pending",item)
+        self.assertEqual(self.record(draft,"tree-missing-1")["state"],"pending")
+    def plant(self,label,rid):
+        """A pending store-action record, as a broker stop leaves it."""
+        scheduler=self.broker.scheduler;item=self.begin(label);owner=scheduler.owner(self.trusted,self.workspace)
+        value=scheduler.store.get(item["key"])
+        scheduler.journal_path(owner,rid,item["key"]);scheduler.journal_rescan()  # the startup fill; the index then tracks writes
+        args={"action":"reserve","task_id":item["task_id"],"request_id":rid,"paths":["README.md"],
+              "expected_revision":value["revision"],"expected_epoch":value["epoch"]}
+        digest=hashlib.sha256(fixtures.host.scheduler_module.ownership.canonical([owner,args]).encode()).hexdigest()
+        scheduler.write_record(scheduler.journal_path(owner,rid,item["key"]),{"digest":digest,"state":"pending",
+            "action":"reserve","request_id":rid,"task_key":item["key"],"value":value,"previous_job":None})
+        return item,args
+    def test_abandon_closes_pending_records_and_a_replay_is_refused_not_done(self):
+        scheduler=self.broker.scheduler;item,args=self.plant("closed-abandon","closed-abandon-1")
+        self.broker.mark_abandoned(self.stored(item))
+        record=self.record(item,"closed-abandon-1")
+        self.assertEqual((record["state"],record["error"]),("closed","closed: task ended, outcome unknown"))
+        self.assertEqual((record["action"],record["task_key"]),("reserve",item["key"]))  # original fields kept
+        self.assertIsNone(scheduler.pending(item["key"]));self.assertIsNone(scheduler.pending_refusal(item["key"]))
+        with self.assertRaisesRegex(ValueError,"ended before its outcome was known; it was not run"):
+            self.call("build_work",args)
+        self.assertEqual(self.record(item,"closed-abandon-1")["state"],"closed")
+    def test_startup_closes_records_of_ended_tasks_and_dry_run_lists_them(self):
+        scheduler=self.broker.scheduler;item,_=self.plant("closed-start","closed-start-1")
+        self.stored(item)["status"]="abandoned"  # ended while the broker was down: no end-of-task hook ran
+        dry=scheduler.reconcile_pending(dry_run=True)
+        self.assertIn(("closed-start-1","closed: task ended, outcome unknown"),[(r["request_id"],r["decision"])for r in dry])
+        self.assertEqual(self.record(item,"closed-start-1")["state"],"pending")
+        backlog=self.call("build_work",{"action":"pending_requests","backlog":True})["pending"]  # served before the lock
+        self.assertIn("closed-start-1",[r["request_id"]for r in backlog])
+        scheduler.reconcile_pending()
+        self.assertEqual(self.record(item,"closed-start-1")["state"],"closed")
+        self.assertIsNone(scheduler.pending(item["key"]))
+    def test_an_open_task_keeps_its_pending_record(self):
+        scheduler=self.broker.scheduler;item,_=self.plant("closed-open","closed-open-1")
+        self.assertEqual(scheduler.close_ended(item["key"]),[])
+        self.assertEqual(self.record(item,"closed-open-1")["state"],"pending")
+    def test_startup_and_close_read_only_the_records_the_index_names(self):
+        """#409: startup reconcile and close_ended never parse the whole journal (~207,000 records, 47 s)."""
+        scheduler=self.broker.scheduler;folder=self.broker.work_dir/"scheduler-requests";folder.mkdir(mode=0o700,exist_ok=True)
+        index=scheduler.close_ended.__func__.__globals__["JOURNAL_INDEX"];old=time.time()-3600
+        for i in range(200):
+            path=folder/("done%04d.json"%i);path.write_text(json.dumps({"request_id":"done%05d"%i,"task_key":"k","action":"reserve","state":"done"}))
+            os.utime(path,(old,old))
+        pending=folder/"pending0.json"
+        pending.write_text(json.dumps({"request_id":"pend00001","task_key":"ended","action":"reserve","state":"pending","value":{"owner":"o"}}))
+        os.utime(pending,(old,old));scheduler._pending_scan(folder,None)  # fills and saves the index
+        with index.lock:index.folder=None;index.pending={}  # a restart: only the saved index remains
+        reads=[];real=Path.read_text
+        def read_text(path,*a,**k):
+            if path.parent==folder:reads.append(path.name)
+            return real(path,*a,**k)
+        with patch.object(Path,"read_text",read_text):
+            scheduler.close_interrupted_heartbeats();scheduler.reconcile_pending()
+            with patch.object(scheduler,"task_ended",return_value=True):self.assertEqual(scheduler.close_ended("ended"),["pend00001"])
+        self.assertTrue(set(reads)<={"pending0.json"},reads);self.assertLessEqual(len(reads),4)
+
+class RegistryListTests(unittest.TestCase):
+    """#409: open tasks are found past 1,000 finished rows."""
+    _base=DraftRemergeTests._base;_d=DraftRemergeTests
+    setUp=_d.setUp;tearDown=_d.tearDown;call=_d.call;begin=_d.begin
+    def test_open_tasks_survive_more_than_a_thousand_finished_rows(self):
+        store=self.broker.scheduler.store;item=self.begin("newest-open")
+        with store.connect()as db:
+            row=dict(db.execute("SELECT * FROM tasks WHERE id=?",(item["key"],)).fetchone())
+            columns=",".join(row);marks=",".join("?"*len(row))
+            for n in range(1100):
+                db.execute("INSERT INTO tasks("+columns+")VALUES("+marks+")",
+                           tuple({**row,"id":"finished-%05d"%n,"label":"finished-%05d"%n,"state":"complete","created":0}.values()))
+            db.commit()
+        self.assertNotIn(item["key"],[r["id"]for r in store.list()])  # the full listing stays bounded
+        self.assertIn(item["key"],[r["id"]for r in store.list(open_only=True)])
+        listed=self.call("build_work",{"action":"reservations","task_id":item["task_id"]})
+        self.assertIn(item["task_id"],json.dumps(listed))
+
 class RemergeAffectedTests(unittest.TestCase):
     """Which crates a re-merge can affect, from the Cargo dependency graph."""
     def test_independent_crates_keep_checks_and_dependent_ones_are_named(self):

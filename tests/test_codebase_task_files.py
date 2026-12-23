@@ -218,6 +218,13 @@ class TaskFileTests(unittest.TestCase):
         self.assertNotIn("src/sample.rs", paths)
         self.assertEqual(self.call("file_list", {"task_id": task, "path": "src", "pattern": "sample.rs"})["entries"],
                          [{"name": "sample.rs", "path": "src/sample.rs", "kind": "file"}])
+        many = "{head.md,sample.rs,%s}" % ",".join("missing%d.txt" % n for n in range(30))
+        paths = [entry["path"] for entry in self.call("file_list", {"task_id": task, "pattern": many})["entries"]]
+        self.assertEqual(paths, ["docs/head.md", "src/sample.rs"])
+        with self.assertRaisesRegex(ValueError, "more than 64 patterns"):
+            self.call("file_list", {"task_id": task, "pattern": "{%s}" % ",".join(map(str, range(65)))})
+        with self.assertRaisesRegex(ValueError, "1-1000 character"):
+            self.call("file_list", {"task_id": task, "pattern": "x" * 1001})
 
     def test_draft_read_page_refusal_names_its_bound_and_focus_trims_instead(self):
         task = "draft-bound-01"

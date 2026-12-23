@@ -3216,6 +3216,19 @@ class BuildTests(unittest.TestCase):
             text, offset = text + page["record"], page["next_offset"]
         self.assertEqual("x" * 90000, json.loads(text)["linked_stable"]["proof"])
 
+    def test_job_view_carries_the_test_fault_lists_with_its_log(self):
+        """#476: a view of a failed job with both lists set reads (its log excerpt included) and shows them
+        as the same names as failing_tests."""
+        job_id = self.wait(self.build())["job_id"]
+        job = self.broker.jobs[job_id]
+        job["failing_tests"] = ["a::pre", "b::flaky", "c::mine"]
+        job["rust_test_base"] = {"status": "compared", "tests": {"a::pre": "failed", "b::flaky": "passed"}}
+        job["rust_test_rerun"] = {"status": "rerun", "tests": {"b::flaky": "passed", "c::mine": "failed"}}
+        view = self.call("v3_worker_job", {"job_id": job_id})
+        self.assertEqual(view["failing_on_published"], ["a::pre"])
+        self.assertEqual(view["passed_alone"], ["b::flaky"])
+        self.assertIn("summary", host.agent_job_view(view))
+
     def test_status_is_compact_and_detail_pages_long_lists(self):
         job_id = self.wait(self.build())["job_id"]
         job = self.broker.jobs[job_id]
@@ -3480,6 +3493,47 @@ class InheritedSocketTests(unittest.IsolatedAsyncioTestCase):
                 except asyncio.CancelledError:
                     pass
                 listener.close()
+
+
+class ServeFaultLogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unexpected_scheduler_fault_logs_type_and_place_once_and_still_answers(self):
+        # #409: an unexpected fault through the real serve() transport leaves one log line, no request content.
+        with tempfile.TemporaryDirectory() as temp:
+            path = str(Path(temp) / "broker.sock")
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listener.bind(path); listener.listen(4)
+            broker = host.Broker(Path(temp) / "jobs", FakeRunner())
+            service = asyncio.create_task(host.serve(broker, listener))
+            async def local(arguments, name="v3_build_work"):
+                reader, writer = await asyncio.open_unix_connection(path)
+                writer.write(json.dumps({"id": "x", "name": name, "arguments": arguments}).encode() + b"\n")
+                await writer.drain()
+                response = json.loads(await reader.readline())
+                writer.close(); await writer.wait_closed()
+                return response
+            try:
+                await asyncio.sleep(.02)
+                self.assertEqual("success", (await local({"action": "begin", "task_id": "fault-task", "summary": "fault"}))["status"])
+                value = broker.scheduler.store.get(next(i["key"] for i in broker.work.values() if i.get("task_id") == "fault-task"))
+                hidden = "-".join(["private", "argument", "value"])
+                with patch.object(type(broker.scheduler), "_handle", side_effect=OSError(hidden)), \
+                        patch.object(host, "broker_log") as log:
+                    answer = await local({"action": "reserve", "task_id": "fault-task", "request_id": "fault-request-1",
+                                          "paths": [hidden], "expected_revision": value["revision"],
+                                          "expected_epoch": value["epoch"]}, "build_work")
+                self.assertEqual("failed", answer["status"])
+                lines = [c.args[0] for c in log.call_args_list if c.args[0].startswith("unexpected broker error")]
+                self.assertEqual(1, len(lines), answer)
+                self.assertRegex(lines[0], r"^unexpected broker error OSError at scheduler\.py:handle:\d+$")
+                self.assertNotIn(hidden, lines[0]); self.assertNotIn("fault-request-1", lines[0])
+            finally:
+                service.cancel()
+                try:
+                    await service
+                except asyncio.CancelledError:
+                    pass
+                listener.close()
+                broker.shutdown()
 
 
 class CoalescedReadTests(unittest.IsolatedAsyncioTestCase):

@@ -448,7 +448,7 @@ JOURNAL_INDEX=JournalIndex()
 
 class Scheduler:
     """Derive authority and scope from the broker; caller assertions never certify a release."""
-    actions={"create","resources","pause","resume","priority","reconcile","increase_memory","reservations","reserve","heartbeat","continue","acceptance","complete","handoff","takeover_preview","takeover","recover","reconcile_acquisition","clear_pending_requests","reconcile_continuation","reopen","rebase","note","notes","note_remove"}
+    actions={"create","resources","pause","resume","priority","reconcile","increase_memory","reservations","reserve","heartbeat","continue","acceptance","complete","handoff","takeover_preview","takeover","recover","reconcile_acquisition","clear_pending_requests","reconcile_continuation","reopen","rebase","note","notes","note_remove","pending_requests"}
     def __init__(self,broker,config):
         """Load reviewed coordination policy and open its private durable ownership store."""
         self.broker=broker;self.config=config
@@ -475,6 +475,8 @@ class Scheduler:
         self.cycles_seen={}
         try:self.close_interrupted_heartbeats()
         except Exception:pass  # never block startup; such a record then needs the usual recovery
+        try:self.reconcile_pending()
+        except Exception:pass  # same: an unsettled record stays pending and its refusal names it
     def steward_log(self,kind,item=None,detail=None):
         """Log one steward event through the broker, when it keeps an event log."""
         log=getattr(self.broker,"log_event",None)
@@ -584,7 +586,7 @@ class Scheduler:
         recorded.
         Any other orphan keeps its claims until its owner or an administrator takes it over or abandons it;
         only a claim row with no work record (nothing can resume it) is freed."""
-        rows={r["id"]:r for r in self.store.list()if r["scopes"]or r["requested"]}
+        rows={r["id"]:r for r in self.store.list(open_only=True)if r["scopes"]or r["requested"]}
         for item in list(self.broker.work.values()):
             value=rows.get(item.get("key"))
             if value is None or item.get("mode")!="isolated"or item["status"]=="open"or not self.settled(item):continue
@@ -964,7 +966,7 @@ class Scheduler:
                 source=ownership.source_path(path)
                 filtered.add("path:"+source)
         if housekeeping:self.housekeeping(full=False)
-        rows=self.store.list()
+        rows=self.store.list(open_only=True)
         result=[]
         now=self.store.clock()
         for r in rows:
@@ -1577,31 +1579,141 @@ class Scheduler:
         """The periodic full journal scan, called without the broker lock (tick and startup); it notices records
         changed by anything other than write_record. Returns whether it scanned."""
         folder=self.broker.work_dir/"scheduler-requests"
-        if not folder.exists()or JOURNAL_INDEX.fresh(folder):return False
-        self._pending_scan(folder,None);return True
+        if not folder.exists():return False
+        scanned=not JOURNAL_INDEX.fresh(folder)
+        if scanned:self._pending_scan(folder,None)
+        if self.__dict__.pop("reconcile_due",False):
+            # The startup reconcile found no trusted index; now filled, it reads only the records the index names.
+            # Old draft trees a finished rebase left (~36 MB each) are removed after the lock is released.
+            drops=[]
+            with self.broker.lock:self.reconcile_pending(drops=drops)
+            for previous in drops:self.broker._drop_old_base(previous)
+        return scanned
+    def _indexed_pending(self,folder):
+        """The pending record paths the index names, or None (reconcile_due set) when no trusted index is at hand:
+        the reconcile and close never read the whole journal (~207,000 records, 47 s), and never under the lock."""
+        if JOURNAL_INDEX.filled(folder)or self._load_saved_index(folder):
+            with JOURNAL_INDEX.lock:return sorted(JOURNAL_INDEX.pending)
+        self.reconcile_due=True;return None
     INTERRUPTED_BEAT_SECONDS=6*3600
 
     def close_interrupted_heartbeats(self):
         """At startup, close heartbeat records a broker stop left pending (12-21: one interrupted beat refused every
         later request of its task). A heartbeat changes only the lease, so there is nothing to recover: the
-        record becomes abandoned and stops fencing the task. Other actions keep the recovery rule."""
+        record becomes abandoned and stops fencing the task. Other actions: reconcile_pending."""
+        return [r["request_id"]for r in self.reconcile_pending(heartbeats_only=True)]
+
+    def reconcile_pending(self,dry_run=False,backlog=False,heartbeats_only=False,drops=None):
+        """Settle journal records a broker stop or fault left pending (#409), and return per record what was (dry_run:
+        would be) done. Reads only the records the pending index names (a 207,000-record parse took 47 s at startup;
+        without an index it waits for journal_rescan); backlog=True reads every record, outside the broker lock. Decisions: heartbeat -> abandoned; rebase -> done when the
+        draft was swapped (the saved work item is finished first), interrupted (nothing swapped; replay is safe) or
+        kept pending when unclear; a store action -> done only when its store receipt exists, otherwise kept pending.
+        heartbeats_only=True settles heartbeat records alone; otherwise every record, heartbeats included (the deferred
+        pass after a startup without an index, and the pending_requests listing). A caller holding the broker lock
+        passes a drops list: the old draft trees to remove once it has released the lock; without one they go here."""
         folder=self.broker.work_dir/"scheduler-requests"
         if not folder.exists():return []
-        # Only records written lately: a beat a restart interrupted is minutes old. 12-21: the full scan (stat, read and
-        # parse of all ~207,000 records, 47 s) ran inside startup and the install health test timed out (dc5ec0ff).
-        # A stat pass is 0.5 s; the full JOURNAL_INDEX refill stays lazy (first pending(), as before).
-        since=time.time()-self.INTERRUPTED_BEAT_SECONDS
-        try:paths=sorted(e.path for e in os.scandir(folder)if e.name.endswith(".json")and e.stat().st_mtime>=since)
+        # 12-21: the full scan (stat, read and parse of all ~207,000 records, 47 s) ran inside startup and the install
+        # health test timed out (dc5ec0ff); only backlog reads them all.
+        try:
+            if backlog:paths=sorted((e.path,e.stat().st_mtime)for e in os.scandir(folder)if e.name.endswith(".json"))
+            else:
+                named=self._indexed_pending(folder)
+                if named is None:return []
+                paths=[(p,os.stat(p).st_mtime)for p in named if os.path.exists(p)]
         except OSError:return []
-        closed=[]
-        for name in paths:
+        report,later=[],([]if drops is None else drops)
+        for name,mtime in paths:
             path=Path(name)
             try:record=json.loads(path.read_text())
             except (OSError,ValueError):continue
-            if record.get("state")!="pending"or not self.heartbeat_record(record):continue
-            self.write_record(path,{**record,"state":"abandoned","error":"Heartbeat interrupted by a broker restart; it changed only the lease"})
-            closed.append(record.get("request_id"))
+            if record.get("state")!="pending":continue
+            heartbeat=self.heartbeat_record(record)
+            if heartbeats_only and not heartbeat:continue
+            decision,update=self.settle_pending(record,dry_run,later)
+            report.append({"request_id":record.get("request_id"),"action":"heartbeat"if heartbeat else record.get("action"),
+                           "task_key":record.get("task_key"),"age_seconds":int(time.time()-mtime),"decision":decision})
+            if update and not dry_run:self.write_record(path,{**record,**update})
+        if drops is None:
+            for previous in later:self.broker._drop_old_base(previous)
+        return report
+    def settle_pending(self,record,dry_run,drops=None):
+        """(decision, record update or None) for one pending record; dry_run changes nothing."""
+        if self.heartbeat_record(record):
+            return "abandoned",{"state":"abandoned","error":"Heartbeat interrupted by a broker restart; it changed only the lease"}
+        action,rid,key=record.get("action"),record.get("request_id"),record.get("task_key")
+        if self.task_ended(key):return "closed: task ended, outcome unknown",dict(self.CLOSED)
+        if action=="rebase":
+            item=next((i for i in self.broker.work.values()if i.get("key")==key),None)
+            if item is None or not item.get("workspace_path"):return "pending: no draft to inspect",None
+            rebased,marker=item.get("rebased")or{},item.get("rebase_pending")or{}
+            tree=Path(item["workspace_path"]).parent
+            staged,previous=tree.parent/(tree.name+".remerge"),tree.parent/(tree.name+".premerge")
+            result={"task_id":item.get("task_id"),"status":"rebased","check_evidence":"stale","reconciled":True}
+            if rebased.get("request_id")==rid:
+                return "done: swapped and saved",{"state":"done","result":{**result,"rebased_onto":rebased.get("rebased_onto")}}
+            if marker.get("request_id")==rid and tree.exists()and not staged.exists()and previous.exists():
+                if not dry_run:
+                    self.broker.finish_rebase(item)
+                    if drops is None:self.broker._drop_old_base(previous)
+                    else:drops.append(previous)
+                return "done: swapped; work item finished",{"state":"done","result":{**result,"rebased_onto":marker.get("onto")}}
+            if (tree.exists()and not staged.exists()and not previous.exists()and marker.get("request_id")!=rid
+                    and not record.get("marker_first")):
+                return ("pending: written by an older broker that swapped the draft before saving the task, so it cannot "
+                        "be told whether this rebase already swapped; check the draft and settle it with clear_pending_requests"),None
+            if tree.exists()and(staged.exists()or not previous.exists()):
+                if not dry_run and marker.get("request_id")==rid:item.pop("rebase_pending",None);self.broker._save_work()
+                return "interrupted: nothing swapped; replay is safe",{"state":"interrupted","error":"Rebase interrupted before its draft was swapped; replay the same request"}
+            return "pending: draft swap state unclear",None
+        if action in {"heartbeat","continue"}:return "pending: needs its own recovery",None
+        owner=(record.get("value")or{}).get("owner")
+        receipt=self.store.receipt("action-"+hashlib.sha256(ownership.canonical([owner,key,rid]).encode()).hexdigest())
+        if receipt is not None:return "done: store receipt found",{"state":"done","result":receipt}
+        return "pending: no store receipt",None
+    CLOSED={"state":"closed","error":"closed: task ended, outcome unknown"}
+    def task_ended(self,key):
+        """Whether key's task ended (work item abandoned, or ownership complete/abandoned) holding no claims."""
+        item=self.broker.work.get(key)or{}
+        try:value=self.store.get(key)
+        except ValueError:value=None
+        ended=item.get("status")=="abandoned"or(value is not None and value["state"]in{"complete","abandoned"})
+        return ended and(value is None or not(value.get("scopes")or value.get("requested")))
+    def close_ended(self,key):
+        """When a task ends, mark its still-pending journal records closed (kept whole, never done or failed), so a
+        task reopened under the same key is not fenced by them. Returns the closed request IDs."""
+        if not key or not self.task_ended(key):return []
+        if self._indexed_pending(self.broker.work_dir/"scheduler-requests")is None:return []  # closed by the deferred reconcile
+        with JOURNAL_INDEX.lock:paths=[p for p,(k,_)in JOURNAL_INDEX.pending.items()if k==key]
+        closed=[]
+        for name in paths:
+            try:record=json.loads(Path(name).read_text())
+            except (OSError,ValueError):continue
+            if record.get("state")=="pending":self.write_record(Path(name),{**record,**self.CLOSED});closed.append(record.get("request_id"))
         return closed
+    def pending_record(self,key,rid):
+        """The pending journal record of task key with request rid, parsed, or None when the index names none or it
+        cannot be read."""
+        with JOURNAL_INDEX.lock:path=next((p for p,(k,r)in JOURNAL_INDEX.pending.items()if k==key and r==rid),None)
+        if path is None:return None
+        try:record=json.loads(Path(path).read_text())
+        except (OSError,ValueError):return None
+        return record if isinstance(record,dict)else None
+    def pending_refusal(self,key):
+        """The refusal for a task fenced by a pending journal record, naming it and the step that clears it (#409)."""
+        rid=self.pending(key)
+        if not rid:return None
+        with JOURNAL_INDEX.lock:path=next((p for p,(k,r)in JOURNAL_INDEX.pending.items()if k==key and r==rid),None)
+        detail=""
+        try:
+            record=json.loads(Path(path).read_text());value=record.get("value")or{}
+            detail=" (%s, pending %ds, sent with expected_revision %s and expected_epoch %s)"%(
+                record.get("action")or"heartbeat",int(time.time()-Path(path).stat().st_mtime),value.get("revision"),value.get("epoch"))
+        except (OSError,ValueError,TypeError):pass
+        return ValueError("Previous scheduler request requires recovery: request_id "+str(rid)+detail
+            +". Replay the same request unchanged (same request_id and arguments) to finish it; an operator can list "
+            "unsettled requests with the pending_requests schedule action")
     @staticmethod
     def heartbeat_record(record):
         """Whether a journal record is a heartbeat: its action when recorded, else (records before 12-21 kept no
@@ -1653,6 +1765,11 @@ class Scheduler:
         if action in {"resources","pause","resume","priority","reconcile","increase_memory"}:
             return self.resource_action(args,trusted,workspace)
         if action in {"note","notes","note_remove"}:return self.board_action(args,trusted,workspace)
+        if action=="pending_requests":
+            # Read-only: what the startup reconcile would do with each pending journal record (#409).
+            if not self.broker.administrator(trusted):raise PermissionError("Administrator required")
+            if set(args)-{"action","backlog"}:raise ValueError("pending_requests takes only backlog")
+            return {"pending":self.reconcile_pending(dry_run=True,backlog=args.get("backlog")is True)}
         allowed={"action","task_id","task_key","paths","request_id","expected_revision","expected_epoch","job_id","commit","acceptance","target_task_id","reason","offset","limit"}|({"keep_draft","take_live","revert"}if action=="rebase"else set())
         if set(args)-allowed or action not in self.actions:raise unsupported_arguments(action,set(args)-allowed)
         if action in {"reservations","takeover_preview"}:return self._handle(args,trusted,workspace)
@@ -1670,7 +1787,8 @@ class Scheduler:
             # replayed request ID and its check() refuses a stale revision or epoch, so it writes no
             # scheduler-requests intent and completion records. Those were two file fsyncs and two fsyncs of a
             # 205k-entry folder under the broker lock, which held it up to 35 s (HEARTBEAT LOCK, 12-21).
-            if self.pending(item["key"]):raise ValueError("Previous scheduler request requires recovery")
+            refusal=self.pending_refusal(item["key"])
+            if refusal:raise refusal
             value=self.ensure(item,trusted,workspace)
             if unfenced:
                 # The broker filled the fence from the current values, so a resend of the same request ID differs
@@ -1686,10 +1804,14 @@ class Scheduler:
             if record["digest"]!=digest:raise ValueError("Request ID reused")
             if record["state"]=="done":return record["result"]
             if record["state"]=="rejected":raise ValueError(record["error"])
+            # A closed record's task ended before its outcome was known: neither done nor safe to rerun blindly.
+            if record["state"]=="closed":raise ValueError("Request "+str(args.get("request_id"))+" belonged to a task that "
+                "ended before its outcome was known; it was not run. Send a new request_id")
         else:
             admin=action=="takeover"and self.broker.administrator(trusted)
             item=self.item(args,trusted,workspace,admin);value=self.store.get(item["key"])if admin else self.ensure(item,trusted,workspace)
-            if self.pending(item["key"]):raise ValueError("Previous scheduler request requires recovery")
+            refusal=self.pending_refusal(item["key"])
+            if refusal:raise refusal
             if type(args.get("expected_revision"))is not int or type(args.get("expected_epoch"))is not int:raise ownership.unfenced(value)
             if value["revision"]!=args["expected_revision"]or value["epoch"]!=args["expected_epoch"]:
                 # #404: heartbeats no longer move the revision, so a changed one means the task really changed (claims,
@@ -1699,6 +1821,10 @@ class Scheduler:
                 raise ownership.stale(value)
             if action=="continue"and value["state"]not in {"owned","validating"}:raise ValueError("Recover editing ownership before continuation")
             record={"digest":digest,"state":"pending","action":action,"request_id":args["request_id"],"task_key":item["key"],"value":value,"previous_job":item.get("job_id")}
+            # A rebase by this broker saves its rebase_pending marker before anything is staged (host._rebased), so with
+            # no marker and no staged or old tree nothing was swapped. A record without this mark came from an older
+            # broker, which swapped before saving: the reconcile cannot prove that and keeps it pending.
+            if action=="rebase":record["marker_first"]=True
             self.write_record(path,record)
         # The original CAS state remains available even when the SQLite mutation already committed.
         try:result=self._handle(args,trusted,workspace,record,path)
@@ -1708,8 +1834,16 @@ class Scheduler:
             transition="action-"+hashlib.sha256(ownership.canonical([owner,record["task_key"],args["request_id"]]).encode()).hexdigest()
             committed=self.store.receipt(transition)is not None
             prepared=action=="continue"and(folder/"baseline.tar").exists()
-            if not committed and not prepared:
+            partial=action=="rebase"and(self.broker.work.get(record["task_key"])or{}).get("rebase_pending")
+            if not committed and not prepared and not partial:
                 self.write_record(path,{**record,"state":"rejected","error":str(error)[:512]})
+            raise
+        except Exception as error:
+            # #409: never 'done' for an effect not known done. A rebase whose swap may be partial (rebase_pending kept)
+            # stays pending and fencing; anything else is failed, so a replay of the same request runs it again.
+            partial=action=="rebase"and(self.broker.work.get(record["task_key"])or{}).get("rebase_pending")
+            fault=(type(error).__name__+": "+str(error).splitlines()[0]if str(error)else type(error).__name__)[:200]
+            self.write_record(path,{**record,"state":"pending"if partial else"failed","error":fault})
             raise
         self.write_record(path,{**record,"state":"done","result":result});return result
     def finish_transfer(self,item,destination,result):
@@ -1907,7 +2041,9 @@ class Scheduler:
                 current=self.store.get(value["id"])
                 if current["owner"]!=owner:raise PermissionError("Task owner mismatch")
                 if current["revision"]!=revision or current["epoch"]!=epoch:raise ownership.stale(current)
-                result=self.broker.rebase_draft(item,**lists)
+                item["rebase_request"]=args["request_id"]  # names the swap in the work item (#409 reconcile)
+                try:result=self.broker.rebase_draft(item,**lists)
+                finally:item.pop("rebase_request",None)
             return {"task_id":item["task_id"],**result}
         if action=="reserve":
             paths=args.get("paths")

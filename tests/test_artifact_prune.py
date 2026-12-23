@@ -41,4 +41,77 @@ class CloseoutHoldTests(unittest.TestCase):
     def test_released_waived_or_abandoned_closeouts_are_not_held(self):
         for task,job in [({}, {"write_claim_release":{"commit":"d"*40}}),({"closeout_waived":{"by":"broker"}},{}),({"status":"abandoned"},{})]:
             self.assertEqual(self.plan(7300,task,job)[1],{},(task,job))
+class MergeFolderTests(unittest.TestCase):
+    """#414: an ended task's .remerge/.premerge folders, only with --merge-folders, only when nothing in them is lost."""
+    KEY="a"*64
+    def setUp(self):
+        self.dir=tempfile.TemporaryDirectory();self.addCleanup(self.dir.cleanup);self.root=Path(self.dir.name)
+        self.trees=self.root/"coordination/trees";self.trees.mkdir(parents=True)
+        # Git holds exactly these contents (patched: no repository in the test).
+        known={prune.blob_id(b"in git\n")}
+        patcher=unittest.mock.patch.object(prune,"git_known",lambda ids:set(ids)&known);patcher.start();self.addCleanup(patcher.stop)
+    def folder(self,suffix,files,age=0):
+        path=self.trees/(self.KEY+suffix)
+        for name,body in files.items():
+            (path/name).parent.mkdir(parents=True,exist_ok=True);(path/name).write_bytes(body)
+        for top,dirs,names in os.walk(path):
+            for n in dirs+names:os.utime(os.path.join(top,n),(age,age))
+        os.utime(path,(age,age));return path
+    def plan(self,merge_folders=True,status="abandoned",now=10**6):
+        kept=[];items={self.KEY:{"task_id":"release-priority","status":status,"job_id":None,"finished_at":0}}
+        out=prune.plan(self.root,items,{},[],now,merge_folders=merge_folders,kept=kept)
+        return {p.name for p in out},kept
+    def test_generated_or_git_held_files_go_and_an_unknown_file_keeps_the_folder(self):
+        self.folder(".premerge",{"v3/build-service/__pycache__/x.cpython-314.pyc":b"\0bytecode"})
+        self.folder(".remerge",{"v3/a.py":b"in git\n","v3/tests/test_new.py":b"only here\n"})
+        removed,kept=self.plan()
+        self.assertEqual(removed,{self.KEY+".premerge"})
+        self.assertEqual([k["reason"] for k in kept],["1 file(s) in no Git history, e.g. v3/tests/test_new.py"])
+    def test_a_fifo_or_a_non_bytecode_cache_file_keeps_the_folder_without_blocking(self):
+        path=self.folder(".remerge",{"v3/__pycache__/notes.txt":b"not bytecode"})
+        self.assertEqual([k["reason"] for k in self.plan()[1]],["1 file(s) in no Git history, e.g. v3/__pycache__/notes.txt"])
+        (path/"v3/__pycache__/notes.txt").unlink();os.mkfifo(path/"v3/pipe");os.utime(path,(0,0))
+        removed,kept=self.plan()
+        self.assertEqual(removed,set());self.assertEqual([k["reason"] for k in kept],["contains a special file v3/pipe"])
+
+    def test_off_without_the_flag_young_open_or_linked_folders_stay(self):
+        self.folder(".premerge",{"v3/__pycache__/x.pyc":b"x"})
+        self.assertEqual(self.plan(merge_folders=False),(set(),[]))          # --apply alone: exactly as before
+        self.assertEqual(self.plan(status="open")[0],set())                  # the task has not ended
+        self.assertEqual(self.plan(now=prune.AGE-1)[0],set())               # younger than the grace age
+        link=self.trees/(self.KEY+".remerge");link.symlink_to(self.root)
+        removed,kept=self.plan()
+        self.assertNotIn(self.KEY+".remerge",removed)
+        self.assertEqual([k["reason"] for k in kept],["a link, mounted or younger than the grace age"])
+    def test_a_dry_run_with_merge_folders_deletes_nothing(self):
+        path=self.folder(".premerge",{"v3/__pycache__/x.pyc":b"x"})
+        jid="0845a771-30b4-4e94-9149-ec723040144f";items={self.KEY:{"task_id":"t","status":"abandoned","job_id":None,"finished_at":0}}
+        (self.root/"coordination/items.json").write_text(json.dumps(items))
+        healthy=json.dumps([{"State":{"Health":{"Status":"healthy"}},"Mounts":[]}]*3)
+        def check_output(cmd,**kw):
+            return healthy if cmd[:2]==["docker","inspect"] else "4\t"+str(cmd[-1])+"\n"
+        with unittest.mock.patch.object(prune,"ROOT",self.root),unittest.mock.patch.object(prune.subprocess,"check_output",check_output),\
+             unittest.mock.patch("sys.argv",["v3-artifact-prune","--merge-folders"]),unittest.mock.patch("builtins.print") as out:
+            prune.main()
+        self.assertTrue(path.is_dir())
+        self.assertIn(unittest.mock.call("would remove "+str(path)),out.call_args_list)
+class ReachableBlobTests(unittest.TestCase):
+    """#414 review: a blob only in the object store (reachable from no commit) can be removed by gc, so it is not known."""
+    def test_only_blobs_reachable_from_a_commit_are_known(self):
+        import subprocess
+        with tempfile.TemporaryDirectory()as root:
+            git=lambda *a,**k:subprocess.run(["git","-C",root,*a],check=True,capture_output=True,text=True,**k).stdout.strip()
+            git("init","-q");Path(root,"kept.txt").write_text("in a commit\n");git("add","kept.txt")
+            git("-c","user.name=t","-c","user.email=t@example.test","commit","-qm","c")
+            loose=Path(root,"loose.txt");loose.write_text("only in the object store\n");git("hash-object","-w",str(loose))
+            committed,dangling=prune.file_blob_id(str(Path(root,"kept.txt"))),prune.file_blob_id(str(loose))
+            with unittest.mock.patch.object(prune,"CHECKOUT",Path(root)),unittest.mock.patch.object(prune,"_REACHABLE",None):
+                self.assertEqual({committed},prune.git_known({committed,dangling}))
+    def test_a_failing_git_is_asked_once_per_run(self):
+        import subprocess
+        calls=[]
+        def run(*a,**k):calls.append(a);raise subprocess.TimeoutExpired("git",300)
+        with unittest.mock.patch.object(prune.subprocess,"run",run),unittest.mock.patch.object(prune,"_REACHABLE",None):
+            self.assertEqual(set(),prune.git_known({"a"*40}));self.assertEqual(set(),prune.git_known({"b"*40}))
+        self.assertEqual(1,len(calls))
 if __name__=="__main__":unittest.main()
