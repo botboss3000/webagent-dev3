@@ -97,7 +97,16 @@ const ACTION_FIELDS: &[(&str, &[&str])] = &[
     ("review", &[]),
     ("reservations", &[]),
     ("reserve", &["paths", "expected_revision", "expected_epoch"]),
-    ("rebase", &["expected_revision", "expected_epoch", "keep_draft", "take_live", "revert"]),
+    (
+        "rebase",
+        &[
+            "expected_revision",
+            "expected_epoch",
+            "keep_draft",
+            "take_live",
+            "revert",
+        ],
+    ),
     ("heartbeat", &["expected_revision", "expected_epoch"]),
     ("take_over", &["reason"]),
     ("recover", &["expected_revision", "expected_epoch"]),
@@ -108,14 +117,32 @@ const ACTION_FIELDS: &[(&str, &[&str])] = &[
     ("ui_waivers", &["ui_waivers"]),
     (
         "check",
-        &["check", "expected_inputs_sha256", "test_filter", "feature_profile", "ui_tests",
-          "python_tests", "timeout_seconds", "source", "parts", "then_release", "requests",
-          "part"],
+        &[
+            "check",
+            "expected_inputs_sha256",
+            "test_filter",
+            "feature_profile",
+            "ui_tests",
+            "python_tests",
+            "timeout_seconds",
+            "source",
+            "parts",
+            "then_release",
+            "requests",
+            "part",
+            "fmt_write",
+        ],
     ),
     (
         "finish",
-        &["expected_inputs_sha256", "requests", "part", "if_checked", "sync_decision",
-          "expected_sync_digest"],
+        &[
+            "expected_inputs_sha256",
+            "requests",
+            "part",
+            "if_checked",
+            "sync_decision",
+            "expected_sync_digest",
+        ],
     ),
     ("reopen", &["expected_revision", "expected_epoch"]),
     ("decide", &["sync_decision", "expected_sync_digest"]),
@@ -130,9 +157,17 @@ const ACTION_FIELDS: &[(&str, &[&str])] = &[
     ("rebuild_checkout", &["expected_sync_digest"]),
     (
         "retry_verified_failed_release",
-        &["job_id", "expected_revision", "expected_epoch", "rebuild_if_stale"],
+        &[
+            "job_id",
+            "expected_revision",
+            "expected_epoch",
+            "rebuild_if_stale",
+        ],
     ),
-    ("retry_packaging_release", &["job_id", "expected_revision", "expected_epoch"]),
+    (
+        "retry_packaging_release",
+        &["job_id", "expected_revision", "expected_epoch"],
+    ),
     ("prepare_dependency_cache", &["refresh", "candidate_job"]),
     ("production_request", &["bump", "notes"]),
 ];
@@ -159,12 +194,8 @@ pub fn drop_unknown_fields(args: &mut serde_json::Value) -> Option<String> {
     for key in &dropped {
         object.remove(key);
     }
-    (!dropped.is_empty()).then(|| {
-        format!(
-            "Ignored {} (not taken by {action}).",
-            dropped.join(", ")
-        )
-    })
+    (!dropped.is_empty())
+        .then(|| format!("Ignored {} (not taken by {action}).", dropped.join(", ")))
 }
 
 /// The most bytes a build status read returns to the model.
@@ -181,20 +212,26 @@ pub fn bound_status(mut reply: serde_json::Value) -> serde_json::Value {
     }
     let output = reply["output"].take();
     let Value::Object(fields) = output else {
-        let text = output.as_str().map_or_else(|| output.to_string(), str::to_owned);
+        let text = output
+            .as_str()
+            .map_or_else(|| output.to_string(), str::to_owned);
         let cut: String = text.chars().take(STATUS_LIMIT / 2).collect();
         reply["output"] = json!(cut);
         reply["truncated"] = json!(true);
         return reply;
     };
-    let first = ["summary", "status", "state", "job_id", "broker_id", "task_id", "next", "next_step"];
+    let first = [
+        "summary",
+        "status",
+        "state",
+        "job_id",
+        "broker_id",
+        "task_id",
+        "next",
+        "next_step",
+    ];
     let mut order: Vec<(String, Value)> = fields.into_iter().collect();
-    order.sort_by_key(|(key, value)| {
-        (
-            !first.contains(&key.as_str()),
-            value.to_string().len(),
-        )
-    });
+    order.sort_by_key(|(key, value)| (!first.contains(&key.as_str()), value.to_string().len()));
     let budget = STATUS_LIMIT - 2048;
     let (mut kept, mut omitted, mut used) = (Map::new(), Map::new(), 0);
     for (key, value) in order {
@@ -315,6 +352,11 @@ mod tests {
         assert!(drop_unknown_fields(&mut release).is_none());
         assert_eq!(release["then_release"], true);
         assert_eq!(release["part"], "R1");
+        // fmt_write (#180): a format check that writes into the draft keeps its flag.
+        let mut fmt = serde_json::json!({"action":"check","check":"fmt",
+            "expected_inputs_sha256":"a","fmt_write":true});
+        assert!(drop_unknown_fields(&mut fmt).is_none());
+        assert_eq!(fmt["fmt_write"], true);
     }
 
     #[test]
