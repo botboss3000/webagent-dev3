@@ -620,6 +620,12 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .build-auditor-warning{flex:0 1 100%;order:2;margin:0;font-size:.78rem;color:var(--warning);overflow-wrap:anywhere}
 /* NOW / COMING / RECENT parts (sections.js). Rows are compact; a recent row opens the full card. */
 #tab-builds .bq-saved{margin:0 0 10px;font-size:.85rem;color:var(--fg-3)}
+/* The last Controls result (#405): stays at the top of the list until dismissed. */
+#tab-builds .bq-result{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px;padding:8px 10px;border:var(--border-width) solid var(--border);border-left:3px solid var(--accent);border-radius:var(--r-md);background:var(--bg-elev)}
+#tab-builds .bq-result p{flex:1 1 14em;min-width:0;margin:0;overflow-wrap:anywhere}
+#tab-builds .bq-result-failed{border-left-color:var(--danger)}
+#tab-builds .bq-result button{min-height:44px;padding:8px 14px;font:inherit;border:var(--border-width) solid var(--border);border-radius:var(--r-sm);background:var(--bg-1);color:var(--fg-1);-webkit-tap-highlight-color:transparent}
+#tab-builds .bq-result button:active{background:var(--accent-soft)}
 #tab-builds .bq-stale{color:var(--fg-1);font-weight:600;border-left:3px solid var(--warning);padding-left:8px}
 #tab-builds .bq-head + .bq-head{margin-top:4px}
 #tab-builds .bq-coming-note{margin:0;color:var(--fg-2);overflow-wrap:anywhere}

@@ -263,6 +263,9 @@ export function mountBuilds(panel, onStatus = () => {}) {
   // The one open Controls area, of the open card or of a Coming task (card-controls.js): {jobId, asking, reason, busy, message, failed}, or null when shut;
   // `measured` is the last read of the compile and test steps, `taskRows` tasks past the page's own list.
   let controls = null;
+  // The last Controls result, kept at the top of the list until dismissed: Release claims and Abandon take the card
+  // away, so its own result line would never be seen (#405). {task, message, failed}, or null.
+  let lastResult = null;
   let measured = null;
   const taskRows = new Map();
   const details = new Map();
@@ -1162,6 +1165,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     if (stopped) return;
     if (controls === state) await readControls(group);
     Object.assign(state, result, {busy: false});
+    lastResult = {task: groupName(group), message: result.message, failed: Boolean(result.failed)};
     render();
     if (controls === state) bringIntoView('.bq-coming-note');
     if (controls === state && [null, document.body].includes(document.activeElement)) focusQueue('do-' + action.id, job.job_id);
@@ -1533,6 +1537,15 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const laneScroll = new Map([...list.querySelectorAll('.qstrip')].map(strip => [strip.dataset.lane, strip.scrollLeft]));
     list.replaceChildren();
     tickers = [];
+    if (lastResult) {
+      const done = document.createElement('div');
+      done.className = 'bq-result' + (lastResult.failed ? ' bq-result-failed' : '');
+      done.setAttribute('role', 'status');
+      const text = document.createElement('p');
+      text.textContent = lastResult.task + ': ' + lastResult.message;
+      done.append(text, cardButton('Dismiss', 'dismiss-result', () => { lastResult = null; render(); }));
+      list.append(done);
+    }
     if (savedAt) {
       // Drawn from the last answer this tab kept; replaced in place when the broker answers.
       const old = document.createElement('p');
