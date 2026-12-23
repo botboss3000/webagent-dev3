@@ -26,7 +26,8 @@ const TYPES = {
 // Serves web/ plus the two API answers the shell asks for. `admin` decides what
 // /api/v3/auth/me reports, which is what gates the Administrator group.
 // `missing` lists config paths answered 404, to exercise the built-in fallbacks.
-function startServer(admin, missing = []) {
+// `delays` maps a /web/ path to milliseconds its file is served late (a slow page load).
+function startServer(admin, missing = [], delays = {}) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
     const send = (status, body, type = 'application/json; charset=utf-8') => {
@@ -167,6 +168,8 @@ function startServer(admin, missing = []) {
     const top = url.pathname.startsWith('/web/') ? WEB : null;
     if (!top) return send(404, '{"error":"not found"}');
 
+    const wait = delays[url.pathname];
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
     const relative = url.pathname.replace(/^\/web\//, '') || 'index.html';
     const file = path.join(top, relative);
     if (!file.startsWith(top)) return send(403, '{"error":"forbidden"}');
@@ -183,9 +186,9 @@ function startServer(admin, missing = []) {
   });
 }
 
-async function withPage(admin, run, missing = []) {
+async function withPage(admin, run, missing = [], delays = {}) {
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-  const { server, origin } = await startServer(admin, missing);
+  const { server, origin } = await startServer(admin, missing, delays);
   const browser = await chromium.launch({
     headless: true,
     executablePath: process.env.CHROMIUM_PATH,
@@ -1209,6 +1212,31 @@ async function drawFixtureMessages(page) {
     { id: 'fixture-2', seq: 2, role: 'assistant', text: 'A long reply wraps inside the column and never pushes the composer down.' },
   ]));
 }
+
+// 12-09 race (shell.js renderRoute): closeMenu() ran after the page loaded and shut a drawer opened
+// meanwhile. The page module is served late on purpose, so the race shows on every run.
+test('a sidebar opened while a slow page loads stays open once the page arrives', async () => {
+  await withPage(true, async ({ browser, origin }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    page.setDefaultTimeout(20000);
+    await page.goto(`${origin}/web/index.html#/wiki`, { waitUntil: 'load' });
+    await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
+    await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
+    // Go to a page whose module is not loaded yet (served 1.5 s late), then open the sidebar the
+    // way the header button does while that page is still loading.
+    await page.evaluate(() => { location.hash = '#/notifications'; });
+    await page.waitForFunction(() => location.hash === '#/notifications');
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('shell:sidebar')));
+    assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), true, 'the drawer opened while the page loads');
+    await page.waitForFunction(() => document.getElementById('page-title').textContent === 'Notifications');
+    assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), true, 'the drawer stayed open when the page arrived');
+    assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
+    await context.close();
+  }, [], { '/web/pages/notifications/page.js': 1500 });
+});
 
 test('chat text stays readable in both themes and across a theme switch', async () => {
   await withPage(true, async ({ browser, origin }) => {
