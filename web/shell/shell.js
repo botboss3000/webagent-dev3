@@ -34,6 +34,8 @@ let accountPanel = null;
 
 const state = {
   me: null,
+  // Whether the page catalog lists the Automations module page (#433): its link shows only then.
+  automations: false,
   agents: [],
   route: '',
   // Which view is on stage on a phone: 'content' or 'chat'. A desktop always shows 'content'
@@ -340,6 +342,7 @@ function renderNav() {
   host.append(
     navGroup('Session Management', [
       { iconName: 'message', label: 'All sessions', href: '#/sessions' },
+      ...(state.automations ? [{ iconName: 'zap', label: 'Automations', href: '#/automations' }] : []),
     ]),
   );
 
@@ -407,6 +410,12 @@ async function resolvePage(route) {
   if (route.startsWith('/account')) return loadPage('../pages/account/page.js', 'account');
   if (route.startsWith('/notifications')) return loadPage('../pages/notifications/page.js', 'notifications');
   if (route.startsWith('/session-metrics')) return loadPage('../pages/session-metrics/page.js', 'session-metrics');
+  // #433: Automations is a module page (abilities/Core/automation/service/page.json), served by the module asset
+  // route; the old shell found it in /api/v3/pages/catalog, this one names it (left out by the web port on 11-29).
+  if (route.startsWith('/automations')) {
+    moduleStyles('/api/v3/modules/automation/assets/page.css');
+    return loadPage('/api/v3/modules/automation/assets/page.js', 'automation');
+  }
   const admin = route.match(/^\/admin\/([a-z-]+)$/);
   if (admin) {
     const name = admin[1];
@@ -415,6 +424,16 @@ async function resolvePage(route) {
     return loadPage(`../admin/pages/${name}/page.js`, name);
   }
   return loadPage('../pages/sessions/page.js', 'sessions');
+}
+
+/* A module page's stylesheet, linked once. */
+function moduleStyles(href) {
+  if (document.querySelector(`link[data-module-css="${href}"]`)) return;
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = stampedModule(href);
+  link.dataset.moduleCss = href;
+  document.head.append(link);
 }
 
 async function loadPage(specifier, key) {
@@ -981,6 +1000,13 @@ async function boot() {
   const agentsLoad = signedOut ? null : loadAgents();
   state.me = await loadMe();
   installLayoutDebug(state.me?.user);
+  // The Automations link shows only while its module is installed and served (the catalog drops it otherwise).
+  if (!signedOut) void fetch('/api/v3/pages/catalog', { credentials: 'same-origin', cache: 'no-store' })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((catalog) => {
+      state.automations = Object.values(catalog || {}).some((pages) => Array.isArray(pages) && pages.some((page) => page.id === 'automation' && page.entry));
+      if (state.automations) renderNav();
+    }).catch(() => {});
   if (signedOut) {
     // A signed-out visitor has only the onboarding agent until the first send creates the guest account.
     state.agents = [{ id: signedOut.agent, name: 'WebAgent', owned: false, canManage: false }];

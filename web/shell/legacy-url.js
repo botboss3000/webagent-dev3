@@ -11,6 +11,8 @@ const TABS = {
   notifications: '/notifications',
   'session-metrics': '/session-metrics',
   wiki: '/wiki',
+  // The Automations module page (#433); app-control's 'automation' destination still opens ?tab=automation.
+  automation: '/automations',
   // The read-only component gallery (no data, no actions); agent browsers may open it.
   components: '/admin/components',
 };

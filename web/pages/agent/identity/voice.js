@@ -1,6 +1,6 @@
 import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
-// Agent voice output: the toggle shows the chat's voice reply control for this agent, and the
-// chosen Kokoro voice speaks its replies. The server validates voices against its catalog. The
+// Agent voice output: the toggle and the chosen Kokoro voice are stored for this agent; the web chat has no
+// spoken-reply control yet (web/chat/gutter/gutter.js), so the text says so (#434). The server validates voices against its catalog. The
 // dictation row chooses whether the System model cleans up finished dictations in this agent's
 // chats; until it is changed the agent follows dictation.editor in voice.json.
 export function renderVoiceOutput(content, agent, persist) {
@@ -8,7 +8,7 @@ export function renderVoiceOutput(content, agent, persist) {
   const {body, toggle} = createSubpage(content, {id:'voice-output', title:'Voice output', toggleLabel:'Enable voice output'});
   const hint = document.createElement('p');
   hint.className = 'ac-hint';
-  hint.textContent = 'When enabled, chats with this agent show a voice reply control below the composer. Users who turn it on hear each new reply in the voice chosen here. Play a sample to compare voices.';
+  hint.textContent = 'Stores whether this agent should answer aloud and in which voice. The web chat has no spoken-reply control yet, so nothing is read aloud there for now. Play a sample to compare voices.';
   const status = document.createElement('p');
   status.className = 'ac-hint';
   status.setAttribute('role', 'status');

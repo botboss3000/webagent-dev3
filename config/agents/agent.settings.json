@@ -3,7 +3,7 @@
   "settings": [
     {
       "id": "agent.voice_output",
-      "description": "Whether this agent reads its replies aloud, and with which voice.",
+      "description": "Whether this agent should read its replies aloud, and with which voice. Stored only: the web chat has no spoken-reply control yet.",
       "type": "object",
       "pointer": "/voice_output",
       "layers": [
