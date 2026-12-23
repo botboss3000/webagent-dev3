@@ -1,14 +1,14 @@
 {
   "name": "mcp_list_connections",
-  "description": "List this agent's enabled MCP connections and their revision",
+  "description": "List this agent's enabled MCP connections and their revision. Uses the agent owner's connections and stored credentials: anyone allowed this tool acts with the owner's connection.",
   "effect": "read",
   "retention": {
     "output": "disposable"
   },
   "default_policy": {
     "operator": "allow",
-    "member": "allow",
-    "visitor": "allow"
+    "member": "off",
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

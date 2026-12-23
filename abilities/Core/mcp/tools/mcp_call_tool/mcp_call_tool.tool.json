@@ -1,12 +1,12 @@
 {
   "name": "mcp_call_tool",
-  "description": "Call an explicitly permitted remote MCP tool. May modify external systems; never replay uncertain effects",
+  "description": "Call an explicitly permitted remote MCP tool. May modify external systems; never replay uncertain effects. Uses the agent owner's connections and stored credentials: anyone allowed this tool acts with the owner's connection.",
   "strict": false,
   "effect": "write",
   "default_policy": {
     "operator": "require_approval",
-    "member": "require_approval",
-    "visitor": "require_approval"
+    "member": "off",
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",
