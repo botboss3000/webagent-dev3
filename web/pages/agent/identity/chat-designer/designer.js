@@ -625,6 +625,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   let glowOn = null; // the element the glow sits on now
   let glowKey = ''; // the pick it stands for
   let leaving = 0; // the old glow is shrinking away
+  let followed = null; // what the running follow puts the glow on (#418)
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const glowKeyOf = () => {
     const current = popover.current;
@@ -646,12 +647,17 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       leaving = 0;
       glowOn = null;
       glowKey = '';
-      clip.hidden = true;
       picked.classList.remove('is-out');
+      // #418: grow onto the new pick now, not on the next frame: under load that frame came late and
+      // the glow was gone in between.
+      const next = followed?.();
+      if (next?.isConnected && canvas.contains(next)) grow(next, glowKeyOf());
+      else clip.hidden = true;
     }, 170);
   }
   function follow(get) {
     cancelAnimationFrame(following);
+    followed = get;
     const key = glowKeyOf();
     const step = () => {
       const element = get();
@@ -670,6 +676,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   }
   function unfollow() {
     cancelAnimationFrame(following);
+    followed = null;
     edges.hidden = true;
     if (!clip.hidden && !still()) {
       shrink();

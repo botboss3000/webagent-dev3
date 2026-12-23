@@ -122,9 +122,17 @@ try{
   await page.fill('input[aria-label="Plain field"]','changed');
   assert.equal(await page.locator('#host .cfr-form-state').textContent(),'','the dirty note is hidden');
   assert.equal(await page.locator('#host .cfr-form-bar .ac-btn-primary').isDisabled(),false,'Save is ready while the dirty note is hidden');
+  // Every text the state line shows, in order: a quick save can pass "Saving…" between two polls,
+  // so the test records the changes instead of trying to catch it live.
+  await page.evaluate(()=>{const state=document.querySelector('#host .cfr-form-state');window.formStates=[];
+   // Each record's own added text (paint sets textContent), so two quick changes are both kept.
+   new MutationObserver(records=>{for(const record of records)for(const added of record.addedNodes){
+    const text=added.textContent;if(window.formStates.at(-1)!==text)window.formStates.push(text);}})
+    .observe(state,{childList:true,characterData:true,subtree:true});});
   await page.click('#host .cfr-form-bar .ac-btn-primary');
-  await page.waitForFunction(()=>document.querySelector('#host .cfr-form-state')?.textContent==='Saving…');
   await page.waitForFunction(()=>document.querySelector('#host .cfr-form-state')?.textContent==='Saved');
+  const shown=await page.evaluate(()=>window.formStates);
+  assert.ok(shown.indexOf('Saving…')>=0&&shown.indexOf('Saving…')<shown.lastIndexOf('Saved'),'Saving… shows before Saved: '+JSON.stringify(shown));
   assert.deepEqual(await page.evaluate(()=>optionSaves.at(-1)),{plain:'changed',hover:'second'});
   await page.fill('input[aria-label="Plain field"]','again');
   await page.evaluate(()=>{window.optionFail=true;});

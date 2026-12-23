@@ -311,10 +311,27 @@ try{
   await until(async()=>!(await chips('bar:2:right')).includes('chat-options'));
   assert.deepEqual(await chips('bar:2:right'),['send','attach']);
   await board.locator('.cd-chip[data-control="attach"]').click();
-  await until(async()=>await pop.getAttribute('data-part')==='composer-control'&&await page.locator('.cd-clip').isVisible());
+  // #418: wait for the glow on the picked chip itself, not the old one still shrinking away.
+  const glowOnChip=()=>page.evaluate(()=>{const g=document.querySelector('.cd-clip:not([hidden]) .cd-outline.is-picked:not(.is-out)');
+   const c=document.querySelector('.cd-board .cd-chip[data-control="attach"]');if(!g||!c)return false;
+   // Its grow-in scale transition overshoots (designer.css): compare sizes once it has ended.
+   if(g.getAnimations().some(t=>t.transitionProperty==='scale'))return false;
+   // What a person sees: the glow surrounds the picked chip (at rest it is drawn about 1px outside each edge).
+   const a=g.getBoundingClientRect(),b=c.getBoundingClientRect();
+   return a.left<=b.left+1&&a.top<=b.top+1&&a.right>=b.right-1&&a.bottom>=b.bottom-1&&a.width<=b.width+6&&a.height<=b.height+6;});
+  // On failure, say where the glow was (#418 evidence): its box, classes and the chip's box.
+  const glowState=()=>page.evaluate(()=>{const c=document.querySelector('.cd-clip'),g=c?.querySelector('.cd-outline.is-picked');
+   const chip=document.querySelector('.cd-board .cd-chip[data-control="attach"]'),r=e=>e&&e.getBoundingClientRect().toJSON();
+   return {clipHidden:c?.hidden,glowClass:g?.className,glow:r(g),chip:r(chip),chipConnected:!!chip?.isConnected,
+    busy:!!document.querySelector('.cd-device[aria-busy]'),
+    part:document.querySelector('.cd-popover, [data-part]')?.getAttribute('data-part'),
+    anims:g?g.getAnimations().map(a=>a.transitionProperty||a.animationName):null};});
+  try{await until(async()=>await pop.getAttribute('data-part')==='composer-control'&&await glowOnChip(),'the glow on the picked chip');}
+  catch(error){assert.fail(error.message+' '+JSON.stringify(await glowState()));}
   assert.equal(await pop.getAttribute('data-part'),'composer-control','a placed control opens its own options');
   assert.equal(await pop.getAttribute('aria-label'),'Attach');
-  assert.equal(await page.locator('.cd-clip').isVisible(),true,'the picked control glows');
+
+  assert.equal(await glowOnChip(),true,'the picked control glows '+JSON.stringify(await glowState()));
   await pop.locator('.cd-back').click();
   await until(async()=>await pop.getAttribute('data-mode')==='content');
   assert.equal(await pop.getAttribute('data-mode'),'content','Back from a control returns to the grid');
