@@ -202,6 +202,21 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(len(started), 1)
         self.assertEqual(job["status"], "running")
 
+    def test_an_ended_install_hold_leaves_no_text_on_a_check_that_still_waits(self):
+        # 12-23: checks said "held by the broker install" long after it ended, and the Steward reported that wait.
+        job = self.queued_group()
+        job["check_task"] = "test"
+        held = ["held by the broker install of task fix-a: starts by itself once the install ends", None]
+        with patch.object(self.broker, "_has_unresolved_release", return_value=False), \
+                patch.object(self.broker, "_check_held", side_effect=held), \
+                patch.object(self.broker.scheduler, "mode", "enforce"), \
+                patch.object(self.broker.scheduler, "queue_eligible", return_value=False):
+            self.broker._start_next()
+            self.assertIn("task fix-a", job["waiting_reason"])
+            self.broker._start_next()
+        self.assertEqual(job["status"], "queued")
+        self.assertNotIn("waiting_reason", job)
+
     def test_a_put_back_published_group_runs_again_on_the_current_release(self):
         # 12-22: group 61f37ca6 was pre-empted by a release and then cancelled as "task no longer open".
         # A pre-emption and a broker restart both leave it queued and out of check_runs.

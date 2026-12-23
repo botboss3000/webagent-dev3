@@ -2259,6 +2259,17 @@ def assignments(path):
     return {role: (agent or None) for role, agent in picked.items()}
 
 
+def steward_agent(path):
+    """The agent assigned to Broker Steward runs in the same live setting, or None: no run starts without one."""
+    try:
+        with open(path, encoding="utf-8") as stream:
+            value = json.load(stream)
+    except (OSError, ValueError):
+        return None
+    agent = value.get("steward") if isinstance(value, dict) else None
+    return agent.strip() or None if isinstance(agent, str) else None
+
+
 def stage_switches(path):
     """Which audit stages run, read live at each audit step: a stage runs while an auditor is assigned to it."""
     roles = assignments(path) or {}

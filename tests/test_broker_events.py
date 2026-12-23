@@ -150,8 +150,8 @@ def ev(at,kind,task=None,session="s1",detail=None,name="Chat"):
 
 class DetectorTests(unittest.TestCase):
     N=100000.0
-    def detect(self,jobs=(),events=(),beats=(),live=("t1",),busy=False):
-        return {f["key"]:f for f in ownership.detect(self.N,{},list(jobs),list(events),list(beats),set(live),busy)}
+    def detect(self,jobs=(),events=(),beats=(),live=("t1",),busy=False,paused=False):
+        return {f["key"]:f for f in ownership.detect(self.N,{},list(jobs),list(events),list(beats),set(live),busy,paused=paused)}
     def test_job_rules_fire_only_past_their_thresholds(self):
         n=self.N
         jobs=[{"job_id":"j1","task":"t1","status":"queued","waiting_reason":"queue held by uncertain release x","queued_since":n-301},
@@ -164,6 +164,30 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(sorted(found),["queued_idle:t2","revoked_not_terminal:t3","stage_stalled:t4","wait_other:t1"])
         self.assertEqual(found["wait_other:t1"]["since"],n-301)
         self.assertEqual(self.detect(jobs[1:2],busy=True),{})
+    def test_installs_are_one_finding_and_ordinary_queueing_is_none(self):
+        n=self.N
+        job=lambda k,reason:{"job_id":k,"task":k,"status":"queued","waiting_reason":reason,"queued_since":n-400}
+        found=self.detect([job("j1","broker install pending (task fix-a): new releases wait so the install finds a gap"),
+            job("j2","broker install pending (task fix-a): new checks wait so the install finds a gap"),
+            job("j3","held by the broker install of task fix-a: starts by itself once the install ends"),
+            job("j4","waits for the release of task fix-b, whose broker install is live and uncommitted"),
+            job("j5","waits for a free build slot (the Rust build token or the check pool is in use)"),
+            job("j6","waits until no release build runs")])
+        self.assertEqual(sorted(found),["wait_other:install:fix-a","wait_other:install:fix-b"])
+        one=found["wait_other:install:fix-a"]
+        self.assertTrue(one["summary"].startswith("3 jobs wait. "))
+        self.assertEqual((one["detail"]["blocker_task"],one["detail"]["count"]),("fix-a",3))
+    def test_a_paused_broker_is_no_idle_queue_but_one_left_paused_is_reported(self):
+        n=self.N;queued=[{"job_id":"j2","task":"t2","status":"queued","queued_since":n-900}]
+        drained=lambda ago:[ev(n-9000,"maintenance_drain",detail={"task_id":"old"}),ev(n-8000,"maintenance_resume"),
+                            ev(n-ago,"maintenance_drain",detail={"task_id":"fix-a"})]
+        self.assertEqual(self.detect(queued,drained(600),paused=True),{})
+        self.assertEqual(sorted(self.detect(queued,drained(2701),paused=True)),["drain_left:fix-a"])
+        self.assertEqual(sorted(self.detect(queued,drained(2701))),["queued_idle:t2"])
+    def test_a_card_of_a_finished_task_no_longer_waits(self):
+        n=self.N;opened=[ev(n-700,"approval_opened","t9",detail={"approval_id":"a1"})]
+        self.assertEqual(self.detect(events=opened),{})
+        self.assertEqual(sorted(self.detect(events=opened,live=("t9",))),["approval_waiting:t9"])
     def test_claim_waits_clear_on_grant_and_skip_closed_tasks(self):
         n=self.N
         events=[ev(n-400,"claim_waited","t1",detail={"holders":[{"task_id":"t9","session":"Other"}]}),
@@ -358,16 +382,17 @@ class AuditLockAndNotInstalledTests(unittest.TestCase):
 class StewardBrokerTests(unittest.TestCase):
     def setUp(self):
         self.dir=tempfile.TemporaryDirectory();self.addCleanup(self.dir.cleanup)
-        self.now=[1000.0];self.board=[];self.kicks=[];self.inputs=["i"*64]
+        self.now=[1000.0];self.board=[];self.kicks=[];self.inputs=["i"*64];self.agent=[None]
         b=types.SimpleNamespace(events=ownership.EventLog(Path(self.dir.name)/"events.sqlite",clock=lambda:self.now[0]),
             lock=threading.Lock(),_detect_lock=threading.Lock(),jobs={},active=None,active_ui=None,
             work={"k"*64:{"task_id":"t1","key":"k"*64,"status":"open","mode":"isolated","provenance":{"session_name":"Chat","session_id":"s1"}}},
             administrator=host.Broker.administrator,event_owner=host.Broker.event_owner,STEWARD_ACTIONS=host.Broker.STEWARD_ACTIONS,
             STEWARD_ACTION_RULES=host.Broker.STEWARD_ACTION_RULES,RESUBMIT_FIELDS=host.Broker.RESUBMIT_FIELDS,
+            STEWARD_AUTO={},steward_agent=lambda:self.agent[0],_maintenance=lambda:{"drained":False},_install_hold=lambda:None,
             _save=lambda job:None,_save_work=lambda:None,_start_next=lambda:self.kicks.append(1),steward_inputs=lambda key:self.inputs[0],
             scheduler=types.SimpleNamespace(live=lambda key:True,store=types.SimpleNamespace(get=lambda key:{"epoch":3,"generation":5}),
                                             board=types.SimpleNamespace(call=lambda r:self.board.append(r)or{"id":"n1"})))
-        for name in ("log_event","steward_job","steward_policy","steward_detect","steward_action","steward_dismiss","check_key","steward_dropped",
+        for name in ("steward_auto","log_event","steward_job","steward_policy","steward_detect","steward_action","steward_dismiss","check_key","steward_dropped",
                      "steward_resubmit_check","steward_kick_queue","steward_fixes","steward_request"):
             setattr(b,name,getattr(host.Broker,name).__get__(b))
         self.b=b
@@ -435,6 +460,77 @@ class StewardBrokerTests(unittest.TestCase):
         self.assertIn("Restart cut it off (job %s, now queued)"%new["job_id"],self.board[0]["text"])
         self.assertEqual(self.b.events.read(kind="steward_action")["events"][0]["detail"]["job"]["resubmitted_from"],"j0")
         with self.assertRaises(ValueError):self.b.steward_action(admin,"steward-ws",{"incident_id":opened[0],"action":"resubmit_check","reason":"again"})
+    def test_the_broker_clears_a_dropped_check_and_an_idle_queue_by_itself_once(self):
+        self.b.STEWARD_AUTO=host.Broker.STEWARD_AUTO
+        dropped=lambda k:{"job_id":k,"ownership_id":"k"*64,"task_id":"t1","operation":"check","check_task":"test","inputs_sha256":"i"*64,
+                          "status":"interrupted","phase":"running_check","created_at":700.0,"finished_at":800.0}
+        self.b.jobs["j0"]=dropped("j0");self.b.work["k"*64]["last_check_job_id"]="j0"
+        [one]=self.b.steward_detect(now=1000.0)
+        new=self.b.work["k"*64]["last_check_job_id"]
+        self.assertEqual((self.b.jobs[new]["resubmitted_from"],self.kicks,len(self.board)),("j0",[1],1))
+        self.assertTrue(self.b.events.incident(one)["steward_action"].startswith("resubmit_check: "))
+        self.assertIsNone(self.b.events.incident(one)["steward_session_id"])
+        self.b.jobs[new]["created_at"]=700.0
+        [idle]=self.b.steward_detect(now=1060.0);self.b.steward_detect(now=1120.0)
+        self.assertEqual((self.b.events.incident(one)["state"],self.kicks,len(self.b.jobs)),("closed",[1,1],2))
+        self.assertTrue(self.b.events.incident(idle)["steward_action"].startswith("kick_queue: "))
+    def stuck(self,n,rule="stage_stalled"):
+        return {"rule":rule,"key":"%s:t%d"%(rule,n),"since":100.0+n,"summary":"stuck","task":"t%d"%n,"detail":{}}
+    def test_one_run_starts_per_problem_the_broker_could_not_clear_and_ends_when_the_agent_acts(self):
+        log=self.b.events;self.now[0]=950.0;log.sync_incidents([self.stuck(1),self.stuck(2),self.stuck(3,"needs_input")])
+        self.assertIsNone(log.queue_run("agent-s",1))
+        self.now[0]=1851.0;run=log.queue_run("agent-s",1)
+        [pending]=log.pending_runs()
+        self.assertEqual((pending["id"],pending["incident_id"],pending["agent_id"]),(run,1,"agent-s"))
+        self.assertEqual((log.queue_run("agent-s",1),log.incidents()["summary"]["runs_active"]),(None,1))
+        # The chat is known, and limited, before its first message; the run stays pending until that message is in.
+        log.launched_run(run,"chat-1");log.launched_run(run,"chat-1")
+        self.assertTrue(log.is_run_session("chat-1"));self.assertEqual([r["id"]for r in log.pending_runs()],[run])
+        log.launched_run(run,"chat-1",sent=True)
+        with self.assertRaises(ValueError):log.launched_run(run,"chat-2")
+        self.assertEqual((log.pending_runs(),log.incident(1)["steward_session_id"]),([],"chat-1"))
+        self.now[0]=1900.0;log.note_action(1,"record: done","chat-1",None)
+        second=log.queue_run("agent-s",1);self.assertEqual(log.pending_runs()[0]["incident_id"],2)
+        self.now[0]+=ownership.STEWARD_RUN_SECONDS+1
+        self.assertEqual((log.pending_runs(),log.queue_run("agent-s",1)),([],None))
+        self.assertNotEqual(run,second)
+        self.assertTrue(log.is_run_session("chat-1"))  # the limits outlive the run
+    def test_an_old_job_behind_a_new_install_starts_no_run_until_that_wait_itself_is_long(self):
+        # 12-23: a check queued 94 minutes ago, behind one install after another, is not a 94-minute-old problem.
+        log=self.b.events;self.now[0]=100000.0
+        wait={"rule":"wait_other","key":"wait_other:install:fix-a","since":100000.0-5640,"summary":"9 jobs wait","detail":{}}
+        log.sync_incidents([wait]);self.assertIsNone(log.queue_run("a",1))
+        self.now[0]+=600;log.sync_incidents([]);self.now[0]+=3600;log.sync_incidents([wait])
+        self.assertIsNone(log.queue_run("a",1))  # the reopened one counts afresh too
+        self.now[0]+=3601;self.assertIsNotNone(log.queue_run("a",1))
+    def test_runs_are_capped_per_day_and_need_an_assigned_agent(self):
+        self.b.events.sync_incidents([self.stuck(1)]);self.now[0]=2000.0
+        self.b.jobs["j1"]={"job_id":"j1","ownership_id":"k"*64,"status":"running","phase":"x","started_at":10.0}
+        log=self.b.events
+        with unittest.mock.patch.object(ownership,"STEWARD_RUNS_PER_DAY",0):self.assertIsNone(log.queue_run("a",1))
+        self.assertIsNotNone(log.queue_run("a",1))
+    def test_a_run_may_check_its_fix_but_never_release_install_or_take_over(self):
+        self.b.events.sync_incidents([self.stuck(1)]);self.now[0]=2000.0
+        self.b.events.launched_run(self.b.events.queue_run("a",1),"chat-1")
+        self.b.STEWARD_RUN_NAMES=host.Broker.STEWARD_RUN_NAMES;self.b.STEWARD_RUN_WORK=host.Broker.STEWARD_RUN_WORK
+        ask=lambda name,args,chat="chat-1",who={}:host.Broker.steward_run_refusal(self.b,name,who,chat,args)
+        for name,args in (("build_work",{"action":"begin"}),("build_work",{"action":"check"}),("file_edit",{}),("steward_action",{})):
+            self.assertIsNone(ask(name,args),(name,args))
+        for name,args in (("build_work",{"action":"finish"}),("build_work",{"action":"check","then_release":True}),("build_work",{"action":"takeover"}),
+                          ("build_work",{"action":"maintenance"}),("build_work",{}),("v3_build_cancel",{}),("live_file_write",{}),("checkout_write",{}),
+                          ("v3_production",{}),("build_service_maintenance",{"action":"drain"})):
+            self.assertIn("reviewer",ask(name,args)or"",(name,args))
+        self.assertIsNone(ask("build_work",{"action":"finish"},chat="chat-9"))
+        self.assertIsNone(ask("build_work",{"action":"finish"},who={"local_caller":True}))
+    def test_a_dropped_check_of_a_changed_draft_is_not_run_again_and_its_owner_is_told(self):
+        self.b.STEWARD_AUTO=host.Broker.STEWARD_AUTO;self.inputs[0]="c"*64
+        self.b.jobs["j0"]={"job_id":"j0","ownership_id":"k"*64,"task_id":"t1","operation":"check","inputs_sha256":"i"*64,"status":"interrupted",
+                           "created_at":700.0,"finished_at":800.0}
+        self.b.work["k"*64]["last_check_job_id"]="j0"
+        [one]=self.b.steward_detect(now=1000.0);self.b.steward_detect(now=1060.0)
+        self.assertEqual((len(self.b.jobs),len(self.board),self.kicks),(1,1,[]))
+        self.assertIn("Run the check again",self.board[0]["text"])
+        self.assertTrue(self.b.events.incident(one)["steward_action"].startswith("note_owner: "))
     def test_kick_queue_runs_the_scheduler_for_a_job_queued_while_idle(self):
         self.b.jobs["j1"]={"job_id":"j1","ownership_id":"k"*64,"status":"queued","phase":"queued","created_at":700.0}
         opened=self.b.steward_detect(now=1000.0)

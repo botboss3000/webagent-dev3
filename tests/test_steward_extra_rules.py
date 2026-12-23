@@ -33,7 +33,8 @@ class StewardExtraRulesTests(unittest.TestCase):
             steward_policy=lambda: {**ownership.STEWARD_DEFAULTS},
             _uncertain_incidents=lambda now: finding("uncertain_hold", "job-1"),
             _helper_incidents=lambda now: finding("helper_outdated", "abc"),
-            _install_incidents=lambda now: finding("install_uncommitted", "task-1:100"))
+            _install_incidents=lambda now: finding("install_uncommitted", "task-1:100"),
+            _maintenance=lambda: {}, _install_hold=lambda: None, steward_auto=lambda: None, steward_agent=lambda: "")
 
     def open_rules(self):
         return sorted(i["rule"] for i in self.events.incidents("open", limit=100)["incidents"])
@@ -53,6 +54,12 @@ class StewardExtraRulesTests(unittest.TestCase):
         self.assertEqual(self.open_rules(), ["install_uncommitted", "uncertain_hold"])
         log.assert_called_once_with("steward detector helper_outdated failed: KeyError")
 
+
+    def test_a_detector_that_fails_as_a_whole_says_so_in_the_log(self):
+        del self.broker._maintenance
+        with patch.object(host, "broker_log") as log:
+            self.assertEqual(host.Broker.steward_detect(self.broker), [])
+        log.assert_called_once_with("steward detector failed: AttributeError")
 
     def test_a_detector_missing_from_the_broker_hides_no_other(self):
         del self.broker._uncertain_incidents

@@ -5387,6 +5387,10 @@ STEWARD_FIELDS = ("id", "rule", "title", "task", "task_session", "task_session_i
                   "steward_action", "steward_session_id", "cause", "fix_task", "fix_commit")
 
 
+class StewardDraftChanged(ValueError):
+    """A restart-dropped check whose task draft changed since, so the old check no longer applies."""
+
+
 def dashboard_steward(card):
     """The Steward card with only the fields the page shows (steward.js); the full incidents stay on broker_incidents."""
     if not card:
@@ -5813,9 +5817,10 @@ class Broker:
                     jobs=[self.steward_job(j,now)for j in self.jobs.values()
                           if j.get("status")in{"queued","running"}or(j.get("revoked")and j.get("status")not in own.TERMINAL_JOB)
                           or self.steward_dropped(j)]
+                    paused=bool(self._maintenance().get("drained")or self._install_hold()is not None)
                 policy=self.steward_policy()
                 found=own.detect(now,policy,jobs,self.events.recent(now-own.STEWARD_SCAN_SECONDS),
-                                 self.events.recent(now-7*86400,kinds=("timer_heartbeat",)),live,busy,STALL_SECONDS)
+                                 self.events.recent(now-7*86400,kinds=("timer_heartbeat",)),live,busy,STALL_SECONDS,paused)
                 # #406: detect() returns a list of findings and these return {key: finding}; found.update() raised on
                 # the list and the silent excepts hid it, so these three never showed. Each runs on its own: a failing
                 # one is logged by name and the others still show.
@@ -5824,9 +5829,53 @@ class Broker:
                     try:found.extend(getattr(self,attr)(now).values())
                     except Exception as error:  # noqa: BLE001 - advisory; the other rules stand
                         broker_log("steward detector %s failed: %s"%(name,type(error).__name__))
-                return self.events.sync_incidents(found,now,policy["reopen_window_seconds"])
-        except Exception:  # noqa: BLE001 - detection is advisory; no broker path may fail on it
+                started=self.events.sync_incidents(found,now,policy["reopen_window_seconds"])
+            self.steward_auto()
+            agent=self.steward_agent()
+            if agent and policy["max_runs"]:self.events.queue_run(agent,policy["max_runs"])
+            return started
+        except Exception as error:  # noqa: BLE001 - detection is advisory; no broker path may fail on it
+            # Logged, or a broken detector looks the same as a quiet broker (#406).
+            broker_log("steward detector failed: "+type(error).__name__)
             return []
+
+    def steward_agent(self):
+        """The agent the Builds page assigns to Steward runs, or None."""
+        try:return audit_sibling().steward_agent(SOURCE/"config/system/build-audit.json")
+        except (OSError,AttributeError):return None
+
+    # What a chat started as a Steward run may ask of the broker: read, edit its own isolated task, check it and record.
+    # Everything else (finish, release, install, cancel, take over, maintenance, live files) belongs to its reviewer.
+    STEWARD_RUN_NAMES=frozenset({"broker_events","broker_incidents","steward_action","steward_event","file_list","file_read","file_search",
+        "file_edit","file_write","v3_source_list","v3_source_read","v3_source_read_batch","v3_source_search","v3_source_receipt",
+        "v3_source_prepare","v3_source_apply","v3_source_apply_prepared","v3_build_status","v3_build_result","v3_build_progress",
+        "v3_worker_job","v3_cargo_task","administrator_host_lease","administrator_host_revoke"})
+    STEWARD_RUN_WORK=frozenset({"status","begin","create","check","review","preflight","receipt","reservations","reserve","heartbeat",
+        "continue","rebase","suspend","note","notes","wait"})
+    def steward_run_refusal(self,name,trusted,workspace,args):
+        """Why a Steward run may not make this request, else None. Other chats and local operators are never limited here."""
+        if trusted.get("local_caller")or getattr(self,"events",None)is None or not self.events.is_run_session(workspace):return None
+        allowed=args.get("action")in self.STEWARD_RUN_WORK if name in{"build_work","v3_build_work"}else name in self.STEWARD_RUN_NAMES
+        if allowed and not args.get("then_release"):return None
+        return "A Steward run writes and checks a fix; its reviewer finishes and installs it. Record what is ready with steward_action."
+
+    # The rules the broker clears by itself, once per occurrence; every other rule waits for the Steward agent or its owner.
+    STEWARD_AUTO={"check_dropped":("resubmit_check","The broker restart cut this check off; it runs again by itself."),
+                  "queued_idle":("kick_queue","The queue was idle with this job waiting; the broker looked again.")}
+    def steward_auto(self):
+        """Run the safe unblock action of each open incident nobody acted on. A dropped check whose draft changed since is
+        not run again: its owner gets a board note instead. A failure leaves the incident for the next minute."""
+        me={"administrator":True,"session_name":"Broker"}
+        for incident in self.events.incidents("open",limit=100)["incidents"]:
+            action,reason=self.STEWARD_AUTO.get(incident["rule"],(None,None))
+            if not action or incident["steward_action"]:continue
+            try:
+                try:self.steward_action(me,None,{"incident_id":incident["id"],"action":action,"reason":reason})
+                except StewardDraftChanged:
+                    self.steward_action(me,None,{"incident_id":incident["id"],"action":"note_owner",
+                        "reason":"A broker restart cut your check off and the draft changed since, so it was not run again. Run the check again."})
+            except Exception as error:  # noqa: BLE001 - one incident never stops the others
+                broker_log("steward auto action failed for incident %d: %s"%(incident["id"],type(error).__name__))
 
     STEWARD_ACTIONS={"note_owner","record","resubmit_check","kick_queue","link_fix"}
     # Actions that change broker state, each allowed only on an open incident of its own rule.
@@ -5860,7 +5909,7 @@ class Broker:
             if any(j.get("status")in{"queued","running"}and self.check_key(j)==key for j in self.jobs.values()):
                 raise ValueError("The task already has pending execution")
             if self.steward_inputs(key)!=old.get("inputs_sha256"):
-                raise ValueError("The task changed since the check; use note_owner so its owner runs the check again")
+                raise StewardDraftChanged("The task changed since the check; use note_owner so its owner runs the check again")
             new=str(uuid.uuid4());now=time.time()
             job={k:old[k]for k in self.RESUBMIT_FIELDS if k in old}
             job.update(job_id=new,request_key="steward-"+new,status="queued",phase="queued_check",created_at=now,started_at=None,
@@ -9033,6 +9082,8 @@ class Broker:
                 reason=self._check_held(job)
                 if reason:
                     job["waiting_reason"]=reason;continue
+                # The hold is over: its text must not outlive it (the Steward reads it as a current wait).
+                job.pop("waiting_reason",None)
                 # Opt-in test groups are optional work: admitted only while no release build runs.
                 if job.get("check_task")=="test_group"and any(other.get("operation")in {"build","build_deploy"}and other.get("status")=="running"for other in self.jobs.values()):
                     job["waiting_reason"]="waits until no release build runs";continue
@@ -15628,6 +15679,18 @@ class Broker:
             if result["rejudge"]:
                 self._audit_enqueue_launch(args["audit_id"], result["rejudge"])
             return result
+        if action == "steward_pending":
+            if set(args) - {"action"}:
+                raise ValueError("steward_pending takes no arguments")
+            return {"launches": self.events.pending_runs() if self.events is not None else []}
+        if action == "steward_ack":
+            sent = args.get("sent", False)
+            if (set(args) - {"sent"} != {"action", "launch_id", "session_id"} or not isinstance(sent, bool)
+                    or not all(isinstance(args[k], str) and args[k] for k in ("launch_id", "session_id"))):
+                raise ValueError("steward_ack takes launch_id, session_id and an optional true or false sent")
+            if self.events is None:
+                raise ValueError("Steward event log unavailable")
+            return {"launch": self.events.launched_run(args["launch_id"], args["session_id"], sent)}
         if action == "docs_pending":
             if set(args) - {"action"}:
                 raise ValueError("docs_pending takes no arguments")
@@ -15818,6 +15881,8 @@ class Broker:
                     self._save_work()
         name = request.get("name")
         if not isinstance(name,str):raise ValueError("Broker tool name required")
+        refused=self.steward_run_refusal(name,trusted,workspace,args)
+        if refused:raise PermissionError(refused)
         # Steward requests work while drained: they neither start nor change build work.
         if name in {"broker_events","steward_event","broker_incidents","steward_action","steward_dismiss"}:return self.steward_request(name,trusted,workspace,args)
         # Read-only, and its health probes can wait 90 s: never under the broker lock.

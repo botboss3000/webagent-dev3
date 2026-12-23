@@ -93,21 +93,27 @@ installation may override single keys, each bounded by `config.STEWARD_LIMITS`.
 
 | Rule id | Opens when | Config key (`steward.`) | Default |
 | --- | --- | --- | --- |
-| `wait_other` | A queued job has a `waiting_reason` (a queue hold), or a live task's `claim_waited` has no later grant or release; build-slot and compile-token waits never count | `wait_other_seconds` | 300 (> 5 min) |
-| `queued_idle` | A job stays queued while the broker is not busy | `queued_idle_seconds` | 180 (> 3 min) |
+| `wait_other` | A queued job has a `waiting_reason` (a queue hold; jobs waiting for one task's broker install share one incident), or a live task's `claim_waited` has no later grant or release; build-slot and compile-token waits never count | `wait_other_seconds` | 300 (> 5 min) |
+| `queued_idle` | A job stays queued while the broker is not busy and no broker install holds or drains the queue | `queued_idle_seconds` | 180 (> 3 min) |
 | `revoked_not_terminal` | A job is revoked but not finished (a job that ended `stale` is finished) | `revoked_not_terminal_seconds` | 0 (immediately) |
 | `needs_input` | A session owning a live task ended its turn needing input and has done nothing since | `needs_input_seconds` | 300 (> 5 min) |
-| `approval_waiting` | An `approval_opened` has no matching `approval_decided` (matched on `approval_id`, `card_id`, `request_id`, `action_id`, `call_id` or `id`) | `approval_waiting_seconds` | 600 (> 10 min) |
+| `approval_waiting` | An `approval_opened` of a live task (or of a session with none) has no matching `approval_decided` (matched on `approval_id`, `card_id`, `request_id`, `action_id`, `call_id` or `id`) | `approval_waiting_seconds` | 600 (> 10 min) |
 | `install_refused` | A tree's last install event is a refusal and its task is live | `install_refused_seconds` | 0 (immediately) |
 | `stage_stalled` | A running job shows no progress for `STALL_SECONDS` (900, the monitor's `stall_watch` rule) | none | 900 s |
 | `timer_missed` | A timer's last heartbeat is older than this many periods of its `period_seconds` (else `timer_default_period_seconds`) | `timer_missed_periods` | 2 periods |
 | `provider_error` | A session owning a live task stopped on a provider error and has done nothing since | `provider_error_seconds` | 0 (immediately) |
 | `check_dropped` | A broker restart interrupted a check before any effect, and it is still its open, live task's latest check (nothing reruns it on its own) | `check_dropped_seconds` | 0 (immediately) |
+| `drain_left` | The broker is still drained long after an install began (`DRAIN_LEFT_SECONDS`) | none | 2700 s |
 
 "Done nothing since" means no later `job_created`, `claim_requested`, approval, turn or
 provider-error event from that session. Other `steward` keys: `timer_default_period_seconds`
 (86400, for heartbeats without a period), `reopen_window_seconds` (86400; a closed incident
 recurring within it reopens), and the run keys in section 4 (`max_runs`, `retry_seconds`).
+
+**What the broker clears itself.** After each detector pass `Broker.steward_auto` acts once per occurrence, with no agent:
+a `check_dropped` check is queued again (`resubmit_check`; when the draft changed since, its owner gets a board note
+instead) and a `queued_idle` queue is run once (`kick_queue`). Each act is a `steward_action` event and shows on the card.
+Every other rule is only shown.
 
 Incidents live in the `incidents` table of `events.sqlite`, keyed by rule and task (or timer,
 or session for an approval with no task). A finding with the key of an open incident updates
@@ -147,7 +153,7 @@ steward runs exist (section 4).
 
 ## 4. The steward agent
 
-Current, except steward run launch (Planned, below). The `broker_steward` ability is ready and
+Current, except the app side of steward run launch (below). The `broker_steward` ability is ready and
 owns the tools `broker_events`, `broker_incidents` and `steward_action`, which are current
 (broker task `steward-app-tools-and-writers`, release job `14cce4c6`); the Steward agent is
 created by an administrator on the Agents page and started by hand in a chat. The unblock
@@ -157,29 +163,31 @@ current in the broker (broker task `broker-steward-fix-history`, commit `500b46e
 
 An in-app Administrator agent with the `broker_steward` ability (its primary skill and its
 tools `broker_events`, `broker_incidents` and `steward_action`) and Host Admin `build_work`. Its
-model and backup model are assigned by the user. It edits no code and approves no cards.
+model and backup model are assigned by the user. It may write and check a broker fix in its own isolated task; it approves
+no cards and releases nothing.
 
 ### Steward run launch and concurrency
 
-Planned.
+The broker side is current with broker task `steward-acts-itself`. The app side (starting the chat, and choosing the agent
+on the Builds page) is In progress (broker task `steward-run-launch`); until it is released no run starts.
 
-- **Trigger.** The detector asks for a steward run when an incident opens or reopens and has no
-  `steward_action` yet. The minute tick asks again for an open incident whose last steward
-  action is older than `steward.retry_seconds` (default 600).
-- **Concurrency and dedupe.** At most `steward.max_runs` runs at once (default 1). One run per
-  incident: an incident with a run active, or a steward action within `retry_seconds`, gets no
-  new run. Requests beyond the limit wait; a run reads `broker_incidents` and handles every
-  open incident without a recent action before it ends, so queued requests usually clear in
-  the same run.
-- **Session.** The app starts each run as a new session of the Steward agent, owned by the
-  administrator who owns the agent, the way build audits launch their auditors. The session id
-  is stored on each incident it handles (`steward_session_id`) and the card links to it. While
-  the agent has no model assigned no run starts, and the card shows the incident as waiting on
-  the user.
-- **End.** A run ends with a short reply once each incident it took has a `steward_action`
-  (acted, messaged, or fix task opened). A run that stops early leaves its incidents open;
-  the next tick after `retry_seconds` may start another. `runs_active` counts running steward
-  sessions.
+- **Trigger.** After each detector pass `EventLog.queue_run` queues a run for the longest-waiting open incident the broker
+  could not clear itself. `STEWARD_RUN_AFTER` in `build-service/ownership.py` lists the rules that may start one and how long
+  the incident must have been open, counted from when this occurrence opened and again from the broker's own act; how long its
+  oldest job has queued does not count. `needs_input`, `approval_waiting`,
+  `provider_error`, `uncertain_hold`, `helper_outdated` and `install_uncommitted` never start one.
+- **Limits.** `steward.max_runs` at once (default 1; 0 turns runs off), one run per occurrence of an incident, and
+  `STEWARD_RUNS_PER_DAY` (6) in any 24 hours.
+- **Agent.** The `steward` role in the live setting `config/system/build-audit.json`. With no agent assigned no run is queued.
+- **Session.** The app polls `steward_pending`, opens a new chat of that agent, and `steward_ack` stores the chat id on the
+  run and on the incident, so the card links to it. Only then does the app send the first message, and a second `steward_ack`
+  with `sent` ends the pending state; a failure in between is retried in the same chat. The limits below therefore hold from
+  the chat's first tool call, and stay on that chat after the run is over.
+- **End.** A run is over when its agent (or anyone else) records an action on the incident, the incident closes or is cleared,
+  or two hours pass. `runs_active` counts the runs that are not over.
+- **What a run may do.** The broker refuses a run's chat everything but reading, editing its own isolated task, checking it and
+  recording (`Broker.steward_run_refusal`). It cannot finish, release, install, cancel, take over, change maintenance or write
+  live files: a reviewer outside the agent finishes and installs the fix.
 
 ### What it does, by who owns the blocker
 
@@ -189,7 +197,7 @@ agent to fix it.
 
 | Blocker | Action |
 | --- | --- |
-| Maintenance left drained with no install running | `build_work` `maintenance` `resume` |
+| Maintenance left drained with no install running (`drain_left`) | `build_work` `maintenance` `resume`, in a chat an administrator opened; a started run records that it is needed |
 | A check dropped by a broker restart (`check_dropped`) | `steward_action` `resubmit_check`: queues a fresh copy of the check (new job id, `resubmitted_from` naming the old one) only while the task's draft still has the check's inputs and nothing else is pending for it, then posts a board note to the task's owner. A changed draft is refused; the steward uses `note_owner` so the owner runs the check again |
 | A stopped cleanup timer (`timer_missed`) | Host Admin `unit_restart` for the timer's unit; the broker cannot restart root units |
 | A job queued while the broker is idle (`queued_idle`) | `steward_action` `kick_queue`: runs the broker's queue once and reports where the job stands (`status`, and `waiting_reason` when a hold keeps it queued) |
@@ -209,7 +217,7 @@ call is logged as a `steward_action` event with the incident id, like `note_owne
 
 **Fixing the cause.** For a repeating rule the steward opens one broker task per cause, with
 the cause, the incident and its event evidence, the test that must fail without the fix and
-the doc to update. A working agent makes the change; the steward edits no code. It then ties
+the doc to update. A started run writes that fix and checks it; a reviewer outside the agent finishes it. The steward ties
 the incident to that task with `steward_action` `link_fix` (`target_task_id` the fix task's
 label, required and a known task). A reopened repeat keeps the link, so an incident that
 repeats after its fix task released shows the fix did not hold.
