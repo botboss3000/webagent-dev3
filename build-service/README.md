@@ -3343,7 +3343,9 @@ hand otherwise merges as usual. A member must be a plain isolated `build_deploy`
 synchronization decision due, the same publication policy, at most two per owning session, and
 pass its own queue, drain, lease and task-authority checks. Fewer than two members: the head
 builds alone. The merged source is each member's draft applied in queue order onto live source
-(`release.candidate`); the group gets its own broker-owned job record (`merge_members`, owner
+(`release.candidate`; live files such as docs and config start from the checkout, and each later member builds on the
+merge so far, #558; `_merge_complete` then checks that every member's changed files hold exactly what its own
+release would ship, and refuses the group otherwise); the group gets its own broker-owned job record (`merge_members`, owner
 `broker-merge`, no task) with a synthesized draft whose base holds, for each member's paths, that
 member's own base, so promotion's live-file checks compare each path with its own task's base.
 

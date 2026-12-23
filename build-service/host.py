@@ -10632,11 +10632,15 @@ class Broker:
         """(merged, union, base_entries): the re-merge a release makes anyway, each member's draft in queue order
         onto live source; base_entries hold, for each member's own paths, the bytes that member started from."""
         merged, union, base_entries = live, set(), release.entries(live, context_digest)
+        current = checkout
         for member in members:
             folder = self.state / member["job_id"]
             own_base = (folder / "base.tar").read_bytes()
             merged, paths = release.candidate(own_base, (folder / "task.tar").read_bytes(), merged, context_digest,
-                                              allow_empty=True, checkout=checkout)
+                                              allow_empty=True, checkout=current)
+            # Live files (docs, config, ability Markdown and JSON) come from `checkout`: from the second member on that is
+            # the merge so far, which already holds the checkout's bytes. The checkout itself undid earlier members' (#558).
+            current = merged if checkout is not None else None
             union.update(paths)
             # The group's base holds, for each member's own paths, the bytes that member started from, so
             # promotion's live-file checks compare each path with its own task's base as a single release does.
@@ -10646,8 +10650,24 @@ class Broker:
                     base_entries[path] = own[path]
                 else:
                     base_entries.pop(path, None)
+        self._merge_complete(members, live, checkout, merged)
         merged, union = self._docs_index_candidate(merged, sorted(union))
         return merged, union, base_entries
+
+    def _merge_complete(self, members, live, checkout, merged):
+        """Refuse a merged candidate that lacks any member's change (#558): each changed path must hold exactly what that
+        member's own release would ship. Only shared build files, joined on purpose, and the docs index are left out.
+        The caller then builds the head alone."""
+        files = release.entries(merged, context_digest)
+        skip = scheduler_module.MERGE_SHARED_PATHS | {docs_index.INDEX_PATH}
+        for member in members:
+            folder = self.state / member["job_id"]
+            alone, paths = release.candidate((folder / "base.tar").read_bytes(), (folder / "task.tar").read_bytes(), live,
+                                             context_digest, allow_empty=True, checkout=checkout)
+            own = release.entries(alone, context_digest)
+            lost = [path for path in paths if path not in skip and release.source_differs(own.get(path), files.get(path))]
+            if lost:
+                raise ValueError("merged source lacks changes of " + str(member.get("task_id")) + ": " + ", ".join(lost[:5]))
 
     def _merge_record(self, head, members, prepared, identity, folder, merged, union, digest, live, precheck=None):
         """Save the group record and move its members to their quiet wait; returns (group, candidate)."""
