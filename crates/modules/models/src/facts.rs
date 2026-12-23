@@ -149,6 +149,7 @@ pub fn model(row: &Value) -> Option<Model> {
             .collect(),
         context: tokens("context"),
         max_output: tokens("max_output"),
+        max_input: tokens("max_input"),
         efforts: (!efforts.is_empty()).then_some(efforts),
         default_effort,
         characters_per_token: None,
@@ -211,7 +212,7 @@ fn public_catalog(models_dev: &Value) -> Catalog {
                     model(
                         &json!({"id":id,"name":row["name"],"input":row["modalities"]["input"],
                         "context":row["limit"]["context"],"max_output":row["limit"]["output"],
-                        "efforts":efforts}),
+                        "max_input":row["limit"]["input"],"efforts":efforts}),
                     )
                 })
                 .take(MAX_MODELS)
@@ -281,6 +282,7 @@ fn public_in(catalog: &Catalog, provider: ProviderId, model: &str) -> Option<Mod
         ProviderId::CodexBridge => {
             row.context = None;
             row.max_output = None;
+            row.max_input = None;
         }
         // These bridges hand the harness text only, whatever the model accepts.
         ProviderId::GrokBridge | ProviderId::AntigravityBridge => row.input = Vec::new(),

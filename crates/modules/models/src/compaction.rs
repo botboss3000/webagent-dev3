@@ -309,6 +309,10 @@ pub struct ModelWindow {
     pub context_source: Option<&'static str>,
     /// The provider file's output maximum, if it publishes one.
     pub max_output_tokens: Option<usize>,
+    /// The largest request the model accepts, less the bridge margin, when a source publishes
+    /// one below its context limit; [`limits`] keeps every request within it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_input_tokens: Option<usize>,
     /// The Model Catalog's limits for an adopted catalog model (see [`ModelWindow::with_catalog`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub catalog: Option<ModelCompaction>,
@@ -324,6 +328,7 @@ impl ModelWindow {
             full_context_tokens: limit.and_then(|limit| limit.full),
             context_source: limit.map(|limit| limit.source),
             max_output_tokens: crate::providers::max_output(provider, model),
+            max_input_tokens: crate::providers::max_input(provider, model),
             catalog: None,
         }
     }
@@ -378,7 +383,8 @@ pub struct Limits {
     /// the model's context window. It stands in for the window everywhere.
     pub ceiling_tokens: usize,
     pub output_tokens: usize,
-    /// The ceiling less the output allowance: the largest request.
+    /// The ceiling less the output allowance, held at the model's published input limit: the
+    /// largest request.
     pub input_tokens: usize,
     /// Where the run stops to fold: `FOLD_PERCENT` of `input_tokens`.
     pub fold_tokens: usize,
@@ -388,8 +394,9 @@ pub struct Limits {
 /// row's, held at the model's full limit, else its automatic limit (or the Model Catalog's
 /// ceiling); the agent's ceiling caps it when lower. The output reservation is the agent's, else
 /// `app_output_tokens`, capped by the model's published maximum, the Model Catalog's output and
-/// the ceiling less 16,384 tokens. The fold point is [`FOLD_PERCENT`] of the ceiling less the
-/// output. A row's own trigger stands; the Model Catalog's fills a blank one, held at the fold
+/// the ceiling less 16,384 tokens. A model that publishes a smaller input limit holds the
+/// ceiling at that limit plus the output, so no ceiling (the agent's or a row's own) lets a
+/// request pass it. The fold point is [`FOLD_PERCENT`] of the ceiling less the output. A row's own trigger stands; the Model Catalog's fills a blank one, held at the fold
 /// point once the agent or the row sets a ceiling or output it was not chosen for; else it is the agent's
 /// `trigger_percent` (else [`DEFAULT_TRIGGER_PERCENT`]) of the ceiling, stopped at the fold
 /// point. `None` when neither the agent nor the model gives a ceiling.
@@ -419,6 +426,11 @@ pub fn limits(
         .min(catalog_output.unwrap_or(usize::MAX))
         .min(window.max_output_tokens.unwrap_or(usize::MAX))
         .min(ceiling.saturating_sub(16_384).max(1_024));
+    let ceiling = ceiling.min(
+        window
+            .max_input_tokens
+            .map_or(usize::MAX, |input| input.saturating_add(output)),
+    );
     let input = ceiling.saturating_sub(output);
     let fold = input / 100 * FOLD_PERCENT;
     let share = ceiling / 100 * settings.trigger_percent.unwrap_or(DEFAULT_TRIGGER_PERCENT);
@@ -876,6 +888,60 @@ mod tests {
                 .unwrap()
                 .ceiling_tokens,
             400_000
+        );
+    }
+
+    #[test]
+    fn a_published_input_limit_holds_the_largest_request() {
+        // 400,000 context, 272,000 input, 128,000 output, at the default 64,000 reservation.
+        let held = ModelWindow {
+            max_output_tokens: Some(128_000),
+            max_input_tokens: Some(272_000),
+            ..window("Held", Some(400_000))
+        };
+        let at = super::limits(None, &held, Some(64_000), &wide()).unwrap();
+        assert_eq!(
+            (
+                at.ceiling_tokens,
+                at.output_tokens,
+                at.input_tokens,
+                at.fold_tokens,
+                at.trigger_tokens
+            ),
+            (336_000, 64_000, 272_000, 266_560, 201_600)
+        );
+        // Without an input limit nothing changes: the request may fill the ceiling less output.
+        let open = ModelWindow {
+            max_input_tokens: None,
+            ..held.clone()
+        };
+        let free = super::limits(None, &open, Some(64_000), &wide()).unwrap();
+        assert_eq!(
+            (free.ceiling_tokens, free.input_tokens, free.fold_tokens),
+            (400_000, 336_000, 329_280)
+        );
+        // A hand-set higher ceiling, the row's or the agent's, cannot pass the input limit.
+        let row = ModelCompaction {
+            ceiling_tokens: Some(400_000),
+            ..Default::default()
+        };
+        let own = super::limits(Some(&row), &held, Some(64_000), &wide()).unwrap();
+        assert_eq!((own.ceiling_tokens, own.input_tokens), (336_000, 272_000));
+        let agent = AgentCompaction {
+            ceiling_tokens: Some(1_000_000),
+            ..wide()
+        };
+        let wide_open = super::limits(None, &held, Some(64_000), &agent).unwrap();
+        assert_eq!(wide_open.input_tokens, 272_000);
+        // A lower ceiling still wins.
+        let lower = AgentCompaction {
+            ceiling_tokens: Some(200_000),
+            ..wide()
+        };
+        let small = super::limits(None, &held, Some(64_000), &lower).unwrap();
+        assert_eq!(
+            (small.ceiling_tokens, small.input_tokens),
+            (200_000, 136_000)
         );
     }
 

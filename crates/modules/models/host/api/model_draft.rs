@@ -195,7 +195,7 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
             id.clone(),
             json!({"name":window.name,"context_tokens":window.context_tokens,
                 "full_context_tokens":window.full_context_tokens,"context_source":window.context_source,
-                "max_output_tokens":window.max_output_tokens,"limits":limits,
+                "max_output_tokens":window.max_output_tokens,"max_input_tokens":window.max_input_tokens,"limits":limits,
                 "provider_cache_timeout_minutes":provider_cache,"catalog":window.catalog,
                 "catalog_effort":catalog_effort}),
         );

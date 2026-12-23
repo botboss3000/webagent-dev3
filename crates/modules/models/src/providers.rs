@@ -26,6 +26,10 @@ pub struct Model {
     pub context: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output: Option<u64>,
+    /// The largest request the provider accepts, when it publishes one below the context
+    /// limit (models.dev `limit.input`); compaction keeps every request within it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_input: Option<u64>,
     /// Absent inherits the provider scale; an empty list means no effort control.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub efforts: Option<Vec<String>>,
@@ -190,6 +194,7 @@ fn merged(
         context: full_context(row, reported, public)
             .map(|(tokens, _)| usable(provider.provider, tokens)),
         max_output: first(|model| model.max_output),
+        max_input: first(|model| model.max_input).map(|tokens| usable(provider.provider, tokens)),
         efforts,
         default_effort,
         characters_per_token: row
@@ -432,6 +437,13 @@ pub fn max_output(provider: ProviderId, model: &str) -> Option<usize> {
         .and_then(|n| usize::try_from(n).ok())
 }
 
+/// The largest request a model accepts, less the bridge margin, when a source publishes one.
+pub fn max_input(provider: ProviderId, model: &str) -> Option<usize> {
+    listed(provider, model)?
+        .max_input
+        .and_then(|n| usize::try_from(n).ok())
+}
+
 /// Prompt cache lifetime used when neither the provider nor the model file sets one.
 pub const DEFAULT_CACHE_TIMEOUT_MINUTES: u64 = 60;
 
@@ -605,6 +617,24 @@ mod tests {
         assert_eq!(api.context, Some(500_000));
         assert_eq!(api.efforts, None);
         assert_eq!(less_margin(1_048_576, 10), 943_718);
+    }
+    #[test]
+    fn a_published_input_limit_is_kept_and_bridges_take_their_margin_off_it() {
+        let model = |value: Value| crate::facts::model(&value).unwrap();
+        let public =
+            model(json!({"id":"m","context":400_000,"max_input":272_000,"max_output":128_000}));
+        let claude = file(ProviderId::ClaudeBridge).unwrap().unwrap();
+        let bridge = merged(&claude, None, None, Some(&public)).unwrap();
+        assert_eq!(bridge.max_input, Some(244_800));
+        let router = file(ProviderId::Openrouter).unwrap().unwrap();
+        let api = merged(&router, None, None, Some(&public)).unwrap();
+        assert_eq!(api.max_input, Some(272_000));
+        // A model with no published input limit has none.
+        let open = model(json!({"id":"m","context":400_000}));
+        assert_eq!(
+            merged(&router, None, None, Some(&open)).unwrap().max_input,
+            None
+        );
     }
     #[test]
     fn candidate_folder_validates_every_file_with_the_one_schema() {

@@ -93,8 +93,10 @@ export function mountCompactionCard(host, draft, {canManage}) {
     // A row's own ceiling replaces the automatic limit, up to the model's full one.
     const own = row.ceiling_tokens;
     const window = own == null ? m.context_tokens : Math.min(own, m.full_context_tokens || Infinity);
-    const ceiling = Math.min(ceilingAll(), window || Infinity);
-    const output = Math.max(1024, Math.min(outputAll(), m.max_output_tokens ?? Infinity, m.catalog?.output_tokens ?? Infinity, ceiling - 16384));
+    const ceilingRaw = Math.min(ceilingAll(), window || Infinity);
+    const output = Math.max(1024, Math.min(outputAll(), m.max_output_tokens ?? Infinity, m.catalog?.output_tokens ?? Infinity, ceilingRaw - 16384));
+    // A published input limit holds the ceiling at that limit plus the output, as the server does.
+    const ceiling = Math.min(ceilingRaw, m.max_input_tokens != null ? m.max_input_tokens + output : Infinity);
     const input = ceiling - output, S = shares();
     const fold = Math.floor(input * FOLD_PERCENT / 100);
     // The trigger share stops at the model's fold point (its limit minus the output reservation
@@ -106,7 +108,7 @@ export function mountCompactionCard(host, draft, {canManage}) {
     const trigger = row.trigger_tokens ?? inherited;
     // Each share has a token minimum behind it: a small ceiling still keeps a useful tail and merge threshold.
     const tailRaw = Math.floor(ceiling * S.tail / 100), mergeRaw = Math.floor(ceiling * S.merge / 100);
-    return {window, ceiling, ceilingReduced: ceiling < ceilingAll(), output, outputReduced: output < outputAll(),
+    return {window, ceiling, ceilingReduced: ceiling < ceilingAll(), inputHeld: ceiling < ceilingRaw, output, outputReduced: output < outputAll(),
       input, fold, trigger, triggerShare, ownTrigger: row.trigger_tokens != null, triggerLowered: row.trigger_tokens == null && catalogTrigger == null && triggerShare > fold,
       tailRaw, tail: Math.max(tailRaw, agent('tail_floor_tokens')), mergeRaw, merge: Math.max(mergeRaw, agent('merge_floor_tokens'), 1)};
   }
@@ -299,7 +301,8 @@ export function mountCompactionCard(host, draft, {canManage}) {
     const ids = models();
     notes.replaceChildren(...ids.flatMap((id) => {
       const L = limits(id), n = name(id), out = [];
-      if (L.ceilingReduced) out.push(`${n}: its limit is ${fmt(L.window)}, so when it runs the ceiling drops to ${fmt(L.ceiling)} and every share is taken of that.`);
+      if (L.inputHeld) out.push(`${n}: it accepts requests of at most ${fmt(L.input)} tokens, so when it runs the ceiling drops to ${fmt(L.ceiling)} (that plus the output reservation) and every share is taken of that.`);
+      else if (L.ceilingReduced) out.push(`${n}: its limit is ${fmt(L.window)}, so when it runs the ceiling drops to ${fmt(L.ceiling)} and every share is taken of that.`);
       if (L.triggerLowered) out.push(`${n}: ${agent('trigger_percent')}% of its ceiling (${fmt(L.triggerShare)}) is past its fold point, so its summary starts at ${fmt(L.fold)}.`);
       if (L.outputReduced) out.push(`${n}: it writes at most ${fmt(L.output)} tokens, so its output reservation is ${fmt(L.output)}.`);
       return out.map((t) => h('li', 'is-note', t));

@@ -163,6 +163,7 @@ export function detailColumns(draft){
     {key:'provider',label:'Provider',width:104,title:'Where the model runs',value:(p,info,ctx)=>ctx.providerName},
     {key:'context',label:'Max ctx',title:'Model limit: the context window the provider publishes, request and reply together',value:(p,info)=>short(contextWindow(p,info))},
     {key:'max_output',label:'Max out',title:'The longest reply the model can write',value:(p,info)=>short(model(p).max_output_tokens??info.max_output)},
+    {key:'max_input',label:'Max in',title:'The largest request the provider accepts, when it publishes one below the context window; every request stays within it',value:p=>short(model(p).max_input_tokens)},
     {key:'ceiling',label:'Ceiling',title:'Max ceiling: the model\'s own or automatic limit, or the agent\'s ceiling if lower',value:(p,info)=>short(model(p).limits?.ceiling_tokens??contextWindow(p,info))},
     {key:'output',label:'Reserve',title:'Output reservation: room kept for the reply inside the ceiling',value:p=>short(model(p).limits?.output_tokens??view().defaults?.output_tokens??64000)},
     {key:'trigger',label:'Trigger',title:'Summary trigger: the request size at which older history is summarized',value:p=>{

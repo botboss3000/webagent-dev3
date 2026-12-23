@@ -4595,6 +4595,12 @@ impl<
                     // The ceiling less this call's own reply: a summary reply has its own call.
                     .min(
                         compaction_config.token_bytes(context_tokens.saturating_sub(output_budget)),
+                    )
+                    // Never past the largest request the model accepts (its published input
+                    // limit, whatever output reservation the row or agent sets).
+                    .min(
+                        compaction_config
+                            .token_bytes(limits.map_or(usize::MAX, |limits| limits.input_tokens)),
                     );
                 // BACKGROUND COMPACTION: between the trigger and the ceiling a summary runs
                 // beside the main call, so the main call assembles with the ceiling as its

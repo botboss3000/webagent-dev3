@@ -144,7 +144,7 @@ fn draft_limits(roster: Option<&Roster>) -> Value {
             entry.id.clone(),
             json!({"context_tokens":window.context_tokens,
                 "full_context_tokens":window.full_context_tokens,"context_source":window.context_source,
-                "max_output_tokens":window.max_output_tokens,"limits":limits,
+                "max_output_tokens":window.max_output_tokens,"max_input_tokens":window.max_input_tokens,"limits":limits,
                 "provider_cache_timeout_minutes":providers::cache_timeout_minutes(provider, model)}),
         );
     }
