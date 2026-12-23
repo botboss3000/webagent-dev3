@@ -5814,12 +5814,14 @@ class Broker:
                 policy=self.steward_policy()
                 found=own.detect(now,policy,jobs,self.events.recent(now-own.STEWARD_SCAN_SECONDS),
                                  self.events.recent(now-7*86400,kinds=("timer_heartbeat",)),live,busy,STALL_SECONDS)
-                try:found.update(self._uncertain_incidents(now))
-                except Exception:pass  # noqa: BLE001 - the queue-hold incident is advisory; the other rules stand
-                try:found.update(self._helper_incidents(now))
-                except Exception:pass  # noqa: BLE001 - advisory, like the others
-                try:found.update(self._install_incidents(now))
-                except Exception:pass  # noqa: BLE001 - advisory, like the others
+                # #406: detect() returns a list of findings and these return {key: finding}; found.update() raised on
+                # the list and the silent excepts hid it, so these three never showed. Each runs on its own: a failing
+                # one is logged by name and the others still show.
+                for name,attr in (("uncertain_hold","_uncertain_incidents"),("helper_outdated","_helper_incidents"),
+                                  ("install_uncommitted","_install_incidents")):
+                    try:found.extend(getattr(self,attr)(now).values())
+                    except Exception as error:  # noqa: BLE001 - advisory; the other rules stand
+                        broker_log("steward detector %s failed: %s"%(name,type(error).__name__))
                 return self.events.sync_incidents(found,now,policy["reopen_window_seconds"])
         except Exception:  # noqa: BLE001 - detection is advisory; no broker path may fail on it
             return []
@@ -8678,8 +8680,12 @@ class Broker:
         """The Steward incident for each broker install still live and uncommitted after its release grace, with its age
         (Builds page Steward card); it closes when the install commits or is reverted."""
         found={}
+        with self.lock:
+            # Like the board reminders: an install whose release is queued or running is waiting normally (#406).
+            releasing={j.get("task_id") for j in self.jobs.values()
+                       if j.get("operation") in RELEASE_OPERATIONS and j.get("status") in ("queued","running")}
         for owner,at,age,grace,limit in self._uncommitted_installs(now):
-            if age<grace:continue
+            if age<grace or owner in releasing:continue
             with self.lock:
                 who=self.event_owner(next((v for v in self.work.values() if v.get("task_id")==owner),None))
             key="install_uncommitted:%s:%d"%(owner,at)
@@ -13244,7 +13250,9 @@ class Broker:
         if not drift or drift["current"]:
             return {}
         key = "helper_outdated:" + drift["release_sha256"][:16]
-        return {key: {"rule": "helper_outdated", "key": key, "since": drift["running_mtime"], "summary": drift["text"],
+        text = ("The installed host helper is older than the broker, so recent changes to how broker installs run are "
+                "not active yet. Update the host helper in Host Admin.")
+        return {key: {"rule": "helper_outdated", "key": key, "since": drift["running_mtime"], "summary": text,
                       "task": None, "session_name": None, "session_id": None, "timer": None,
                       "detail": {k: drift[k] for k in ("running_sha256", "release_sha256", "running_mtime")},
                       "waiting_on_user": True}}
