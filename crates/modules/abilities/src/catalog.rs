@@ -405,6 +405,121 @@ fn read_skill_config(ability: &Path, id: &str) -> Result<(SkillConfig, Option<St
     Ok((config, Some(hex::encode(Sha256::digest(&bytes)))))
 }
 
+/// A selectable skill's title, use and default mode, or its first problem as a plain
+/// sentence naming the key (shown by `skill_file_problems`).
+fn selectable_problem(
+    name: &str,
+    text: &str,
+) -> std::result::Result<(String, String, &'static str), String> {
+    let mut lines = text.lines();
+    if lines.next() != Some("---") {
+        return Err(
+            "front matter missing: the file must start with a line containing only ---".to_owned(),
+        );
+    }
+    let (mut id, mut title, mut when, mut mode) = (None, None, None, "on_request");
+    let mut closed = false;
+    for line in lines.by_ref() {
+        if line == "---" {
+            closed = true;
+            break;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim().trim_matches(|c| c == '\'' || c == '"');
+        match key.trim() {
+            "id" => id = Some(value),
+            "title" => title = Some(value),
+            "when_to_use" => when = Some(value),
+            "default_mode" => mode = value,
+            _ => {}
+        }
+    }
+    if !closed {
+        return Err("front matter not closed: add a closing --- line".to_owned());
+    }
+    if id != Some(name) {
+        return Err(format!(
+            "id: must be \"{name}\" (the file name), found \"{}\"",
+            id.unwrap_or("")
+        ));
+    }
+    let title = title
+        .filter(|v| !v.is_empty())
+        .ok_or("title: missing or empty")?;
+    let when = when
+        .filter(|v| !v.is_empty())
+        .ok_or("when_to_use: missing or empty")?;
+    let mode = match mode {
+        "loaded" => "loaded",
+        "on_request" => "on_request",
+        other => {
+            return Err(format!(
+                "default_mode: must be loaded or on_request, found \"{other}\""
+            ))
+        }
+    };
+    if lines.all(|line| line.trim().is_empty()) {
+        return Err("body: empty after the front matter".to_owned());
+    }
+    Ok((title.to_owned(), when.to_owned(), mode))
+}
+
+/// Every problem that makes a shipped skill file unavailable, as `<path>: <message>` lines
+/// with paths relative to `abilities_root` (`<group>/<ability>/skills/...`). Covers selectable
+/// skills (front matter) and `<ability>.skill.json`; the loader skips such skills silently.
+pub fn skill_file_problems(abilities_root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let sorted = |dir: &Path| -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+            .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+            .unwrap_or_default();
+        paths.sort();
+        paths
+    };
+    for group in sorted(abilities_root).into_iter().filter(|p| p.is_dir()) {
+        for ability in sorted(&group).into_iter().filter(|p| p.is_dir()) {
+            let skills = ability.join("skills");
+            let Some(id) = ability.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let relative = |path: &Path| {
+                path.strip_prefix(abilities_root)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string()
+            };
+            if let Err(error) = read_skill_config(&ability, id) {
+                problems.push(format!(
+                    "{}: {error:#}",
+                    relative(&skills.join(format!("{id}.skill.json")))
+                ));
+            }
+            for path in sorted(&skills) {
+                let Some(name) = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_suffix(".skill.md"))
+                else {
+                    continue;
+                };
+                if name == id {
+                    continue;
+                }
+                let message = match fs::read_to_string(&path) {
+                    Ok(text) => selectable_problem(name, &text).err(),
+                    Err(error) => Some(format!("unreadable: {error}")),
+                };
+                if let Some(message) = message {
+                    problems.push(format!("{}: {message}", relative(&path)));
+                }
+            }
+        }
+    }
+    problems
+}
+
 /// True for modes whose guidance or schema is in the prompt without a request.
 pub fn in_prompt(mode: &str) -> bool {
     matches!(mode, "loaded" | "core")
@@ -1619,40 +1734,7 @@ impl<H: Host> Catalog<H> {
     }
 
     fn selectable_metadata(name: &str, text: &str) -> Option<(String, String, &'static str)> {
-        let mut lines = text.lines();
-        if lines.next()? != "---" {
-            return None;
-        }
-        let (mut id, mut title, mut when, mut mode) = (None, None, None, "on_request");
-        let mut closed = false;
-        for line in lines.by_ref() {
-            if line == "---" {
-                closed = true;
-                break;
-            }
-            let Some((key, value)) = line.split_once(':') else {
-                continue;
-            };
-            let value = value.trim().trim_matches(|c| c == '\'' || c == '"');
-            match key.trim() {
-                "id" => id = Some(value),
-                "title" => title = Some(value),
-                "when_to_use" => when = Some(value),
-                "default_mode" => mode = value,
-                _ => {}
-            }
-        }
-        let title = title.filter(|v| !v.is_empty())?;
-        let when = when.filter(|v| !v.is_empty())?;
-        if !closed || id != Some(name) || lines.all(|line| line.trim().is_empty()) {
-            return None;
-        }
-        let mode = match mode {
-            "loaded" => "loaded",
-            "on_request" => "on_request",
-            _ => return None,
-        };
-        Some((title.to_owned(), when.to_owned(), mode))
+        selectable_problem(name, text).ok()
     }
 
     fn selectable_mode<'a>(
@@ -3644,7 +3726,13 @@ pub mod registered_tests {
                 .unwrap();
             assert_eq!(
                 host.tools,
-                ["host_admin", "build_work", "build_edit", "build_release", "build_status"]
+                [
+                    "host_admin",
+                    "build_work",
+                    "build_edit",
+                    "build_release",
+                    "build_status"
+                ]
             );
             let steward = catalog
                 .abilities
@@ -4141,5 +4229,127 @@ mod group_display_tests {
         for bad in ["7dcfff", "#7dcfffaa", "#ggg", "red"] {
             assert!(!valid_hex_color(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod skill_file_tests {
+    use super::{selectable_problem, skill_file_problems};
+    use std::path::Path;
+
+    const GOOD: &str = "---\nid: demo\ntitle: Demo\nwhen_to_use: When testing.\ndefault_mode: loaded\n---\nBody.\n";
+
+    fn problem(text: &str) -> String {
+        selectable_problem("demo", text).unwrap_err()
+    }
+
+    #[test]
+    fn shipped_skill_files_all_valid() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../abilities");
+        let problems = skill_file_problems(&root);
+        assert!(
+            problems.is_empty(),
+            "invalid skill files:\n{}",
+            problems.join("\n")
+        );
+    }
+
+    #[test]
+    fn skill_problem_accepts_valid_front_matter() {
+        let (title, when, mode) = selectable_problem("demo", GOOD).unwrap();
+        assert_eq!(
+            (title.as_str(), when.as_str(), mode),
+            ("Demo", "When testing.", "loaded")
+        );
+        let default = GOOD.replace("default_mode: loaded\n", "");
+        assert_eq!(
+            selectable_problem("demo", &default).unwrap().2,
+            "on_request"
+        );
+    }
+
+    #[test]
+    fn skill_problem_names_front_matter() {
+        assert_eq!(
+            problem("# Title\nBody\n"),
+            "front matter missing: the file must start with a line containing only ---"
+        );
+    }
+
+    #[test]
+    fn skill_problem_names_closing() {
+        assert_eq!(
+            problem("---\nid: demo\ntitle: Demo\n"),
+            "front matter not closed: add a closing --- line"
+        );
+    }
+
+    #[test]
+    fn skill_problem_names_id() {
+        assert_eq!(
+            problem(&GOOD.replace("id: demo", "id: other")),
+            "id: must be \"demo\" (the file name), found \"other\""
+        );
+        assert_eq!(
+            problem(&GOOD.replace("id: demo\n", "")),
+            "id: must be \"demo\" (the file name), found \"\""
+        );
+    }
+
+    #[test]
+    fn skill_problem_names_title() {
+        assert_eq!(
+            problem(&GOOD.replace("title: Demo", "title:")),
+            "title: missing or empty"
+        );
+    }
+
+    #[test]
+    fn skill_problem_names_when_to_use() {
+        assert_eq!(
+            problem(&GOOD.replace("when_to_use: When testing.\n", "")),
+            "when_to_use: missing or empty"
+        );
+    }
+
+    #[test]
+    fn skill_problem_names_default_mode() {
+        assert_eq!(
+            problem(&GOOD.replace("default_mode: loaded", "default_mode: off")),
+            "default_mode: must be loaded or on_request, found \"off\""
+        );
+    }
+
+    #[test]
+    fn skill_problem_names_body() {
+        assert_eq!(
+            problem(&GOOD.replace("Body.\n", "\n  \n")),
+            "body: empty after the front matter"
+        );
+    }
+
+    #[test]
+    fn skill_json_bad_mode_names_default_mode() {
+        let root = std::env::temp_dir().join(format!("skill-json-{}", std::process::id()));
+        let skills = root.join("Group/demo/skills");
+        std::fs::create_dir_all(&skills).unwrap();
+        std::fs::write(
+            skills.join("demo.skill.json"),
+            r#"{"default_mode":"sometimes"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            skills.join("extra.skill.md"),
+            GOOD.replace("id: demo", "id: extra"),
+        )
+        .unwrap();
+        let problems = skill_file_problems(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0]
+                .starts_with("Group/demo/skills/demo.skill.json: Invalid skill default mode"),
+            "{problems:?}"
+        );
     }
 }

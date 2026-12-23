@@ -1,3 +1,9 @@
+---
+id: host_security
+title: Host security (SSH access)
+when_to_use: Use before changing SSH settings on the server, or when someone cannot log in over SSH; explains the key-only, Tailscale-only restriction, how to check it and how to undo it.
+default_mode: on_request
+---
 # Host security: SSH access
 
 How SSH into this server is restricted, how to check it, and how to undo it. Read this
