@@ -413,6 +413,18 @@ class HostTests(unittest.TestCase):
         self.tick()                                                         # tried again, on the warm ahead target
         self.assertEqual(["cancelled", "completed"], sorted(j["status"] for j in self.jobs()))
 
+    def test_a_stopped_compile_releases_its_phase_records(self):
+        # Night R: compile ahead runs the dependency phase here and a starting release stops it routinely; its leftover
+        # recovery_required row would block every admission (issue 325).
+        sidekick = self.stub()
+        self.queued({"v3/crates/a/src/lib.rs": "changed a"})
+        self.building()
+        seen = []
+        sidekick.outcome = PermissionError("pre-empted by release r")
+        with patch.object(self.broker.resources, "reconcile_stopped", lambda job: seen.append(job["status"]) or []):
+            self.tick()
+        self.assertEqual(["cancelled"], seen)
+
     def test_a_running_build_that_fails_leaves_nothing_adopted(self):
         """The result was keyed on the failed build's candidate plus the release; the release now starts on published
         source, so its own key differs and ahead_adopt finds nothing (AdoptionTests); here: no new compile starts

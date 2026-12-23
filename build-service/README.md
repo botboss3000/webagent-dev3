@@ -411,7 +411,10 @@ advisory: note any divergence, and still release through the broker.
   file arguments from stdin (`schedule --input -`, `apply --patch -`), and the key's own identity
   (listed in `scheduler.operators`). Broker installs and drains still need full operator access.
 - Waiting for `phase_recovery` (reason `unresolved_phase`): a stopped job left a phase record
-  the automatic cleanup could not confirm; the wait names it. Reconcile it with `schedule --input -`
+  the automatic cleanup could not confirm; the wait names it. Every way a job without deployment effects ends
+  runs that cleanup (`reconcile_stopped`: checks, merge precheck, compile ahead and early release work whatever
+  their outcome, stopped releases, and broker start); it clears a row only
+  when Docker confirms its container is gone. Reconcile it with `schedule --input -`
   and `{"action":"reconcile","job_id":JOB,"phase_id":sha256(phase name),"request_id":ID,"expected_revision":REV}`.
 
 ## Tuning settings

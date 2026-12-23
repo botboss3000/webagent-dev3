@@ -10764,6 +10764,20 @@ class Broker:
             if "status" not in job:
                 return  # never recorded: the sidekick could not take it, or the set moved first
             self._precheck_finish(job, member_ids, key, outcome, error, merged, base_digest, build_id)
+        self._reconcile_ended(job)
+
+    def _reconcile_ended(self, job):
+        """After a side job ended (merge precheck, compile ahead, early release work), whatever its outcome: retire
+        its recovery_required phase rows, which block every admission (issue 325; 12-23 precheck 6db67642, stopped
+        between admission and container creation, held every check for 11 min). A pass can leave one too (a failed
+        container removal), so no outcome is skipped. Call it off the broker lock: reconcile_stopped asks Docker, does
+        nothing for a job with no such row, and keeps any row whose container is not confirmed gone."""
+        if job is None or "status" not in job or getattr(self, "resources", None) is None:
+            return
+        try:
+            self.resources.reconcile_stopped(job)
+        except Exception as caught:  # noqa: BLE001 - the row stays for an operator; the side job is already over
+            broker_log(f"job {job['job_id']} orphan phase cleanup deferred: {type(caught).__name__}")
 
     def _precheck_finish(self, job, member_ids, key, outcome, error, merged, base_digest, build_id):
         """Store the verdict for its base and set. A pinned failure waits (pending) until that base is live and is
@@ -11034,6 +11048,7 @@ class Broker:
                        reason="stored for the next build; adopted only if its own source matches" if outcome == "passed"
                        else outcome + (": " + reason if reason else "") + "; the next build compiles on the server as usual")
             self._save(job)
+        self._reconcile_ended(job)
 
     # ---- Early release work (README "Early release work", scheduler.early_release_work, off by default) -------------
     # When a check sent with then_release starts, the release's own compile-and-test step (Executor._engine, unchanged
@@ -11231,6 +11246,7 @@ class Broker:
                            finished_at=time.time(), reason="kept for a release of exactly these inputs" if handle["passed"]
                            else "not used: " + reason + "; the release compiles and tests itself")
                 self._save(job)
+        self._reconcile_ended(job)
         for task in (handle.get("tasks") or [handle["task"]]) if end.get("failing_tests") else ():
             try:
                 self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task, "text": (
@@ -14950,10 +14966,10 @@ class Broker:
             job.setdefault("phase_history",[]).append({"phase":"finished","at":job["finished_at"]})
             self._save(job);self.job_cancellations.pop(job_id,None)
             if item is not None:item["last_activity_at"]=time.time();self._save_work()
-        if status!="completed":
-            # A stopped check must not leave a recovery_required row that blocks every admission (issue 325).
-            try:self.resources.reconcile_stopped(job)
-            except Exception as error:broker_log(f"job {job_id} orphan phase cleanup deferred: {type(error).__name__}")
+        # An ended check must not leave a recovery_required row that blocks every admission (issue 325); a passed one
+        # can leave one too, when its container removal failed (Night R, 12-23).
+        try:self.resources.reconcile_stopped(job)
+        except Exception as error:broker_log(f"job {job_id} orphan phase cleanup deferred: {type(error).__name__}")
         with self.lock:
             self.active_jobs.discard(job_id);self.active=next(iter(self.active_jobs),None)
             self._start_next()

@@ -257,6 +257,64 @@ class PrecheckTests(unittest.TestCase):
         self.tick()                                                     # final for this set: no retry loop
         self.assertEqual(1, len(self.checks()))
 
+    def test_every_ended_check_releases_its_phase_records(self):
+        # 12-23: cancelled precheck 6db67642 left a recovery_required test row that held every admission.
+        sidekick = self.stub()
+        self.releases("v3/crates/a/src/lib.rs", "v3/crates/c/src/lib.rs")
+        self.building()
+        seen = []
+        with patch.object(self.broker.resources, "reconcile_stopped", lambda job: seen.append(job["status"]) or []):
+            sidekick.outcome = PermissionError("host job stop requested")
+            self.tick()
+            self.assertEqual(["cancelled"], seen)
+            self.broker.__dict__.pop("_precheck_verdicts", None)
+            sidekick.outcome = None
+            self.tick()
+            self.assertEqual(["cancelled", "completed"], seen)        # a pass is cleaned up too (a failed removal)
+
+    def test_a_stopped_check_with_a_real_resources_row_frees_admission(self):
+        # The same stop through the real Resources: an unconfirmed row (no container identity) becomes failed once the
+        # runner's cleanup confirms the container gone, and admission opens again.
+        sidekick = self.stub()
+        self.releases("v3/crates/a/src/lib.rs", "v3/crates/c/src/lib.rs")
+        self.building()
+        resources, removed, name = self.broker.resources, [], "precheck-test-row"
+        self.runner.cleanup_phase = removed.append
+
+        def stopped(job, blob, extract, settings, state):
+            with resources.condition:
+                resources.rows[name] = {"job_id": job["job_id"], "task_id": None, "phase": "test", "kind": "test",
+                                        "component": "engine", "estimate": 1, "state": "recovery_required",
+                                        "reason": "Container creation outcome requires exact identity reconciliation",
+                                        "revision": 0, "container_id": None, "paused_at": None}
+            self.assertFalse(resources.can_admit(1))
+            raise PermissionError("host job stop requested")
+        sidekick.merge_precheck = stopped
+        self.tick()
+        self.assertEqual(([name], "failed"), (removed, resources.rows[name]["state"]))
+        self.assertTrue(resources.can_admit(1))
+
+    def test_a_passed_check_with_a_leftover_row_is_cleared_too(self):
+        # Night R: a pass whose container removal failed (executor.py finish_phase) left its row recovery_required.
+        sidekick = self.stub()
+        self.releases("v3/crates/a/src/lib.rs", "v3/crates/c/src/lib.rs")
+        self.building()
+        resources, removed, name = self.broker.resources, [], "precheck-pass-row"
+        self.runner.cleanup_phase = removed.append
+
+        def passed(job, blob, extract, settings, state):
+            with resources.condition:
+                resources.rows[name] = {"job_id": job["job_id"], "task_id": None, "phase": "test", "kind": "test",
+                                        "component": "engine", "estimate": 1, "state": "recovery_required",
+                                        "reason": "Container cleanup needs explicit reconciliation",
+                                        "revision": 0, "container_id": None, "paused_at": None}
+            return "passed\n"
+        sidekick.merge_precheck = passed
+        self.tick()
+        self.assertEqual("completed", self.checks()[0]["status"])
+        self.assertEqual(([name], "failed"), (removed, resources.rows[name]["state"]))
+        self.assertTrue(resources.can_admit(1))
+
     def test_a_start_never_waits_and_cancels_the_running_check(self):
         self.stub()
         jobs, group, blob = qm.QueueMergeTests.formed(self, ("v3/crates/a/src/lib.rs", "a1"), ("v3/crates/c/src/lib.rs", "c1"))

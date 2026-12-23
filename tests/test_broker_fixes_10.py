@@ -71,6 +71,31 @@ class BrokerFixTenTests(unittest.TestCase):
         self.assertEqual(job["status"], "stale")
         self.assertTrue(job["reason"].startswith("Stopped early by edit edit-req-01 (README.md). Task changed during check: README.md"))
 
+    def test_a_passed_check_with_a_leftover_phase_row_is_cleared(self):
+        # Night R, 12-23: a completed check whose container removal failed left a recovery_required row (issue 325).
+        item = self.begin("passed-row-task")
+        self.write(item, "README.md", "claimed\n")
+        digest = self.digest("passed-row-task")
+        root = Path(item["workspace_path"]).parent
+        blob = host.release.snapshot(root, host.TASK_CONTEXT, host.context_digest)
+        job = self.running(item, "e0000000-0000-4000-8000-000000000005", digest)
+        job.update(status="queued")
+        resources, removed, name = self.broker.resources, [], "check-pass-row"
+        self.broker.runner.cleanup_phase = removed.append
+
+        def cargo(*args, **kwargs):
+            with resources.condition:
+                resources.rows[name] = {"job_id": job["job_id"], "task_id": item["task_id"], "phase": "compile_test",
+                                        "kind": "engine", "component": "engine", "estimate": 1, "state": "recovery_required",
+                                        "reason": "Container cleanup needs explicit reconciliation", "revision": 0,
+                                        "container_id": None, "paused_at": None}
+            return "ok\n"
+        self.broker.runner.cargo_task = cargo
+        self.broker._execute_check(job, item, root, blob, digest, "check", 60, host.threading.Event())
+        self.assertEqual("completed", job["status"])
+        self.assertEqual(([name], "failed"), (removed, resources.rows[name]["state"]))
+        self.assertTrue(resources.can_admit(1))
+
     def test_fmt_write_writes_only_the_tasks_changed_rust_files(self):
         item = self.begin("fmt-write-task")
         self.write(item, "src/a.rs", "fn a(){}\n")
