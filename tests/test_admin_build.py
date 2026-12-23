@@ -433,7 +433,7 @@ class BuildTests(unittest.TestCase):
             "expected_paths":["README.md"], "expected_operation":plan["operation"]})
         steps = [s["step"] for s in host._PERF["steps"]]
         for part in ("snapshot", "live_blob", "candidates", "docs_index", "sync_report", "release_plan", "authorship",
-                     "own_drift", "base_behind", "install_conflict"):
+                     "own_drift", "base_behind"):
             self.assertIn("preflight." + part, steps)
         for part in ("snapshot", "evidence", "early_candidate", "early_plan", "candidate_sync", "plan", "records"):
             self.assertIn("finish." + part, steps)
@@ -3341,6 +3341,68 @@ class BuildTests(unittest.TestCase):
         self.assertEqual([], value["Env"])
 
 
+    # #408 (12-23): the 60 s tick ran admission without the broker lock, so a request path could admit the same
+    # job again or a cancel could land between admission's read and its writes.
+
+    def _queued_release(self):
+        """A real finished task whose release waits in the queue (the slot is held), then the slot frees."""
+        self.runner.blob = context(extra={"v3/README.md": "released"})
+        digest = self.plan_fixture()
+        plan = self.call("v3_build_work", {"action": "preflight", "task_id": "plan-task"})["release_plan"]
+        self.broker.active = "held"
+        job = self.call("v3_build_work", {"action": "finish", "task_id": "plan-task", "expected_inputs_sha256": digest,
+                                          "expected_paths": ["README.md"], "expected_operation": plan["operation"]})
+        self.broker.active = None
+        return self.broker.jobs[job["job_id"]]
+
+    def _blocked_tick(self, job):
+        entered, go = threading.Event(), threading.Event()
+        real = host.release.candidate
+        first = [True]
+        def slow(*args, **kwargs):
+            if first[0] and threading.current_thread().name == "tick":
+                first[0] = False
+                entered.set(); go.wait(10)
+            return real(*args, **kwargs)
+        submits = []
+        patches = [patch.object(host.release, "candidate", slow),
+                   patch.object(self.broker.pool, "submit", lambda fn, *a: submits.append((fn.__name__, a[0]["job_id"] if a and isinstance(a[0], dict) else None)))]
+        for p in patches:
+            p.start(); self.addCleanup(p.stop)
+        tick = threading.Thread(target=self.broker.queue_tick, name="tick")
+        tick.start()
+        return entered, go, tick, submits
+
+    def test_a_cancel_during_tick_admission_waits_for_it_and_is_never_lost_race(self):
+        job = self._queued_release()
+        entered, go, tick, submits = self._blocked_tick(job)
+        self.assertTrue(entered.wait(10))
+        cancel = threading.Thread(target=self.call, args=("v3_build_cancel", {
+            "job_id": job["job_id"], "request_id": "cancel-race", "expected_job_ids": [job["job_id"]]}))
+        cancel.start(); cancel.join(0.3)
+        self.assertTrue(cancel.is_alive())  # the cancel waits for the admission holding the broker lock
+        self.assertNotEqual("cancelled", self.broker.jobs[job["job_id"]]["status"])
+        go.set(); tick.join(10); cancel.join(10)
+        job = self.broker.jobs[job["job_id"]]
+        # Admitted first, so the cancel reaches the started job: its cancel request is kept and _run is told to stop;
+        # the receipt is never "cancelled" while a run was submitted for it.
+        self.assertTrue(job.get("cancel_request"))
+        self.assertTrue(self.broker.job_cancellations[job["job_id"]].is_set() or job["job_id"] not in [s[1] for s in submits])
+        self.assertFalse(job["status"] == "cancelled" and job["job_id"] in [s[1] for s in submits])
+
+    def test_a_job_is_admitted_once_when_the_tick_and_a_locked_caller_race(self):
+        job = self._queued_release()
+        entered, go, tick, submits = self._blocked_tick(job)
+        self.assertTrue(entered.wait(10))
+        def locked_caller():
+            with self.broker.lock:
+                self.broker._start_next()
+        caller = threading.Thread(target=locked_caller); caller.start(); caller.join(0.3)
+        self.assertTrue(caller.is_alive())  # a locked caller waits for the tick's admission
+        go.set(); tick.join(10); caller.join(10)
+        self.assertEqual(len([s for s in submits if s[1] == job["job_id"]]), 1)
+
+
 class InheritedSocketTests(unittest.IsolatedAsyncioTestCase):
     async def test_codex_and_webagent_share_work_registry(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -3456,6 +3518,7 @@ class CoalescedReadTests(unittest.IsolatedAsyncioTestCase):
                 except asyncio.CancelledError:
                     pass
                 listener.close()
+
 
 
 class RunnerSpaceTests(unittest.TestCase):

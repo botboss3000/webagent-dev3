@@ -300,6 +300,8 @@ def native_package_migration(path,baseline):
 HOT_OPERATIONS={"ui_deploy","plugin_deploy"}
 # Audit states of a release that is already live.
 AUDIT_RELEASED=("deployed","postbuilding","second_review","complete")
+# What buildctl audit sends. Verdicts, launches and deliveries stay with the app: an operator never judges its own release.
+OPERATOR_AUDIT_ACTIONS=("operator_view","operator_requests","answer_card")
 # An in-app agent may not pass the same job of another session more than this many times (README "Manual queue order").
 QUEUE_PASS_LIMIT=3
 # Limit no-compile publication to UI assets and ability metadata paths.
@@ -8442,11 +8444,20 @@ class Broker:
         lapse by their own timers; parked, orphaned and leased claims through housekeeping) is looked at again.
         Called by _wake_queue_at and by the broker's 60 s tick. Returns whether the queue ran."""
         if self.stopping:return False
-        with self.lock:
-            if not any(j.get("status")=="queued" for j in self.jobs.values()):return False
-        try:self._start_next()
+        # #408 (12-23): admission runs under the broker lock, as on every other caller; without it a request path could
+        # admit the same job again, or a cancel could land between admission's read and its writes. The "anything
+        # queued" test stays first, so an empty queue costs one short hold.
+        perf_begin("queue_tick")
+        try:
+            with self.lock:
+                if not any(j.get("status")=="queued" for j in self.jobs.values()):return False
+                perf_mark("queued_test")
+                self._start_next()
+                perf_mark("start_next")
         except Exception as error:  # noqa: BLE001 - the next tick tries again
             broker_log("queue tick failed: "+type(error).__name__+": "+str(error)[:200]);return False
+        finally:
+            _PERF_LOCAL.active = None
         return True
     def _install_owner_times(self):
         """(task, install time) of the running broker's uncommitted installs, oldest first; () otherwise."""
@@ -15577,10 +15588,12 @@ class Broker:
             if not isinstance(card_id, str) or not card_id:
                 raise ValueError("card_id required")
             card = self.audit.card(card_id)
-            if not self.administrator(trusted):
-                owned = any(item.get("audit_id") == card["audit_id"]
-                            and self._owned(item, trusted, workspace)
-                            for item in self.work.values())
+            local = trusted.get("local_caller") is True
+            if local or not self.administrator(trusted):
+                # An operator counts as administrator elsewhere, but never answers for an in-app user.
+                owned = self._audit_operator_item(card["audit_id"]) is not None if local else any(
+                    item.get("audit_id") == card["audit_id"] and self._owned(item, trusted, workspace)
+                    for item in self.work.values())
                 if not owned:
                     raise PermissionError("build audit card answer denied")
             answered = self.audit.answer_card(card_id, args.get("answer"), trusted.get("user_id"))
@@ -15713,12 +15726,42 @@ class Broker:
             _PERF_LOCAL.active = outer  # a perf_begin span ends with its request; a nested request keeps its caller's
         args = request.get("arguments")
         if (isinstance(result, dict) and isinstance(args, dict) and request.get("name") in {"build_work", "v3_build_work"}
+                and args.get("action") == "preflight" and (result.get("release_plan") or {}).get("broker_install_required")
+                and isinstance(result.get("tree_hash"), str) and re.fullmatch(r"[0-9a-f]{64}", result["tree_hash"])):
+            # Advice only, read from lifecycle's own files, so it runs after the lock (12-23: up to 2.9 s held).
+            conflict = self._install_conflict(result["tree_hash"])
+            if conflict and any(conflict.values()):
+                result = {**result, "install_conflict": conflict}
+        if (isinstance(result, dict) and isinstance(args, dict) and request.get("name") in {"build_work", "v3_build_work"}
                 and args.get("action") in {"finish", "check"}):
             with self.lock:
                 hold = self._queue_hold()
             if hold is not None:
                 result = {**result, "queue_held_by": hold}
         return result
+
+    def _install_conflict(self, key):
+        """Preflight's advice for a broker-install tree: which installed files it would revert (and whose they are), and
+        whose uncommitted install it would stack on. Read without the broker lock: it reads lifecycle.py's lineage and
+        task-state files, never broker memory, and refuses nothing (the install checks stacking again itself)."""
+        if not CONFIG.get("install_root"):
+            return None
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("lifecycle_conflict", _broker_module_file("lifecycle.py"))
+            lifecycle = importlib.util.module_from_spec(spec); spec.loader.exec_module(lifecycle)
+            conflict = lifecycle.install_conflict(self.state / "coordination/trees" / key, Path(CONFIG["service_dir"]),
+                                                  CONFIG["checkout_root"], CONFIG["install_root"], self.state)
+            # Another open task's uncommitted install is the running broker: this install stacks on it
+            # (its bytes are merged in; "stale" rows are the files merged, a same-lines change refuses).
+            holder = lifecycle.foreign_install(self.state / "coordination/trees" / key, lifecycle.read_lineage(CONFIG["install_root"]),
+                                               lifecycle.task_states(self.state), lifecycle.task_sessions(self.state),
+                                               running=Path(CONFIG["service_dir"]).name)
+            if holder:
+                conflict["stacks_on"] = holder
+            return conflict
+        except Exception as error:
+            return {"error": scrub(str(error), self.runner.secrets)[:200]}
 
     def _preflight_prewarm(self, request):
         """Before the broker lock: parse the archives a preflight reads (its job's or tree's base and task, the live
@@ -16741,28 +16784,9 @@ class Broker:
                         except (ValueError, OSError):
                             base_behind = None
                         perf_mark("base_behind")
-                        # Broker installs: report up front which installed files this tree would revert (and whose they are).
-                        install_conflict = None
-                        if plan.get("broker_install_required") and CONFIG.get("install_root"):
-                            try:
-                                import importlib.util
-                                spec = importlib.util.spec_from_file_location("lifecycle_conflict", _broker_module_file("lifecycle.py"))
-                                lifecycle = importlib.util.module_from_spec(spec); spec.loader.exec_module(lifecycle)
-                                install_conflict = lifecycle.install_conflict(self.state / "coordination/trees" / key, Path(CONFIG["service_dir"]),
-                                                                              CONFIG["checkout_root"], CONFIG["install_root"], self.state)
-                                # Another open task's uncommitted install is the running broker: this install stacks on it
-                                # (its bytes are merged in; "stale" rows are the files merged, a same-lines change refuses).
-                                holder = lifecycle.foreign_install(self.state / "coordination/trees" / key, lifecycle.read_lineage(CONFIG["install_root"]),
-                                                                   lifecycle.task_states(self.state), lifecycle.task_sessions(self.state),
-                                                                   running=Path(CONFIG["service_dir"]).name)
-                                if holder:
-                                    install_conflict["stacks_on"] = holder
-                            except Exception as error:
-                                install_conflict = {"error": scrub(str(error), self.runner.secrets)[:200]}
-                        perf_mark("install_conflict")
+                        # Broker installs: the install-conflict advice is added by handle() after the lock (_install_conflict).
                         return {"task_id": task_id, "tree_hash": key, "synchronization": report, "authorship": authorship, **checkout_drift,
                                 **({"base_behind": base_behind} if base_behind else {}),
-                                **({"install_conflict": install_conflict} if install_conflict and any(install_conflict.values()) else {}),
                                 "release_plan": {"inputs_sha256": context_digest(task)[0], "operation": plan["operation"], "changed_paths": plan["changed_paths"],
                                     "refusal": refusal, "broker_install_required": plan.get("broker_install_required", False)},
                                 **({"rebased": item["rebased"]} if item.get("rebased") else {}),
@@ -18691,8 +18715,10 @@ async def serve(broker, listener):
                 operator = request.pop("operator", scheduler_module.LOCAL_OPERATOR)
                 if operator not in scheduler_module.LOCAL_OPERATORS:
                     raise ValueError("unknown operator identity")
-                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_uncertain_check", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_task_restore", "v3_build_task_archive", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "v3_production"):
+                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_uncertain_check", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_task_restore", "v3_build_task_archive", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "v3_production", "v3_build_audit"):
                     raise ValueError("local caller operation denied")
+                if request["name"] == "v3_build_audit" and (request.get("arguments") or {}).get("action") not in OPERATOR_AUDIT_ACTIONS:
+                    raise ValueError("local callers use only these audit actions: " + ", ".join(OPERATOR_AUDIT_ACTIONS))
                 request["workspace"] = LOCAL_WORKSPACE
                 request["trusted"] = {"user_id": operator, "session_id": LOCAL_WORKSPACE,
                     "lease_until": time.time() + 4 * 3600,

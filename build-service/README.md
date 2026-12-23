@@ -214,7 +214,10 @@ the live checkout or containers by hand. All commands below run **on the server*
    far past the grace, because only a request or a finished job ran the queue): the release grace and the
    install hold's lapse each set a timer for their end plus one second (`Broker._wake_queue_at`, one timer, the
    earliest deadline wins), and the broker's minute tick runs the queue while anything waits (`queue_tick`), which
-   covers the holds housekeeping ends (parked claims, orphaned claims, leases). The owner of an install still
+   covers the holds housekeeping ends (parked claims, orphaned claims, leases). `queue_tick` runs admission under the broker lock, as
+   every other caller does (#408, 12-23: from 12-21 it ran unlocked, so a request path could admit the same job
+   again or a cancel could land between admission's read and its writes); its hold is timed as
+   `queue_tick.queued_test` and `queue_tick.start_next` in `performance.json`. The owner of an install still
    uncommitted gets a board note at the end of the grace and at 15 minutes ("your broker install ... is live and
    uncommitted for N min; finish TASK", `_install_reminders`, once per install and age, not while its release is
    queued or running; sent ages are kept in `coordination/install-reminders.json`), and the Builds page
@@ -1988,7 +1991,9 @@ lists every holder first, compactly (`file=task ID (status)`, `file=tree HASH`
 or `file=unrecorded`), then says that each clears when its task's finish is admitted,
 or to begin a fresh task from checkout HEAD and re-apply. `build_work preflight` runs the same check
 for a task that needs a broker install and reports it as `install_conflict`
-(`stale` and `replaced` rows), so the conflict shows before an install request.
+(`stale` and `replaced` rows), so the conflict shows before an install request. It is advice read from
+lifecycle's own files, so it runs after the broker lock is released (`Broker._install_conflict`, 12-23: it held
+the lock up to 2.9 s).
 
 ## Install trial, stacking and automatic rollback
 

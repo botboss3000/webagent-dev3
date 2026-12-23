@@ -845,6 +845,18 @@ class OperatorAuditTests(HostAuditRequestTests):
         with self.assertRaisesRegex(ValueError, "before finish"):
             self.call({"action": "operator_requests", "task_id": "task-1", "requests": texts}, self.LOCAL)
 
+    def test_an_operator_answers_only_its_own_tasks_questions(self):
+        self.store.start_build(self.aid)
+        self.store.record_verdict(self.aid, "pre", "auditor", "ask", [
+            dict(finding("guide", "unclear"), question="Keep it?", choices=["Yes", "No"])])
+        card = self.store.cards(self.aid, "open")[0]["id"]
+        request = {"action": "answer_card", "card_id": card, "answer": {"choice": "Yes", "text": ""}}
+        self.item["user_id"] = "admin"
+        with self.assertRaises(PermissionError):
+            self.call(request, self.LOCAL)
+        self.item["user_id"] = "t480"
+        self.assertEqual(self.call(request, self.LOCAL)["card"]["status"], "answered")
+
     def test_only_the_local_operator_reads_the_operator_view(self):
         for trusted in (ADMIN, USER):
             with self.assertRaises(PermissionError):

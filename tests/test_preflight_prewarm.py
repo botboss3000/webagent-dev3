@@ -89,3 +89,29 @@ class PlanArchivesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InstallConflictAfterLockTests(unittest.TestCase):
+    def test_install_conflict_advice_is_read_after_the_lock_and_only_for_broker_installs(self):
+        """12-23: lifecycle's install-conflict advice held the broker lock up to 2.9 s; it reads no broker memory."""
+        with tempfile.TemporaryDirectory() as temp:
+            broker = host.Broker(Path(temp) / "jobs", fixtures.FakeRunner())
+            held = []
+            def conflict(key):
+                held.append((key, broker.lock.holder_ident))
+                return {"stale": ["host.py"], "stacks_on": None}
+            reply = {"task_id": "t", "tree_hash": "a" * 64, "release_plan": {"broker_install_required": True}}
+            request = {"name": "v3_build_work", "arguments": {"action": "preflight", "task_id": "install-task"}}
+            with patch.object(broker, "_handle", return_value=dict(reply)), patch.object(broker, "_install_conflict", side_effect=conflict), \
+                    patch.object(broker, "_preflight_prewarm"):
+                result = broker.handle(request)
+                self.assertEqual(result["install_conflict"], {"stale": ["host.py"], "stacks_on": None})
+                self.assertEqual(held, [("a" * 64, None)])  # computed without the broker lock
+                # No advice for other releases, other actions, or an empty conflict.
+                broker._handle.return_value = {**reply, "release_plan": {"broker_install_required": False}}
+                self.assertNotIn("install_conflict", broker.handle(request))
+                broker._handle.return_value = dict(reply)
+                self.assertNotIn("install_conflict", broker.handle({**request, "arguments": {"action": "status", "task_id": "install-task"}}))
+                broker._install_conflict.side_effect = lambda key: {"stale": [], "stacks_on": None}
+                self.assertNotIn("install_conflict", broker.handle(request))
+            self.assertEqual(len(held), 1)

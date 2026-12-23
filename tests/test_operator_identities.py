@@ -100,6 +100,14 @@ class BrokerIdentityTests(unittest.IsolatedAsyncioTestCase):
         finally:
             host.scheduler_module.LOCAL_OPERATORS.discard("laptop2")
 
+    async def test_the_audit_command_reaches_the_broker_and_an_operator_cannot_judge(self):
+        audit = lambda **arguments: {"name": "v3_build_audit", "arguments": arguments}
+        response, _ = await self.request(audit(action="operator_view", task_id="none"))
+        self.assertIn("no local operator task has that task_id", json.dumps(response))
+        for action in ("verdict", "launch_failed", "ack", "pending"):
+            response, _ = await self.request(audit(action=action))
+            self.assertIn("local callers use only these audit actions", json.dumps(response), action)
+
 
 if __name__ == "__main__":
     unittest.main()

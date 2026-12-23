@@ -427,6 +427,8 @@ class SupervisorTests(unittest.TestCase):
         profile = {**helper_module.DEFAULTS, "state": str(root / "host"), "app_uid": APP, "health_seconds": 120,
                    "operator_account": operator_name(), "build_config": str(self.config), "unit_dir": str(root / "units")}
         self.helper = helper_module.Helper(profile, clock=lambda: 1000.0, runner=self.fake)
+        # Release folders live under the temporary root; install.py's copy is the task tree's bytes when first read.
+        self.helper.release_dir = self.release_dir
         # The install waits (wait_for_gap, wait_for_running_jobs) look twice 5 s apart with time.sleep; their loops run
         # on the injected clock, so only the real pause is skipped here (12-22: 19 tests x 10 s of each broker gate).
         import time as real_time
@@ -440,6 +442,26 @@ class SupervisorTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def release_dir(self, service_dir):
+        """A release folder as install.py leaves it: published on first use from the task tree's current bytes."""
+        import json
+        folder = Path(self.temp.name) / "published" / Path(service_dir).name
+        if not folder.exists():
+            folder.mkdir(parents=True)
+            fixed = {source: (installed, key) for installed, (key, source) in helper_module.INSTALLED_FILES.items()}
+            manifest = {"modules": {}}
+            for path in sorted((self.helper.tree_root(self.TREE) / "v3/build-service").glob("*")):
+                body = path.read_bytes()
+                digest = helper_module.hashlib.sha256(body).hexdigest()
+                installed, key = fixed.get(path.name, (path.name, None))
+                (folder / installed).write_bytes(body)
+                if key:
+                    manifest[key] = digest
+                else:
+                    manifest["modules"][path.name] = digest
+            (folder / "installed.json").write_text(json.dumps(manifest))
+        return folder
 
     def fake(self, command, **_):
         import json
@@ -766,6 +788,85 @@ class SupervisorTests(unittest.TestCase):
         self.helper.save(record)
         with self.assertRaisesRegex(RuntimeError, "no approved content digest.*request the install again"):
             install()
+
+    def test_bytes_changed_between_the_last_check_and_the_copy_are_never_started(self):
+        """12-23: the new release folder may hold only the files install.py's manifest names, each hashed from disk equal
+        to the approved bytes or the running release's own (stacking); otherwise the old release is restored and the new
+        broker never starts."""
+        import json
+        host = self.helper.tree_root(self.TREE) / "v3/build-service/host.py"
+        host.write_text("# approved\n")
+        old = Path(self.temp.name) / "published/old"
+        old.mkdir(parents=True)
+        (old / "installed.json").write_text(json.dumps({"modules": {}}))  # the running release publishes nothing here
+        request, install = self.install()
+        real = self.fake
+        def edit_during_copy(command, **kwargs):
+            if "install" in command and "trial" not in command:
+                host.write_text("# swapped after the last check\n")
+            return real(command, **kwargs)
+        self.helper.runner = edit_during_copy
+        run = lambda command, timeout=30: edit_during_copy(command).stdout
+        with self.assertRaisesRegex(RuntimeError, r"installed files differ from the approved bytes \(host.py\); restored release old"):
+            self.helper.install_broker(request["args"], request["id"], run)
+        self.assertEqual([c for c in self.commands if c[:2] == ["systemctl", "start"] and "webagent-build" in c[-1]], [])
+        self.assertIn("/releases/old", self.config.read_text())
+        # With the swapped file accepted as the running release's own (stacking), an unlisted file or a planted .pyc:
+        self.helper.runner = real
+        new = Path(self.temp.name) / "published/new"
+        (old / "host.py").write_bytes((new / "host.py").read_bytes())
+        (old / "installed.json").write_text(json.dumps({"host_sha256": "x", "modules": {}}))
+        self.config.write_text(self.config.read_text().replace("/releases/old", "/releases/new"))
+        record = self.helper.load(request["id"])
+        (new / "__pycache__").mkdir()
+        (new / "__pycache__/host.cpython-313.pyc").write_bytes(b"planted")
+        self.helper.check_installed(record, "/releases/old")  # running bytes accepted; __pycache__ removed
+        self.assertFalse((new / "__pycache__").exists())
+        (new / "extra.py").write_text("planted\n")
+        with self.assertRaisesRegex(RuntimeError, r"differ from the approved bytes \(extra.py\)"):
+            self.helper.check_installed(record, "/releases/old")
+        # A request recorded without per-file digests is refused.
+        record.pop("files")
+        with self.assertRaisesRegex(RuntimeError, "no approved per-file or merge-base digests"):
+            self.helper.check_installed(record, "/releases/old")
+
+    def test_a_stacked_install_is_checked_against_the_helpers_own_merge(self):
+        """12-23: stacking (lifecycle.merge_holders) three-way merges the running holder's file into the tree's; the
+        installed bytes must equal the helper's own `git merge-file` of the approved tree file, the recorded merge base
+        and the running release's file. A tampered output, base or tree file is refused."""
+        import io, json, tarfile
+        tree = self.helper.tree_root(self.TREE)
+        def baseline(body):
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w") as archive:
+                info = tarfile.TarInfo("v3/build-service/host.py"); info.size = len(body)
+                archive.addfile(info, io.BytesIO(body))
+            (tree / "baseline.tar").write_bytes(buffer.getvalue())
+        baseline(b"a\nb\nc\nd\ne\n")
+        (tree / "v3/build-service/host.py").write_bytes(b"A\nb\nc\nd\ne\n")  # this task: line 1
+        old, new = Path(self.temp.name) / "published/old", Path(self.temp.name) / "published/new"
+        for folder, body in ((old, b"a\nb\nc\nd\nE\n"), (new, b"A\nb\nc\nd\nE\n")):  # holder: line 5; merged
+            folder.mkdir(parents=True)
+            (folder / "host.py").write_bytes(body)
+            (folder / "installed.json").write_text(json.dumps({"host_sha256": "x", "modules": {}}))
+        request, _ = self.install()
+        record = self.helper.load(request["id"])
+        self.config.write_text(self.config.read_text().replace("/releases/old", "/releases/new"))
+        self.helper.check_installed(record, "/releases/old")  # a real merge passes
+        for tamper, restore in (
+                (lambda: (new / "host.py").write_bytes(b"A\nb\nX\nd\nE\n"), lambda: (new / "host.py").write_bytes(b"A\nb\nc\nd\nE\n")),
+                (lambda: baseline(b"a\nb\nc\nd\ne\nevil\n"), lambda: baseline(b"a\nb\nc\nd\ne\n")),
+                (lambda: (tree / "v3/build-service/host.py").write_bytes(b"A\nb\nc\nd\ne\nevil\n"),
+                 lambda: (tree / "v3/build-service/host.py").write_bytes(b"A\nb\nc\nd\ne\n"))):
+            tamper()
+            with self.assertRaisesRegex(RuntimeError, r"differ from the approved bytes \(host.py\)"):
+                self.helper.check_installed(record, "/releases/old")
+            restore()
+        self.helper.check_installed(record, "/releases/old")
+        # A record made before the merge base was recorded is refused.
+        record.pop("base_files")
+        with self.assertRaisesRegex(RuntimeError, "merge-base digests.*request the install again"):
+            self.helper.check_installed(record, "/releases/old")
 
     def test_a_missing_or_linked_tree_is_refused_by_name(self):
         root = self.helper.tree_root(self.TREE) / "v3/build-service"

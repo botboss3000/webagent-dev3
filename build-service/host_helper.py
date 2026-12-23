@@ -110,6 +110,9 @@ ACTIONS = {
     "terminal_grant": {"read": False, "undo": "exact", "boot_disk": False, "passphrase": True},
 }
 SUPERVISED = ("broker_install", "supervisor_update")
+# The fixed files install.py publishes in a release folder: installed name -> (manifest key, tree file).
+INSTALLED_FILES = {"host.py": ("host_sha256", "host.py"), "bootstrap.py": ("bootstrap_sha256", "install.py"),
+                   "release.py": ("release_sha256", "release.py"), "performance.py": ("performance_sha256", "performance.py")}
 # Where the api image carries the built boot launcher (Dockerfile; host.py BOOT_LAUNCHER_IMAGE_PATH).
 BOOT_LAUNCHER_IMAGE_PATH = "/usr/local/lib/webagent/engine/boot-supervisor/launcher"
 BOOT_LAUNCHER_MAX = 32 * 1024 * 1024
@@ -739,7 +742,7 @@ class Helper:
     def tree_root(self, tree):
         return Path(self.build_config()["state_root"]) / "coordination/trees" / tree
 
-    def tree_content(self, tree):
+    def tree_content(self, tree, with_files=False):
         """SHA-256 over the tree's broker files (relative path and bytes, in order): what the approver approves, what
         a repeat matches, and what an approved install checks again before it trials and installs (12-23). A missing
         folder or a symbolic link anywhere in it is refused, so nothing outside the folder is digested or installed."""
@@ -749,12 +752,14 @@ class Helper:
         found = list(root.rglob("*"))
         if links := [str(p.relative_to(root)) for p in found if p.is_symlink()]:
             raise RuntimeError("the task tree has symbolic links (" + ", ".join(links[:3]) + "); nothing was installed")
-        digest = hashlib.sha256()
-        # Every file counts, __pycache__ too: the install copies the whole folder and Python loads a matching .pyc
-        # even under -B (review 12-23), so bytecode planted after approval must change the digest.
+        digest, files = hashlib.sha256(), {}
+        # Every file counts, __pycache__ too: Python loads a matching .pyc even under -B (review 12-23), so bytecode
+        # planted after approval must change the digest.
         for path in sorted(p for p in found if p.is_file()):
-            digest.update(str(path.relative_to(root)).encode() + b"\0" + path.read_bytes() + b"\0")
-        return digest.hexdigest()
+            body = path.read_bytes()
+            digest.update(str(path.relative_to(root)).encode() + b"\0" + body + b"\0")
+            files[str(path.relative_to(root))] = hashlib.sha256(body).hexdigest()
+        return (digest.hexdigest(), files) if with_files else digest.hexdigest()
 
     def approved_content(self, args, request_id):
         """Refuse an approved broker_install whose task folder no longer holds the bytes the approver saw (12-23:
@@ -767,6 +772,99 @@ class Helper:
         if self.tree_content(args["tree_hash"]) != approved:
             raise RuntimeError("the task's broker files changed after approval (tree " + args["tree_hash"][:12]
                                + "); nothing was installed, request the install again")
+
+    def release_dir(self, service_dir):
+        return Path(service_dir)
+
+    def installed_manifest(self, folder):
+        """installed.json of a release folder: the names (and sha256) of the files install.py published there."""
+        return json.loads((Path(folder) / "installed.json").read_text())
+
+    def check_installed(self, record, previous):
+        """After lifecycle.py install, before the new broker starts: the new release folder may hold only the files
+        install.py's manifest names (plus installed.json), and each, hashed here from disk, must be the approved bytes or
+        the running release's own (stacking merges the running holder's files in). __pycache__ is removed first (the
+        broker writes it again; a planted .pyc would run even under -B). This closes the seconds between
+        approved_content and install.py's copy (12-23)."""
+        approved = record.get("files")
+        if not isinstance(approved, dict) or not isinstance(record.get("base_files"), dict):
+            raise RuntimeError("this install request has no approved per-file or merge-base digests (made before 12-23); nothing was "
+                               "kept, request the install again")
+        def published(folder):
+            """{tree file name: sha256 of the installed file on disk} for every file the folder's manifest names."""
+            folder = self.release_dir(folder)
+            manifest = self.installed_manifest(folder)
+            names = {installed: source for installed, (key, source) in INSTALLED_FILES.items() if key in manifest}
+            names.update({name: name for name in manifest.get("modules") or {}})
+            found = {}
+            for installed, source in names.items():
+                path = folder / installed
+                if path.is_symlink() or not path.is_file():
+                    raise RuntimeError("the installed release lacks " + installed)
+                found[source] = hashlib.sha256(path.read_bytes()).hexdigest()
+            return found, set(names)
+        try:
+            running, _ = published(previous)
+        except (OSError, ValueError, AttributeError, RuntimeError):
+            running = {}
+        folder = self.release_dir(self.build_config()["service_dir"])
+        cache = folder / "__pycache__"
+        if cache.is_symlink():
+            cache.unlink()
+        elif cache.is_dir():
+            shutil.rmtree(cache)
+        new, listed = published(self.build_config()["service_dir"])
+        extra = sorted(p.name for p in folder.iterdir() if p.name not in listed | {"installed.json"})
+        bad = extra + sorted(name for name, sha in new.items() if sha not in (approved.get(name), running.get(name))
+                             and sha != self.stacked_merge(record, name, previous))
+        if bad:
+            raise RuntimeError("the installed files differ from the approved bytes (" + ", ".join(bad[:5])
+                               + "); restored release " + Path(previous).name[:12] + ", request the install again")
+
+    def baseline_files(self, tree):
+        """sha256 of each top-level build-service file in the task's baseline.tar: the merge base stacking uses."""
+        import tarfile
+        found = {}
+        if not (self.tree_root(tree) / "baseline.tar").is_file():
+            return found  # no merge base: a stacked file then has to match base b"" (as merge_holders reads it)
+        with tarfile.open(self.tree_root(tree) / "baseline.tar") as archive:
+            for member in archive.getmembers():
+                name = member.name[len("v3/build-service/"):]
+                if member.isfile() and member.name.startswith("v3/build-service/") and name and "/" not in name:
+                    found[name] = hashlib.sha256(archive.extractfile(member).read()).hexdigest()
+        return found
+
+    def stacked_merge(self, record, name, previous):
+        """The sha256 lifecycle.merge_holders produces for a file both this tree and the running holder changed:
+        `git merge-file` of ours (the tree file, only while it still has the approved bytes), base (the baseline's file,
+        only while it has the bytes recorded at request time) and theirs (the running release's root-owned file).
+        None when any side is not what was approved or the merge does not apply cleanly (12-23)."""
+        import tarfile, tempfile
+        approved, bases = record.get("files") or {}, record.get("base_files")
+        if name not in approved or not isinstance(bases, dict):
+            return None
+        root = self.tree_root(record["args"]["tree_hash"])
+        try:
+            ours = (root / "v3/build-service" / name).read_bytes()
+            with tarfile.open(root / "baseline.tar") as archive:
+                try:
+                    base = archive.extractfile("v3/build-service/" + name).read()
+                except KeyError:
+                    base = b""
+            theirs = (self.release_dir(previous) / ("bootstrap.py" if name == "install.py" else name)).read_bytes()
+        except (OSError, tarfile.TarError, AttributeError):
+            return None
+        if hashlib.sha256(ours).hexdigest() != approved[name] or hashlib.sha256(base).hexdigest() != bases.get(name, hashlib.sha256(b"").hexdigest()):
+            return None
+        with tempfile.TemporaryDirectory() as scratch:
+            paths = [Path(scratch, n) for n in ("ours", "base", "theirs")]
+            for path, body in zip(paths, (ours, base, theirs)):
+                path.write_bytes(body)
+            # Root runs git: absolute path, no inherited PATH or git config (merge drivers, attributes).
+            out = subprocess.run(["/usr/bin/git", "merge-file", "-p", *map(str, paths)], capture_output=True, timeout=60,
+                                 cwd=scratch, env={"PATH": "/usr/bin:/bin", "HOME": scratch, "GIT_CONFIG_NOSYSTEM": "1",
+                                                   "GIT_CONFIG_GLOBAL": "/dev/null"})
+        return hashlib.sha256(out.stdout).hexdigest() if out.returncode == 0 else None
 
     def helper_path(self):
         return Path(self.profile["helper_dir"]) / "host_helper.py"
@@ -1157,6 +1255,11 @@ class Helper:
             output = run(command + (["--allow-stale-tree"] if args.get("allow_stale_tree") else []), 900)
         except Exception:
             # A refused install must never leave the broker stopped on a half-written release.
+            self.restore_broker(folder)
+            raise
+        try:
+            self.check_installed(self.load(request_id), previous)
+        except Exception:
             self.restore_broker(folder)
             raise
         # lifecycle.py install leaves the unit stopped; start it before the health test. A start that fails restores too.
@@ -1563,7 +1666,7 @@ class Helper:
                             earlier["preview"] = self.preview(action, earlier["args"], content)
                             self.save(earlier)
                         return {**earlier, "repeat": True}
-        content = self.tree_content(args["tree_hash"]) if action == "broker_install" else None
+        content, files = self.tree_content(args["tree_hash"], with_files=True) if action == "broker_install" else (None, None)
         record = {"id": secrets.token_hex(16), "action": action, "args": args, "preview": self.preview(action, args, content),
                   # What the approver saw; boot_launcher_update refuses to install anything else.
                   **({"expected": {k: v for k, v in self.boot_source().items() if k in ("release_id", "sha256")}}
@@ -1572,7 +1675,8 @@ class Helper:
                   "root": bool(spec.get("root")),
                   "requester": {"channel": channel, **requester},
                   "state": "pending", "created_at": now, "expires_at": now + ttl if (ttl := self.profile["request_ttl_seconds"]) else None,
-                  **({"content": content} if action == "broker_install" else {})}
+                  **({"content": content, "files": files, "base_files": self.baseline_files(args["tree_hash"])}
+                     if action == "broker_install" else {})}
         with self.lock:
             self.save(record)
             self.log({"event": "requested", "id": record["id"], "action": action, "requester": record["requester"]})
