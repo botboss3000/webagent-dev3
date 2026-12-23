@@ -67,6 +67,7 @@ pub trait StoreExt: Sized {
     /// The account's unfinished run views in the given index statuses, admission order, no
     /// window (`waiting_approval` includes parked runs).
     async fn runs_with_status(&self, statuses: &[&str]) -> Result<Vec<Value>>;
+    async fn session_runs_with_status(&self, sid: &str, statuses: &[&str]) -> Result<Vec<Value>>;
     /// Whether run `id` exists and is unfinished, from the plain index.
     async fn run_unfinished(&self, id: &str) -> Result<bool>;
     /// How many of the account's runs are live (queued, running or waiting on approval, a
@@ -652,6 +653,11 @@ impl StoreExt for Store {
     }
     async fn runs_with_status(&self, statuses: &[&str]) -> Result<Vec<Value>> {
         self.engine_repository().runs_with_status(statuses).await
+    }
+    async fn session_runs_with_status(&self, sid: &str, statuses: &[&str]) -> Result<Vec<Value>> {
+        self.engine_repository()
+            .session_runs_with_status(sid, statuses)
+            .await
     }
     async fn run_unfinished(&self, id: &str) -> Result<bool> {
         self.engine_repository().run_unfinished(id).await

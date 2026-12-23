@@ -11,7 +11,7 @@ const TEXTS_FILE: &str = "config/configuration/prompts/task_list.json";
 const PACKAGED_TEXTS: &str =
     include_str!("../../../../config/configuration/prompts/task_list.json");
 
-/// Sections one session's list keeps.
+/// Sections one session's list keeps; a new one takes the place of the oldest closed one.
 pub const MAX_SECTIONS: usize = 64;
 /// Steps one section keeps, cancelled ones included.
 pub const MAX_STEPS: usize = 32;
@@ -402,8 +402,14 @@ pub fn apply(list: &List, mut write: Write, now: u64) -> Result<(List, Vec<Strin
             )
         }
         (None, _) => {
-            if next.sections.len() >= MAX_SECTIONS {
-                bail!("This session's list already keeps {MAX_SECTIONS} sections");
+            while next.sections.len() >= MAX_SECTIONS {
+                match drop_oldest_closed(&mut next) {
+                    Some(line) => changes.push(line),
+                    None => bail!(
+                        "This session's list keeps {MAX_SECTIONS} sections and none is closed; \
+                         close one first"
+                    ),
+                }
             }
             let title = write
                 .section
@@ -523,6 +529,33 @@ pub fn apply(list: &List, mut write: Write, now: u64) -> Result<(List, Vec<Strin
         bail!("The write changes nothing");
     }
     Ok((next, changes))
+}
+
+/// Take the oldest closed section off `list`; its change line, or `None` when none is closed.
+/// Requests only it cited become set aside, so they never count as unanswered again.
+pub fn drop_oldest_closed(list: &mut List) -> Option<String> {
+    let index = list
+        .sections
+        .iter()
+        .position(|section| matches!(section.status, Status::Done | Status::Cancelled))?;
+    let section = list.sections.remove(index);
+    let labels = section
+        .steps
+        .into_iter()
+        .flat_map(|step| step.requests)
+        .chain(section.requests);
+    for request in labels {
+        let kept = cited(list).contains(request.as_str())
+            || list.set_aside.iter().any(|aside| aside.request == request);
+        if !kept {
+            let reason = format!("handled in {}, which left the list", section.id);
+            list.set_aside.push(SetAside { request, reason });
+        }
+    }
+    Some(format!(
+        "{} left the list (oldest closed section)",
+        section.id
+    ))
 }
 
 fn set_section_status(section: &mut Section, status: Status, now: u64) -> Result<()> {
@@ -2150,6 +2183,51 @@ mod tests {
         assert_eq!(filed.set_aside.len(), 20 - MAX_FILED);
         assert_eq!(filed.sections[0].requests[0], "u5");
         assert!(matches!(gate(&filed, &requests, false), Gate::Pass));
+    }
+
+    /// A 65th section takes the place of the oldest closed one, whose requests stay answered;
+    /// an open section is never dropped.
+    #[test]
+    fn a_full_list_drops_its_oldest_closed_section() {
+        let mut requests = Requests::default();
+        let mut list = List::default();
+        for index in 0..MAX_SECTIONS {
+            requests.add(&format!("user:{index}"), &format!("Message {index}"), 1);
+            let label = format!("u{}", index + 1);
+            list = apply(
+                &list,
+                write(
+                    serde_json::json!({"section":{"title":format!("Work {index}"),
+                    "requests":[label]}}),
+                ),
+                1,
+            )
+            .unwrap()
+            .0;
+        }
+        requests.add("user:new", "One more thing", 2);
+        let new = || write(serde_json::json!({"section":{"title":"More work","requests":["u65"]}}));
+        // Every section is open: refused, nothing is lost.
+        assert!(apply(&list, new(), 2).is_err());
+        for id in ["s2", "s3"] {
+            list = apply(
+                &list,
+                write(serde_json::json!({"section":{"id":id,"status":"done",
+                    "summary":"Finished and checked."}})),
+                2,
+            )
+            .unwrap()
+            .0;
+        }
+        let (next, changes) = apply(&list, new(), 3).unwrap();
+        assert_eq!(changes[0], "s2 left the list (oldest closed section)");
+        assert_eq!(next.sections.len(), MAX_SECTIONS);
+        assert!(section(&next, "s1").is_some() && section(&next, "s2").is_none());
+        assert_eq!(next.set_aside.len(), 1);
+        assert_eq!(next.set_aside[0].request, "u2");
+        assert!(unfiled(&next, &requests).is_empty());
+        assert!(unknown_requests(&list, &next, &requests).is_empty());
+        assert!(matches!(gate(&next, &requests, true), Gate::Pass));
     }
 
     /// The usual slips cost no retry: `in_progress` on a section means open, and a guessed

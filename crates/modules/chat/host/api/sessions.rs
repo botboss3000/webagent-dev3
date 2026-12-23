@@ -501,7 +501,8 @@ pub(crate) async fn prepare_session_id(
 /// A client that already holds this conversation at `history_revision` up to message `since`
 /// asks only for what is new; any other revision gets the full transcript.
 /// `view=summary` asks only for the session row (title, agent, counts), which is all a client
-/// needs to attach to a chat; any other value is refused.
+/// needs to attach to a chat; `view=work` adds the open runs and waiting messages; any other
+/// value is refused.
 #[derive(Deserialize, Default)]
 pub(crate) struct SnapshotArgs {
     pub since: Option<i64>,
@@ -585,6 +586,48 @@ pub(crate) enum SnapshotView {
     Full,
     /// The session row only; no history is read or decrypted.
     Summary,
+    /// The session row, its open runs (`id`, `status`) and its waiting messages (`id`,
+    /// `status`, `revision`): what stopping the chat needs, however long the chat is.
+    Work,
+}
+/// Run statuses a stop request cancels.
+const STOPPABLE_RUNS: [&str; 5] = [
+    "queued",
+    "running",
+    "waiting_approval",
+    "paused",
+    "waiting_external",
+];
+/// The answer for [`SnapshotView::Work`]. The queue is read before the runs: a message that
+/// becomes a run in between is then seen at least once.
+async fn open_work(app: &App, id: &str) -> Api {
+    let queue = app.store.followup_queue(id).await?;
+    let runs = app
+        .store
+        .session_runs_with_status(id, &STOPPABLE_RUNS)
+        .await?;
+    let waiting: Vec<Value> = queue["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| {
+            matches!(
+                entry["status"].as_str(),
+                Some("pending" | "reviewing" | "held")
+            )
+        })
+        .map(
+            |entry| json!({"id":entry["id"],"status":entry["status"],"revision":entry["revision"]}),
+        )
+        .collect();
+    let runs: Vec<Value> = runs
+        .iter()
+        .map(|run| json!({"id":run["id"],"status":run["status"]}))
+        .collect();
+    Ok(Json(
+        json!({"session":app.store.session_read_summary(id).await?,
+        "runs":runs,"queue":waiting}),
+    ))
 }
 /// Messages a delta snapshot always resends in full, because recent ones can still change
 /// in place (admission status, decorations) without a new sequence number.
@@ -620,6 +663,9 @@ pub(crate) async fn snapshot_query(
         return Ok(Json(
             json!({"session":app.store.session_read_summary(&id).await?}),
         ));
+    }
+    if args.view == SnapshotView::Work {
+        return open_work(&app, &id).await;
     }
     let history_revision = _session["history_revision"].as_u64().unwrap_or(0);
     // An older page: the same session lookup, gate and observer audit as above, and the same

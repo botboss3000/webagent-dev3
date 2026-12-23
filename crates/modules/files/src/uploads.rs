@@ -7,10 +7,16 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 pub use webagent_chat::configuration::AttachmentLimits;
 
-/// Bound the base64 JSON envelope before parsing, using the same configured file size.
-pub fn envelope_limit(limits: AttachmentLimits) -> usize {
+/// Bound the base64 JSON envelope before parsing: the configured file size or `storage`, the
+/// account's whole storage limit in bytes, whichever is smaller. The whole limit rather than
+/// the room left, so a repeat of an upload that was already saved still gets its answer.
+pub fn envelope_limit(limits: AttachmentLimits, storage: Option<u64>) -> usize {
+    let storage = storage.map(|bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
     limits
         .bytes()
+        .into_iter()
+        .chain(storage)
+        .min()
         .and_then(|bytes| bytes.div_ceil(3).checked_mul(4))
         .and_then(|bytes| bytes.checked_add(65536))
         .unwrap_or(usize::MAX)

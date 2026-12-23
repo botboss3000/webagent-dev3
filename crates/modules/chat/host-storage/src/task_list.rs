@@ -71,11 +71,179 @@ async fn list_in(
     Ok((document, list))
 }
 
+/// `list` as the unrun list writes of the same model step leave it; one that would be refused
+/// counts as not made.
+fn judged_list(
+    list: &webagent_chat::task_list::List,
+    requests: &webagent_chat::task_list::Requests,
+    batch_writes: &[Value],
+) -> webagent_chat::task_list::List {
+    let mut judged = list.clone();
+    for arguments in batch_writes {
+        let mut write = arguments.clone();
+        if let Some(fields) = write.as_object_mut() {
+            for key in ["expected_revision", "fold_earlier", "fold_focus"] {
+                fields.remove(key);
+            }
+        }
+        let applied = serde_json::from_value::<webagent_chat::task_list::Write>(write)
+            .ok()
+            .and_then(|write| {
+                webagent_chat::task_list::apply(&judged, write, webagent_host_core::now()).ok()
+            })
+            .filter(|(next, _)| {
+                webagent_chat::task_list::unknown_requests(&judged, next, requests).is_empty()
+            });
+        if let Some((next, _)) = applied {
+            judged = next;
+        }
+    }
+    judged
+}
+
+/// The write that files `list`'s unfiled requests, or `None` when there are none.
+fn filing(
+    list: &webagent_chat::task_list::List,
+    requests: &webagent_chat::task_list::Requests,
+    every_tool: bool,
+) -> Option<webagent_chat::task_list::Write> {
+    match webagent_chat::task_list::gate(list, requests, every_tool) {
+        webagent_chat::task_list::Gate::Pass => None,
+        webagent_chat::task_list::Gate::File(write) => Some(write),
+    }
+}
+
+/// The revision the task gate already filed under receipt `key`, for a retried call.
+async fn gate_receipt(
+    store: &StorageStore,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key: &str,
+) -> Result<Option<u64>> {
+    let raw = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+        .bind(key)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let receipt = raw.map(|raw| store.unseal(&raw)).transpose()?;
+    Ok(receipt.map(|receipt| receipt["revision"].as_u64().unwrap_or(0)))
+}
+
 /// What the task gate did with one call.
 pub enum TaskGate {
     Pass,
     /// It filed the unfiled requests (this revision) and the call goes ahead.
     Filed(u64),
+}
+
+/// The call the task gate judges.
+struct Gated<'a> {
+    sid: &'a str,
+    rid: &'a str,
+    generation: &'a str,
+    receipt_key: &'a str,
+}
+
+/// Files the session's unfiled requests for the task gate. A run that lost its authority
+/// (`base_run_fence`) is reported in `refused`; every other error is bookkeeping.
+async fn file_unfiled(
+    store: &StorageStore,
+    gated: Gated<'_>,
+    batch_writes: &[Value],
+    every_tool: bool,
+    refused: &mut Option<anyhow::Error>,
+) -> Result<TaskGate> {
+    let Gated {
+        sid,
+        rid,
+        generation,
+        receipt_key,
+    } = gated;
+    // Usually there is nothing to file: an ordinary read finds that out without the
+    // account's write lock. What it finds is judged again under the lock.
+    let mut read = store.pool.begin().await?;
+    if let Some(revision) = gate_receipt(store, &mut read, receipt_key).await? {
+        return Ok(TaskGate::Filed(revision));
+    }
+    let (_, list) = list_in(store, &mut read, sid).await?;
+    let requests = requests_in(store, &mut read, sid).await?;
+    read.commit().await?;
+    let judged = judged_list(&list, &requests, batch_writes);
+    if filing(&judged, &requests, every_tool).is_none() {
+        return Ok(TaskGate::Pass);
+    }
+    let _guard = store.context_gate.write().await;
+    // Read-then-write: take the write lock first, so a concurrent writer makes this wait
+    // (busy_timeout) instead of failing with 'database is locked'.
+    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(revision) = gate_receipt(store, &mut tx, receipt_key).await? {
+        return Ok(TaskGate::Filed(revision));
+    }
+    let (_, list) = list_in(store, &mut tx, sid).await?;
+    let requests = requests_in(store, &mut tx, sid).await?;
+    let judged = judged_list(&list, &requests, batch_writes);
+    // The filing is judged on the list as this step's unrun writes leave it, but saved on
+    // the stored list. When the filing does not fit the stored list, it is judged on that
+    // list alone. Filing is bookkeeping: a filing the rules still refuse is skipped and the
+    // call runs.
+    let now = webagent_host_core::now();
+    let filed = filing(&judged, &requests, every_tool);
+    // A filing into a section this step's own write is about to open waits for it: the
+    // next covered call files the request there once the section exists (session
+    // b380d1b6), rather than on an older section of the stored list.
+    if filed
+        .as_ref()
+        .and_then(|write| write.section.id.as_deref())
+        .is_some_and(|id| webagent_chat::task_list::section(&list, id).is_none())
+    {
+        tx.commit().await?;
+        return Ok(TaskGate::Pass);
+    }
+    let applied = filed.map(|write| {
+        webagent_chat::task_list::apply(&list, write, now).or_else(|first| {
+            match filing(&list, &requests, every_tool) {
+                Some(write) => webagent_chat::task_list::apply(&list, write, now),
+                None => Err(first),
+            }
+        })
+    });
+    let (next, changes) = match applied {
+        None => {
+            tx.commit().await?;
+            return Ok(TaskGate::Pass);
+        }
+        Some(Ok(applied)) => applied,
+        Some(Err(error)) => {
+            tracing::warn!(session = sid, run = rid, %error, "task gate filing skipped");
+            tx.commit().await?;
+            return Ok(TaskGate::Pass);
+        }
+    };
+    if let Err(error) = store
+        .base_run_fence(&mut tx, sid, rid, None, Some(generation))
+        .await
+    {
+        *refused = Some(error);
+        return Ok(TaskGate::Pass);
+    }
+    let marks = webagent_chat::task_list::marks(&list, &next);
+    let output = task_list_commit(
+        store,
+        &mut tx,
+        sid,
+        list.revision,
+        json!({"gate":rid}),
+        &serde_json::to_value(&next)?,
+        &json!(changes),
+        &marks,
+    )
+    .await?;
+    let revision = output["revision"].as_u64().unwrap_or(0);
+    sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
+        .bind(receipt_key)
+        .bind(store.encode_user_record(&json!({"revision":revision}))?)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(TaskGate::Filed(revision))
 }
 
 /// Whether stored user messages become task gate requests: on in the app. Runtime test
@@ -122,7 +290,7 @@ async fn task_list_commit(
     } else {
         serde_json::from_value(stored["list"].clone())?
     };
-    let after: webagent_chat::task_list::List = serde_json::from_value(list.clone())?;
+    let mut after: webagent_chat::task_list::List = serde_json::from_value(list.clone())?;
     let requests = requests_in(store, tx, sid).await?;
     let unknown = webagent_chat::task_list::unknown_requests(&before, &after, &requests);
     if !unknown.is_empty() {
@@ -151,19 +319,30 @@ async fn task_list_commit(
             .bind(sid)
             .fetch_one(&mut **tx)
             .await?;
-    let history = json!({"schema_version":1,"session_id":sid,"revision":revision,
+    let mut history = json!({"schema_version":1,"session_id":sid,"revision":revision,
             "updated_by":by,"updated_at":updated_at,"at_seq":at_seq,"changes":changes,
             "marks":marks,"list":list});
-    let mut document = history.clone();
-    document["user_changes"] = json!(waiting);
-    for (key, document) in [
-        (key.clone(), &document),
-        (format!("{key}:r{revision:010}"), &history),
-    ] {
-        let sealed = store.encode_user_record(document)?;
-        if sealed.len() > MAX_LIST_BYTES {
-            return Err(anyhow!("The task list would exceed 64 KiB"));
+    // A list over its size limit gives up its oldest closed sections; open ones always stay.
+    let current = loop {
+        let mut document = history.clone();
+        document["user_changes"] = json!(waiting);
+        let sealed = store.encode_user_record(&document)?;
+        if sealed.len() <= MAX_LIST_BYTES {
+            break sealed;
         }
+        let Some(line) = webagent_chat::task_list::drop_oldest_closed(&mut after) else {
+            return Err(anyhow!("The task list would exceed 64 KiB"));
+        };
+        history["list"] = serde_json::to_value(&after)?;
+        if let Some(lines) = history["changes"].as_array_mut() {
+            lines.push(json!(line));
+        }
+    };
+    let copy = store.encode_user_record(&history)?;
+    for (key, sealed) in [
+        (key.clone(), current),
+        (format!("{key}:r{revision:010}"), copy),
+    ] {
         sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
                 .bind(key)
                 .bind(sealed)
@@ -178,7 +357,7 @@ async fn task_list_commit(
         .await?;
     // The sections this write created, started or closed travel with its result, so
     // compaction finds task boundaries in the history itself.
-    let mut output = json!({"revision":revision,"changes":changes});
+    let mut output = json!({"revision":revision,"changes":history["changes"]});
     for (key, ids) in marks.as_object().into_iter().flatten() {
         output[key] = ids.clone();
     }
@@ -380,110 +559,23 @@ impl TaskListStore for StorageStore {
     ) -> impl std::future::Future<Output = Result<TaskGate>> + Send + 'a {
         webagent_boundary::future(async move {
             let receipt_key = format!("receipt:base:{sid}:{rid}:{pending_id}:gate_tasks");
-            let _guard = self.context_gate.write().await;
-            // Read-then-write: take the write lock first, so a concurrent writer makes this wait
-            // (busy_timeout) instead of failing with 'database is locked'.
-            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-            if let Some(raw) =
-                sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-                    .bind(&receipt_key)
-                    .fetch_optional(&mut *tx)
-                    .await?
-            {
-                let receipt = self.unseal(&raw)?;
-                tx.commit().await?;
-                return Ok(TaskGate::Filed(receipt["revision"].as_u64().unwrap_or(0)));
-            }
-            let (_, list) = list_in(self, &mut tx, sid).await?;
-            let requests = requests_in(self, &mut tx, sid).await?;
-            let mut judged = list.clone();
-            for arguments in batch_writes {
-                let mut write = arguments.clone();
-                if let Some(fields) = write.as_object_mut() {
-                    for key in ["expected_revision", "fold_earlier", "fold_focus"] {
-                        fields.remove(key);
-                    }
-                }
-                let applied = serde_json::from_value::<webagent_chat::task_list::Write>(write)
-                    .ok()
-                    .and_then(|write| {
-                        webagent_chat::task_list::apply(&judged, write, webagent_host_core::now())
-                            .ok()
-                    })
-                    .filter(|(next, _)| {
-                        webagent_chat::task_list::unknown_requests(&judged, next, &requests)
-                            .is_empty()
-                    });
-                if let Some((next, _)) = applied {
-                    judged = next;
-                }
-            }
-            // The filing is judged on the list as this step's unrun writes leave it, but saved on
-            // the stored list. When the filing does not fit the stored list, it is judged on that
-            // list alone. Filing is bookkeeping: a filing the rules still refuse is skipped and the
-            // call runs.
-            let filing =
-                |judged: &webagent_chat::task_list::List| match webagent_chat::task_list::gate(
-                    judged, &requests, every_tool,
-                ) {
-                    webagent_chat::task_list::Gate::Pass => None,
-                    webagent_chat::task_list::Gate::File(write) => Some(write),
-                };
-            let now = webagent_host_core::now();
-            let filed = filing(&judged);
-            // A filing into a section this step's own write is about to open waits for it: the
-            // next covered call files the request there once the section exists (session
-            // b380d1b6), rather than on an older section of the stored list.
-            if filed
-                .as_ref()
-                .and_then(|write| write.section.id.as_deref())
-                .is_some_and(|id| webagent_chat::task_list::section(&list, id).is_none())
-            {
-                tx.commit().await?;
-                return Ok(TaskGate::Pass);
-            }
-            let applied = filed.map(|write| {
-                webagent_chat::task_list::apply(&list, write, now).or_else(|first| {
-                    match filing(&list) {
-                        Some(write) => webagent_chat::task_list::apply(&list, write, now),
-                        None => Err(first),
-                    }
-                })
-            });
-            let (next, changes) = match applied {
-                None => {
-                    tx.commit().await?;
-                    return Ok(TaskGate::Pass);
-                }
-                Some(Ok(applied)) => applied,
-                Some(Err(error)) => {
-                    tracing::warn!(session = sid, run = rid, %error, "task gate filing skipped");
-                    tx.commit().await?;
-                    return Ok(TaskGate::Pass);
-                }
-            };
-            self.base_run_fence(&mut tx, sid, rid, None, Some(generation))
-                .await?;
-            let marks = webagent_chat::task_list::marks(&list, &next);
-            let output = task_list_commit(
-                self,
-                &mut tx,
+            let gated = Gated {
                 sid,
-                list.revision,
-                json!({"gate":rid}),
-                &serde_json::to_value(&next)?,
-                &json!(changes),
-                &marks,
-            )
-            .await?;
-            let revision = output["revision"].as_u64().unwrap_or(0);
-            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
-                .bind(&receipt_key)
-                .bind(self.encode_user_record(&json!({"revision":revision}))?)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            Ok(TaskGate::Filed(revision))
+                rid,
+                generation,
+                receipt_key: &receipt_key,
+            };
+            let mut refused = None;
+            let gate = file_unfiled(self, gated, batch_writes, every_tool, &mut refused).await;
+            // The fence is the run's authority check. Everything else is bookkeeping: whatever
+            // keeps it from being read or saved is logged and the call runs.
+            if let Some(error) = refused {
+                return Err(error);
+            }
+            Ok(gate.unwrap_or_else(|error| {
+                tracing::warn!(session = sid, run = rid, %error, "task gate filing not saved");
+                TaskGate::Pass
+            }))
         })
     }
     fn task_list<'a>(

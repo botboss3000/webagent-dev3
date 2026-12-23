@@ -65,7 +65,7 @@ fn envelope_follows_chat_attachment_limits() {
         (
             open.max_file_size_mb,
             open.max_per_message,
-            envelope_limit(open)
+            envelope_limit(open, None)
         ),
         (None, None, usize::MAX)
     );
@@ -77,8 +77,15 @@ fn envelope_follows_chat_attachment_limits() {
         (Some(1), Some(2))
     );
     assert_eq!(
-        envelope_limit(limits),
+        envelope_limit(limits, None),
         (1024 * 1024usize).div_ceil(3) * 4 + 65536
+    );
+    // The account's storage limit bounds the request too; the smaller of the two counts.
+    assert_eq!(envelope_limit(open, Some(3000)), 4000 + 65536);
+    assert_eq!(envelope_limit(limits, Some(3000)), 4000 + 65536);
+    assert_eq!(
+        envelope_limit(limits, Some(u64::MAX)),
+        envelope_limit(limits, None)
     );
     assert!(
         parse(json!({"chat_limits":{"attachments":{"max_file_size_mb":0}}}))

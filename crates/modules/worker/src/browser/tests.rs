@@ -1419,6 +1419,12 @@ async fn full_screenshot_folder_drops_the_oldest() {
         artifacts: 3,
         ..Limits::default()
     });
+    // Another chat's full folder never takes this chat's room.
+    let other = f.root.join("private").join("other").join("artifacts");
+    std::fs::create_dir_all(&other).expect("other chat");
+    std::fs::File::create(other.join("large.png"))
+        .and_then(|image| image.set_len(65 * 1024 * 1024))
+        .expect("large screenshot");
     let mut shots = Vec::new();
     for _ in 0..5 {
         let shot = f.call(json!({"action":"screenshot"})).await;

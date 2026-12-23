@@ -661,6 +661,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(read["session"]["id"], sid);
+        assert!(read["messages"].is_null(), "the session row only");
         let undeclared = host
             .answer(request("sessions.list", Value::Null))
             .await

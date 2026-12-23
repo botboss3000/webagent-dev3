@@ -7,6 +7,25 @@ use sqlx::Row;
 const MAX_ARTIFACT_BYTES: usize = 24 * 1024;
 /// Undelivered panel notes kept per session; older ones drop first.
 const MAX_PANEL_NOTES: usize = 8;
+/// Cards one chat keeps and shows. Open ones are never removed, so more can be stored.
+const MAX_CARDS: usize = 64;
+
+/// Whether the user answered or dismissed `card`.
+fn settled(card: &Value) -> bool {
+    card["lifecycle"]["user_state"].is_string() || card["lifecycle"]["dismissed"] == true
+}
+
+/// How much a stored card matters when a chat has more than [`MAX_CARDS`]: an open audit
+/// question first (it holds a build), then the other open cards, then the newest.
+fn card_rank(document: &Value) -> (bool, bool, u64) {
+    let card = &document["artifact"];
+    let open = card["authority"] == "user_reply" && !settled(card);
+    (
+        open && card["type"] == "audit_card",
+        open,
+        document["created_at"].as_u64().unwrap_or(0),
+    )
+}
 
 /// The tool call ID of pending call `pending_id` in `run`, alone or in a batch.
 fn pending_call_id(run: &Value, pending_id: &str) -> Option<String> {
@@ -160,6 +179,9 @@ impl StorageStore {
             "after_seq":after_seq,"origin":origin,"artifact":artifact});
         sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
             .bind(&key).bind(if kind=="core_webhook"{self.seal(&document)?}else{self.encode_user_record(&document)?}).execute(&mut *tx).await?;
+        if kind == "component" && prior.is_none() {
+            self.drop_settled_cards(&mut tx, sid).await?;
+        }
         let output = json!({"revision":next,"kind":kind,"id":id,"artifact":artifact});
         let receipt = json!({"fingerprint":fingerprint,"output":output});
         sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
@@ -178,6 +200,46 @@ impl StorageStore {
             .await?;
         tx.commit().await?;
         Ok(output)
+    }
+
+    /// Removes session `sid`'s oldest answered or dismissed cards beyond [`MAX_CARDS`], in the
+    /// transaction that adds one.
+    async fn drop_settled_cards(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+    ) -> Result<()> {
+        let pattern = format!("base_component:{sid}:%");
+        let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM docs WHERE key LIKE ?")
+            .bind(&pattern)
+            .fetch_one(&mut **tx)
+            .await?;
+        let excess = usize::try_from(stored)?.saturating_sub(MAX_CARDS);
+        if excess == 0 {
+            return Ok(());
+        }
+        let rows = sqlx::query("SELECT key,value FROM docs WHERE key LIKE ?")
+            .bind(&pattern)
+            .fetch_all(&mut **tx)
+            .await?;
+        let mut oldest = Vec::new();
+        for row in rows {
+            let document = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
+            if settled(&document["artifact"]) {
+                oldest.push((
+                    document["created_at"].as_u64().unwrap_or(0),
+                    row.get::<String, _>("key"),
+                ));
+            }
+        }
+        oldest.sort_unstable();
+        for (_, key) in oldest.into_iter().take(excess) {
+            sqlx::query("DELETE FROM docs WHERE key=?")
+                .bind(key)
+                .execute(&mut **tx)
+                .await?;
+        }
+        Ok(())
     }
 
     pub async fn base_component_revision(&self, sid: &str) -> Result<u64> {
@@ -328,7 +390,8 @@ impl StorageStore {
         Ok(true)
     }
 
-    // Safe API projection: only previously validated declarative specs.
+    /// Session `sid`'s cards in the order they were made, at most [`MAX_CARDS`]: the open ones,
+    /// then the newest. Safe API projection: only previously validated declarative specs.
     pub async fn base_chat_components(&self, sid: &str) -> Result<Vec<Value>> {
         // Refuse an invalid session ID before it reaches the key pattern below.
         artifact_key(sid, "component", "list")?;
@@ -341,16 +404,20 @@ impl StorageStore {
         if self.unseal(&session_raw)?["id"] != sid {
             return Err(anyhow!("Session unavailable"));
         }
-        let rows = sqlx::query("SELECT value FROM docs WHERE key LIKE ? ORDER BY key LIMIT 65")
+        let rows = sqlx::query("SELECT value FROM docs WHERE key LIKE ? ORDER BY key")
             .bind(format!("base_component:{sid}:%"))
             .fetch_all(&mut *tx)
             .await?;
-        if rows.len() > 64 {
-            return Err(anyhow!("Chat component count exceeds limit"));
-        }
-        let mut components = Vec::with_capacity(rows.len());
+        let mut documents = Vec::with_capacity(rows.len());
         for row in rows {
-            let document = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
+            documents.push(self.unseal(&row.get::<Vec<u8>, _>("value"))?);
+        }
+        if documents.len() > MAX_CARDS {
+            documents.sort_by_key(|document| std::cmp::Reverse(card_rank(document)));
+            documents.truncate(MAX_CARDS);
+        }
+        let mut components = Vec::with_capacity(documents.len());
+        for document in documents {
             if document["schema_version"] != 1
                 || document["session_id"] != sid
                 || document["kind"] != "component"

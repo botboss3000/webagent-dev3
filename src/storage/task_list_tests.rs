@@ -111,6 +111,149 @@ mod tests {
         assert_eq!(sections[1]["requests"], json!(["u2"]));
     }
 
+    /// A list over its size limit gives up closed sections, never open ones; with nothing to
+    /// file, the gate answers while another writer holds the account's write lock; a filing that
+    /// cannot be saved lets the call run.
+    #[tokio::test]
+    async fn a_full_list_never_stops_a_tool_call() {
+        let (_root, app) = crate::runtime_tests::fixture_uninitialized().await;
+        let store = &app.store;
+        store
+            .put(
+                "session:s",
+                &json!({"id":"s","agent_id":"shared_default","status":"active","created_at":1}),
+            )
+            .await
+            .unwrap();
+        store
+            .put(
+                "run:r",
+                &json!({"id":"r","session_id":"s","agent_id":"shared_default",
+                    "status":"running","generation":"g","lease_epoch":0,
+                    "pending":{"id":"call-1","state":"requested"}}),
+            )
+            .await
+            .unwrap();
+        // Digests do not compress, so each section adds about 2 KiB.
+        let noise = |seed: usize| -> String {
+            (0..30)
+                .map(|n| webagent_configuration::digest(&json!([seed, n])))
+                .collect()
+        };
+        let section = |n: usize, status: &str| {
+            json!({"id":format!("s{n}"),"title":format!("Work {n}"),"origin":"user",
+                "status":status,"notes":noise(n),"summary":noise(1000 + n),"steps":[],
+                "next_step":0})
+        };
+        let list = |revision: u64, sections: Vec<Value>| json!({"revision":revision,"next_section":sections.len(),"sections":sections});
+        let mut sections: Vec<Value> = (1..=60).map(|n| section(n, "done")).collect();
+        sections[0]["status"] = json!("open");
+        let written = store
+            .task_list_user_write(
+                "s",
+                "w1",
+                0,
+                &list(1, sections),
+                &json!(["seed"]),
+                &json!({}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            written["changes"][1],
+            "s2 left the list (oldest closed section)"
+        );
+        let saved = store.task_list_current("s").await.unwrap().unwrap();
+        let kept = saved["list"]["sections"].as_array().unwrap();
+        assert!(kept.len() < 60);
+        assert_eq!(kept[0]["id"], "s1");
+        assert_eq!(kept.last().unwrap()["id"], "s60");
+
+        // Nothing to file: no write lock is needed.
+        let lock = store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        assert!(matches!(
+            store
+                .task_list_gate("s", "r", "call-1", "g", &[], true)
+                .await
+                .unwrap(),
+            TaskGate::Pass
+        ));
+        drop(lock);
+
+        // All open and too large: the next filing cannot be saved, and the call still runs.
+        let open: Vec<Value> = (1..=60).map(|n| section(n, "open")).collect();
+        assert!(store
+            .task_list_user_write("s", "w2", 1, &list(2, open), &json!(["seed"]), &json!({}))
+            .await
+            .is_err());
+        store
+            .put("base_tasks:s", &{
+                let mut document = saved.clone();
+                document["list"] =
+                    list(1, (1..=60).map(|n| section(n, "open")).collect::<Vec<_>>());
+                document
+            })
+            .await
+            .unwrap();
+        let mut tx = store.pool.begin().await.unwrap();
+        store
+            .record_task_request(&mut tx, "s", "user:a", "Fix the chat panel")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert!(matches!(
+            store
+                .task_list_gate("s", "r", "call-1", "g", &[], true)
+                .await
+                .unwrap(),
+            TaskGate::Pass
+        ));
+        let after = store.task_list_current("s").await.unwrap().unwrap();
+        assert_eq!(after["revision"], 1);
+    }
+
+    /// Another writer holding the account's write lock past the wait never stops a call with an
+    /// unfiled request: a later call files it. A run that lost its authority is still refused.
+    #[tokio::test]
+    async fn a_held_write_lock_never_stops_a_tool_call() {
+        let (_root, app) = crate::runtime_tests::fixture_uninitialized().await;
+        let store = &app.store;
+        store
+            .put(
+                "session:s",
+                &json!({"id":"s","agent_id":"shared_default","status":"active","created_at":1}),
+            )
+            .await
+            .unwrap();
+        store
+            .put(
+                "run:r",
+                &json!({"id":"r","session_id":"s","agent_id":"shared_default",
+                    "status":"running","generation":"g","lease_epoch":0,
+                    "pending":{"id":"call-1","state":"requested"}}),
+            )
+            .await
+            .unwrap();
+        let mut tx = store.pool.begin().await.unwrap();
+        store
+            .record_task_request(&mut tx, "s", "user:a", "Fix the chat panel")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let gate = |call: &'static str, generation: &'static str| {
+            store.task_list_gate("s", "r", call, generation, &[], true)
+        };
+        let lock = store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        assert!(matches!(gate("call-1", "g").await.unwrap(), TaskGate::Pass));
+        lock.rollback().await.unwrap();
+        assert!(store.task_list_current("s").await.unwrap().is_none());
+        assert!(gate("call-1", "stale").await.is_err());
+        assert!(matches!(
+            gate("call-2", "g").await.unwrap(),
+            TaskGate::Filed(1)
+        ));
+    }
+
     /// Requests get labels with their messages; the gate files them once (a retried call
     /// replays), never refuses, and delivers its filing to the agent once; the turn end sets
     /// aside what is still unfiled without telling the agent; a citation must name a counted

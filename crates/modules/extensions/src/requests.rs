@@ -112,7 +112,8 @@ pub const OFFERED: [(&str, Kind); 32] = [
     ("sessions.create", Kind::Route("POST", "/sessions")),
     (
         "sessions.read",
-        Kind::Route("GET", "/sessions/{session_id}"),
+        // The session row only: the full chat can exceed what the route bridge reads.
+        Kind::Route("GET", "/sessions/{session_id}?view=summary"),
     ),
     (
         "sessions.update",
@@ -214,7 +215,7 @@ impl Declaration {
 
 /// Fill a route template's `{name}` segments from `params`. Each value must be an
 /// identifier (a UUID for `session_id`), so it cannot leave its segment; unused
-/// parameters are refused.
+/// parameters are refused. A query in the template is fixed text and stays as it is.
 pub fn path(template: &str, params: &Value) -> Result<String, RequestError> {
     let empty = serde_json::Map::new();
     let params = match params {
@@ -222,9 +223,12 @@ pub fn path(template: &str, params: &Value) -> Result<String, RequestError> {
         Value::Null => &empty,
         _ => return Err(RequestError::Parameter("params".into())),
     };
+    let (route, query) = template
+        .split_once('?')
+        .map_or((template, None), |(route, query)| (route, Some(query)));
     let mut used = 0;
     let mut path = String::with_capacity(template.len());
-    for segment in template.split('/').skip(1) {
+    for segment in route.split('/').skip(1) {
         path.push('/');
         let Some(name) = segment
             .strip_prefix('{')
@@ -249,6 +253,10 @@ pub fn path(template: &str, params: &Value) -> Result<String, RequestError> {
     }
     if used != params.len() {
         return Err(RequestError::Parameter("unexpected parameter".into()));
+    }
+    if let Some(query) = query {
+        path.push('?');
+        path.push_str(query);
     }
     Ok(path)
 }
@@ -344,6 +352,14 @@ mod tests {
         )
         .is_err());
         assert_eq!(path("/sessions", &Value::Null).unwrap(), "/sessions");
+        assert_eq!(
+            path(
+                "/agents/{agent_id}?view=summary",
+                &json!({"agent_id":"a-1"})
+            )
+            .unwrap(),
+            "/agents/a-1?view=summary"
+        );
     }
 
     #[test]

@@ -700,6 +700,19 @@ async fn a_sessions_live_run_is_found_past_two_hundred_older_unfinished_runs() {
     // Admission counts live runs only, and sees the conversation as busy.
     assert_eq!(r.admission_counts("s").await.unwrap(), (1, true));
     assert_eq!(r.admission_counts("nobody").await.unwrap(), (1, false));
+    // By status, a session's live run is found behind more than 200 of its own stopped runs.
+    let mut tx = f.pool.begin().await.unwrap();
+    for i in 0..205 {
+        let run = json!({"id":format!("mine{i}"),"session_id":"long","status":"stopped","updated_at":400});
+        r.index_run(&mut tx, &run).await.unwrap();
+    }
+    let run = json!({"id":"long-live","session_id":"long","status":"running","updated_at":401});
+    r.index_run(&mut tx, &run).await.unwrap();
+    tx.commit().await.unwrap();
+    let open = r.session_runs_with_status("long", &["running"]).await;
+    let open = open.unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["id"], "long-live");
 }
 
 /// 205 stopped and 3 paused runs, then a running, a waiting and a parked run.

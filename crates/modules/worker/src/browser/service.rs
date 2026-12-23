@@ -35,7 +35,6 @@ const MAX_TEXT: usize = 12000;
 const MAX_SESSIONS: usize = 2;
 /// Steps in one `script` call.
 const MAX_SCRIPT_STEPS: usize = 20;
-const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
 /// WebDriver input failures returned before any event is dispatched.
 const NOT_DISPATCHED: [&str; 3] = [
     "StaleElementReferenceException",
@@ -370,16 +369,10 @@ async fn cleanup_prior(directory: &Path) -> Result<(), Fault> {
     std::fs::remove_file(&record).map_err(io_fault)
 }
 
-/// Deletes one stored screenshot and its record; returns the image bytes freed.
-fn evict(manifest: &Path) -> u64 {
-    let image = manifest.with_extension("png");
-    let mut freed = 0;
-    if let Ok(meta) = std::fs::metadata(&image) {
-        freed = meta.len();
-        let _ = std::fs::remove_file(&image);
-    }
+/// Deletes one stored screenshot and its record.
+fn evict(manifest: &Path) {
+    let _ = std::fs::remove_file(manifest.with_extension("png"));
     let _ = std::fs::remove_file(manifest);
-    freed
 }
 
 /// Authenticates private artifact ownership and verifies the stored bytes before
@@ -918,6 +911,7 @@ impl Service {
             }
         }
         // The newest screenshots stay; the oldest make room. Replies keep their own copies.
+        // Every chat has its own room; the account's storage limit counts all its folders.
         manifests.sort();
         let mut oldest: std::collections::VecDeque<PathBuf> =
             manifests.into_iter().map(|(_, path)| path).collect();
@@ -925,32 +919,6 @@ impl Service {
             if let Some(manifest) = oldest.pop_front() {
                 evict(&manifest);
             }
-        }
-        let mut total = 0u64;
-        for session in std::fs::read_dir(&self.root).map_err(io_fault)?.flatten() {
-            let Ok(images) = std::fs::read_dir(session.path().join("artifacts")) else {
-                continue;
-            };
-            for image in images.flatten() {
-                let path = image.path();
-                if path.extension().is_some_and(|extension| extension == "png") {
-                    let meta = std::fs::symlink_metadata(&path).map_err(io_fault)?;
-                    if meta.file_type().is_symlink() {
-                        return Err(Fault::rejected("Invalid private artifact"));
-                    }
-                    total += meta.len();
-                }
-            }
-        }
-        let size = data.len() as u64;
-        while total + size > MAX_ARTIFACT_BYTES {
-            let Some(manifest) = oldest.pop_front() else {
-                break;
-            };
-            total -= evict(&manifest).min(total);
-        }
-        if total + size > MAX_ARTIFACT_BYTES {
-            return Err(Fault::rejected("Private screenshot byte quota reached"));
         }
         let artifact = uuid::Uuid::new_v4().to_string();
         let mut image = std::fs::OpenOptions::new()

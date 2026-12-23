@@ -1,5 +1,6 @@
 //! The preview a commit shows for changed text: a bounded unified diff built from a line
-//! LCS. Very large inputs fall back to a whole-file notice instead of expensive matching.
+//! LCS. Very large inputs fall back to a whole-file notice with counted lines, never matched.
+use std::collections::HashMap;
 
 /// The most lines compared per side; beyond it the preview reports whole blocks.
 const MAX_LINES: usize = 2000;
@@ -22,9 +23,15 @@ pub fn preview(path: &str, before: &str, after: &str) -> String {
     let new: Vec<&str> = after.lines().collect();
     let mut text = format!("--- a/{path}\n+++ b/{path}\n");
     if old.len() > MAX_LINES || new.len() > MAX_LINES {
-        let (_, added, removed) = counts(&old, &new);
+        if old == new {
+            return text;
+        }
+        let change = match counts(&old, &new) {
+            (0, 0) => "lines moved".to_owned(),
+            (added, removed) => format!("added {added}, removed {removed}"),
+        };
         text.push_str(&format!(
-            "@@ whole file @@ added {added}, removed {removed}; too large for a line preview\n"
+            "@@ whole file @@ {change}; too large for a line preview\n"
         ));
         for line in new.iter().take(20) {
             text.push('+');
@@ -153,12 +160,20 @@ fn script(old: &[&str], new: &[&str]) -> Vec<Op> {
     ops
 }
 
-fn counts(old: &[&str], new: &[&str]) -> (usize, usize, usize) {
-    let keep = script(old, new)
-        .iter()
-        .filter(|op| matches!(op, Op::Equal(_, _)))
-        .count();
-    (keep, new.len() - keep, old.len() - keep)
+/// Lines `new` has more of than `old`, and the reverse, wherever they stand.
+fn counts(old: &[&str], new: &[&str]) -> (usize, usize) {
+    let mut left: HashMap<&str, usize> = HashMap::new();
+    for line in old {
+        *left.entry(line).or_default() += 1;
+    }
+    let mut kept = 0;
+    for line in new {
+        if let Some(count) = left.get_mut(line).filter(|count| **count > 0) {
+            *count -= 1;
+            kept += 1;
+        }
+    }
+    (new.len() - kept, old.len() - kept)
 }
 
 #[cfg(test)]
@@ -195,10 +210,15 @@ mod tests {
 
     #[test]
     fn a_large_file_falls_back_to_a_whole_file_notice() {
-        let body = (0..3000)
-            .map(|i| i.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(preview("big.txt", &body, &body).contains("whole file"));
+        let mut lines: Vec<String> = (0..200_000).map(|i| i.to_string()).collect();
+        let before = lines.join("\n");
+        assert!(!preview("big.txt", &before, &before).contains("@@"));
+        lines.swap(10, 150_000);
+        let moved = preview("big.txt", &before, &lines.join("\n"));
+        assert!(moved.contains("@@ whole file @@ lines moved;"), "{moved}");
+        lines[0] = "new".into();
+        lines.push("7".into());
+        let changed = preview("big.txt", &before, &lines.join("\n"));
+        assert!(changed.contains("added 2, removed 1;"), "{changed}");
     }
 }

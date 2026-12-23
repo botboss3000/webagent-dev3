@@ -45,6 +45,12 @@ compression dictionaries, own skills (per-agent records in the agent's database)
 - New messages are refused while full (`STORAGE_FULL`, HTTP 507,
   `crates/modules/chat/host/api/message_admission.rs`); runs wait for space.
 - Uploads are refused past the remaining bytes (`crates/modules/files/host/api/uploads.rs`).
+  The server stops reading an upload at the tier's whole storage limit, or at the agent's
+  `max_file_size_mb` when that is smaller; an account with neither has no reading limit. The
+  whole limit, not the room left, so repeating an upload that was already saved still works.
+- Browser screenshots have no limit shared between chats: each chat keeps its newest 40 (at
+  most 1 MiB each), and they count in the account's folders. Between two checks an account can
+  therefore pass its limit by those screenshots.
 
 ## What the user sees
 

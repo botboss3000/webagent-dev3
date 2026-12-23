@@ -48,6 +48,13 @@ fn choices(id: &str, prompt: &str, options: &[String]) -> Result<Value> {
     )
 }
 
+/// Whether `card` still waits for the user's answer.
+fn open(card: &Value) -> bool {
+    card["authority"] == "user_reply"
+        && !card["lifecycle"]["user_state"].is_string()
+        && card["lifecycle"]["dismissed"] != true
+}
+
 /// Run reply-button tool `name` under fresh run authority at `call`'s position.
 ///
 /// A build-time boundary (`webagent_boundary::future`): with `dev-boundaries` on, the body is
@@ -78,9 +85,10 @@ async fn execute_body(
     let run = host.authorize(call, name, args, &cancel).await?;
     let id = format!("choices-{}", &digest(&json!(pending))[..24]);
     let spec = choices(&id, &request.prompt, &request.options)?;
-    // A session lists at most 64 components; keep headroom for other displays.
-    if host.chat_components(host.store(), sid).await?.len() >= 48 {
-        bail!("This conversation has too many choice cards; ask in text instead");
+    // A chat shows at most 64 cards; keep headroom for other displays. Answered cards make room.
+    let cards = host.chat_components(host.store(), sid).await?;
+    if cards.iter().filter(|card| open(&card["component"])).count() >= 48 {
+        bail!("This conversation has too many unanswered choice cards; ask in text instead");
     }
     let generation = run["generation"]
         .as_str()
@@ -108,6 +116,14 @@ mod tests {
         assert!(choices("c", "x", &[]).is_err());
         assert!(choices("c", "x", &["a\nb".into()]).is_err());
         assert!(choices("c", "x", &vec!["a".into(); 9]).is_err());
+    }
+    #[test]
+    fn only_unanswered_cards_count_as_open() {
+        let mut card = choices("c", "x", &["a".into()]).unwrap();
+        assert!(open(&card));
+        card["lifecycle"] = json!({"user_state":"answered"});
+        assert!(!open(&card));
+        assert!(!open(&json!({"authority":"display_only","lifecycle":{}})));
     }
     #[test]
     fn schemas_match_owned_tools() {

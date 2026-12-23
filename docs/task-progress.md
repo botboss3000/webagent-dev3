@@ -50,13 +50,18 @@ is the feature's scope and requirements. Mechanics live where they are used:
   as made, whichever order the calls run in. When such a write opens a new section, a filing
   into that section waits until it exists: the next covered call files the request there,
   never on an older section. A filing that does not fit the stored list is judged again on
-  the stored list alone. A filing the rules still refuse is skipped and logged; the call runs.
+  the stored list alone. A filing the rules still refuse, or that cannot be saved, is skipped
+  and logged; the call runs. When there is nothing to file, only an ordinary read is made.
 - Requests a turn answered without tool work are set aside when the reply publishes.
 
 ### Writing the list (agent writes)
 
 - One write adds or updates one section and its steps. Ids are server-assigned (`s3`,
   `s3.2`); a guessed id with a title or label makes a new section or step.
+- A list keeps at most 64 sections and 64 KiB (compressed). Beyond either limit the oldest
+  closed sections leave it, and requests only they cited become set aside, so they never count
+  as unanswered again. Open sections never leave; a 65th section is refused only when none is
+  closed. The stored earlier revisions still hold the sections that left.
 - A wrong id is refused with a hint naming the current ones (the open sections, or the
   section's steps), so one retry gets it right.
 - An agent marking a step `blocked` or `cancelled` must give an `outcome` saying why. The

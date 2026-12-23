@@ -453,7 +453,7 @@ pub async fn execute(
             } else {
                 in_scope(host, sid, target).await?;
                 let snapshot = host
-                    .agent_request("GET", format!("/sessions/{target}"), json!({}))
+                    .agent_request("GET", format!("/sessions/{target}?view=work"), json!({}))
                     .await?;
                 stop_session::stop(host, target, &request_id, &snapshot).await?
             }

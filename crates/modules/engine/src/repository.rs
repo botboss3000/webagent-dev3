@@ -516,6 +516,19 @@ impl<
     /// status is asked for, and every view is kept only when its own status is in `statuses`.
     /// Statuses are bound parameters; only the `?` count is formatted.
     pub async fn runs_with_status(&self, statuses: &[&str]) -> Result<Vec<Value>> {
+        self.views_with_status(None, statuses).await
+    }
+
+    /// [`Self::runs_with_status`] for session `sid` only, through the `runs_session` index.
+    pub async fn session_runs_with_status(
+        &self,
+        sid: &str,
+        statuses: &[&str],
+    ) -> Result<Vec<Value>> {
+        self.views_with_status(Some(sid), statuses).await
+    }
+
+    async fn views_with_status(&self, sid: Option<&str>, statuses: &[&str]) -> Result<Vec<Value>> {
         let mut wanted: Vec<&str> = statuses.to_vec();
         if wanted.iter().any(|s| {
             !matches!(
@@ -531,9 +544,17 @@ impl<
         let marks = vec!["?"; wanted.len()].join(",");
         let sql = format!(
             "SELECT d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id \
-             WHERE r.status IN ({marks}) ORDER BY COALESCE(r.enqueue_seq,r.rowid)"
+             WHERE {session}r.status IN ({marks}) ORDER BY COALESCE(r.enqueue_seq,r.rowid)",
+            session = if sid.is_some() {
+                "r.session_id=? AND "
+            } else {
+                ""
+            }
         );
         let mut query = sqlx::query(&sql);
+        if let Some(sid) = sid {
+            query = query.bind(sid);
+        }
         for status in &wanted {
             query = query.bind(*status);
         }

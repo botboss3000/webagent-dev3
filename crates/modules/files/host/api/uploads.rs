@@ -38,13 +38,17 @@ pub(crate) fn live_policy() -> Result<webagent_files::storage_policy::StoragePol
     webagent_files::storage_policy::StoragePolicy::live()
         .map_err(|error| ApiError(StatusCode::SERVICE_UNAVAILABLE, error.to_string()))
 }
+/// The storage limit of the storage owner's account tier; `None` without one.
+async fn account_limit(app: &App) -> Result<Option<u64>, ApiError> {
+    let Some(tier) = owner_tier(app).await? else {
+        return Ok(None);
+    };
+    Ok(live_policy()?.user_limit(&tier))
+}
 /// Bytes the signed-in user may still store under their tier limit (unlimited without
 /// one), for writers outside the upload routes such as the Sandbox ability.
 pub(crate) async fn storage_room(app: &App) -> Result<u64, ApiError> {
-    let Some(tier) = owner_tier(app).await? else {
-        return Ok(u64::MAX);
-    };
-    let Some(limit) = live_policy()?.user_limit(&tier) else {
+    let Some(limit) = account_limit(app).await? else {
         return Ok(u64::MAX);
     };
     Ok(limit.saturating_sub(app.store.storage_used().await?))
@@ -150,13 +154,13 @@ pub(crate) async fn request_body(
             "Attachment upload requires JSON".into(),
         ));
     }
-    let maximum = files::envelope_limit(limits(app, sid).await?);
+    let maximum = files::envelope_limit(limits(app, sid).await?, account_limit(app).await?);
     let bytes = axum::body::to_bytes(request.into_body(), maximum)
         .await
         .map_err(|_| {
             ApiError(
                 StatusCode::PAYLOAD_TOO_LARGE,
-                "Attachment request exceeds configured limit".into(),
+                "File exceeds the configured file size or the account's whole storage limit".into(),
             )
         })?;
     serde_json::from_slice(&bytes).map_err(|_| bad("Invalid attachment JSON"))

@@ -1,6 +1,6 @@
 //! Composer acceptance uses isolated storage and local HTTP provider fixtures only.
-use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
+use crate::model_selection::ModelSelectionStoreExt;
 use crate::runtime_tests::{fixture, selection_fixture};
 use crate::store::StoreRootExt;
 use axum::body::Body;
@@ -485,6 +485,45 @@ async fn attachment_limits_follow_the_preferences_file_and_fail_closed() {
             StatusCode::SERVICE_UNAVAILABLE
         );
     }
+}
+
+/// Without a file size setting, reading stops at the account tier's whole storage limit.
+#[tokio::test]
+async fn an_upload_over_the_account_storage_limit_is_refused_while_it_arrives() {
+    let (root, mut app) = fixture().await;
+    app.chat_preferences_path = root.path().join("chat.json");
+    std::fs::write(&app.chat_preferences_path, "{}").unwrap();
+    let guest = app.store.create_guest_account().await.unwrap();
+    app.store = app
+        .store
+        .for_user(guest["user_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    let sid = uuid();
+    app.store
+        .put(
+            &key("session", &sid),
+            &json!({"id":sid,"agent_id":"shared_default","status":"active"}),
+        )
+        .await
+        .unwrap();
+    let tier = uploads::owner_tier(&app).await.unwrap().unwrap();
+    let limit = uploads::live_policy().unwrap().user_limit(&tier).unwrap();
+    let request = |bytes: u64| {
+        Request::builder()
+            .header("content-type", "application/json")
+            .body(Body::from(vec![b' '; usize::try_from(bytes).unwrap()]))
+            .unwrap()
+    };
+    let over = uploads::request_body(&app, &sid, request(limit * 2))
+        .await
+        .unwrap_err();
+    assert_eq!(over.0, StatusCode::PAYLOAD_TOO_LARGE);
+    // A body within the limit is read to its end: here only its content is refused.
+    let within = uploads::request_body(&app, &sid, request(limit))
+        .await
+        .unwrap_err();
+    assert_eq!(within.0, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

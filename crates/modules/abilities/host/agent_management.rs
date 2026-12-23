@@ -106,6 +106,53 @@ mod tests {
             "archived"
         );
     }
+    /// A chat larger than the route bridge reads can still be stopped and watched: both read
+    /// only what they need.
+    #[tokio::test]
+    async fn a_chat_over_the_bridge_limit_still_reports_its_open_work() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let mut run = json!({"id":crate::uuid(),"session_id":sid,"agent_id":"shared_default",
+            "status":"running"});
+        app.save_override(&mut run).await.unwrap();
+        for n in 0..3 {
+            let text = app
+                .store
+                .encode_user_record(&json!("x".repeat(1024 * 1024)));
+            sqlx::query("INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES(?,?,?,'assistant',?,1)")
+                .bind(format!("large-{n}"))
+                .bind(&sid)
+                .bind(run["id"].as_str().unwrap())
+                .bind(text.unwrap())
+                .execute(&app.store.pool)
+                .await
+                .unwrap();
+        }
+        let read = |view: &str| request(&app, "GET", format!("/sessions/{sid}{view}"), json!({}));
+        assert!(read("").await.is_err());
+        let work = read("?view=work").await.unwrap();
+        assert_eq!(work["runs"], json!([{"id":run["id"],"status":"running"}]));
+        assert_eq!(work["queue"], json!([]));
+        // Messages still waiting are listed; delivered ones are not.
+        let entry = |id: &str, status: &str, revision: u64| {
+            json!({"id":id,"status":status,"revision":revision,"choice":"steer",
+                "content":"Next","context_content":"Next","attachments":[]})
+        };
+        let queue = json!({"schema_version":1,"session_id":sid,"revision":1,"held":false,
+            "entries":[entry("waiting", "pending", 3), entry("sent", "delivered", 1)]});
+        app.store
+            .put(&format!("followup_queue:{sid}"), &queue)
+            .await
+            .unwrap();
+        assert_eq!(
+            read("?view=work").await.unwrap()["queue"],
+            json!([{"id":"waiting","status":"pending","revision":3}])
+        );
+        assert_eq!(
+            read("?view=summary").await.unwrap()["session"]["id"],
+            json!(sid)
+        );
+    }
     /// Lets the default agent run Agent Management's session tools without approval.
     async fn allow_session_tools(app: &App) {
         use crate::store::StoreRootExt;
