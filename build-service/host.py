@@ -4440,6 +4440,13 @@ def perf_mark(part):
     _PERF_LOCAL.active = (name, time.monotonic(), *_process_io())
 
 
+def perf_begin(name):
+    """Start timing an inline broker request step in this thread (preflight, finish): each perf_mark after it records
+    name.part, the seconds since the previous mark; Broker.handle clears it when the request ends (12-23: per-step
+    lock hold times, before moving work out of the lock)."""
+    _PERF_LOCAL.active = (name, time.monotonic(), *_process_io())
+
+
 def timed(name):
     """Time a broker step in its calling thread; perf_mark inside it splits the cost into parts."""
     def wrap(function):
@@ -15505,7 +15512,11 @@ class Broker:
     def handle(self, request):
         """Answer one broker request; finish and check replies name an uncertain release holding the queue."""
         self._preflight_prewarm(request)
-        result = self._handle(request)
+        outer = getattr(_PERF_LOCAL, "active", None)
+        try:
+            result = self._handle(request)
+        finally:
+            _PERF_LOCAL.active = outer  # a perf_begin span ends with its request; a nested request keeps its caller's
         args = request.get("arguments")
         if (isinstance(result, dict) and isinstance(args, dict) and request.get("name") in {"build_work", "v3_build_work"}
                 and args.get("action") in {"finish", "check"}):
@@ -16455,6 +16466,7 @@ class Broker:
                     if not item or item.get("mode") != "isolated":
                         raise ValueError(f"Owned isolated task required: {task_id} is not an open isolated task selected by broker_id or task_id; begin it with mode isolated")
                     folder = self.work_dir / "trees" / key
+                    perf_begin(action)
                     job = self.jobs.get(item.get("job_id"))
                     if job:
                         base = (self.state / job["job_id"] / "base.tar").read_bytes()
@@ -16464,6 +16476,7 @@ class Broker:
                         task = release.snapshot(folder, TASK_CONTEXT, context_digest)
                     else:
                         raise ValueError("Task cannot be checked or decided")
+                    perf_mark("snapshot")
                     if job and job.get("batch_parent"):
                         parent = self.jobs[job["batch_parent"]]
                         parent_task = next((i["task_id"] for i in self.work.values() if i.get("job_id") == parent["job_id"]), None)
@@ -16473,6 +16486,7 @@ class Broker:
                         base = (self.state / job["job_id"] / "admitted_base.tar").read_bytes()
                         task = (self.state / job["job_id"] / "candidate.tar").read_bytes()
                     live = self._current_release_blob()
+                    perf_mark("live_blob")
                     # The task's own changes, needed by the conflict report before any merge succeeds.
                     _, changed = release.candidate(base, task, base, context_digest, allow_empty=True)
                     edited_changed = changed
@@ -16484,12 +16498,15 @@ class Broker:
                         report = self._task_conflict_report(live, base, task, conflict.conflicts, changed, task_open=job is None)
                         return {"task_id": task_id, "status": "conflict", "synchronization": report,
                                 "release_plan": None, "release_attempts": self._release_attempts(item)}
+                    perf_mark("candidates")
                     candidate, changed = self._docs_index_candidate(candidate, changed)
+                    perf_mark("docs_index")
                     offset = args.get("offset", 0)
                     if type(offset) is not int or offset < 0:
                         raise ValueError("Nonnegative offset required")
                     report = self._sync_report(live, candidate, changed, offset,
                                                self._task_base(job) if job else base)
+                    perf_mark("sync_report")
                     if action == "preflight":
                         if job:
                             plan = {"operation": job["operation"], "changed_paths": sorted(job.get("changed_paths", []))}
@@ -16497,6 +16514,7 @@ class Broker:
                             own_blob, own_changed = release.candidate(base, task, base, context_digest, allow_empty=True)
                             _, own_changed = self._docs_index_candidate(own_blob, own_changed)
                             plan = self._release_plan(own_changed, edited_changed, candidate, base, trusted)
+                        perf_mark("release_plan")
                         mine = {p.removeprefix("v3/") for p in plan["changed_paths"]}
                         # Waiting tasks whose queued patch touches files this release changes: their
                         # patch is moved onto this release at their turn, or refused if it no longer fits.
@@ -16509,6 +16527,7 @@ class Broker:
                         except (OSError, subprocess.SubprocessError) as error:
                             authorship = {"mode": CONFIG["scheduler"].get("authorship_gate", "report"),
                                           "error": scrub(str(error), self.runner.secrets)[:200]}
+                        perf_mark("authorship")
                         refusal = plan.get("refusal")
                         if refusal is None and authorship.get("mode") == "enforce" and (authorship.get("count") or authorship.get("error")):
                             refusal = ("Checkout paths changed with no authorship entry: " + ", ".join(authorship.get("unjournaled", [])[:10])
@@ -16518,6 +16537,7 @@ class Broker:
                         checkout_drift = ({"checkout_drift": {"digest": own_drift["digest"], "total": own_drift["total"],
                                                               "paths": [row["path"] for row in own_drift["files"]]}}
                                           if own_drift["total"] else {})
+                        perf_mark("own_drift")
                         # A task whose base predates a promoted release may miss files it reads; report it, never rewrite it.
                         base_behind = None
                         try:
@@ -16526,6 +16546,7 @@ class Broker:
                                                                    began.stat().st_mtime if began.is_file() else None)
                         except (ValueError, OSError):
                             base_behind = None
+                        perf_mark("base_behind")
                         # Broker installs: report up front which installed files this tree would revert (and whose they are).
                         install_conflict = None
                         if plan.get("broker_install_required") and CONFIG.get("install_root"):
@@ -16544,6 +16565,7 @@ class Broker:
                                     install_conflict["stacks_on"] = holder
                             except Exception as error:
                                 install_conflict = {"error": scrub(str(error), self.runner.secrets)[:200]}
+                        perf_mark("install_conflict")
                         return {"task_id": task_id, "tree_hash": key, "synchronization": report, "authorship": authorship, **checkout_drift,
                                 **({"base_behind": base_behind} if base_behind else {}),
                                 **({"install_conflict": install_conflict} if install_conflict and any(install_conflict.values()) else {}),
@@ -16933,8 +16955,10 @@ class Broker:
                                if self.scheduler.failed_release(item) else {})}
                 if item.get("mode") == "isolated":
                     folder = self.work_dir / "trees" / key
+                    perf_begin("finish")
                     task_blob = release.snapshot(folder, TASK_CONTEXT, context_digest)
                     current, _ = context_digest(task_blob)
+                    perf_mark("snapshot")
                     if current != expected:
                         try:
                             paths = release.changed_paths((folder / "baseline.tar").read_bytes(), task_blob, context_digest)
@@ -17071,6 +17095,7 @@ class Broker:
                     base_blob = (folder / "baseline.tar").read_bytes()
                     _, changed = release.candidate(base_blob, task_blob, base_blob, context_digest, allow_empty=True)
                     # Refuse a mismatched or uninstalled-broker plan before any reservation or job exists.
+                    perf_mark("evidence")
                     live = self._current_release_blob()
                     try:early, early_changed = release.candidate(base_blob, task_blob, live, context_digest, allow_empty=True)
                     except release.SourceConflict as conflict:
@@ -17086,7 +17111,9 @@ class Broker:
                                                  if not release.inspection_path(name)}, context_digest)
                         early_changed = changed
                     early, indexed_changed = self._docs_index_candidate(early, early_changed)
+                    perf_mark("early_candidate")
                     self._require_expected_plan(args, self._release_plan(indexed_changed, early_changed, early, base_blob, trusted))
+                    perf_mark("early_plan")
                     self.scheduler.submit(item,trusted,workspace,changed,current)
                     live = self._current_release_blob()
                     try:
@@ -17105,6 +17132,7 @@ class Broker:
                         current_changed = changed
                     candidate, indexed_current = self._docs_index_candidate(candidate, current_changed)
                     report = self._sync_report(live, candidate, indexed_current, base=base_blob)
+                    perf_mark("candidate_sync")
                     item["synchronization"] = report
                     self._save_work()
                     decision = args.get("sync_decision")
@@ -17134,6 +17162,7 @@ class Broker:
                     if cap is None and self.resources.enabled:cap=CONFIG.get("scheduler",{}).get("compiler_memory_default_bytes",12*1024**3)
                     if args.get("compiler_memory_cap")is not None and (trusted.get("local_caller")is not True or not self.resources.enabled):raise PermissionError("Enforced compiler cap requires local operator")
                     plan=self._release_plan(indexed_current,current_changed,candidate,base_blob,trusted)
+                    perf_mark("plan")
                     if item.get("release_mode")=="stable":
                         # A stable release links ability crates into the binary: always a full build.
                         plan={**plan,"operation":"build_deploy","ui_only":False,"plugin_only":False,"index_only":False,"host_only":False}
@@ -17223,6 +17252,7 @@ class Broker:
                                 finished_at=time.time())
                     self._save_work()
                     # These attested archives were persisted above; do not overlap their inspection buffers with build preparation.
+                    perf_mark("records")
                     test_advice=test_change_advice(current_changed,release.entries(base_blob,context_digest),release.entries(candidate,context_digest))
                     del base_blob,task_blob,live,candidate
                     if ui_only and self._can_start_parallel_ui():

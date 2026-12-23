@@ -1010,6 +1010,9 @@ operation names, durations and process read/write byte counts, never arguments
 or output. Each cycle rewrites `build-jobs/coordination/performance.json` (last
 300 steps plus request totals since start, keyed by operation and action). Use it to attribute
 idle broker load; it carries no authority and is safe to delete.
+Preflight and finish record each step they run under the broker lock as `preflight.<step>` and
+`finish.<step>` (snapshot, candidates, release plan, authorship, ...; `perf_begin`/`perf_mark`, 12-23), so
+work can be moved out of the lock by measured cost.
 
 `buildctl progress JOB_ID` returns finished, running and upcoming stages for a
 job, each against its class p50/p90, plus a remaining-time range. Stages are

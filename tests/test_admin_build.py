@@ -423,6 +423,22 @@ class BuildTests(unittest.TestCase):
             "expected_paths":["README.md"], "expected_operation":plan["operation"]})
         self.assertEqual(self.broker.jobs[job["job_id"]]["operation"], plan["operation"])
 
+    def test_preflight_and_finish_record_each_step_under_the_lock(self):
+        """12-23: per-step times of preflight and finish in performance.json, before moving work out of the lock."""
+        self.runner.blob = context(extra={"v3/README.md":"released"})
+        digest = self.plan_fixture()
+        host._PERF["steps"].clear()
+        plan = self.call("v3_build_work", {"action":"preflight", "task_id":"plan-task"})["release_plan"]
+        self.call("v3_build_work", {"action":"finish", "task_id":"plan-task", "expected_inputs_sha256":digest,
+            "expected_paths":["README.md"], "expected_operation":plan["operation"]})
+        steps = [s["step"] for s in host._PERF["steps"]]
+        for part in ("snapshot", "live_blob", "candidates", "docs_index", "sync_report", "release_plan", "authorship",
+                     "own_drift", "base_behind", "install_conflict"):
+            self.assertIn("preflight." + part, steps)
+        for part in ("snapshot", "evidence", "early_candidate", "early_plan", "candidate_sync", "plan", "records"):
+            self.assertIn("finish." + part, steps)
+        self.assertIsNone(getattr(host._PERF_LOCAL, "active", None))  # the span ends with its request
+
     def test_finish_refuses_a_mismatched_plan_before_any_job(self):
         self.runner.blob = context(extra={"v3/README.md":"released"})
         digest = self.plan_fixture()
