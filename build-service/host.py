@@ -5961,8 +5961,17 @@ class Broker:
             raise ValueError("Leftover notice policy unavailable")
         value = json.loads(path.read_text())
         seconds = value.get("stale_after_seconds") if isinstance(value, dict) else None
-        if (not isinstance(value, dict) or set(value) != {"stale_after_seconds"} or isinstance(seconds, bool)
-                or not isinstance(seconds, int) or not 60 <= seconds <= 30 * 86400):
+        if (not isinstance(value, dict) or "stale_after_seconds" not in value or set(value) - {"stale_after_seconds", *self.STALE_DEFAULTS}
+                or isinstance(seconds, bool) or not isinstance(seconds, int) or not 60 <= seconds <= 30 * 86400):
+            raise ValueError("Invalid leftover notice policy")
+        # The stale-task keys (#398): mode report|on, the two waits in seconds, and task labels to keep.
+        for name in ("orphan_release_seconds", "archive_after_seconds"):
+            if name in value and (isinstance(value[name], bool) or not isinstance(value[name], int) or not 3600 <= value[name] <= 90 * 86400):
+                raise ValueError("Invalid leftover notice policy")
+        if value.get("mode", "report") not in {"report", "on"}:
+            raise ValueError("Invalid leftover notice policy")
+        keep = value.get("keep", [])
+        if not isinstance(keep, list) or len(keep) > 200 or any(not isinstance(label, str) or len(label) > 200 for label in keep):
             raise ValueError("Invalid leftover notice policy")
         return value
 
@@ -6055,6 +6064,322 @@ class Broker:
             # This acknowledges only this revision; artifacts and jobs are intact.
             return {"notice_id": notice["id"], "status": "reviewed"}
         raise ValueError("Leftover notice changed; refresh before reviewing")
+
+    # Stale broker tasks (#398, build-service/README.md "Stale tasks"): reuses the leftover policy file and runs from reconcile_leftovers.
+    STALE_DEFAULTS = {"mode": "report", "orphan_release_seconds": 86400, "archive_after_seconds": 7 * 86400, "keep": []}
+    STALE_ARCHIVE_SHOWN = 14 * 86400
+
+    def _stale_policy(self, policy):
+        """The leftover policy with the stale-task keys filled in from STALE_DEFAULTS."""
+        return {**self.STALE_DEFAULTS, **policy}
+
+    def _stale_skip(self, item, policy):
+        """Why stale-task pruning leaves this task alone, or None. When unsure, it is left alone."""
+        if item["task_id"] in policy["keep"] or item.get("keep"):
+            return "marked keep"
+        if PINNED_JOB in json.dumps([item.get("job_id"), item.get("previous_jobs"), item.get("failed_jobs")]):
+            return "pinned recovery job " + PINNED_JOB[:8]
+        if self.scheduler.unsettled(item):
+            return "a job is queued, running, parked, waiting on a decision or has an uncertain effect"
+        try:
+            if self._suspended(item):
+                return "suspended on purpose by its owner or an administrator"
+        except Exception:  # noqa: BLE001 - when unsure, leave it
+            return "suspension could not be read"
+        return None
+
+    def _stale_draft(self, item):
+        """(tree, base entries, draft entries, changed paths) of the task's working copy; None only when the working copy
+        does not exist at all. Any other odd shape (no baseline, a symlink, outside trees/) raises, so the task is kept."""
+        path = item.get("workspace_path")
+        if not path or not (Path(path).exists() or Path(path).is_symlink()):
+            return None
+        tree = Path(path).parent
+        if tree.parent != self.work_dir / "trees" or tree.is_symlink() or Path(path).is_symlink() or not Path(path).is_dir() \
+                or not (tree / "baseline.tar").is_file():
+            raise ValueError("working copy has an unexpected shape")
+        # Archives and comparisons hold regular files only; a draft with a symlink is left for a person.
+        for folder, dirs, names in os.walk(path):
+            if any(os.path.islink(os.path.join(folder, name)) for name in dirs + names):
+                raise ValueError("working copy holds a symlink")
+        base = release.entries((tree / "baseline.tar").read_bytes(), context_digest)
+        draft = release.entries(release.snapshot(tree, TASK_CONTEXT, context_digest), context_digest)
+        changed = sorted(p for p in set(base) | set(draft) if p.startswith("v3/") and not p.startswith("v3/data/")
+                         and not release.inspection_path(p) and base.get(p) != draft.get(p))
+        return tree, base, draft, changed
+
+    def _stale_precheck(self, row, item, policy):
+        """Under the broker lock: (action, reason) when the task's records decide it, else None (its draft decides)."""
+        if item is None:
+            return "close", "no work record left; nothing to archive"
+        if item.get("status") == "abandoned":
+            return "close", "task already abandoned; its ownership row was left open"
+        skip = self._stale_skip(item, policy)
+        if skip:
+            return "keep", skip
+        if item.get("mode") != "isolated":
+            return "keep", "not an isolated task"
+        if item.get("status") == "closed" and not self.scheduler.failed_release(item):
+            job = self.jobs.get(item.get("job_id")) or {}
+            if job.get("status") == "completed" and self.scheduler.closeout_failed(item):
+                return "keep", "released, but its commit-and-release close-out failed: an administrator abandon retries it"
+            if job.get("status") == "completed":
+                return "close", "released; the close-out never finished"
+            return "keep", "closed with a " + str(job.get("status") or "missing") + " release; left for a person"
+        return None
+
+    def _stale_from_draft(self, row, item, policy, now, live):
+        """Outside the lock: (action, reason, draft) from the task's working copy. live() reads the checkout once a pass."""
+        draft = self._stale_draft(item)
+        if draft is None:
+            return "close", "working copy gone; nothing to archive", None
+        checkout = live()
+        unpublished = [p for p in draft[3] if draft[2].get(p) != checkout.get(p)]
+        if not unpublished:
+            return "close", ("no edits" if not draft[3] else "every edit is already in the published source"), draft
+        idle = now - max(item.get("last_activity_at") or 0, item.get("created_at") or 0)
+        if idle >= policy["archive_after_seconds"]:
+            return "archive", str(len(unpublished)) + " unpublished file(s), idle " + str(int(idle // 86400)) + " d", draft
+        heartbeat_idle = now - row["heartbeat"]
+        if row["scopes"] and heartbeat_idle >= policy["orphan_release_seconds"]:
+            return "release_claims", "session gone " + str(int(heartbeat_idle // 3600)) + " h; draft kept", draft
+        return "keep", str(len(unpublished)) + " unpublished file(s), idle " + str(int(idle // 3600)) + " h (archived after " + \
+            str(policy["archive_after_seconds"] // 86400) + " d)", draft
+
+    def _stale_stamp(self, key, item):
+        """What must not change between a pass's look and its action (else the task waits for the next pass)."""
+        try:
+            row = self.scheduler.store.get(key)
+        except ValueError:
+            row = None
+        return canonical([item and [item.get("status"), item.get("last_activity_at"), item.get("job_id")],
+                          row and [row["state"], row["heartbeat"], row["epoch"]]])
+
+    def prune_stale_tasks(self, now=None):
+        """Release, close or archive stale broker tasks (brief 12 part B). Candidates are ownership rows waiting or orphaned
+        with no heartbeat for stale_after_seconds. Records are read and changed under the broker lock; snapshots, archives
+        and working-copy removal run outside it. In mode "report" nothing changes; every pass writes
+        coordination/stale-task-report.json either way."""
+        now = time.time() if now is None else now
+        path = self.work_dir / "stale-task-report.json"
+        def write(value):
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(value, indent=1))
+            os.replace(temporary, path)
+        try:
+            policy = self._stale_policy(self._leftover_policy())
+        except (OSError, ValueError) as error:
+            write({"at": int(now), "error": "leftover policy unreadable, nothing done: " + str(error)[:200], "tasks": []})
+            raise
+        with self.lock:
+            plan = []
+            for key, row in sorted(self.scheduler.tasks_snapshot().items(), key=lambda pair: pair[1]["heartbeat"]):
+                if row["state"] not in {"waiting", "orphaned"} or now - row["heartbeat"] < policy["stale_after_seconds"]:
+                    continue
+                item = self.work.get(key)
+                try:
+                    pre = self._stale_precheck(row, item, policy)
+                except Exception as error:  # noqa: BLE001 - kept when unsure
+                    pre = ("keep", "left alone after an error: " + type(error).__name__)
+                plan.append((key, dict(row), item, pre, self._stale_stamp(key, item)))
+        checkout = {}
+        def live():
+            if "entries" not in checkout:
+                checkout["entries"] = release.entries(self.runner.snapshot(), context_digest)
+            return checkout["entries"]
+        report = []
+        for key, row, item, pre, stamp in plan:
+            entry = {"task": row["label"], "state": row["state"], "claims": len(row["scopes"]),
+                     "silent_hours": int((now - row["heartbeat"]) // 3600)}
+            try:
+                action, reason, draft = (*pre, None) if pre else self._stale_from_draft(row, item, policy, now, live)
+                if draft is not None:
+                    entry["files"] = len([p for p in draft[3] if draft[2].get(p) != live().get(p)])
+                entry.update(action=action, reason=reason)
+                if policy["mode"] == "on" and action != "keep":
+                    archive = self._stale_archive(key, item, draft, now) if action == "archive" else None
+                    with self.lock:
+                        current = self.work.get(key)
+                        if self._stale_stamp(key, current) != stamp or (current is not None and self._stale_skip(current, policy)):
+                            entry.update(action="keep", reason="changed during the pass; looked at again on the next one")
+                        else:
+                            entry["done"] = self._stale_apply(key, row, item, action, reason, archive, now)
+                    if entry.get("done") == "archive" and item.get("workspace_path"):
+                        shutil.rmtree(item["workspace_path"], ignore_errors=True)
+            except Exception as error:  # noqa: BLE001 - one task's failure leaves it alone; the rest go on
+                entry.update(action="keep", reason="left alone after an error: " + type(error).__name__ + ": " + str(error)[:200])
+            report.append(entry)
+        write({"at": int(now), "mode": policy["mode"], "tasks": report})
+        return {"mode": policy["mode"], "tasks": report}
+
+    def _stale_apply(self, key, row, item, action, reason, archive, now):
+        """Under the broker lock: carry out one decision. The caller frees an archived task's working copy afterwards."""
+        if archive:
+            reason += "; archived as " + archive
+        if action == "release_claims":
+            self.scheduler.store.retire(key, "Stale task: " + reason)
+            text = ("Automatic: task " + row["label"] + " has had no heartbeat for over a day, so its claims were released. "
+                    "Its draft is kept; apply again to claim what it needs.")
+        else:
+            if item is not None and (item.get("status") == "open" or self.scheduler.failed_release(item)):
+                item["abandoned_by"] = {"broker": "stale-task pruning", "reason": reason[:300]}
+                if archive:
+                    item["archived"] = {"id": archive, "at": int(now)}
+                self.mark_abandoned(item)
+            self.scheduler.store.retire(key, "Stale task closed: " + reason[:400], abandon=True)
+            text = "Automatic: stale task " + row["label"] + " was closed (" + reason + ")." + (
+                " Restore it with: buildctl restore-task " + archive if archive else "")
+        if row["scopes"]:
+            self.scheduler.notify_waiters(row["label"], row["scopes"], "Stale task " + row["label"] + ": claims released")
+        if item is not None:
+            self._draft_notice(item, text, passive=True)
+        return action
+
+    def _stale_patch(self, base, draft, changed, folder):
+        """A git binary patch taking base to draft over the changed paths, made in a scratch git index under folder."""
+        scratch = folder / "diff"
+        scratch.mkdir()
+        git = ["git", "-c", "core.autocrlf=false", "-C", str(scratch)]
+        subprocess.run(git + ["init", "-q"], check=True, capture_output=True, timeout=60)
+        def write(files):
+            for name in changed:
+                target = scratch / name
+                if target.exists() or target.is_symlink():
+                    target.unlink()
+                if name in files:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    mode, body = files[name]
+                    target.write_bytes(body)
+                    target.chmod(0o755 if int(mode) & 0o111 else 0o644)
+            subprocess.run(git + ["add", "-A"], check=True, capture_output=True, timeout=60)
+        write(base)
+        tree = subprocess.run(git + ["write-tree"], check=True, capture_output=True, timeout=60).stdout.decode().strip()
+        write(draft)
+        patch = subprocess.run(git + ["diff", "--cached", "--binary", "--full-index", tree], check=True,
+                               capture_output=True, timeout=120).stdout
+        shutil.rmtree(scratch)
+        return patch
+
+    def _stale_verify(self, folder, base, patch):
+        """git apply --check of the patch against the full extracted base (the archive is only kept when it applies)."""
+        target = folder / "verify"
+        target.mkdir()
+        for name, (mode, body) in base.items():
+            path = target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+            path.chmod(0o755 if int(mode) & 0o111 else 0o644)
+        (folder / "patch.diff").write_bytes(patch)
+        result = subprocess.run(["git", "apply", "--check", "--binary", str(folder / "patch.diff")], cwd=target,
+                                capture_output=True, timeout=120)
+        shutil.rmtree(target)
+        if result.returncode:
+            raise ValueError("archived patch does not apply to its base: " + result.stderr.decode(errors="replace")[:200])
+
+    def _stale_archive(self, key, item, draft, now):
+        """Save the draft as patch + base + record under coordination/archived-tasks/<name>/, verified, and return its name.
+        The folder appears (one rename) only with verified.json inside, so a crash leaves no half archive; a pass after a
+        crash between archive and close finds the same name and only closes."""
+        tree, base, files, changed = draft
+        root = self.work_dir / "archived-tasks"
+        root.mkdir(mode=0o700, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=".partial-", dir=root))
+        try:
+            patch = self._stale_patch(base, files, changed, staging)
+            digest = hashlib.sha256(patch).hexdigest()
+            name = re.sub(r"[^A-Za-z0-9._-]", "-", item["task_id"])[:80] + "-" + digest[:12]
+            final = root / name
+            if (final / "verified.json").is_file():
+                return name
+            self._stale_verify(staging, base, patch)
+            shutil.copyfile(tree / "baseline.tar", staging / "baseline.tar")
+            try:
+                scopes = self.scheduler.store.get(key)["scopes"]
+            except ValueError:
+                scopes = []
+            meta = {"id": name, "task": item["task_id"], "summary": item.get("summary", ""), "user_id": item.get("user_id"),
+                    "workspace": item.get("workspace"), "session": (item.get("provenance") or {}).get("session_id"),
+                    "scopes": scopes, "changed_paths": changed, "base_inputs_sha256": item.get("base_inputs_sha256"),
+                    "patch_sha256": digest, "archived_at": int(now), "last_activity_at": item.get("last_activity_at")}
+            (staging / "meta.json").write_text(json.dumps(meta, indent=1))
+            (staging / "verified.json").write_text(json.dumps({"patch_sha256": digest, "verified_at": int(now)}))
+            for path in staging.iterdir():
+                with open(path, "rb") as stream:
+                    os.fsync(stream.fileno())
+            if final.exists():
+                shutil.rmtree(final)
+            os.replace(staging, final)
+            return name
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+    def _stale_archives(self, now=None):
+        """Archived tasks of the last STALE_ARCHIVE_SHOWN seconds for the Builds page, newest first."""
+        now = time.time() if now is None else now
+        rows = []
+        root = self.work_dir / "archived-tasks"
+        for folder in root.iterdir() if root.is_dir() else ():
+            try:
+                if folder.name.startswith(".") or not (folder / "verified.json").is_file():
+                    continue
+                meta = json.loads((folder / "meta.json").read_text())
+            except (OSError, ValueError):
+                continue
+            if now - meta.get("archived_at", 0) <= self.STALE_ARCHIVE_SHOWN:
+                rows.append({key: meta.get(key) for key in ("id", "task", "summary", "archived_at", "restored_as")}
+                            | {"files": len(meta.get("changed_paths") or []), "restore": "buildctl restore-task " + meta["id"]})
+        return sorted(rows, key=lambda row: row["archived_at"] or 0, reverse=True)
+
+    def archive_task(self, args, trusted, workspace):
+        """Archive one open task's draft (verified) without closing it (buildctl archive-task TASK): a manual safety copy
+        and the trial of the stale-task archive on a real draft. The task, its claims and its working copy stay."""
+        if not self.administrator(trusted):
+            raise PermissionError("Administrator or local operator archive required")
+        if set(args) != {"task_id"} or not isinstance(args["task_id"], str):
+            raise ValueError("archive-task takes one task_id")
+        self._incoming_lease(trusted)
+        with self.lock:
+            found = [(key, item) for key, item in self.work.items() if item["task_id"] == args["task_id"]
+                     and (item["status"] == "open" or self.scheduler.failed_release(item))]
+            if len(found) != 1:
+                raise ValueError("No single open or failed-release task named " + args["task_id"])
+            key, item = found[0]
+            draft = self._stale_draft(item)
+            if draft is None or not draft[3]:
+                raise ValueError("Task " + args["task_id"] + " has no working copy edits to archive")
+            name = self._stale_archive(key, item, draft, time.time())
+        return {"task_id": item["task_id"], "archive_id": name, "files": len(draft[3]), "closed": False}
+
+    def restore_task(self, args, trusted, workspace):
+        """Open a new task for the caller holding an archived task's patch (buildctl restore-task ID)."""
+        if not self.administrator(trusted):
+            raise PermissionError("Administrator or local operator restore required")
+        if set(args) != {"archive_id"} or not isinstance(args["archive_id"], str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", args["archive_id"]):
+            raise ValueError("restore-task takes one archive_id")
+        self._incoming_lease(trusted)
+        folder = self.work_dir / "archived-tasks" / args["archive_id"]
+        if folder.is_symlink() or not (folder / "verified.json").is_file():
+            raise ValueError("No verified archive named " + args["archive_id"])
+        meta = json.loads((folder / "meta.json").read_text())
+        # Archived labels are valid task ids (8-80 of A-Za-z0-9_-); the suffix keeps the new id within 80.
+        stem = re.sub(r"[^A-Za-z0-9_-]", "-", meta["task"])[:70]
+        existing = {item["task_id"] for item in self.work.values()}
+        task_id = next(stem + "-r" + str(n) for n in itertools.count(1) if stem + "-r" + str(n) not in existing)
+        begun = self.handle({"id": str(uuid.uuid4()), "name": "v3_build_work", "workspace": workspace, "trusted": trusted,
+                             "arguments": {"action": "begin", "task_id": task_id, "mode": "isolated",
+                                           "summary": ("Restored " + meta["task"] + ": " + meta.get("summary", ""))[:200]}})
+        tree = Path(begun["workspace_path"]).parent
+        result = subprocess.run(["git", "apply", "--binary", str(folder / "patch.diff")], cwd=tree, capture_output=True, timeout=120)
+        if result.returncode:
+            return {"task_id": task_id, "status": "open", "restored": False, "archive_id": meta["id"],
+                    "message": "The patch does not apply to current source; the new task is empty. Apply " + str(folder / "patch.diff")
+                    + " by hand (base: baseline.tar beside it): " + result.stderr.decode(errors="replace")[:300]}
+        meta["restored_as"] = task_id
+        temporary = folder / "meta.json.tmp"
+        temporary.write_text(json.dumps(meta, indent=1))
+        os.replace(temporary, folder / "meta.json")
+        return {"task_id": task_id, "status": "open", "restored": True, "archive_id": meta["id"],
+                "changed_paths": meta.get("changed_paths", [])[:50], "workspace_path": begun["workspace_path"]}
 
     @timed("prune")
     def prune_check_caches(self, now=None):
@@ -6532,6 +6857,10 @@ class Broker:
                 if current.get("id") == notice["id"] and current.get("reviewed_at") is None:
                     current["retained_bytes"] = size
                     self._save_work()
+        # Stale tasks (#398) at most every 10 minutes: a pass may snapshot the checkout.
+        if time.monotonic() - getattr(self, "_stale_pass_at", -1e9) >= 600:
+            self._stale_pass_at = time.monotonic()
+            self.prune_stale_tasks()
 
     def _open_work(self):
         return [item for item in self.work.values() if item["status"] == "open"]
@@ -8123,6 +8452,7 @@ class Broker:
             source_status_snapshot = scheduler_module.sibling("source_status").snapshot
             value = {"source_git": source_status_snapshot(CONFIG["checkout_root"]),
                      "leftovers": leftovers, "leftover_total": len(leftovers), "leftover_policy": policy,
+                     "archived_tasks": self._stale_archives(),
                      "jobs": jobs, "older": older, "busy": busy, "queue_hold": queue_hold, "parked": parked, "now": time.time(),
                      "containers": containers, "synchronization": self._dashboard_sync(release_id),
                      "scheduler": scheduler_rows, "steward": steward,
@@ -15074,7 +15404,19 @@ class Broker:
                 self._incoming_lease(trusted)
                 policy = self._reconcile_leftover_state()
                 rows = self._leftover_views(trusted, workspace)
-                return {"notices": rows[:20], "total": len(rows), "policy": policy}
+                value = {"notices": rows[:20], "total": len(rows), "policy": policy}
+                if self.administrator(trusted):
+                    # What stale-task pruning did or, in report mode, would do on its last pass (#398).
+                    try:
+                        value["stale_tasks"] = json.loads((self.work_dir / "stale-task-report.json").read_text())
+                    except (OSError, ValueError):
+                        value["stale_tasks"] = None
+                    value["archived_tasks"] = self._stale_archives()
+                return value
+            if name == "v3_build_task_restore":
+                return self.restore_task(args, trusted, workspace)
+            if name == "v3_build_task_archive":
+                return self.archive_task(args, trusted, workspace)
             if name == "v3_build_leftover_review":
                 return self._review_leftover(args, trusted, workspace)
             if name == "v3_opt_in_tests":
@@ -17738,7 +18080,7 @@ async def serve(broker, listener):
                 operator = request.pop("operator", scheduler_module.LOCAL_OPERATOR)
                 if operator not in scheduler_module.LOCAL_OPERATORS:
                     raise ValueError("unknown operator identity")
-                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_uncertain_check", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "v3_production"):
+                if set(request) - {"id", "name", "arguments"} or request.get("name") not in ("build_work", "file_list", "file_read", "file_search", "file_edit", "file_write", "v3_build_work", "v3_build_status", "v3_worker_job", "v3_source_prepare", "v3_source_apply", "v3_source_apply_prepared", "v3_source_receipt", "v3_source_read", "v3_source_list", "v3_source_read_batch", "v3_source_search", "v3_cargo_task", "build_service_maintenance", "workspace_seed", "source_review", "source_patch", "v3_workspace_status", "v3_workspace_action", "v3_build_adopt_release", "v3_build_mark_not_installed", "v3_build_uncertain_check", "v3_build_rebuild_checkout", "v3_build_cancel", "v3_build_leftovers", "v3_build_leftover_review", "v3_build_task_restore", "v3_build_task_archive", "v3_build_retention_clearance", "performance_work", "v3_build_progress", "build_service_sidekick", "v3_production"):
                     raise ValueError("local caller operation denied")
                 request["workspace"] = LOCAL_WORKSPACE
                 request["trusted"] = {"user_id": operator, "session_id": LOCAL_WORKSPACE,

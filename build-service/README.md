@@ -2461,6 +2461,33 @@ for history, and below the high-water mark a task must also be idle for
 `scheduler.registry_retention_seconds` (default 604800, 7 days). Job receipts
 in `build-jobs/*.json` are never removed by this trim.
 
+## Stale tasks (#398)
+
+Every 10 minutes the leftover loop (`reconcile_leftovers`, `prune_stale_tasks`) looks at each ownership row
+`waiting` or `orphaned` with no heartbeat for `stale_after_seconds` (leftover policy, default 1 day) and decides:
+
+- no work item, an already abandoned item, a working copy that is gone, a released task whose close-out never
+  finished, no edits, or edits already identical in the published checkout: **close** (row abandoned, work item
+  abandoned when it was open or its release failed) and record why;
+- unpublished edits idle for `archive_after_seconds` (7 days): **archive** to `coordination/archived-tasks/<task>-<sha>/`
+  (`patch.diff` as a git binary patch, `baseline.tar`, `meta.json` with summary, owner, claims and paths), checked with
+  `git apply --check` against the full base, then close and free the working copy. The folder appears in one rename
+  with `verified.json` inside, so a crash leaves no half archive, and a pass after a crash between archive and close
+  finds it and only closes. Nothing deletes archives;
+- otherwise, claims held with no heartbeat for `orphan_release_seconds` (1 day): **release the claims**, keep the draft.
+
+Left alone: any queued, running, parked, needs-decision or uncertain job; a suspended task; a label in the policy's
+`keep` list (or `keep: true` on the work item); the pinned recovery job; a closed task whose release ended any other
+way; anything whose check fails. The owner's chat gets a passive note. Policy keys, all in
+`coordination/leftover-notice-policy.json`: `stale_after_seconds` (required when the file exists), `mode`
+(`report`, the default: decide and report only, or `on`), `orphan_release_seconds`, `archive_after_seconds`, `keep`.
+Each pass writes `coordination/stale-task-report.json`; `buildctl leftovers` shows it (`stale_tasks`) with the archives
+of the last 14 days (`archived_tasks`, also on the dashboard answer). `buildctl restore-task ID` opens a new task
+`<task>-rN` for the caller and applies the archived patch to it; when it no longer applies the task stays empty and the
+answer names the patch and its base.
+`buildctl archive-task TASK` makes the same verified archive of one open (or failed-release) task by hand and
+leaves the task, its claims and its working copy as they are.
+
 ## Heartbeats and the ownership database's write-ahead log
 
 A heartbeat only renews a task's liveness, so it writes no `coordination/scheduler-requests/`

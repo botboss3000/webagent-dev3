@@ -855,6 +855,10 @@ def main():
     clearance.add_argument("--unique-work-preserved", action="store_true", required=True)
     clearance.add_argument("--effects-reconciled", action="store_true", required=True)
     commands.add_parser("leftovers", help="read this operator caller’s retained-task notices")
+    restore = commands.add_parser("restore-task", help="open a new task holding an archived stale task's patch")
+    restore.add_argument("archive_id")
+    archive = commands.add_parser("archive-task", help="save one open task's draft as a verified archive without closing it")
+    archive.add_argument("task_id")
     review = commands.add_parser("review-leftover", help="acknowledge one unchanged notice; never delete work")
     review.add_argument("notice_id")
     inputs = commands.add_parser("inputs")
@@ -1169,6 +1173,10 @@ def main():
             "unique_work_preserved": args.unique_work_preserved, "effects_reconciled": args.effects_reconciled})
     elif args.command == "leftovers":
         result = call("v3_build_leftovers", {})
+    elif args.command == "archive-task":
+        result = call("v3_build_task_archive", {"task_id": args.task_id})
+    elif args.command == "restore-task":
+        result = call("v3_build_task_restore", {"archive_id": args.archive_id})
     elif args.command == "review-leftover":
         result = call("v3_build_leftover_review", {"notice_id": args.notice_id})
     elif args.command == "rebuild":
