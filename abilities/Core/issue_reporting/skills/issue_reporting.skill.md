@@ -7,9 +7,17 @@ One shared tracker at `<state root>/db/issues.db`; every session writes and read
 - When a task section closes: what cost you a retry, workaround, guess or wrong answer.
 - As soon as you notice it, while the error text and steps are fresh.
 - When the user asks you to report it.
+- Always, when a user's request ends unmet because the app has no tool, right or working
+  feature for it: file what they needed (an `improvement`, or a `bug` when it should have
+  worked), even if you found a partial way around it.
 - When the turn-end reminder asks about a tool error or retry, file its cause (what should change), not the error text, which is filed automatically. Check existing entries first; if the cause is already filed, add an occurrence instead of a duplicate.
 
-Do not file what you can still correct in this call, and do not report the same thing twice.
+Do not file:
+
+- failing code, tests or commands of your own;
+- a refusal that told you the fix, or anything you can still correct in this call;
+- sizes, paging, cut results or the number of calls;
+- the same thing twice.
 
 ## Writing: `issue_write`
 
@@ -21,11 +29,15 @@ Do not file what you can still correct in this call, and do not report the same 
   with that exact name.
 - `error_signature` is the exact error text. An exact signature match on a live row is
   always the same failure, whatever the title: the tracker appends an occurrence there
-  (`created: false`) instead of filing a second row. Pass `confirm_new: true` only when
+  (`created: false`) instead of filing a second row. On a fixed row it does the same and opens
+  the row again (`came_back: true`). Pass `confirm_new: true` only when
   they really differ; the separate row then keeps a suggested link to the one it matched.
 - Similar wording does not block a filing: the new row is filed with `related` links —
   `suggested` to rows still being worked, `regards` to closed ones (a report that
-  resembles a fix is told which one, and the fixed row is never reopened).
+  resembles a fix is told which one, and similar wording never reopens it).
+- `priority` is `normal` unless you set it. Use `high` only when work is lost or stopped with
+  no way around it, a write's outcome is unknown, or access or private data is at risk;
+  `low` for polish.
 - `occurrence` (`entry`, `note`, optional `error_signature`) records it happening again.
 - `comment` (`entry`, `body`) appends; comments are never edited.
 

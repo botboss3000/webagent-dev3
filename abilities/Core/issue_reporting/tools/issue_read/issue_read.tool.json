@@ -20,7 +20,7 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 8192,
-        "description": "search: text in title, body or detail."
+        "description": "search: words that must all appear in title, body, detail or error signature."
       },
       "feature": {
         "type": "string",

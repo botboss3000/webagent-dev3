@@ -1,6 +1,8 @@
 //! Friction detection (docs/issue-reporting.md): the app notices friction in tool
-//! results (refusals, cut results, rereads, empty searches, paging, long steps, slow calls,
-//! big results, failed builds); the engine files each hit in the issue tracker. The report,
+//! results (refusals, failures, empty searches, slow calls, very big results, stale builds);
+//! the engine files each hit in the issue tracker, which opens an entry for it at once or
+//! after repeats. Plain measurements (corrected calls, paging, rereads, results cut short, long
+//! steps, a shell command's own exit code) are not friction and make no hit. The report,
 //! draft and settle rules below served the retired Improvement Reports ability and are no
 //! longer called. Every rule here is pure.
 use anyhow::{anyhow, bail, Result};
@@ -37,8 +39,6 @@ pub struct Settings {
     /// What the agent does with friction it proposes to fix.
     pub instructions: String,
     empty_searches: u64,
-    pages: u64,
-    calls_per_step: u64,
     wait_seconds: u64,
     result_bytes: u64,
 }
@@ -67,10 +67,8 @@ impl Settings {
                 .map_or(DEFAULT_INSTRUCTIONS, str::trim)
                 .to_owned(),
             empty_searches: number("empty_searches", 3),
-            pages: number("pages", 3),
-            calls_per_step: number("calls_per_step", 15),
             wait_seconds: number("wait_seconds", 60),
-            result_bytes: number("result_bytes", 8192),
+            result_bytes: number("result_bytes", 32 * 1024),
         }
     }
 }
@@ -212,6 +210,13 @@ pub struct Hit {
     pub key: String,
     pub call: Option<String>,
     pub evidence: String,
+    /// The error text a refusal or failure gave, from which the tracker derives the cause
+    /// its entry is keyed by; empty for anything else.
+    pub cause: String,
+    /// The priority a new entry gets: `high`, `normal` or `low`.
+    pub priority: &'static str,
+    /// Whether one hit opens an entry; otherwise the tracker waits for repeats.
+    pub at_once: bool,
     /// Content-free facts about the call ([`facts`]): tool, action, error code, broker
     /// task and job ids, duration. Never arguments or result text.
     pub meta: Value,
@@ -315,22 +320,73 @@ mod user_side_tests {
     }
 }
 
-/// What a tool result said, for evidence: its error, message or output, cut short.
-fn said(result: &Value) -> String {
-    let text = ["error", "message", "reason"]
+/// The error text of a tool result: its error, message, reason or text output.
+fn error_text(result: &Value) -> Option<&str> {
+    ["error", "message", "reason", "output"]
         .iter()
         .find_map(|field| result[*field].as_str().filter(|text| !text.is_empty()))
-        .map(str::to_owned)
-        .or_else(|| result["output"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| result.to_string());
-    cut(&text, 300)
+}
+
+/// What a tool result said, for evidence: its error text, else the whole result, cut short.
+fn said(result: &Value) -> String {
+    error_text(result).map_or_else(|| cut(&result.to_string(), 300), |text| cut(text, 300))
+}
+
+/// `text` with every value the call sent, and every key inside a nested value, replaced by
+/// `…` where it stands as a whole word: refusals repeat names and paths from the arguments,
+/// which must not reach an entry's key and would split one cause per value.
+fn mask_arguments(text: &str, args: &Value) -> String {
+    fn collect<'a>(value: &'a Value, nested: bool, found: &mut Vec<&'a str>) {
+        match value {
+            Value::String(text) => found.push(text.trim()),
+            Value::Array(items) => items.iter().for_each(|item| collect(item, true, found)),
+            Value::Object(fields) => {
+                for (key, item) in fields {
+                    if nested {
+                        found.push(key);
+                    }
+                    collect(item, true, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut values = Vec::new();
+    collect(args, false, &mut values);
+    values.retain(|value| value.chars().count() >= 2);
+    // Longest first, so a value inside another one does not split it.
+    values.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
+    let mut text = text.to_owned();
+    for value in values {
+        let mut masked = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(value) {
+            let (before, after) = (&rest[..at], &rest[at + value.len()..]);
+            masked.push_str(before);
+            let whole = !masked.ends_with(char::is_alphanumeric)
+                && !after.starts_with(char::is_alphanumeric);
+            masked.push_str(if whole { "…" } else { value });
+            rest = after;
+        }
+        masked.push_str(rest);
+        text = masked;
+    }
+    text
+}
+
+/// The priority of a new entry for error kind `kind`, and whether its first hit opens one:
+/// an uncertain effect, an unreadable file or a refused size stops work the first time.
+fn weight(kind: &str) -> (&'static str, bool) {
+    match kind {
+        "outcome_unknown" => ("high", true),
+        "read_failed" | "too_large" => ("normal", true),
+        _ => ("normal", false),
+    }
 }
 
 /// The friction events tool result `result` shows for the pending call on `run`, updating
-/// the run's streak counters (rereads, paging, empty searches, calls since the last task
-/// list write). `is_core` says whether a tool is one of the core basics (task list, skills,
-/// time, mode), which do not count as a step's work.
-pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -> Vec<Value> {
+/// the run's streak of empty searches.
+pub fn events(run: &mut Value, result: &Value) -> Vec<Value> {
     let Some(name) = run["pending"]["name"].as_str().map(str::to_owned) else {
         return Vec::new();
     };
@@ -362,41 +418,28 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
         status,
         "rejected" | "failed" | "error" | "not_run" | "held" | "denied"
     ) {
-        let kind = result["error_kind"]
+        let error_kind = result["error_kind"]
             .as_str()
-            .filter(|kind| !kind.is_empty())
-            .unwrap_or(status);
-        keyed(format!("{name}: {kind}"), &mut events);
-    }
-    // A tool that corrected the call instead of refusing it (a clamped limit, expanded glob
-    // braces) names each correction; each is its own key.
-    for correction in result["corrections"]
-        .as_array()
-        .or_else(|| result["output"]["corrections"].as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        keyed(format!("{name}: {correction}"), &mut events);
-    }
-    // A bounded page that names its next offset, or a ranked find capped by design, is not
-    // cut short; only a result that lost content is.
-    let paged = !result["next_offset"].is_null() || !result["output"]["next_offset"].is_null();
-    let ranked = name == "file_search" && args["find"] == true;
-    if result["output"]["context_truncated"] == true
-        || (result["truncated"] == true && !paged && !ranked)
-    {
-        keyed(format!("{name}: result cut short"), &mut events);
+            .filter(|kind| !kind.is_empty());
+        // A non-zero exit is usually the shell command's own answer.
+        if error_kind.is_some() || name != "shell" || status != "failed" {
+            let kind = error_kind.unwrap_or(status);
+            // `cause` stays empty when the result has no error text, is a program's own output
+            // or comes from an outside MCP server: those could carry user content, so they are
+            // evidence, never a key.
+            let foreign = (status == "failed" && error_kind.is_none()) || name.starts_with("mcp_");
+            let text = error_text(result).filter(|_| !foreign).unwrap_or("");
+            let cause = cut(&mask_arguments(text, &args), 300);
+            events.push(json!({"key":format!("{name}: {kind}"),"call":call,
+                "said":said(result),"cause":cause,"kind":kind,"meta":meta}));
+        }
     }
     // Token waste: the result's full size, a cut result paged back, a whole-file rewrite
     // for a small change.
     let bytes = result["output"]["full_output_bytes"]
         .as_u64()
         .unwrap_or_else(|| result.to_string().len() as u64);
-    let focus = args["focus"].is_string();
-    events.push(
-        json!({"metric":"bytes","tool":name,"n":bytes,"focus":focus,"call":call,"meta":meta}),
-    );
+    events.push(json!({"metric":"bytes","tool":name,"n":bytes,"call":call,"meta":meta}));
     if name == "recall_compacted" && args["tool_call_id"].is_string() {
         keyed(
             "recall_compacted: cut result paged back".into(),
@@ -415,32 +458,6 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
             );
         }
     }
-    if name == "file_read" && status == "success" {
-        let path = args["path"].as_str().unwrap_or("").to_owned();
-        let offset = args["offset"].as_u64().unwrap_or(1);
-        let at = json!(format!("{path}@{offset}"));
-        let mut reads = run["friction_reads"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        if reads.contains(&at) {
-            keyed("file_read: same range reread".into(), &mut events);
-        } else if reads.len() < 256 {
-            reads.push(at);
-            run["friction_reads"] = json!(reads);
-        }
-        let paging = offset > 1 && run["friction_last_read"] == json!(path);
-        let pages = if paging {
-            run["friction_pages"].as_u64().unwrap_or(1) + 1
-        } else {
-            1
-        };
-        run["friction_pages"] = json!(pages);
-        run["friction_last_read"] = json!(path);
-        if paging {
-            events.push(json!({"metric":"pages","tool":name,"n":pages,"call":call,"meta":meta}));
-        }
-    }
     if name == "file_search" && status == "success" {
         let empty = result["output"]
             .as_str()
@@ -455,13 +472,6 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
             events.push(json!({"metric":"empty","tool":name,"n":streak,"call":call,"meta":meta}));
         }
     }
-    if name == "task_list_write" {
-        run["friction_step_calls"] = json!(0);
-    } else if !is_core(&name) {
-        let calls = run["friction_step_calls"].as_u64().unwrap_or(0) + 1;
-        run["friction_step_calls"] = json!(calls);
-        events.push(json!({"metric":"calls","tool":name,"n":calls}));
-    }
     if let Some(ms) = result["elapsed_ms"].as_u64() {
         events.push(json!({"metric":"wait","tool":name,"n":ms / 1000,"call":call,"meta":meta}));
     }
@@ -475,8 +485,6 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
 pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
     let limits = [
         ("empty", settings.empty_searches),
-        ("pages", settings.pages),
-        ("calls", settings.calls_per_step),
         ("wait", settings.wait_seconds),
         ("bytes", settings.result_bytes),
     ];
@@ -484,10 +492,14 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
     for event in events {
         let call = event["call"].as_str().map(str::to_owned);
         if let Some(key) = event["key"].as_str() {
+            let (priority, at_once) = weight(event["kind"].as_str().unwrap_or(""));
             hits.push(Hit {
                 key: key.to_owned(),
                 call,
                 evidence: event["said"].as_str().unwrap_or("").to_owned(),
+                cause: event["cause"].as_str().unwrap_or("").to_owned(),
+                priority,
+                at_once,
                 meta: event["meta"].clone(),
             });
             continue;
@@ -505,18 +517,16 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
         let tool = event["tool"].as_str().unwrap_or("tool");
         let key = match metric {
             "empty" => format!("{tool}: {limit} empty searches in a row"),
-            "pages" => format!("{tool}: one result paged {limit}+ times"),
-            "calls" => format!("step: {limit}+ tool calls"),
-            "bytes" if event["focus"] == true => {
-                format!("{tool}: result over {limit} bytes (focus)")
-            }
-            "bytes" => format!("{tool}: result over {limit} bytes (no focus)"),
+            "bytes" => format!("{tool}: result over {limit} bytes"),
             _ => format!("{tool}: call over {limit}s"),
         };
         hits.push(Hit {
             key,
             call,
             evidence: format!("{metric} {n}"),
+            cause: String::new(),
+            priority: if metric == "bytes" { "low" } else { "normal" },
+            at_once: metric == "bytes",
             meta: event["meta"].clone(),
         });
     }
@@ -531,6 +541,9 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
                 key: key.to_owned(),
                 call: None,
                 evidence: "Reported by the build's background notice".into(),
+                cause: String::new(),
+                priority: "normal",
+                at_once: false,
                 meta: Value::Null,
             }),
     );

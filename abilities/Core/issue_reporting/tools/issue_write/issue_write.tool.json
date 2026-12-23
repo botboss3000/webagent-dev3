@@ -73,6 +73,11 @@
         "maxLength": 200,
         "description": "Exact error text; the same signature is a duplicate."
       },
+      "priority": {
+        "type": "string",
+        "enum": ["high", "normal", "low"],
+        "description": "submit: normal when omitted."
+      },
       "confirm_new": {
         "type": "boolean",
         "description": "submit: file anyway after reading the matches."

@@ -1366,9 +1366,18 @@ impl<
             if let Some(call) = &hit.call {
                 meta.insert("call_id".into(), json!(call));
             }
-            let _ = tracker
-                .file_detected(&hit.key, &hit.evidence, &Value::Object(meta), sid, user)
-                .await;
+            let found = webagent_issue_reporting::Detected {
+                source: "a tool result",
+                feature: webagent_issue_reporting::DETECTED_FEATURE,
+                kind: "friction",
+                priority: hit.priority,
+                place: &hit.key,
+                cause: &hit.cause,
+                evidence: &hit.evidence,
+                meta: &Value::Object(meta),
+                at_once: hit.at_once,
+            };
+            let _ = tracker.file_detected(&found, sid, user).await;
         }
     }
 
@@ -7368,9 +7377,7 @@ pub fn append_tool(
 
 pub fn friction_observe(run: &mut Value, result: &Value) {
     use webagent_improvement_reports as reports;
-    let events = reports::events(run, result, |name| {
-        webagent_abilities::tool_definitions::is_core(name)
-    });
+    let events = reports::events(run, result);
     if events.is_empty() {
         return;
     }

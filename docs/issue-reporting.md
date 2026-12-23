@@ -1,11 +1,11 @@
 ---
 status: living
-summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files (replacing Improvement Reports); the chat Issues tracker panel; the Issues admin page and its routes
+summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; the chat Issues tracker panel; the Issues admin page and its routes
 ---
 
 # Issue Reporting
 
-Status: living · Last updated: 2026-12-20
+Status: living · Last updated: 2026-12-22
 
 The Issue Reporting ability lets any agent record a bug, an improvement or a friction in one
 shared tracker, and lets administrators search, resolve, merge and curate it. Entries
@@ -51,15 +51,20 @@ status) was applied to the existing live database once by rebuilding `entries` a
   by design), and a `duplicate` row carries `merged_into` pointing at its canonical entry.
   `unverified` means a fix was released in `resolution_commit` but its behaviour has not
   been confirmed; `resolved_at` remains zero until a later `resolve` marks it `resolved`.
-  `priority` is `high`, `normal` or `low`. `verified_*` record the latest premise
+  `priority` is `high`, `normal` or `low`: `issue_write` `submit` may set it (`normal` when
+  omitted), detection sets it by rule. `verified_*` record the latest premise
   verification (`verify`): who checked it, when, and against which commit; zero and empty
   mean never verified.
 - `occurrences(id, entry_id, session_id, note, error_signature, created_by, created_at,
-  meta)` — one more time an existing entry happened, with the session that saw it and the
+  meta, hits)` — one more time an existing entry happened, with the session that saw it and the
   exact error text when there was one, so a later duplicate search can match on it. `meta`
   is a JSON object of content-free pointers (see Occurrence pointers); `{}` for filings
-  and for occurrences recorded before it existed (`Issues::open` adds the column to older
-  databases).
+  and for occurrences recorded before it existed. `hits` is how many times the row stands for
+  (1 unless detection rate limited it); every occurrence count in the tracker sums it.
+  `Issues::open` adds both columns to older databases.
+- `sightings(signature, session_id, day, hits, PRIMARY KEY(signature, session_id, day))` —
+  detected problems below the line for an entry (see Detected friction), kept seven days. No
+  evidence is stored here, only the key an entry would get.
 - `cause_resolutions(entry_id, cause, status, commit_ref, note, created_by, created_at,
   PRIMARY KEY(entry_id, cause))` — one verdict per cause of an entry (see Causes below):
   `resolved` (with the fixing commit) or `expected` (a refusal working as designed). A new
@@ -109,15 +114,16 @@ and `evidence`, an `improvement` needs `proposed_change` and `benefit`, a `frict
 case-insensitive) or text overlap (token Jaccard similarity at or above `MATCH_SCORE`,
 0.34), and the match's `status` decides what happens:
 
-- An exact signature match on a live row (`open` or `in_progress`) is the same failure,
-  whatever the title: `submit` appends an occurrence there and returns `created: false`
-  with that entry. A filer who really disagrees passes `confirm_new: true`; the separate
+- An exact signature match on a live row (`open` or `in_progress`), else on a fixed one
+  (`resolved` or `unverified`), is the same failure, whatever the title: `submit` appends an
+  occurrence there and returns `created: false` with that entry. A fixed row opens again
+  (`came_back: true`) with a comment naming the old fix. A filer who really disagrees passes `confirm_new: true`; the separate
   row is then filed with a `suggested` link to the row it duplicated, at score 1.0.
 - A word-overlap match never blocks the filing. The new row is created with `related`
   links: `suggested` to rows still being worked (`open`, `in_progress`, `deferred`) and
   `regards` to fixed or closed ones (`unverified`, `resolved`, `wontfix`, `duplicate`),
   each carrying the score and the matched field. A report that resembles a fix is therefore
-  told which one, and the fixed row is never reopened.
+  told which one, and similar wording never reopens the fixed row.
 - A new feature name also returns up to three `similar_features`, so a near-duplicate area
   can be reused instead of created.
 
@@ -125,13 +131,14 @@ Administrators turn suggestions into verdicts with `relate` (`entry`, `into`, `k
 `suggested`, `same` or `regards`) and record rejections with `unlink` (the pair's link
 becomes `dismissed`). `issue_read calibration` reports each feature's links grouped by kind
 with counts and average scores beside `MATCH_SCORE`, so the threshold moves from evidence
-(confirmed verdicts above it, dismissed ones below it) instead of per row. A recurrence
-after a fix starts a new unresolved row linked `regards` to the fixed one; the auditor
-classifies it as a regression, a detection flaw or an unrelated report.
+(confirmed verdicts above it, dismissed ones below it) instead of per row. A report
+that only resembles a fix starts a new unresolved row linked `regards` to the fixed one; the
+auditor classifies it as a regression, a detection flaw or an unrelated report.
 
 ## Resolving
 
-`issue_read search` finds the related entries for a report and `issue_read get` shows the
+`issue_read search` finds the related entries for a report (every word of `query`, up to 32,
+must appear in the title, body, detail or error signature, in any order) and `issue_read get` shows the
 entry with its occurrences, comments and relations (both directions, with the kind and
 score); its `status` filter accepts `open`, `in_progress`, `deferred`, `unverified`,
 `resolved`, `wontfix`, `duplicate` and `all`. `issue_manage verify` (`entries`, the `commit`
@@ -164,23 +171,26 @@ keeps its text (`resolve` and `merge` own it) and can only be refiled with `feat
 
 ## Causes
 
-One entry, above all a detected counter such as `build_work: broker_rejected`, usually
-collects occurrences with several unrelated causes, so one fix rarely closes it whole.
+Detected entries are keyed by their cause since 2026-12-22. An entry from before that, such
+as `build_work: broker_rejected`, or one reports were added to by hand can hold several
+unrelated causes, so one fix rarely closes it whole.
 `issue_read` `get` (and the admin route `GET /admin/issues/{id}`) therefore returns
 `causes`: the occurrences grouped by `cause_key` in `crates/modules/issue_reporting/src/lib.rs`,
-most frequent first. The key is the error text up to its first `: `, `. `, `; ` or line
-break, with every word holding a digit or a slash, or starting with a quote, masked as `…`
-(ids, sizes, paths and values differ between occurrences of one cause), at most 120
-characters. The filing occurrence (`Filed`) is left out. Keys are computed when read, so
+most frequent first. The key is the error text with quoted spans masked as `…`, up to its
+first `: `, `. `, `; ` or line break, with every word holding a digit, a slash or an inner dot
+masked too (ids, sizes, paths, file names and values differ between occurrences of one
+cause), at most 120 bytes. The filing occurrence (`Filed`) is left out. Keys are computed when read, so
 every occurrence already stored is grouped without a migration; a change to the rule
-regroups history the same way.
+regroups history the same way, and saved verdicts are matched through the same
+rule (one whose text the older rule masked less, inside a longer quote, may need giving again).
 
 Each cause reports `count`, `first_at`, `last_at`, one `example` note and its verdict
 (`status` `open`, `resolved` or `expected`, with `commit`, `note`, `resolved_at`).
 `issue_manage` `resolve_cause` (`entry`, `cause` copied exactly, `status`, optional `commit`
 and `note`) records the verdict; it refuses a cause no occurrence of the entry has. An
-occurrence of a settled cause later than its verdict counts in `since_resolution` and sets
-`came_back: true`: the fix did not cover it. Verdicts do not change the entry's status;
+occurrence of a settled cause later than its verdict counts in `since_resolution`; after
+`resolved` it also sets `came_back: true` (the fix did not cover it), while an `expected`
+cause only counts. Verdicts do not change the entry's status;
 resolve the entry once every cause is settled. The tracker page lists the causes above the
 occurrences, with Fixed and Expected controls on each open or came-back cause.
 
@@ -208,22 +218,34 @@ is the user (`task_admin`). The agent is never told: no message joins a tool res
 report steps enter its context, and nothing holds a turn or a task section open.
 
 - After each tool result the engine notes friction events (`events` in
-  `crates/modules/improvement_reports`, the detection rules): refused, failed, not run, held
-  or denied calls (every kind, including ones the agent can correct such as `not_found`,
-  `missing_argument` and `denied`); calls a tool corrected instead of refusing, one key per
-  correction the result names in `corrections` (`file_read: limit clamped`,
-  `file_search: glob braces expanded`); results cut short; a cut result paged back; a large `file_write` that
-  changes little; the same `file_read` range read again; and metrics checked against fixed
-  thresholds (3 empty searches in a row, one result paged 3 times, 15 tool calls since the
-  last `task_list_write`, a call over 60 s, a result over 8192 bytes, keyed `(focus)` or `(no focus)` by whether the
-  call sent `focus`). Builds that end stale
+  `crates/modules/improvement_reports`, the detection rules): refused, failed, held or denied
+  calls; a cut result paged back; a large `file_write` that changes little; 3 empty searches
+  in a row; a call over 60 s; and a result over 32 KB. A user's own choice (a denial, a
+  skipped call) is not friction. Neither are plain measurements: corrected calls (a clamped
+  limit), paging, rereads, results cut short, long steps, or a `shell` command's own non-zero
+  exit. Builds that end stale
   (not failed: a failing check is the agent's own code, already told in the notice) are queued by their background notice in `improvement_pending:<sid>`.
 - The flush (`improvement_flush` in the engine's `run.rs`, at each model step, before each
-  tool call and at turn end) turns them into hits and files each with `file_detected`: an
-  open or in-progress entry with the same `error_signature` (the hit's key, such as
-  `file_read: one result paged 3+ times`) gets an occurrence with the snippet and the
-  session; otherwise a `friction` entry opens under the feature `Agent tools`. A resolved
-  entry is not reopened: the friction seen again opens a new entry.
+  tool call and at turn end) turns them into hits and files each with `Issues::file_detected`,
+  the one intake function for problems the app finds itself. It takes the source, feature,
+  kind, priority, place, cause text, evidence and pointers (`Detected`); friction uses the
+  feature `Agent tools` and the kind `friction`.
+- **Key.** An entry's `error_signature` is the place (`file_read: not_found`) plus the cause,
+  the result's error text through the Causes rule above, so one entry is one cause. A result
+  with no error text, a failed command's own output, or an MCP server's text adds no cause: it
+  can hold user content and is kept only as the occurrence's evidence. Values the call sent
+  are masked in the cause for the same reason.
+- **When an entry opens.** `outcome_unknown` (priority `high`), `read_failed` and `too_large`
+  (`normal`) and a result over 32 KB (`low`) open one at the first hit. Everything else
+  (`normal`) opens one after 5 hits from 3 chats within 7 days; until then hits are only
+  remembered in `sightings`, and the entry's first occurrence carries their total.
+- **Seen again.** An open, in-progress or deferred entry with the key counts it. A fixed one
+  (`resolved` or `unverified`) opens again with a comment naming the old status, commit and
+  note. One closed as `wontfix`, or whose cause has an `expected` verdict, only counts. A
+  duplicate passes it to the entry it was merged into. An `expected` verdict on an entry from
+  before causes joined the key also still holds: the hit is counted there.
+- **Rate limit.** An entry stores its first 5 occurrences one by one. After that, hits of the
+  same chat and cause within an hour add to that chat's newest row (`hits`).
 - Intentionally, every flush takes the pending build keys before checking the ability, so
   builds that fail while Issue Reporting is off (or for a non-administrator) are dropped, not
   filed later when it is switched on. A single filing finds-or-creates its entry and records

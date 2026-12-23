@@ -1,13 +1,9 @@
 use super::*;
 use serde_json::{json, Value};
 
-fn is_core(name: &str) -> bool {
-    matches!(name, "task_list_write" | "task_list_read" | "skill_load")
-}
-
 fn keys(run: &mut Value, name: &str, args: Value, result: Value) -> Vec<String> {
     run["pending"] = json!({"name":name,"arguments":args.to_string(),"call_id":"c9"});
-    events(run, &result, is_core)
+    events(run, &result)
         .iter()
         .filter_map(|event| event["key"].as_str().map(str::to_owned))
         .collect()
@@ -17,17 +13,13 @@ fn on() -> Settings {
     Settings::from_value(&json!({"enabled":true}))
 }
 
-/// Refusals name their error kind; only results that lost content count as cut short.
+/// Refusals name their error kind; corrected calls, cut results, paging, rereads and a shell
+/// command's own exit code are measurements, not friction.
 #[test]
-fn refusals_and_cut_results_are_keys_but_pages_and_finds_are_not() {
+fn refusals_are_keys_and_measurements_are_not() {
     let mut run = json!({});
-    let refused = json!({"status":"rejected","error_kind":"invalid_arguments"});
-    assert_eq!(
-        keys(&mut run, "file_edit", json!({}), refused),
-        ["file_edit: invalid_arguments"]
-    );
-    // Correctable refusals are friction too.
     for kind in [
+        "invalid_arguments",
         "not_found",
         "missing_argument",
         "denied",
@@ -40,26 +32,78 @@ fn refusals_and_cut_results_are_keys_but_pages_and_finds_are_not() {
             [format!("file_read: {kind}")]
         );
     }
-    // A corrected call names each correction as its own key.
-    let corrected = json!({"status":"success","corrections":["limit clamped"]});
+    for result in [
+        json!({"status":"success","corrections":["limit clamped"]}),
+        json!({"status":"success","output":{"corrections":["glob braces expanded"]}}),
+        json!({"status":"success","output":{"context_truncated":true}}),
+        json!({"status":"success","truncated":true}),
+    ] {
+        assert!(keys(&mut run, "file_read", json!({"path":"a.rs"}), result).is_empty());
+    }
+    for offset in [1, 100, 200, 300] {
+        let page = json!({"status":"success","truncated":true,"next_offset":offset + 100});
+        let args = json!({"path":"a.rs","offset":offset});
+        assert!(keys(&mut run, "file_read", args, page).is_empty());
+    }
+    let exit = json!({"status":"failed","exit_code":1,"output":"no match"});
+    assert!(keys(&mut run, "shell", json!({}), exit.clone()).is_empty());
     assert_eq!(
-        keys(&mut run, "file_read", json!({"path":"z.rs"}), corrected),
-        ["file_read: limit clamped"]
+        keys(&mut run, "python", json!({}), exit),
+        ["python: failed"]
     );
-    let cut = json!({"status":"success","output":{"context_truncated":true}});
+    let killed = json!({"status":"failed","error_kind":"outcome_unknown"});
     assert_eq!(
-        keys(&mut run, "file_write", json!({}), cut),
-        ["file_write: result cut short"]
+        keys(&mut run, "shell", json!({}), killed),
+        ["shell: outcome_unknown"]
     );
-    let page = json!({"status":"success","truncated":true,"next_offset":200});
-    assert!(keys(&mut run, "file_read", json!({"path":"a.rs"}), page).is_empty());
-    let find = json!({"status":"success","truncated":true,"output":"x"});
-    assert!(keys(&mut run, "file_search", json!({"find":true}), find).is_empty());
-    let lost = json!({"status":"success","truncated":true,"output":"x"});
+}
+
+/// Names, paths and nested argument keys a refusal repeats never reach its cause, and an
+/// outside server's text gives none.
+#[test]
+fn causes_hold_no_argument_values() {
+    let mut run = json!({});
+    let mut cause = |name: &str, args: Value, output: &str| {
+        run["pending"] = json!({"name":name,"arguments":args.to_string(),"call_id":"c1"});
+        let noted = events(&mut run, &json!({"status":"error","output":output}));
+        noted[0]["cause"].as_str().unwrap().to_owned()
+    };
     assert_eq!(
-        keys(&mut run, "file_search", json!({}), lost),
-        ["file_search: result cut short"]
+        cause(
+            "script_run",
+            json!({"name":"payroll-layoffs","arguments":{"salary":"x"}}),
+            "No script named payroll-layoffs takes salary; salaryman"
+        ),
+        "No script named … takes …; salaryman"
     );
+    assert_eq!(cause("mcp_call_tool", json!({}), "private words"), "");
+}
+
+/// The cause is the result's error text; a result without one gives none, so its content can
+/// never reach an entry's key. Serious kinds open an entry at the first hit.
+#[test]
+fn hits_carry_their_cause_priority_and_threshold() {
+    let mut run = json!({});
+    let mut hit = |result: Value| {
+        run["pending"] = json!({"name":"file_edit","arguments":"{}","call_id":"c1"});
+        let noted = events(&mut run, &result);
+        hits(&noted, &Value::Null, &on()).remove(0)
+    };
+    let refused = hit(json!({"status":"rejected","error_kind":"stale","error":"File changed"}));
+    assert_eq!(refused.cause, "File changed");
+    assert_eq!((refused.priority, refused.at_once), ("normal", false));
+    let opaque = hit(json!({"status":"error","output":{"text":"private words"}}));
+    assert_eq!(opaque.cause, "");
+    let printed = hit(json!({"status":"failed","output":"private words"}));
+    assert_eq!(printed.cause, "");
+    for (kind, priority) in [
+        ("outcome_unknown", "high"),
+        ("read_failed", "normal"),
+        ("too_large", "normal"),
+    ] {
+        let serious = hit(json!({"status":"error","error_kind":kind}));
+        assert_eq!((serious.priority, serious.at_once), (priority, true));
+    }
 }
 
 /// Token waste: a cut result paged back, a whole-file rewrite for a small change (not a
@@ -87,41 +131,17 @@ fn token_waste_kinds_are_noted() {
     assert!(keys(&mut run, "file_write", json!({}), write(200, 60)).is_empty());
     assert!(keys(&mut run, "file_write", json!({}), write(20, 1)).is_empty());
     run["pending"] = json!({"name":"file_read","arguments":"{}","call_id":"c2"});
-    let noted = events(
-        &mut run,
-        &json!({"output":{"full_output_bytes":9000}}),
-        is_core,
-    );
+    let noted = events(&mut run, &json!({"output":{"full_output_bytes":9000}}));
     assert!(noted.contains(
-        &json!({"metric":"bytes","tool":"file_read","n":9000,"focus":false,"call":"c2",
+        &json!({"metric":"bytes","tool":"file_read","n":9000,"call":"c2",
         "meta":{"tool":"file_read"}})
     ));
 }
 
-/// Rereads, paging streaks, empty-search streaks, calls since the last list write and
-/// slow calls are tracked on the run.
+/// Empty-search streaks and slow calls are tracked on the run.
 #[test]
 fn streaks_are_counted_on_the_run() {
     let mut run = json!({});
-    let ok = json!({"status":"success"});
-    assert!(keys(&mut run, "file_read", json!({"path":"a.rs"}), ok.clone()).is_empty());
-    assert_eq!(
-        keys(&mut run, "file_read", json!({"path":"a.rs"}), ok.clone()),
-        ["file_read: same range reread"]
-    );
-    keys(
-        &mut run,
-        "file_read",
-        json!({"path":"a.rs","offset":100}),
-        ok.clone(),
-    );
-    keys(
-        &mut run,
-        "file_read",
-        json!({"path":"a.rs","offset":200}),
-        ok.clone(),
-    );
-    assert_eq!(run["friction_pages"], 3);
     let none = json!({"status":"success","output":""});
     keys(&mut run, "file_search", json!({}), none.clone());
     keys(&mut run, "file_search", json!({}), none);
@@ -133,15 +153,8 @@ fn streaks_are_counted_on_the_run() {
         json!({"status":"success","output":"a.rs:1"}),
     );
     assert_eq!(run["friction_empty"], 0);
-    assert!(run["friction_step_calls"].as_u64().unwrap() >= 7);
-    keys(&mut run, "task_list_write", json!({}), ok);
-    assert_eq!(run["friction_step_calls"], 0);
     run["pending"] = json!({"name":"build_work","arguments":"{}"});
-    let noted = events(
-        &mut run,
-        &json!({"status":"success","elapsed_ms":90500}),
-        is_core,
-    );
+    let noted = events(&mut run, &json!({"status":"success","elapsed_ms":90500}));
     assert!(noted
         .iter()
         .any(|event| event["metric"] == "wait" && event["n"] == 90));
@@ -156,13 +169,10 @@ fn metrics_become_hits_at_their_thresholds() {
         json!({"metric":"empty","tool":"file_search","n":2}),
         json!({"metric":"empty","tool":"file_search","n":3}),
         json!({"metric":"empty","tool":"file_search","n":4}),
-        json!({"metric":"pages","tool":"file_read","n":3}),
-        json!({"metric":"calls","tool":"file_read","n":15}),
         json!({"metric":"wait","tool":"build_work","n":59}),
         json!({"metric":"wait","tool":"build_work","n":90}),
-        json!({"metric":"bytes","tool":"file_read","n":8191}),
-        json!({"metric":"bytes","tool":"file_read","n":20000}),
-        json!({"metric":"bytes","tool":"file_read","n":20000,"focus":true}),
+        json!({"metric":"bytes","tool":"file_read","n":32767}),
+        json!({"metric":"bytes","tool":"file_read","n":50000}),
         json!({"metric":"unknown","tool":"x","n":99}),
     ];
     let builds = json!(["build_work: check failed"]);
@@ -173,16 +183,16 @@ fn metrics_become_hits_at_their_thresholds() {
         [
             "file_edit: invalid_arguments",
             "file_search: 3 empty searches in a row",
-            "file_read: one result paged 3+ times",
-            "step: 15+ tool calls",
             "build_work: call over 60s",
-            "file_read: result over 8192 bytes (no focus)",
-            "file_read: result over 8192 bytes (focus)",
+            "file_read: result over 32768 bytes",
             "build_work: check failed",
         ]
     );
     assert_eq!(found[0].call.as_deref(), Some("c1"));
     assert_eq!(found[0].evidence, "bad path");
+    let size = &found[3];
+    assert_eq!((size.priority, size.at_once), ("low", true));
+    assert!(!found[4].at_once);
 }
 
 /// Thresholds and the switch come from the agent's settings; the ability is off by default.
@@ -201,7 +211,7 @@ fn settings_change_the_thresholds_and_default_off() {
     assert_eq!(
         keys,
         [
-            "file_read: result over 1024 bytes (no focus)",
+            "file_read: result over 1024 bytes",
             "file_search: 2 empty searches in a row"
         ]
     );
@@ -212,6 +222,9 @@ fn hit(key: &str, call: &str) -> Hit {
         key: key.into(),
         call: Some(call.into()),
         evidence: format!("said at {call}"),
+        cause: String::new(),
+        priority: "normal",
+        at_once: false,
         meta: Value::Null,
     }
 }

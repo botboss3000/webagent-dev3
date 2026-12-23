@@ -7,7 +7,7 @@
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::{QueryBuilder, Row, SqlitePool};
+use sqlx::{QueryBuilder, Row, SqliteConnection, SqlitePool};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -109,6 +109,18 @@ pub const MATCH_SCORE: f64 = 0.34;
 pub const FEATURE_SCORE: f64 = 0.5;
 /// The feature friction the app detects on its own is filed under.
 pub const DETECTED_FEATURE: &str = "Agent tools";
+/// Hits a detected problem needs before it opens an entry, when one hit is not enough.
+pub const OPEN_HITS: i64 = 5;
+/// Chats those hits must come from.
+pub const OPEN_SESSIONS: i64 = 3;
+/// Days within which they must fall; older hits below the line are forgotten.
+pub const OPEN_DAYS: i64 = 7;
+/// Occurrences an entry stores one by one; later hits are rate limited.
+const FULL_OCCURRENCES: i64 = 5;
+/// Past [`FULL_OCCURRENCES`], one chat's hits within this many seconds share one row.
+const OCCURRENCE_INTERVAL_SECONDS: i64 = 3_600;
+/// Words one search matches at most; a longer query uses its first ones.
+const SEARCH_WORDS: usize = 32;
 
 /// The tables and indexes the issue database needs; applied once per opened database.
 const SCHEMA: &str = "\
@@ -148,7 +160,14 @@ CREATE TABLE IF NOT EXISTS occurrences(
   error_signature TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  meta TEXT NOT NULL DEFAULT '{}');
+  meta TEXT NOT NULL DEFAULT '{}',
+  hits INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS sightings(
+  signature TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  day INTEGER NOT NULL,
+  hits INTEGER NOT NULL,
+  PRIMARY KEY(signature,session_id,day));
 CREATE TABLE IF NOT EXISTS comments(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   entry_id INTEGER NOT NULL REFERENCES entries(id),
@@ -221,6 +240,9 @@ pub struct WriteArgs {
     /// `submit` or `occurrence`: the error text that identifies this failure.
     #[serde(default)]
     pub error_signature: Option<String>,
+    /// `submit`: one of [`PRIORITIES`]; `normal` when omitted.
+    #[serde(default)]
+    pub priority: Option<String>,
     /// `submit`: file the entry even when similar entries exist.
     #[serde(default)]
     pub confirm_new: Option<bool>,
@@ -244,7 +266,7 @@ pub struct WriteArgs {
 pub struct ReadArgs {
     /// One of [`READ_ACTIONS`].
     pub action: String,
-    /// `search`: text to find in a title, body or detail.
+    /// `search`: words that must all appear in the title, body, detail or error signature.
     #[serde(default)]
     pub query: Option<String>,
     /// `search`: only this feature.
@@ -349,6 +371,14 @@ pub fn check_write(args: &WriteArgs) -> Option<String> {
                 }
                 None => return Some(format!("kind is required: one of {}", KINDS.join(", "))),
             };
+            if let Some(priority) = args.priority.as_deref().map(str::trim) {
+                if !PRIORITIES.contains(&priority) {
+                    return Some(format!(
+                        "priority must be one of {}, not {priority}",
+                        PRIORITIES.join(", ")
+                    ));
+                }
+            }
             bounded(
                 args.feature.as_deref().unwrap_or(""),
                 FEATURE_LIMIT,
@@ -648,14 +678,41 @@ fn tokens(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// `text` with every quoted span replaced by `…`: quotes hold names, values and user words.
+/// An apostrophe inside a word opens nothing; an unclosed quote masks the rest.
+fn mask_quotes(text: &str) -> String {
+    let mut masked = String::with_capacity(text.len());
+    let mut open: Option<char> = None;
+    let mut before = ' ';
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        match open {
+            Some(quote) => {
+                let ends = characters.peek().is_none_or(|next| !next.is_alphanumeric());
+                if character == quote && ends {
+                    open = None;
+                }
+            }
+            None if matches!(character, '\'' | '"' | '`') && !before.is_alphanumeric() => {
+                open = Some(character);
+                masked.push('…');
+            }
+            None => masked.push(character),
+        }
+        before = character;
+    }
+    masked
+}
+
 /// The cause an occurrence's error text points at, so one entry's occurrences group by what
-/// actually went wrong. Keeps the text up to its first sentence or clause break, then masks
-/// every word holding a digit or a slash, or quoted, as `…` (ids, sizes, paths and values
-/// differ between occurrences of one cause). Computed when read, so it covers every
-/// occurrence already stored.
+/// actually went wrong. Masks quoted spans, keeps the text up to its first sentence or clause
+/// break, then masks every word holding a digit, a slash or an inner dot as `…` (ids, sizes,
+/// paths, file names and values differ between occurrences of one cause). Computed when read,
+/// so it covers every occurrence already stored; applying it to its own result changes
+/// nothing, so most verdicts saved under an older rule are matched through it too.
 #[must_use]
 pub fn cause_key(note: &str) -> String {
-    let text = note.trim();
+    let text = mask_quotes(note.trim());
     let end = [": ", ". ", "; ", "\n"]
         .iter()
         .filter_map(|mark| text.find(mark))
@@ -663,18 +720,19 @@ pub fn cause_key(note: &str) -> String {
         .unwrap_or(text.len());
     let mut words: Vec<&str> = Vec::new();
     for word in text[..end].trim_end_matches('.').split_whitespace() {
-        let masked = word.chars().any(|c| c.is_ascii_digit() || c == '/')
-            || word.starts_with(['\'', '"', '`']);
+        let masked = word
+            .chars()
+            .any(|c| c.is_ascii_digit() || matches!(c, '/' | '…'))
+            || word.trim_matches('.').contains('.');
         let word = if masked { "…" } else { word };
         if !(word == "…" && words.last() == Some(&"…")) {
             words.push(word);
         }
     }
     let key = clip(&words.join(" "), CAUSE_LIMIT);
-    if key.is_empty() {
-        "(no error text)".to_owned()
-    } else {
-        key
+    match key.trim_end() {
+        "" => "(no error text)".to_owned(),
+        key => key.to_owned(),
     }
 }
 
@@ -693,6 +751,30 @@ pub fn similarity(a: &str, b: &str) -> f64 {
     }
     f64::from(u32::try_from(shared).unwrap_or(u32::MAX))
         / f64::from(u32::try_from(union).unwrap_or(u32::MAX))
+}
+
+/// One problem the app found on its own, for [`Issues::file_detected`]. `place` and `cause`
+/// make the entry's key, so one entry is one cause.
+#[derive(Clone, Copy, Debug)]
+pub struct Detected<'a> {
+    /// What saw it, in words that complete "Detected by the app in …".
+    pub source: &'a str,
+    /// The feature a new entry is filed under.
+    pub feature: &'a str,
+    /// One of [`KINDS`].
+    pub kind: &'a str,
+    /// One of [`PRIORITIES`], for a new entry.
+    pub priority: &'a str,
+    /// Where it went wrong and how, such as `file_read: not_found`; no user content.
+    pub place: &'a str,
+    /// The error text its cause is derived from ([`cause_key`]); empty when there is none.
+    pub cause: &'a str,
+    /// What was seen, stored with the occurrence.
+    pub evidence: &'a str,
+    /// Content-free pointers (docs/issue-reporting.md, "Occurrence pointers").
+    pub meta: &'a Value,
+    /// Whether the first hit opens an entry; otherwise [`OPEN_HITS`] decide.
+    pub at_once: bool,
 }
 
 /// The shared issue tracker for one state root.
@@ -715,18 +797,24 @@ impl Issues {
                 None => {
                     let pool = webagent_storage::pool::open_pool(&path, false, false).await?;
                     sqlx::raw_sql(SCHEMA).execute(&pool).await?;
-                    // Databases made before occurrence pointers lack the column.
-                    let has_meta: i64 = sqlx::query_scalar(
-                        "SELECT COUNT(*) FROM pragma_table_info('occurrences') WHERE name='meta'",
-                    )
-                    .fetch_one(&pool)
-                    .await?;
-                    if has_meta == 0 {
-                        sqlx::raw_sql(
-                            "ALTER TABLE occurrences ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'",
+                    // Databases made before occurrence pointers or hit counts lack the column.
+                    for (column, definition) in [
+                        ("meta", "TEXT NOT NULL DEFAULT '{}'"),
+                        ("hits", "INTEGER NOT NULL DEFAULT 1"),
+                    ] {
+                        let present: i64 = sqlx::query_scalar(
+                            "SELECT COUNT(*) FROM pragma_table_info('occurrences') WHERE name=?",
                         )
-                        .execute(&pool)
+                        .bind(column)
+                        .fetch_one(&pool)
                         .await?;
+                        if present == 0 {
+                            sqlx::raw_sql(&format!(
+                                "ALTER TABLE occurrences ADD COLUMN {column} {definition}"
+                            ))
+                            .execute(&pool)
+                            .await?;
+                        }
                     }
                     pools.insert(path.clone(), pool.clone());
                     pool
@@ -909,16 +997,24 @@ impl Issues {
         let feature_id = self.ensure_feature(feature).await?;
         let text = format!("{title} {body} {detail}");
         let matches = self.duplicate_matches(feature_id, &text, signature).await?;
-        // Deterministic first: an exact signature match against a live row is the same
-        // failure, so it becomes an occurrence there and no second row is filed. A filer
-        // who disagrees passes confirm_new, which files a separate row linked to it.
-        let signature_hit = matches.iter().find(|hit| {
-            hit["matched_on"] == "error_signature"
-                && matches!(hit["status"].as_str().unwrap_or(""), "open" | "in_progress")
-        });
+        // Deterministic first: an exact signature match against a live or fixed row is the
+        // same failure, so it becomes an occurrence there (a fixed row comes back) and no
+        // second row is filed. A filer who disagrees passes confirm_new, which files a
+        // separate row linked to it.
+        let by_signature = |statuses: &[&str]| {
+            matches.iter().find(|hit| {
+                hit["matched_on"] == "error_signature"
+                    && statuses.contains(&hit["status"].as_str().unwrap_or(""))
+            })
+        };
+        let signature_hit = by_signature(&["open", "in_progress"])
+            .or_else(|| by_signature(&["resolved", "unverified"]));
         if args.confirm_new != Some(true) {
             if let Some(hit) = signature_hit {
                 let entry = hit["entry"].as_i64().unwrap_or_default();
+                let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+                let came_back = reopen(&mut tx, entry, user, unix_now()).await?;
+                tx.commit().await?;
                 let occurrence = self
                     .occurrence(
                         entry,
@@ -929,7 +1025,7 @@ impl Issues {
                     )
                     .await?;
                 return Ok(Some(json!({
-                    "created": false, "entry": entry,
+                    "created": false, "entry": entry, "came_back": came_back,
                     "occurrence": occurrence.map(|found| found["occurrence"].clone()),
                     "matched_on": "error_signature", "matched": hit.clone(),
                 })));
@@ -939,10 +1035,11 @@ impl Issues {
         let inserted = sqlx::query(
             "INSERT INTO entries(feature_id,kind,status,priority,title,body,detail,
                  error_signature,created_by,created_at,updated_at)
-             VALUES(?,?,'open','normal',?,?,?,?,?,?,?)",
+             VALUES(?,?,'open',?,?,?,?,?,?,?,?)",
         )
         .bind(feature_id)
         .bind(kind)
+        .bind(args.priority.as_deref().unwrap_or("normal").trim())
         .bind(title)
         .bind(body)
         .bind(detail)
@@ -1100,7 +1197,8 @@ impl Issues {
         let mut builder = QueryBuilder::new(
             "SELECT e.id,e.title,e.kind,e.status,e.priority,e.error_signature,
                  e.created_at,e.updated_at,f.name AS feature,
-                 (SELECT COUNT(*) FROM occurrences o WHERE o.entry_id=e.id) AS occurrences
+                 (SELECT COALESCE(SUM(o.hits),0) FROM occurrences o WHERE o.entry_id=e.id)
+                     AS occurrences
              FROM entries e JOIN features f ON f.id=e.feature_id WHERE 1=1",
         );
         if status != "all" {
@@ -1128,15 +1226,18 @@ impl Issues {
             .map(str::trim)
             .filter(|query| !query.is_empty())
         {
-            let pattern = format!("%{query}%");
-            builder
-                .push(" AND (e.title LIKE ")
-                .push_bind(pattern.clone())
-                .push(" OR e.body LIKE ")
-                .push_bind(pattern.clone())
-                .push(" OR e.detail LIKE ")
-                .push_bind(pattern)
-                .push(")");
+            for word in query.split_whitespace().take(SEARCH_WORDS) {
+                let word = word
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_");
+                builder
+                    .push(
+                        " AND (e.title||'\n'||e.body||'\n'||e.detail||'\n'||e.error_signature) LIKE ",
+                    )
+                    .push_bind(format!("%{word}%"))
+                    .push(" ESCAPE '\\'");
+            }
         }
         builder
             .push(" ORDER BY e.updated_at DESC, e.id DESC LIMIT ")
@@ -1187,7 +1288,7 @@ impl Issues {
             return Ok(None);
         };
         let occurrences = sqlx::query(
-            "SELECT id,session_id,note,error_signature,created_by,created_at,meta FROM occurrences
+            "SELECT id,session_id,note,error_signature,created_by,created_at,meta,hits FROM occurrences
              WHERE entry_id=? ORDER BY id",
         )
         .bind(entry)
@@ -1202,6 +1303,7 @@ impl Issues {
                 "error_signature": row.get::<String, _>("error_signature"),
                 "created_by": row.get::<String, _>("created_by"),
                 "created_at": row.get::<i64, _>("created_at"),
+                "hits": row.get::<i64, _>("hits"),
                 "meta": serde_json::from_str::<Value>(&row.get::<String, _>("meta"))
                     .unwrap_or_else(|_| json!({})),
             })
@@ -1289,12 +1391,12 @@ impl Issues {
 
     /// `entry`'s occurrences grouped by [`cause_key`], most frequent first, each with its
     /// count, first and last time, one example note and its `resolve_cause` verdict. A
-    /// resolved or expected cause seen again afterwards reports `since_resolution` and
-    /// `came_back: true`: the fix did not cover it. The filing occurrence is left out.
+    /// settled cause seen again afterwards reports `since_resolution`; when it was resolved
+    /// also `came_back: true`: the fix did not cover it. The filing occurrence is left out.
     async fn causes(&self, entry: i64, occurrences: &[Value]) -> Result<Vec<Value>> {
         let verdicts: HashMap<String, (String, String, String, i64)> = sqlx::query(
             "SELECT cause,status,commit_ref,note,created_at FROM cause_resolutions
-             WHERE entry_id=?",
+             WHERE entry_id=? ORDER BY created_at",
         )
         .bind(entry)
         .fetch_all(&self.pool)
@@ -1302,7 +1404,7 @@ impl Issues {
         .iter()
         .map(|row| {
             (
-                row.get::<String, _>("cause"),
+                cause_key(&row.get::<String, _>("cause")),
                 (
                     row.get::<String, _>("status"),
                     row.get::<String, _>("commit_ref"),
@@ -1321,15 +1423,18 @@ impl Issues {
             }
             let at = item["created_at"].as_i64().unwrap_or(0);
             let key = cause_key(note);
-            let after = verdicts.get(&key).map_or(0, |v| i64::from(at > v.3));
+            let hits = item["hits"].as_i64().unwrap_or(1);
+            let after = verdicts
+                .get(&key)
+                .map_or(0, |v| if at > v.3 { hits } else { 0 });
             match groups.iter_mut().find(|group| group.0 == key) {
                 Some(group) => {
-                    group.1 += 1;
+                    group.1 += hits;
                     group.2 = group.2.min(at);
                     group.3 = group.3.max(at);
                     group.5 += after;
                 }
-                None => groups.push((key, 1, at, at, clip(note, 300), after)),
+                None => groups.push((key, hits, at, at, clip(note, 300), after)),
             }
         }
         groups.sort_by(|a, b| b.1.cmp(&a.1).then(b.3.cmp(&a.3)));
@@ -1348,7 +1453,7 @@ impl Issues {
                     "note": verdict.map_or("", |v| v.2.as_str()),
                     "resolved_at": verdict.map_or(0, |v| v.3),
                     "since_resolution": after,
-                    "came_back": after > 0,
+                    "came_back": after > 0 && verdict.is_some_and(|v| v.0 == "resolved"),
                 })
             })
             .collect())
@@ -1486,7 +1591,9 @@ impl Issues {
                 resolved.push(*entry);
             } else {
                 skipped.push(*entry);
-                skip_reasons.push(json!({"entry": entry, "reason": self.resolve_skip_reason(*entry).await?}));
+                skip_reasons.push(
+                    json!({"entry": entry, "reason": self.resolve_skip_reason(*entry).await?}),
+                );
             }
         }
         Ok(json!({
@@ -1999,7 +2106,8 @@ impl Issues {
             "SELECT e.id,e.kind,e.status,e.priority,e.title,e.error_signature,e.merged_into,
                  e.claimed_by,e.claimed_task,e.resolution_commit,e.created_by,e.created_at,
                  e.updated_at,e.resolved_at,f.name AS feature,
-                 (SELECT COUNT(*) FROM occurrences o WHERE o.entry_id=e.id) AS occurrences,
+                 (SELECT COALESCE(SUM(o.hits),0) FROM occurrences o WHERE o.entry_id=e.id)
+                     AS occurrences,
                  (SELECT COUNT(*) FROM comments c WHERE c.entry_id=e.id) AS comments
              FROM entries e JOIN features f ON f.id=e.feature_id
              ORDER BY e.updated_at DESC, e.id DESC LIMIT ?",
@@ -2034,84 +2142,104 @@ impl Issues {
         Ok(json!({"entries": entries, "limit": TABLE_LIMIT}))
     }
 
-    /// File friction the app detected in session `sid` (an administrator's run): the open
-    /// or in-progress entry with the same signature `key` gets another occurrence; otherwise
-    /// a new friction entry under [`DETECTED_FEATURE`] opens with this first occurrence.
-    /// Find-or-create and the occurrence run in one `BEGIN IMMEDIATE` transaction, so
-    /// concurrent filings of one signature share a single entry.
+    /// File `found`, a problem the app detected in session `sid`. Its key is `place` plus the
+    /// cause derived from `cause`, and the entry with that key takes it: a live or parked one
+    /// counts it, a fixed one comes back open with a comment naming the old fix, and one
+    /// closed as won't fix, or whose cause is `expected`, only counts it. Without an entry it
+    /// opens one at once, or, below the line, is remembered until [`OPEN_HITS`] hits from
+    /// [`OPEN_SESSIONS`] chats within [`OPEN_DAYS`] days. Returns `entry` (null below the
+    /// line), `created` and `came_back`. Everything runs in one `BEGIN IMMEDIATE`
+    /// transaction, so concurrent filings of one key share a single entry.
     pub async fn file_detected(
         &self,
-        key: &str,
-        evidence: &str,
-        meta: &Value,
+        found: &Detected<'_>,
         sid: &str,
         user: &str,
     ) -> Result<Value> {
-        let key = clip(key.trim(), SIGNATURE_LIMIT);
-        let evidence = clip(evidence.trim(), NOTE_LIMIT);
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let existing = sqlx::query_scalar::<_, i64>(
-            "SELECT id FROM entries WHERE error_signature=? AND status IN ('open','in_progress')
-             ORDER BY id LIMIT 1",
-        )
-        .bind(&key)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let now = unix_now();
-        let (entry, created) = match existing {
-            Some(entry) => (entry, false),
-            None => {
-                sqlx::query(
-                    "INSERT OR IGNORE INTO features(name,created_at,updated_at) VALUES(?,?,?)",
-                )
-                .bind(DETECTED_FEATURE)
-                .bind(now)
-                .bind(now)
-                .execute(&mut *tx)
-                .await?;
-                let feature_id =
-                    sqlx::query_scalar::<_, i64>("SELECT id FROM features WHERE name=?")
-                        .bind(DETECTED_FEATURE)
-                        .fetch_one(&mut *tx)
-                        .await?;
-                let inserted = sqlx::query(
-                    "INSERT INTO entries(feature_id,kind,status,priority,title,body,detail,
-                         error_signature,created_by,created_at,updated_at)
-                     VALUES(?,'friction','open','normal',?,?,?,?,?,?,?)",
-                )
-                .bind(feature_id)
-                .bind(clip(&key, TITLE_LIMIT))
-                .bind(format!("Detected by the app in a tool result: {key}"))
-                .bind(&evidence)
-                .bind(&key)
-                .bind(user)
-                .bind(now)
-                .bind(now)
-                .execute(&mut *tx)
-                .await?;
-                (inserted.last_insert_rowid(), true)
-            }
+        let place = found.place.trim();
+        let cause = cause_key(found.cause);
+        let key = if found.cause.trim().is_empty() {
+            clip(place, SIGNATURE_LIMIT)
+        } else {
+            clip(&format!("{place}: {cause}"), SIGNATURE_LIMIT)
         };
-        sqlx::query(
-            "INSERT INTO occurrences(entry_id,session_id,note,error_signature,created_by,created_at,meta)
-             VALUES(?,?,?,?,?,?,?)",
+        let evidence = clip(found.evidence.trim(), NOTE_LIMIT);
+        let now = unix_now();
+        let seen = Seen {
+            note: &evidence,
+            signature: &key,
+            meta: found.meta,
+            sid,
+            user,
+            now,
+        };
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some((entry, status)) =
+            keyed_entry(&mut tx, &key, place, &cause_key(&evidence)).await?
+        {
+            let only_count =
+                status == "wontfix" || is_expected(&mut tx, entry, &cause_key(&evidence)).await?;
+            let came_back = !only_count && reopen(&mut tx, entry, user, now).await?;
+            count_occurrence(&mut tx, entry, &seen).await?;
+            if !only_count {
+                sqlx::query("UPDATE entries SET updated_at=? WHERE id=?")
+                    .bind(now)
+                    .bind(entry)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            tx.commit().await?;
+            return Ok(json!({"entry": entry, "created": false, "came_back": came_back}));
+        }
+        let mut hits = 1;
+        let mut before = String::new();
+        if !found.at_once {
+            let sessions;
+            (hits, sessions) = sight(&mut tx, &key, sid, now / 86_400).await?;
+            if hits < OPEN_HITS || sessions < OPEN_SESSIONS {
+                tx.commit().await?;
+                return Ok(json!({"entry": null, "created": false, "came_back": false}));
+            }
+            before = format!(". Seen {hits} times in {sessions} chats before this entry opened");
+            sqlx::query("DELETE FROM sightings WHERE signature=?")
+                .bind(&key)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("INSERT OR IGNORE INTO features(name,created_at,updated_at) VALUES(?,?,?)")
+            .bind(found.feature)
+            .bind(now)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        let feature_id = sqlx::query_scalar::<_, i64>("SELECT id FROM features WHERE name=?")
+            .bind(found.feature)
+            .fetch_one(&mut *tx)
+            .await?;
+        let entry = sqlx::query(
+            "INSERT INTO entries(feature_id,kind,status,priority,title,body,detail,
+                 error_signature,created_by,created_at,updated_at)
+             VALUES(?,?,'open',?,?,?,?,?,?,?,?)",
         )
-        .bind(entry)
-        .bind(sid)
+        .bind(feature_id)
+        .bind(found.kind)
+        .bind(found.priority)
+        .bind(clip(&key, TITLE_LIMIT))
+        .bind(format!(
+            "Detected by the app in {}: {key}{before}",
+            found.source
+        ))
         .bind(&evidence)
         .bind(&key)
         .bind(user)
         .bind(now)
-        .bind(if meta.is_object() { meta.to_string() } else { "{}".to_owned() })
+        .bind(now)
         .execute(&mut *tx)
-        .await?;
-        sqlx::query("UPDATE entries SET updated_at=? WHERE id=?")
-            .bind(now)
-            .bind(entry)
-            .execute(&mut *tx)
-            .await?;
+        .await?
+        .last_insert_rowid();
+        add_occurrence(&mut tx, entry, &seen, hits).await?;
         tx.commit().await?;
-        Ok(json!({"entry": entry, "created": created}))
+        Ok(json!({"entry": entry, "created": true, "came_back": false}))
     }
 
     /// Entries with an occurrence in session `sid`, latest activity first, for the chat's
@@ -2119,9 +2247,11 @@ impl Issues {
     pub async fn session_entries(&self, sid: &str) -> Result<Value> {
         let rows = sqlx::query(
             "SELECT e.id,e.title,e.kind,e.status,e.priority,f.name AS feature,
-                 (SELECT COUNT(*) FROM occurrences o WHERE o.entry_id=e.id AND o.session_id=?)
+                 (SELECT COALESCE(SUM(o.hits),0) FROM occurrences o
+                     WHERE o.entry_id=e.id AND o.session_id=?)
                      AS here,
-                 (SELECT COUNT(*) FROM occurrences o WHERE o.entry_id=e.id) AS occurrences
+                 (SELECT COALESCE(SUM(o.hits),0) FROM occurrences o WHERE o.entry_id=e.id)
+                     AS occurrences
              FROM entries e JOIN features f ON f.id=e.feature_id
              WHERE e.id IN (SELECT entry_id FROM occurrences WHERE session_id=?)
              ORDER BY e.updated_at DESC, e.id DESC LIMIT 100",
@@ -2147,6 +2277,202 @@ impl Issues {
             .collect();
         Ok(json!({"entries": entries}))
     }
+}
+
+/// The entry a detected `key` belongs to, with its status: the live or parked one with that
+/// signature, else the newest closed one (a duplicate stands for the entry it was finally
+/// merged into), else an entry keyed by `place` alone, the older rule, whose `cause` was judged
+/// expected, so that verdict still holds.
+async fn keyed_entry(
+    connection: &mut SqliteConnection,
+    key: &str,
+    place: &str,
+    cause: &str,
+) -> Result<Option<(i64, String)>> {
+    let own: Option<(i64, String)> = sqlx::query_as(
+        "WITH RECURSIVE chain(start,id,status,into_id,depth) AS (
+             SELECT id,id,status,merged_into,0 FROM entries WHERE error_signature=?
+             UNION ALL
+             SELECT c.start,e.id,e.status,e.merged_into,c.depth+1
+             FROM chain c JOIN entries e ON e.id=c.into_id
+             WHERE c.status='duplicate' AND c.depth<16)
+         SELECT id,status FROM chain
+         ORDER BY status IN ('open','in_progress','deferred') DESC,status='duplicate',
+             start DESC,depth DESC LIMIT 1",
+    )
+    .bind(key)
+    .fetch_optional(&mut *connection)
+    .await?;
+    if own.is_some() || key == place {
+        return Ok(own);
+    }
+    let older: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id,status FROM entries WHERE error_signature=? ORDER BY id DESC")
+            .bind(place)
+            .fetch_all(&mut *connection)
+            .await?;
+    for (entry, status) in older {
+        if is_expected(connection, entry, cause).await? {
+            return Ok(Some((entry, status)));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the newest verdict on `cause` of `entry` is `expected`.
+async fn is_expected(connection: &mut SqliteConnection, entry: i64, cause: &str) -> Result<bool> {
+    let verdicts: Vec<(String, String)> = sqlx::query_as(
+        "SELECT cause,status FROM cause_resolutions WHERE entry_id=? ORDER BY created_at DESC",
+    )
+    .bind(entry)
+    .fetch_all(connection)
+    .await?;
+    Ok(verdicts
+        .iter()
+        .find(|(stored, _)| cause_key(stored) == cause)
+        .is_some_and(|(_, status)| status == "expected"))
+}
+
+/// Bring `entry` back when it was closed by a fix (`resolved` or `unverified`): it opens
+/// again and a comment keeps what the fix was. `false` when it was not closed that way.
+async fn reopen(
+    connection: &mut SqliteConnection,
+    entry: i64,
+    user: &str,
+    now: i64,
+) -> Result<bool> {
+    let fix: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT status,resolution_commit,resolution_note FROM entries
+         WHERE id=? AND status IN ('resolved','unverified')",
+    )
+    .bind(entry)
+    .fetch_optional(&mut *connection)
+    .await?;
+    let Some((status, commit, note)) = fix else {
+        return Ok(false);
+    };
+    sqlx::query(
+        "UPDATE entries SET status='open',resolution_commit='',resolution_note='',
+             resolved_at=0,updated_at=? WHERE id=?",
+    )
+    .bind(now)
+    .bind(entry)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query("INSERT INTO comments(entry_id,body,created_by,created_at) VALUES(?,?,?,?)")
+        .bind(entry)
+        .bind(format!("Came back. It was {status} by {commit}: {note}"))
+        .bind(user)
+        .bind(now)
+        .execute(&mut *connection)
+        .await?;
+    Ok(true)
+}
+
+/// Remember one hit of `key` in `sid` on `day` (days since the epoch) that is below the line
+/// for an entry, forgetting every hit older than [`OPEN_DAYS`]. Returns the hits of `key` in
+/// the window and the chats they came from.
+async fn sight(
+    connection: &mut SqliteConnection,
+    key: &str,
+    sid: &str,
+    day: i64,
+) -> Result<(i64, i64)> {
+    sqlx::query("DELETE FROM sightings WHERE day<=?")
+        .bind(day - OPEN_DAYS)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query(
+        "INSERT INTO sightings(signature,session_id,day,hits) VALUES(?,?,?,1)
+         ON CONFLICT(signature,session_id,day) DO UPDATE SET hits=hits+1",
+    )
+    .bind(key)
+    .bind(sid)
+    .bind(day)
+    .execute(&mut *connection)
+    .await?;
+    Ok(sqlx::query_as(
+        "SELECT SUM(hits),COUNT(DISTINCT session_id) FROM sightings WHERE signature=?",
+    )
+    .bind(key)
+    .fetch_one(connection)
+    .await?)
+}
+
+/// One detected hit as an occurrence row stores it.
+struct Seen<'a> {
+    note: &'a str,
+    signature: &'a str,
+    meta: &'a Value,
+    sid: &'a str,
+    user: &'a str,
+    now: i64,
+}
+
+/// Count one more detected hit on `entry`. The first [`FULL_OCCURRENCES`] each keep their own
+/// row and pointers; after that, hits of one chat and cause within
+/// [`OCCURRENCE_INTERVAL_SECONDS`] add to its newest row, unless that row is older than the
+/// cause's verdict, which has to see what came after it.
+async fn count_occurrence(
+    connection: &mut SqliteConnection,
+    entry: i64,
+    seen: &Seen<'_>,
+) -> Result<()> {
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM occurrences WHERE entry_id=?")
+        .bind(entry)
+        .fetch_one(&mut *connection)
+        .await?;
+    if stored >= FULL_OCCURRENCES {
+        let newest: Option<(i64, String)> = sqlx::query_as(
+            "SELECT id,note FROM occurrences
+             WHERE entry_id=? AND session_id=? AND created_at>?
+               AND created_at>(SELECT COALESCE(MAX(created_at),0) FROM cause_resolutions
+                               WHERE entry_id=?)
+             ORDER BY id DESC LIMIT 1",
+        )
+        .bind(entry)
+        .bind(seen.sid)
+        .bind(seen.now - OCCURRENCE_INTERVAL_SECONDS)
+        .bind(entry)
+        .fetch_optional(&mut *connection)
+        .await?;
+        if let Some((row, _)) = newest.filter(|(_, last)| cause_key(last) == cause_key(seen.note)) {
+            sqlx::query("UPDATE occurrences SET hits=hits+1 WHERE id=?")
+                .bind(row)
+                .execute(connection)
+                .await?;
+            return Ok(());
+        }
+    }
+    add_occurrence(connection, entry, seen, 1).await
+}
+
+/// Store one detected occurrence of `entry` standing for `hits` hits.
+async fn add_occurrence(
+    connection: &mut SqliteConnection,
+    entry: i64,
+    seen: &Seen<'_>,
+    hits: i64,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO occurrences(entry_id,session_id,note,error_signature,created_by,created_at,
+             meta,hits) VALUES(?,?,?,?,?,?,?,?)",
+    )
+    .bind(entry)
+    .bind(seen.sid)
+    .bind(seen.note)
+    .bind(seen.signature)
+    .bind(seen.user)
+    .bind(seen.now)
+    .bind(if seen.meta.is_object() {
+        seen.meta.to_string()
+    } else {
+        "{}".to_owned()
+    })
+    .bind(hits)
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 /// `text` cut to at most `max` bytes on a character boundary.
@@ -2232,6 +2558,21 @@ mod tests {
             awkward: Some("Every reload needs a manual scroll".to_owned()),
             cost: Some("Two extra calls per reload".to_owned()),
             ..WriteArgs::default()
+        }
+    }
+
+    /// A detected problem that opens its entry at the first hit; its evidence is its cause.
+    fn detected<'a>(place: &'a str, cause: &'a str, meta: &'a Value) -> Detected<'a> {
+        Detected {
+            source: "a tool result",
+            feature: DETECTED_FEATURE,
+            kind: "friction",
+            priority: "normal",
+            place,
+            cause,
+            evidence: cause,
+            meta,
+            at_once: true,
         }
     }
 
@@ -2657,7 +2998,11 @@ mod tests {
                 let issues = issues.clone();
                 tokio::spawn(async move {
                     issues
-                        .file_detected("race: same key", "x", &json!({}), &format!("s{n}"), "admin")
+                        .file_detected(
+                            &detected("race: same key", "x", &json!({})),
+                            &format!("s{n}"),
+                            "admin",
+                        )
                         .await
                         .unwrap()
                 })
@@ -2685,12 +3030,12 @@ mod tests {
         let (_root, issues) = tracker().await;
         let key = "file_read: one result paged 3+ times";
         let first = issues
-            .file_detected(key, "pages 3", &json!({}), "s1", "admin")
+            .file_detected(&detected(key, "pages 3", &json!({})), "s1", "admin")
             .await
             .unwrap();
         assert_eq!(first["created"], true);
         let again = issues
-            .file_detected(key, "pages 4", &json!({}), "s2", "admin")
+            .file_detected(&detected(key, "pages 4", &json!({})), "s2", "admin")
             .await
             .unwrap();
         assert_eq!(again["created"], false);
@@ -2707,16 +3052,238 @@ mod tests {
             .as_array()
             .unwrap()
             .is_empty());
-        // A resolved entry is not reopened: the same friction files a new one.
+        // A fixed entry seen again comes back and names the old fix; no second one opens.
         issues
             .resolve(&[only_entry(&first)], "resolved", "abc123", "fixed")
             .await
             .unwrap();
         let later = issues
-            .file_detected(key, "pages 3", &json!({}), "s4", "admin")
+            .file_detected(&detected(key, "pages 3", &json!({})), "s4", "admin")
             .await
             .unwrap();
-        assert_eq!(later["created"], true);
+        assert_eq!(later["entry"], first["entry"]);
+        assert_eq!(later["came_back"], true);
+        let entry = issues.get(only_entry(&first)).await.unwrap().unwrap();
+        assert_eq!(entry["entry"]["status"], "open");
+        assert_eq!(entry["entry"]["resolution_commit"], "");
+        let comment = entry["comments"][0]["body"].as_str().unwrap();
+        assert!(comment.contains("abc123") && comment.contains("fixed"));
+        // One closed as won't fix only counts.
+        issues
+            .resolve(&[only_entry(&first)], "wontfix", "none", "by design")
+            .await
+            .unwrap();
+        let counted = issues
+            .file_detected(&detected(key, "pages 3", &json!({})), "s5", "admin")
+            .await
+            .unwrap();
+        assert_eq!(counted["entry"], first["entry"]);
+        assert_eq!(counted["came_back"], false);
+        let entry = issues.get(only_entry(&first)).await.unwrap().unwrap();
+        assert_eq!(entry["entry"]["status"], "wontfix");
+        assert_eq!(entry["occurrences"].as_array().unwrap().len(), 4);
+    }
+
+    /// One place with two causes is two entries; a cause judged expected on an entry of the
+    /// older, coarser rule keeps counting there.
+    #[tokio::test]
+    async fn one_entry_is_one_cause() {
+        let (_root, issues) = tracker().await;
+        let none = json!({});
+        let old = issues
+            .file_detected(
+                &Detected {
+                    evidence: "Budget 90 is too big",
+                    ..detected("t: refused", "", &none)
+                },
+                "s1",
+                "u",
+            )
+            .await
+            .unwrap();
+        issues
+            .resolve_cause(
+                only_entry(&old),
+                "Budget … is too big",
+                "expected",
+                "",
+                "",
+                "u",
+            )
+            .await
+            .unwrap();
+        let mut entries = Vec::new();
+        for cause in [
+            "Job 12 is gone",
+            "Job 77 is gone",
+            "No access",
+            "Budget 5 is too big",
+        ] {
+            let filed = issues
+                .file_detected(&detected("t: refused", cause, &none), "s2", "u")
+                .await
+                .unwrap();
+            entries.push(only_entry(&filed));
+        }
+        assert_eq!(entries[0], entries[1]);
+        assert_ne!(entries[0], entries[2]);
+        assert_eq!(entries[3], only_entry(&old));
+        let read = issues.get(entries[0]).await.unwrap().unwrap();
+        assert_eq!(
+            read["entry"]["error_signature"],
+            "t: refused: Job … is gone"
+        );
+        let read = issues.get(entries[3]).await.unwrap().unwrap();
+        assert_eq!(read["causes"][0]["came_back"], false);
+        assert_eq!(read["causes"][0]["count"], 2);
+    }
+
+    #[tokio::test]
+    async fn a_merged_entry_passes_hits_to_the_end_of_its_chain() {
+        let (_root, issues) = tracker().await;
+        let none = json!({});
+        let mut entries = Vec::new();
+        for place in ["a: failed", "b: failed", "c: failed"] {
+            let filed = issues
+                .file_detected(&detected(place, "", &none), "s1", "u")
+                .await
+                .unwrap();
+            entries.push(only_entry(&filed));
+        }
+        issues.merge(entries[0], entries[1], "u").await.unwrap();
+        issues.merge(entries[1], entries[2], "u").await.unwrap();
+        let again = issues
+            .file_detected(&detected("a: failed", "", &none), "s2", "u")
+            .await
+            .unwrap();
+        assert_eq!(only_entry(&again), entries[2]);
+    }
+
+    /// Below the line a hit opens nothing; the fifth, from the third chat, does and carries
+    /// the total. Hits older than the window do not count.
+    #[tokio::test]
+    async fn a_minor_problem_opens_after_repeats_in_several_chats() {
+        let (_root, issues) = tracker().await;
+        let none = json!({});
+        let minor = Detected {
+            at_once: false,
+            priority: "low",
+            ..detected("t: not_found", "No such file", &none)
+        };
+        for sid in ["s1", "s1", "s1", "s1", "s1", "s2"] {
+            let filed = issues.file_detected(&minor, sid, "u").await.unwrap();
+            assert_eq!(filed["entry"], Value::Null);
+        }
+        assert!(issues.table().await.unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        sqlx::query("UPDATE sightings SET day=day-7")
+            .execute(&issues.pool)
+            .await
+            .unwrap();
+        for sid in ["s1", "s2", "s1", "s2"] {
+            let filed = issues.file_detected(&minor, sid, "u").await.unwrap();
+            assert_eq!(filed["entry"], Value::Null);
+        }
+        let filed = issues.file_detected(&minor, "s3", "u").await.unwrap();
+        assert_eq!(filed["created"], true);
+        let table = issues.table().await.unwrap();
+        assert_eq!(table["entries"][0]["occurrences"], 5);
+        assert_eq!(table["entries"][0]["priority"], "low");
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sightings")
+            .fetch_one(&issues.pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    /// Past the first five, one chat's hits within an hour share a row but still count.
+    #[tokio::test]
+    async fn repeated_occurrences_are_rate_limited_but_counted() {
+        let (_root, issues) = tracker().await;
+        let none = json!({});
+        let found = detected("t: outcome_unknown", "Lost the reply", &none);
+        let mut entry = 0;
+        for _ in 0..9 {
+            entry = only_entry(&issues.file_detected(&found, "s1", "u").await.unwrap());
+        }
+        issues.file_detected(&found, "s2", "u").await.unwrap();
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(read["occurrences"].as_array().unwrap().len(), 6);
+        assert_eq!(read["causes"][0]["count"], 10);
+        assert_eq!(
+            issues.table().await.unwrap()["entries"][0]["occurrences"],
+            10
+        );
+        assert_eq!(
+            issues.session_entries("s1").await.unwrap()["entries"][0]["here"],
+            9
+        );
+        sqlx::query("UPDATE occurrences SET created_at=created_at-3600")
+            .execute(&issues.pool)
+            .await
+            .unwrap();
+        issues.file_detected(&found, "s1", "u").await.unwrap();
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(read["occurrences"].as_array().unwrap().len(), 7);
+    }
+
+    #[tokio::test]
+    async fn a_submission_with_a_fixed_signature_brings_the_entry_back() {
+        let (_root, issues) = tracker().await;
+        let mut report = submission("bug", "Settings crash on save", "Settings");
+        report.error_signature = Some("panic: index out of bounds".to_owned());
+        report.priority = Some("high".to_owned());
+        assert!(check_write(&report).is_none());
+        let filed = issues
+            .submit(&report, "s1", "admin")
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = only_entry(&filed);
+        issues
+            .resolve(&[entry], "resolved", "abc123", "fixed")
+            .await
+            .unwrap();
+        let again = issues
+            .submit(&report, "s2", "admin")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again["entry"], entry);
+        assert_eq!(again["came_back"], true);
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(read["entry"]["status"], "open");
+        assert_eq!(read["entry"]["priority"], "high");
+        report.priority = Some("urgent".to_owned());
+        assert!(check_write(&report).is_some());
+    }
+
+    #[tokio::test]
+    async fn search_matches_every_word_and_the_error_signature() {
+        let (_root, issues) = tracker().await;
+        let mut report = submission("bug", "Chat scroll jumps at load", "Chat scrolling");
+        report.error_signature = Some("E_SCROLL 100%".to_owned());
+        issues.submit(&report, "s1", "admin").await.unwrap();
+        for (query, found) in [
+            ("load scroll", 1),
+            ("jumps e_scroll", 1),
+            ("100%", 1),
+            ("scroll missing", 0),
+            ("c_at", 0),
+        ] {
+            let args = ReadArgs {
+                action: "search".to_owned(),
+                query: Some(query.to_owned()),
+                ..ReadArgs::default()
+            };
+            assert_eq!(
+                issues.search(&args).await.unwrap()["count"],
+                found,
+                "{query}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -2724,16 +3291,18 @@ mod tests {
         let (_root, issues) = tracker().await;
         let first = issues
             .file_detected(
-                "file_read: one result paged 3+ times",
-                "pages 3",
-                &json!({}),
+                &detected("file_search: 3 empty searches in a row", "", &json!({})),
                 "s1",
                 "admin",
             )
             .await
             .unwrap();
         issues
-            .file_detected("build failed", "notice", &json!({}), "s1", "admin")
+            .file_detected(
+                &detected("build failed", "notice", &json!({})),
+                "s1",
+                "admin",
+            )
             .await
             .unwrap();
         let table = issues.table().await.unwrap();
@@ -3361,28 +3930,40 @@ mod tests {
         );
         assert_eq!(cause_key("read /code/a.rs 12 failed"), "read … failed");
         assert_eq!(cause_key("  "), "(no error text)");
+        assert_eq!(
+            cause_key("Can't open 'my secret. plan' now"),
+            "Can't open … now"
+        );
+        assert_eq!(cause_key("No match for \"private words"), "No match for …");
+        assert_eq!(cause_key("Missing notes.md here"), "Missing … here");
+        for text in ["Can't open 'a b' at 12", "read /code/a.rs 12 failed", ""] {
+            let key = cause_key(text);
+            assert_eq!(cause_key(&key), key);
+        }
     }
 
     #[tokio::test]
     async fn causes_group_occurrences_and_show_a_cause_that_came_back() {
         let (_root, issues) = tracker().await;
+        // An entry keyed by its place alone, as before causes joined the key.
+        fn coarse<'a>(evidence: &'a str, meta: &'a Value) -> Detected<'a> {
+            Detected {
+                evidence,
+                ..detected("t: x", "", meta)
+            }
+        }
+        let pointers = json!({"tool": "t", "run_id": "r1", "call_id": "c1"});
         let first = issues
-            .file_detected(
-                "t: x",
-                "job 1a2b not found",
-                &json!({"tool": "t", "run_id": "r1", "call_id": "c1"}),
-                "s1",
-                "u",
-            )
+            .file_detected(&coarse("job 1a2b not found", &pointers), "s1", "u")
             .await
             .unwrap();
         let entry = only_entry(&first);
         issues
-            .file_detected("t: x", "job 9f9f not found", &json!({}), "s2", "u")
+            .file_detected(&coarse("job 9f9f not found", &json!({})), "s2", "u")
             .await
             .unwrap();
         issues
-            .file_detected("t: x", "bytes 9000", &json!({}), "s3", "u")
+            .file_detected(&coarse("bytes 9000", &json!({})), "s3", "u")
             .await
             .unwrap();
         let read = issues.get(entry).await.unwrap().unwrap();
@@ -3413,7 +3994,7 @@ mod tests {
             .await
             .unwrap();
         issues
-            .file_detected("t: x", "job 7777 not found", &json!({}), "s4", "u")
+            .file_detected(&coarse("job 7777 not found", &json!({})), "s4", "u")
             .await
             .unwrap();
         let read = issues.get(entry).await.unwrap().unwrap();
@@ -3461,14 +4042,20 @@ mod tests {
                 .unwrap()
                 .unwrap(),
         );
-        issues.resolve(&[entry], "resolved", "abc", "fixed").await.unwrap();
+        issues
+            .resolve(&[entry], "resolved", "abc", "fixed")
+            .await
+            .unwrap();
         let refile = ManageArgs {
             action: "revise".to_owned(),
             entry: Some(entry),
             feature: Some("Agent behaviour".to_owned()),
             ..ManageArgs::default()
         };
-        assert_eq!(issues.revise(entry, &refile, "u").await.unwrap()["revised"], true);
+        assert_eq!(
+            issues.revise(entry, &refile, "u").await.unwrap()["revised"],
+            true
+        );
         let read = issues.get(entry).await.unwrap().unwrap();
         assert_eq!(read["entry"]["feature"], "Agent behaviour");
         assert_eq!(read["entry"]["status"], "resolved");
@@ -3491,14 +4078,20 @@ mod tests {
                 .unwrap()
                 .unwrap(),
         );
-        issues.resolve(&[entry], "resolved", "abc", "fixed").await.unwrap();
+        issues
+            .resolve(&[entry], "resolved", "abc", "fixed")
+            .await
+            .unwrap();
         let again = issues
             .resolve(&[entry, 99999], "resolved", "def", "docs only")
             .await
             .unwrap();
         assert_eq!(again["skipped"], json!([entry, 99999]));
         let reasons = again["skip_reasons"].as_array().unwrap();
-        assert!(reasons[0]["reason"].as_str().unwrap().contains("already resolved"));
+        assert!(reasons[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("already resolved"));
         assert!(reasons[1]["reason"].as_str().unwrap().contains("No entry"));
     }
 }
