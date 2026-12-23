@@ -7,7 +7,7 @@ import { buildBrowserSites } from './browser-sites.js';
 import { buildMcpControls } from './mcp.js';
 import { renderMainChat } from './main-chat.js';
 import { buildPromptsGroup } from './prompts.js';
-import { buildPolicyControls, effectiveLabel, readinessLabel } from './policy.js';
+import { buildPolicyControls, effectiveLabel, notYetAvailable, readinessLabel } from './policy.js';
 import { buildStaleSettings } from './stale-settings.js';
 import { buildRuntimeCard } from './runtime.js';
 
@@ -478,7 +478,13 @@ export async function renderAbilities(host, request, options) {
     }
     config.body.append(tools);
     if (administrator) config.body.append(administrator);
-    if (ability.migration_note) config.body.append(node('p', 'v3-ability-note', ability.migration_note));
+    // An entry with no working code says so plainly instead of the port note.
+    if (notYetAvailable(ability)) {
+      // One still on can be switched off, but not back on until it is available: say so before the click.
+      config.body.append(node('p', 'v3-ability-note', ability.visibility === 'off'
+        ? 'Not available yet: WebAgent cannot use this yet, so it cannot be switched on.'
+        : 'Not available yet: WebAgent cannot use this yet. It is on now; switched off, it cannot be switched on again until it is available.'));
+    } else if (ability.migration_note) config.body.append(node('p', 'v3-ability-note', ability.migration_note));
     detail.append(config.element);
   };
   // Two-stage register: the list shows one row per ability group, and a group's page
@@ -600,8 +606,11 @@ export async function renderAbilities(host, request, options) {
         ability.installed === false || (ability.tools || []).some(tool => tool.supported === false);
       const roleBlocked = ability.role_blocked === true || projected.role_blocked === true;
       const tierBlocked = projected.effective?.reason === 'tier_denied';
+      // Listed in the catalog with no working code yet (for example a service that cannot be signed in to).
+      const notYet = notYetAvailable(ability);
       // One line under the name: why the ability is blocked, else what it does.
-      const hint = tierBlocked ? 'Unavailable on the agent owner’s tier'
+      const hint = notYet ? 'Not available yet' + (ability.description ? ': ' + ability.description : '')
+        : tierBlocked ? 'Unavailable on the agent owner’s tier'
         : roleBlocked ? 'Not available to this level' : (ability.description || '');
       const status = ['Declared: ' + !!ability.declared, 'Installed: ' + !!ability.installed,
         'Configured: ' + !!ability.configured, readinessLabel(ability), effectiveLabel(projected)]
@@ -612,7 +621,8 @@ export async function renderAbilities(host, request, options) {
       const toggle = node('input', 'conn-toggle');
       toggle.type = 'checkbox';
       // Base holds the loaders and core tools, so it is always on.
-      toggle.disabled = !canManage || ability.id === 'base' || roleBlocked;
+      // An entry with nothing to run cannot be switched on; one already on can still be switched off.
+      toggle.disabled = !canManage || ability.id === 'base' || roleBlocked || (notYet && ability.visibility === 'off');
       toggle.checked = ability.visibility !== 'off';
       toggle.setAttribute('aria-label', ability.name + ' on or off');
       // An ability is only a group: On lets its tools and skills follow their own settings.

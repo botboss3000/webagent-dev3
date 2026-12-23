@@ -7,6 +7,7 @@ import { mountPageAssets } from '../../../shell/page-assets.js';
 import { createSubpageLinks, createSubpageList, createSubpage } from '../../../components/subpage-list/subpage-list.js';
 import { createPageSearch } from '../../../components/page-search/page-search.js';
 import { buildAbilityDefaultsPanels, buildAppDefaultsShelf, buildGroupDefaultsPanel, buildToolDefaultsPanel, createAppDefaults } from './app-defaults.js';
+import { notYetAvailable } from '../../../pages/agent/abilities/policy.js';
 
 export const meta = { title: 'Ability configuration' };
 
@@ -81,7 +82,10 @@ async function renderAbilityConfiguration(host) {
       } });
     };
     createSubpageLinks(holder, { label: group.name + ' abilities', items: group.items.map(ability => ({
-      id: ability.id, title: ability.name, hint: ability.description || '', icon: ability.icon || 'box',
+      // A connected service with no working code says so (its files can still be edited here).
+      id: ability.id, title: ability.name, icon: ability.icon || 'box',
+      hint: notYetAvailable(ability) ? 'Not available yet' + (ability.description ? ': ' + ability.description : '')
+        : (ability.description || ''),
       svg: ability.icon_svg || '', onSelect: () => openAbility(ability),
     })) });
     for (const ability of group.items) {
