@@ -118,9 +118,9 @@ the bubble's cross clears both.
 The app itself shows the default agent's widget as a corner chat (`web/shell/site-chat.js`),
 separate from the chat column: the widget's launcher and floating window with the signed-in chat
 mounted in place (no iframe, so it runs as the user, never as a guest). It appears only while
-`shared_default`'s widget allows the app's origin, and takes that agent's widget look and trigger
-rules from its public embed descriptor, so onboarding hints are ordinary trigger rules (for example
-a `click` or `load` rule with `url` `tab=agents`). It is locked to that agent (its session list has
+`shared_default`'s widget allows the app's origin, and takes that agent's widget
+look from its public embed descriptor. It runs no page trigger rules and does not watch the page,
+for any agent, open or closed. It is locked to that agent (its session list has
 only that agent's sessions, in a session shelf that opens inside its window) and remembers its
 open session in the browser (`webagent.site-chat.session`). The widget's `window.theme` forces light
 or dark on its window and chat (`data-theme-mode`, which `web/shell/tokens.css` and the chat's
@@ -129,9 +129,7 @@ base as in the website widget; the column keeps the address bar, the chat toggle
 screen-wake control. Its closed launcher stands 84 px above the bottom edge (a bottom position;
 `body>.wa-chat-launcher` in `web/chat/widget/window.css`) so it never covers the chat column's
 Send and microphone buttons; a launcher the user dragged keeps its place. While a chat composer
-outside the corner chat holds a draft, the launcher is hidden, so a growing draft never runs under it. Suggestions wait by the launcher and a tap sends them from the corner chat;
-auto-run rules send a Page event into its open session once no run is going (with no session yet
-they wait as suggestions). A run that ends while the window is closed rings the launcher as above.
+outside the corner chat holds a draft, the launcher is hidden, so a growing draft never runs under it. A run that ends while the window is closed rings the launcher as above.
 
 Two chats on one page keep their own state: the composer's mounted profile and controls live on
 its host (`host._composerMount`), the mode label and the context ring keep one entry per session,

@@ -52,7 +52,7 @@ const server = createServer(async (request, response) => {
   }
   if (/^\/api\/v3\/embed\/[^/]+\/descriptor$/.test(url.pathname)) {
     const id = url.pathname.split('/')[4];
-    return json(200, { agent: { id, name: id }, config: {}, triggers: { revision: 0, routing: 'open_chat', rules: [] }, widget: {}, web_chat: {} });
+    return json(200, { agent: { id, name: id }, config: {}, triggers: { revision: 1, routing: 'open_chat', rules: [{ id: 'page-click', event: 'page_click', mode: 'suggest', text: 'template', template: 'Seen a click', lifetime: 'visit', match: { on: 'click', selector: 'body' } }] }, widget: {}, web_chat: {} });
   }
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/config/')) return json(404, { error: 'not found' });
   try {
@@ -79,6 +79,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     sessions = [];
     const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
     const page = await context.newPage();
+    // A suggestion an earlier page rule saved must not come back as a bubble.
+    await page.addInitScript(() => localStorage.setItem('webagent.widget.suggestions.kept:app:shared_default', JSON.stringify([{ id: 'old', text: 'Old suggestion', data: {}, mode: 'suggest', lifetime: 'days', at: Date.now(), expires: Date.now() + 86400000 }])));
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
@@ -189,6 +191,12 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     await page.locator('.wa-chat-launcher[data-agent="gamma"] .wa-launcher-corner.tr').evaluate((button) => button.click());
     await page.waitForSelector('.wa-chat-launcher[data-agent="gamma"]', { state: 'detached' });
     assert.equal(await page.locator('.wa-chat-launcher[data-agent="alpha"]').count(), 1);
+    // On the app's own pages the corner chat runs no page rules and shows no saved suggestion,
+    // whatever the descriptor holds.
+    await page.evaluate(() => document.querySelector('#page-body').click());
+    await page.waitForTimeout(300);
+    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('webagent.widget.triggers.fired:'))), []);
+    assert.equal(await page.locator('.wa-suggest-bubble').count(), 0);
 
     assert.deepEqual(errors, []);
     await context.close();

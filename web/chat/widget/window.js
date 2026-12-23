@@ -122,8 +122,8 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  for(const edge of ['n','s','e','w','ne','nw','se','sw']){const h=document.createElement('div');h.className='wa-chat-resize wa-chat-resize-'+edge;h.setAttribute('aria-hidden','true');shell.append(h);gesture(h,edge)}
  window.addEventListener('resize',fit);globalThis.visualViewport?.addEventListener('resize',fit);globalThis.visualViewport?.addEventListener('scroll',fit);api.setProfile(profile);return api;
 }
-// Page triggers (docs/widget-triggers.md), shared by the website loader (embed/loader.js) and the
-// app's own corner chat (shell/site-chat.js).
+// Page triggers (docs/widget-triggers.md), used by the website loader (embed/loader.js); the app's
+// own corner chat (shell/site-chat.js) does not watch the page.
 
 /** Watches the page for trigger events and calls onEvent(event, data) for each. Elements the site
  * tags: data-wa-trigger="event" fires on click, data-wa-view="event" once per element when at least
