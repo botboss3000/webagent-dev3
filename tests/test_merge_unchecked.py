@@ -85,8 +85,8 @@ class UncheckedMergeTests(unittest.TestCase):
         self.assertNotEqual("failed", c["status"])
 
     def test_setting(self):
-        self.assertEqual(4, json.loads((SERVICE / "scheduler-defaults.json").read_text())["merge_unchecked_max_members"])
-        self.assertEqual(4, scheduler.merge_unchecked_size({}))   # a live file from before this setting
+        self.assertEqual(2, json.loads((SERVICE / "scheduler-defaults.json").read_text())["merge_unchecked_max_members"])
+        self.assertEqual(2, scheduler.merge_unchecked_size({}))   # a live file from before this setting
         self.assertEqual((1, 1), (scheduler.merge_unchecked_size(None), scheduler.merge_unchecked_size({"merge_unchecked_max_members": 9})))
         self.assertIn("merge_unchecked_max_members", host._config_module.LIVE_KEYS)
         for bad in (0, 7, "2"):

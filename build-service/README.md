@@ -3372,7 +3372,9 @@ the failing test executable recorded as `failed_step` by the executor's recheck)
 whose changed paths are in that crate, else to the member whose changed crates it depends on,
 only when exactly one member qualifies (`merge_attribute`). The pinned member fails with its own
 reason, failing tests and only its own share of the output (`merge_excerpt`); the others return
-to `queued, rebuilding_after_merge` with a shared cohort and build together next, silently. Not
+to `queued, rebuilding_after_merge` without a cohort (the culprit is known, 12-23): they build next, silently, topped up
+with whatever else waits. When the crate rule names nobody, a test failure is pinned on the one member that adds or
+rewrites every failing test (`merge_attribute_tests`, compared function by function). Not
 pinned: the members split into halves in queue order (bisect); the older half builds first and
 the other on top of it. Other failures (packaging, checks, input drift) send each member back to
 build alone (12-22: a same-group retry let one bad change fail the group again). After `MERGE_MAX_ROUNDS` (3) merged attempts the remaining members build alone. A
@@ -3410,9 +3412,10 @@ usual attribution and split path. Each member's `merge.route` and the group's `m
 `<state_root>/coordination/merge-stats.json` counts per route `groups`, `failed` and `extra_builds` (the builds a
 failure adds), so the limit can be raised on evidence.
 
-Releases without a passed check (`scheduler.merge_unchecked_max_members`, default 4, 1-6, read live; user request
-12-23): a queued release with no `check_evidence` also merges, as head or member, in a group of at most that many
-members (never over `merge_max_members`); 1 makes such releases build alone, the rule before 12-23. Cause: on 12-23 17 of 20 queued releases had
+Releases without a passed check (`scheduler.merge_unchecked_max_members`, default 2, 1-6, read live; user request
+12-23, 4 until that evening): a queued release with no `check_evidence` also merges, as head or member, in a group of at most that many
+members (never over `merge_max_members`), or of the full `merge_max_members` when exactly that set passed its
+ahead-of-time check on this live source; 1 makes such releases build alone, the rule before 12-23. Cause: on 12-23 17 of 20 queued releases had
 no passed check (checks cancelled, pre-empted or outdated by another release's re-merge), an unchecked head built
 alone, and nothing merged. Nothing goes live untested: the merged build runs the whole suite, as a lone build does, and
 a failure takes the usual attribution and split path. A release whose own check failed on exactly these inputs
@@ -3429,6 +3432,11 @@ neighbouring lines conflict); a conflict leaves out only that release, which kee
 changed paths, so each closeout commits its own share (the second finds the bytes already committed). A merged lock
 that Cargo would write differently fails the `--locked` compile without naming a crate: `_merge_failed` treats it as
 an unattributed compile failure and splits the group.
+
+While the sidekick is off, the ahead-of-time check runs on this server instead (`scheduler.merge_precheck_here`, default
+`true`, read live; `Executor.merge_precheck_here`): one full release-grade test check of the merged source under ordinary
+check admission, so it waits for memory, a release stops it, and it then starts again. It tests the set at full size;
+`precheck_where` on its record says where it ran.
 
 What the ahead-of-time check achieved so far: `docs/switched-off-build-features.md`.
 

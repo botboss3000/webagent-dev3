@@ -2547,6 +2547,16 @@ class Executor:
         finally:
             self.sidekick_release(settings,job,result)
 
+    def merge_precheck_here(self,job,blob,extract):
+        """merge_precheck on this server while the sidekick is off (scheduler.merge_precheck_here): one release-grade full
+        test check of the merged source. Ordinary check admission applies: it waits for memory and a release stops it.
+        Raises the failure itself only for a compile error or tests that failed again alone, else PrecheckInconclusive."""
+        try:return self.check(job,blob,"test",3000,extract)
+        except(PermissionError,PrecheckInconclusive):raise
+        except Exception as error:
+            if any(marker in str(error)for marker in COMPILE_FAILURE_MARKERS)or(job.get("test_rerun")or{}).get("recheck")=="failed":raise
+            raise PrecheckInconclusive("ended without failure evidence: "+self.sidekick_reason(error)[:300])from error
+
     # --- Compile ahead on the sidekick (scheduler.sidekick.compile_ahead: off | observe | on; README "Compile ahead") ---
     # The release that would start next is compiled optimised on the sidekick, on top of the running build's
     # candidate, by the exact live recipe; its binaries and the dep-info of the units its Cargo messages name are

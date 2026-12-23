@@ -91,10 +91,11 @@ def merge_light_size(scheduler):
     size=(scheduler or{}).get("merge_light_max_members",2)if isinstance(scheduler,dict)else 1
     return size if type(size)is int and 1<=size<=4 else 1
 def merge_unchecked_size(scheduler):
-    """scheduler.merge_unchecked_max_members (default 4, 1-6): the most members of a merged build that holds a release
-    without passed check evidence. The merged build runs the whole suite either way. 1, or any invalid value, makes
+    """scheduler.merge_unchecked_max_members (default 2, 1-6): the most members of a merged build that holds a release
+    without passed check evidence, unless that exact set passed its ahead-of-time check (then merge_max_members applies).
+    The merged build runs the whole suite either way. 1, or any invalid value, makes
     such releases build alone."""
-    size=scheduler.get("merge_unchecked_max_members",4)if isinstance(scheduler,dict)else 1
+    size=scheduler.get("merge_unchecked_max_members",2)if isinstance(scheduler,dict)else 1
     return size if type(size)is int and 1<=size<=6 else 1
 # The workspace's shared build files (README "Merged releases", scheduler.merge_shared_build_files): when the switch is
 # on they leave the disjoint-path test, and a release changing one joins only if its draft applies cleanly onto the
@@ -244,6 +245,31 @@ def merge_attribute(failed,own_paths,crates):
             if dep not in closure:closure.add(dep);stack.append(dep)
     through=[jid for jid,packages in changed.items()if packages&closure]
     return through[0]if len(through)==1 else None
+_TEST_FN=re.compile(r"^([ \t]*)(?:pub(?:\([a-z]+\))? +)?(?:async +)?fn +(\w+)",re.M)
+def merge_functions(text):
+    """{name: set of bodies} of a Rust file's functions, each cut at the closing brace on its own indentation (rustfmt)."""
+    found={}
+    for at in _TEST_FN.finditer(text):
+        end=text.find("\n"+at[1]+"}",at.end())
+        found.setdefault(at[2],set()).add(text[at.start():end if end>=0 else len(text)])
+    return found
+def merge_changed_functions(base,task,paths):
+    """Names of the functions a release adds or rewrites in its changed Rust files. base, task: archive entries."""
+    names=set()
+    for path in paths:
+        if not path.endswith(".rs")or path not in task:continue
+        before,after=(merge_functions(files[path][1].decode("utf-8","replace"))if path in files else{}for files in(base,task))
+        names.update(name for name,bodies in after.items()if bodies-before.get(name,set()))
+    return names
+def merge_attribute_tests(failing,changed):
+    """The one member that adds or rewrites every failing test (12-23: 071f244b was split although one member alone added
+    the test that failed), else None. failing: test paths; changed: {job_id: function names} (merge_changed_functions)."""
+    owners=set()
+    for test in failing or():
+        mine=[jid for jid,names in changed.items()if str(test).rsplit("::",1)[-1]in names]
+        if len(mine)!=1:return None
+        owners.add(mine[0])
+    return owners.pop()if len(owners)==1 else None
 def merge_error_files(text):
     """The source file (archive path) of each compiler error in a merged build's output: the first `-->` location after
     an `error` line, as merge_failed_packages reads it; warnings and help locations are not counted."""

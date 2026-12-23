@@ -10424,16 +10424,22 @@ class Broker:
         try:
             checkout = self._checkout_live()
             settings = self._merge_settings() or {}
-            members, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved,
-                                                      scheduler_module.merge_light_size(settings),
-                                                      scheduler_module.merge_shared_paths(settings))
+            light, shared = scheduler_module.merge_light_size(settings), scheduler_module.merge_shared_paths(settings)
+            precheck = None
+            if self._precheck_known(live):
+                # A full-size set (or its passing half) that passed its ahead-of-time check on this live source.
+                wide, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved, light, shared, pretest=True)
+                members, precheck = self._precheck_choose(wide, live)
+            if precheck is None:
+                members, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved, light, shared)
             if len(members) < 2:
                 self._merge_left_out(head, pending, "it did not fit the group headed by "+str(head.get("task_id"))+" (job "
                                      +head["job_id"][:8]+"): changed paths overlap, a shared build file conflicts, the route or "
                                      "session limit was reached, or its own admission checks refused it now")
                 return None
             # An ahead-of-time check's verdict for exactly this set (or a passing half after a split) decides it.
-            members, precheck = self._precheck_choose(members, live)
+            if precheck is None:
+                members, precheck = self._precheck_choose(members, live)
             if len(members) < 2:
                 return None
             merged, union, base_entries = self._merge_candidate(members, live, checkout)
@@ -10569,10 +10575,14 @@ class Broker:
                                  "reason": "not merged: " + reason}
             self._save(job)
 
-    def _merge_selection(self, head, pending, live, size, head_changed=None, reserved=None, light=1, shared=frozenset()):
+    def _merge_selection(self, head, pending, live, size, head_changed=None, reserved=None, light=1, shared=frozenset(),
+                         pretest=False):
         """(members, prepared): the head and the queued releases that would join it now (scheduler.merge_select).
         reserved None (an ahead-of-time check while the slot is busy) skips the queue-token check only."""
         checkout = self._checkout_live()
+        unchecked = self._merge_unchecked()
+        if pretest:  # the set an ahead-of-time check tests: full size, since its own pass stands in for each check
+            unchecked, light = (size if unchecked > 1 else 1), (size if light > 1 else 1)
         active = [self.jobs[key] for key in self.active_jobs] if reserved is not None else []
         prepared = {} if head_changed is None else {head["job_id"]: (list(head_changed), head.get("synchronization"))}
         def admit(job):
@@ -10626,7 +10636,7 @@ class Broker:
 
         queued = [job for job in pending if job.get("status") == "queued" and job["job_id"] not in self.active_jobs]
         return scheduler_module.merge_select(head, queued, size, self._merge_session, paths_of, admit, light,
-                                             shared, fits, self._merge_unchecked()), prepared
+                                             shared, fits, unchecked), prepared
 
     def _merge_candidate(self, members, live, checkout):
         """(merged, union, base_entries): the re-merge a release makes anyway, each member's draft in queue order
@@ -10717,6 +10727,11 @@ class Broker:
 
     def _precheck_verdict(self, live, members):
         return (self.__dict__.get("_precheck_verdicts") or {}).get(self._precheck_key(context_digest(live)[0], members))
+
+    def _precheck_known(self, live):
+        """Whether any stored verdict on this live source could decide a set (saves a second selection otherwise)."""
+        useful = [v for v in (self.__dict__.get("_precheck_verdicts") or {}).values() if v.get("status") in ("passed", "split")]
+        return bool(useful) and context_digest(live)[0] in {v.get("base") for v in useful}
 
     def _precheck_choose(self, members, live):
         """(members, precheck job id): the set itself when its check passed on this live source; after an
@@ -10826,6 +10841,9 @@ class Broker:
                 if not on or settings.get("merge_precheck") is not True:
                     self._precheck_watching = False
                 return None
+            if self._install_hold() is not None or self._maintenance().get("drained"):
+                self._precheck_cancel("a broker install is waiting")  # an install waits for running checks; this one gives way
+                return None
             build = next((self.jobs[key] for key in self.active_jobs
                           if (self.jobs.get(key) or {}).get("operation") == "build_deploy"), None)
             if build is None:
@@ -10853,7 +10871,7 @@ class Broker:
             base = (self.state / build["job_id"] / "candidate.tar").read_bytes()
             base_digest = context_digest(base)[0]
             members, _ = self._merge_selection(head, pending, base, size, light=scheduler_module.merge_light_size(settings),
-                                               shared=scheduler_module.merge_shared_paths(settings))
+                                               shared=scheduler_module.merge_shared_paths(settings), pretest=True)
             if not members:
                 return None
             # After an unattributed failure ("split"), the older half is checked next.
@@ -10887,10 +10905,12 @@ class Broker:
         settings, state, claimed, outcome, error, merged = None, {}, False, "cancelled", None, None
         try:
             settings = executor.sidekick(job)
-            if not settings:
+            here = not settings and (self._merge_settings() or {}).get("merge_precheck_here", True) is True
+            if not settings and not here:
                 raise executor_module.SidekickDeclined("sidekick off or not configured")
-            executor.sidekick_claim(job, settings, state)
-            claimed = True
+            if settings:
+                executor.sidekick_claim(job, settings, state)
+                claimed = True
             with self.lock:
                 running = self.__dict__.get("_precheck_running")
                 build = self.jobs.get(build_id) or {}
@@ -10925,8 +10945,10 @@ class Broker:
             if hasattr(self.runner, "job_context"):
                 self.runner.job_context.job, self.runner.job_context.event = job, event
             claimed = False  # the executor releases the sidekick from here on
-            job["log"] = scrub(executor.merge_precheck(job, merged, lambda path, blob: release.extract(path, blob, context_digest),
-                                                       settings, state), self.runner.secrets)[-MAX_LOG:]
+            extract = lambda path, blob: release.extract(path, blob, context_digest)
+            job["precheck_where"] = "server" if here else "sidekick"
+            job["log"] = scrub(executor.merge_precheck_here(job, merged, extract) if here
+                               else executor.merge_precheck(job, merged, extract, settings, state), self.runner.secrets)[-MAX_LOG:]
             outcome = "passed"
         except PermissionError as caught:
             outcome, error = "cancelled", caught
@@ -10982,11 +11004,14 @@ class Broker:
                 try:
                     crates = scheduler_module.merge_crates(release.entries(merged, context_digest))
                     text = str(error) + "\n" + (getattr(error, "log", None) or "")
-                    step = (job.get("sidekick") or {}).get("failed_step") if kind == "test" else None
+                    step = ((job.get("sidekick") or {}).get("failed_step") or (job.get("test_rerun") or {}).get("failed_step")
+                            if kind == "test" else None)
                     failed = scheduler_module.merge_failed_packages(text, step, crates)
                     own = {m["job_id"]: [p for p in m.get("changed_paths") or self._merge_own_paths(m) if p != docs_index.INDEX_PATH]
                            for m in members if m is not None}
                     pinned = member_ids[0] if len(member_ids) == 1 else scheduler_module.merge_attribute(failed, own, crates)
+                    if pinned is None and kind == "test":
+                        pinned = self._merge_pin_tests(fields.get("failing_tests"), own)
                     files = None
                     if pinned is None and kind == "compile":
                         # The same file rule as a merged build's failure (_merge_failed).
@@ -11698,6 +11723,17 @@ class Broker:
                                        (folder / "base.tar").read_bytes(), context_digest, allow_empty=True)
         return changed
 
+    def _merge_pin_tests(self, failing, own):
+        """The one member that adds or rewrites every failing test (scheduler.merge_attribute_tests), else None."""
+        if not failing:
+            return None
+        changed = {}
+        for job_id, paths in own.items():
+            folder = self.state / job_id
+            base, task = (release.entries((folder / name).read_bytes(), context_digest) for name in ("base.tar", "task.tar"))
+            changed[job_id] = scheduler_module.merge_changed_functions(base, task, paths)
+        return scheduler_module.merge_attribute_tests(failing, changed)
+
     def _merge_count(self, route, **added):
         """Per-route counters of merged builds (groups, failed, extra_builds) in coordination/merge-stats.json, so the
         limits (merge_light_max_members, merge_unchecked_max_members) can be tuned on evidence. A group counts on the
@@ -11817,6 +11853,8 @@ class Broker:
                 failed = scheduler_module.merge_failed_packages(text, step if kind == "test" else None, crates)
                 own = {m["job_id"]: [p for p in m.get("changed_paths", ()) if p != docs_index.INDEX_PATH] for m in rest}
                 pinned = scheduler_module.merge_attribute(failed, own, crates)
+                if pinned is None and kind == "test":
+                    pinned = self._merge_pin_tests(group.get("failing_tests"), own)
                 if pinned is None and kind == "compile":
                     # Both members change the failing crate (FIRST MERGE 1148968f): pin by the files the errors are
                     # in when only one member changed them; its excerpt then keeps only the errors in its own files.
@@ -11834,13 +11872,14 @@ class Broker:
             excerpt = scrub(scheduler_module.merge_excerpt(text, kind, failed, crates, files=files, hidden=hidden),
                             self.runner.secrets)
             self._merge_fail_member(member, ("Failed in a merged build of %d releases; the %s failure is in %s, which "
-                                    "this change alone changed or feeds: %s") % (size, kind, ", ".join(sorted(failed)),
+                                    "this change alone changed or feeds: %s") % (size, kind, ", ".join(sorted(failed)) or "a test",
                                     group.get("failure_line") or kind),
                                     {"failure_kind": kind, "failure_line": group.get("failure_line") or "",
                                      "failing_tests": group.get("failing_tests") or []}, excerpt)
             others = [other for other in rest if other is not member]
             for other in others:
-                self._merge_requeue(other, identity + ":rest", nxt, alone)
+                # The culprit is known and gone, so nothing is suspected any more: they merge with whatever waits (12-23).
+                self._merge_requeue(other, None, nxt, alone)
             # Extra builds this failure causes: the rest together once, or each alone past the round limit.
             self._merge_count(route, failed=1, extra_builds=(len(others) if alone else 1) if others else 0)
         elif kind in ("compile", "test"):

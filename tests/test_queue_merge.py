@@ -212,11 +212,11 @@ class QueueMergeTests(unittest.TestCase):
         self.assertIn("crates/a/src/lib.rs", a["log"])
         self.assertNotIn("crates/c", json.dumps(a))
         # The other member never reached a terminal status and heard nothing of a's failure.
-        self.assertEqual(group["job_id"] + ":rest", c["merge"]["cohort"])
+        self.assertIsNone(c["merge"]["cohort"])                      # the culprit is known: free to join anyone
         self.assertEqual(1, c["merge"]["round"])
         self.assertNotIn("crate-a", json.dumps(c))
         self.assertNotIn("reason", c)
-        # It rebuilt at once (alone: nobody else shares its cohort), as an ordinary release.
+        # It rebuilt at once (alone: nobody else waits), as an ordinary release.
         self.assertIs(c, self.pool.calls[-1][1][0])
 
     def test_same_crate_compile_error_pins_the_member_that_changed_the_error_file(self):
@@ -232,7 +232,7 @@ class QueueMergeTests(unittest.TestCase):
         self.assertEqual("failed", a["status"])
         self.assertIn("crates/a/src/lib.rs", a["log"])
         self.assertNotIn("extra.rs", json.dumps(a))                 # never the other member's file
-        self.assertEqual(group["job_id"] + ":rest", b["merge"]["cohort"])
+        self.assertIsNone(b["merge"]["cohort"])
         self.assertNotIn("reason", b)
         self.assertIs(b, self.pool.calls[-1][1][0])                  # rebuilds once without a, at once
 
@@ -272,7 +272,7 @@ class QueueMergeTests(unittest.TestCase):
         self.assertEqual(["tests::x"], a["failing_tests"])
         self.assertIn("test result: FAILED", a["log"])
         self.assertEqual({"queued", "running"} >= {c["status"], d["status"]}, True)
-        self.assertEqual(group["job_id"] + ":rest", d["merge"]["cohort"])
+        self.assertIsNone(d["merge"]["cohort"])
         # c and d rebuild together, without a.
         self.assertEqual([c["job_id"], d["job_id"]], self.pool.calls[-1][1][0]["merge_members"])
 
