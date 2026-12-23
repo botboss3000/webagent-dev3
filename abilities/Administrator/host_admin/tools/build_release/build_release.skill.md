@@ -24,7 +24,7 @@ ignored with a one-line `warning` instead of refused.
 `expected_inputs_sha256` is the `workspace_inputs_sha256` of your latest write; edit nothing
 while a check runs. For Rust: `crate` after each round of edits, then `check`
 (`feature_profile` default; also live/core when shared host code or optional crates change),
-`test` with `test_filter` for changed modules and new tests, then `fmt` and `clippy`.
+`test` with `test_filter` for changed modules (`tools::` runs every test below it) and new tests, then `fmt` and `clippy`.
 After a round of Rust edits, send these as ONE `check=combined` with `parts` (for example
 `["compile:default", "compile:live", "test:<module>"]`): one test build serves every test part, each part
 reports its own result, and a part already passed on these inputs is skipped.

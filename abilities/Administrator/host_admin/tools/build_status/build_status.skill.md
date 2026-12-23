@@ -4,7 +4,7 @@ Read broker work; never changes anything. Calls run as the internal `build_work`
 
 | Action | Takes |
 | --- | --- |
-| `status` | optional `job_id` (+ `detail` tests/artifacts/preparation/phases/log/record, `offset`; for a log use `detail=log` with `focus`), or `task_id` (label or 64-hex id) to read another task |
+| `status` | optional `job_id` (+ `detail` tests/artifacts/preparation/phases/log/record, `offset`; for a log use `detail=log` with `focus`, or `offset` -1 for its last page), or `task_id` (label or 64-hex id) or `target_task_id` to read another task |
 | `notes` | optional `target_task_id`, `archived` |
 | `receipt` | `request_id` of an earlier call |
 | `preflight` | none (`offset` pages a long result); reports `checkout_drift` |

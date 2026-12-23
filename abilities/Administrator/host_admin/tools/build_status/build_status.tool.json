@@ -22,7 +22,7 @@
       "task_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
       "job_id": {"type": "string"},
       "detail": {"type": "string", "enum": ["tests", "artifacts", "preparation", "phases", "log", "record"]},
-      "offset": {"type": "integer", "minimum": 0},
+      "offset": {"type": "integer", "minimum": -1},
       "focus": {"type": "string", "minLength": 3, "maxLength": 300},
       "request_id": {"type": "string"},
       "target_task_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
@@ -38,11 +38,13 @@
   "hints": {
     "arguments": {
       "detail": "detail pages one part of a job: tests, artifacts, preparation or phases (25 a page), log or record (4 KB a page), from offset.",
+      "offset": "offset is where a detail page starts; next_offset is the next page. With detail=log only, -1 is the last page, where a failure usually is.",
+      "target_task_id": "target_task_id is the Broker ID of another task: notes reads its notes, status reads it as task_id does.",
       "focus": "Only with status, job_id and detail=log: a sentence naming what you need from the log; only matching lines come back.",
       "mode": "maintenance here reads the queue (mode status, administrators only); drain and resume stay on build_work."
     },
     "actions": {
-      "status": "status takes broker_id, optional job_id (detail, offset, focus) or task_id (another task, read-only). Over 16 KB the result is a summary view naming omitted_fields and their sizes.",
+      "status": "status takes broker_id, optional job_id (detail, offset, focus) or task_id or target_task_id (another task, read-only). Over 16 KB the result is a summary view naming omitted_fields and their sizes.",
       "receipt": "receipt takes the request_id of an earlier call and returns its recorded result."
     }
   }
