@@ -107,9 +107,30 @@ pub async fn file_server_errors(
     response
 }
 
+/// A broker call that got no answer: connecting, sending or reading failed (#403: the broker
+/// restarted for an install while a Builds page read was open). It carries only the transport's
+/// fixed stage and code names; the adapter that sees the transport wraps its failure in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrokerUnreachable {
+    pub stage: String,
+    pub code: String,
+}
+
+impl std::fmt::Display for BrokerUnreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "broker call failed: {}/{}", self.stage, self.code)
+    }
+}
+
+impl std::error::Error for BrokerUnreachable {}
+
 /// The database or I/O cause in `error`'s chain, which names no user data. Other causes can
 /// quote request content, so only their absence is logged.
 pub(crate) fn storage_cause(error: &anyhow::Error) -> String {
+    // Attached with `.context()` by the broker adapter: only `downcast_ref` finds a context value.
+    if let Some(unreachable) = error.downcast_ref::<BrokerUnreachable>() {
+        return unreachable.to_string();
+    }
     for cause in error.chain() {
         if let Some(error) = cause.downcast_ref::<sqlx::Error>() {
             return match error {
@@ -165,6 +186,23 @@ pub fn conflict(message: &str) -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    /// #403: a broker call with no answer names its fixed stage and code, nothing else.
+    fn an_unreachable_broker_is_named_by_stage_and_code() {
+        let error = anyhow::anyhow!("transport detail").context(BrokerUnreachable {
+            stage: "ResponseRead".into(),
+            code: "DisconnectedResponse".into(),
+        });
+        assert_eq!(
+            storage_cause(&error),
+            "broker call failed: ResponseRead/DisconnectedResponse"
+        );
+        assert_eq!(
+            storage_cause(&anyhow::anyhow!("x")),
+            "not a database or I/O error"
+        );
+    }
 
     #[test]
     /// Every temporary capacity failure is retried, and an ordinary failure is not.

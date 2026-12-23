@@ -262,6 +262,30 @@ pub(crate) async fn host_fingerprint(
     ])))
 }
 
+/// A broker call that never got an answer (no socket, refused, write or read cut off, never
+/// acknowledged) also carries `BrokerUnreachable` with its fixed stage and code (#403); refusals,
+/// unreadable answers and cancellations keep their own error.
+fn broker_unreachable(error: anyhow::Error) -> anyhow::Error {
+    let Some(failure) = error.downcast_ref::<Failure>().cloned() else {
+        return error;
+    };
+    if !matches!(
+        failure.code,
+        Code::SocketUnavailable
+            | Code::ConnectionRefused
+            | Code::IoFailure
+            | Code::DisconnectedResponse
+            | Code::NotAcknowledged
+    ) {
+        return error;
+    }
+    // Context, not a replacement: callers that read the transport failure itself still find it.
+    error.context(webagent_host_core::BrokerUnreachable {
+        stage: format!("{:?}", failure.stage),
+        code: format!("{:?}", failure.code),
+    })
+}
+
 impl AdministrationHost for Host<'_> {
     fn store(&self) -> &webagent_host_core::StoreCore {
         &self.0.store
@@ -442,14 +466,11 @@ impl AdministrationHost for Host<'_> {
         trusted: Option<Value>,
         cancel: CancellationToken,
     ) -> Pending<'a, Result<Value>> {
-        Box::pin(tools::execute_host_trusted(
-            name,
-            args,
-            sid,
-            &self.0.build_socket,
-            trusted,
-            cancel,
-        ))
+        Box::pin(async move {
+            tools::execute_host_trusted(name, args, sid, &self.0.build_socket, trusted, cancel)
+                .await
+                .map_err(broker_unreachable)
+        })
     }
     fn shutoff(&self) -> Pending<'_, Result<bool>> {
         Box::pin(self.0.shutoff())

@@ -15,6 +15,36 @@ use webagent_administration::dashboard::{
 use webagent_administration::notices::{reviewed, valid_notice_id};
 use webagent_host_core::{bad, digest, ApiError};
 
+/// A read that only shows broker state. When the broker gives no answer (it restarts for an
+/// install), such a read answers 503 "Build status is unavailable" and the page keeps its last
+/// data (#403); a call that changes something keeps its error, because its outcome is unknown.
+fn read_only(name: &str, arguments: &Value) -> bool {
+    matches!(
+        name,
+        "v3_build_dashboard"
+            | "v3_build_progress"
+            | "v3_build_result"
+            | "v3_supply_chain"
+            | "v3_opt_in_tests"
+    ) || (name == "v3_build_audit" && arguments["action"] == "pending")
+        || (name == "v3_production" && arguments["action"] == "list")
+}
+
+fn unavailable_read(name: &str, arguments: &Value, error: anyhow::Error) -> ApiError {
+    // Context added with `.context()` is found by `downcast_ref`, not by walking `chain()`.
+    let unreachable = error
+        .downcast_ref::<webagent_host_core::BrokerUnreachable>()
+        .is_some();
+    if unreachable && read_only(name, arguments) {
+        tracing::warn!(cause = %error, "Build status read got no answer from the broker");
+        return ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Build status is unavailable".into(),
+        );
+    }
+    ApiError::from(error)
+}
+
 async fn broker(
     host: &dyn AdministrationHost,
     name: &str,
@@ -33,7 +63,8 @@ async fn broker(
             Some(identity),
             CancellationToken::new(),
         )
-        .await?;
+        .await
+        .map_err(|error| unavailable_read(name, &arguments, error))?;
     // Scheduler controls, queue moves and reconciles answer a refusal with the broker's own next step.
     if matches!(
         name,
@@ -349,7 +380,8 @@ async fn production_call(
             Some(identity),
             CancellationToken::new(),
         )
-        .await?;
+        .await
+        .map_err(|error| unavailable_read(name, &arguments, error))?;
     if response["status"] != "success" {
         let message = response["output"]
             .as_str()
@@ -392,5 +424,48 @@ mod archive_id_tests {
         for bad in ["", ".partial-x", "../x", "a/b", "a b", &"x".repeat(101)] {
             assert!(!valid_archive_id(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod unreachable_tests {
+    use super::*;
+
+    fn unreachable() -> anyhow::Error {
+        anyhow::anyhow!("Tool failure: ResponseRead/DisconnectedResponse").context(
+            webagent_host_core::BrokerUnreachable {
+                stage: "ResponseRead".into(),
+                code: "DisconnectedResponse".into(),
+            },
+        )
+    }
+
+    #[test]
+    fn a_read_with_no_broker_answer_is_503_and_a_change_keeps_its_error() {
+        // #403: the broker restarted for an install while the Builds page read was open.
+        let read = unavailable_read("v3_build_dashboard", &json!({}), unreachable());
+        assert_eq!(read.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(read.1, "Build status is unavailable");
+        let list = unavailable_read("v3_production", &json!({"action":"list"}), unreachable());
+        assert_eq!(list.0, StatusCode::SERVICE_UNAVAILABLE);
+        let pending = unavailable_read(
+            "v3_build_audit",
+            &json!({"action":"pending"}),
+            unreachable(),
+        );
+        assert_eq!(pending.0, StatusCode::SERVICE_UNAVAILABLE);
+        // A change's outcome is unknown: it keeps the error it had.
+        for (name, args) in [
+            ("v3_build_cancel", json!({})),
+            ("v3_build_audit", json!({"action":"acknowledge"})),
+        ] {
+            assert_eq!(
+                unavailable_read(name, &args, unreachable()).0,
+                StatusCode::INTERNAL_SERVER_ERROR
+            );
+        }
+        // Another failure of a read (not a transport one) also keeps its error.
+        let other = unavailable_read("v3_build_dashboard", &json!({}), anyhow::anyhow!("other"));
+        assert_eq!(other.0, StatusCode::INTERNAL_SERVER_ERROR);
     }
 }

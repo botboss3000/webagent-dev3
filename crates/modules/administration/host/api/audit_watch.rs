@@ -15,14 +15,47 @@ use std::time::Duration;
 use webagent_accounts_host::AccountsStore;
 use webagent_administration::dashboard::DASHBOARD_SESSION;
 
+/// Polls in a row with the build status unavailable before the watch logs an error: about two
+/// minutes. Shorter gaps are a broker restart (an install) and log a warning (#403). A lasting
+/// outage is also filed by the broker-failures watch (`broker not answering`).
+const UNAVAILABLE_ERROR_AFTER: u32 = 24;
+
+/// The pending-launch read answered 503: the broker gave no answer or an incomplete one.
+#[derive(Debug)]
+struct Unavailable;
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("build status unavailable")
+    }
+}
+
+impl std::error::Error for Unavailable {}
+
 /// Polls the broker for pending auditor launches every 5 seconds until the app stops.
 pub(crate) async fn watch(app: App) {
+    let mut unavailable = 0_u32;
     loop {
         if app.stop.is_cancelled() {
             break;
         }
-        if let Err(error) = tick(&app).await {
-            tracing::error!(%error, "Build audit watch failed");
+        match tick(&app).await {
+            Ok(()) => unavailable = 0,
+            Err(error) if error.is::<Unavailable>() => {
+                unavailable = unavailable.saturating_add(1);
+                if unavailable == UNAVAILABLE_ERROR_AFTER {
+                    tracing::error!(
+                        polls = unavailable,
+                        "Build audit watch: build status unavailable"
+                    );
+                } else if unavailable < UNAVAILABLE_ERROR_AFTER {
+                    tracing::warn!(
+                        polls = unavailable,
+                        "Build audit watch: build status unavailable"
+                    );
+                }
+            }
+            Err(error) => tracing::error!(%error, "Build audit watch failed"),
         }
         tokio::select! {
             () = app.stop.cancelled() => break,
@@ -41,7 +74,13 @@ async fn tick(app: &App) -> anyhow::Result<()> {
         json!({"action": "pending"}),
     )
     .await
-    .map_err(|error| anyhow::anyhow!(error.1))?;
+    .map_err(|error| {
+        if error.0 == StatusCode::SERVICE_UNAVAILABLE {
+            anyhow::Error::new(Unavailable)
+        } else {
+            anyhow::anyhow!(error.1)
+        }
+    })?;
     for launch in page["launches"].as_array().cloned().unwrap_or_default() {
         if let Err(error) = start_launch(&caller, &launch).await {
             // The launch stays pending; the next poll retries it (session and message
