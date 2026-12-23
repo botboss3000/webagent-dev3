@@ -14,14 +14,14 @@ Every verdict names a criterion in a frozen, versioned intent record.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| 1 | Broker audit state machine, audit-card records, deterministic starting tier | Current (released in task build-audit-phase1-state-machine) |
-| 2 | Post-build auditor agent and `postbuild_audit` ability | Current (released in task build-audit-phase2-postbuild-auditor) |
-| 3 | Intent record snapshot, freeze and amendment versions | Current (released in task build-audit-phase3-intent-amendments) |
-| 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Current (released in task build-audit-phase4-prebuild-auditor) |
-| 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current (released in task build-audit-phase5-feedback) |
-| 6 | Second auditor for the high tier, with same-family fallback warning | Current (released in task build-audit-phase6-second-auditor) |
-| 7 | Shadow deterministic controls | Current (released in task build-audit-phase7-shadow-controls) |
-| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback and live run | Current: 8.1 Current (released in task build-audit-phase8-1-auditor-setting); 8.2 Current (released in task build-audit-phase8-2-broker-hooks); 8.3 Current (released in task build-audit-phase8-3-audit-cards); 8.4 Current (released in tasks audit-feedback-broker and audit-feedback-app); 8.5 Current (live run passed 2026-12-16; fixes in tasks audit-brief-diff, abandon-no-effect and audit-evidence-digest); 8.6 tests review and 8.7 performance tracker Current (released in tasks audit-tracker-broker and audit-tracker-app) |
+| 1 | Broker audit state machine, audit-card records, deterministic starting tier | Current |
+| 2 | Post-build auditor agent and `postbuild_audit` ability | Current |
+| 3 | Intent record snapshot, freeze and amendment versions | Current |
+| 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Current |
+| 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current |
+| 6 | Second auditor for the high tier, with same-family fallback warning | Current |
+| 7 | Shadow deterministic controls | Current |
+| 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback, verdict delivery, tests review and performance tracker | Current |
 
 ## Revise verdicts, repeat audits and ask cards
 
@@ -39,17 +39,17 @@ Every auditor call to the broker (`call_broker` in `src/ability_plugins.rs`, use
 
 The builder's failure notice (`ended_line` in `crates/modules/engine/src/runtime/build_tasks.rs`) cuts a failure reason to 300 characters, except a reason starting "pre-build audit asked for changes", which keeps up to 8000 so every finding reaches the builder.
 
-An `ask` verdict opens one card (batch `ask`) per criterion the auditor marked unclear or flagged as needing the user (`AuditStore._open_ask_cards`); when none is flagged, the first criterion gets the card. When the finding carries the auditor's `question` (1-200 characters) and 2-3 `choices` (1-80 characters each; checked by both auditor runners and the broker), the card shows that question unchanged with those choices plus "Something else…". Without them the card falls back to the generic choices (Proceed on best guess / Revise / Stop this change) and the finding's evidence or required change, cut at a word boundary to 200 characters with "…" (`_clip`). Answering "Proceed on best guess" or "Stop this change" acts as before; any other answer is stored as a later message ("Answer to the auditor's question …") and the auditor is launched again. Any new verdict closes the audit's open ask cards automatically.
+An `ask` verdict opens one card (batch `ask`) per criterion the auditor marked unclear or flagged as needing the user (`AuditStore._open_ask_cards`); when none is flagged, the first criterion gets the card. When the finding carries the auditor's `question` (1-200 characters) and 2-3 `choices` (1-80 characters each; checked by both auditor runners and the broker), the card shows that question unchanged with those choices plus "Something else…". Without them the card falls back to the generic choices (Proceed on best guess / Revise / Stop this change) and the finding's evidence or required change, cut at a word boundary to 200 characters with "…" (`_clip`). Answering "Proceed on best guess" or "Stop this change" proceeds or stops the audit; any other answer is stored as a later message ("Answer to the auditor's question …") and the auditor is launched again. Any new verdict closes the audit's open ask cards automatically.
 
 The requests the auditor judges (`select_requests` in `build-service/audit.py`, called when the intent is snapshotted in `build-service/host.py`) are the finish call's `requests` if given (source `finish`); otherwise the labels cited by the task list's open sections (or the last section when none is open) and their non-cancelled steps (source `task_list`); only when nothing is cited, the newest user message (source `newest`). The source is stored in the audit's `request_source` column and named in the auditor's opening message; the remaining recent messages are listed as other requests.
 
 While an audit is open, the app's audit watcher (`forward_later_messages` in `crates/modules/administration/host/api/audit_watch.rs`) sends the 20 newest user messages of the builder chat (listed by the broker `pending` page's `open_audits`) to the broker action `later_messages`. `AuditStore.add_later_messages` keeps those sent after intent version 1 froze, without repeats, in `later_messages` (last 20); they never rewrite the frozen intent. The auditor sees them under "Later user messages". When an ask card is open and the audit is awaiting the user, the auditor for that stage is launched again to re-judge. `AuditStore._recover_asks`, run from `AuditStore.sweep_timeouts`, gives any audit left awaiting the user with no open card the cards its latest ask verdict needed.
 
-The fix-round-limit card asks "The builder tried to fix this N times and the auditor still finds it unmet. Continue anyway, or stop this change?" and the auditor-timeout card "The auditor did not reply in time, so nobody has checked this change against your request. Continue without that check, or stop this change?"; their choices are unchanged.
+The fix-round-limit card asks "The builder tried to fix this N times and the auditor still finds it unmet. Continue anyway, or stop this change?" and the auditor-timeout card "The auditor did not reply in time, so nobody has checked this change against your request. Continue without that check, or stop this change?"; their choices are "Proceed on best guess" and "Stop this change".
 
 The opening message for an auditor (`auditor_message` in `build-service/audit.py`) lists the frozen intent record criteria, the changed paths, the builder's verification evidence (pre-build too), the diff summary and the builder's task list (section titles and status) before the raw user request. Every changed path is listed (no count cap), and the diff summary comes after the paths, evidence and task list. The diff is built by `bounded_diff` (`build-service/audit.py`, called from `_audit_diff` in `build-service/host.py`): every changed file gets an even share of `AUDIT_DIFF_BYTES` (12000 characters, at least 300 each), and a file cut short ends with a `... trimmed: N more diff lines of <path>` line telling the auditor to call `prebuild_audit_task_view` with that path. Each raw request message is capped at 1500 characters and only the raw section is cut to fit the 20000-character message, so criteria, paths and evidence always arrive whole.
 
-The pre-build auditor's instructions (`PREBUILD_AUDITOR_INSTRUCTIONS` and the `prebuild_audit` skill) accept a code change whose doc went out in an earlier release or will follow in a task the evidence names (precedent: mixed release 19bd1c45) instead of calling it a split, treat `docs/index.md` as broker-generated, and count a completed check job as evidence. An audit with no criteria is refused with "No user request to freeze as build audit criteria, so the audit was not started."
+The pre-build auditor's instructions (`PREBUILD_AUDITOR_INSTRUCTIONS` and the `prebuild_audit` skill) accept a code change whose doc went out in an earlier release or will follow in a task the evidence names instead of calling it a split, treat `docs/index.md` as broker-generated, and count a completed check job as evidence. An audit with no criteria is refused with "No user request to freeze as build audit criteria, so the audit was not started."
 
 ## Parked releases
 
@@ -57,7 +57,7 @@ A built release whose pre-build audit has not decided when it reaches the deploy
 
 `_resume_parked`, run from `_start_next` and every `PARK_WATCH_SECONDS` (15 s) by a broker thread that `_watch_parked` starts only while a release is parked, restarts a parked release once the audit gate is no longer `hold`. `RESUME_POSITION` (`"next"` by default) puts it ahead of other queued work; `"end"` starts it only after them. A resumed release skips the build and the audit start. Before it deploys, `_rebase_resumed` compares its base with the live release: on unmoved source it deploys as built; otherwise `_rebase_after_ui` rebases it onto current source, and when that changes its inputs the pre-build auditor is launched again on them and the release parks until it decides; a rebase that would change compiled inputs drops the parked build (`rebuild_on_resume`) and the release rebuilds on current source. Parked releases survive a broker restart.
 
-`scheduler.park_after_minutes` (5–60, default 15, in `build-service/scheduler-defaults.json`) is the broker's one waiting limit. It replaced `failure_grace_seconds` and the old 5-minute audit hold grace: it is how long a release may stay parked, how long a release that cannot park waits for the audit, every tier's auditor timeout (`AUDITOR_TIMEOUT_SECONDS`, set by `_audit_enqueue_launch` before each launch; card timeouts follow it), and how long an ordinary failed release keeps its claims (`Scheduler.failure_grace`). A config that still sets `failure_grace_seconds` loads, and the value is ignored.
+`scheduler.park_after_minutes` (5–60, default 15, in `build-service/scheduler-defaults.json`) is the broker's one waiting limit: it is how long a release may stay parked, how long a release that cannot park waits for the audit, every tier's auditor timeout (`AUDITOR_TIMEOUT_SECONDS`, set by `_audit_enqueue_launch` before each launch; card timeouts follow it), and how long an ordinary failed release keeps its claims (`Scheduler.failure_grace`). A config that sets `failure_grace_seconds` loads, and the value is ignored.
 
 A release still parked at its deadline fails as "Parked release expired, not deployed" (`park_expired`): its build stays on disk, `Scheduler.settle` frees its claims at once, and the failure reason reaches the builder through the usual failed-release notice and the job's status on the Builds page. The broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds `PARK_EXTENSION_SECONDS` (5 min) to the deadline, up to `PARK_MAX_SECONDS` (60 min) after parking. A parked release can be cancelled like a queued one. The Builds page shows a parked release as a yellow chip in its own lane, with a card (`web/admin/pages/builds/parked.js`). It reads the dashboard's `parked` list (`_parked_views`), counts each down to its deadline against the broker's clock (`now`), and offers +5 min through `POST /api/v3/admin/builds/{job_id}/extend-park` until the 60-minute limit.
 
@@ -67,11 +67,11 @@ When an app-owned task loses its heartbeat, the broker posts a note on its board
 
 - `deleted`, `archived` or `gone` (the chat no longer exists): the task becomes **Permanently parked** at once.
 - `stopped` or `inactive`: the task becomes **unattended** once `park_after_minutes` has passed since delivery.
-- `delivered`: as before, only claims another task waits for are freed, 5 minutes after delivery.
+- `delivered`: only claims another task waits for are freed, 5 minutes after delivery.
 
 None of these apply while the task, or its owning session, has an approval card open (its newest `approval_opened` steward event is newer than its newest `approval_decided`, and under four hours old): a chat waiting on the user, often for the task's own finish, is not orphaned (`Scheduler.approval_open`).
 
-Both states free every claim the task holds and keep its files and build; the state is stored as `builder_state` on the task and cleared when the task is recovered, taken over or reopened. A task with a parked release keeps its claims until that release's own deadline decides it. Not detected yet: a chat whose last run failed with a provider error, one waiting on an approval while its user is away, or one that ended without acting (all report `delivered`). Showing these states with Reopen and Abandon on the Builds page is Planned (not in a release yet). Tests: `tests/test_builder_state.py`.
+Both states free every claim the task holds and keep its files and build; the state is stored as `builder_state` on the task and cleared when the task is recovered, taken over or reopened. A task with a parked release keeps its claims until that release's own deadline decides it. Not detected yet: a chat whose last run failed with a provider error, one waiting on an approval while its user is away, or one that ended without acting (all report `delivered`). Showing these states with Reopen and Abandon on the Builds page: Not built. Tests: `tests/test_builder_state.py`.
 
 Tests: `tests/test_build_audit_wiring.py` `DeployHoldTests` (parking, resume, rebase on resume, expiry, freed claims, +5 min, one auditor timeout).
 
@@ -81,7 +81,7 @@ Which stages are off today and what was measured: `docs/switched-off-build-featu
 
 Each audit stage (`prebuild`, `postbuild`, `second`, `docs`; `AUDIT_STAGES` in `build-service/audit.py`) runs only while an auditor is assigned to it in the live config `config/system/build-audit.json`; choosing **None** for a role on the Builds page turns that stage off. There is no separate on/off switch (the validator in `crates/modules/configuration/src/build_audit.rs` rejects the removed `enabled` key). The broker derives the stages with `stage_switches` from `assignments` (`Broker._audit_stages` in `build-service/host.py`) at each audit step, so a change applies to the next release without a broker restart. `assignments` returns nothing only when all four roles are empty; `_audit_applies` audits a build only while at least one of pre-build, post-build or second is assigned, so a docs-only setting keeps docs reviews but audits no build.
 
-An unassigned stage launches no auditor and leaves no verdict row, job mark or worker message: `AuditStore.skip_stage` only sets `prebuild_verdict`/`postbuild_verdict` to `skipped` so the deploy gate moves on. Pre-build is passed over in `_audit_deploy_allowed` (the release deploys without waiting); post-build and second in `_audit_advance`, docs in `_docs_release_launch`. The builder is asked for verification evidence (`_audit_evidence_next`) only while a post-build auditor is assigned, and the `build_work` guidance carries no audit text. Verdicts reach the builder chat (`deliver_verdict` in `crates/modules/administration/host/api/audit_watch.rs`) only when they need action (revise, ask, stop); a pass or skipped verdict starts no worker run. A pass is posted for the user instead (`post_audit_pass` in `crates/store-host/src/session.rs`): one `notice` row with content `{kind: "audit", text}` (`pass_text`), which model chat pages exclude like every notice and the chat page draws as a "From the build auditor" card (`audit_notice` in `web/chat/messages/row-kinds.js`, `notice-rows.js`). The same transaction sets the session flag to `complete` (source system, note "Build audit passed") only when the current flag is none, complete, unverified, incomplete or unflagged; needs input, waiting, failed, error and stopped stay. The post-build auditor's skill tells it a pass summary is written for the user. Tests: `tests/test_build_audit_switches.py`, `tests/test_build_audit_wiring.py`, `audit_watch.rs` `only_a_verdict_that_needs_action_reaches_the_builder` and `a_pass_reads_as_a_finished_review_for_the_user`, `session.rs` `an_audit_pass_posts_one_notice_and_completes_only_a_settled_flag`, `web/chat/messages/row-kinds.test.mjs`, `web/admin/pages/builds/builds.browser.test.mjs`.
+An unassigned stage launches no auditor and leaves no verdict row, job mark or worker message: `AuditStore.skip_stage` only sets `prebuild_verdict`/`postbuild_verdict` to `skipped` so the deploy gate moves on. Pre-build is passed over in `_audit_deploy_allowed` (the release deploys without waiting); post-build and second in `_audit_advance`, docs in `_docs_release_launch`. The builder is asked for verification evidence (`_audit_evidence_next`) only while a post-build auditor is assigned, and the `build_work` guidance carries no audit text. Verdicts reach the builder chat (`deliver_verdict` in `crates/modules/administration/host/api/audit_watch.rs`) only when they need action (revise, ask, stop); a pass or skipped verdict starts no worker run. A pass is posted for the user instead (`post_audit_pass` in `crates/store-host/src/session.rs`): one `notice` row with content `{kind: "audit", text}` (`pass_text`), which model chat pages exclude like every notice and the chat page draws as a "From the build auditor" card (`audit_notice` in `web/chat/messages/row-kinds.js`, `notice-rows.js`). The same transaction sets the session flag to `complete` (source system, note "Build audit passed") only when the current flag is none, complete, unverified, incomplete or unflagged; needs input, waiting, failed, error and stopped stay. The post-build auditor's skill tells it a pass summary is written for the user. Tests: `tests/test_build_audit_switches.py`, `tests/test_build_audit_wiring.py`, `audit_watch.rs` `only_a_verdict_that_needs_action_reaches_the_builder` and `a_pass_reads_as_a_finished_review_for_the_user`, `src/storage/moved_tests/session.rs` `an_audit_pass_posts_one_notice_and_completes_only_a_settled_flag`, `web/chat/messages/row-kinds.test.mjs`, `web/admin/pages/builds/builds.browser.test.mjs`.
 
 ## Local operator releases
 
@@ -451,7 +451,7 @@ The live setting `config/system/build-audit.json` holds the assigned agent id fo
 of the four auditor roles: `prebuild`, `postbuild`, `second` and `docs`. An empty string
 means that role is unassigned and its stage is skipped ("Unassigned stages"); with no
 pre-build, post-build or second auditor assigned the audit pipeline is off and builds
-behave as before. The docs role only drives docs reviewer launches (see
+run unaudited. The docs role only drives docs reviewer launches (see
 "Docs reviewer launches"). Its descriptors live in `config/system/build-audit.settings.json`
 (`build_audit.prebuild`, `build_audit.postbuild`, `build_audit.second`, `build_audit.docs`,
 type `agent_id`). The file saves through the admin configuration API
@@ -480,7 +480,7 @@ light themes).
 
 The broker reads `config/system/build-audit.json` for the four role assignments
 (`audit.assignments`); when no pre-build, post-build or second auditor is assigned the
-pipeline is off and builds behave as before. `build_work begin` creates the audit record for the task and
+pipeline is off and builds run unaudited. `build_work begin` creates the audit record for the task and
 sets the deterministic starting tier from the task paths, recomputed as paths change
 until the intent is frozen. `build_work finish` snapshots the raw user messages and
 task list supplied by the server (never model-typed text) and freezes intent version 1
@@ -491,7 +491,7 @@ Auditor launches go through a launch queue in that database. A small app watcher
 seconds through `v3_build_audit`, opens a session with the assigned agent, sends the
 auditor message built by `audit.auditor_message` (role, raw request, frozen criteria,
 changed paths, any evidence and note) and acknowledges the launch with the session id,
-model id and model family. `build_work` gains an `evidence` action so the builder
+model id and model family. `build_work` has an `evidence` action so the builder
 submits verification evidence per frozen criterion after deployment. `deploy_gate`
 holds deployment until the pre-build verdict is `pass`, lets `revise` reuse the running
 compile and cancels the job on `stop`. After deployment the post-build auditor is
@@ -576,40 +576,28 @@ sends one message into the builder chat as its owner, with client message id
 a user message (`verdict_note`); it names the verdict and, for
 `revise`, `ask` or `stop`, what to do next; it then calls the administrator action
 `verdict_delivered`, which marks the verdict delivered (repeats are no-ops). A delivery
-that fails stays pending and is retried on the next poll; verdicts recorded before this
-shipped are delivered from the same backlog.
+that fails stays pending and is retried on the next poll.
 
 Tests: `tests/test_build_audit_wiring.py` (`pending` verdicts and `verdict_delivered`),
 `audit_watch.rs` (`a_post_build_verdict_note_names_the_verdict_and_next_step`).
 
-### 8.5 Live run — Current
-
-The operator assigns the auditor agents and runs one low-tier docs change through the
-live pipeline.
-
-The first live run used a low-tier docs change to exercise pre-build and post-build audits end to end.
-
-On 2026-12-16 an in-app builder chat released one sentence in this section (task
-`build-audit-live-run-doc-2`, job `53ad3ff6`). The pre-build auditor (Claude Opus 5.5)
-read the diff and passed it in 8 seconds; the release waited for that verdict, deployed,
-and the post-build auditor (Claude Opus 5.5) passed it after the builder recorded
-evidence. The run led to these fixes:
+### 8.5 Release behaviour while audited
 
 - The auditor brief carries a bounded unified diff of the task, with checkout paths
   (no `v3/` prefix), because an auditor cannot open the builder's unreleased copy.
-- The deploy gate waits for the verdict instead of failing the job. A built release now
-  parks while it waits, and a release that cannot park polls every 10 seconds with a
-  "Waiting for the build audit" progress note; both give up after `park_after_minutes`
-  or on cancel (see Parked releases). A normal or high tier timeout opens a stage card
-  with "Proceed on best guess" and "Stop this change".
-- Releases by the local operators (`LOCAL_OPERATORS`) were not audited then; they are now
-  (see Local operator releases).
+- The deploy gate waits for the verdict instead of failing the job. A built release
+  parks while it waits, and a release that cannot park polls every 10 seconds
+  (`AUDIT_HOLD_POLL_SECONDS`) with a "Waiting for the build audit" progress note; both give
+  up after `park_after_minutes` or on cancel (see Parked releases). A normal or high tier
+  timeout opens a stage card with "Proceed on best guess" and "Stop this change".
+- Releases by the local operators (`LOCAL_OPERATORS`) are audited (see Local operator releases).
 - A completed audited release's `next_step` names each frozen criterion still missing
   builder evidence and the `build_work action=evidence` call, since the post-build
   auditor starts only once every criterion has evidence.
 - A failed job whose phase history never reached a live install step
-  (`installing_prepared_assets`, `switching_ui`, `stopping_loop`) is not a live effect,
-  so a task held by the deploy gate can be abandoned at once (Issue 147).
+  (`installing_prepared_assets`, `switching_ui`, `stopping_loop`; `EFFECT_PHASES` in
+  `build-service/scheduler.py`) is not a live effect, so a task held by the deploy gate can
+  be abandoned at once.
 
 ### 8.6 Tests review — Current
 
@@ -618,8 +606,7 @@ Every finding from either auditor carries `tests: {coverage, missing_cases}`. Co
 break), `missing` (behaviour changed and nothing tests it) or `not needed` (prose,
 configuration or other changes no test can check). `weak` and `missing` list each test
 case to add, one line each, at most eight. Both `runner.py` files and the verdict tools'
-`tool.json` definitions require the field; the broker accepts findings without it (records from before this
-step) and counts them as not reviewed.
+`tool.json` definitions require the field; the broker accepts findings without it and counts them as not reviewed.
 
 The pre-build auditor makes a code change with `missing` tests `not met`, naming the tests
 in `required_change`, so the builder writes them in a fix round before deployment. The
@@ -667,7 +654,7 @@ Tests: `tests/test_build_audit.py` (`TrackerTests`), `performance.rs` unit tests
 ## End-to-end demo audit
 
 `tests/test_build_audit_demo.py` runs one complete audit of a trivial docs change
-(fixing a typo in this document) through the released pipeline:
+(fixing a typo in this document) through the pipeline:
 
 - The audit starts at the deterministic `low` tier with paths `docs/build-audit.md`,
   snapshots the raw user request and builder task list, and freezes intent version 1

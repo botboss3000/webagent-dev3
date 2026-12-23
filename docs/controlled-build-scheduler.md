@@ -1,6 +1,6 @@
 ---
 status: runbook
-covers: build-service/scheduler.py
+covers: build-service/scheduler.py, build-service/config.py, build-service/host.py, build-service/scheduler-defaults.json, build-service/README.md
 summary: Build scheduler actions and policy, including the 12-21 lock, check-reuse and pressure settings
 ---
 
@@ -118,3 +118,17 @@ Index: docs/index.md — generated at release from this file's front matter; set
 ## Broker installs
 
 A broker change goes live only through `broker_install`, and it must not break or block other sessions: the new broker is tried beside the running one first (frozen release copy, one real UI fixture, a deploy dry run) and refused on failure; an install over another task's uncommitted install merges it in instead of waiting; the installing task's own release goes to the front of the queue; and the broker reverts the install by itself when its own release fails or never comes, or when releases of two tasks fail the same new way in the same stage right after it. A refused or queued install waits without draining anything and starts by itself when the task ahead commits or is abandoned. Repeating an install request for the same task and tree returns the request already made, so a rerun reports where it stands, and the installing task gets a board note when its install goes live. A release paused on a decision before any deployment effect gives up its queue place and stops holding installs after `decision_hold_seconds`, and gets its place back when decided. Settings: `scheduler.install_safety`. Details: `build-service/README.md` "Install trial, stacking and automatic rollback".
+
+## Where the code is
+
+- `build-service/scheduler.py`: `Scheduler` (queue order, start decisions, the Rust check pool via
+  `rust_check` and `scheduler.max_rust_checks`), `merge_policy`, `merge_select` and the other
+  `merge_*` helpers (merged releases), `queue_key`, `queue_keys`
+- `build-service/config.py`: `SCHEDULER_KEYS` (every accepted `scheduler.*` setting) and `validate`
+  (bounds, such as `max_phases`, `release_slots`, `max_rust_checks`, `warm_check_targets`)
+- `build-service/host.py`: `Broker._release_wants_slot` (checks leave the last
+  `scheduler.release_slots` build slots to a due release), the job-runner pool sized by
+  `scheduler.max_phases`
+- `build-service/scheduler-defaults.json`: the shipped `scheduler.*` defaults
+- `build-service/README.md`: "Release priority", "Merged releases", "Code claims are advisory",
+  "Re-merge after each release"
