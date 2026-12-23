@@ -1,8 +1,9 @@
 //! Typed session-workspace Git (`git_tool`, `resolve_conflict`, `commit_and_push`, the
 //! repository watch), ported from the Administrator Git Control adapter. Every Git process
-//! runs with fixed safety options, a scrubbed environment and the workspace Landlock
-//! boundary; output is capped and passed through the credential guard. The host owns
-//! permission and network credentials.
+//! runs with fixed safety options, a scrubbed environment and the fence workspace commands
+//! get, so any program Git starts is confined like a command and ends with the call; output
+//! is capped and passed through the credential guard. The host owns permission and network
+//! credentials.
 pub mod askpass;
 mod conflict;
 pub mod guard;
@@ -20,6 +21,7 @@ use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -299,8 +301,9 @@ async fn command(root: &Path, repo: &Path, argv: &[&str], run: Run<'_>) -> Outco
     command_os(root, repo, &argv, run).await
 }
 
-/// Runs `git ARGV` in `repo` with the fixed safety options, the workspace sandbox and a
-/// 64 KiB output cap, and returns its merged output (empty for a scan).
+/// Runs `git ARGV` in `repo` with the fixed safety options, the workspace commands' fence and
+/// a 64 KiB output cap, stops whatever Git left running, and returns its merged output
+/// (empty for a scan).
 async fn command_os(root: &Path, repo: &Path, argv: &[&OsStr], run: Run<'_>) -> Outcome<Vec<u8>> {
     let safe = format!("safe.directory={}", repo.display());
     let file = format!(
@@ -314,12 +317,20 @@ async fn command_os(root: &Path, repo: &Path, argv: &[&OsStr], run: Run<'_>) -> 
         "core.hooksPath=/dev/null",
         "-c",
         "core.fsmonitor=false",
+        // Checkout and merge never enter a submodule (fetch and push pass the flag too).
+        "-c",
+        "submodule.recurse=false",
+        // Background maintenance would leave the process group that ends with each call.
+        "-c",
+        "maintenance.auto=false",
         "-c",
         "diff.external=",
         "-c",
         "commit.gpgsign=false",
         "-c",
         "tag.gpgsign=false",
+        "-c",
+        "push.gpgSign=false",
         "-c",
         "credential.helper=",
         "-c",
@@ -349,6 +360,10 @@ async fn command_os(root: &Path, repo: &Path, argv: &[&OsStr], run: Run<'_>) -> 
         .env("GIT_EDITOR", ":")
         .env("GIT_SEQUENCE_EDITOR", ":")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
+        // Ref listings keep broken refs instead of looking up each object (Git's default since
+        // 2.36); the listing Git runs in an alternate repository keeps this variable, so it
+        // never fetches a missing object there.
+        .env("GIT_REF_PARANOIA", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -362,9 +377,18 @@ async fn command_os(root: &Path, repo: &Path, argv: &[&OsStr], run: Run<'_>) -> 
         }
     }
     let read_paths: Vec<&Path> = readable.iter().map(PathBuf::as_path).collect();
-    let boundary = sandbox::prepare(root, &read_paths, &[], false).map_err(|_| generic())?;
-    // SAFETY: setsid, dup2 and the prepared Landlock calls are raw system calls on
-    // memory prepared before the fork.
+    // Only the HTTPS transport needs the network: it gets the fence workspace commands get
+    // (no Unix socket, TCP only to the ports commands may use). Every other run, local
+    // transport included, opens no socket at all.
+    let boundary = if run.transport.is_some() {
+        sandbox::prepare(root, &read_paths, &[], true)
+    } else {
+        sandbox::prepare_strict(root, &read_paths)
+    }
+    .map_err(|_| generic())?;
+    let one_group = sandbox::OneGroup::new().map_err(|_| generic())?;
+    // SAFETY: setsid, dup2 and the prepared Landlock and seccomp calls are raw system calls
+    // on memory prepared before the fork.
     unsafe {
         git.pre_exec(move || {
             // Errors join the output stream, as the adapter merged stderr into stdout.
@@ -372,7 +396,9 @@ async fn command_os(root: &Path, repo: &Path, argv: &[&OsStr], run: Run<'_>) -> 
             if libc::setsid() < 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            boundary.apply()
+            boundary.apply()?;
+            // Nothing Git starts can leave this group, so stopping it stops them all.
+            one_group.apply()
         });
     }
     let mut child = git.spawn().map_err(|_| generic())?;
@@ -413,6 +439,15 @@ async fn command_os(root: &Path, repo: &Path, argv: &[&OsStr], run: Run<'_>) -> 
         }
         if run.scan_only && !pending.is_empty() {
             scan.line(pending)?;
+        }
+        // Whatever Git started and left running ends with the call. Git holds its output
+        // open until it exits (a stop during its exit keeps its status), and it is reaped
+        // only after this, so the group's number cannot belong to a new process yet.
+        if group > 0 {
+            // SAFETY: killpg takes plain integers.
+            unsafe {
+                libc::killpg(group, libc::SIGKILL);
+            }
         }
         child.wait().await.map_err(|_| generic())
     };
@@ -521,7 +556,8 @@ async fn stop(group: i32) {
 
 /// Whether a configuration key could run programs, reach other repositories or change
 /// transport (as the adapter's prefix list and `remote\..*\.NAME$`/`merge\..*\.driver$`;
-/// the middle may be empty).
+/// the middle may be empty), signing programs, the credential prompt and the commands fetch
+/// and clean-up run included.
 fn unsafe_key(key: &str) -> bool {
     let prefixes = [
         "include.",
@@ -531,10 +567,19 @@ fn unsafe_key(key: &str) -> bool {
         "url.",
         "http.",
         "https.",
+        "promisor.",
     ];
     let named = [
+        "gpg.program",
+        "gpg.openpgp.program",
+        "gpg.x509.program",
+        "gpg.ssh.program",
+        "gpg.ssh.defaultkeycommand",
         "core.sshcommand",
         "core.gitproxy",
+        "core.askpass",
+        "core.alternaterefscommand",
+        "gc.recentobjectshook",
         "core.worktree",
         "extensions.worktreeconfig",
         "extensions.partialclone",
@@ -581,7 +626,8 @@ fn metadata_bounded(metadata: &Path) -> Outcome<()> {
 }
 
 /// Refuses repository configuration that could run programs, reach other repositories or
-/// change transport, and oversized or linked metadata.
+/// change transport, in the repository and in every submodule's own Git folder, and
+/// oversized or linked metadata.
 async fn validate(root: &Path, repo: &Path) -> Outcome<()> {
     let listed = command(
         root,
@@ -600,7 +646,140 @@ async fn validate(root: &Path, repo: &Path) -> Outcome<()> {
             return Err(rejected("Unsafe Git configuration"));
         }
     }
-    metadata_bounded(&repo.join(".git"))
+    let metadata = repo.join(".git");
+    metadata_bounded(&metadata)?;
+    // Git reads a submodule's own settings whenever it works inside one (status does), so
+    // they get the same check; `core.worktree` is how Git points each at its worktree.
+    for config in submodule_settings(&metadata.join("modules"))? {
+        let argv = [
+            OsStr::new("config"),
+            OsStr::new("--file"),
+            config.as_os_str(),
+            OsStr::new("--null"),
+            OsStr::new("--list"),
+        ];
+        let listed = command_os(root, repo, &argv, Run::default()).await?;
+        for item in listed.split(|b| *b == 0) {
+            let key =
+                String::from_utf8_lossy(item.split(|b| *b == b'\n').next().unwrap_or_default())
+                    .to_lowercase();
+            if unsafe_key(&key) && key != "core.worktree" {
+                return Err(rejected("Unsafe Git configuration"));
+            }
+        }
+    }
+    let modules =
+        std::fs::canonicalize(metadata.join("modules")).unwrap_or(metadata.join("modules"));
+    gitlinks_absorbed(root, repo, &modules, 0).await?;
+    Ok(())
+}
+
+/// Refuses a populated submodule whose Git folder is not under the repository's own
+/// `.git/modules` (an in-tree `.git` folder, a link, or a `.git` file pointing elsewhere):
+/// Git enters it for status and diff, and its settings would escape the check above.
+/// Nested submodules are checked the same way, up to four levels.
+fn gitlinks_absorbed<'a>(
+    root: &'a Path,
+    worktree: &'a Path,
+    modules: &'a Path,
+    depth: usize,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Outcome<()>> + Send + 'a>> {
+    Box::pin(async move {
+        let listed = command(
+            root,
+            worktree,
+            &["ls-files", "--stage", "-z"],
+            Run {
+                output_limit: Some(64 * 1024 * 1024),
+                ..Run::default()
+            },
+        )
+        .await?;
+        for record in listed.split(|b| *b == 0) {
+            let Some(rest) = record.strip_prefix(b"160000 ") else {
+                continue;
+            };
+            let Some(tab) = rest.iter().position(|b| *b == b'\t') else {
+                continue;
+            };
+            // Git enters the folder by its raw name; the lossy text is only for the message.
+            let raw = std::ffi::OsStr::from_bytes(&rest[tab + 1..]);
+            let path = String::from_utf8_lossy(&rest[tab + 1..]).into_owned();
+            let refused = || {
+                rejected(format!(
+                    "Submodule {} keeps its Git folder outside .git/modules; run `git submodule absorbgitdirs` in a workspace command and call again",
+                    path.escape_debug()
+                ))
+            };
+            // A link in any part of the path could lead Git out of this work tree.
+            let folder = match std::fs::canonicalize(worktree.join(raw)) {
+                Ok(folder) => folder,
+                // Not populated: Git has nothing to enter.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Err(refused()),
+            };
+            let here = std::fs::canonicalize(worktree).map_err(|_| refused())?;
+            if !folder.starts_with(&here) || folder == here {
+                return Err(refused());
+            }
+            let dot_git = folder.join(".git");
+            let meta = match dot_git.symlink_metadata() {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Err(refused()),
+            };
+            if !meta.is_file() || meta.len() > 4096 {
+                return Err(refused());
+            }
+            let text = std::fs::read_to_string(&dot_git).map_err(|_| refused())?;
+            let target = text
+                .strip_prefix("gitdir: ")
+                .map(str::trim_end)
+                .ok_or_else(refused)?;
+            let target = std::fs::canonicalize(folder.join(target)).map_err(|_| refused())?;
+            if !target.starts_with(modules) || depth >= 4 {
+                return Err(refused());
+            }
+            gitlinks_absorbed(root, &folder, &target.join("modules"), depth + 1).await?;
+        }
+        Ok(())
+    })
+}
+
+/// The settings file of every submodule Git folder below `modules` (a repository's
+/// `.git/modules`, nested submodules included), without following links. A folder with a
+/// `HEAD` file is a Git folder; any other folder is part of a submodule name with `/`. A Git
+/// folder with a `commondir` file is refused: Git would read its settings from elsewhere.
+fn submodule_settings(modules: &Path) -> Outcome<Vec<PathBuf>> {
+    let refused = || rejected("Unsafe or oversized Git metadata");
+    let mut found = Vec::new();
+    let mut stack = vec![modules.to_owned()];
+    while let Some(folder) = stack.pop() {
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(refused()),
+        };
+        for entry in entries.flatten() {
+            if !entry.file_type().map_err(|_| refused())?.is_dir() {
+                continue;
+            }
+            let child = entry.path();
+            if child.join("HEAD").is_file() {
+                if child.join("commondir").symlink_metadata().is_ok() {
+                    return Err(refused());
+                }
+                let config = child.join("config");
+                if config.is_file() {
+                    found.push(config);
+                }
+                stack.push(child.join("modules"));
+            } else {
+                stack.push(child);
+            }
+        }
+    }
+    Ok(found)
 }
 
 async fn head(root: &Path, repo: &Path) -> Outcome<String> {
@@ -1165,4 +1344,140 @@ fn without_empty(args: &Map<String, Value>, keys: &[&str]) -> Map<String, Value>
         }
     }
     args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_that_start_programs_are_unsafe() {
+        for key in [
+            "gpg.program",
+            "gpg.openpgp.program",
+            "gpg.ssh.program",
+            "gpg.ssh.defaultkeycommand",
+            "gpg.x509.program",
+            "core.askpass",
+            "core.alternaterefscommand",
+            "gc.recentobjectshook",
+            "promisor.acceptfromserver",
+        ] {
+            assert!(unsafe_key(key), "{key}");
+        }
+        // The fixed options override the repository's hooks folder.
+        for key in [
+            "user.name",
+            "gpg.format",
+            "gpg.ssh.allowedsignersfile",
+            "core.bare",
+            "core.hookspath",
+            "remote.origin.url",
+            "submodule.s.url",
+        ] {
+            assert!(!unsafe_key(key), "{key}");
+        }
+    }
+
+    /// The walk finds nested submodules and names with `/`, and refuses a Git folder whose
+    /// settings live elsewhere.
+    #[test]
+    fn submodule_walk_finds_every_git_folder() {
+        let dir = tempfile::tempdir().expect("folder");
+        let modules = dir.path().join("modules");
+        for folder in ["a", "a/modules/b", "x/y"] {
+            let git = modules.join(folder);
+            std::fs::create_dir_all(&git).expect("folder");
+            std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").expect("head");
+            std::fs::write(git.join("config"), "").expect("config");
+        }
+        let mut found = submodule_settings(&modules).expect("walk");
+        found.sort();
+        let expected: Vec<PathBuf> = ["a/config", "a/modules/b/config", "x/y/config"]
+            .iter()
+            .map(|path| modules.join(path))
+            .collect();
+        assert_eq!(found, expected);
+        std::fs::write(modules.join("a/modules/b/commondir"), "../..\n").expect("commondir");
+        assert!(submodule_settings(&modules).is_err());
+    }
+
+    /// A program Git starts for the repository (here a clean filter, which `validate` would
+    /// refuse) in a run without the HTTPS transport gets no socket at all, no way out of the
+    /// process group, and nothing it leaves running outlives the call.
+    #[tokio::test]
+    async fn programs_git_starts_are_fenced_and_end_with_the_call() {
+        if !sandbox::abi().is_ok_and(|abi| abi >= 6) {
+            eprintln!("skipped: Landlock ABI 6 unavailable");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("workspace");
+        let root = std::fs::canonicalize(dir.path()).expect("workspace");
+        let repo = root.join("r");
+        std::fs::create_dir(&repo).expect("repository");
+        let filter = root.join("filter.py");
+        let report = root.join("report.txt");
+        std::fs::write(&filter, FENCE_PROBE).expect("filter");
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        let clean = format!("python3 {} {}", filter.display(), report.display());
+        git(&["config", "filter.probe.clean", clean.as_str()]);
+        std::fs::write(repo.join(".gitattributes"), "*.txt filter=probe\n").expect("attributes");
+        std::fs::write(repo.join("f.txt"), "text\n").expect("file");
+        let added = command(&root, &repo, &["add", "f.txt"], Run::default()).await;
+        assert!(added.is_ok(), "{added:?}");
+        let found = std::fs::read_to_string(&report).expect("the filter ran");
+        let (results, sleeper) = found.split_once('\n').expect("two lines");
+        let expected = format!(
+            "unix {}, tcp {}, setsid {}, setpgid {}",
+            libc::EPERM,
+            libc::EPERM,
+            libc::EPERM,
+            libc::EPERM
+        );
+        assert_eq!(results, expected);
+        // Gone, or a zombie its new parent has not reaped yet.
+        let ended = || match std::fs::read_to_string(format!("/proc/{sleeper}/stat")) {
+            Err(_) => true,
+            Ok(stat) => stat
+                .rsplit_once(") ")
+                .is_some_and(|(_, rest)| rest.starts_with(['Z', 'X'])),
+        };
+        for _ in 0..200 {
+            if ended() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(ended(), "a process Git started outlived the call");
+    }
+
+    /// Leaves a sleeping process behind, tries a Unix socket, a TCP connection to a closed
+    /// port outside the command ports and leaving the process group, writes the results and
+    /// the sleeper's process id to the file named first, and passes the content through.
+    const FENCE_PROBE: &str = r#"import os, socket, subprocess, sys
+quiet = subprocess.DEVNULL
+sleeper = subprocess.Popen(["sleep", "30"], stdin=quiet, stdout=quiet, stderr=quiet)
+found = []
+def attempt(name, action):
+    try:
+        action()
+        found.append(name + " allowed")
+    except OSError as error:
+        found.append("%s %d" % (name, error.errno))
+attempt("unix", lambda: socket.socket(socket.AF_UNIX).close())
+attempt("tcp", lambda: socket.socket().connect(("127.0.0.1", 9)))
+attempt("setsid", os.setsid)
+attempt("setpgid", lambda: os.setpgid(0, 0))
+with open(sys.argv[1], "w") as report:
+    report.write("%s\n%d" % (", ".join(found), sleeper.pid))
+sys.stdout.buffer.write(sys.stdin.buffer.read())
+"#;
 }

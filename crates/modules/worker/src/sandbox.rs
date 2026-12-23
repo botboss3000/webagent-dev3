@@ -395,6 +395,63 @@ fn unix_socket_filter() -> io::Result<[Filter; 11]> {
     ])
 }
 
+/// Keeps a process tree in its process group: `setsid` and `setpgid` fail with EPERM, so
+/// stopping the group stops every process in it. The git tool adds it to the command
+/// boundary; x32 and foreign-architecture calls are killed first, as in
+/// [`unix_socket_filter`].
+pub struct OneGroup(Vec<Filter>);
+
+impl OneGroup {
+    /// # Errors
+    /// On an architecture the filter does not support.
+    pub fn new() -> io::Result<Self> {
+        let (architecture, setsid, setpgid) = if cfg!(target_arch = "x86_64") {
+            (0xc000_003e, 112, 109)
+        } else if cfg!(target_arch = "aarch64") {
+            (0xc000_00b7, 157, 154)
+        } else {
+            return Err(unavailable(
+                "Git process fence requires a supported native architecture",
+            ));
+        };
+        let f = |code, jt, jf, k| Filter { code, jt, jf, k };
+        Ok(Self(vec![
+            f(0x20, 0, 0, 4),
+            f(0x15, 1, 0, architecture),
+            f(0x06, 0, 0, 0x8000_0000),
+            f(0x20, 0, 0, 0),
+            f(0x35, 0, 1, 0x4000_0000),
+            f(0x06, 0, 0, 0x8000_0000),
+            f(0x15, 1, 0, setsid),
+            f(0x15, 0, 1, setpgid),
+            f(0x06, 0, 0, 0x0005_0001),
+            f(0x06, 0, 0, 0x7fff_0000),
+        ]))
+    }
+
+    /// Adds the filter to the calling process. Call only between fork and exec, after
+    /// [`Prepared::apply`], which sets no_new_privs.
+    ///
+    /// # Safety
+    /// A raw system call on memory prepared before the fork, so it is safe in a forked child
+    /// of a multi-threaded process.
+    ///
+    /// # Errors
+    /// When the kernel refuses the filter; the program then never executes.
+    pub unsafe fn apply(&self) -> io::Result<()> {
+        let program = Program {
+            // Ten instructions.
+            len: self.0.len() as u16,
+            filter: self.0.as_ptr(),
+        };
+        // SAFETY: prctl on a filter program that outlives the call.
+        if unsafe { libc::prctl(libc::PR_SET_SECCOMP, 2, &program as *const Program, 0, 0) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
 impl Prepared {
     /// Confines the calling process. Call only between fork and exec (`pre_exec`).
     ///

@@ -246,7 +246,12 @@ async fn validate_bare(root: &Path, repo: &Path) -> Outcome<()> {
         if key.is_empty() {
             continue;
         }
-        if unsafe_key(&key) || key == "core.bare" && !item.ends_with(b"\ntrue") {
+        // The remote side of a local push or fetch never gets the fixed options, so a hooks
+        // folder moved by its own settings would run.
+        if unsafe_key(&key)
+            || key == "core.hookspath"
+            || key == "core.bare" && !item.ends_with(b"\ntrue")
+        {
             return Err(rejected("Unsafe Git configuration"));
         }
     }
@@ -598,7 +603,9 @@ async fn scan_path(root: &Path, repo: &Path, sha: &str, raw: &[u8]) -> Outcome<(
 }
 
 /// Fetch, pull (fast-forward only) or push the current branch; a push first scans every
-/// outgoing commit and fences HEAD at the scanned commit.
+/// outgoing commit and fences HEAD at the scanned commit. A pull fetches with the
+/// transport's credentials and then merges without them: a merge may start programs for
+/// the workspace's files, and those never see the repository token.
 pub(super) async fn network(
     root: &Path,
     repo: &Path,
@@ -630,9 +637,23 @@ pub(super) async fn network(
     };
     let refspec = format!("HEAD:refs/heads/{branch}");
     let argv: Vec<&str> = match operation {
-        "fetch" => vec!["fetch", "--no-tags", "--prune", remote],
-        "pull" => vec!["pull", "--ff-only", "--no-rebase", destination, &branch],
-        _ => vec!["push", "--no-verify", destination, &refspec],
+        // The flag, unlike the fixed options, also overrides a submodule's own
+        // `fetchRecurseSubmodules` in `.gitmodules` or its settings.
+        "fetch" => vec![
+            "fetch",
+            "--no-tags",
+            "--prune",
+            "--no-recurse-submodules",
+            remote,
+        ],
+        "pull" => vec!["fetch", "--no-recurse-submodules", destination, &branch],
+        _ => vec![
+            "push",
+            "--no-verify",
+            "--no-recurse-submodules",
+            destination,
+            &refspec,
+        ],
     };
     let run = Run {
         mutable: true,
@@ -641,7 +662,15 @@ pub(super) async fn network(
         timeout: Some(120),
         ..Run::default()
     };
-    let output = command(root, repo, &argv, run).await?;
+    let mut output = command(root, repo, &argv, run).await?;
+    if operation == "pull" {
+        let merge = Run {
+            mutable: true,
+            timeout: Some(120),
+            ..Run::default()
+        };
+        output.extend(command(root, repo, &["merge", "--ff-only", "FETCH_HEAD"], merge).await?);
+    }
     if local && operation == "push" {
         let tracking = format!("refs/remotes/{remote}/{branch}");
         let current = head(root, repo).await?;

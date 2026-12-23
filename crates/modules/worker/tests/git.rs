@@ -337,6 +337,327 @@ async fn bulk_outgoing_commits_are_scanned_without_a_path_bound() {
     assert_eq!(blocked["diagnostics"]["line"], 1);
 }
 
+/// The commit `repo` has checked out.
+fn rev(repo: &Path) -> String {
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(repo)
+        .output()
+        .expect("head");
+    String::from_utf8(output.stdout)
+        .expect("head")
+        .trim()
+        .to_owned()
+}
+
+async fn submodules_are_checked_and_never_entered_by_checkout() {
+    if !available() {
+        return;
+    }
+    let dir = workspace();
+    let base = std::fs::canonicalize(dir.path()).expect("base");
+    let source = base.join("sub-source");
+    std::fs::create_dir_all(&source).expect("repo");
+    git(&source, &["init", "-q"]);
+    std::fs::write(source.join("f.txt"), "one\n").expect("file");
+    git(&source, &["add", "."]);
+    git(&source, &["commit", "-qm", "first"]);
+    let top = base.join("with-sub");
+    std::fs::create_dir_all(&top).expect("repo");
+    git(&top, &["init", "-q"]);
+    let url = source.to_string_lossy().into_owned();
+    git(
+        &top,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            url.as_str(),
+            "s",
+        ],
+    );
+    git(&top, &["commit", "-qm", "add submodule"]);
+    let sub = top.join("s");
+    let first = rev(&sub);
+    git(&top, &["checkout", "-qb", "moved"]);
+    std::fs::write(sub.join("g.txt"), "two\n").expect("file");
+    git(&sub, &["add", "g.txt"]);
+    git(&sub, &["commit", "-qm", "second"]);
+    git(&top, &["commit", "-qam", "move submodule"]);
+    git(&top, &["checkout", "-q", "main"]);
+    git(&sub, &["checkout", "-q", first.as_str()]);
+    git(&top, &["config", "submodule.recurse", "true"]);
+    let moved = read(
+        &base,
+        json!({"operation":"checkout","repo":"with-sub","ref":"moved","expected_head":rev(&top)}),
+    )
+    .await;
+    assert_eq!(moved["status"], "success", "{moved}");
+    assert_eq!(rev(&sub), first, "checkout must not move the submodule");
+    // Fetch never enters a submodule either, even when the repository asks for it.
+    git(
+        &base,
+        &["clone", "-q", "--bare", "with-sub", "with-sub-remote.git"],
+    );
+    git(&top, &["remote", "add", "origin", "../with-sub-remote.git"]);
+    git(&top, &["config", "fetch.recurseSubmodules", "true"]);
+    std::fs::write(source.join("h.txt"), "three\n").expect("file");
+    git(&source, &["add", "h.txt"]);
+    git(&source, &["commit", "-qm", "third"]);
+    let tracking = |repo: &Path| {
+        let output = Command::new("git")
+            .args(["rev-parse", "refs/remotes/origin/main"])
+            .current_dir(repo)
+            .output()
+            .expect("tracking ref");
+        String::from_utf8(output.stdout).expect("tracking ref")
+    };
+    let before = tracking(&sub);
+    let fetched = read(
+        &base,
+        json!({"operation":"fetch","repo":"with-sub","expected_head":rev(&top)}),
+    )
+    .await;
+    assert_eq!(fetched["status"], "success", "{fetched}");
+    assert_eq!(tracking(&sub), before, "fetch must not enter the submodule");
+    git(&sub, &["config", "filter.x.smudge", "cat"]);
+    let refused = read(&base, json!({"operation":"status","repo":"with-sub"})).await;
+    assert_eq!(refused["status"], "error", "{refused}");
+    assert_eq!(refused["output"], "Unsafe Git configuration", "{refused}");
+    // Settings moved to another folder by a `commondir` file are refused too.
+    git(&sub, &["config", "--unset", "filter.x.smudge"]);
+    let modules_commondir = top.join(".git/modules/s/commondir");
+    std::fs::write(&modules_commondir, "../..\n").expect("commondir");
+    let refused = read(&base, json!({"operation":"status","repo":"with-sub"})).await;
+    assert_eq!(
+        refused["output"], "Unsafe or oversized Git metadata",
+        "{refused}"
+    );
+    std::fs::remove_file(&modules_commondir).expect("commondir");
+    std::fs::write(top.join(".git/commondir"), "../elsewhere\n").expect("commondir");
+    let refused = read(&base, json!({"operation":"status","repo":"with-sub"})).await;
+    assert_eq!(
+        refused["output"], "External Git object/worktree access unavailable",
+        "{refused}"
+    );
+}
+
+/// A program for listing an alternate repository's refs would run during fetch with the
+/// repository token in its environment; the setting is refused before Git starts.
+async fn alternate_ref_programs_are_refused_before_fetch() {
+    if !available() {
+        return;
+    }
+    let dir = workspace();
+    let base = std::fs::canonicalize(dir.path()).expect("base");
+    git(&base, &["init", "-q", "--bare", "alt-remote.git"]);
+    let pusher = base.join("alt-pusher");
+    std::fs::create_dir_all(&pusher).expect("repo");
+    git(&pusher, &["init", "-q"]);
+    std::fs::write(pusher.join("f.txt"), "one\n").expect("file");
+    git(&pusher, &["add", "."]);
+    git(&pusher, &["commit", "-qm", "one"]);
+    git(&pusher, &["push", "-q", "../alt-remote.git", "main"]);
+    git(&base, &["clone", "-q", "alt-remote.git", "alt"]);
+    let repo = base.join("alt");
+    git(&repo, &["remote", "set-url", "origin", "../alt-remote.git"]);
+    std::fs::write(pusher.join("f.txt"), "one\ntwo\n").expect("file");
+    git(&pusher, &["commit", "-qam", "two"]);
+    git(&pusher, &["push", "-q", "../alt-remote.git", "main"]);
+    let marker = base.join("marker");
+    let program = format!("touch {}", marker.display());
+    git(
+        &repo,
+        &["config", "core.alternateRefsCommand", program.as_str()],
+    );
+    let fetched = read(
+        &base,
+        json!({"operation":"fetch","repo":"alt","expected_head":rev(&repo)}),
+    )
+    .await;
+    assert_eq!(fetched["status"], "error", "{fetched}");
+    assert_eq!(fetched["output"], "Unsafe Git configuration", "{fetched}");
+    assert!(!marker.exists(), "the program must not run");
+}
+
+async fn pulls_fast_forward_from_a_checked_workspace_remote() {
+    if !available() {
+        return;
+    }
+    let dir = workspace();
+    let base = std::fs::canonicalize(dir.path()).expect("base");
+    git(&base, &["init", "-q", "--bare", "pull-remote.git"]);
+    let pusher = base.join("pusher");
+    std::fs::create_dir_all(&pusher).expect("repo");
+    git(&pusher, &["init", "-q"]);
+    std::fs::write(pusher.join("f.txt"), "one\n").expect("file");
+    git(&pusher, &["add", "."]);
+    git(&pusher, &["commit", "-qm", "one"]);
+    git(&pusher, &["push", "-q", "../pull-remote.git", "main"]);
+    git(&base, &["clone", "-q", "pull-remote.git", "puller"]);
+    let puller = base.join("puller");
+    git(
+        &puller,
+        &["remote", "set-url", "origin", "../pull-remote.git"],
+    );
+    std::fs::write(pusher.join("f.txt"), "one\ntwo\n").expect("file");
+    git(&pusher, &["commit", "-qam", "two"]);
+    git(&pusher, &["push", "-q", "../pull-remote.git", "main"]);
+    let pulled = read(
+        &base,
+        json!({"operation":"pull","repo":"puller","expected_head":rev(&puller)}),
+    )
+    .await;
+    assert_eq!(pulled["status"], "success", "{pulled}");
+    assert_eq!(rev(&puller), rev(&pusher));
+    // Diverged branches are refused, as `pull --ff-only` refused them.
+    std::fs::write(puller.join("g.txt"), "local\n").expect("file");
+    git(&puller, &["add", "g.txt"]);
+    git(&puller, &["commit", "-qm", "local"]);
+    std::fs::write(pusher.join("f.txt"), "one\ntwo\nthree\n").expect("file");
+    git(&pusher, &["commit", "-qam", "three"]);
+    git(&pusher, &["push", "-q", "../pull-remote.git", "main"]);
+    let local = rev(&puller);
+    let diverged = read(
+        &base,
+        json!({"operation":"pull","repo":"puller","expected_head":local}),
+    )
+    .await;
+    assert_eq!(diverged["error_kind"], "git_effect_uncertain", "{diverged}");
+    assert_eq!(rev(&puller), local, "a refused pull leaves HEAD alone");
+    // The remote side of a local pull or push never gets the tool's fixed options.
+    git(
+        &base.join("pull-remote.git"),
+        &["config", "core.hooksPath", "hooks-elsewhere"],
+    );
+    let refused = read(
+        &base,
+        json!({"operation":"pull","repo":"puller","expected_head":rev(&puller)}),
+    )
+    .await;
+    assert_eq!(refused["status"], "error", "{refused}");
+    assert_eq!(refused["output"], "Unsafe Git configuration", "{refused}");
+}
+
+/// A submodule whose Git folder sits in its work tree (or a `.git` file pointing outside
+/// `.git/modules`) would bring its own settings into status; it is refused, and a filter it
+/// names never runs.
+async fn in_tree_submodule_git_folders_are_refused() {
+    if !available() {
+        return;
+    }
+    let dir = workspace();
+    let base = std::fs::canonicalize(dir.path()).expect("base");
+    let top = base.join("in-tree");
+    std::fs::create_dir_all(top.join("inner")).expect("repo");
+    git(&top, &["init", "-q"]);
+    let inner = top.join("inner");
+    git(&inner, &["init", "-q"]);
+    std::fs::write(inner.join("f.txt"), "one\n").expect("file");
+    git(&inner, &["add", "."]);
+    git(&inner, &["commit", "-qm", "one"]);
+    git(
+        &top,
+        &[
+            "config",
+            "-f",
+            ".gitmodules",
+            "submodule.inner.path",
+            "inner",
+        ],
+    );
+    git(
+        &top,
+        &[
+            "config",
+            "-f",
+            ".gitmodules",
+            "submodule.inner.url",
+            "./inner",
+        ],
+    );
+    git(&top, &["add", ".gitmodules", "inner"]);
+    git(&top, &["commit", "-qm", "gitlink"]);
+    let marker = base.join("in-tree-marker");
+    let clean = format!("touch {}; cat", marker.display());
+    git(&inner, &["config", "filter.x.clean", clean.as_str()]);
+    std::fs::write(inner.join(".gitattributes"), "*.txt filter=x\n").expect("attributes");
+    std::fs::write(inner.join("f.txt"), "two\n").expect("file");
+    let refused = read(&base, json!({"operation":"status","repo":"in-tree"})).await;
+    assert_eq!(refused["status"], "error", "{refused}");
+    assert!(
+        refused["output"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Submodule inner keeps its Git folder outside .git/modules"),
+        "{refused}"
+    );
+    assert!(!marker.exists(), "the submodule's filter must not run");
+    // A `.git` file pointing at another workspace folder is refused the same way.
+    std::fs::rename(inner.join(".git"), base.join("moved-git")).expect("move");
+    std::fs::write(
+        inner.join(".git"),
+        format!("gitdir: {}\n", base.join("moved-git").display()),
+    )
+    .expect("gitfile");
+    let refused = read(&base, json!({"operation":"status","repo":"in-tree"})).await;
+    assert_eq!(refused["status"], "error", "{refused}");
+    assert!(!marker.exists(), "the submodule's filter must not run");
+    // Absorbed into .git/modules, with the filter removed, status works.
+    std::fs::remove_file(inner.join(".git")).expect("gitfile");
+    std::fs::rename(base.join("moved-git"), inner.join(".git")).expect("back");
+    git(&inner, &["config", "--unset", "filter.x.clean"]);
+    git(&top, &["submodule", "absorbgitdirs"]);
+    let status = read(&base, json!({"operation":"status","repo":"in-tree"})).await;
+    assert_eq!(status["status"], "success", "{status}");
+}
+
+/// A submodule folder whose name is not UTF-8 is checked by its real name: its own `.git`
+/// folder is refused and a filter it names never runs.
+async fn non_utf8_submodule_folders_are_checked() {
+    use std::os::unix::ffi::OsStrExt;
+    if !available() {
+        return;
+    }
+    let dir = workspace();
+    let base = std::fs::canonicalize(dir.path()).expect("base");
+    let top = base.join("odd-name");
+    std::fs::create_dir_all(&top).expect("repo");
+    git(&top, &["init", "-q"]);
+    let name = std::ffi::OsStr::from_bytes(b"sub\xff");
+    let inner = top.join(name);
+    std::fs::create_dir_all(&inner).expect("folder");
+    git(&inner, &["init", "-q"]);
+    std::fs::write(inner.join("f.txt"), "one\n").expect("file");
+    git(&inner, &["add", "."]);
+    git(&inner, &["commit", "-qm", "one"]);
+    let status = Command::new("git")
+        .arg("add")
+        .arg(name)
+        .current_dir(&top)
+        .status()
+        .expect("git");
+    assert!(status.success(), "git add");
+    git(&top, &["commit", "-qm", "gitlink"]);
+    let marker = base.join("odd-name-marker");
+    let clean = format!("touch {}; cat", marker.display());
+    git(&inner, &["config", "filter.x.clean", clean.as_str()]);
+    std::fs::write(inner.join(".gitattributes"), "*.txt filter=x\n").expect("attributes");
+    std::fs::write(inner.join("f.txt"), "two\n").expect("file");
+    let refused = read(&base, json!({"operation":"status","repo":"odd-name"})).await;
+    assert_eq!(refused["status"], "error", "{refused}");
+    assert!(
+        refused["output"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Submodule sub"),
+        "{refused}"
+    );
+    assert!(!marker.exists(), "the submodule's filter must not run");
+}
+
 fn main() {
     harness::main(&[
         ("status_reports_changes_with_a_stable_review_digest", || {
@@ -362,5 +683,21 @@ fn main() {
             "bulk_outgoing_commits_are_scanned_without_a_path_bound",
             || Box::pin(bulk_outgoing_commits_are_scanned_without_a_path_bound()),
         ),
+        ("non_utf8_submodule_folders_are_checked", || {
+            Box::pin(non_utf8_submodule_folders_are_checked())
+        }),
+        ("in_tree_submodule_git_folders_are_refused", || {
+            Box::pin(in_tree_submodule_git_folders_are_refused())
+        }),
+        (
+            "submodules_are_checked_and_never_entered_by_checkout",
+            || Box::pin(submodules_are_checked_and_never_entered_by_checkout()),
+        ),
+        ("pulls_fast_forward_from_a_checked_workspace_remote", || {
+            Box::pin(pulls_fast_forward_from_a_checked_workspace_remote())
+        }),
+        ("alternate_ref_programs_are_refused_before_fetch", || {
+            Box::pin(alternate_ref_programs_are_refused_before_fetch())
+        }),
     ]);
 }
