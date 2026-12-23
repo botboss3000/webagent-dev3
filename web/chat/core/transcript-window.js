@@ -81,6 +81,19 @@ export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,re
     }
     return drawn;
   }
+  /** Takes the messages with these ids out of memory, and their rows if drawn, keeping the first
+   *  visible row in place (the server deleted them without replacing them: a resumed run's
+   *  notice card). True when a drawn row went. */
+  function remove(ids){
+    const gone=new Set(ids);let drawn=false;
+    keepOffset(()=>{for(let at=all.length-1;at>=0;at--){
+      if(!gone.has(all[at].id))continue;
+      if(at<start){start--;end--;}else if(at<end){rowFor(all[at])?.remove();end--;drawn=true;}
+      all.splice(at,1);
+    }});
+    if(drawn)paint();
+    return drawn;
+  }
   /** Admits a live or recovered message; returns whether it belongs in the drawn window. */
   function accept(item){
     if(!id){early.set(item.id,item);return false;}
@@ -152,7 +165,7 @@ export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,re
     clearTimeout(saveTimer);saveTimer=setTimeout(save,250);},{passive:true,signal:abort.signal});
   globalThis.addEventListener?.('pagehide',flush,{signal:abort.signal});
   globalThis.document?.addEventListener?.('visibilitychange',()=>{if(globalThis.document.visibilityState==='hidden')flush();},{signal:abort.signal});
-  return {open,accept,update,land,flush,
+  return {open,accept,remove,update,land,flush,
     /** Whether older messages exist above the drawn window, in memory or on the server. */
     hasEarlier:()=>start>0||older.has(),
     /** Where older messages come from when the history is only partly loaded (see `older`). */

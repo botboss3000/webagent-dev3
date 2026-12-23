@@ -429,6 +429,62 @@ async fn delta_snapshot_sends_new_and_recent_messages_only_for_the_held_revision
 }
 
 /// One authenticated GET through the app router: status and JSON body (null when not JSON).
+/// A reader that names the run-notice cards it holds is told which of them the chat no longer
+/// has (a resumed run's notice is deleted with no message announcing it); without the key the
+/// answer is unchanged, and only `notice:` ids are looked up.
+#[tokio::test]
+async fn snapshot_names_held_notices_the_chat_no_longer_has() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let other = conversation(&app).await;
+    for (id, session) in [("notice:r", &sid), ("notice:o", &other)] {
+        sqlx::query(
+            "INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES(?,?,?,?,?,?)",
+        )
+        .bind(id)
+        .bind(session)
+        .bind("r")
+        .bind("notice")
+        .bind(app.store.seal(&json!({"status":"failed"})).unwrap())
+        .bind(1_i64)
+        .execute(&app.store.pool)
+        .await
+        .unwrap();
+    }
+    let cookie = ability_auth(&app).await;
+    let read = |query: &str| {
+        let path = format!("/api/v3/sessions/{sid}?tail=1&foo=1{query}");
+        let app = app.clone();
+        let cookie = cookie.clone();
+        async move {
+            let (status, body) = read_json(&app, &path, Some(&cookie)).await;
+            assert_eq!(status, StatusCode::OK);
+            body
+        }
+    };
+    assert!(read("").await.get("removed_notices").is_none());
+    assert!(read("&notices=user:x,live:y")
+        .await
+        .get("removed_notices")
+        .is_none());
+    // Another chat's notice is absent from this one, so it is named; nothing of it is sent.
+    let held = "&notices=notice:r,notice:o,notice:r";
+    assert_eq!(read(held).await["removed_notices"], json!(["notice:o"]));
+    // The run resumed: its notice row is deleted.
+    sqlx::query("DELETE FROM chat WHERE id='notice:r' AND role='notice'")
+        .execute(&app.store.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        read(held).await["removed_notices"],
+        json!(["notice:r", "notice:o"])
+    );
+    // At most 50 ids are looked up.
+    let many: Vec<String> = (0..60).map(|i| format!("notice:n{i}")).collect();
+    let body = read(&format!("&notices={}", many.join(","))).await;
+    assert_eq!(body["removed_notices"], json!(many[..50]));
+}
+
 async fn read_json(app: &App, path: &str, cookie: Option<&str>) -> (StatusCode, Value) {
     let mut builder = Request::builder().uri(path);
     if let Some(cookie) = cookie {

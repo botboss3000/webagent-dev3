@@ -114,3 +114,14 @@ test('older pages from the server keep the drawn rows within the window size',as
   for(let i=0;i<40;i++){f.scroll(100);await tick();most=Math.max(most,f.rows.length);}
   assert.equal(f.seqs()[0],1);assert.equal(most,9,'above 3 + below 2 + two steps of 2');
 });
+test('remove drops a drawn row, keeps the first visible row in place and repaints',()=>{
+  const f=fixture();f.api.open('s',history(20));const before=f.paints();
+  assert.equal(f.api.remove(['m19']),true);assert.deepEqual(f.seqs(),[18,20]);assert.equal(f.paints(),before+1);
+  // The window's memory lost it too: scrolling up and back draws it no more.
+  for(let i=0;i<10;i++)f.scroll(0);for(let i=0;i<10;i++)f.scroll(f.scroller.scrollHeight);assert.ok(!f.seqs().includes(19));
+});
+test('remove of a row above the window shifts it; an unknown id does nothing',()=>{
+  const f=fixture();f.api.open('s',history(20));
+  assert.equal(f.api.remove(['m5','nope']),false);assert.deepEqual(f.seqs(),[18,19,20]);
+  for(let i=0;i<20;i++)f.scroll(0);assert.ok(!f.seqs().includes(5));assert.ok(f.seqs().includes(4)&&f.seqs().includes(6));
+});

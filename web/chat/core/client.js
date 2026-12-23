@@ -85,11 +85,33 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     state.runCursor = typeof data?.run_cursor === 'string' ? data.run_cursor : null;
     return { ...data, runs: [...state.runList.values()] };
   }
-  /** Reads `path` (a session snapshot) with the run cursor and merges its runs; a gap reads once more without it. */
+  // The run-notice cards (`notice:<run id>`) a reader holds. The server deletes such a card
+  // with no message announcing it (its run resumed, or a stalled loop serves again), so each
+  // read names the newest 50 held and the answer's removed_notices says which are gone.
+  const isNotice = (id) => typeof id === 'string' && id.startsWith('notice:');
+  function noticesQuery(ids) {
+    const held = [...ids].filter(isNotice).slice(-50);
+    return held.length ? '&notices=' + encodeURIComponent(held.join(',')) : '';
+  }
+  /** The ids an answer names as removed, minus any it also delivers (a card written again
+   *  between the server's two reads). */
+  function removedNotices(data) {
+    const delivered = new Set((data?.messages || []).map((item) => item.id));
+    return (Array.isArray(data?.removed_notices) ? data.removed_notices : []).filter((id) => isNotice(id) && !delivered.has(id));
+  }
+  /** Forgets removed cards, so a card written again under the same id (the run fails again) is delivered anew. */
+  function forgetNotices(state, removed) {
+    for (const id of removed) { state.notices.delete(id); state.seen.delete(id); }
+  }
+  /** Reads `path` (a session snapshot) with the run cursor and the held notice ids, and merges
+   *  its runs; a gap reads the runs once more without the cursor. */
   async function readRuns(state, path) {
-    const data = await request(path + runsAfter(state));
+    const data = await request(path + runsAfter(state) + noticesQuery(state.notices));
     if (!valid(state)) return data;
-    return mergeRuns(state, data) || mergeRuns(state, await request(path));
+    const removed = removedNotices(data);
+    forgetNotices(state, removed);
+    const merged = mergeRuns(state, data) || mergeRuns(state, await request(path));
+    return { ...merged, removed_notices: removed };
   }
   // Validates and deduplicates one sequenced event before publishing it to the panel.
   // Invalid events or a rejected render throw so the caller can request snapshot recovery.
@@ -101,6 +123,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     // through a snapshot rather than relying on stream replay alone.
     if (state.publish(item, {recovered}) === false) throw Error('Chat message was not rendered');
     state.seen.add(item.id);
+    if (isNotice(item.id)) state.notices.add(item.id);
     state.last = Math.max(state.last, item.seq);
   }
   /** Fills message gaps from a session snapshot, coalescing concurrent recovery requests. */
@@ -170,11 +193,16 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     step('asking the server');
     // Without a saved copy only the newest part is read (tail=1), as if the reader's place
     // were at the end; older messages load as the reader scrolls up (older()).
-    const query = (cached ? '?since=' + cached.last_seq + '&history_revision=' + cached.history_revision + '&' : '?') + 'tail=1';
+    // The saved copy's notice cards are named too: one the server deleted since is left out of
+    // the drawn and the saved messages, however old it is.
+    const query = (cached ? '?since=' + cached.last_seq + '&history_revision=' + cached.history_revision + '&' : '?') + 'tail=1' +
+      noticesQuery((cached?.messages || []).map((item) => item.id));
     let data;
     try { data = await request('/sessions/' + encodeURIComponent(id) + query); }
     catch (error) { if ([401, 403, 404].includes(error?.status)) void forgetConversation(user, id); throw error; }
     if (data.delta) data = {...data, messages: mergeDelta(cached?.messages || [], data)};
+    const gone = new Set(removedNotices(data));
+    if (gone.size) data = {...data, messages: data.messages.filter((item) => !gone.has(item.id))};
     holdLoaded(id, data.messages, data.first_seq, data.session?.history_revision || 0);
     // A saved copy holding only the newest part is marked partial; older pages extend it.
     void saveConversation(user, id, {history_revision: data.session?.history_revision || 0,
@@ -183,7 +211,8 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     step('drawing');
     render(data);
     const state = current = {id, epoch:turn, publish, metadataChanged, snapshotChanged, historyRevision:data.session?.history_revision||0,historyChanged:false,last:data.last_seq || 0,
-      componentRevision:data.component_revision||0,appViewRevision:data.app_view?.revision||0,lookVersion:data.look_version||'',liveUpdate:data.live_update||null,lookChanged,seen:new Set(data.messages.map(item => item.id)), runs:new Map((data.runs || []).map(run => [run.id,run.status])),
+      componentRevision:data.component_revision||0,appViewRevision:data.app_view?.revision||0,lookVersion:data.look_version||'',liveUpdate:data.live_update||null,lookChanged,seen:new Set(data.messages.map(item => item.id)),
+      notices:new Set(data.messages.map(item => item.id).filter(isNotice)), runs:new Map((data.runs || []).map(run => [run.id,run.status])),
       runList:new Map(), runCursor:null, inFlight:null, again:false, retry:null, failures:0};
     mergeRuns(state, data);
     administratorNotices.start(id);
@@ -268,6 +297,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     }
     if (!valid(state) || loaded !== hold) return [];
     const messages = (page.messages || []).filter((item) => Number.isSafeInteger(item.seq) && item.seq < hold.first);
+    for (const item of messages) if (isNotice(item.id)) state.notices.add(item.id);
     holdLoaded(id, messages.length ? messages : [{seq: hold.first}], page.first_seq, hold.historyRevision);
     if (!messages.length) loaded.firstSeq = loaded.first;
     void extendConversation(cacheUser(), id, {history_revision: hold.historyRevision, messages, partial: olderWaiting(id)}).catch(() => {});

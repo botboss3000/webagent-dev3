@@ -256,3 +256,43 @@ test('a stream the browser closed for good is opened again after the last delive
     assert.match(streams[1].url, /\/sessions\/s1\/events\?after=7$/);
   } finally { client.disconnect(); }
 });
+
+const withNotice = { ...opened, messages: [{ id: 'notice:r', seq: 6 }, { id: 'm1', seq: 7 }] };
+
+test('a poll names the held notice cards; one named removed is forgotten and delivered again later', async () => {
+  const delivered = [];
+  const { client, calls } = scripted([withNotice, { ...withNotice, messages: [{ id: 'm1', seq: 7 }], removed_notices: ['notice:r', 'notice:x'] },
+    { ...withNotice, messages: [{ id: 'm1', seq: 7 }, { id: 'notice:r', seq: 8 }], last_seq: 8 }]);
+  try {
+    await client.open('s1', () => {}, (item) => { delivered.push(item.id); return true; });
+    const data = await client.poll('s1');
+    assert.equal(calls[1], '/sessions/s1?since=7&history_revision=3&tail=1&runs_after=i.5.p&notices=notice%3Ar');
+    // Only held ids are passed on; an id the answer names but this tab never held is still a notice id.
+    assert.deepEqual(data.removed_notices, ['notice:r', 'notice:x']);
+    // Forgotten: the next read names nothing, and the same id written again is delivered.
+    await client.poll('s1');
+    assert.equal(calls[2], '/sessions/s1?since=7&history_revision=3&tail=1&runs_after=i.5.p');
+    client.pauseIdle(); client.resumeIdle();
+    for (let i = 0; i < 5; i++) await new Promise((done) => setTimeout(done, 0));
+    assert.deepEqual(delivered, ['notice:r']);
+  } finally { client.disconnect(); }
+});
+
+test('an answer that names a notice it also sends does not remove it', async () => {
+  const { client } = scripted([withNotice, { ...withNotice, removed_notices: ['notice:r'] }]);
+  try {
+    await client.open('s1', () => {}, () => true);
+    assert.deepEqual((await client.poll('s1')).removed_notices, []);
+  } finally { client.disconnect(); }
+});
+
+test('only the newest 50 held notice cards are named', async () => {
+  const many = Array.from({ length: 60 }, (_, i) => ({ id: 'notice:n' + i, seq: i + 1 }));
+  const { client, calls } = scripted([{ ...opened, messages: many, last_seq: 60 }]);
+  try {
+    await client.open('s1', () => {}, () => true);
+    await client.poll('s1');
+    const named = decodeURIComponent(calls[1].split('&notices=')[1]).split(',');
+    assert.deepEqual(named, many.slice(10).map((m) => m.id));
+  } finally { client.disconnect(); }
+});

@@ -321,7 +321,11 @@ not responding — The agent loop is not responding", with the action to wait fo
 notice uses the engine's own chat row (`notice:<run>`, `status: "stalled"`): a run that later
 pauses has it replaced by the pause notice, a run that settles removes it, and the sweep deletes
 the stall notice it wrote as soon as a loop serves again (by its exact bytes, so a pause notice
-written in the meantime is kept), so no stale notice survives a recovery. A loop that starts but
+written in the meantime is kept), so no stale notice survives a recovery. An open chat page
+(and the embedded chat) learns of either deletion at its next run-progress read (within 3 seconds
+while a run is busy, 15 seconds otherwise): it names the notice cards it holds and the answer's
+`removed_notices` lists the deleted ones, which leave the page at once and its saved copy at the
+next open. A loop that starts but
 never reports a serving row also keeps the stall notice until its recovery finishes. `src/api/loop_stall.rs` holds the sweep; a restart or drain shorter than the
 30-second grace writes nothing.
 

@@ -5,7 +5,9 @@ use crate::store::session::FollowupQueueStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
-use webagent_chat_host_storage::{ArtifactStore, SessionSearch, SharedChatStore, TaskListStore};
+use webagent_chat_host_storage::{
+    held_notices, ArtifactStore, HeldNotices, SessionSearch, SharedChatStore, TaskListStore,
+};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SessionSearchArgs {
@@ -517,6 +519,10 @@ pub(crate) struct SnapshotArgs {
     /// sequence, for a reader holding history `history_revision`; nothing else is read.
     pub before: Option<i64>,
     pub limit: Option<i64>,
+    /// Comma-separated ids of the run-notice cards (`notice:<run id>`) the reader holds: the
+    /// answer's `removed_notices` names those this chat no longer has (at most
+    /// [`held_notices::HELD_NOTICES_MAX`] are read; other ids are ignored).
+    pub notices: Option<String>,
 }
 /// The newest runs a snapshot carries; a cursor read sends only those written since.
 const SNAPSHOT_RUNS: usize = 100;
@@ -702,6 +708,13 @@ pub(crate) async fn snapshot_query(
     }
     if let Some(cut) = cut {
         body["history_cut"] = json!(cut);
+    }
+    // A notice is deleted without a message announcing it (a run resumed, a loop serves again):
+    // a reader that names the cards it holds learns which are gone. Without held notice ids the
+    // answer is unchanged.
+    let held = held_notices::held_notice_ids(args.notices.as_deref().unwrap_or_default());
+    if !held.is_empty() {
+        body["removed_notices"] = json!(app.store.chat_missing_notices(&id, &held).await?);
     }
     Ok(Json(body))
 }

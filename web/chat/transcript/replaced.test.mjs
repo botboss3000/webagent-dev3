@@ -1,6 +1,7 @@
 // The browser's memory against the server's rows, for every way the server removes (or keeps) a
-// message while a run replies. The server announces no deletion: replacedBy infers it. `server()`
-// below is the storage rules in miniature; each case names the code it copies.
+// message while a run replies. The server announces no replacement: replacedBy infers it. A run
+// notice deleted without a replacement is named by the read answer's removed_notices instead.
+// `server()` below is the storage rules in miniature; each case names the code it copies.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { nearDuplicate, replacedBy } from './live-slot.js';
@@ -46,6 +47,8 @@ function server() {
     build: (run) => insert(`working:${run}:build:abc:done:1`, run, 'assistant', 'build done'),
     // repository.rs:304: a run that no longer shows a notice deletes it.
     resume: (run) => { rows = rows.filter((m) => m.id !== `notice:${run}`); },
+    // crates/modules/chat/host-storage/src/held_notices.rs: the held notice ids this chat no longer has.
+    heldNotices: (ids) => ids.filter((id) => id.startsWith('notice:') && !rows.some((m) => m.id === id)),
   };
 }
 
@@ -71,6 +74,8 @@ function client(initial, profile = {}) {
     api,
     /** Delivers what a read of the server holds that the page has not seen, oldest first. */
     read(now) { for (const m of now) if (!seen.has(m.id)) { seen.add(m.id); api.accept(m); } },
+    /** Drops what the read answer names as removed (web/chat/core/client.js readRuns). */
+    removed(ids) { for (const id of ids) seen.delete(id); api.remove(ids); },
     ids: () => held.map((m) => m.id),
     drawn: () => rows.map((node) => node.dataset.publicId),
     up: (n = 30) => { for (let i = 0; i < n; i++) scroll(() => 0); },
@@ -149,13 +154,24 @@ test('duplicate case B: rows replaced while the reader is far up show once on th
   assert.deepEqual(page.drawn().filter((id) => id.endsWith(':r') || id.startsWith('live:r:')), ['assistant:r']);
 });
 
-// Not covered by replacement: a run that resumes deletes its notice (repository.rs:304) and
-// nothing the page receives names it, so the notice stays until the chat is opened again. (Undo and
-// fork delete by raising history_revision, which reopens the chat: history-sync.js.)
-test('known gap: a notice deleted on resume stays in the page until it reopens', () => {
-  const s = server();
-  history(s);
-  const page = client(s.rows());
-  for (const step of [() => s.user('r'), () => s.notice('r'), () => { s.resume('r'); s.final('r', WORDS); }]) { step(); page.read(s.rows()); }
-  assert.deepEqual(page.ids().filter((id) => !s.rows().some((m) => m.id === id)), ['notice:r']);
-});
+// A run that resumes deletes its notice (repository.rs sync_run_notice; the loop-stall sweep
+// does the same) without a replacement: the next read names it in removed_notices and the page
+// drops it. (Undo and fork delete by raising history_revision, which reopens the chat: history-sync.js.)
+for (const [where, before] of Object.entries(readers)) {
+  test(`a notice deleted on resume leaves the page at its next read; reader ${where}`, () => {
+    const s = server();
+    history(s);
+    const page = client(s.rows());
+    before(page);
+    for (const step of [() => s.user('r'), () => s.notice('r'), () => { s.resume('r'); s.final('r', WORDS); }]) {
+      step(); page.read(s.rows()); page.removed(s.heldNotices(page.ids()));
+    }
+    assert.deepEqual(page.ids(), s.rows().map((m) => m.id));
+    page.up(); page.down();
+    const drawn = page.drawn();
+    assert.deepEqual(drawn, s.rows().map((m) => m.id).slice(-drawn.length));
+    // The run fails again under the same id: the card is delivered anew.
+    s.notice('r'); page.read(s.rows()); page.removed(s.heldNotices(page.ids()));
+    assert.deepEqual(page.ids(), s.rows().map((m) => m.id));
+  });
+}

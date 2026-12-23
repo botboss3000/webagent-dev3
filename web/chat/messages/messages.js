@@ -216,6 +216,14 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     if (!existing) scroll.anchor.published(message);
     else scroll.anchor.changed();
   };
+  /* Messages the server deleted without a replacement (removed_notices): out of the window's memory and the list. */
+  host.removeMessages = (ids) => {
+    if (!ids?.length) return;
+    scroll.windowing.remove(ids);
+    // A notice row an older run's group took is no longer in the window: remove it by id too.
+    for (const id of ids) rowFor(list, id)?.remove();
+    scroll.anchor.changed();
+  };
   host.updateRuns = (runs) => {
     latestRunId = latestOf(runs);
     // A notice whose run is no longer the newest leaves the transcript for its run's group.

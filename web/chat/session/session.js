@@ -213,6 +213,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   surface.chatAttachments = attachments;
   const runCache = createRunCache();
   const seen = (data) => {
+    // Notice cards the server deleted (a resumed run, a stalled loop serving again) leave at once.
+    if (data.removed_notices?.length) transcript.removeMessages?.(data.removed_notices);
     runCache.remember(data.runs);
     transcript.updateRuns?.(data.runs || []);
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));

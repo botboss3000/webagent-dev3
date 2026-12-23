@@ -159,5 +159,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, 0);
+        // A reader holding that card is told it is gone at its next read.
+        let held = vec!["notice:run-1".to_owned()];
+        use webagent_chat_host_storage::HeldNotices;
+        let missing = user.chat_missing_notices("session-1", &held).await.unwrap();
+        assert_eq!(missing, held);
     }
 }
