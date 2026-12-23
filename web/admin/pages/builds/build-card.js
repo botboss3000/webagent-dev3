@@ -4,6 +4,7 @@
 // card-stages.js; builds.js puts the card together.
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {STUCK_SECONDS} from './card-detail.js';
+import {ICONS} from './release-state.js';
 import {short, whole, usual, middle, worrySeconds, RULER_SECONDS} from './card-stages.js';
 
 const el = (tag, className, text) => {
@@ -31,13 +32,24 @@ export function filled(tag, className, write) {
     each(selector, set) { for (const node of faces) for (const part of node.querySelectorAll(selector)) set(part); }};
 }
 
+// The symbol of a strip's tone (release-state.js ICONS), so its color is not the only sign. All flash in step, and a redraw
+// does not restart them.
+const FLASH_MS = 1200;
+export function toneIcon(flash) {
+  const node = el('span', 'tone-icon' + (flash ? ' is-live' : ''));
+  node.setAttribute('aria-hidden', 'true');
+  if (flash) node.style.animationDelay = -Math.round(performance.now() % FLASH_MS) + 'ms';
+  return node;
+}
+
 // Where a task stands, as the brackets after its ID: "(on track)". Its times are in the card.
 const inBrackets = word => '(' + (word === 'Expires in' ? 'waits for its audit' : word.replace(/ (in|for|after)$/, '').toLowerCase()) + ')';
 // The card's strip. `read()` gives stripOf() for now; draw() follows it. The card of a task says its ID (`task`) and where it
-// stands; any other card says its state and the time.
-export function cardStrip(read, task = '') {
+// stands; any other card says its state and the time. A symbol says the tone too; it flashes while something is at work.
+export function cardStrip(read, task = '', flash = false) {
   const root = el('div', 'bc-strip'), first = read();
   const strip = filled('div', 'bc-face', face => {
+    face.append(toneIcon(flash));
     if (task) {
       const title = el('span', 'bc-title');
       title.append(el('strong', '', task), ' ', el('span', 'bc-word'));
@@ -52,6 +64,7 @@ export function cardStrip(read, task = '') {
     const now = read();
     root.dataset.tone = now.tone;
     root.classList.toggle('is-full', now.percent > 93);
+    strip.each('.tone-icon', node => { node.textContent = ICONS[now.tone] || ''; });
     strip.each('.bc-word', node => { node.textContent = task ? inBrackets(now.word) : now.word; });
     strip.each('.bc-time', node => { node.textContent = whole(now.seconds); });
     strip.fill(now.percent);
@@ -188,11 +201,12 @@ function write(node, text) {
 }
 const sentence = text => (text ? text[0].toUpperCase() + text.slice(1) : '');
 
-// What a release that stands aside needs, above its stages. `read()` gives {title, text} for now.
+// Where a task stands or what a release that stands aside needs, above its stages. `read()` gives {title, text} for now, and a
+// {tone} where the box has its own (release-state.js).
 export function asidePart(read) {
   const root = el('div', 'bc-part bc-aside'), body = leaf('', '');
   root.append(body.root);
-  const draw = () => { const now = read(); write(body.value, now.title); write(body.text, now.text); };
+  const draw = () => { const now = read(); if (now.tone) root.dataset.tone = now.tone; write(body.value, now.title); write(body.text, now.text); };
   draw();
   return {root, draw};
 }
@@ -248,10 +262,10 @@ export function queuePart({rows, nameOf, picked, onPick, why, serverNow, health}
   if (last > 0) root.append(tabs(rows.map(item => ({name: item.me ? 'This build' : nameOf(item.job), state: item.me ? 'current' : !item.now ? 'upcoming' : health(item).tone === 'danger' ? 'failed' : 'running',
     progress: item.me || item.now ? health(item).percent : 0})), open, 'Builds in line', index => onPick(index === last ? null : index)).root);
   const now = serverNow(), about = range => clock(now + middle(range));
-  const big = row.me ? (row.from && last > 0 ? 'Starts in ' + inMinutes(row.from) : 'Waiting its turn')
+  const big = row.me ? (why ? 'Held' : row.from && last > 0 ? 'Starts in ' + inMinutes(row.from) : 'Waiting its turn')
     : row.range ? sentence(inMinutes(row.range)) + (row.now ? ' left' : '') : row.now ? 'Building' : 'Waiting';
   const body = leaf(big, row.me ? '' : row.now ? 'building now' : open === 1 && rows[0].now ? 'goes next' : 'in line');
-  body.text.textContent = row.me ? (why ? 'Waits for ' + why + '.' : last > 0 ? (last === 1 ? 'One build goes' : last + ' builds go') + ' first. It starts by itself.' : 'It starts by itself.')
+  body.text.textContent = row.me ? (why ? 'Waits for ' + why + '. It starts by itself.' : last > 0 ? (last === 1 ? 'One build goes' : last + ' builds go') + ' first. It starts by itself.' : 'It starts by itself.')
     : row.now ? (row.to ? 'Done about ' + about(row.to) + '.' : 'No estimate yet.') : row.from && row.to ? 'Starts about ' + about(row.from) + ', done about ' + about(row.to) + '.' : 'No estimate yet.';
   root.append(body.root);
   if (last > 0 && rows.every(item => item.to)) {

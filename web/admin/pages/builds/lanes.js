@@ -38,15 +38,16 @@ export function withAside(data) {
 }
 
 // The lanes that have running or waiting jobs, in a fixed order, each with those jobs in queue order; an inactive
-// lane is left out. A task with a check and a
+// lane is left out. `resting` are open tasks without a live job whose state keeps them in a lane ({row, lane}, release-state.js):
+// they come first. `laneFor(group, job)` may name another lane for a job. A task with a check and a
 // release both live has a chip in each lane; `index` is the task's place in the whole line, null for one that stands aside.
-export function laneRows(groups, isActive) {
-  const rows = LANES.map(lane => ({lane, items: []}));
+export function laneRows(groups, isActive, resting = [], laneFor = (group, job) => laneOf(job).id) {
+  const rows = LANES.map(lane => ({lane, items: resting.filter(item => item.lane === lane.id)}));
   let next = 0;
   for (const group of groups) {
     const index = asideOf(group.main) ? null : next++;
     for (const job of group.jobs) {
-      if (isActive(job)) rows.find(row => row.lane === laneOf(job)).items.push({group, job, index: asideOf(job) ? null : index});
+      if (isActive(job)) rows.find(row => row.lane.id === laneFor(group, job)).items.push({group, job, index: asideOf(job) ? null : index});
     }
   }
   return rows.filter(row => row.items.length);
@@ -64,8 +65,8 @@ export function laneCard(groups, open, isActive) {
   return {group: {...group, main, others: group.jobs.filter(job => job !== main)}, live: isActive(main)};
 }
 
-// The marker of a live job: 'building' (a release at work, flashing green), 'checking' (a check at work, flashing
-// yellow) or 'waiting' (queued, waiting for its audit, or started but held until it gets a resource, solid yellow). Null for every other
+// The marker of a live job: 'building' (a release at work, flashing), 'checking' (a check at work,
+// flashing) or 'waiting' (queued, waiting for its audit, or started but held until it gets a resource, solid yellow). Null for every other
 // status, which keeps its own mark. `snapshot` is the job's step read; without one a started job counts as at work.
 export function markerOf(job, snapshot) {
   if (job?.status === 'queued' || job?.status === 'parked') return 'waiting';

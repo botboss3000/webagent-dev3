@@ -1,7 +1,7 @@
 'use strict';
 import {plainPhase} from './card-detail.js';
 // The Builds page in three parts: NOW (running or waiting jobs), COMING (open broker tasks with no
-// job running or queued) and RECENT (the finished releases, newest first). Pure functions; builds.js draws them.
+// job running or queued) and RECENT (the finished releases of closed tasks, newest first), so an unfinished task is in one part only. Pure functions; builds.js draws them.
 
 const STOPPED = new Set(['failed', 'cancelled', 'stale', 'uncertain', 'interrupted']);
 const FINISHED = status => status === 'completed' || STOPPED.has(status);
@@ -15,11 +15,12 @@ export const isCheck = job => Boolean(job?.check || job?.check_task) || job?.kin
 // Plain names for each kind of broker check, with the feature profile when it is not the default one.
 const CHECK_KINDS = {combined: 'Combined check', check: 'Compile check', test: 'Full test check', ui_test: 'Page test check',
   python_test: 'Broker Python check', clippy: 'Lint check', fmt: 'Format check', dependencies: 'Dependency check',
-  crate: 'Crate compile check', merge_precheck: 'Merge check'};
+  crate: 'Crate compile check', merge_precheck: 'Merge check',
+  compile_ahead: 'Compile ahead of the next build', early_release: 'Early compile and tests', test_group: 'Opt-in test group'};
 export function checkName(job, progress) {
   const kind = job?.check_task || job?.check || progress?.kind;
   const profile = job?.feature_profile || progress?.profile;
-  let name = CHECK_KINDS[kind] || (kind ? String(kind).replaceAll('_', ' ') + ' check' : 'Check');
+  let name = CHECK_KINDS[kind] || (kind && kind !== true ? String(kind).replaceAll('_', ' ') + ' check' : 'Check');
   if (kind === 'test' && (job?.test_filter || progress?.filtered)) name = 'Focused test check';
   if (profile && profile !== 'default') name += ' (' + profile + ' features)';
   return name[0].toUpperCase() + name.slice(1);
@@ -38,9 +39,9 @@ export function splitSections(groups, tasks = [], now = Date.now() / 1000) {
     .map(task => comingRow(task, groups.find(group => group.task_id === task.label), now))
     .sort((a, b) => (b.lastActive || 0) - (a.lastActive || 0));
   // A finished release: the newest finished non-check job of a task with nothing running.
-  const releases = [];
+  const releases = [], open = new Set(coming.map(row => row.label));
   for (const group of groups) {
-    if (group.active) continue;
+    if (group.active || open.has(group.task_id)) continue;
     const release = group.jobs.find(job => !isCheck(job) && FINISHED(job.status));
     if (release) releases.push({group, release, finished: release.finished_at || release.created_at || 0});
   }
@@ -48,7 +49,7 @@ export function splitSections(groups, tasks = [], now = Date.now() / 1000) {
   return {now: live, place, coming, recent: releases};
 }
 
-// One COMING row: what the task changes and where it stands, in plain words.
+// One COMING row: what the task changes and when it last moved; where it stands is release-state.js restState().
 export function comingRow(task, group, now) {
   const scopes = Array.isArray(task.scopes) ? task.scopes : [];
   const modules = scopes.filter(scope => scope.startsWith('module:')).map(scope => scope.slice(7));
@@ -63,24 +64,9 @@ export function comingRow(task, group, now) {
   // A check job's summary is the check's own ("Isolated Cargo check"), not the task's.
   const summary = task.summary || (last && !isCheck(last) ? last.summary : '') || '';
   return {label: task.label, session: task.session || last?.session_name || '', summary,
-    modules, paths, state: comingState(task, last), opened: Number(task.created) || null, lastActive, lastJob, lastActivity,
+    modules, paths, task, opened: Number(task.created) || null, lastActive, lastJob, lastActivity,
     idle: lastActive ? Math.max(0, now - lastActive) : null, dim: lastActive ? now - lastActive > IDLE_DIM_SECONDS : false,
     jobId: last?.job_id || null};
-}
-
-// Where an open task stands, from its broker state and its newest job: a short `word` for its strip and the whole `text`.
-export function comingState(task, last) {
-  if (task.state === 'orphaned') return {tone: 'danger', word: 'Session gone', text: 'Owner stopped sending keep-alives'};
-  if (task.state === 'waiting_install' || task.install_waiting) return {tone: 'progress', word: 'Waiting to install', text: 'Waiting for an install turn'};
-  if (last && STOPPED.has(last.status) && !isCheck(last)) {
-    return {tone: 'danger', word: 'Release failed', text: 'Parked after a failed release' + (last.reason ? ': ' + firstLine(last.reason) : '')};
-  }
-  if (last && isCheck(last) && last.status === 'completed') return {tone: 'success', word: 'Ready to release', text: 'Checks passed, ready to release'};
-  if (last && isCheck(last) && STOPPED.has(last.status)) {
-    return {tone: 'danger', word: 'Check failed', text: 'Last check failed' + (last.reason ? ': ' + firstLine(last.reason) : '')};
-  }
-  if (last && !isCheck(last) && last.status === 'completed') return {tone: 'success', word: 'Released, still open', text: 'Released; not yet closed'};
-  return {tone: 'idle', word: 'Editing', text: 'Editing'};
 }
 
 export function firstLine(text) {
@@ -100,6 +86,10 @@ export function age(seconds) {
 // where it ran. A step left open by an earlier attempt (no seconds) is not shown. Null when there are none.
 export function receiptStages(job) {
   const timings = (job?.phase_timings || []).filter(item => Number.isFinite(item?.seconds));
+  // A check without timed steps is one step: the check itself.
+  if (!timings.length && isCheck(job) && FINISHED(job.status) && Number.isFinite(job.started_at) && Number.isFinite(job.finished_at)) {
+    return {status: job.status, finished_stages: [], detail: {steps: [{id: '1', name: checkName(job), state: job.status === 'completed' ? 'done' : 'failed', seconds: job.finished_at - job.started_at, normal: null, where: ''}]}};
+  }
   if (!timings.length) return null;
   const steps = timings.map((item, index) => ({id: String(index + 1),
     name: plainPhase(item.phase) + (item.reused_from ? ' (reused)' : ''),

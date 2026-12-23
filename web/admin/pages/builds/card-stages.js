@@ -5,6 +5,7 @@
 import {STUCK_SECONDS} from './card-detail.js';
 import {laneOf} from './lanes.js';
 import {parkedView} from './parked.js';
+import {goesLive, heldBy} from './release-state.js';
 
 const STAGES = ['Setup', 'Compile', 'Test', 'Package', 'Go live'];
 const over = status => ['completed', 'failed', 'cancelled', 'stale', 'uncertain', 'interrupted'].includes(status);
@@ -127,7 +128,7 @@ export function place(seconds, range) {
     : Math.min(100, to + (seconds - high) / high * 24);
 }
 
-// The strip's tone (success, warning, danger), its words, the time beside them, how far it is filled (percent) and what
+// The strip's tone (success only for what is finished and live, running, ready, warning, danger, idle), its words, the time beside them, how far it is filled (percent) and what
 // the box on it says. `start` is a waiting build's expected start (expectedStart), `clock` formats a time.
 export function stripOf({job, model, now, start = null, clock}) {
   const check = laneOf(job).id === 'checks', since = job.started_at ?? job.created_at;
@@ -142,15 +143,17 @@ export function stripOf({job, model, now, start = null, clock}) {
   }
   if (job.status === 'queued') {
     const waited = Math.max(0, now - job.created_at), wait = start && [waited + start.in[0], waited + start.in[1]];
-    return strip('warning', 'Waiting', waited, {box: start ? 'starts ' + clock(start.at) : '', percent: place(waited, wait) ?? 8});
+    return strip('warning', heldBy(job) || model.wait?.held ? 'Held' : 'Waiting', waited, {box: start ? 'starts ' + clock(start.at) : '', percent: place(waited, wait) ?? 8});
   }
   if (job.status === 'needs_decision') return strip('danger', 'Needs a decision', model.wait?.since != null ? now - model.wait.since : ran, {box: '', percent: 100});
-  if (job.status === 'completed') return strip('success', 'Done in', ran, {percent: 100});
-  if (over(job.status)) return strip('danger', {cancelled: 'Stopped after', stale: 'Out of date after', uncertain: 'Unsettled after', interrupted: 'Interrupted after'}[job.status] || 'Failed after');
+  if (job.status === 'completed') return strip(goesLive(job) ? 'success' : check ? 'ready' : 'idle', check ? 'Passed in' : 'Done in', ran, {percent: 100});
+  if (job.status === 'cancelled') return strip('idle', 'Stopped after');
+  if (over(job.status)) return strip('danger', {stale: 'Out of date after', uncertain: 'Unsettled after', interrupted: 'Interrupted after'}[job.status] || 'Failed after');
+  if (job.status !== 'running') return strip('idle', 'Status “' + String(job.status).replaceAll('_', ' ') + '” for', ran, {box: '', percent: 0});
   if (model.mode === 'stuck') return strip('danger', 'Probably stuck');
   if (model.mode === 'waiting') return strip('warning', 'On hold');
-  if (check) return strip('warning', 'Checking');
-  return strip('success', range && ran > range[1] ? 'Taking longer' : 'On track');
+  if (check) return strip('running', 'Checking');
+  return strip('running', range && ran > range[1] ? 'Taking longer' : 'On track');
 }
 
 // ── Waiting builds ──

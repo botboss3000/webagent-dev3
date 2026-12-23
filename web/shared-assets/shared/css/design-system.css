@@ -67,6 +67,8 @@
   --success:     #22c55e;  --success-rgb: 34, 197, 94;
   --warning:     #eab308;  --warning-rgb: 234, 179, 8;
   --danger:      #ef4444;  --danger-rgb:  239, 68, 68;
+  --running:     #60a5fa;  /* at work */
+  --ready:       #a78bfa;  /* passed, waits for the next step */
   --signout:     #ef4444;
 
   /* Categorical CHART SERIES hues — data-viz identity colours (admin Dashboard
@@ -239,6 +241,8 @@ body.light-mode {
   --success:     #16a34a;  --success-rgb: 22, 163, 74;
   --warning:     #ca8a04;  --warning-rgb: 202, 138, 4;
   --danger:      #dc2626;  --danger-rgb:  220, 38, 38;
+  --running:     #2563eb;  /* at work */
+  --ready:       #7c3aed;  /* passed, waits for the next step */
   --signout:     #dc2626;
 
   /* Categorical CHART SERIES hues — light-mode twin of the dark set (see the

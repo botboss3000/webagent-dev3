@@ -51,7 +51,12 @@ const card=page=>page.evaluate(()=>{const c=document.querySelector('.task-panel'
 const opened=(page,task)=>page.waitForFunction(id=>document.querySelector('.task-panel')?.dataset.taskId===id,task);
 // Press the middle of what the link shows, with a real mouse or finger.
 async function press(page,selector,phone){
- const point=await page.evaluate(selector=>{const node=document.querySelector(selector);node.scrollIntoView({block:'center'});const r=node.getClientRects()[0];return {x:r.x+r.width/2,y:r.y+r.height/2};},selector);
+ const point=await page.evaluate(async selector=>{
+  // Sections that just opened may still move the page: press only once the link stands still for a few frames.
+  let last='',still=0,at;
+  while(still<5){const node=document.querySelector(selector);node.scrollIntoView({block:'center'});const r=node.getClientRects()[0];at={x:r.x+r.width/2,y:r.y+r.height/2};
+   const now=JSON.stringify(at);still=now===last?still+1:0;last=now;await new Promise(requestAnimationFrame);}
+  return at;},selector);
  if(phone)await page.touchscreen.tap(point.x,point.y);else await page.mouse.click(point.x,point.y);
 }
 let browser;
@@ -66,32 +71,32 @@ try{
   await page.waitForSelector('.qchip[data-job=job-wait]');
   // Chips: the task ID and the time.
   const chips=await page.evaluate(()=>Object.fromEntries([...document.querySelectorAll('.qchip')].map(c=>[c.dataset.job,c.querySelector('.qchip-face').textContent])));
-  assert.match(chips['job-wait'],new RegExp('^'+LONG+'2\\d min$'));
-  assert.match(chips['job-run'],/^isolated-python\d min$/);
-  assert.match(chips['job-done'],/^done-task\d min ago$/);
-  assert.match(chips['task:broker-ability-files'],/^broker-ability-files8\d min$/);
+  assert.match(chips['job-wait'],new RegExp('^‖'+LONG+'2\\d min$'));
+  assert.match(chips['job-run'],/^●isolated-python\d min$/);
+  assert.match(chips['job-done'],/^✓done-task\d min ago$/);
+  assert.match(chips['task:broker-ability-files'],/^○broker-ability-files8\d min$/);
   // The strip: the ID and where it stands, clear of the close button even when it is long.
   await press(page,'.qchip[data-job=job-run]',phone);await opened(page,'isolated-python');
-  assert.equal((await card(page)).strip,'isolated-python (on track)');
+  assert.equal((await card(page)).strip,'●isolated-python (on track)');
   assert.equal(await page.evaluate(()=>document.querySelector('.task-panel .tp-session-link').href),'https://claude.ai/code/session_01Ab');
   await press(page,'.qchip[data-job=job-wait]',phone);await opened(page,LONG);
   await page.waitForSelector('.task-panel .bc-text .task-link');
   const waiting=await card(page);
-  assert.equal(waiting.strip,LONG+' (waiting)');
+  assert.equal(waiting.strip,'‖'+LONG+' (held)');
   assert.equal(waiting.clear,true,'the whole ID and state show beside the close button');
-  assert.match(waiting.text,/pending, task broker-ability-files \(Skill validation\): new releases wait/);
+  assert.match(waiting.text,/Waits for the broker update of task broker-ability-files \(Skill validation\)\. It starts by itself/);
   assert.equal(waiting.own,false,'a card does not link to itself');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'nothing runs past the side');
   // The link stays the same element while the card's times count on, so a slow press still lands.
   assert.equal(await page.evaluate(async()=>{const a=document.querySelector('.bc-text .task-link');await new Promise(r=>setTimeout(r,2300));return a.isConnected&&getComputedStyle(a).textDecorationLine==='underline';}),true);
   await press(page,'.bc-text .task-link',phone);await opened(page,'broker-ability-files');
   const idle=await card(page);
-  assert.equal(idle.strip,'broker-ability-files (editing)');
-  assert.match(idle.text,/Not queued, by Skill validation/);
+  assert.equal(idle.strip,'○broker-ability-files (draft)');
+  assert.match(idle.text,/Kind of build not known yet by Skill validation[\s\S]*Draft/);
   // Links outside the lanes: a finished task, one only the broker still knows, and one with nothing left to show.
   await page.evaluate(()=>{for(const d of document.querySelectorAll('.bq-more details'))d.open=true;});
   await press(page,'.bq-more .task-link[data-task-id=done-task]',phone);await opened(page,'done-task');
-  assert.equal((await card(page)).strip,'done-task (done)');
+  assert.equal((await card(page)).strip,'✓done-task (live)');
   assert.equal(await page.evaluate(()=>document.querySelector('.bq-more .tp-session-link').getAttribute('href')),'/app?session_id=app-done');
   // The page scrolls to it; without motion, so the next press does not land while it still moves.
   await page.waitForFunction(()=>{const top=document.querySelector('.task-panel').getBoundingClientRect().top;return top>=0&&top<innerHeight-100;},null,{timeout:5000});

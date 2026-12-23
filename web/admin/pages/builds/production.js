@@ -47,7 +47,7 @@ export function asJob(release, history = [], now = Date.now() / 1000) {
 export function releaseStrip(release, {job, model}, now) {
   if (release.status === 'awaiting_approval') return {tone: 'warning', word: 'Needs approval', seconds: Math.max(0, now - release.requested_at), box: '', percent: 8, moving: true};
   const strip = stripOf({job, model, now, clock});
-  return release.status === 'denied' ? {...strip, word: 'Denied after', box: ''} : release.status === 'published' ? {...strip, word: 'Released in'} : strip;
+  return release.status === 'denied' ? {...strip, tone: 'danger', word: 'Denied after', box: ''} : release.status === 'published' ? {...strip, word: 'Released in'} : strip;
 }
 
 const el = (tag, className, text) => {
@@ -110,15 +110,14 @@ export function productionReleases({redraw}) {
     return root;
   }
 
-  // The card, in the form of a build's. `dot` gives a live marker; the caller closes it, keeps its fold open and moves the focus.
-  function card(release, {open, dot, onClose, focus, refocus}) {
+  // The card, in the form of a build's. The caller closes it, keeps its fold open and moves the focus.
+  function card(release, {open, onClose, focus, refocus}) {
     const {job, model, at} = facts(release), state = stateOf(release.id), waiting = release.status === 'awaiting_approval', live = isOpen(release);
     const now = () => (live ? Date.now() / 1000 : at), parts = [], line = (className, text) => el('p', className, text);
     const root = el('article', 'build-card task-panel');
     root.dataset.active = String(live);
     root.dataset.task = 'production:' + release.id;
-    const strip = cardStrip(() => releaseStrip(release, {job, model}, now()));
-    if (job.status === 'running') for (const word of strip.root.querySelectorAll('.bc-word')) word.before(dot());
+    const strip = cardStrip(() => releaseStrip(release, {job, model}, now()), '', job.status === 'running');
     parts.push(strip);
     const close = el('button', 'tp-close', '×');
     close.type = 'button';

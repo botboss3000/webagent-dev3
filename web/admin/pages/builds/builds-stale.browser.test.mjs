@@ -64,7 +64,7 @@ try{
   await page.goto(base+'/fixture');
   await until(page,()=>Boolean(document.querySelector('.qchip[data-job="task:task-a"]')),'the open task chip');
   await page.click('.qchip[data-job="task:task-a"]');
-  await until(page,()=>/ready to release/i.test(document.querySelector('#tab-builds').innerText),'the open card');
+  await until(page,()=>/its last check passed/i.test(document.querySelector('#tab-builds').innerText),'the open card');
 
   // The next read hangs: after 15 s it gives up and says so, and the poll after it is still sent.
   mode='hang';
@@ -84,6 +84,8 @@ try{
   assert.match(stale.text,/This list is from .+; the broker has not answered since\. Actions are off until it does\./);
   assert.equal(stale.right<=stale.width+0.5&&stale.scroll<=stale.width,true,'the notice fits ('+(mobile?'phone':'desktop')+')');
 
+  assert.match(await page.evaluate(()=>document.querySelector('.task-panel.is-old .tp-stale').textContent),/^The broker has not answered since\. This is how it stood at /,'the card itself says it is old');
+
   // The network returns and the task has ended: one read at once, the notice goes, and so does its card.
   mode='gone';
   const atOnline=reads;
@@ -91,7 +93,7 @@ try{
   await waitFor(()=>reads>atOnline,'the read on coming online');
   await until(page,()=>!document.querySelector('#tab-builds .bq-stale'),'the fresh answer');
   const after=await text(page);
-  assert.equal(/ready to release/i.test(after),false,'the ended task shows no Ready to release card');
+  assert.equal(/its last check passed/i.test(after),false,'the ended task shows no card');
   assert.equal(await page.evaluate(()=>Boolean(document.querySelector('.qchip[data-job="task:task-a"]'))),false);
   await page.close();
   for(const res of hanging.splice(0))res.destroy();

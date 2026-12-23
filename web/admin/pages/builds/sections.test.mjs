@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {splitSections, checkName, comingState, receiptStages, combinedParts} from './sections.js';
+import {splitSections, checkName, receiptStages, combinedParts} from './sections.js';
 
 const NOW = 1_800_000_000;
 const group = (task, jobs) => {
@@ -54,7 +54,6 @@ test('coming lists open tasks with nothing running, newest activity first, and d
   const ready = parts.coming[0];
   assert.deepEqual(ready.modules, ['backend:chat']);
   assert.equal(ready.paths, 2);
-  assert.equal(ready.state.text, 'Checks passed, ready to release');
   assert.equal(ready.dim, false);
   // Last activity is the newest job's time, not the keep-alive heartbeat; a check's summary is not the task's name.
   assert.equal(ready.lastJob, NOW - 600);
@@ -64,15 +63,6 @@ test('coming lists open tasks with nothing running, newest activity first, and d
   assert.equal(edited.lastActivity, NOW - 120);
   assert.equal(edited.lastActive, NOW - 120);
   assert.equal(parts.coming[1].dim, true);
-  assert.equal(parts.coming[1].state.text, 'Editing');
-});
-
-test('coming states in plain words', () => {
-  assert.equal(comingState({state: 'orphaned'}).text, 'Owner stopped sending keep-alives');
-  assert.equal(comingState({state: 'owned'}, job('x', 'failed', {reason: 'UI tests failed twice: a.mjs\nrest'})).text,
-    'Parked after a failed release: UI tests failed twice: a.mjs');
-  assert.equal(comingState({state: 'owned'}, job('x', 'failed', {operation: 'check', check_task: 'test', reason: 'boom'})).text,
-    'Last check failed: boom');
 });
 
 test('checks are named by kind, with a non-default feature profile', () => {
@@ -114,4 +104,11 @@ test('a combined check lists its parts in request order, the test build after th
       {part: 'compile:live', status: 'passed', seconds: 393.6, where: 'sidekick'}]}).map(part => part.text),
     ['dependencies 33 s ✓', 'test build 389 s ✓', 'compile:default ✓ (by the test build)', 'compile:live 394 s ✓ (sidekick)']);
   assert.deepEqual(combinedParts({check_task: 'check'}), []);
+});
+
+test('a finished release of a task that is still open shows with the open task only', () => {
+  const groups = [group('open', [job('r1', 'completed', {finished_at: NOW - 60})]), group('closed', [job('r2', 'completed', {finished_at: NOW - 50})])];
+  const parts = splitSections(groups, [{label: 'open', state: 'owned', scopes: []}], NOW);
+  assert.deepEqual(parts.coming.map(row => row.label), ['open']);
+  assert.deepEqual(parts.recent.map(item => item.release.job_id), ['r2']);
 });

@@ -113,7 +113,7 @@ function shield(open) {
 
 // Everything the page needs: {dialog, more (the two history sections), load, destroy, label, waiting, find, chip, card}. `redraw` draws the page again.
 export function hostAccess({redraw}) {
-  let page = null, limit = 86400, stopped = false, shownOpen = '', secret = '', before = '';
+  let page = null, good = null, goodAt = 0, limit = 86400, stopped = false, shownOpen = '', secret = '', before = '';
   // What each waiting request's card keeps across redraws: {seconds, allow, ask, busy, message, failed, sent}.
   const states = new Map(), stateOf = id => states.get(id) || states.set(id, {seconds: 3600, allow: 3600}).get(id);
   const recent = section('Recent host actions'), changes = section('File changes outside the checkout');
@@ -279,21 +279,32 @@ export function hostAccess({redraw}) {
     return {root, draw};
   }
   const waiting = () => page?.pending || [];
-  // A request with a card: one that waits, or one just decided here, so its card can say how it went.
-  const find = id => waiting().find(request => request.id === id) || (states.get(id)?.sent && page?.recent?.find(request => request.id === id)) || null;
+  const heardAt = () => (page || !good ? null : goodAt);
+  // The helper lists its newest 50 requests: when the list begins, or null when nothing is cut off.
+  const listedFrom = () => ((good?.recent || []).length < 50 ? null : Math.min(...good.recent.map(request => request.created_at)));
+  // Requests that were approved and have not ended.
+  const going = () => (page?.recent || []).filter(request => ['approved', 'running'].includes(request.state));
+  // The broker updates the helper knows, for the cards of their tasks (release-state.js); null before
+  // the first answer. One failed read keeps the last good answer; heardAt() says when that was, null while it answers.
+  const installs = () => good && [...new Map([...(good.recent || []), ...good.pending].filter(request => request.action === 'broker_install').map(request => [request.id, request])).values()];
+  // A request with a card: one that waits or runs, or one just decided here, so its card can say how it went.
+  const find = id => [...waiting(), ...going()].find(request => request.id === id) || (states.get(id)?.sent && page?.recent?.find(request => request.id === id)) || null;
   // The strip of a request's chip and card: how long it has waited, against the time it has before it expires.
   function strip(request, now) {
-    if (request.state !== 'pending') { const bad = ['failed', 'denied', 'expired', 'cancelled'].includes(request.state); return {tone: bad ? 'danger' : 'success', word: STATES[request.state] || request.state, seconds: Math.max(0, (request.decided_at || now) - request.created_at), box: '', percent: 100}; }
+    if (request.state !== 'pending') {
+      const tone = {done: 'success', running: 'running', approved: 'warning', failed: 'danger', denied: 'danger', expired: 'danger'}[request.state] || 'idle';
+      return {tone, word: STATES[request.state] || request.state, seconds: Math.max(0, (request.decided_at || now) - request.created_at), box: '', percent: 100};
+    }
     const seconds = Math.max(0, now - request.created_at);
     return {tone: 'warning', word: 'Needs approval', seconds, box: '', percent: request.expires_at ? Math.max(8, seconds / (request.expires_at - request.created_at) * 100) : 8};
   }
-  const chip = request => ({jobId: request.id, name: actionName(request.action), marker: 'waiting', health: () => strip(request, Date.now() / 1000)});
+  const chip = request => ({jobId: request.id, name: actionName(request.action), marker: request.state === 'running' ? 'building' : 'waiting', health: () => strip(request, Date.now() / 1000)});
 
   // A request's card, in the form of a build's: what it does, who asks, then the decision.
   function card(request, {onClose, focus}) {
     const kept = stateOf(request.id), view = requestView(request, hostRules()), pending = request.state === 'pending';
     const root = el('article', 'build-card task-panel ha-card'), head = cardStrip(() => strip(request, Date.now() / 1000)), body = el('div', 'bc-body'), titles = el('div', 'tp-titles'), close = el('button', 'tp-close', '×');
-    root.dataset.active = String(pending);
+    root.dataset.active = String(['pending', 'approved', 'running'].includes(request.state));
     root.dataset.task = 'host:' + request.id;
     close.type = 'button';
     close.setAttribute('aria-label', 'Close ' + actionName(request.action));
@@ -366,6 +377,7 @@ export function hostAccess({redraw}) {
       const response = await fetch('/api/v3/admin/host/requests', {credentials: 'same-origin', cache: 'no-store'});
       const data = response.ok ? await response.json() : null;
       page = Array.isArray(data?.pending) ? data : null;
+      if (page) { good = page; goodAt = Date.now() / 1000; }
     } catch { page = null; }
     if (stopped) return;
     const ids = new Set(waiting().map(request => request.id));
@@ -380,11 +392,11 @@ export function hostAccess({redraw}) {
     changes.draw(page?.file_log || [], entry => el('p', '', when(entry.at) + ' · ' + entry.admin + ' · ' + entry.op + ' ' + entry.path + (entry.to ? ' to ' + entry.to : '') + (entry.bytes != null ? ' (' + entry.bytes + ' bytes)' : '')));
     paint();
     // The lanes are drawn again only for news; times count on by themselves.
-    const now = JSON.stringify([page?.pending, page?.windows, page?.file_grants, page?.terminal_grants, page?.window_openers, page?.approvers, !page]);
+    const now = JSON.stringify([page?.pending, page?.windows, page?.file_grants, page?.terminal_grants, page?.window_openers, page?.approvers, !page, going(), installs()?.map(request => [request.id, request.state, request.reverted_by])]);
     if (now !== before) { before = now; redraw(); }
   }
   const timer = setInterval(() => { if (!document.hidden) void load(); }, 15000), ticker = setInterval(() => { if (dialog.open) paint(); }, 1000);
   void load();
-  return {dialog, more: [recent.root, changes.root], load, label, waiting, find, chip, card,
+  return {dialog, more: [recent.root, changes.root], load, label, waiting, going, installs, heardAt, listedFrom, find, chip, card,
     destroy() { stopped = true; secret = password.value = ''; if (dialog.open) dialog.close(); clearInterval(timer); clearInterval(ticker); }};
 }

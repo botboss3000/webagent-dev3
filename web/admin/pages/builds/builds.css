@@ -121,10 +121,15 @@ body.v3-build-active:has(#tab-builds.active) #mobile-back-main-btn::after{conten
 #tab-builds .qchip,#tab-builds .bc-strip{--tone:var(--success);--on-tone:var(--bg-0)}
 #tab-builds :is(.qchip,.bc-strip)[data-tone=warning]{--tone:var(--warning)}
 #tab-builds :is(.qchip,.bc-strip)[data-tone=danger]{--tone:var(--danger)}
-/* A task that is not queued has no fill: gray while edited, else light green, yellow or red by where it stands. */
+/* Green is only for what is finished and live: work under way is blue, what is ready or passed purple, a draft gray. */
 #tab-builds :is(.qchip,.bc-strip)[data-tone=idle]{--tone:var(--fg-3)}
-#tab-builds :is(.qchip,.bc-strip)[data-tone=progress]{--tone:var(--warning)}
-body.light-mode #tab-builds :is(.qchip,.bc-strip):not([data-tone=danger]){--on-tone:var(--fg-1)}
+#tab-builds :is(.qchip,.bc-strip)[data-tone=running]{--tone:var(--running)}
+#tab-builds :is(.qchip,.bc-strip)[data-tone=ready]{--tone:var(--ready)}
+/* The symbol of the tone. It flashes while something is at work. */
+#tab-builds .tone-icon{flex:none;width:1em;text-align:center;font-weight:800;line-height:1}
+#tab-builds .tone-icon.is-live{animation:bq-flash 1.2s ease-in-out infinite}
+@media(prefers-reduced-motion:reduce){#tab-builds .tone-icon.is-live{animation:none}}
+body.light-mode #tab-builds :is(.qchip,.bc-strip):not([data-tone=danger],[data-tone=running],[data-tone=ready]){--on-tone:var(--fg-1)}
 #tab-builds .qchip{position:relative;flex:none;height:24px;padding:0;font:inherit;font-size:.74rem;line-height:1;border:none;border-radius:999px;background:none;color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
 #tab-builds .qchip-face{display:flex;align-items:center;gap:5px;height:100%;padding:0 8px;border-radius:999px;box-sizing:border-box;background:color-mix(in srgb,var(--tone) 24%,var(--bg-elev))}
 #tab-builds .qchip-face.is-fill{position:absolute;inset:0;background:var(--tone);color:var(--on-tone)}
@@ -151,19 +156,14 @@ body.light-mode #tab-builds :is(.qchip,.bc-strip):not([data-tone=danger]){--on-t
 @media(max-width:480px){#tab-builds .qchip-name{max-width:200px}}
 /* The status dot is a small neutral circle by default. */
 #tab-builds .qdot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--fg-4)}
-/* A release at work flashes green, a check at work flashes yellow, and a job that waits is solid yellow. */
+/* In a card's list of jobs: one at work flashes blue, one that waits is solid yellow. */
 #tab-builds .qdot[data-marker]{background:var(--marker)}
-#tab-builds .qdot[data-marker=building]{--marker:var(--success)}
-#tab-builds .qdot:is([data-marker=checking],[data-marker=waiting]){--marker:var(--warning)}
+#tab-builds .qdot:is([data-marker=building],[data-marker=checking]){--marker:var(--running)}
+#tab-builds .qdot[data-marker=waiting]{--marker:var(--warning)}
 #tab-builds .qdot:is([data-marker=building],[data-marker=checking]){animation:bq-flash 1.2s ease-in-out infinite}
 @keyframes bq-flash{50%{opacity:.15}}
 /* Without motion, a ring around the dot says that the job is at work. */
 @media(prefers-reduced-motion:reduce){#tab-builds .qdot:is([data-marker=building],[data-marker=checking]){animation:none;box-shadow:0 0 0 2px var(--bg-elev),0 0 0 3.5px var(--marker)}}
-/* On the colored part a dot takes the color of the words. */
-#tab-builds .is-fill .qdot[data-marker]{--marker:var(--on-tone)}
-/* A job that waits for a decision has a red dot. */
-#tab-builds .qchip:is([data-tone=danger],[data-tone=success],[data-tone=progress]) .qchip-face:not(.is-fill) .qdot:not([data-marker]){background:var(--tone)}
-#tab-builds .qchip .is-fill .qdot:not([data-marker]){background:var(--on-tone)}
 /* The strip chevrons are transparent chip-height arrows laid over the faded edge. */
 #tab-builds .qchev{position:absolute;top:50%;z-index:1;display:none;align-items:center;justify-content:center;width:26px;height:26px;padding:0;margin-top:-13px;font:inherit;font-size:20px;line-height:1;border:none;background:none;color:var(--fg-2);cursor:pointer;-webkit-tap-highlight-color:transparent}
 /* A chevron shows only while its side can still scroll. */
@@ -207,7 +207,6 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .bc-strip{position:relative;height:46px}
 #tab-builds .bc-face{position:absolute;inset:0;display:flex;align-items:center;gap:7px;padding-left:16px;font-size:.92rem;white-space:nowrap;background:color-mix(in srgb,var(--tone) 24%,var(--bg-elev));color:var(--fg-1)}
 #tab-builds .bc-face.is-fill{background:var(--tone);color:var(--on-tone)}
-#tab-builds .bc-face .qdot{width:9px;height:9px}
 #tab-builds .bc-time{font-variant-numeric:tabular-nums}
 #tab-builds .bc-finish{position:absolute;left:57%;width:31%;top:9px;bottom:9px;display:grid;place-items:center;box-sizing:border-box;border:2px solid currentColor;border-radius:7px;font-size:.78rem;line-height:1;font-variant-numeric:tabular-nums}
 @media(max-width:380px){#tab-builds .bc-face{gap:5px;padding-left:12px;font-size:.84rem}#tab-builds .bc-finish{font-size:.74rem}}
@@ -223,8 +222,8 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .bc-tab span{display:block;max-width:132px;margin:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #tab-builds .bc-bar{display:block;height:14px;margin-bottom:6px;border-radius:4px;background:var(--border);overflow:hidden}
 #tab-builds .bc-bar i{display:block;height:100%;background:var(--fg-2)}
-#tab-builds .bc-tab[data-state=current] .bc-bar i{background:var(--card-tone,var(--success))}
-#tab-builds .bc-tab[data-state=running] .bc-bar i{background:var(--success)}
+#tab-builds .bc-tab[data-state=current] .bc-bar i{background:var(--card-tone,var(--running))}
+#tab-builds .bc-tab[data-state=running] .bc-bar i{background:var(--running)}
 #tab-builds .task-panel:has(>.bc-strip[data-tone=warning]){--card-tone:var(--warning)}
 #tab-builds .task-panel:has(>.bc-strip[data-tone=danger]){--card-tone:var(--danger)}
 #tab-builds .bc-tab[data-state=failed] .bc-bar i{background:var(--danger)}
@@ -244,7 +243,7 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds button.bc-step{cursor:pointer;-webkit-tap-highlight-color:transparent}
 #tab-builds .bc-step-bar{display:block;height:26px;border-radius:6px;background:var(--border);overflow:hidden}
 #tab-builds .bc-step-bar i{display:block;height:100%;background:var(--fg-2)}
-#tab-builds .bc-step[data-state=running] i{background:var(--card-tone,var(--success))}
+#tab-builds .bc-step[data-state=running] i{background:var(--card-tone,var(--running))}
 #tab-builds .bc-step:is([data-state=failed],[data-state=stuck]) i{background:var(--danger)}
 #tab-builds .bc-step-name{display:block;min-height:22px;padding-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #tab-builds .bc-step[aria-pressed=true]{color:var(--fg-1);font-weight:700}
@@ -712,4 +711,11 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 
 /* A production release: its chip says its version and state in full, and its notes stand above the stages. */
 #tab-builds .qchip-name.qchip-whole{max-width:none}
-#tab-builds .bq-idle .bc-body{padding-bottom:16px}
+
+/* Where a task stands, in a box with the edge of its tone. */
+#tab-builds .bc-aside[data-tone] .bc-leaf{border-left:4px solid var(--state-tone,var(--fg-3))}
+#tab-builds .bc-aside[data-tone=success]{--state-tone:var(--success)}
+#tab-builds .bc-aside[data-tone=running]{--state-tone:var(--running)}
+#tab-builds .bc-aside[data-tone=ready]{--state-tone:var(--ready)}
+#tab-builds .bc-aside[data-tone=warning]{--state-tone:var(--warning)}
+#tab-builds .bc-aside[data-tone=danger]{--state-tone:var(--danger)}

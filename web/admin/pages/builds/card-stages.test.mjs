@@ -68,12 +68,16 @@ test('the usual finish keeps its place on the strip, and a late build runs past 
 
 test('the strip says how a build is doing', () => {
   const of = (main, snap, start) => { const s = stripOf({job: main, model: model(main, snap), now: NOW, start, clock}); return [s.tone, s.word, s.seconds, s.box]; };
-  assert.deepEqual(of(job(), snapshot()), ['success', 'On track', 700, 'usual 17 to 23']);
-  assert.deepEqual(of(job({started_at: NOW - 1500}), snapshot()), ['success', 'Taking longer', 1500, 'usual 17 to 23']);
+  assert.deepEqual(of(job(), snapshot()), ['running', 'On track', 700, 'usual 17 to 23']);
+  assert.deepEqual(of(job({started_at: NOW - 1500}), snapshot()), ['running', 'Taking longer', 1500, 'usual 17 to 23']);
   assert.deepEqual(of(job(), snapshot({idle_seconds: 1000})).slice(0, 2), ['danger', 'Probably stuck']);
-  assert.deepEqual(of(job({operation: 'check'}), snapshot()).slice(0, 2), ['warning', 'Checking']);
+  assert.deepEqual(of(job({operation: 'check'}), snapshot()).slice(0, 2), ['running', 'Checking']);
   assert.deepEqual(of(job({status: 'failed', finished_at: NOW - 100}), snapshot()).slice(0, 3), ['danger', 'Failed after', 600]);
   assert.deepEqual(of(job({status: 'completed', finished_at: NOW}), {}), ['success', 'Done in', 700, '']);
+  // Green is only for what is finished and live: not for a passed check, nor for a kind or status this page does not know.
+  assert.deepEqual(of(job({operation: 'check', status: 'completed', finished_at: NOW}), {}).slice(0, 2), ['ready', 'Passed in']);
+  assert.deepEqual(of(job({operation: 'moon_deploy', status: 'completed', finished_at: NOW}), {}).slice(0, 2), ['idle', 'Done in']);
+  assert.deepEqual(of(job({status: 'half_done'}), {}).slice(0, 2), ['idle', 'Status “half done” for']);
   const queued = job({status: 'queued', started_at: null});
   assert.deepEqual(of(queued, {}, {in: [300, 500], at: NOW + 400}), ['warning', 'Waiting', 900, 'starts T400']);
   assert.deepEqual(of(queued, {}, null)[3], '');
