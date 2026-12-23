@@ -20,7 +20,7 @@ means no job record or note holds a number. "Receipts" are the 6,722 job records
 | [Automatic settling of uncertain releases](#automatic-settling-of-uncertain-releases) | `uncertain_auto_resolve` | `observe` (records only) | Nothing recorded yet |
 | [Refusing unrecorded checkout edits](#refusing-unrecorded-checkout-edits) | `authorship_gate` | `report` (lists only) | Ready to decide |
 | [Trimming old broker records](#trimming-old-broker-records) | `retention_days` | `0` | Never run |
-| [Build auditors](#build-auditors) | roles in `config/system/build-audit.json` | three of four empty | Off since 12-18 |
+| [Build auditors](#build-auditors) | roles in `config/system/build-audit.json` | **all four assigned** | On again since 12-23, no benefit measured yet |
 | [Broker observe mode](#broker-observe-mode) | `mode: observe` | `enforce` | Replaced |
 | [Old batching](#old-batching) | none; runs only in `mode: observe` | does not run | Replaced |
 | [Compile ahead](#compile-ahead) | `sidekick.compile_ahead` | **`on`** | On, no benefit yet |
@@ -138,14 +138,15 @@ All trial numbers: `work/broker-monitoring/early-release-stage2-trial.md`. How i
 
 | | |
 |---|---|
-| Setting, live value | `config/system/build-audit.json`: `prebuild`, `postbuild` and `second` are empty (off); `docs` has an auditor (on) |
+| Setting, live value | `config/system/build-audit.json`: all four roles have an auditor (on) since 12-23. Releases of local operators (Claude Code, Codex, OpenCode) are audited too |
 | Intent | An agent judges each build before and after it runs. Four fixed rules (path, permission code, test coverage, change size) were recorded beside it to see whether they could replace part of that judgement. No expected number was written down |
 | Measured, fixed rules | 197 audits (`coordination/audit.sqlite`, table `shadow_controls`), last on 12-18. Coverage rule: flagged all 197, agreed with the auditor in 49. Change-size and permission rules: flagged none, agreed in 148. Path rule: flagged 30, of which the auditor also flagged 11 |
 | Measured, auditors | Time added to a build and faults found: not measured here |
-| Why it is off | Switched off by a settings edit on 12-18 (`012308cb`); the reason is not recorded. Three of the four rules gave the same answer every time, so they could not tell good changes from bad. The coverage rule also flags a missing report |
+| Why it was off | Switched off by a settings edit on 12-18 (`012308cb`); the reason is not recorded. The user had it switched on again on 12-23, after `dfb4776e` and `9ef690fa` made it cover local operators |
+| Why the fixed rules fell short | Three of the four rules gave the same answer every time, so they could not tell good changes from bad. The coverage rule also flags a missing report |
 | Cost when on | A release waits for the pre-build auditor, and each audit uses an agent run |
-| Worth another trial if | The rules receive real coverage, change size and change text |
-| Waits for a user decision | Yes, to assign auditors again |
+| Fixed rules worth another trial if | They receive real coverage, change size and change text |
+| Waits for a user decision | No |
 
 Details: `docs/build-audit.md` "Unassigned stages" and "Shadow deterministic controls".
 
