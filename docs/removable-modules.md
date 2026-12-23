@@ -82,6 +82,12 @@ schedule is kept: once unblocked it runs on the next tick, within the 60 s fallb
 on a wake. A missed one-shot then fires once; a recurring one fires once for the missed time
 and continues from its next scheduled time (not the startup rule above, which skips it).
 
+The loop ticks an account's automation again at its next deadline, one second after a change,
+and at most every 60 s otherwise (`webagent_extensions::health::delay`). A deadline the tick
+leaves in the past (due but neither run nor rescheduled) waits one second, so a schedule due
+behind it runs at most one second late; before broker task automation-overdue-wait it waited
+1 ms and re-ticked the account without pause.
+
 Outbound webhooks use HMAC-SHA256 signing and stable delivery IDs. Receiver
 addresses must be public HTTPS destinations, with DNS resolution pinned and
 redirects disabled. External delivery is at-least-once; receivers deduplicate IDs.
