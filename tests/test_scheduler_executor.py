@@ -903,6 +903,23 @@ class FailedTestReportTests(unittest.TestCase):
         with self.assertRaises(ValueError)as raised:
             module.Executor.lint(fake,{"lint_paths":["src/a.rs","src/b.rs","src/c.rs"]},None,None,"fmt",60)
         self.assertIn("(cut: 200 more lines not shown, in src/c.rs)",str(raised.exception))
+    def test_fmt_write_hands_back_only_the_changed_files_it_formatted(self):
+        # #180: rustfmt writes into /output (the source copy is read only); unchanged files are not handed back.
+        with tempfile.TemporaryDirectory()as folder:
+            app=Path(folder)/"v3";out=Path(folder)/"output";(app/"src").mkdir(parents=True);out.mkdir()
+            (app/"src/a.rs").write_text("fn a(){}\n");(app/"src/b.rs").write_text("fn b() {}\n")
+            seen=[]
+            def phase(job,name,kind,source,output,argv,recipe,timeout):
+                seen.append(argv)
+                for p,text in(("src/a.rs","fn a() {}\n"),("src/b.rs","fn b() {}\n")):
+                    (output/"fmt-write"/p).parent.mkdir(parents=True,exist_ok=True);(output/"fmt-write"/p).write_text(text)
+                return ""
+            job={"lint_paths":["src/a.rs","src/b.rs"],"fmt_write":True}
+            log=module.Executor.lint(types.SimpleNamespace(phase=phase),job,app,out,"fmt",60)
+            self.assertEqual(job["fmt_written"],{"src/a.rs":"fn a() {}\n"})
+            self.assertIn("Formatted 1 of 2 changed Rust files: src/a.rs",log)
+            self.assertEqual(seen[0][:2],["sh","-c"]);self.assertEqual(seen[0][4:],["src/a.rs","src/b.rs"])
+            self.assertEqual((app/"src/a.rs").read_text(),"fn a(){}\n")
     def test_crate_packages_names_files_no_package_owns(self):
         import pathlib,tempfile
         with tempfile.TemporaryDirectory()as folder:

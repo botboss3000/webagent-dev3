@@ -576,6 +576,10 @@ _docs_index_spec.loader.exec_module(docs_index)
 TASK_CONTEXT = CONTEXT + release.INSPECTION_CONTEXT
 # Source file types the task draft `file_search` reads. A file outside this set must be
 # read with file_read: silently returning no matches for it would read as "not found".
+# Files one whole-draft search may scan, and how long a literal search may read. The tree held 2,961 files
+# (34 MB) on 2026-12-22, read in 0.1 s; files are read one at a time, so memory stays one file (4 MiB at most).
+TASK_SEARCH_FILE_BOUND = 10000
+TASK_SEARCH_SECONDS = 10
 TASK_SEARCH_SUFFIXES = frozenset({
     ".rs", ".py", ".json", ".md", ".html", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
     ".css", ".scss", ".toml", ".sh", ".yml", ".yaml", ".sql"})
@@ -5770,7 +5774,7 @@ class Broker:
     STEWARD_ACTION_RULES={"resubmit_check":"check_dropped","kick_queue":"queued_idle"}
     # Check job fields a resubmitted check keeps; status, timing, log and results start fresh.
     RESUBMIT_FIELDS=("task_id","user_id","workspace","operation","check_task","check_timeout","check_signature","inputs_sha256",
-        "access_fingerprint","summary","compiler_memory_cap","test_filter","feature_profile","lint_paths","changed_paths",
+        "access_fingerprint","summary","compiler_memory_cap","test_filter","feature_profile","lint_paths","fmt_write","changed_paths",
         "ui_test_selection","python_test_selection","check_source","ownership_id","test_group","test_repeat","test_run_timeout")
 
     def check_key(self,job):
@@ -9509,6 +9513,55 @@ class Broker:
         for member in members:
             self._merge_note_keep(member)  # in a group now: an earlier left-out note no longer applies
         return self._merge_record(head, members, prepared, identity, folder, merged, union, digest, live, precheck)
+
+    def _write_formatted(self, job, root, blob):
+        """Write a check=fmt fmt_write result into the task's own draft (#180): only the task's changed Rust files the
+        check formatted, with the same path checks as an edit. Returns the draft's new snapshot."""
+        allowed = set(job.get("lint_paths") or [])
+        source = root / "v3"
+        done = job["fmt_applied"] = []  # filled as each file lands, so a stop partway names what was written
+        for path, text in sorted((job.get("fmt_written") or {}).items()):
+            if path not in allowed or not isinstance(text, str) or len(text.encode()) > SOURCE_TEXT_LIMIT:
+                raise ValueError("fmt_write result names a file outside this task's changed Rust files: " + str(path)[:200])
+            target = source
+            for part in path.split("/"):
+                if part in ("", ".", "..") or target.is_symlink():
+                    raise ValueError("fmt_write path refused: " + path)
+                target = target / part
+            if target.is_symlink() or not target.is_file():
+                raise ValueError("fmt_write path refused: " + path)
+            replace_bytes(target, text.encode(), target.stat().st_mode & 0o777)
+            done.append(path)
+        job.pop("fmt_written", None)
+        return release.snapshot(root, TASK_CONTEXT, context_digest)
+
+    @staticmethod
+    def _stale_edit_text(job):
+        """'Stopped by edit <request_id> (paths). ' when an accepted edit stopped this check early (#374)."""
+        edit = job.get("stale_edit")
+        if not edit:
+            return ""
+        return "Stopped early by edit %s (%s). " % (edit.get("request_id"), ", ".join(edit.get("paths") or []) or "no path")
+
+    def _stop_stale_checks(self, item, tree, request_id, paths, exclude=None):
+        """Stop this task's running checks whose inputs this accepted edit changed (#374); their result could no
+        longer count. The check ends stale, naming the edit. An edit that leaves the checked inputs identical stops
+        nothing, and releases are never stopped here. Returns the stopped check IDs."""
+        running = [job for job in list(self.jobs.values()) if job.get("operation") == "check"
+                   and job.get("status") == "running" and job.get("job_id") != exclude and self.check_key(job) == item.get("key")
+                   and job.get("inputs_sha256")]
+        if not running:
+            return []
+        now = context_digest(release.snapshot(tree, TASK_CONTEXT, context_digest))[0]
+        stopped = []
+        for job in running:
+            if job["inputs_sha256"] == now or job.get("check_source") == "published":
+                continue
+            job["stale_edit"] = {"request_id": request_id, "paths": list(paths)[:20], "at": time.time()}
+            self.job_cancellations.setdefault(job["job_id"], threading.Event()).set()
+            self._save(job)
+            stopped.append(job["job_id"])
+        return stopped
 
     @staticmethod
     def _changed_since(captured, now):
@@ -13727,7 +13780,7 @@ class Broker:
 
     def cargo_request(self,args,trusted,workspace):
         """Capture under the coordinator lock; compile an isolated copy outside it and attest unchanged inputs."""
-        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts","then_release","intent","requests","part"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
+        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts","then_release","intent","requests","part","fmt_write"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
             raise ValueError("Task-scoped Cargo check arguments required")
         task_id,task=args["task_id"],args["task"];expected=args["expected_inputs_sha256"];timeout=args.get("timeout_seconds",600)
         # Each refusal names the one argument at fault, so the corrected retry is the next call (issue 109).
@@ -13741,6 +13794,10 @@ class Broker:
         source=args.get("source","draft")
         if source not in {"draft","published"}:
             raise ValueError("check source must be draft or published")
+        fmt_write=args.get("fmt_write",False)
+        if type(fmt_write)is not bool:raise ValueError("fmt_write must be true or false")
+        if fmt_write and task!="fmt":raise ValueError("fmt_write applies only to check=fmt")
+        if fmt_write and not self.resources.enabled:raise PermissionError("fmt_write requires enforced resource admission")
         if source=="published" and task!="ui_test":
             raise ValueError("published-source checks are supported only for ui_test (check-only probe)")
         request_id=args.get("request_id")
@@ -13808,6 +13865,7 @@ class Broker:
         if source!="draft":signature+=[{"source":source}]
         if parts:signature+=[{"parts":parts}]
         if then_release:signature+=[{"then_release":True}]
+        if args.get("fmt_write")is True:signature+=[{"fmt_write":True}]
         request_signature=hashlib.sha256(canonical(signature)).hexdigest()
         with self.lock:
             self._incoming_lease(trusted)
@@ -13854,7 +13912,7 @@ class Broker:
                 # on a cache miss instead of failing (12-20, root-split-box check 14ae4859); in-app checks still stop.
                 "dependency_fetch_allowed":bool(trusted.get("local_caller")and self.resources.enabled),"started_at":None if request_id else time.time(),
                 "inputs_sha256":before,"lease_until":time.time()+max((900 if task=="ui_test"else timeout)+120,QUEUED_CHECK_SECONDS if trusted.get("local_caller")is True else 0),"access_fingerprint":trusted["access_fingerprint"],
-                "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"check_parts":parts,"core_part_required":True}if parts else{}),**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
+                "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"check_parts":parts,"core_part_required":True}if parts else{}),**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"fmt_write":True}if fmt_write else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
                 job.update(ownership_id=key,ownership_epoch=ownership_value["epoch"],source_generation=ownership_value["generation"])
             superseded=self._take_check_place(job)
@@ -13866,10 +13924,16 @@ class Broker:
                                      "ownership_epoch":item.get("ownership_epoch"),**({"finish":finish_args}if finish_args else{})}
                 item["then_release"]={"check":job_id,"at":time.time()}
             self.jobs[job_id]=job;self._save(job)
-            item["last_check_job_id"]=job_id
-            item["last_activity_at"]=time.time();item.pop("leftover_notice",None);self._save_work()
             self.check_runs[job_id]=(job,item,root,blob,before,task,timeout,event)
-            self._start_next()
+            item["last_check_job_id"]=job_id
+            item["last_activity_at"]=time.time();item.pop("leftover_notice",None)
+            try:self._save_work()
+            except Exception as error:broker_log("check %s queued; saving the task record failed: %s"%(job_id,scrub(repr(error))[:300]))  # noqa: BLE001
+            # The check is queued and saved from here on: a failure while starting the next job (12-22 check 0eae7c8b
+            # answered "unable to open database file" although it was queued) is logged, and the 60 s tick starts it.
+            # The caller gets the queued answer, so it does not retry and queue a second check.
+            try:self._start_next()
+            except Exception as error:broker_log("check %s queued; starting the next job failed: %s"%(job_id,scrub(repr(error))[:300]))  # noqa: BLE001
         if request_id:
             return {"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":profile,"status":"queued","inputs_sha256":before,"log_excerpt":"",
                     **({"superseded_job_ids":superseded,"superseded_note":"Cancelled this task's older queued check of the same kind; this check took its queue place."}if superseded else{}),
@@ -14069,8 +14133,25 @@ class Broker:
                 # A clean re-merge of a release this check's inputs cannot reach moved the draft
                 # mid-check: the result still counts, on the merged inputs.
                 job["carried_across"]=carried.get("release_task");before=after
+            if status=="completed"and after==before and job.get("fmt_write")and job.get("fmt_written"):
+                try:
+                    # Only while the task is open and still owned at the epoch the check was queued under.
+                    held=self.scheduler.store.get(item.get("key"))if self.scheduler.mode=="enforce"else None
+                    if(item or{}).get("status")!="open"or(self.scheduler.mode=="enforce"and(not held or held.get("epoch")!=job.get("ownership_epoch"))):
+                        raise ValueError("the task is no longer open and owned as when the check was queued")
+                    now=self._write_formatted(job,root,now);after=before=context_digest(now)[0]
+                    stopped=self._stop_stale_checks(item,root,"fmt-write-"+job_id[:8],job.get("fmt_applied")or[],exclude=job_id)
+                    if stopped:log+="Stopped checks this write made stale: "+", ".join(stopped)+".\n"
+                    log+="Written into the draft; its digest is now "+after+".\n"
+                except Exception as error:  # noqa: BLE001 - an ownership read (sqlite) too: the check must still end
+                    # A write that stopped partway changed the draft: read it again so the check ends stale, and say what was written.
+                    try:now=release.snapshot(root,TASK_CONTEXT,context_digest);after=context_digest(now)[0]
+                    except Exception:pass  # noqa: BLE001 - the failure below is reported either way
+                    if job.get("fmt_applied"):log+="Written before the failure: "+", ".join(job["fmt_applied"])+".\n"
+                    status="failed";log+="Formatting was not written into the draft: "+scrub(str(error))[:300]+"\n"
+            job.pop("fmt_written",None)
             if after!=before:status="stale"
-            job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"if status=="completed"else("Task changed during check"+self._changed_since(blob,now)if after!=before else scrub(log)[-600:])))
+            job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"if status=="completed"else(self._stale_edit_text(job)+"Task changed during check"+self._changed_since(blob,now)if after!=before else scrub(log)[-600:])))
             job["rust_tests"]={"status":("passed" if status=="completed" else status) if task=="test" else "not_run","check":task,"feature_profile":job.get("feature_profile","default")}
             job["check_result"]={"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":job.get("feature_profile","default"),"status":status,"inputs_sha256":after,"log_excerpt":scrub(log)[-4096:],
                 **({"test_group_result":job["test_group_result"]}if "test_group_result"in job else{}),
@@ -14870,10 +14951,10 @@ class Broker:
         if name=="build_work"and args.get("action")=="check":
             # The operator entry (buildctl check, broker-cycle): every argument cargo_request takes, parts included
             # (README "Combined checks"; 12-21 --part was refused here while cargo_request accepted it).
-            allowed={"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts","then_release","intent","requests","part"}
+            allowed={"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts","then_release","intent","requests","part","fmt_write"}
             if set(args)-allowed:
                 raise ValueError("Unsupported check arguments: "+", ".join(sorted(set(args)-allowed)))
-            return self.cargo_request({"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{}),**({"parts":args["parts"]}if "parts"in args else{}),**{key:args[key]for key in("then_release","intent","requests","part")if key in args}},trusted,workspace)
+            return self.cargo_request({**({"fmt_write":args["fmt_write"]}if "fmt_write"in args else{}),"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{}),**({"parts":args["parts"]}if "parts"in args else{}),**{key:args[key]for key in("then_release","intent","requests","part")if key in args}},trusted,workspace)
         if name=="build_work"and args.get("action")=="check_release_cancel":
             if set(args)-{"action","task_id"}:raise ValueError("check_release_cancel takes only task_id")
             return self.then_release_cancel(args.get("task_id"),trusted,workspace)
@@ -15131,6 +15212,7 @@ class Broker:
                 matches = []
                 regex_files, unsearched = [], []
                 scanned = skipped = filtered = 0
+                deadline = time.monotonic() + TASK_SEARCH_SECONDS
                 # A path narrows the walk to one file or folder; otherwise every source folder and searchable root file.
                 folders = (scope,) if scope else (
                     "src", "crates", "abilities", "plugins", "tests", "ui", "web", "tools", "docs", "config", "build-service", "services",
@@ -15158,8 +15240,12 @@ class Broker:
                             skipped += 1
                             continue
                         scanned += 1
-                        if scanned > 3000:
-                            raise ValueError("task source search exceeds file bound")
+                        if scanned > TASK_SEARCH_FILE_BOUND:
+                            raise ValueError("task source search exceeds the %d-file bound; narrow path or file_glob"
+                                             % TASK_SEARCH_FILE_BOUND)
+                        if time.monotonic() > deadline:
+                            raise ValueError("task source search stopped after %d seconds; narrow path or file_glob"
+                                             % TASK_SEARCH_SECONDS)
                         if regex:
                             regex_files.append(path)
                             continue
@@ -15505,6 +15591,10 @@ class Broker:
                 else:
                     receipt.update(status="success", reason="checked patch applied")
                     self.scheduler.edited(item,trusted,workspace,request_id)
+                    if isolated:
+                        stopped = self._stop_stale_checks(item, tree, request_id, paths)
+                        if stopped:
+                            receipt["stopped_checks"] = stopped
                 self._save_work()
                 return dict(receipt)
             if name == "v3_build_work":

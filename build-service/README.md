@@ -297,10 +297,15 @@ the live checkout or containers by hand. All commands below run **on the server*
 - `file_search` with a Broker ID takes `query`, `path`, `regex`, `limit`, `file_glob` (published search's rules: `*` crosses `/`, `{a,b}`
   braces) and `full_lines` (1,000 characters of a line instead of 200). A file it could not search (over the limit, binary, unreadable) is
   in `skipped` (the first 20, with `skipped_total`) and in `warning`.
+  A whole-draft search scans at most `TASK_SEARCH_FILE_BOUND` (10,000) searchable files and reads for at most 10 s (12-22: the tree
+  held 2,961 files, 34 MB, read in 0.1 s; files are read one at a time); past either it asks for a narrower `path` or `file_glob`.
 - After a failed release the owner's `file_read` and `file_search` still read the closed task's draft (`draft_state` says it is read only);
   edits need `reopen` first.
 - A path no draft holds (`AGENTS.md`) is refused as outside the broker source tree. `Stale task source inputs` gives the current digest and
-  the files the draft changes; a check that ends stale names the files changed since it was sent. `check=crate` on a crate outside the workspace is refused when it is sent, before any job.
+  the files the draft changes; a check that ends stale names the files changed since it was sent. An accepted edit that changes the draft
+  a running check of the same task is checking stops that check at once (#374): it ends `stale`, its reason starting `Stopped early by
+  edit <request_id> (<paths>)`, and the edit's receipt lists it in `stopped_checks`. An edit that leaves the checked inputs identical
+  stops nothing, and releases are never stopped this way. `check=crate` on a crate outside the workspace is refused when it is sent, before any job.
 - A refused `suspend` names the job that blocks it and the call that clears it. While a task is suspended and unedited, the message that a
   release changed the same lines is posted passively: `notes` shows it, no chat is woken.
 - `build_work status` takes `target_task_id` as `task_id`. `detail=log` takes `offset` -1 for the last page (`last_page_offset` on earlier
@@ -919,6 +924,12 @@ Compiler checking, test compilation, test execution and release compilation use 
 Local operators may explicitly request compiler_memory_cap=4026531840 for checks or coordinated releases. Only engine compile_test/compile_release phases use it; runtime tests and publication retain their normal profiles. Admission retains the configured host reserve and requires actual kernel memory.max readback and zero swap allowance before compiler execution. Receipts record requested/observed cap, recipe, container identity, peak and OOM counters. Any OOM is a failed check and cannot calibrate successful memory history. Omission preserves normal uncapped behavior.
 
 Test checks may supply test_filter (in-app callers when resource admission is enforced; local operators always) as an ASCII Rust unit-name substring (letters, digits, underscore, colon; maximum 160 characters), or up to 16 comma-separated names run side by side: when every name is a test path (contains `::`, as `failing_tests` gives them) they match exactly, otherwise each name matches as a substring, so bare test function names work. A list failure is rerun alone before it counts. A filter that matches no test fails the check, and other check kinds refuse a filter. It selects runtime tests and enables nocapture for bounded diagnosis, never arbitrary Cargo arguments. The filter is bound to the idempotency signature and public receipt; omitted filters retain full-test behavior.
+
+check=fmt with `fmt_write: true` (`buildctl check --check fmt --fmt-write`, #180) runs rustfmt without `--check` on the check's copy and,
+when the draft is unchanged at the end, writes the formatted text of the task's own changed Rust files (`lint_paths`, nothing else)
+into the caller's draft; the log names the files and the draft's new digest, and the check's result counts for that digest. A
+check queued and saved answers `queued` even when starting the next job then fails (12-22 check 0eae7c8b answered "unable to open
+database file"); the failure is logged and the 60 s tick starts it, and a retry with the same `request_id` returns the same job.
 
 check=fmt runs `rustfmt --edition 2021 --check` and check=clippy runs `cargo clippy --locked --offline --tests --message-format=short` in the compiler image, under enforced resource admission. The workspace is not rustfmt- or Clippy-clean, so both report and fail only on findings in the Rust files the task changed against its baseline (`lint_paths`, bound to the receipt and verification certificate). Findings elsewhere, including files rustfmt reaches through `mod`, are ignored; compile errors and rustfmt parse errors fail the check.
 

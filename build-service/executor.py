@@ -2166,7 +2166,8 @@ class Executor:
         application=source/"v3";before=self.runner.execution_source_digest(source);start=time.monotonic()
         waited=job.get("admission_wait_seconds",0);left=lambda:Executor.budget_left(job,timeout,start,waited)
         binding=None;key=None
-        if task!="dependencies":
+        # fmt_write's result is the formatted text it hands back, which a reused certificate does not carry.
+        if task!="dependencies"and not job.get("fmt_write"):
             binding=self.verification_binding(job,blob,task,profile);key,cached=self.cached_check_result(binding)
             job["verification_cache"]={"decision":"hit"if cached else"miss","key":key,"reason":"exact_source_recipe_profile_and_fixture_binding"if cached else"no_completed_matching_certificate"}
             if cached:
@@ -2176,7 +2177,7 @@ class Executor:
         if task in LINT_TASKS:
             log=self.lint(job,application,output,task,timeout)
             if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
-            self.record_check_result(job,binding,key,log)
+            if key is not None:self.record_check_result(job,binding,key,log)
             return log
         # K5 (12-20): a full test check headed for the sidekick runs its offline dependency step under its own
         # component, not the server's single check slot (engine-check): check 582ebfb3 waited 145 s there for another
@@ -2835,6 +2836,19 @@ class Executor:
         if not paths:return "No changed Rust files in this task; nothing to "+task+".\n"
         start=time.monotonic();log="";waited=job.get("admission_wait_seconds",0)
         left=lambda:max(1,Executor.budget_left(job,timeout,start,waited))
+        if task=="fmt"and job.get("fmt_write"):
+            # #180: format each of the task's own changed files from stdin (so rustfmt follows no `mod` into other files)
+            # into /output, as the source copy is mounted read only; the broker writes the changed ones into the draft.
+            formatted=output/"fmt-write";shutil.rmtree(formatted,ignore_errors=True)
+            script='set -e\nfor f; do mkdir -p "/output/fmt-write/$(dirname "$f")"; rustfmt --edition 2021 --emit stdout < "/build/$f" > "/output/fmt-write/$f"; done\n'
+            self.phase(job,"fmt","engine",application,output,["sh","-c",script,"fmt-write",*paths],"engine:rust1.90:fmt",left())
+            written={}
+            for p in paths:
+                body=(formatted/p).read_bytes()
+                if body and body!=(application/p).read_bytes():written[p]=body.decode()
+            job["fmt_written"]=written
+            return log+("Formatted "+str(len(written))+" of "+str(len(paths))+" changed Rust files: "+", ".join(sorted(written))
+                        if written else"No formatting changes in this task's "+str(len(paths))+" changed Rust files")+".\n"
         if task=="fmt":argv=["rustfmt","--edition","2021","--check",*paths];phase="fmt";recipe="engine:rust1.90:fmt"
         elif task=="crate":
             log=self.dependencies(job,application,output,prepare=fetch_allowed(job),timeout=min(timeout,600))
@@ -2886,7 +2900,7 @@ class Executor:
         if len(mine)>400:
             dropped=sorted({line.split(":",1)[0].removeprefix("Diff in /build/")for line in mine[400:]if line.startswith(("Diff in ",)+tuple(paths))})
             cut="\n(cut: "+str(len(mine)-400)+" more lines not shown, in "+", ".join(dropped[:20])+")"
-        if mine:raise ValueError(task+" findings in this task's changed Rust files:\n"+"\n".join(mine[:400])+cut+("\nApply these exact changes with file_edit; rustfmt never rewrites draft files here." if task=="fmt"else""))
+        if mine:raise ValueError(task+" findings in this task's changed Rust files:\n"+"\n".join(mine[:400])+cut+("\nApply these exact changes with file_edit, or run check=fmt with fmt_write true to write them into the draft." if task=="fmt"else""))
         return log+"No "+task+" findings in this task's "+str(len(paths))+" changed Rust files.\n"
     @staticmethod
     def file_sha256(path):
