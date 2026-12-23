@@ -220,6 +220,37 @@ pub fn settle_cut_off_writes<A: tool_execution::ActionCatalog>(run: &mut Value) 
         tools::retry_guard::record(run, &name, &pending["arguments"], call_id, None, &retry);
     }
 }
+/// Restart recovery: parallel reads the restart cut off are requested again, since running a
+/// read twice is safe. Writes are left alone ([`settle_cut_off_writes`]).
+pub fn requeue_cut_off_reads<A: tool_execution::ActionCatalog>(run: &mut Value) {
+    for item in run["batch"].as_array_mut().into_iter().flatten() {
+        if item["state"] == "executing"
+            && A::is_read(item["pending"]["name"].as_str().unwrap_or(""))
+        {
+            item["state"] = json!("requested");
+            item["pending"]["state"] = json!("requested");
+        }
+    }
+}
+/// Completes a call that had to give way to a user message but found no room in the background
+/// list: a read is reported as stopped, a write as outcome unknown, which the repeat guard
+/// records. Left executing, the call would keep the run from ever moving on.
+fn settle_undetached<A: tool_execution::ActionCatalog>(run: &mut Value, index: usize) {
+    let pending = run["batch"][index]["pending"].clone();
+    let name = pending["name"].as_str().unwrap_or("");
+    let result = if A::is_read(name) {
+        json!({"status":"error","error_kind":"interrupted","output":
+            "Stopped so you can read the user's message: too many background calls are running \
+             to continue this one there. It returned no data; call it again if you still need it."})
+    } else {
+        let retry = A::retry(name);
+        let call_id = pending["call_id"].as_str().unwrap_or("");
+        tools::retry_guard::record(run, name, &pending["arguments"], call_id, None, &retry);
+        tools::retry_guard::outcome_unknown(&retry)
+    };
+    run["batch"][index]["result"] = result;
+    run["batch"][index]["state"] = json!("done");
+}
 /// Settle parallel writes cut off by a stop, restart or revocation, or still held as
 /// uncertain. A high-risk write is
 /// held for review; any other write completes as "outcome unknown", which the repeat guard
@@ -316,6 +347,17 @@ impl<
                 .background_detach_record(&probe, &pending["arguments"], Value::Null)
                 .await?
             else {
+                if let Some(token) = tokens.remove(&handle) {
+                    token.cancel();
+                }
+                if !A::is_read(&name) {
+                    // Only this call: the ledger must not call the others interrupted.
+                    probe["batch"] = Value::Null;
+                    app.actions
+                        .interrupt_run(app.store.records(), &probe)
+                        .await?;
+                }
+                settle_undetached::<A>(&mut current, idx);
                 continue;
             };
             let call_id = pending["call_id"].as_str().unwrap_or("").to_owned();
@@ -999,7 +1041,62 @@ impl<
             app.save(&mut run).await?;
             return Ok(());
         }
-        Ok(())
+        // Nothing to start, to wait for or to finish: reported as success, the step would repeat
+        // at once and without end. As a failure it goes through recovery and its retry limit.
+        Err(anyhow!("Parallel tool calls are marked running, but nothing is running them"))
+    }
+}
+#[cfg(test)]
+mod cut_off_tests {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct Catalog;
+    impl tool_execution::ActionCatalog for Catalog {
+        type Protection = String;
+        fn supported(_: &str) -> bool {
+            false
+        }
+        fn default_protection(_: &str) -> Option<String> {
+            None
+        }
+        fn is_read(name: &str) -> bool {
+            name == "file_read"
+        }
+    }
+
+    fn executing() -> Value {
+        json!({"batch":[
+            {"state":"executing","pending":{"id":"p1","call_id":"c1","name":"file_write",
+                "arguments":{"path":"a"},"state":"executing"}},
+            {"state":"executing","pending":{"id":"p2","call_id":"c2","name":"file_read",
+                "arguments":{"path":"b"},"state":"executing"}}
+        ]})
+    }
+
+    #[test]
+    fn only_cut_off_reads_are_requested_again() {
+        let mut run = executing();
+        requeue_cut_off_reads::<Catalog>(&mut run);
+        assert_eq!(run["batch"][0]["state"], "executing");
+        assert_eq!(run["batch"][1]["state"], "requested");
+        assert_eq!(run["batch"][1]["pending"]["state"], "requested");
+        let mut single = json!({"batch":null});
+        requeue_cut_off_reads::<Catalog>(&mut single);
+        assert_eq!(single, json!({"batch":null}));
+    }
+
+    #[test]
+    fn calls_without_room_in_the_background_list_are_settled() {
+        let mut run = executing();
+        settle_undetached::<Catalog>(&mut run, 0);
+        settle_undetached::<Catalog>(&mut run, 1);
+        assert_eq!(run["batch"][0]["state"], "done");
+        assert_eq!(run["batch"][0]["result"]["error_kind"], "outcome_unknown");
+        assert_eq!(run["batch"][1]["state"], "done");
+        assert_eq!(run["batch"][1]["result"]["error_kind"], "interrupted");
+        let key = tools::retry_guard::key("file_write", &json!({"path":"a"}));
+        assert_eq!(run["retry_guard"]["actions"][key]["state"], "uncertain");
     }
 }
 #[cfg(test)]

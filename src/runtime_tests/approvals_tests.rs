@@ -1540,6 +1540,148 @@ async fn switching_waiting_parallel_writes_to_auto_runs_without_approval() {
     assert_eq!(after["batch"][1]["state"], "done");
 }
 
+/// A loop that dies while a parallel turn has a write and a read open: recovery settles the
+/// write and requests the read again, so the run reaches its next model step. The read used to
+/// stay marked as running, and every step ended at once without changing anything.
+#[tokio::test]
+async fn a_write_and_a_read_cut_off_together_reach_the_next_model_step() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixListener;
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let _ = session_mode_set(
+        State(app.clone()),
+        Path(sid.clone()),
+        Json(SessionModeBody {
+            mode: "auto".into(),
+            expected_revision: Some(0),
+            confirm_write: true,
+        }),
+    )
+    .await
+    .unwrap();
+    activate_codebase(&app, &sid).await;
+    let id = queued(&app, &sid).await;
+    let mut run = app.run(&id).await.unwrap();
+    run["phase"] = json!("tools");
+    run["loaded_abilities"] = json!(["codebase_admin"]);
+    run["calls"] = json!([
+        {"type":"function_call","call_id":"cut-write","name":"file_write",
+            "arguments":json!({"path":"/workspaces/cut-off/a","content":"value"}).to_string()},
+        {"type":"function_call","call_id":"cut-read","name":"file_list",
+            "arguments":json!({"path":"read"}).to_string()}
+    ]);
+    for call in run["calls"].as_array().unwrap().clone() {
+        run["input"].as_array_mut().unwrap().push(call);
+    }
+    app.save(&mut run).await.unwrap();
+    let policy = current_workflow_policy(&app).await.unwrap();
+    let access = app
+        .store
+        .live_access(app.store.current_user_id(), "shared_default")
+        .await
+        .unwrap();
+    let listener = UnixListener::bind(&app.tool_socket).unwrap();
+    running(&app, &id, "before-crash").await;
+    let step = {
+        let (app, id) = (app.clone(), id.clone());
+        let (policy, access) = (policy.clone(), access.clone());
+        tokio::spawn(async move {
+            let guard = app.gate.lock().await;
+            let run = app.run(&id).await.unwrap();
+            let cancel = CancellationToken::new();
+            parallel_batch::execute_parallel_batch(
+                &app,
+                &id,
+                "before-crash",
+                &cancel,
+                &policy,
+                &access,
+                run,
+                guard,
+            )
+            .await
+        })
+    };
+    // Both calls are saved as running before either starts. The write excludes the read, so
+    // one of them reaches the worker, which never answers; then the loop dies.
+    let open = tokio::time::timeout(TEST_TIMEOUT, listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    step.abort();
+    let _ = step.await;
+    drop(open);
+    let cut = app.run(&id).await.unwrap();
+    assert_eq!(cut["batch"][0]["state"], "executing");
+    assert_eq!(cut["batch"][1]["state"], "executing");
+    recover(&app, true).await.unwrap();
+    let recovered = app.run(&id).await.unwrap();
+    assert_eq!(recovered["status"], "queued");
+    assert_eq!(recovered["batch"][0]["state"], "done");
+    assert_eq!(
+        recovered["batch"][0]["result"]["error_kind"],
+        "outcome_unknown"
+    );
+    assert_eq!(recovered["batch"][1]["state"], "requested");
+    // Only the read is sent again.
+    let worker = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["arguments"]["path"], "read");
+        let reply = json!({"id":request["id"],"status":"success","output":"read completed"});
+        let reply = test_rpc_reply(&request, reply);
+        reader
+            .get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+    });
+    running(&app, &id, "after-crash").await;
+    for _ in 0..2 {
+        let guard = app.gate.lock().await;
+        tokio::time::timeout(
+            TEST_TIMEOUT,
+            parallel_batch::execute_parallel_batch(
+                &app,
+                &id,
+                "after-crash",
+                &CancellationToken::new(),
+                &policy,
+                &access,
+                app.run(&id).await.unwrap(),
+                guard,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    }
+    worker.await.unwrap();
+    let done = app.run(&id).await.unwrap();
+    assert_eq!(done["phase"], "model");
+    assert_eq!(done["call_index"], 2);
+    // A call marked as running that nobody runs ends the step with an error, never silently.
+    let mut stuck = done;
+    stuck["batch"] = cut["batch"].clone();
+    let guard = app.gate.lock().await;
+    let cancel = CancellationToken::new();
+    let step = parallel_batch::execute_parallel_batch(
+        &app,
+        &id,
+        "after-crash",
+        &cancel,
+        &policy,
+        &access,
+        stuck,
+        guard,
+    );
+    assert!(step.await.is_err());
+}
+
 #[tokio::test]
 async fn parallel_batch_overflow_queues_reads_despite_legacy_reject() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

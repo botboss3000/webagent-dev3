@@ -1209,6 +1209,9 @@ impl<
                             None => {}
                         }
                         super::batch::settle_cut_off_writes::<A>(&mut run);
+                        // The look-ups beside those writes run again; left executing, no step
+                        // would start or finish them and the run would never move on.
+                        super::batch::requeue_cut_off_reads::<A>(&mut run);
                         let review = false;
                         let name = run["pending"]["name"].as_str().unwrap_or("").to_owned();
                         let permitted = resume
@@ -1268,14 +1271,7 @@ impl<
                         if run["pending"]["state"] == "executing" {
                             run["pending"]["state"] = json!("requested");
                         }
-                        if let Some(items) = run["batch"].as_array_mut() {
-                            for item in items {
-                                if item["state"] == "executing" {
-                                    item["state"] = json!("requested");
-                                    item["pending"]["state"] = json!("requested");
-                                }
-                            }
-                        }
+                        super::batch::requeue_cut_off_reads::<A>(&mut run);
                         // Keep a recorded failure visible while the run retries. A clean
                         // resume clears the pause note, so the restart leaves no trace.
                         if !resume {
