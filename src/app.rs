@@ -808,11 +808,16 @@ async fn serve_loop(app: App, lock: Option<std::fs::File>, stop: CancellationTok
     webagent_engine::partition::set_member_owner(&owner);
     // MEMORY-BOUND M1b: this loop process's automatic release of kept free memory (off unless
     // the storage settings switch it on; one task per process).
-    tokio::spawn(api::release_memory_automatically(stop.clone()));
-    webagent_issue_reporting::system::spawn(webagent_configuration::paths::state());
+    tokio::spawn(webagent_issue_reporting::system::system_task(
+        api::release_memory_automatically(stop.clone()),
+    ));
+    webagent_issue_reporting::system::spawn(
+        webagent_configuration::paths::state(),
+        webagent_store_host::issue_consent::consent(app.store.clone()),
+    );
     // SLOT-COUNTERS: this loop's slot counters reach the Capacity answer every 10 s.
     let counters = (app.store.clone(), owner.clone(), stop.clone());
-    tokio::spawn(async move {
+    tokio::spawn(webagent_issue_reporting::system::system_task(async move {
         let (store, owner, stop) = counters;
         loop {
             if let Err(error) = store.record_loop_counters(member, &owner).await {
@@ -823,7 +828,7 @@ async fn serve_loop(app: App, lock: Option<std::fs::File>, stop: CancellationTok
                 _ = tokio::time::sleep(Duration::from_secs(10)) => {}
             }
         }
-    });
+    }));
     // This loop's earlier process is gone: the run places it held go back (start-up recovery
     // queues its runs again).
     app.store.release_places_of_loop(member.index).await?;
@@ -963,28 +968,49 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
     ));
     #[cfg(feature = "administrator")]
     let administrator_watch = tokio::spawn(futures_util::FutureExt::boxed(
-        administrator_services::watch(app.clone()),
+        webagent_issue_reporting::system::system_task(administrator_services::watch(app.clone())),
     ));
-    tokio::spawn(crate::phase3_api::sweep_browser_folders(app.clone()));
-    tokio::spawn(api::storage_cleanup::service(app.clone()));
+    tokio::spawn(webagent_issue_reporting::system::system_task(
+        crate::phase3_api::sweep_browser_folders(app.clone()),
+    ));
+    tokio::spawn(webagent_issue_reporting::system::system_task(
+        api::storage_cleanup::service(app.clone()),
+    ));
     tokio::spawn(api::mail::service(app.clone()));
-    tokio::spawn(api::loop_stall::service(app.clone()));
+    tokio::spawn(webagent_issue_reporting::system::system_task(
+        api::loop_stall::service(app.clone()),
+    ));
     tokio::spawn(crate::access_jobs::tier_end_service(app.clone()));
     tokio::spawn(api::embed::widget_trial_service(app.clone()));
     #[cfg(all(unix, feature = "server-bins"))]
     tokio::spawn(crate::billing::service(app.clone()));
     #[cfg(unix)]
-    tokio::spawn(api::host_admin::watch(app.clone()));
+    tokio::spawn(webagent_issue_reporting::system::system_task(
+        api::host_admin::watch(app.clone()),
+    ));
     // The production watch reaches the root host helper over a Unix socket.
     #[cfg(unix)]
-    tokio::spawn(api::host_admin::production_watch(app.clone()));
+    tokio::spawn(webagent_issue_reporting::system::system_task(
+        api::host_admin::production_watch(app.clone()),
+    ));
     // The build audit watch starts the auditor chats the build broker asks for.
     #[cfg(all(unix, feature = "administrator"))]
-    tokio::spawn(api::audit_watch::watch(app.clone()));
-    tokio::spawn(api::supply_chain::watch(app.clone()));
-    tokio::spawn(api::watch_memory(app.clone()));
-    webagent_issue_reporting::system::spawn(webagent_configuration::paths::state());
-    tokio::spawn(api::release_memory_automatically(app.stop.clone()));
+    tokio::spawn(webagent_issue_reporting::system::system_task(
+        api::audit_watch::watch(app.clone()),
+    ));
+    tokio::spawn(webagent_issue_reporting::system::system_task(
+        api::supply_chain::watch(app.clone()),
+    ));
+    tokio::spawn(webagent_issue_reporting::system::system_task(
+        api::watch_memory(app.clone()),
+    ));
+    webagent_issue_reporting::system::spawn(
+        webagent_configuration::paths::state(),
+        webagent_store_host::issue_consent::consent(app.store.clone()),
+    );
+    tokio::spawn(webagent_issue_reporting::system::system_task(
+        api::release_memory_automatically(app.stop.clone()),
+    ));
     let shutdown = app.clone();
     serve_http(listener, router(app.clone()), async move {
         let mut signal = webagent_platform::signal::terminate().expect("signal handler");

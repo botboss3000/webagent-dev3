@@ -54,7 +54,6 @@
     "config/system/*.settings.json",
     "config/system/build-audit.json",
     "config/system/capacity.json",
-    "config/system/issue-intake.json",
     "config/system/logging.json",
     "config/ui/*.json",
     "config/web/*.json",

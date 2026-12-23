@@ -84,7 +84,8 @@ impl From<anyhow::Error> for ApiError {
 }
 
 /// Middleware: a request answered 500 is filed as a detected issue by its route template and
-/// error type, never its concrete path or content (docs/issue-reporting.md, "System failures").
+/// error type, never its concrete path or content, for the account sign-in noted; whether it
+/// counts is decided at filing (docs/issue-reporting.md, "System failures").
 pub async fn file_server_errors(
     request: axum::extract::Request,
     next: axum::middleware::Next,
@@ -94,14 +95,14 @@ pub async fn file_server_errors(
         .extensions()
         .get::<axum::extract::MatchedPath>()
         .map(|path| path.as_str().to_owned());
-    let (response, error_type, administrator) =
+    let (response, error_type, owner) =
         webagent_issue_reporting::system::with_request(next.run(request)).await;
     if response.status() == StatusCode::INTERNAL_SERVER_ERROR {
         webagent_issue_reporting::system::report_http_500(
             &method,
             route.as_deref().unwrap_or("(no matched route)"),
             error_type.as_deref().unwrap_or("unknown"),
-            administrator,
+            owner,
         );
     }
     response

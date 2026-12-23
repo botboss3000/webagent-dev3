@@ -3,15 +3,22 @@
 //! the host results the app already reads. The failing code calls [`report`], which only
 //! queues; one task per process ([`spawn`]) files the queue every few minutes through
 //! [`Issues::file_detected`], so filing never blocks or fails the thing that failed.
+//!
+//! Whose failure it is decides whether it counts ([`counts`]): the system's own and an
+//! administrator's always; another account's only while it has Issue Reporting on, asked
+//! through the [`Consent`] check at filing time. The account stays in memory only: it never
+//! reaches a stored entry, an occurrence or a log line.
 use crate::{Detected, Issues};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::future::Future;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-/// Distinct keys held between flushes (repeats only count); new keys past it are dropped.
+/// Distinct keys held between flushes (repeats only count; accounts' keys at most half);
+/// new keys past it are dropped.
 const QUEUE_LIMIT: usize = 256;
 /// Seconds between flushes.
 const FLUSH_SECONDS: u64 = 300;
@@ -25,6 +32,28 @@ pub const WARNINGS_PER_DAY: u32 = 20;
 /// request is filed by route instead ([`report_http_500`]).
 const UNCOUNTED_TARGETS: [&str; 2] = ["webagent_issue_reporting", "webagent_host_core::error"];
 
+/// Whose failure a report is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Owner {
+    /// The app's own work, with no account involved.
+    System,
+    /// A signed-in administrator's work.
+    Administrator,
+    /// Another account's work, on `agent` when known. Held in memory only.
+    Account {
+        account: String,
+        agent: Option<String>,
+    },
+}
+
+/// Whether `account` has Issue Reporting on, for `agent` when given (else for any agent), as
+/// the store reads it. An error counts as off.
+pub type Consent = Arc<
+    dyn Fn(String, Option<String>) -> Pin<Box<dyn Future<Output = anyhow::Result<bool>> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// One failure to file. `place` and `cause` make its key ([`Detected`]); neither may hold
 /// message text, arguments, user names or user file paths.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +65,7 @@ pub struct Report {
     pub place: String,
     pub cause: String,
     pub meta: Value,
+    pub owner: Owner,
 }
 
 static QUEUE: Mutex<VecDeque<(Report, usize)>> = Mutex::new(VecDeque::new());
@@ -44,53 +74,77 @@ static TEMPORARY: Mutex<BTreeMap<String, (u64, u32)>> = Mutex::new(BTreeMap::new
 /// Warning lines per call site: the UTC day and its count.
 static WARNINGS: Mutex<BTreeMap<String, (u64, u32)>> = Mutex::new(BTreeMap::new());
 
-/// The live setting that lets failures of every account in (docs/issue-reporting.md,
-/// "System failures"). Off until the user decides.
-const SETTINGS: &str = "config/system/issue-intake.json";
-const SETTINGS_LIMIT: u64 = 4 * 1024;
-/// The setting as last read (at start and each flush).
-static ALL_ACCOUNTS: AtomicBool = AtomicBool::new(false);
-
-/// What the request being answered noted: its error type and whether a signed-in
-/// administrator made it.
+/// What the request being answered noted: its error type and who made it.
 #[derive(Default)]
 struct RequestNote {
     error_type: Option<String>,
-    administrator: bool,
+    owner: Option<Owner>,
 }
 
 tokio::task_local! {
     /// Set while the intake files, so its own log lines are never counted.
     static FILING: ();
-    /// The request being answered, for [`report_http_500`].
+    /// The request being answered, for [`report_http_500`] and its log lines.
     static REQUEST: std::cell::RefCell<RequestNote>;
+    /// Whose work this task does, for its log lines ([`with_owner`], [`note_work_owner`]).
+    static WORK: std::cell::RefCell<Option<Owner>>;
 }
 
-/// Whether `all_accounts` is on in the live setting; off when the file is missing or invalid.
-fn read_all_accounts() -> bool {
-    webagent_configuration::live::json(SETTINGS, SETTINGS_LIMIT, |value| {
-        if value["schema_version"] != 1 || !value["all_accounts"].is_boolean() {
-            anyhow::bail!(
-                "issue-intake.json needs schema_version 1 and all_accounts true or false"
-            );
-        }
-        Ok(())
+/// The one rule: whether a failure of `owner` counts. The system's and an administrator's
+/// always do; an account's only when `consent` answers yes now. An unreadable answer is no.
+pub async fn counts(owner: &Owner, consent: &Consent) -> bool {
+    match owner {
+        Owner::System | Owner::Administrator => true,
+        Owner::Account { account, agent } => consent(account.clone(), agent.clone())
+            .await
+            .unwrap_or(false),
+    }
+}
+
+/// The owner of `run`'s work: an administrator's run, else its requester on its agent. None
+/// when the run names no requester (it cannot be matched, so it is not counted).
+pub fn run_owner(run: &Value) -> Option<Owner> {
+    if run["task_admin"] == true {
+        return Some(Owner::Administrator);
+    }
+    let account = run["requester_user_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())?;
+    Some(Owner::Account {
+        account: account.to_owned(),
+        agent: run["agent_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
     })
-    .is_ok_and(|value| value["all_accounts"] == true)
 }
 
-/// Run one request's handling; returns its output, the error type noted during it and whether
-/// an administrator made it.
-pub async fn with_request<F: std::future::Future>(
-    handling: F,
-) -> (F::Output, Option<String>, bool) {
+/// Run `work` as `owner`'s (none: not yet known): its log lines are counted for that owner.
+pub fn with_owner<F: Future>(owner: Option<Owner>, work: F) -> impl Future<Output = F::Output> {
+    WORK.scope(std::cell::RefCell::new(owner), work)
+}
+
+/// Name the owner of the work running in this [`with_owner`] scope, once it is known (a run
+/// step learns whether its user is an administrator); nothing outside one.
+pub fn note_work_owner(owner: Option<Owner>) {
+    let _ = WORK.try_with(|work| *work.borrow_mut() = owner);
+}
+
+/// Run `work` as a system service: its log lines count as the system's.
+pub fn system_task<F: Future>(work: F) -> impl Future<Output = F::Output> {
+    with_owner(Some(Owner::System), work)
+}
+
+/// Run one request's handling; returns its output, the error type noted during it and who
+/// made it (none when sign-in noted nobody).
+pub async fn with_request<F: Future>(handling: F) -> (F::Output, Option<String>, Option<Owner>) {
     REQUEST
         .scope(
             std::cell::RefCell::new(RequestNote::default()),
             async move {
                 let output = handling.await;
                 let note = REQUEST.with(|note| std::mem::take(&mut *note.borrow_mut()));
-                (output, note.error_type, note.administrator)
+                (output, note.error_type, note.owner)
             },
         )
         .await
@@ -101,9 +155,17 @@ pub fn note_error_type(error_type: &str) {
     let _ = REQUEST.try_with(|note| note.borrow_mut().error_type = Some(error_type.to_owned()));
 }
 
-/// Note that a signed-in administrator makes the request being answered.
-pub fn note_administrator() {
-    let _ = REQUEST.try_with(|note| note.borrow_mut().administrator = true);
+/// Note who makes the request being answered: a signed-in administrator, or `account`.
+pub fn note_account(account: &str, administrator: bool) {
+    let owner = if administrator {
+        Owner::Administrator
+    } else {
+        Owner::Account {
+            account: account.to_owned(),
+            agent: None,
+        }
+    };
+    let _ = REQUEST.try_with(|note| note.borrow_mut().owner = Some(owner));
 }
 
 /// Queue `found` for the next flush: a key already queued only counts, so a burst of one
@@ -114,19 +176,26 @@ pub fn report(found: Report) {
 
 fn report_count(found: Report, count: usize) {
     let mut queue = QUEUE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, seen)) = queue
-        .iter_mut()
-        .find(|(queued, _)| queued.place == found.place && queued.cause == found.cause)
-    {
+    if let Some((_, seen)) = queue.iter_mut().find(|(queued, _)| {
+        queued.place == found.place && queued.cause == found.cause && queued.owner == found.owner
+    }) {
         *seen = seen.saturating_add(count);
     } else if queue.len() < QUEUE_LIMIT {
-        queue.push_back((found, count));
+        // Accounts' keys take at most half the queue, so failures of many non-consenting
+        // accounts (dropped at filing) cannot crowd out the system's and administrators'.
+        let accounts = queue
+            .iter()
+            .filter(|(queued, _)| matches!(queued.owner, Owner::Account { .. }))
+            .count();
+        if !matches!(found.owner, Owner::Account { .. }) || accounts < QUEUE_LIMIT / 2 {
+            queue.push_back((found, count));
+        }
     }
 }
 
-/// A run of an administrator, or of the system, that ended `failed` in `phase`; `error` is the
-/// run's own error line, reduced to its cause key when filed.
-pub fn report_failed_run(phase: &str, error: &str, run_id: &str) {
+/// A run of `owner` that ended `failed` in `phase`; `error` is the run's own error line,
+/// reduced to its cause key when filed.
+pub fn report_failed_run(phase: &str, error: &str, run_id: &str, owner: Owner) {
     report(Report {
         source: "a run that ended failed",
         feature: "Runs",
@@ -138,12 +207,13 @@ pub fn report_failed_run(phase: &str, error: &str, run_id: &str) {
         ),
         cause: error.to_owned(),
         meta: json!({"run_id": run_id}),
+        owner,
     });
 }
 
 /// A model provider failure of `kind` (`model_unavailable`, `protocol` or `temporary`) from
 /// `provider`. Temporary errors are filed only once their hour passes [`TEMPORARY_PER_HOUR`].
-pub fn report_provider(provider: &str, kind: &str, run_id: &str, now: u64) {
+pub fn report_provider(provider: &str, kind: &str, run_id: &str, now: u64, owner: Owner) {
     if kind == "temporary" {
         let mut counts = TEMPORARY.lock().unwrap_or_else(PoisonError::into_inner);
         if !over_limit(&mut counts, provider, now / 3_600, TEMPORARY_PER_HOUR) {
@@ -168,6 +238,7 @@ pub fn report_provider(provider: &str, kind: &str, run_id: &str, now: u64) {
         place,
         cause: String::new(),
         meta: json!({"run_id": run_id}),
+        owner,
     });
 }
 
@@ -187,13 +258,11 @@ fn over_limit(
 }
 
 /// A request answered 500: the route template (never the concrete path) and the error type.
-/// Filed only for a signed-in administrator's request unless every account is let in: whose
-/// request it was is known only once sign-in noted it ([`note_administrator`]), so a request
-/// without that note, signed in or not, stays out.
-pub fn report_http_500(method: &str, route: &str, error_type: &str, administrator: bool) {
-    if !administrator && !ALL_ACCOUNTS.load(Ordering::Relaxed) {
+/// A request sign-in noted nobody for cannot be matched, so it is not counted.
+pub fn report_http_500(method: &str, route: &str, error_type: &str, owner: Option<Owner>) {
+    let Some(owner) = owner else {
         return;
-    }
+    };
     report(Report {
         source: "an HTTP request",
         feature: "HTTP",
@@ -202,11 +271,12 @@ pub fn report_http_500(method: &str, route: &str, error_type: &str, administrato
         place: format!("HTTP 500 {method} {route}"),
         cause: error_type.to_owned(),
         meta: json!({}),
+        owner,
     });
 }
 
 /// A user-visible action of `tool` that settled as uncertain.
-pub fn report_uncertain_action(tool: &str, action_id: &str) {
+pub fn report_uncertain_action(tool: &str, action_id: &str, owner: Owner) {
     report(Report {
         source: "an action whose outcome is unknown",
         feature: "Actions",
@@ -215,6 +285,7 @@ pub fn report_uncertain_action(tool: &str, action_id: &str) {
         place: format!("action uncertain: {tool}"),
         cause: String::new(),
         meta: json!({"action_id": action_id}),
+        owner,
     });
 }
 
@@ -228,6 +299,7 @@ pub fn report_host(place: &str, cause: &str) {
         place: place.to_owned(),
         cause: cause.to_owned(),
         meta: json!({}),
+        owner: Owner::System,
     });
 }
 
@@ -253,18 +325,29 @@ fn log_place(
     ))
 }
 
-/// Counts error and warning log lines that pass the process's log filter.
+/// Whose work the current task does: the request's noted owner, else a [`with_owner`] mark.
+/// None (the line is not counted) for unmarked work, the intake's own and an unnoted request.
+fn current_owner() -> Option<Owner> {
+    if FILING.try_with(|_| ()).is_ok() {
+        return None;
+    }
+    if let Ok(owner) = REQUEST.try_with(|note| note.borrow().owner.clone()) {
+        return owner;
+    }
+    WORK.try_with(|work| work.borrow().clone()).ok().flatten()
+}
+
+/// Counts error and warning log lines that pass the process's log filter, for the owner of
+/// the work that logged them; lines of unmarked work are not counted.
 pub struct LogCounter;
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for LogCounter {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
         let meta = event.metadata();
-        // Whose work a line belongs to cannot be told reliably (runs and spawned tasks carry no
-        // account), so log lines count only once every account is let in.
-        if !ALL_ACCOUNTS.load(Ordering::Relaxed) || FILING.try_with(|_| ()).is_ok() {
-            return;
-        }
         let Some(place) = log_place(*meta.level(), meta.target(), meta.file(), meta.line()) else {
+            return;
+        };
+        let Some(owner) = current_owner() else {
             return;
         };
         // An error files at once; a warning call site only past its daily limit, at low priority.
@@ -288,24 +371,25 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for LogCounter {
             place,
             cause: String::new(),
             meta: json!({"target": meta.target()}),
+            owner,
         });
     }
 }
 
-/// Start this process's filing task for the tracker under `root`.
-pub fn spawn(root: PathBuf) {
-    ALL_ACCOUNTS.store(read_all_accounts(), Ordering::Relaxed);
+/// Start this process's filing task for the tracker under `root`; `consent` answers whether
+/// an account's failures count ([`counts`]).
+pub fn spawn(root: PathBuf, consent: Consent) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(FLUSH_SECONDS)).await;
-            ALL_ACCOUNTS.store(read_all_accounts(), Ordering::Relaxed);
-            FILING.scope((), flush(&root)).await;
+            FILING.scope((), flush(&root, &consent)).await;
         }
     });
 }
 
-/// File what is queued: one filing per key, carrying its count.
-async fn flush(root: &std::path::Path) {
+/// File what is queued and counts: one filing per key, carrying its count. Each account is
+/// asked once per flush; its answer is not kept.
+async fn flush(root: &std::path::Path, consent: &Consent) {
     let batch: Vec<(Report, usize)> = QUEUE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -317,12 +401,26 @@ async fn flush(root: &std::path::Path) {
     let Ok(tracker) = Issues::open(root).await else {
         return;
     };
+    let mut answers: HashMap<Owner, bool> = HashMap::new();
+    let mut filed = 0;
     let mut rest = Vec::new();
-    for (index, (found, count)) in batch.into_iter().enumerate() {
-        if index >= FLUSH_LIMIT {
+    for (found, count) in batch {
+        let counted = match answers.get(&found.owner) {
+            Some(counted) => *counted,
+            None => {
+                let counted = counts(&found.owner, consent).await;
+                answers.insert(found.owner.clone(), counted);
+                counted
+            }
+        };
+        if !counted {
+            continue;
+        }
+        if filed >= FLUSH_LIMIT {
             rest.push((found, count));
             continue;
         }
+        filed += 1;
         let evidence = format!("Seen {count} time(s) in {} minutes", FLUSH_SECONDS / 60);
         let detected = Detected {
             source: found.source,
@@ -335,7 +433,8 @@ async fn flush(root: &std::path::Path) {
             meta: &found.meta,
             at_once: true,
         };
-        // Bookkeeping: a failed filing is dropped, never retried or logged.
+        // Bookkeeping: a failed filing is dropped, never retried or logged. The account is
+        // never passed on: every filing is the system's.
         let _ = tracker.file_detected(&detected, "", "system").await;
     }
     for (found, count) in rest {
@@ -347,9 +446,63 @@ async fn flush(root: &std::path::Path) {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// An account id that appears nowhere else in these tests.
+    const OWNER: &str = "acct-7f3e";
 
     /// The tests that read or drain the process-wide queue take turns.
     static SHARED_QUEUE: Mutex<()> = Mutex::new(());
+
+    fn account(id: &str, agent: Option<&str>) -> Owner {
+        Owner::Account {
+            account: id.into(),
+            agent: agent.map(str::to_owned),
+        }
+    }
+
+    /// A consent check that answers `on` for account "owner" only, and fails for "broken".
+    fn consent(on: Arc<AtomicBool>) -> Consent {
+        Arc::new(move |account: String, _agent: Option<String>| {
+            let on = on.clone();
+            Box::pin(async move {
+                if account == "broken" {
+                    anyhow::bail!("ability state unreadable");
+                }
+                Ok(account == OWNER && on.load(Ordering::Relaxed))
+            })
+        })
+    }
+
+    #[tokio::test]
+    /// System and administrator failures always count; an account's only while its check
+    /// answers yes; an unreadable answer counts as no.
+    async fn only_accounts_with_issue_reporting_on_count() {
+        let on = Arc::new(AtomicBool::new(true));
+        let check = consent(on.clone());
+        assert!(counts(&Owner::System, &check).await);
+        assert!(counts(&Owner::Administrator, &check).await);
+        assert!(counts(&account(OWNER, Some("a")), &check).await);
+        assert!(!counts(&account("member", Some("a")), &check).await);
+        assert!(!counts(&account("guest", None), &check).await);
+        assert!(!counts(&account("broken", None), &check).await);
+        on.store(false, Ordering::Relaxed);
+        assert!(!counts(&account(OWNER, Some("a")), &check).await);
+    }
+
+    #[test]
+    /// A run is an administrator's, its requester's on its agent, or unmatched.
+    fn a_run_owner_is_its_administrator_or_requester() {
+        assert_eq!(
+            run_owner(&json!({"task_admin": true, "requester_user_id": "x"})),
+            Some(Owner::Administrator)
+        );
+        assert_eq!(
+            run_owner(&json!({"requester_user_id": "u", "agent_id": "a"})),
+            Some(account("u", Some("a")))
+        );
+        assert_eq!(run_owner(&json!({"agent_id": "a"})), None);
+    }
 
     #[test]
     /// The 21st temporary error of an hour files once; a new hour starts over.
@@ -370,7 +523,7 @@ mod tests {
         assert!(!over_limit(
             &mut counts,
             "q",
-            (hour) / 3_600,
+            hour / 3_600,
             TEMPORARY_PER_HOUR
         ));
     }
@@ -396,78 +549,89 @@ mod tests {
         assert!(log_place(Level::ERROR, "webagent_host_core::errors", None, None).is_some());
     }
 
-    #[test]
-    /// A warning call site files once, after its 21st line of a day, at low priority; an error
-    /// line files at once.
-    fn warnings_file_past_their_daily_limit_errors_at_once() {
-        use tracing_subscriber::layer::SubscriberExt;
-        let _turn = SHARED_QUEUE.lock().unwrap_or_else(PoisonError::into_inner);
-        // With the setting off nothing is counted.
-        ALL_ACCOUNTS.store(false, Ordering::Relaxed);
-        let off = tracing_subscriber::registry().with(LogCounter);
-        tracing::subscriber::with_default(off, || {
-            tracing::error!(target: "webagent_test_site", "not counted");
-        });
-        assert!(!QUEUE
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(found, _)| found.feature == "Logs"));
-        ALL_ACCOUNTS.store(true, Ordering::Relaxed);
-        let place = "log WARN at";
-        let subscriber = tracing_subscriber::registry().with(LogCounter);
-        tracing::subscriber::with_default(subscriber, || {
-            for _ in 0..25 {
-                tracing::warn!(target: "webagent_test_site", "routine");
-            }
-            tracing::error!(target: "webagent_test_site", "broken");
-        });
-        let queued: Vec<Report> = QUEUE
+    fn queued_logs() -> Vec<Report> {
+        QUEUE
             .lock()
             .unwrap()
             .iter()
             .filter(|(found, _)| found.feature == "Logs")
             .map(|(found, _)| found.clone())
-            .collect();
+            .collect()
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    /// Lines of unmarked work are not counted; marked work is counted for its owner. A warning
+    /// call site files once, after its 21st line of a day, at low priority; an error at once.
+    async fn log_lines_count_only_for_marked_work() {
+        use tracing::instrument::WithSubscriber;
+        use tracing_subscriber::layer::SubscriberExt;
+        let _turn = SHARED_QUEUE.lock().unwrap_or_else(PoisonError::into_inner);
+        QUEUE
+            .lock()
+            .unwrap()
+            .retain(|(found, _)| found.feature != "Logs");
+        let subscriber = || tracing_subscriber::registry().with(LogCounter);
+        async {
+            tracing::error!(target: "webagent_test_site", "unmarked");
+        }
+        .with_subscriber(subscriber())
+        .await;
+        assert!(queued_logs().is_empty());
+        with_owner(None, async {
+            tracing::error!(target: "webagent_test_site", "owner not known yet");
+            note_work_owner(Some(account(OWNER, Some("a"))));
+            for _ in 0..25 {
+                tracing::warn!(target: "webagent_test_site", "routine");
+            }
+            tracing::error!(target: "webagent_test_site", "broken");
+        })
+        .with_subscriber(subscriber())
+        .await;
+        let queued = queued_logs();
         let warnings: Vec<&Report> = queued
             .iter()
-            .filter(|found| found.place.starts_with(place))
+            .filter(|found| found.place.starts_with("log WARN at"))
             .collect();
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].priority, "low");
         assert!(queued
             .iter()
-            .any(|found| found.place.starts_with("log ERROR at") && found.priority == "normal"));
+            .any(|found| found.place.starts_with("log ERROR at")
+                && found.priority == "normal"
+                && found.owner == account(OWNER, Some("a"))));
         QUEUE
             .lock()
             .unwrap()
             .retain(|(found, _)| found.feature != "Logs");
-        ALL_ACCOUNTS.store(false, Ordering::Relaxed);
     }
 
     #[tokio::test]
-    /// A 500 is filed for a signed-in administrator's request only, while the setting is off.
     #[allow(clippy::await_holding_lock)]
-    async fn a_server_error_files_only_for_an_administrator() {
+    /// A 500 carries the owner sign-in noted; a request with none noted is not counted.
+    async fn a_server_error_carries_its_noted_owner() {
         let _turn = SHARED_QUEUE.lock().unwrap_or_else(PoisonError::into_inner);
-        let queued = |route: &str| {
+        let owner_of = |route: &str| {
             QUEUE
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|(found, _)| found.place == format!("HTTP 500 GET {route}"))
+                .find(|(found, _)| found.place == format!("HTTP 500 GET {route}"))
+                .map(|(found, _)| found.owner.clone())
         };
-        let ((), error_type, administrator) = with_request(async {
+        let ((), error_type, owner) = with_request(async {
             note_error_type("database");
         })
         .await;
         assert_eq!(error_type.as_deref(), Some("database"));
-        report_http_500("GET", "/test/theirs", "database", administrator);
-        assert!(!queued("/test/theirs"));
-        let ((), _, administrator) = with_request(async { note_administrator() }).await;
-        assert!(administrator);
-        report_http_500("GET", "/test/mine", "database", administrator);
-        assert!(queued("/test/mine"));
+        report_http_500("GET", "/test/nobody", "database", owner);
+        assert_eq!(owner_of("/test/nobody"), None);
+        let ((), _, owner) = with_request(async { note_account("someone", false) }).await;
+        report_http_500("GET", "/test/someone", "database", owner);
+        assert_eq!(owner_of("/test/someone"), Some(account("someone", None)));
+        let ((), _, owner) = with_request(async { note_account("x", true) }).await;
+        report_http_500("GET", "/test/admin", "database", owner);
+        assert_eq!(owner_of("/test/admin"), Some(Owner::Administrator));
         QUEUE
             .lock()
             .unwrap()
@@ -475,21 +639,44 @@ mod tests {
     }
 
     #[tokio::test]
-    /// A flush files each queued key once into the tracker.
     #[allow(clippy::await_holding_lock)]
-    async fn a_flush_files_queued_reports() {
+    /// A flush files the system's and a consenting owner's failures once each, drops the
+    /// rest (switched off before filing included), and stores no account id anywhere.
+    async fn a_flush_files_counted_reports_without_the_account() {
         let _turn = SHARED_QUEUE.lock().unwrap_or_else(PoisonError::into_inner);
         let root = tempfile::tempdir().unwrap();
+        let on = Arc::new(AtomicBool::new(true));
         report_host("flush test: dependency scan failed", "");
         report_host("flush test: dependency scan failed", "");
-        flush(root.path()).await;
+        report_uncertain_action("flush_owner_tool", "a1", account(OWNER, Some("a")));
+        report_uncertain_action("flush_member_tool", "a2", account("member", Some("a")));
+        report_uncertain_action("flush_broken_tool", "a3", account("broken", None));
+        flush(root.path(), &consent(on.clone())).await;
+        // Switched off after the failure, before its filing: not filed.
+        report_uncertain_action("flush_late_tool", "a4", account(OWNER, Some("a")));
+        on.store(false, Ordering::Relaxed);
+        flush(root.path(), &consent(on)).await;
         let issues = Issues::open(root.path()).await.unwrap();
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM entries WHERE error_signature='flush test: dependency scan failed'",
+        let signatures: Vec<String> =
+            sqlx::query_scalar("SELECT error_signature FROM entries ORDER BY id")
+                .fetch_all(&issues.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            signatures,
+            [
+                "flush test: dependency scan failed",
+                "action uncertain: flush_owner_tool"
+            ]
+        );
+        let stored: Vec<String> = sqlx::query_scalar(
+            "SELECT COALESCE(title,'')||COALESCE(body,'')||COALESCE(detail,'')
+                 ||COALESCE(error_signature,'')||COALESCE(created_by,'') FROM entries
+             UNION ALL SELECT session_id||note||error_signature||created_by||meta FROM occurrences",
         )
-        .fetch_one(&issues.pool)
+        .fetch_all(&issues.pool)
         .await
         .unwrap();
-        assert_eq!(count, 1);
+        assert!(stored.iter().all(|text| !text.contains(OWNER)));
     }
 }

@@ -61,6 +61,7 @@ pub mod conversation_history;
 pub mod engine;
 pub mod followup_queue;
 pub mod history_retention;
+pub mod issue_consent;
 pub mod main_notes;
 pub mod message_admission;
 pub mod module_records;

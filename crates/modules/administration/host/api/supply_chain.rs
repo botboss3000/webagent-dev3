@@ -195,6 +195,7 @@ async fn check_broker_failures(app: &App) -> anyhow::Result<()> {
             place,
             cause,
             meta: serde_json::json!({}),
+            owner: webagent_issue_reporting::system::Owner::System,
         });
     }
     // The reports are queued in memory before this row is written; a failed write files them again next time.

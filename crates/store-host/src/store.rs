@@ -1426,10 +1426,11 @@ impl webagent_webapp::preferences::RecordCodec for Store {
 }
 
 /// Whether `run` has just ended `failed` and not yet been filed: marks it (`failure_filed`, saved
-/// with the run) and says whether to file it, which only an administrator's run is
-/// (docs/issue-reporting.md, "System failures"). A run that left `failed` loses the mark, so a
-/// later failure files again. Cancelled, stopped and paused runs are never filed.
-fn failure_to_file(run: &mut Value) -> Option<bool> {
+/// with the run) and returns whose failure it is, `None` inside when no owner can be matched
+/// (docs/issue-reporting.md, "System failures"; whether it counts is decided at filing). A run
+/// that left `failed` loses the mark, so a later failure files again. Cancelled, stopped and
+/// paused runs are never filed.
+fn failure_to_file(run: &mut Value) -> Option<Option<webagent_issue_reporting::system::Owner>> {
     if run["status"] != "failed" {
         if let Some(fields) = run.as_object_mut() {
             fields.remove("failure_filed");
@@ -1440,21 +1441,26 @@ fn failure_to_file(run: &mut Value) -> Option<bool> {
         return None;
     }
     run["failure_filed"] = json!(true);
-    Some(run["task_admin"] == true)
+    Some(webagent_issue_reporting::system::run_owner(run))
 }
 
 /// After the save: queue the failed run's filing, or take the mark back when the save failed.
-fn failure_filed(run: &mut Value, filing: Option<bool>, saved: bool) {
+fn failure_filed(
+    run: &mut Value,
+    filing: Option<Option<webagent_issue_reporting::system::Owner>>,
+    saved: bool,
+) {
     match filing {
         Some(_) if !saved => {
             if let Some(fields) = run.as_object_mut() {
                 fields.remove("failure_filed");
             }
         }
-        Some(true) => webagent_issue_reporting::system::report_failed_run(
+        Some(Some(owner)) => webagent_issue_reporting::system::report_failed_run(
             run["phase"].as_str().unwrap_or(""),
             run["error"].as_str().unwrap_or(""),
             run["id"].as_str().unwrap_or(""),
+            owner,
         ),
         _ => {}
     }
@@ -1467,19 +1473,26 @@ mod failure_filing_tests {
     #[test]
     /// A failed run is filed once; leaving `failed` clears the mark; others never file.
     fn a_failed_run_files_once_per_failure() {
+        use webagent_issue_reporting::system::Owner;
         let mut run = json!({"status":"failed","task_admin":true});
-        assert_eq!(failure_to_file(&mut run), Some(true));
+        assert_eq!(failure_to_file(&mut run), Some(Some(Owner::Administrator)));
         assert_eq!(failure_to_file(&mut run), None);
         run["status"] = json!("running");
         assert_eq!(failure_to_file(&mut run), None);
         assert!(run.get("failure_filed").is_none());
         run["status"] = json!("failed");
-        assert_eq!(failure_to_file(&mut run), Some(true));
-        let mut theirs = json!({"status":"failed","task_admin":false});
-        assert_eq!(failure_to_file(&mut theirs), Some(false));
+        assert_eq!(failure_to_file(&mut run), Some(Some(Owner::Administrator)));
+        let mut theirs = json!({"status":"failed","requester_user_id":"u","agent_id":"a"});
+        let owner = Owner::Account {
+            account: "u".into(),
+            agent: Some("a".into()),
+        };
+        assert_eq!(failure_to_file(&mut theirs), Some(Some(owner)));
+        let mut unmatched = json!({"status":"failed"});
+        assert_eq!(failure_to_file(&mut unmatched), Some(None));
         let mut stopped = json!({"status":"stopped","task_admin":true});
         assert_eq!(failure_to_file(&mut stopped), None);
-        failure_filed(&mut run, Some(true), false);
+        failure_filed(&mut run, Some(Some(Owner::Administrator)), false);
         assert!(run.get("failure_filed").is_none());
     }
 }

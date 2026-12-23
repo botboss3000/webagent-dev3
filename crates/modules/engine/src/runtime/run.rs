@@ -2657,6 +2657,9 @@ impl<
         // runs (see docs/tool-policy.md).
         run["task_admin"] = json!(access.principal.administrator());
         run["improvement_settings"] = improvement_settings(&visibility);
+        webagent_issue_reporting::system::note_work_owner(
+            webagent_issue_reporting::system::run_owner(&run),
+        );
         run["issue_nudge_off"] = json!(
             !ability_on(&visibility, "issue_reporting", false)
                 || access.principal.role == access::Role::Guest
@@ -3749,6 +3752,10 @@ impl<
                 // reach this flush without passing the per-call gate that also sets it.
                 run["task_admin"] = json!(access.principal.administrator());
                 run["improvement_settings"] = improvement_settings(&visibility);
+                // This task's log lines count for the run's owner (docs/issue-reporting.md).
+                webagent_issue_reporting::system::note_work_owner(
+                    webagent_issue_reporting::system::run_owner(&run),
+                );
                 run["task_off"] = json!(!ability_on(&visibility, "task_progress", true));
                 Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
                 // Read-only window: schemas, gating and guidance are built from reads, and the

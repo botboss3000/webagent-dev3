@@ -382,8 +382,8 @@ pub async fn recover_results_on(base: &Store, run: &mut Value) -> Result<bool> {
 }
 
 /// Tell the action's session that its outcome is uncertain, through the background notice
-/// delivery that also reports finished builds; once per action revision. An administrator's
-/// (`run`) action is also filed as a detected issue keyed by its tool (docs/issue-reporting.md).
+/// delivery that also reports finished builds; once per action revision. It is also reported
+/// as a detected issue keyed by its tool, for `run`'s owner (docs/issue-reporting.md).
 pub async fn notify_uncertain(store: &Store, action: &Value, run: &Value) -> Result<()> {
     let (Some(sid), Some(id)) = (action["session_id"].as_str(), action["id"].as_str()) else {
         return Ok(());
@@ -393,10 +393,13 @@ pub async fn notify_uncertain(store: &Store, action: &Value, run: &Value) -> Res
     if store.get(&key).await?.is_some() {
         return Ok(());
     }
-    if run["task_admin"] == true {
+    // Whether it counts (an administrator's, or an account with Issue Reporting on) is
+    // decided at filing; an unmatched run is not reported.
+    if let Some(owner) = webagent_issue_reporting::system::run_owner(run) {
         webagent_issue_reporting::system::report_uncertain_action(
             action["tool"].as_str().unwrap_or("unknown tool"),
             id,
+            owner,
         );
     }
     store

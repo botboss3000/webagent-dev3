@@ -415,36 +415,38 @@ impl<
             let heartbeat_app = app.clone();
             let heartbeat_owner = owner.clone();
             let member = crate::partition::own().unwrap_or_default();
-            let heartbeat = tokio::spawn(async move {
-                loop {
-                    if heartbeat_app.stop.is_cancelled() {
-                        break;
-                    }
-                    match crate::send_future(heartbeat_app.store.beat_loop_member(
-                        member,
-                        &heartbeat_owner,
-                        crate::partition::MemberState::Serving,
-                    ))
-                    .await
-                    {
-                        Ok(true) => {}
-                        // A loop started with another count is alive: stop serving at once so
-                        // no account is served by two loops; the supervisor restarts this one
-                        // and the fence holds it until the count agrees.
-                        Ok(false) => {
-                            tracing::error!(
-                                index = member.index,
-                                loops = member.loops,
-                                "A live loop runs with a different loop count; stopping"
-                            );
-                            heartbeat_app.stop.cancel();
+            let heartbeat = tokio::spawn(webagent_issue_reporting::system::system_task(
+                async move {
+                    loop {
+                        if heartbeat_app.stop.is_cancelled() {
                             break;
                         }
-                        Err(error) => tracing::error!("Loop heartbeat failed: {error}"),
+                        match crate::send_future(heartbeat_app.store.beat_loop_member(
+                            member,
+                            &heartbeat_owner,
+                            crate::partition::MemberState::Serving,
+                        ))
+                        .await
+                        {
+                            Ok(true) => {}
+                            // A loop started with another count is alive: stop serving at once so
+                            // no account is served by two loops; the supervisor restarts this one
+                            // and the fence holds it until the count agrees.
+                            Ok(false) => {
+                                tracing::error!(
+                                    index = member.index,
+                                    loops = member.loops,
+                                    "A live loop runs with a different loop count; stopping"
+                                );
+                                heartbeat_app.stop.cancel();
+                                break;
+                            }
+                            Err(error) => tracing::error!("Loop heartbeat failed: {error}"),
+                        }
+                        tokio::select! {_=heartbeat_app.stop.cancelled()=>break,_=tokio::time::sleep(Duration::from_secs(2))=>{}}
                     }
-                    tokio::select! {_=heartbeat_app.stop.cancelled()=>break,_=tokio::time::sleep(Duration::from_secs(2))=>{}}
-                }
-            });
+                },
+            ));
             let mut last_recovery = 0;
             // Component-paused runs are not work the scan returns: every account is swept once
             // at start; after a component pause in this loop, and when components come back or
@@ -1112,94 +1114,107 @@ impl<
                             }
                         }
                         let lease_owner = owner.clone();
-                        tokio::spawn(async move {
-                            let epoch = run["lease_epoch"].as_i64().unwrap_or(0);
-                            let watcher_store = cloned.store.clone();
-                            let watcher_id = id.clone();
-                            let watcher_generation = generation.clone();
-                            let watcher_cancel = cancel.clone();
-                            let watcher = tokio::spawn(async move {
-                                let mut renewed_at = std::time::Instant::now();
-                                loop {
-                                    crate::send_future(tokio::time::sleep(Duration::from_secs(5)))
-                                        .await;
-                                    if watcher_cancel.is_cancelled() {
-                                        break;
-                                    }
-                                    let renewed =
-                                        crate::send_future(watcher_store.renew_run_lease(
-                                            &watcher_id,
-                                            &watcher_generation,
-                                            &lease_owner,
-                                            epoch,
+                        // Its log lines count for the run's owner, named again at each step
+                        // once access is checked (docs/issue-reporting.md, "System failures").
+                        let work_owner = webagent_issue_reporting::system::run_owner(&run);
+                        tokio::spawn(webagent_issue_reporting::system::with_owner(
+                            work_owner,
+                            async move {
+                                let epoch = run["lease_epoch"].as_i64().unwrap_or(0);
+                                let watcher_store = cloned.store.clone();
+                                let watcher_id = id.clone();
+                                let watcher_generation = generation.clone();
+                                let watcher_cancel = cancel.clone();
+                                let watcher = tokio::spawn(async move {
+                                    let mut renewed_at = std::time::Instant::now();
+                                    loop {
+                                        crate::send_future(tokio::time::sleep(
+                                            Duration::from_secs(5),
                                         ))
                                         .await;
-                                    match &renewed {
-                                        Ok(true) => renewed_at = std::time::Instant::now(),
-                                        Ok(false) => {}
-                                        Err(error) => tracing::warn!(
-                                            run_id = %watcher_id,
-                                            %error,
-                                            "Run lease renewal failed; retrying while the lease holds"
-                                        ),
+                                        if watcher_cancel.is_cancelled() {
+                                            break;
+                                        }
+                                        let renewed =
+                                            crate::send_future(watcher_store.renew_run_lease(
+                                                &watcher_id,
+                                                &watcher_generation,
+                                                &lease_owner,
+                                                epoch,
+                                            ))
+                                            .await;
+                                        match &renewed {
+                                            Ok(true) => renewed_at = std::time::Instant::now(),
+                                            Ok(false) => {}
+                                            Err(error) => tracing::warn!(
+                                                run_id = %watcher_id,
+                                                %error,
+                                                "Run lease renewal failed; retrying while the lease holds"
+                                            ),
+                                        }
+                                        if lease_lost(&renewed, renewed_at.elapsed()) {
+                                            watcher_cancel.cancel();
+                                            break;
+                                        }
                                     }
-                                    if lease_lost(&renewed, renewed_at.elapsed()) {
-                                        watcher_cancel.cancel();
-                                        break;
-                                    }
-                                }
-                            });
-                            if let Err(error) = crate::send_future(cloned.session_operation(
-                                run["session_id"].as_str().unwrap_or(""),
-                                cancel.clone(),
-                                Self::execute_run(
-                                    cloned.clone(),
-                                    id.clone(),
-                                    generation,
+                                });
+                                if let Err(error) = crate::send_future(cloned.session_operation(
+                                    run["session_id"].as_str().unwrap_or(""),
                                     cancel.clone(),
-                                ),
-                            ))
-                            .await
-                            {
-                                tracing::warn!(run_id=%id,"Run interrupted: {}",error);
-                                let _settle_guard = crate::send_future(cloned.step_hold(&id)).await;
-                                if let Ok(mut failed) = crate::send_future(cloned.run(&id)).await {
-                                    if note_interrupt(&mut failed, &error.to_string()) {
-                                        if let Err(error) =
-                                            crate::send_future(cloned.save(&mut failed)).await
-                                        {
-                                            tracing::warn!(run_id=%id,"Interrupt note not saved: {error}");
+                                    Self::execute_run(
+                                        cloned.clone(),
+                                        id.clone(),
+                                        generation,
+                                        cancel.clone(),
+                                    ),
+                                ))
+                                .await
+                                {
+                                    tracing::warn!(run_id=%id,"Run interrupted: {}",error);
+                                    let _settle_guard =
+                                        crate::send_future(cloned.step_hold(&id)).await;
+                                    if let Ok(mut failed) =
+                                        crate::send_future(cloned.run(&id)).await
+                                    {
+                                        if note_interrupt(&mut failed, &error.to_string()) {
+                                            if let Err(error) =
+                                                crate::send_future(cloned.save(&mut failed)).await
+                                            {
+                                                tracing::warn!(run_id=%id,"Interrupt note not saved: {error}");
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            cancel.cancel();
-                            watcher.abort();
-                            // Give back its place under the server's ceiling first, so a loop
-                            // woken by the slot-freed hint finds it free.
-                            if let Err(error) =
-                                crate::send_future(cloned.store.release_run_place(&id)).await
-                            {
-                                tracing::warn!(run_id=%id, %error, "Run place not given back");
-                            }
-                            {
-                                let mut active = crate::send_future(cloned.active.lock()).await;
-                                active.remove(&id);
-                                super::shadow_sampling::SAMPLER.note_in_flight(active.len());
-                            }
-                            drop(permit);
-                            // A run slot is free: runs waiting on a refused claim try again, in
-                            // this loop and (a hint without an account) in the others.
-                            RELEASES.fetch_add(1, Ordering::AcqRel);
-                            crate::send_future(crate::wake::notify_slot_freed(&cloned.control_dir))
+                                cancel.cancel();
+                                watcher.abort();
+                                // Give back its place under the server's ceiling first, so a loop
+                                // woken by the slot-freed hint finds it free.
+                                if let Err(error) =
+                                    crate::send_future(cloned.store.release_run_place(&id)).await
+                                {
+                                    tracing::warn!(run_id=%id, %error, "Run place not given back");
+                                }
+                                {
+                                    let mut active = crate::send_future(cloned.active.lock()).await;
+                                    active.remove(&id);
+                                    super::shadow_sampling::SAMPLER.note_in_flight(active.len());
+                                }
+                                drop(permit);
+                                // A run slot is free: runs waiting on a refused claim try again, in
+                                // this loop and (a hint without an account) in the others.
+                                RELEASES.fetch_add(1, Ordering::AcqRel);
+                                crate::send_future(crate::wake::notify_slot_freed(
+                                    &cloned.control_dir,
+                                ))
                                 .await;
-                            crate::send_future(crate::wake::notify_account(
-                                &cloned.control_dir,
-                                crate::ports::Records::current_user_id(cloned.store.records()),
-                                crate::wake::Kind::Run,
-                            ))
-                            .await;
-                        });
+                                crate::send_future(crate::wake::notify_account(
+                                    &cloned.control_dir,
+                                    crate::ports::Records::current_user_id(cloned.store.records()),
+                                    crate::wake::Kind::Run,
+                                ))
+                                .await;
+                            },
+                        ));
                     }
                 }
                 progress.at(Stage::Idle);

@@ -86,10 +86,11 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         .as_str()
         .unwrap_or("")
         .to_owned();
-    // An administrator's provider failures become detected issues (docs/issue-reporting.md,
-    // "System failures"): model unavailable and real protocol errors at once, temporary errors
-    // past their hourly limit; quota and the rest are not filed.
-    if run["task_admin"] == true {
+    // Provider failures become detected issues for the run's owner, counted when it is an
+    // administrator or has Issue Reporting on (docs/issue-reporting.md, "System failures"):
+    // model unavailable and real protocol errors at once, temporary errors past their hourly
+    // limit; quota and the rest are not filed.
+    if let Some(owner) = webagent_issue_reporting::system::run_owner(run) {
         let filed = match kind {
             FailureKind::ModelUnavailable => Some("model_unavailable"),
             FailureKind::Protocol if failure.is_some() => Some("protocol"),
@@ -102,6 +103,7 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
                 filed,
                 run["id"].as_str().unwrap_or(""),
                 crate::now(),
+                owner,
             );
         }
     }
