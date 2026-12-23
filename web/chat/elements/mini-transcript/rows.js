@@ -6,6 +6,7 @@ import {copyText} from '../../../components/models/clipboard.js';
 import {_refreshLucideIcons} from '../../core/presentation.js';
 import {openChatElementFullView, closeChatElementFullView} from '../../core/full-view.js';
 import {toolFailure,toolHeld} from '../../core/activity.js';
+import {sanitize} from '../../messages/text.js';
 
 // Build display elements with textContent so labels stay inert.
 function el(tag, text='', cls='') {
@@ -70,7 +71,7 @@ function markdown(body,text) {
   body.replaceChildren();
   if(window.marked?.parse && window.DOMPurify?.sanitize) {
     try {
-      body.innerHTML=window.DOMPurify.sanitize(window.marked.parse(text,{gfm:true,breaks:true}),{FORBID_ATTR:['style']});
+      body.innerHTML=sanitize(window.marked.parse(text,{gfm:true,breaks:true}));
       // Keep parsed links in a new browsing context without granting opener access.
       body.querySelectorAll('a[href]').forEach(a=>{a.target='_blank';a.rel='noopener noreferrer';});return;
     } catch (_) { /* Plain text is the safe fallback. */ }

@@ -43,4 +43,4 @@ One browser per chat session, at most two at once on the server; a session close
 
 ## Readable API routes
 
-A signed-in navigation may read only `/api/v3/auth/me`, `/api/v3/sessions/<this session>`, its `/abilities` and `/mode`, `/api/v3/sessions/<this session>/runs/<run>/diagnostics`, and `/api/v3/sessions/<this session>/ui-preview/<variant>`. Other API paths are refused. The shared review log is not an app route: read it with `read_diagnostics` (`issues: true`, `scope: "all"` as an administrator).
+A signed-in navigation may read only `/api/v3/auth/me`, `/api/v3/sessions/<this session>`, its `/abilities` and `/mode`, and `/api/v3/sessions/<this session>/runs/<run>/diagnostics`. Other API paths are refused. The shared review log is not an app route: read it with `read_diagnostics` (`issues: true`, `scope: "all"` as an administrator).

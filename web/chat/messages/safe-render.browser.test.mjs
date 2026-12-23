@@ -23,15 +23,20 @@ window.createBubbleRow = createBubbleRow;
 window.ready = true;
 </script>`;
 
+// App-address requests the fixture server saw (any path under /api/).
+const apiHits = [];
+
 async function withPage(run) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
+    if (url.pathname.startsWith('/api/')) apiHits.push(url.pathname);
     if (url.pathname === '/') { response.writeHead(200, { 'content-type': TYPES['.html'] }); return response.end(PAGE); }
     try {
       const file = path.join(WEB, '..', path.normalize(url.pathname));
       if (!file.startsWith(WEB)) throw new Error('outside');
+      const body = await readFile(file); // read first: a missing file must answer 404, not 200 then 404
       response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
-      response.end(await readFile(file));
+      response.end(body);
     } catch { response.writeHead(404); response.end('{}'); }
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -165,6 +170,23 @@ test('assistant Markdown: safe formatting and links still render, and links open
     assert.match(r.html, /<strong>bold<\/strong>/);
     const link = await page.evaluate(() => { const a = document.querySelector('#host a'); return { href: a.href, target: a.target, rel: a.rel }; });
     assert.deepEqual(link, { href: 'https://example.test/a', target: '_blank', rel: 'noopener noreferrer' });
+  });
+});
+
+test('assistant Markdown: images and media never load an app /api/ address by themselves', async () => {
+  await withPage(async (page) => {
+    apiHits.length = 0;
+    const r = await render(page, 'agent', [
+      '![x](/api/v3/sessions/s/ui-preview/option-a)',
+      '<img src="/api/v3/a"><img srcset="/x.png 1x, /api/v3/b 2x"><img src="/x/../API/v3/c">',
+      '<style>@import "/api/v3/g"; div{background:url(/api/v3/h)}</style><div>s</div>',
+      '<svg><filter id="f"><feImage href="/api/v3/i"/><feImage xlink:href="/api/v3/j"/></filter><rect filter="url(#f)" width="9" height="9"/></svg>',
+      '<video poster="/api/v3/d" src="/api/v3/e"></video><table background="/api/v3/f"><tr><td>t</td></tr></table>',
+      '![ok](/web/ok.png)',
+    ].join('\n\n'));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(apiHits, [], `no /api/ request: ${r.html}`);
+    assert.match(r.html, /src="\/web\/ok\.png"/, 'other images keep their address');
   });
 });
 

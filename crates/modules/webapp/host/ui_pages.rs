@@ -247,12 +247,31 @@ mod preview {
         )
     }
 
-    /// `GET /api/v3/sessions/{sid}/ui-preview/{variant}`: start previewing a variant of the
-    /// caller's own session in this browser, or `off` to stop.
+    /// `GET /api/v3/sessions/{sid}/ui-preview/{variant}`: `off` stops this browser's preview.
+    /// A preview starts only through the explicit `POST` below, which passes the request-token
+    /// check; this address starts nothing for any caller.
     pub(crate) async fn start(
         axum::Extension(app): axum::Extension<crate::App>,
         axum::Extension(identity): axum::Extension<Value>,
         RoutePath((sid, variant)): RoutePath<(String, String)>,
+        headers: HeaderMap,
+    ) -> Response {
+        if variant != "off" {
+            return (
+                StatusCode::METHOD_NOT_ALLOWED,
+                "A preview is started from the preview card's switch, after its confirmation",
+            )
+                .into_response();
+        }
+        apply(app, identity, sid, variant, headers).await
+    }
+
+    /// Start (or with `off` stop) a preview for the signed-in administrator's browser.
+    async fn apply(
+        app: crate::App,
+        identity: Value,
+        sid: String,
+        variant: String,
         headers: HeaderMap,
     ) -> Response {
         if let Err(error) = crate::phase3_api::administrator(&app, &identity).await {
@@ -375,13 +394,7 @@ mod preview {
             return (StatusCode::FORBIDDEN, "Not a session of this conversation").into_response();
         }
         let sid = source;
-        let mut response = start(
-            axum::Extension(app),
-            axum::Extension(identity),
-            RoutePath((sid.clone(), variant.clone())),
-            headers,
-        )
-        .await;
+        let mut response = apply(app, identity, sid.clone(), variant.clone(), headers).await;
         if response.status().is_redirection() {
             *response.status_mut() = StatusCode::OK;
             response.headers_mut().remove(header::LOCATION);
@@ -462,13 +475,115 @@ mod preview {
         }
 
         async fn started(app: &crate::App, sid: &str, variant: &str) -> Response {
-            start(
-                axum::Extension(app.clone()),
-                axum::Extension(serde_json::json!({"_user_id":"admin"})),
-                RoutePath((sid.to_owned(), variant.to_owned())),
+            apply(
+                app.clone(),
+                serde_json::json!({"_user_id":"admin"}),
+                sid.to_owned(),
+                variant.to_owned(),
                 HeaderMap::new(),
             )
             .await
+        }
+
+        /// A signed-in administrator's sign-in record: `(token, csrf)`.
+        async fn person(app: &crate::App) -> (String, String) {
+            let (token, csrf) = (crate::uuid(), crate::uuid());
+            let generation =
+                app.store.account_by_id("admin").await.unwrap().unwrap()["generation"].clone();
+            app.store
+                .put(
+                    &format!("auth:{}", crate::digest(&json!(token))),
+                    &json!({"user_id":"admin","generation":generation,"csrf":csrf,
+                        "expires":crate::now()+3600}),
+                )
+                .await
+                .unwrap();
+            (token, csrf)
+        }
+
+        async fn send(
+            app: &crate::App,
+            method: &str,
+            path: &str,
+            token: &str,
+            csrf: Option<&str>,
+            body: &str,
+        ) -> Response {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::COOKIE, format!("v3_session={token}"))
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(csrf) = csrf {
+                request = request.header("x-csrf-token", csrf);
+            }
+            let request = request
+                .body(axum::body::Body::from(body.to_owned()))
+                .expect("request");
+            crate::router(app.clone())
+                .oneshot(request)
+                .await
+                .expect("response")
+        }
+
+        #[tokio::test]
+        async fn a_person_starts_a_preview_only_with_an_explicit_request() {
+            let (_root, app) = crate::runtime_tests::fixture().await;
+            let sid = crate::runtime_tests::conversation(&app).await;
+            let (token, csrf) = person(&app).await;
+            // A plain load of the address starts nothing and sets no cookie.
+            let path = format!("/api/v3/sessions/{sid}/ui-preview/option-a");
+            let plain = send(&app, "GET", &path, &token, None, "").await;
+            assert!(!plain.status().is_success() && !plain.status().is_redirection());
+            assert!(plain.headers().get(header::SET_COOKIE).is_none());
+            let head = send(&app, "HEAD", &path, &token, None, "").await;
+            assert!(!head.status().is_success() && !head.status().is_redirection());
+            assert!(head.headers().get(header::SET_COOKIE).is_none());
+            // The explicit request needs the request token.
+            let set = format!("/api/v3/sessions/{sid}/ui-preview");
+            let body = r#"{"variant":"option-a"}"#;
+            let refused = send(&app, "POST", &set, &token, None, body).await;
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+            assert!(refused.headers().get(header::SET_COOKIE).is_none());
+            let accepted = send(&app, "POST", &set, &token, Some(&csrf), body).await;
+            assert_eq!(accepted.status(), StatusCode::OK);
+            let cookie = accepted.headers()[header::SET_COOKIE].to_str().unwrap();
+            assert!(cookie.starts_with(&format!("{COOKIE}=")) && !cookie.contains("Max-Age=0"));
+            // Stopping by the plain address still works.
+            let off = format!("/api/v3/sessions/{sid}/ui-preview/off");
+            let stopped = send(&app, "GET", &off, &token, None, "").await;
+            assert!(stopped.status().is_redirection());
+        }
+
+        #[tokio::test]
+        async fn the_agent_browser_address_starts_nothing_either() {
+            let (_root, app) = crate::runtime_tests::fixture().await;
+            let sid = crate::runtime_tests::conversation(&app).await;
+            let generation = app.store.account_by_id("admin").await.unwrap().unwrap()["generation"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let allowed = [sid.clone()];
+            let browser = app
+                .store
+                .accounts_repository()
+                .issue_trusted_browser_session(
+                    "admin",
+                    &generation,
+                    crate::now(),
+                    "Browser Control signed-in browser",
+                    600,
+                    webagent_accounts::AgentBrowserBinding {
+                        agent_id: "shared_default",
+                        allowed_session_ids: &allowed,
+                    },
+                )
+                .await
+                .unwrap();
+            let path = format!("/api/v3/sessions/{sid}/ui-preview/option-a");
+            let response = send(&app, "GET", &path, &browser.token, None, "").await;
+            assert!(!response.status().is_success() && !response.status().is_redirection());
+            assert!(response.headers().get(header::SET_COOKIE).is_none());
         }
 
         #[tokio::test]
