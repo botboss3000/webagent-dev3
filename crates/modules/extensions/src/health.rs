@@ -157,6 +157,8 @@ pub fn idle(envelope: &Value, latest: i64, generation: &str) -> bool {
 /// Longest wait between ticks with nothing due. Events and run ends wake the tick at once, so
 /// this only bounds recovery from a missed wake; each tick starts the reducer process.
 pub const FALLBACK_MS: u64 = 60_000;
+/// Wait after a tick that left a deadline already past.
+pub const OVERDUE_MS: u64 = 1000;
 
 #[must_use]
 pub fn delay(before: &Value, after: &Value, next: Option<u64>, now_ms: u64) -> u64 {
@@ -188,7 +190,12 @@ pub fn delay(before: &Value, after: &Value, next: Option<u64>, now_ms: u64) -> u
         .chain(retry)
         .min()
         .map_or(FALLBACK_MS, |deadline| {
-            deadline.saturating_sub(now_ms).clamp(1, FALLBACK_MS)
+            // A deadline the tick left in the past (due but not run or rescheduled) waits like
+            // a change, one second; at 1 ms it re-ticked the account without pause.
+            match deadline.saturating_sub(now_ms) {
+                0 => OVERDUE_MS,
+                wait => wait.min(FALLBACK_MS),
+            }
         })
 }
 
@@ -240,6 +247,13 @@ mod tests {
         let before = json!({"state":{"definitions":{},"occurrences":{}}});
         assert_eq!(delay(&before, &before, None, 1000), FALLBACK_MS);
         assert_eq!(delay(&before, &before, Some(1500), 1000), 500);
+        // A deadline left in the past waits one second, not 1 ms; one due later stays exact, so
+        // an automation that comes due is ticked at its deadline, at most 1 s late behind an
+        // overdue one.
+        assert_eq!(delay(&before, &before, Some(900), 1000), OVERDUE_MS);
+        assert_eq!(delay(&before, &before, Some(1000), 1000), OVERDUE_MS);
+        assert_eq!(delay(&before, &before, Some(1001), 1000), 1);
+        assert!(delay(&before, &before, Some(0), 1000) <= 1000);
         let mut retry = before.clone();
         retry["state"]["occurrences"]["retry"] = json!({"status":"retry_wait","retry_ms":1200});
         assert_eq!(delay(&retry, &retry, None, 1000), 200);
