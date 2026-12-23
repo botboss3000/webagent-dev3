@@ -114,6 +114,7 @@ the live checkout or containers by hand. All commands below run **on the server*
    Ignored, load-sensitive tests run as listed groups: `test-group` (see Opt-in test groups).
    A release runs the full suite anyway; use checks to catch errors before queueing.
    A `test` check whose `--test-filter` matches no Rust test fails (nothing was checked).
+   A list of names that are all full test paths matches exactly; a list with a bare name, or a name ending in `::` (every test below that module), matches by substring.
    `finish` returns `advice` when source changed with no test change (a test file, or more
    `#[test]` functions in a changed Rust file); it never blocks the release.
    `ui_test` runs the browser fixtures the task's changed paths select, exactly as a
@@ -288,6 +289,22 @@ the live checkout or containers by hand. All commands below run **on the server*
    another writer's staged changes), releases every claim with that commit and
    stops the heartbeat. Run acceptance checks after close, without claims; a fix
    is a new task. Pushing is separate and needs the owner's say-so.
+
+**Draft file tools and refusals** (12-22, tests/test_broker_draft_fixes.py).
+- One limit covers a draft edit, restore, new text, page read and both searches: `host.SOURCE_TEXT_LIMIT`, 4 MiB, the same as a release's
+  merge. The installer takes each broker file up to the same size (`install.MAX_MODULE_FILE`). Before, 1 MiB stopped every in-app edit of
+  `host.py` and a search skipped it without a word. One write still changes at most 1 MiB of diff text.
+- `file_search` with a Broker ID takes `query`, `path`, `regex`, `limit`, `file_glob` (published search's rules: `*` crosses `/`, `{a,b}`
+  braces) and `full_lines` (1,000 characters of a line instead of 200). A file it could not search (over the limit, binary, unreadable) is
+  in `skipped` (the first 20, with `skipped_total`) and in `warning`.
+- After a failed release the owner's `file_read` and `file_search` still read the closed task's draft (`draft_state` says it is read only);
+  edits need `reopen` first.
+- A path no draft holds (`AGENTS.md`) is refused as outside the broker source tree. `Stale task source inputs` gives the current digest and
+  the files the draft changes; a check that ends stale names the files changed since it was sent. `check=crate` on a crate outside the workspace is refused when it is sent, before any job.
+- A refused `suspend` names the job that blocks it and the call that clears it. While a task is suspended and unedited, the message that a
+  release changed the same lines is posted passively: `notes` shows it, no chat is woken.
+- `build_work status` takes `target_task_id` as `task_id`. `detail=log` takes `offset` -1 for the last page (`last_page_offset` on earlier
+  pages); an empty log's `note` gives the failure line and points to `detail=tests`.
 
 **Monitoring.** `monitor --task TASK` (or `--job JOB`) polls every 15 s and exits at
 the next thing worth reporting, printing a status line and the stage tables:

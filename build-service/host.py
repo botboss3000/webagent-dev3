@@ -579,6 +579,48 @@ TASK_CONTEXT = CONTEXT + release.INSPECTION_CONTEXT
 TASK_SEARCH_SUFFIXES = frozenset({
     ".rs", ".py", ".json", ".md", ".html", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
     ".css", ".scss", ".toml", ".sh", ".yml", ".yaml", ".sql"})
+# The largest text file a draft edit, restore, write, page read or search takes, as a release merges
+# (release.MAX_MERGE_BYTES). One limit for all, so a file that can be found can also be read and edited (#396).
+SOURCE_TEXT_LIMIT = release.MAX_MERGE_BYTES
+DRAFT_SEARCH_LINE = 200  # characters of a matched line a draft search shows; full_lines shows up to the next
+DRAFT_SEARCH_FULL_LINE = 1000
+
+
+def source_text_bound(action, path, size):
+    return ValueError("%s exceeds the %d MiB (%d-byte) text bound: %s is %d bytes; no change was applied"
+                      % (action, SOURCE_TEXT_LIMIT // 1024 ** 2, SOURCE_TEXT_LIMIT, path, size))
+
+
+def glob_filter(pattern, scope):
+    """Whether a source-relative path matches file_glob, by the published search's rules: the whole path, its name or
+    its part below scope; * also crosses /, dir/**/x includes dir/x, and {a,b} braces are alternatives."""
+    import fnmatch
+    if not isinstance(pattern, str) or not 1 <= len(pattern) <= 200 or any(ord(c) < 32 or c == "\\" for c in pattern):
+        raise ValueError("file_glob must be a 1-200 character file name or path pattern")
+    patterns = [pattern]
+    while any(re.search(r"\{[^{}]*\}", p) for p in patterns):
+        grown = []
+        for p in patterns:
+            brace = re.search(r"\{([^{}]*)\}", p)
+            grown += [p[:brace.start()] + part + p[brace.end():] for part in brace.group(1).split(",")] if brace else [p]
+        patterns = grown
+        if len(patterns) > 64:
+            raise ValueError("file_glob braces expand to more than 64 patterns")
+    patterns = {q for p in patterns for q in (p, p.replace("**/", ""))}
+
+    def matches(path):
+        below = path.removeprefix(scope).lstrip("/") if scope else path
+        return any(fnmatch.fnmatchcase(text, p) for text in {path, path.rsplit("/", 1)[-1], below} for p in patterns)
+    return matches
+
+
+def skipped_files(rows):
+    """The search result's note of files it could not search, so an empty result never reads as "not found"."""
+    if not rows:
+        return {}
+    return {"skipped": [{"path": path, "reason": reason} for path, reason in rows[:20]], "skipped_total": len(rows),
+            "warning": "%d file%s not searched, so a match there is not shown: %s"
+                       % (len(rows), " was" if len(rows) == 1 else "s were", ", ".join(path for path, _ in rows[:5]))}
 
 _performance_file = (_module_root / "performance.py"
                      if str(__file__).startswith("/proc/self/fd/") else Path(__file__).with_name("performance.py"))
@@ -1058,6 +1100,13 @@ def failed_release_reopen(store, item):
     except (KeyError,ValueError):return FAILED_RELEASE_REOPEN
     return FAILED_RELEASE_REOPEN.replace("(expected_revision, expected_epoch and request_id from build_work status)",
         "(expected_revision %s, expected_epoch %s and a new request_id)"%(row["revision"],row["epoch"]))
+def suspend_blocker(job):
+    """#377: which job keeps a task from being suspended, and the call that clears it."""
+    head = "%s job %s is %s" % (job.get("operation"), job["job_id"], job.get("status"))
+    if job.get("status") in {"queued", "running", "needs_decision"}:
+        return head + ". Wait for it to end, or stop it with build_work action=cancel job_id=" + job["job_id"] + ", then suspend"
+    return head + " and what it deployed is not settled. It must be reconciled first (build_work action=reconcile job_id=" \
+        + job["job_id"] + ", administrators only)"
 def unknown_broker_id(selected, others):
     """#94: why a broker_id names no task of this chat, and the call that does what the agent meant.
 
@@ -1467,6 +1516,14 @@ def source_not_found(message):
     return error
 
 
+def outside_source_tree(path):
+    """#370: the refusal for a path no broker draft holds (AGENTS.md, .agents/), or None for one inside the tree."""
+    if any("v3/" + path == top or ("v3/" + path).startswith(top + "/") for top in TASK_CONTEXT):
+        return None
+    return source_not_found("%s is outside the broker source tree, so no draft holds it and a release cannot change it. "
+                            "The tree is: %s" % (path, ", ".join(sorted(top.removeprefix("v3/") for top in CONTEXT))))
+
+
 def missing_search_path(source, scope):
     """The refusal for a task search path that does not exist: the whole requested path and
     what its nearest existing folder contains."""
@@ -1475,6 +1532,8 @@ def missing_search_path(source, scope):
         folder = folder.parent
     shown = folder.relative_to(source).as_posix()
     message = "[Errno 2] No such file or directory: '%s'" % scope
+    if outside_source_tree(scope) is not None:
+        message += " (%s is outside the broker source tree, so no draft holds it)" % scope
     if shown != "." and shown.split("/")[0] not in SOURCE_LIST_DIRS:
         return source_not_found(message)
     names = sorted(child.name + ("/" if child.is_dir() else "") for child in folder.iterdir()
@@ -2174,21 +2233,24 @@ import json, re, sys
 request = json.load(sys.stdin)
 pattern = re.compile(request["pattern"])
 found = []
+skipped = []
 for index, name in enumerate(request["files"]):
     try:
         with open(name, "rb") as stream:
-            data = stream.read(1024 * 1024 + 1)
+            data = stream.read(request["bytes"] + 1)
     except OSError:
+        skipped.append([index, "unreadable"])
         continue
-    if len(data) > 1024 * 1024 or b"\0" in data:
+    if len(data) > request["bytes"] or b"\0" in data:
+        skipped.append([index, "binary" if b"\0" in data else "over the size limit"])
         continue
     for line_no, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
         if pattern.search(line):
-            found.append([index, line_no, line[:200]])
+            found.append([index, line_no, line[:request["width"]]])
             if len(found) > request["limit"]:
-                json.dump(found, sys.stdout)
+                json.dump([found, skipped], sys.stdout)
                 sys.exit(0)
-json.dump(found, sys.stdout)
+json.dump([found, skipped], sys.stdout)
 """
 
 SOURCE_OUTLINE_RE = re.compile(r"^(\s*)(?:(?:pub(?:\([^)]*\))?|export|default|async|unsafe|const|static|abstract)\s+)*"
@@ -2211,18 +2273,20 @@ def source_outline(path, lines):
         blocks.append({"start": start, "end": end, "name": name})
     return blocks[:2000]
 
-def regex_search(pattern, files, limit, timeout=10):
-    """Lines of files matching pattern, as (file index, line number, text) rows, and whether the limit cut them."""
+def regex_search(pattern, files, limit, timeout=10, width=DRAFT_SEARCH_LINE):
+    """Lines of files matching pattern, as (file index, line number, text) rows, whether the limit cut them, and the
+    (file index, reason) rows of the files it could not search."""
     try:
         done = subprocess.run([sys.executable, "-I", "-B", "-c", REGEX_SEARCH_CHILD], capture_output=True, text=True,
-                              input=json.dumps({"pattern": pattern, "files": [str(f) for f in files], "limit": limit}),
+                              input=json.dumps({"pattern": pattern, "files": [str(f) for f in files], "limit": limit,
+                                                "bytes": SOURCE_TEXT_LIMIT, "width": width}),
                               timeout=timeout)
     except subprocess.TimeoutExpired:
         raise ValueError("regex search stopped after %d seconds; use a simpler pattern or narrow path" % timeout) from None
     if done.returncode != 0:
         raise ValueError("regex search failed: " + done.stderr.strip()[-300:])
-    found = json.loads(done.stdout)
-    return found[:limit], len(found) > limit
+    found, skipped = json.loads(done.stdout)
+    return found[:limit], len(found) > limit, skipped
 
 def check_parts_view(rows):
     """A combined check's part rows for the dashboard: at most 5 failing tests each, the reason's first line only."""
@@ -9237,7 +9301,7 @@ class Broker:
         """One page of a job's long lists: required tests, artifacts, preparation fields or phase timings."""
         if section not in DETAIL_SECTIONS:
             raise ValueError("detail must be one of " + ", ".join(DETAIL_SECTIONS))
-        if type(offset) is not int or offset < 0:
+        if type(offset) is not int or offset < (-1 if section == "log" else 0):
             raise ValueError("Invalid detail offset")
         preparation = job.get("preparation") or {}
         if section == "tests":
@@ -9253,9 +9317,19 @@ class Broker:
             raw = scrub(job.get("log", ""), self.runner.secrets)
             # Page the stored log in chunks so the full transcript is reachable.
             chunk = DETAIL_PAGE_BYTES
-            start = min(offset, len(raw))
+            last = max(0, len(raw) - chunk)
+            start = last if offset == -1 else min(offset, len(raw))
             end = min(start + chunk, len(raw))
-            return {"job_id": job.get("job_id"), "status": job.get("status"), "detail": "log",
+            hint = {}
+            if not raw:
+                # #355: an empty page alone reads as "nothing went wrong".
+                failed = job.get("status") not in {"queued", "running", "completed", "needs_decision"}
+                line = scrub(job.get("failure_line") or job.get("reason") or "", self.runner.secrets)[:500]
+                hint["note"] = (("This job has no log yet." if job.get("status") in {"queued", "running"} else "This job stored no log.") + (" It ended " + str(job.get("status")) + ": " + (line or "no reason recorded")
+                                + ". Read detail=tests for its tests and detail=phases for the stage it stopped in." if failed else ""))
+            elif end < len(raw):
+                hint["last_page_offset"] = last  # #378: a failure is at the end; offset=-1 asks for that page
+            return {**hint, "job_id": job.get("job_id"), "status": job.get("status"), "detail": "log",
                     "total": len(raw), "offset": start, "next_offset": end if end < len(raw) else None,
                     "log": raw[start:end], "log_bytes": len(raw)}
         else:
@@ -9435,6 +9509,28 @@ class Broker:
         for member in members:
             self._merge_note_keep(member)  # in a group now: an earlier left-out note no longer applies
         return self._merge_record(head, members, prepared, identity, folder, merged, union, digest, live, precheck)
+
+    @staticmethod
+    def _changed_since(captured, now):
+        """What a stale check's reason adds: the files changed since it was sent and the draft's digest now (#367)."""
+        try:
+            paths = release.changed_paths(captured, now, context_digest)
+            return (": " + (", ".join(paths[:20]) + (" (+%d more)" % (len(paths) - 20) if len(paths) > 20 else "") or "no source file")
+                    + " changed since it was sent; the draft's digest is now " + context_digest(now)[0])
+        except Exception:  # noqa: BLE001 - the check is stale either way
+            return ""
+
+    @staticmethod
+    def _stale_inputs(folder, blob, current, expected):
+        """The refusal for a check sent with an old draft digest: the current one and what the draft changes (#367)."""
+        try:
+            paths = [p.removeprefix("v3/") for p in release.changed_paths((folder / "baseline.tar").read_bytes(), blob, context_digest)]
+            changes = ", ".join(paths[:20]) + (" (+%d more)" % (len(paths) - 20) if len(paths) > 20 else "") or "no files"
+        except Exception:  # noqa: BLE001 - the refusal still stands without its path list
+            changes = "(unavailable)"
+        return ValueError("Stale task source inputs: the draft's digest is now " + current + " (you sent " + expected[:12]
+                          + "). Against its base the draft changes: " + changes + ". Nothing was queued. If those are your "
+                          "edits, send the check again with that digest and edit nothing until it ends.")
 
     def _check_inputs_diff(self, check_job, folder, task_blob):
         """'N files differ: a, b' between a check's kept source (<state>/checks/<id>/source) and the task's inputs now,
@@ -11115,6 +11211,17 @@ class Broker:
         except Exception:  # noqa: BLE001 - notice only; the release stands
             pass
 
+    def _suspended(self, item):
+        """Whether the owner or an administrator suspended this task and it has claimed nothing since. An edit
+        clears the mark; any other later claim holds scopes, and dropping those moves the epoch."""
+        if item.get("suspended_epoch") is None:
+            return False
+        try:
+            row = self.scheduler.store.get(item["key"])
+        except (KeyError, ValueError):
+            return False
+        return row["epoch"] == item["suspended_epoch"] and not row["scopes"] and not row["requested"]
+
     # Read the checkout so live files merge against the bytes the app actually holds.
     def _checkout_live(self):
         try:
@@ -11149,7 +11256,9 @@ class Broker:
                 except release.SourceConflict as conflict:
                     lines = "; ".join(r["path"] + " lines " + ", ".join(r.get("base_lines") or ["?"]) for r in conflict.conflicts[:10])
                     self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your draft: "
-                                       + lines + ". Your draft is unchanged; edit those lines so they hold the released version plus your change.")
+                                       + lines + ". Your draft is unchanged; edit those lines so they hold the released version plus your change.",
+                                       # #385: a suspended task's chat is not woken for each overlapping release; it reads this on return.
+                                       passive=self._suspended(other))
                     continue
                 if not self._remerge_still_open(other, tree, fingerprint):
                     continue
@@ -12413,6 +12522,14 @@ class Broker:
                 "note": None if holding else "no uncertain release holds the queue"}
 
 
+    def _draft_readable(self, item):
+        """Whether file_read and file_search may read this task's draft: an open task, or one closed by a failed
+        release whose draft is still kept (#356: its owner must see what failed before reopening). Never a write."""
+        if not item or item.get("mode") != "isolated":
+            return False
+        return item["status"] == "open" or (self.scheduler.failed_release(item)
+                                            and (self.work_dir / "trees" / item["key"] / "v3").is_dir())
+
     def unified_files(self, request, trusted, workspace, args):
         # The same caller/session namespace and checked patch gate own task edits.
         name = request["name"]
@@ -12432,12 +12549,12 @@ class Broker:
         allowed = {
             "file_list": {"task_id", "path", "offset", "limit", "pattern"},
             "file_read": {"task_id", "path", "offset", "limit", "outline", "focus"},
-            "file_search": {"task_id", "path", "query", "regex", "file_glob", "comments_only", "limit"},
+            "file_search": {"task_id", "path", "query", "regex", "file_glob", "full_lines", "comments_only", "limit"},
             "file_edit": {"task_id", "path", "old_text", "new_text", "start_line", "end_line", "edits", "expected_sha256", "expected_inputs_sha256", "request_id"},
             "file_write": {"task_id", "path", "content", "delete", "mode", "expected_inputs_sha256", "request_id"},
         }
         # What only the published-source readers can do; a private draft refuses it when asked for.
-        published = {"file_search": {"find", "file_glob", "comments_only"}}.get(name, set())
+        published = {"file_search": {"find", "comments_only"}}.get(name, set())
         rejected = (set(args) - allowed[name]) | {key for key in published if args.get(key)}
         if rejected:
             elsewhere = ", ".join(sorted(rejected & published))
@@ -12470,7 +12587,8 @@ class Broker:
             if implicit:item["implicit_source"]=True;self._save_work()
         # The draft folder is named by the task's own key, which differs from this chat's after a take_over.
         key = item.get("key", key)
-        if item.get("mode") != "isolated" or item["status"] != "open":
+        if not (name in ("file_read", "file_search") and self._draft_readable(item)) and (
+                item.get("mode") != "isolated" or item["status"] != "open"):
             # A closed generation may return its exact committed receipt, never edit again.
             receipt=item.get("applies",{}).get(args.get("request_id"))if mutating else None
             if receipt and receipt.get("file_request_sha256")==hashlib.sha256(canonical(args)).hexdigest():return dict(receipt)
@@ -12490,6 +12608,8 @@ class Broker:
                 with source.open("rb") as stream:
                     result["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
             result["task_created"] = created
+            if item["status"] != "open":
+                result["draft_state"] = "read only: " + failed_release_reopen(self.scheduler.store, item)
             if name == "file_read":
                 awareness = self.scheduler.path_awareness([path], trusted, workspace, exclude_key=key)
                 if awareness["held_by"] or awareness["queued"]:
@@ -12498,10 +12618,14 @@ class Broker:
         if name == "file_search":
             result = call("v3_source_search", {"task_id": task_id, "query": args.get("query"),
                 "limit": args.get("limit", 30), **({"path": path} if path else {}),
-                **({"regex": True} if args.get("regex") else {})})
+                **({"regex": True} if args.get("regex") else {}),
+                **({"file_glob": args["file_glob"]} if args.get("file_glob") else {}),
+                **({"full_lines": args["full_lines"]} if args.get("full_lines") is not None else {})})
             result["workspace_inputs_sha256"] = context_digest(release.snapshot(
                 self.work_dir / "trees" / key, TASK_CONTEXT, context_digest))[0]
             result["task_created"] = created
+            if item["status"] != "open":
+                result["draft_state"] = "read only: " + failed_release_reopen(self.scheduler.store, item)
             matched = sorted({match.get("path") for match in result.get("matches", []) if match.get("path")})[:16]
             if not matched and path:
                 matched = [path]
@@ -12525,8 +12649,10 @@ class Broker:
             raise ValueError("task file must be a single-link regular file")
         exists = source.exists()
         original = source.read_bytes() if exists else b""
-        if len(original) > 1024 * 1024 or b"\0" in original:
-            raise ValueError("task edit exceeds text bound")
+        if len(original) > SOURCE_TEXT_LIMIT:
+            raise source_text_bound("task edit", path, len(original))
+        if b"\0" in original:
+            raise ValueError("task edit refused: %s is binary (contains NUL bytes)" % path)
         before = original.decode("utf-8")
         current = context_digest(release.snapshot(tree, TASK_CONTEXT, context_digest))[0]
         expected = args.get("expected_inputs_sha256")
@@ -12561,13 +12687,18 @@ class Broker:
             raise ValueError("file_write delete requires delete: true, no content and an existing task file")
         edit_notes = []
         if restore:
-            if len(live_body) > 1024 * 1024 or b"\0" in live_body:
-                raise ValueError("task edit exceeds text bound")
+            if len(live_body) > SOURCE_TEXT_LIMIT:
+                raise source_text_bound("task edit", path, len(live_body))
+            if b"\0" in live_body:
+                raise ValueError("task edit refused: the live %s is binary (contains NUL bytes)" % path)
             delete = False
             args = {**args, "content": live_body.decode("utf-8")}
             edit_notes.append("dropped this file's draft change: restored the live text (delete again to remove the file)")
         if name == "file_edit":
             if not exists:
+                outside = outside_source_tree(path)
+                if outside is not None:
+                    raise outside
                 raise ValueError("file_edit requires an existing file and nonempty old_text plus new_text")
             digest = hashlib.sha256(original).hexdigest()
             if args.get("expected_sha256") is not None and args["expected_sha256"] != digest:
@@ -12587,8 +12718,10 @@ class Broker:
         if path.rsplit("/", 1)[-1] == "Cargo.toml" and not delete:
             added = new_cargo_crates(before, after, lock_file.read_text() if lock_file.is_file() else "")
             if added: raise ValueError("Adding crate %s needs an online dependency refresh, which in-app tasks cannot do. Use a crate already in Cargo.lock (for example ring for HMAC/SHA-256, sha2), or ask the operator." % ", ".join(added))
-        if len(after.encode()) > 1024 * 1024 or "\0" in after:
-            raise ValueError("task write exceeds text bound")
+        if len(after.encode()) > SOURCE_TEXT_LIMIT:
+            raise source_text_bound("task write", path, len(after.encode()))
+        if "\0" in after:
+            raise ValueError("task write refused: the new text of %s contains NUL bytes" % path)
         write_mode = args.get("mode")
         if write_mode is not None and (name != "file_write" or write_mode not in ("create", "replace", "append")):
             raise ValueError("mode applies to file_write as create, replace or append")
@@ -13246,7 +13379,7 @@ class Broker:
             try:
                 meta=os.fstat(fd)
                 if not stat.S_ISREG(meta.st_mode)or meta.st_uid!=0 or meta.st_mode&0o022 or meta.st_nlink!=1:raise PermissionError("Protected installed broker code required")
-                with os.fdopen(fd,"rb",closefd=False)as stream:installed=stream.read(2*1024*1024+1)
+                with os.fdopen(fd,"rb",closefd=False)as stream:installed=stream.read(SOURCE_TEXT_LIMIT+1)
                 candidate=files.get("v3/build-service/"+name)
                 if candidate is None or (candidate[1]!=installed and not self._stacked_carries(name,candidate[1],installed)):return False
             finally:os.close(fd)
@@ -13690,12 +13823,14 @@ class Broker:
             key=hashlib.sha256(canonical([trusted["user_id"],workspace,task_id])).hexdigest();item=self.work.get(key)
             if not item or item.get("mode")!="isolated"or item["status"]!="open":raise ValueError("Open isolated task required")
             key=item.get("key",key);root=self.work_dir/"trees"/key;blob=release.snapshot(root,TASK_CONTEXT,context_digest);before=context_digest(blob)[0]
-            if before!=expected:raise ValueError("Stale task source inputs")
+            if before!=expected:raise self._stale_inputs(root,blob,before,expected)
             lint_paths=None
             if task in executor_module.LINT_TASKS:
                 # The workspace is not lint-clean, so findings are scoped to the Rust files this task changed.
                 _,changed=release.candidate((root/"baseline.tar").read_bytes(),blob,(root/"baseline.tar").read_bytes(),context_digest,allow_empty=True)
                 lint_paths=[name[3:]for name in changed if name.endswith(".rs")and(root/name).is_file()]
+                # #339: a crate outside the workspace is refused here, not after the queue.
+                if task=="crate"and lint_paths:executor_module.crate_packages(root/"v3",lint_paths,[])
             changed_paths=None
             if task not in {"dependencies","runtime_readability","resource_probe","execution_probe"}:
                 # UI fixtures are selected by the task's changed paths, as a release selects them.
@@ -13781,7 +13916,7 @@ class Broker:
                 key=hashlib.sha256(canonical([trusted["user_id"],workspace,task_id])).hexdigest();item=self.work.get(key)
                 if not item or item.get("mode")!="isolated"or item["status"]!="open":raise ValueError("Open isolated task required")
                 key=item.get("key",key);root=self.work_dir/"trees"/key;blob=release.snapshot(root,TASK_CONTEXT,context_digest);before=context_digest(blob)[0]
-                if before!=expected:raise ValueError("Stale task source inputs")
+                if before!=expected:raise self._stale_inputs(root,blob,before,expected)
                 if any(j.get("task_id")==task_id and self._owned(j,trusted,workspace)and j["status"]in {"running","queued"}and j["operation"]!="check"for j in self.jobs.values()):
                     raise ValueError("This task already has pending execution")
                 if self.scheduler.mode=="enforce":
@@ -13848,7 +13983,7 @@ class Broker:
             if task!="test_group":job["lease_until"]=min(job["lease_until"],time.time()+(900 if task=="ui_test"else timeout)+120)
             if event.is_set():raise PermissionError("Check cancelled before execution")
             if root is not None and context_digest(release.snapshot(root,TASK_CONTEXT,context_digest))[0]!=before:
-                raise ValueError("Task changed before check execution")
+                raise ValueError("Task changed before check execution"+self._changed_since(blob,release.snapshot(root,TASK_CONTEXT,context_digest)))
             if hasattr(self.runner,"job_context"):self.runner.job_context.job=job;self.runner.job_context.event=event
             if task=="test_group":log=self.runner.executor.test_group(job,blob,lambda p,b:release.extract(p,b,context_digest))
             elif task=="ui_test":
@@ -13925,7 +14060,8 @@ class Broker:
                 return None
             status="cancelled"; log=(log+"\nPre-empted by a release, but its containers could not be removed; ended instead.")[-MAX_LOG:]
         with self.lock:
-            after=context_digest(release.snapshot(root,TASK_CONTEXT,context_digest))[0]if root is not None else before
+            now=release.snapshot(root,TASK_CONTEXT,context_digest)if root is not None else None
+            after=context_digest(now)[0]if root is not None else before
             carried=(item or{}).get("checks_carried")or{}
             if(after!=before and status=="completed"and carried.get("inputs_sha256")==after
                and before in(carried.get("from_inputs_sha256"),carried.get("previous_inputs_sha256"))
@@ -13934,7 +14070,7 @@ class Broker:
                 # mid-check: the result still counts, on the merged inputs.
                 job["carried_across"]=carried.get("release_task");before=after
             if after!=before:status="stale"
-            job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"if status=="completed"else("Task changed during check"if after!=before else scrub(log)[-600:])))
+            job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"if status=="completed"else("Task changed during check"+self._changed_since(blob,now)if after!=before else scrub(log)[-600:])))
             job["rust_tests"]={"status":("passed" if status=="completed" else status) if task=="test" else "not_run","check":task,"feature_profile":job.get("feature_profile","default")}
             job["check_result"]={"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":job.get("feature_profile","default"),"status":status,"inputs_sha256":after,"log_excerpt":scrub(log)[-4096:],
                 **({"test_group_result":job["test_group_result"]}if "test_group_result"in job else{}),
@@ -13962,6 +14098,10 @@ class Broker:
         supported=name in files or name in {"build_work","v3_build_work"}or name.startswith("v3_source_")
         if not supported:return args,None
         if set(args)&{"session_id","user_id","origin","broker_scope"}:raise ValueError("Broker identity is runtime owned")
+        if name=="build_work"and args.get("action")=="status"and args.get("target_task_id")is not None and"job_id"not in args:
+            # #376: the other task a note or wait names, read as status task_id reads it; broker_id is then only the caller's own.
+            if args.get("task_id")not in(None,args["target_task_id"]):raise ValueError("status reads one task: send target_task_id or task_id, not both")
+            return {**{k:v for k,v in args.items()if k not in{"broker_id","target_task_id"}},"task_id":args["target_task_id"]},None
         selected=args.get("broker_id");legacy=args.get("task_id")
         if selected is not None and legacy is not None:raise ValueError("Use broker_id or legacy task_id, not both")
         # Legacy calls preserve their exact protocol and never redirect a branch's current selection.
@@ -14959,11 +15099,12 @@ class Broker:
                     raise ValueError("batch source read exceeds result bound")
                 return {"task_id": args["task_id"], "results": results}
             if name == "v3_source_search":
-                if set(args) - {"task_id", "query", "limit", "path", "regex"} or not {"task_id", "query"} <= set(args):
+                if set(args) - {"task_id", "query", "limit", "path", "regex", "file_glob", "full_lines"} or not {"task_id", "query"} <= set(args):
                     raise ValueError("task_id and query required")
-                regex = args.get("regex", False)
-                if type(regex) is not bool:
-                    raise ValueError("regex must be true or false")
+                regex, full_lines = args.get("regex", False), args.get("full_lines", False)
+                if type(regex) is not bool or type(full_lines) is not bool:
+                    raise ValueError("regex and full_lines must be true or false")
+                width = DRAFT_SEARCH_FULL_LINE if full_lines else DRAFT_SEARCH_LINE
                 task_id, query = args["task_id"], args["query"]
                 limit, scope = args.get("limit", 30), args.get("path", "")
                 if (not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id)
@@ -14976,21 +15117,24 @@ class Broker:
                     raise ValueError("bounded task search required")
                 key = hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest()
                 item = self.work.get(key)
-                if not item or item.get("mode") != "isolated" or item["status"] != "open":
+                if not self._draft_readable(item):
                     raise ValueError("open isolated task required")
                 key = item.get("key", key)
                 root = self.work_dir / "trees" / key
                 source = root / "v3"
+                wanted = glob_filter(args["file_glob"], scope) if args.get("file_glob") is not None else None
                 if regex:
                     try:
                         re.compile(query)
                     except re.error as error:
                         raise ValueError("invalid regex: " + str(error)) from None
                 matches = []
-                regex_files = []
-                scanned = skipped = 0
-                # A path narrows the walk to one file or folder; otherwise every source folder.
-                folders = (scope,) if scope else ("src", "crates", "abilities", "plugins", "tests", "ui", "web", "tools", "docs", "config", "build-service")
+                regex_files, unsearched = [], []
+                scanned = skipped = filtered = 0
+                # A path narrows the walk to one file or folder; otherwise every source folder and searchable root file.
+                folders = (scope,) if scope else (
+                    "src", "crates", "abilities", "plugins", "tests", "ui", "web", "tools", "docs", "config", "build-service", "services",
+                    *(name for name in sorted(SOURCE_LIST_FILES) if Path(name).suffix.lower() in TASK_SEARCH_SUFFIXES))
                 for folder in folders:
                     top = source
                     for part in folder.split("/"):
@@ -15000,6 +15144,9 @@ class Broker:
                         raise missing_search_path(source, scope)
                     for path in ([top] if top.is_file() else sorted(top.rglob("*"))):
                         if path.is_symlink() or not path.is_file():
+                            continue
+                        if wanted is not None and not wanted(path.relative_to(source).as_posix()):
+                            filtered += 1
                             continue
                         if path.suffix.lower() not in TASK_SEARCH_SUFFIXES:
                             # A silently empty result for a file type the scan skips reads as
@@ -15016,24 +15163,32 @@ class Broker:
                         if regex:
                             regex_files.append(path)
                             continue
-                        data = path.read_bytes()
-                        if len(data) > 1024 * 1024 or b"\0" in data:
+                        size = path.stat().st_size
+                        data = path.read_bytes() if size <= SOURCE_TEXT_LIMIT else b""
+                        if size > SOURCE_TEXT_LIMIT or b"\0" in data:
+                            unsearched.append((path.relative_to(source).as_posix(),
+                                               "binary" if b"\0" in data else "over the size limit"))
                             continue
                         for line_no, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
                             if query in line:
                                 matches.append({"path": path.relative_to(source).as_posix(),
-                                                "line": line_no, "text": line[:200]})
+                                                "line": line_no, "text": line[:width]})
                                 if len(matches) >= limit:
-                                    return {"task_id": task_id, "matches": matches, "truncated": True}
+                                    return {"task_id": task_id, "matches": matches, "truncated": True, **skipped_files(unsearched)}
                 if not scanned and skipped:
                     raise ValueError("unsupported task search path: no searchable source file under "
                                      + (scope or ".") + "; use file_read for other file types")
+                if not scanned and filtered:
+                    return {"task_id": task_id, "matches": [], "truncated": False,
+                            "warning": "no searchable source file under %s matches file_glob %s, so nothing was searched (file_list "
+                                       "finds other file types)" % (scope or ".", args["file_glob"])}
                 if regex:
-                    found, truncated = regex_search(query, regex_files, limit)
+                    found, truncated, unread = regex_search(query, regex_files, limit, width=width)
+                    unsearched = [(regex_files[index].relative_to(source).as_posix(), reason) for index, reason in unread]
                     matches = [{"path": regex_files[index].relative_to(source).as_posix(), "line": line_no, "text": text}
                                for index, line_no, text in found]
-                    return {"task_id": task_id, "matches": matches, "truncated": truncated}
-                return {"task_id": task_id, "matches": matches, "truncated": False}
+                    return {"task_id": task_id, "matches": matches, "truncated": truncated, **skipped_files(unsearched)}
+                return {"task_id": task_id, "matches": matches, "truncated": False, **skipped_files(unsearched)}
             if name == "v3_source_list":
                 if set(args) - {"task_id", "path", "offset", "limit", "pattern"} or "task_id" not in args:
                     raise ValueError("source list requires task_id and optional directory path and pattern")
@@ -15143,7 +15298,7 @@ class Broker:
                     raise ValueError("bounded source line range required")
                 key = hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest()
                 item = self.work.get(key)
-                if not item or item.get("mode") != "isolated" or item["status"] != "open":
+                if not self._draft_readable(item):
                     raise ValueError("open isolated task required")
                 key = item.get("key", key)
                 root = self.work_dir / "trees" / key
@@ -15157,7 +15312,7 @@ class Broker:
                 if source.is_dir():
                     raise ValueError("source path is a directory; use v3_source_list")
                 if not source.exists():
-                    raise source_not_found("source file does not exist: " + name_path)
+                    raise outside_source_tree(name_path) or source_not_found("source file does not exist: " + name_path)
                 if not source.is_file():
                     raise ValueError("source file unavailable")
                 if release.inspection_path("v3/" + name_path) and source.suffix in {".db", ".sqlite", ".sqlite3"}:
@@ -15168,9 +15323,10 @@ class Broker:
                 data = source.read_bytes()
                 if b"\0" in data:
                     raise ValueError("source read refused: %s is binary (contains NUL bytes); only text files are read" % name_path)
-                if len(data) > 1024 * 1024:
-                    raise ValueError("source read exceeds the 1 MiB (1048576-byte) text bound: %s is %d bytes; use file_search "
-                                     "on this path, then read the matching lines" % (name_path, len(data)))
+                if len(data) > SOURCE_TEXT_LIMIT:
+                    raise ValueError("source read exceeds the %d MiB (%d-byte) text bound: %s is %d bytes, too large for the "
+                                     "draft tools; read it from published source (omit broker_id)"
+                                     % (SOURCE_TEXT_LIMIT // 1024 ** 2, SOURCE_TEXT_LIMIT, name_path, len(data)))
                 text = data.decode("utf-8")
                 lines = text.splitlines()
                 digest = context_digest(release.snapshot(root, TASK_CONTEXT, context_digest))[0]
@@ -15256,7 +15412,8 @@ class Broker:
                 else:
                     patch = args["patch"]
                 if not isinstance(patch, str) or not 0 < len(patch.encode()) <= 1024 * 1024:
-                    raise ValueError("bounded text patch required")
+                    raise ValueError("bounded text patch required: one write changes at most 1 MiB of diff text"
+                                     + (" (this one has %d bytes); split it into smaller edits" % len(patch.encode()) if isinstance(patch, str) else ""))
                 digest = hashlib.sha256(canonical(args)).hexdigest()
                 receipt = item.setdefault("applies", {}).get(request_id)
                 if receipt:
@@ -15339,6 +15496,7 @@ class Broker:
                 if rebase:
                     item["rebased"] = {"request_id": request_id, **rebase}
                 item["applies"][request_id] = receipt
+                item.pop("suspended_epoch", None)  # an edit is work again, also one that claims nothing (docs)
                 self._save_work()
                 try:
                     source_git(source, ["apply", "--unidiff-zero", "--whitespace=error", "-"], patch.encode())
@@ -15844,15 +16002,22 @@ class Broker:
                 if action == "suspend":
                     # Free the claims and queued requests but keep the task open with its edits;
                     # its next edit or apply requests them again.
+                    busy = self.scheduler.unsettled(item) if item else []
+                    if busy:
+                        raise ValueError("this task cannot be suspended yet: " + suspend_blocker(busy[0])
+                                         + ("; %d more of its jobs block it too" % (len(busy) - 1) if len(busy) > 1 else ""))
+                    if item and self.scheduler.failed_release(item):
+                        raise ValueError("only an open task may be suspended, and release job " + str(item.get("job_id"))
+                                         + " closed this one. " + failed_release_reopen(self.scheduler.store, item)
+                                         + " Then suspend it; or abandon it to drop its claims and its draft for good.")
                     if not item or item["status"] != "open" or item.get("mode") != "isolated":
-                        raise ValueError("only an open isolated task may be suspended")
-                    if not self.scheduler.settled(item):
-                        raise ValueError("the task has a queued or running job; cancel it before suspending")
+                        raise ValueError("only an open isolated task may be suspended; this one is "
+                                         + (str(item["status"]) if item else "unknown"))
                     before = self.scheduler.store.get(item["key"])
                     after = self.scheduler.store.retire(item["key"], "Task suspended by its owner" if reason is None
                                                         else "Task suspended by administrator: " + reason)
                     # The owner keeps the task: carry the advanced epoch so its next edit reacquires.
-                    item["ownership_epoch"] = after["epoch"]
+                    item["ownership_epoch"] = item["suspended_epoch"] = after["epoch"]
                     if reason is not None:
                         item["suspended_by"] = {"administrator": trusted["user_id"], "reason": reason}
                     self._save_work()
@@ -16367,8 +16532,8 @@ class Broker:
                 if "detail" in args and args["detail"] not in DETAIL_SECTIONS:
                     raise ValueError("detail must be one of " + ", ".join(DETAIL_SECTIONS))
                 offset = args.get("offset", 0)
-                if type(offset) is not int or offset < 0:
-                    raise ValueError("Invalid detail offset")
+                if type(offset) is not int or offset < (-1 if args.get("detail") == "log" else 0):
+                    raise ValueError("Invalid detail offset (-1, the last page, goes only with detail=log)")
                 job = self._job_lookup(args["job_id"])
                 participant = any(self._owned(item, trusted, workspace) and item.get("job_id") == job["job_id"]
                                   for item in self.work.values())

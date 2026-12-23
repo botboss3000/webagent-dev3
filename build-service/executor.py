@@ -371,12 +371,13 @@ def test_run_argv(selected,threads=1,names=None):
 
     A list whose names are all test paths (tests::name, as failing_tests gives them) and the
     rerun-alone names match exactly; a list with any bare name (a test function name, which never
-    equals its full path tests::name) matches every name as a substring (issue 326)."""
+    equals its full path tests::name) or a module ending in :: (tools::, every test in it; issue 330) matches every
+    name as a substring (issue 326)."""
     base=["cargo","test","--locked","--offline"]
     if selected is None:return base+["--","--test-threads=1"]
     listed=names if names is not None else selected.split(",")
     if names is None and len(listed)==1:return base+[selected,"--","--test-threads=1","--nocapture"]
-    exact=["--exact"]if names is not None or all("::"in name for name in listed)else[]
+    exact=["--exact"]if names is not None or all("::"in name and not name.endswith("::")for name in listed)else[]
     return base+["--",*exact,*listed,"--test-threads=%d"%threads,"--nocapture"]
 
 # Opt-in test groups: tests too slow or load-sensitive for every release's suite, run on request

@@ -224,7 +224,7 @@ class ReleaseGateTests(unittest.TestCase):
     def test_a_regex_search_that_backtracks_forever_is_stopped(self):
         with tempfile.TemporaryDirectory() as temp:
             sample = Path(temp, "a.rs"); sample.write_text("a" * 40 + "!\n")
-            self.assertEqual(host.regex_search("a+!", [sample], 5), ([[0, 1, "a" * 40 + "!"]], False))
+            self.assertEqual(host.regex_search("a+!", [sample], 5), ([[0, 1, "a" * 40 + "!"]], False, []))
             with self.assertRaisesRegex(ValueError, "simpler pattern"):
                 host.regex_search("(a+)+$", [sample], 5, timeout=1)
 

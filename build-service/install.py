@@ -30,6 +30,7 @@ import tempfile
 
 INSPECTION_CONTEXT = ("v3/data/user_data/admin", "v3/data/agent_data/shared_default")
 MAX_INSPECTION_FILE = 256 * 1024 * 1024
+MAX_MODULE_FILE = 4 * 1024 * 1024  # one broker source file, as host.SOURCE_TEXT_LIMIT (12-22: host.py was 1.2 MB)
 
 
 import sys
@@ -174,10 +175,10 @@ def install(tree=None, merged=None):
     parent = directory(SERVICE.parent)
     service = None
     try:
-        host = read_regular(source, "host.py", 2 * 1024 * 1024, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
-        bootstrap = read_regular(source, "install.py", 2 * 1024 * 1024, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
-        release = read_regular(source, "release.py", 2 * 1024 * 1024, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
-        performance = read_regular(source, "performance.py", 2 * 1024 * 1024, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
+        host = read_regular(source, "host.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
+        bootstrap = read_regular(source, "install.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
+        release = read_regular(source, "release.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
+        performance = read_regular(source, "performance.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
         service = protected_directory(parent,SERVICE.name)
         # Compile without importing or executing source. The installed service
         # subsequently runs its protected copy, never this writable checkout.
@@ -191,20 +192,20 @@ def install(tree=None, merged=None):
         publish(service, "performance.py", performance, 0o644)
         extra={}
         for name in INSTALLED_MODULES:
-            body=read_regular(source,name,2*1024*1024,owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
+            body=read_regular(source,name,MAX_MODULE_FILE,owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
             if name.endswith(".py"):compile(body,name,"exec")
             elif name.endswith(".json"):json.loads(body)
             elif name in {"ui-test.Dockerfile","compiler.Dockerfile"}:body.decode("utf-8","strict")
             else:raise ValueError("Unknown protected installation input")
             publish(service,name,body,0o644)
             extra[name]=hashlib.sha256(body).hexdigest()
-            if read_regular(source,name,2*1024*1024,owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))!=body:raise ValueError("Installation raced source edit")
+            if read_regular(source,name,MAX_MODULE_FILE,owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))!=body:raise ValueError("Installation raced source edit")
         manifest = {"modules":extra,"performance_sha256": hashlib.sha256(performance).hexdigest(), "host_sha256": hashlib.sha256(host).hexdigest(), "bootstrap_sha256": hashlib.sha256(bootstrap).hexdigest(), "release_sha256": hashlib.sha256(release).hexdigest()}
         publish(service, "installed.json", json.dumps(manifest, sort_keys=True).encode())
-        if read_regular(source, "performance.py", 2 * 1024 * 1024, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != performance or read_regular(source, "host.py", 2 * 1024 * 1024, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != host or read_regular(source, "install.py", 2 * 1024 * 1024, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != bootstrap or read_regular(source, "release.py", 2 * 1024 * 1024, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != release:
+        if read_regular(source, "performance.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != performance or read_regular(source, "host.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != host or read_regular(source, "install.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != bootstrap or read_regular(source, "release.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != release:
             raise ValueError("installation raced a source edit; repeat after writers pause")
         for name,expected in extra.items():
-            if hashlib.sha256(read_regular(source,name,2*1024*1024,owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))).hexdigest()!=expected:raise ValueError("Installation raced a module edit")
+            if hashlib.sha256(read_regular(source,name,MAX_MODULE_FILE,owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))).hexdigest()!=expected:raise ValueError("Installation raced a module edit")
         return manifest
     finally:
         os.close(source)
@@ -614,7 +615,7 @@ def _supervisor(service, ready):
         info = os.fstat(host_fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or PRIVILEGES.owner(info) != 0 or info.st_mode & 0o022:
             raise PermissionError("protected host code replaced")
-        host_body = read_regular(service, "host.py", 2*1024*1024, owner=0)
+        host_body = read_regular(service, "host.py", MAX_MODULE_FILE, owner=0)
         tree = ast.parse(host_body)
         context = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "CONTEXT" for target in node.targets))
         snapshot_path = "/proc/self/fd/" + str(runtime) + "/snapshot.sock"
@@ -627,7 +628,7 @@ def _supervisor(service, ready):
         remove_stale_socket(runtime,"resource.sock",CONFIG["service_uid"])
         resource_listener.bind(resource_path)
         os.chown(resource_path,CONFIG["service_uid"],CONFIG["service_gid"]);os.chmod(resource_path,0o600);resource_listener.listen(8)
-        resource_body=read_regular(service,"resource_control.py",2*1024*1024,owner=0)
+        resource_body=read_regular(service,"resource_control.py",MAX_MODULE_FILE,owner=0)
         resource_namespace={"__name__":"protected_build_resources"}
         exec(compile(resource_body,"protected-resource-control.py","exec"),resource_namespace)
         error_fd = os.open("broker-error.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=runtime)
@@ -721,11 +722,11 @@ def start():
     try:
         manifest = json.loads(read_regular(service, "installed.json", 4096, owner=0))
         for name, key in (("host.py", "host_sha256"), ("bootstrap.py", "bootstrap_sha256"), ("release.py", "release_sha256"), ("performance.py", "performance_sha256")):
-            body = read_regular(service, name, 2 * 1024 * 1024, owner=0)
+            body = read_regular(service, name, MAX_MODULE_FILE, owner=0)
             if hashlib.sha256(body).hexdigest() != manifest[key]:
                 raise ValueError("installed broker code digest changed")
         for name,expected in manifest.get("modules",{}).items():
-            if hashlib.sha256(read_regular(service,name,2*1024*1024,owner=0)).hexdigest()!=expected:raise ValueError("Installed module changed")
+            if hashlib.sha256(read_regular(service,name,MAX_MODULE_FILE,owner=0)).hexdigest()!=expected:raise ValueError("Installed module changed")
         try:
             pid = int(read_regular(runtime,"supervisor.pid",64,owner=0))
             os.kill(pid, 0)
@@ -770,7 +771,7 @@ def snapshot():
         raise PermissionError("snapshot only through installed protected bootstrap")
     service = directory(SERVICE)
     try:
-        body = read_regular(service, "host.py", 2 * 1024 * 1024, owner=0)
+        body = read_regular(service, "host.py", MAX_MODULE_FILE, owner=0)
         tree = ast.parse(body)
         context = next(ast.literal_eval(node.value) for node in tree.body
             if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name)
@@ -797,9 +798,9 @@ def main():
         service=directory(SERVICE)
         manifest=json.loads(read_regular(service,"installed.json",8192,owner=0))
         for name,key in (("host.py","host_sha256"),("bootstrap.py","bootstrap_sha256"),("release.py","release_sha256"),("performance.py","performance_sha256")):
-            if hashlib.sha256(read_regular(service,name,2*1024*1024,owner=0)).hexdigest()!=manifest[key]:raise ValueError("Installed code changed")
+            if hashlib.sha256(read_regular(service,name,MAX_MODULE_FILE,owner=0)).hexdigest()!=manifest[key]:raise ValueError("Installed code changed")
         for name,expected in manifest.get("modules",{}).items():
-            if hashlib.sha256(read_regular(service,name,2*1024*1024,owner=0)).hexdigest()!=expected:raise ValueError("Installed module changed")
+            if hashlib.sha256(read_regular(service,name,MAX_MODULE_FILE,owner=0)).hexdigest()!=expected:raise ValueError("Installed module changed")
         ready=os.open("/dev/null",os.O_WRONLY);_supervisor(service,ready);return
     if args.snapshot:
         sys.stdout.buffer.write(snapshot())

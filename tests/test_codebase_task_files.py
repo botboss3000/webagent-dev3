@@ -99,10 +99,10 @@ class TaskFileTests(unittest.TestCase):
             self.read()
 
     def test_closed_task_after_failed_release_names_the_reopen_action(self):
-        self.read();item=next(iter(self.broker.work.values()));item["status"]="closed"
+        read=self.read();item=next(iter(self.broker.work.values()));item["status"]="closed"
         self.broker.scheduler.failed_release=lambda work:work is item
         with self.assertRaisesRegex(ValueError,"Reopen it with build_work action=reopen"):
-            self.read()
+            self.edit(read)
         self.broker.scheduler.failed_release=lambda work:False
         with self.assertRaisesRegex(ValueError,"task is no longer open; use a new Broker ID"):
             self.read()
@@ -179,9 +179,9 @@ class TaskFileTests(unittest.TestCase):
 
     def test_unsupported_argument_refusal_names_it_and_the_alternative(self):
         for name, extra, expected in (
-                ("file_search", {"query": "fn", "regex": True, "file_glob": "*.rs", "comments_only": False},
-                 "unsupported task file argument for file_search: file_glob. A private-draft file_search "
-                 "accepts limit, path, query, regex, plus broker_id. Only published source takes file_glob: "
+                ("file_search", {"query": "fn", "regex": True, "file_glob": "*.rs", "comments_only": True},
+                 "unsupported task file argument for file_search: comments_only. A private-draft file_search "
+                 "accepts file_glob, full_lines, limit, path, query, regex, plus broker_id. Only published source takes comments_only: "
                  "omit broker_id to search published source instead."),
                 ("file_read", {"path": "docs/example.md", "bogus": 1},
                  "unsupported task file argument for file_read: bogus. A private-draft file_read accepts "

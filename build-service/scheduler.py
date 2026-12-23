@@ -540,8 +540,12 @@ class Scheduler:
         return [j for j in self.broker.jobs.values()if j.get("ownership_id")==item["key"]or(j.get("task_id")==item["task_id"]and j.get("user_id")==item.get("user_id")and j.get("workspace")==item.get("workspace"))]
     def settled(self,item):
         """No job of the task can still run, and none left an unreconciled deployment effect."""
-        return all((j.get("status")in {"failed","cancelled","stale","completed"}or unstarted_interruption(j)or j.get("operator_adopted_at"))
-                   and not live_effect(j)for j in self.task_jobs(item))
+        return not self.unsettled(item)
+    def unsettled(self,item):
+        """The task's jobs that can still run or left an unreconciled deployment effect."""
+        return[j for j in self.task_jobs(item)
+               if not(j.get("status")in {"failed","cancelled","stale","completed"}or unstarted_interruption(j)or j.get("operator_adopted_at"))
+               or live_effect(j)]
     def failed_release(self,item):
         """A closed task whose latest release failed before any deployment effect; it may reopen for a fix."""
         job=self.broker.jobs.get(item.get("job_id"))or{}
