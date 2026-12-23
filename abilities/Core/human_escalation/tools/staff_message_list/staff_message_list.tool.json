@@ -1,14 +1,14 @@
 {
   "name": "staff_message_list",
-  "description": "Staff only. List the newest visitor messages, optionally filtered by status.",
+  "description": "Only for the agent's owner and its appointed administrators. List the newest visitor messages, optionally filtered by status.",
   "effect": "read",
   "retention": {
     "output": "disposable"
   },
   "default_policy": {
     "operator": "allow",
-    "member": "allow",
-    "visitor": "allow"
+    "member": "off",
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

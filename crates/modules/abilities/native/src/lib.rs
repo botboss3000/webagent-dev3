@@ -116,6 +116,10 @@ pub trait NativeHost: Sync {
         sid: &'a str,
         agent: &'a str,
     ) -> Pending<'a, Result<Relationship>>;
+    /// The actor's live capability level id for `agent` in session `sid`, read now (so a right
+    /// removed while a call waited for approval is seen): `operator` for the owner and an
+    /// appointed agent administrator only.
+    fn capability_level<'a>(&'a self, sid: &'a str, agent: &'a str) -> Pending<'a, Result<String>>;
     /// Run `name` on the isolated tool worker for session `sid` in `run`, the caller's run
     /// record (it decides grants such as Codebase Admin's live-checkout reads).
     fn worker<'a>(

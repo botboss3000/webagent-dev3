@@ -76,6 +76,15 @@ impl NativeHost for Host<'_> {
                 .relationship)
         })
     }
+    fn capability_level<'a>(&'a self, sid: &'a str, agent: &'a str) -> Pending<'a, Result<String>> {
+        Box::pin(async move {
+            let actor = shared_chat::actor(self.0);
+            Ok(shared_chat::live_access(&self.0.store, actor, sid, agent)
+                .await?
+                .capability_level
+                .id)
+        })
+    }
     fn worker<'a>(
         &'a self,
         name: &'a str,

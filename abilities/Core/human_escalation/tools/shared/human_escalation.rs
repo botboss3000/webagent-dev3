@@ -4,7 +4,6 @@ use crate::{Call, NativeHost};
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
-use webagent_access::Relationship;
 
 #[path = "../request_human/request_human.rs"]
 mod request_human;
@@ -61,6 +60,15 @@ pub fn execute<'a>(
     webagent_boundary::future(execute_body(host, call, name, args, cancel))
 }
 
+/// What a refused caller is told; it does not say whether any messages exist.
+const REFUSED: &str = "This tool is not available to you in this chat.";
+
+/// Whether the staff tools may run at capability level `level` (`None`: unreadable). Only the
+/// `operator` level, held by the agent's owner and appointed agent administrators, may.
+fn staff_allowed(level: Option<&str>) -> bool {
+    level == Some("operator")
+}
+
 async fn execute_body(
     host: &dyn NativeHost,
     call: Call<'_>,
@@ -75,13 +83,14 @@ async fn execute_body(
         .unwrap_or("shared_default")
         .to_owned();
     let actor = host.actor().to_owned();
-    let relationship = host.relationship(sid, &agent).await?;
-    // Staff tools are checked here as well as by the capability ladder, so a
-    // visitor-level grant of this ability never exposes other visitors' messages.
+    // Staff tools are checked here, when the call runs (after any approval wait), as well as by
+    // the capability ladder: only the owner and appointed agent administrators (capability
+    // level `operator`) may read or change visitor messages. A saved member or visitor grant
+    // never opens them, and an unreadable level refuses.
     if matches!(name, "staff_message_list" | "staff_message_update")
-        && !matches!(relationship, Relationship::Owner | Relationship::Member)
+        && !staff_allowed(host.capability_level(sid, &agent).await.ok().as_deref())
     {
-        return Ok(json!({"status":"denied","output":"Staff access required"}));
+        return Ok(json!({"status":"denied","output":REFUSED}));
     }
     let store = host.agent_store(&agent).await?;
     match name {
