@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; system failures (failed runs, provider errors, error log lines, HTTP 500s, uncertain actions, dependency scan and nightly test failures) filed through the same intake, capped at 20 new detected entries a day; the chat Issues tracker panel; the Issues admin page and its routes
+summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; system failures (failed runs, provider errors, error log lines, HTTP 500s, uncertain actions, dependency scan and nightly test failures, broker start and broker-side release failures) filed through the same intake, capped at 20 new detected entries a day; the chat Issues tracker panel; the Issues admin page and its routes
 ---
 
 # Issue Reporting
@@ -276,6 +276,9 @@ counted, and a failed filing is dropped. Every key opens an entry at once; repea
 | An HTTP 500 answer to an administrator (any request with `all_accounts` on) | `file_server_errors` in host-core `error.rs` | `HTTP 500 <METHOD> <route template>: <error type>` | normal |
 | An action that settles uncertain | `notify_uncertain` in `crates/store-host/src/actions_ledger.rs` | `action uncertain: <tool>` | high |
 | A failed dependency scan, failed nightly tests | the supply-chain and opt-in test watches, whatever the alert settings | `dependency scan failed`, `nightly tests failed: <tests>` | normal |
+| A run of failed broker starts that ended in a good start | the supply-chain watch reads the broker's `broker_failures` (dashboard feed) every 30 minutes and soon after the app starts; `webagent_administration::broker_failures` | `broker start failed: <most frequent exception type at file:line>` | high |
+| A release that failed on the broker's own side (not compile, test, check or audit results) | same | `broker release failed: <operation> at <phase>` | normal |
+| Three reads of that feed in a row with no answer, once until one answers | same | `broker not answering` | high |
 
 Cancelled, stopped and paused runs, quota errors, a check's own failing tests and compile
 errors are not filed. A run already `failed` before this intake shipped is filed if it is
@@ -289,9 +292,11 @@ have their own cap of 20 and their own overflow entry (`HIGH_OVERFLOW_KEY`), so 
 failure never counts against, or folds into, the other one. Causes with an entry still count
 there.
 
-**Not filed yet.** Failed systemd units and broker service start failures: the app cannot see
-them without new host access. Releases that failed on the broker's side: the app reads broker
-jobs only on request; a watcher for them is a possible next step.
+Each broker item is filed at most once (it is queued in memory, then marked filed): the filed ids (newest 64) are kept in the memory row
+`broker_failures_filed`, so a restart does not file them again. The first read that answers only remembers what is already listed; a read with no answer never counts as that one. A release's entry is keyed by operation, phase and kind, so repeated jobs with one cause count as occurrences on one entry; the memory row remembers each job id. A broker without the field gives nothing to file
+(build-service/README.md "Broker failures").
+
+**Not filed yet.** Failed systemd units other than the broker: the app cannot see them without new host access.
 
 ## Chat panel
 

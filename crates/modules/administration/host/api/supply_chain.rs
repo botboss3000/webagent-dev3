@@ -125,6 +125,7 @@ pub(crate) async fn watch(app: App) {
     // QUEUE_HOLD_SECONDS; the scan and opt-in checks keep their own check_seconds cadence.
     let mut wait = std::time::Duration::from_secs(60);
     let mut scan_due = tokio::time::Instant::now();
+    let mut failures_due = tokio::time::Instant::now();
     loop {
         tokio::select! {
             () = app.stop.cancelled() => break,
@@ -144,7 +145,64 @@ pub(crate) async fn watch(app: App) {
         if let Err(error) = check_queue_hold(&app).await {
             tracing::debug!("Build queue hold check deferred: {error}");
         }
+        if tokio::time::Instant::now() >= failures_due {
+            failures_due = tokio::time::Instant::now()
+                + std::time::Duration::from_secs(
+                    webagent_administration::broker_failures::CHECK_SECONDS,
+                );
+            if let Err(error) = check_broker_failures(&app).await {
+                tracing::debug!("Broker failures check deferred: {error}");
+            }
+        }
     }
+}
+
+/// One read of the broker's own failures (brief 11): file each new start-failure run and broker-side release
+/// failure once; three reads in a row that get no answer are one high entry. What was filed is kept in one memory
+/// row, so a restart does not file it again.
+#[cfg(all(feature = "administrator", unix))]
+async fn check_broker_failures(app: &App) -> anyhow::Result<()> {
+    use webagent_administration::broker_failures::{self, Item, Memory, MEMORY_KEY};
+    use webagent_notifications::alerts;
+    if !webagent_administration::tools::installed() {
+        return Ok(());
+    }
+    let mut caller = app.clone();
+    caller.store = app
+        .store
+        .for_user(&super::host_admin::watch_administrator(app).await?)
+        .await?;
+    let pool = &app.store.app_pool;
+    let memory = Memory::from_value(alerts::memory(pool, MEMORY_KEY).await?.as_ref());
+    let output = webagent_administration_host::dashboard::broker_failures(
+        &crate::tools::administrator::Host(&caller),
+    )
+    .await;
+    let (items, next) = match output {
+        Ok(value) => broker_failures::decide(&broker_failures::parse(&value), &memory),
+        Err(error) => {
+            tracing::debug!("Broker failures read got no answer: {}", error.1);
+            let (item, next) = broker_failures::unanswered(&memory);
+            (item.into_iter().collect(), next)
+        }
+    };
+    for Item { place, cause, high } in items {
+        webagent_issue_reporting::system::report(webagent_issue_reporting::system::Report {
+            source: "a host check",
+            feature: "Broker",
+            kind: "bug",
+            priority: if high { "high" } else { "normal" },
+            place,
+            cause,
+            meta: serde_json::json!({}),
+        });
+    }
+    // The reports are queued in memory before this row is written; a failed write files them again next time.
+    if next != memory {
+        let stamp = i64::try_from(crate::now()).unwrap_or(i64::MAX);
+        alerts::remember(pool, MEMORY_KEY, &next.to_value(), stamp).await?;
+    }
+    Ok(())
 }
 
 /// Seconds between reads of the build queue hold (one cached dashboard read from the broker).

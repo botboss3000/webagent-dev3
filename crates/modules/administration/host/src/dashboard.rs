@@ -94,6 +94,11 @@ pub async fn queue_hold(host: &dyn AdministrationHost) -> Result<Value, ApiError
     Ok(broker(host, "v3_build_dashboard", json!({})).await?["queue_hold"].take())
 }
 
+/// The dashboard feed's `broker_failures` block for the issue intake: null from a broker without it.
+pub async fn broker_failures(host: &dyn AdministrationHost) -> Result<Value, ApiError> {
+    Ok(broker(host, "v3_build_dashboard", json!({})).await?["broker_failures"].take())
+}
+
 /// Mark one retained-work notice reviewed.
 pub async fn review_leftover(host: &dyn AdministrationHost, id: &str) -> Result<Value, ApiError> {
     if !valid_notice_id(id) {
