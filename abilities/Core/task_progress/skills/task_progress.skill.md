@@ -18,6 +18,12 @@ other tool calls.
   `"status":"in_progress"` and finish it with `done`, `blocked` or `cancelled` and a
   one-line outcome saying what the calls showed, in the same step as the next calls.
   A quick lookup needs no steps.
+- Before the first edit of a code change, write the plan in the open section's `notes` as one
+  line starting `Plan:`: the files you will change, the callers you found (search the whole
+  published source first, see the file_search skill) and the checks you will run, under 400
+  characters; change it when the plan changes. Before you reply, compare the work with it: each
+  file edited (or dropped, with the reason in a step's outcome), each caller handled, each check
+  run on the final inputs. `Plan:` and `Resume:` are separate lines of the same notes.
 - Never spend a step closing a section: when you reply, the app closes every open section
   whose steps are all done or cancelled (or that has none), with your reply as its summary.
   A blocked step keeps its section open. If you do close one, its running steps are marked

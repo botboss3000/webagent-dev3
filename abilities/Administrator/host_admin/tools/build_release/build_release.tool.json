@@ -59,13 +59,13 @@
     "required": ["action"],
     "additionalProperties": false
   },
-  "usage_hint": "A field the action does not take is ignored with a one-line warning. finish, check and wait return a job ID at once; end your turn and wait for the notice.",
+  "usage_hint": "A field the action does not take is ignored with a one-line warning. finish, check and wait return a job ID at once; when nothing else is left, end your turn: a notice resumes you.",
   "hints": {
     "actions": {
       "check": "check takes check and expected_inputs_sha256 (the workspace_inputs_sha256 of your latest write); optional test_filter (test), feature_profile (check), ui_tests or source (ui_test), python_tests (python_test, required), parts (combined, required), timeout_seconds. check=combined runs several checks as one job: parts lists dependencies, compile:default, compile:live, compile:core, compile:stable (optional: what only a stable release builds) and test:<filter> (up to 16); one test build serves every test part, each part gets its own result, and a part already passed on these inputs is skipped.",
       "finish": "finish takes expected_inputs_sha256 and requests (the u labels it delivers); optional part and if_checked. The begin summary is the release note.",
       "reopen": "reopen takes expected_revision, expected_epoch and request_id from build_status status; only for a release that failed before deploying.",
-      "wait": "wait takes job_id, or none to follow your task's queued claim request. End your turn."
+      "wait": "wait takes job_id, or none to follow your task's queued claim request. When nothing else is left, end your turn: a notice resumes you."
     }
   }
 }

@@ -22,6 +22,12 @@ with a one-line `warning` instead of refused.
   `reopen` before any edit or waiver.
 - Claims are advisory except root build files (`Cargo.toml`, `Cargo.lock`, `Dockerfile`)
   and binaries. An edit refused with `ownership_conflict` is kept and queued: call
-  build_release `wait` with your `broker_id` (no `job_id`) and end your turn.
+  build_release `wait` with your `broker_id` (no `job_id`); end your turn if no other work is left.
+- Before changing a tool's arguments, results or name, search the whole published source for
+  every caller (file_search with `regex: true` and no `path`, one search per changed name: the
+  tool, each argument key, each result field) and list the files in your task list `Plan:`
+  line. A "Search incomplete" result or 200 matches is not proof of none: narrow with
+  `file_glob` and repeat. Update the tool's `.tool.json` hints, its skill and every caller in
+  the same task.
 - A Cargo.toml edit may add only crates already in Cargo.lock.
 - When you name another session's task, link it as `[<session name>](/app?session_id=<id>)`.

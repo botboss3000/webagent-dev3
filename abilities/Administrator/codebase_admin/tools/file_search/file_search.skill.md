@@ -7,6 +7,7 @@
 | Find where something is done, identifiers unknown | `find: true` and a plain-language `query` ("move the dropdown menu to the body when it opens"), plus `path` where you can |
 | An exact string (error message, class name) | `query`, optionally `path` and `file_glob` |
 | A pattern | `query` and `regex: true` (ripgrep syntax) |
+| Every caller of a changed tool, argument or function | `query` and `regex: true` (e.g. `\b(old_name|new_name)\b`) with no `path`, then `file_glob` per area; list the files in your plan |
 | Your own broker draft | `broker_id` and `query`, optionally `path`, `regex`, `file_glob` and `full_lines` |
 
 - `find` returns the best-matching named blocks as `path:start-end  name`, each with one line from the comment above it. Read the best one or two with `file_read` offset and limit before searching again: the answer is often already in the list. `find` can miss a string inside a long block, so use a literal query for exact text.

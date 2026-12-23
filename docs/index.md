@@ -53,7 +53,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Native session messaging](session-messaging.md) | Native cross-session messaging (steer/now) | living |
 | [Storage limits](storage-limits.md) | Per-user storage limit - what is counted, levels and notices, the storage panel and auto-cleanup, what is never deleted | current |
 | [Switched-off build features](switched-off-build-features.md) | Broker features that are built but switched off, only recording, or on without proven benefit - what each was meant to do, what was measured with job IDs, why it fell short, its cost, and what another trial needs | living (update it in the release that switches a broker feature on or off, or removes it) |
-| [Task progress](task-progress.md) | Session task list: filing, steps, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited, the tool-error issue reminder and the ask_user_form hints), on and off (the Abilities page toggle), settings | living |
+| [Task progress](task-progress.md) | Session task list: filing, steps, the Plan line of a code change, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited, the tool-error issue reminder and the ask_user_form hints), on and off (the Abilities page toggle), settings | living |
 | [Tool guidance conversion roadmap](tool-guidance-roadmap.md) | Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally | roadmap |
 | [Tool policy: how a tool call is decided](tool-policy.md) | Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design) | living |
 | [WebAgent v3 UI journeys](ui-journeys.md) | UI routes and acceptance journeys | living (route registry) |

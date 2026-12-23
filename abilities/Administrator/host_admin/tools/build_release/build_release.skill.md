@@ -42,8 +42,11 @@ with build_edit first.
 
 ## Finish
 
-finish, check and wait return a job ID at once: end your turn; a notice wakes you when the
-job ends or stalls. A completed release commits its paths and closes the task itself: report
+finish, check and wait return a job ID at once and the job runs in the background; a notice
+wakes you when it ends or stalls. Keep working while it runs if independent steps are left
+(read callers, write docs, review the diff, answer other requests), but never edit the task's
+own files while its check or release runs (the result goes stale). End your turn only when nothing else
+is left. A completed release commits its paths and closes the task itself: report
 the stages table and commit hash. On failure read `failure_line` and `failing_tests`, fix,
 rerun those tests with `check=test`, then `reopen` (release failed before deploying) and
 finish again. Never repeat an uncertain finish; read build_status status first.
