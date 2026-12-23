@@ -40,6 +40,22 @@ A new installation generation deactivates retained definitions; explicit resume
 starts future recurring ticks or a fresh event cursor. Uncertain external effects
 remain recorded and are never silently replayed.
 
+### What the record keeps
+
+Each account has one record per package, at most 3 MB. Every write first trims it
+(`webagent_extensions::record`), so an account over the limit because of the receipts or
+finished runs below recovers with its next change:
+
+- Request receipts: the newest 256, for both packages. Automation receipts keep no copy of the
+  prompt or the remembered state. A receipt only answers a repeat of the same request.
+- Finished automation runs: the newest 300 and each automation's newest 20 stay, and those of
+  deleted automations go. Older runs scheduled today (UTC) stay without their event data, because
+  the daily cap counts them. Above 2 MB all finished runs lose their event data; if
+  that is not enough, only the newest 300 stay, without the 20 per automation.
+- Never removed: automations themselves (prompt, remembered state), unfinished runs, and runs the
+  host still tracks (`admission_results`, `pending`). So the texts of very many
+  automations, active or ended, can still fill the record; deleting some frees it.
+
 ## Public interfaces
 
 - GET /api/v3/admin/modules lists reviewed distributions and availability.
@@ -49,7 +65,7 @@ remain recorded and are never silently replayed.
 - Package UI assets are authenticated fixed local files.
 - Automation tools use the normal model capability and approval path.
 
-The modules use revisioned operations and immutable request receipts. Destinations
+The modules use revisioned operations and request receipts. Destinations
 are explicit; remind_me names its originating chat. Cron uses five fields and an
 IANA timezone. Repeated DST times fire once; nonexistent times are skipped.
 Missed recurring ticks during downtime are skipped. Overdue one-shots fire once

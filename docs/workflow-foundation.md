@@ -481,7 +481,8 @@ call-scoped native guidance. Saved results remain untrusted evidence.
 The authenticated user owns always-AEAD module_state:<module> documents and
 receipt:module:<module>:<occurrence-hash> admission receipts. State includes
 definitions, pending work, remembered state, event cursors, delivery reservations,
-history and immutable mutation receipts. CAS revisions serialize updates; admission
+history and mutation receipts, of which the newest are kept (`docs/removable-modules.md`,
+**What the record keeps**). CAS revisions serialize updates; admission
 receipts commit with the ordinary message/run or manager-review transaction.
 They retain the user's existing history lifetime and explicit bounded quotas.
 

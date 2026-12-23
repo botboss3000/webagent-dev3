@@ -566,21 +566,19 @@ async fn perform(
         if !envelope["receipts"].is_object() {
             envelope["receipts"] = json!({});
         }
-        // Receipts retain mutation idempotency and are bounded with explicit quota.
-        if envelope["receipts"]
-            .as_object()
-            .map_or(0, serde_json::Map::len)
-            >= 4096
-        {
-            return Err(anyhow!("Module receipt quota reached"));
-        }
         envelope["receipts"][rid] = json!({"digest":input_digest,"result":public});
     }
+    trim_record(id, &mut envelope);
     app.store.module_cas(id, revision, &envelope).await?;
     if !internal {
         wake::notify(app).await;
     }
     Ok(public)
+}
+/// Bounds a package's record right before a write (`webagent_extensions::record`).
+fn trim_record(id: &str, envelope: &mut Value) {
+    let now_ms = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+    webagent_extensions::record::trim(id, envelope, now_ms);
 }
 /// Active automations that deliver into or were created by `sid`; Main Notes bootstraps stay with their owner.
 pub(crate) async fn session_automations(app: &App, sid: &str) -> Result<Vec<Value>> {
@@ -1713,6 +1711,7 @@ pub(crate) async fn tick_package(app: &App, id: &str, startup: bool) -> Result<(
     }
     // No admission, cursor or gap change: skip the write an idle tick would repeat each second.
     if !webagent_extensions::health::unchanged(&loaded, &envelope) {
+        trim_record(id, &mut envelope);
         app.store.module_cas(id, expected, &envelope).await?;
     }
     for (oid, attempt) in acknowledged {

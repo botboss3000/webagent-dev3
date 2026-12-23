@@ -5,6 +5,7 @@
 //! - `plugin`: the app's side of one plugin process call (JSON lines, protocol 2).
 //! - `health`: package availability and idle polling from probe receipts.
 //! - `mcp_bridge`: bounded IPC with the administrator-installed MCP package.
+//! - `record`: what leaves a package's stored record so its bookkeeping stays bounded.
 //! - `providers`: external providers a plugin declares and reaches through the app.
 //!
 //! Adapters that need the app (optional package lifecycle, MCP connections and the plugin
@@ -13,4 +14,5 @@ pub mod health;
 pub mod mcp_bridge;
 pub mod plugin;
 pub mod providers;
+pub mod record;
 pub mod requests;
