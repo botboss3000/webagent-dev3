@@ -496,7 +496,10 @@ pub(crate) async fn largest(app: &App) -> Api {
         .collect();
     rows.sort_by_key(|row| std::cmp::Reverse(row["bytes"].as_u64().unwrap_or(0)));
     rows.truncate(20);
-    Ok(Json(json!({"sessions":rows})))
+    // Read here, not in `GET /storage`: the meter polls that one and must stay cheap. A
+    // failed read leaves it null (the panel hides it) and keeps the list usable.
+    let breakdown = app.store.storage_breakdown().await.ok();
+    Ok(Json(json!({"sessions":rows,"breakdown":breakdown})))
 }
 
 /// The saved auto-cleanup policy (`{"actions":[...]}`), or `{"actions":null}` when none.

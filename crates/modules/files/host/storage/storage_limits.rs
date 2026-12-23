@@ -67,7 +67,10 @@ mod tests {
         let store = Store::open(root.path()).await.unwrap();
         for n in 0..40u64 {
             store
-                .put(&format!("turn:big{n}"), &json!({"text": noisy_text(n + 1, 64 * 1024)}))
+                .put(
+                    &format!("turn:big{n}"),
+                    &json!({"text": noisy_text(n + 1, 64 * 1024)}),
+                )
                 .await
                 .unwrap();
         }
@@ -88,15 +91,59 @@ mod tests {
             used_after + 1024 * 1024 < used_before,
             "{used_before} -> {used_after}"
         );
-        assert!(file_after + 64 * 1024 >= file_before, "{file_before} -> {file_after}");
+        assert!(
+            file_after + 64 * 1024 >= file_before,
+            "{file_before} -> {file_after}"
+        );
+    }
+
+    #[tokio::test]
+    async fn breakdown_parts_add_up() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store
+            .put("turn:big1", &json!({"text": noisy_text(3, 16 * 1024)}))
+            .await
+            .unwrap();
+        store
+            .put("attachment_quota", &json!({"bytes": 4321}))
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES('m1','s1','r1','user',?,1)")
+            .bind(noisy_text(5, 8 * 1024).into_bytes())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let elements = root
+            .path()
+            .join("agent_data/shared_default/ui_elements/users")
+            .join(&store.user_id)
+            .join("card");
+        std::fs::create_dir_all(&elements).unwrap();
+        std::fs::write(elements.join("element.html"), vec![b'x'; 777]).unwrap();
+        let parts = store.storage_breakdown().await.unwrap();
+        let sum: u64 = ["history", "files", "folders", "ui_elements", "other"]
+            .iter()
+            .map(|key| parts[*key].as_u64().unwrap())
+            .sum();
+        assert_eq!(sum, store.storage_used().await.unwrap(), "{parts}");
+        assert!(parts["history"].as_u64().unwrap() >= 8 * 1024, "{parts}");
+        assert_eq!(parts["files"], 4321);
+        assert_eq!(parts["ui_elements"], 777);
     }
 
     #[tokio::test]
     async fn quiet_usage_matches_live_usage() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).await.unwrap();
-        store.put("turn:big1", &json!({"text": noisy_text(7, 32 * 1024)})).await.unwrap();
-        store.put("attachment_quota", &json!({"bytes": 123})).await.unwrap();
+        store
+            .put("turn:big1", &json!({"text": noisy_text(7, 32 * 1024)}))
+            .await
+            .unwrap();
+        store
+            .put("attachment_quota", &json!({"bytes": 123}))
+            .await
+            .unwrap();
         let inputs = store.storage_inputs().await.unwrap();
         assert_eq!(
             store.storage_used().await.unwrap(),

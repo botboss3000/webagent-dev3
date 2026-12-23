@@ -3,6 +3,14 @@
 // automatic cleanup that runs whenever storage reaches its limit. The server owns the rules
 // (pinned sessions and main chats are never touched); this only collects the choices.
 const MIB = 1024 * 1024;
+// What fills the account (`breakdown` of GET /storage/sessions), in display order.
+const PARTS = [
+  {key: 'history', label: 'Chats and history'},
+  {key: 'files', label: 'Attached files'},
+  {key: 'folders', label: 'Browser and Sandbox folders'},
+  {key: 'ui_elements', label: 'Saved UI elements', help: 'Not removed here.'},
+  {key: 'other', label: 'Other account data', help: 'Not removed here.'},
+];
 const ACTIONS = [
   {kind: 'archived_sessions', label: 'Delete archived sessions', days: 0, min: 0,
     help: 'Archived for at least this many days (0 = every archived session).'},
@@ -83,6 +91,10 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
     days.addEventListener('input', () => resetConfirm());
   }
 
+  const usesHead = el('h3', '', 'What uses your storage');
+  usesHead.hidden = true;
+  const uses = el('dl', 'storage-panel-uses');
+  uses.hidden = true;
   const largestHead = el('h3', '', 'Largest sessions');
   const largest = el('div', 'ac-list storage-panel-largest');
   largest.append(el('p', 'storage-panel-help', 'Loading…'));
@@ -98,7 +110,7 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
   buttons.append(previewButton, deleteButton, saveButton);
   const auto = el('div', 'storage-panel-auto');
 
-  panel.append(head, usage, el('h3', '', 'Clean up'), rows, largestHead, largest, preview, buttons, auto);
+  panel.append(head, usage, usesHead, uses, el('h3', '', 'Clean up'), rows, largestHead, largest, preview, buttons, auto);
   documentObject.body.append(backdrop);
   closeButton.focus();
 
@@ -177,9 +189,25 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
     }
   }
 
+  function showBreakdown(breakdown) {
+    uses.replaceChildren();
+    for (const part of PARTS) {
+      const bytes = Number(breakdown?.[part.key]) || 0;
+      if (bytes <= 0) continue;
+      const row = el('div', 'storage-panel-use');
+      row.dataset.part = part.key;
+      const name = el('dt', '', part.label);
+      if (part.help) name.append(el('span', 'storage-panel-help', part.help));
+      row.append(name, el('dd', '', formatMB(bytes)));
+      uses.append(row);
+    }
+    uses.hidden = usesHead.hidden = !uses.childElementCount;
+  }
+
   async function loadLargest() {
     try {
       const data = await request('/storage/sessions');
+      showBreakdown(data.breakdown);
       largest.replaceChildren();
       if (!data.sessions?.length) { largest.append(el('p', 'storage-panel-help', 'No sessions to clean up.')); return; }
       for (const session of data.sessions) {

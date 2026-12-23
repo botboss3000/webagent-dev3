@@ -16,6 +16,8 @@ pub const POLICY_KEY: &str = "storage_cleanup_policy";
 #[allow(async_fn_in_trait)]
 pub trait StorageLimitsStoreExt {
     async fn session_bytes(&self) -> Result<HashMap<String, u64>>;
+    async fn history_bytes(&self) -> Result<HashMap<String, u64>>;
+    async fn storage_breakdown(&self) -> Result<serde_json::Value>;
     async fn session_file_bytes(&self) -> Result<HashMap<String, (u64, u64)>>;
     async fn remove_session_files(&self, sid: &str) -> Result<(u64, u64)>;
     async fn storage_full(&self) -> Result<bool>;
@@ -24,6 +26,20 @@ impl StorageLimitsStoreExt for StorageStore {
     /// Bytes each session takes up: its history, messages and events as stored, its files,
     /// and its browser and Sandbox folders.
     async fn session_bytes(&self) -> Result<HashMap<String, u64>> {
+        let mut sizes = self.history_bytes().await?;
+        for record in self.list("attachment:").await? {
+            if let Some(sid) = record["session_id"].as_str() {
+                *sizes.entry(sid.to_owned()).or_default() += record["bytes"].as_u64().unwrap_or(0);
+            }
+        }
+        for (sid, bytes) in self.folder_bytes().await? {
+            *sizes.entry(sid).or_default() += bytes;
+        }
+        Ok(sizes)
+    }
+
+    /// Bytes of each session's history, messages and events as stored (payload lengths).
+    async fn history_bytes(&self) -> Result<HashMap<String, u64>> {
         let mut sizes: HashMap<String, u64> = HashMap::new();
         for (table, column) in [
             ("interactions", "item"),
@@ -43,15 +59,42 @@ impl StorageLimitsStoreExt for StorageStore {
                     row.get::<Option<i64>, _>("bytes").unwrap_or(0) as u64;
             }
         }
-        for record in self.list("attachment:").await? {
-            if let Some(sid) = record["session_id"].as_str() {
-                *sizes.entry(sid.to_owned()).or_default() += record["bytes"].as_u64().unwrap_or(0);
-            }
-        }
-        for (sid, bytes) in self.folder_bytes().await? {
-            *sizes.entry(sid).or_default() += bytes;
-        }
         Ok(sizes)
+    }
+
+    /// What fills this account's storage, in bytes: `history` (sessions' history, messages
+    /// and events), `files` (attachments), `folders` (browser and Sandbox folders),
+    /// `ui_elements` (saved UI elements) and `other`: the rest of the database's live pages
+    /// (run records, Main Notes, settings, indexes and page overhead; row lengths are stored
+    /// payload bytes, so page overhead lands here too). The parts add up to
+    /// [`AttachmentStoreExt::storage_used`]'s sum of the same inputs.
+    async fn storage_breakdown(&self) -> Result<serde_json::Value> {
+        let inputs = self.storage_inputs().await?;
+        let folders = Self::folder_bytes_of(inputs.ids)
+            .await?
+            .values()
+            .fold(0u64, |total, bytes| total.saturating_add(*bytes));
+        let ui_elements = {
+            let (root, user) = (self.root.clone(), self.user_id.clone());
+            tokio::task::spawn_blocking(move || {
+                webagent_native_tools::sandbox::elements::user_bytes(&root, &user)
+            })
+            .await?
+        };
+        // Stored payloads never take more than the live pages; saturate for a write in between.
+        let history = self
+            .history_bytes()
+            .await?
+            .values()
+            .fold(0u64, |total, bytes| total.saturating_add(*bytes))
+            .min(inputs.database);
+        Ok(json!({
+            "history": history,
+            "files": inputs.files,
+            "folders": folders,
+            "ui_elements": ui_elements,
+            "other": inputs.database - history,
+        }))
     }
 
     /// Bytes and count of the files attached in session `sid`.

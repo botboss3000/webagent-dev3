@@ -55,6 +55,15 @@ compression dictionaries, own skills (per-agent records in the agent's database)
   largest sessions, Preview, two-click permanent delete, "Save as auto-cleanup" and
   "Turn off". Deleting sessions lowers the counted usage at once, because freed database
   pages are no longer counted.
+- "What uses your storage" in the panel: the `breakdown` of `GET /api/v3/storage/sessions`
+  (`storage_breakdown` in `crates/modules/files/host-storage/src/storage_limits.rs`), in MB:
+  Chats and history (stored history, message and event payloads), Attached files (the
+  attachment quota), Browser and Sandbox folders, Saved UI elements, and Other account data:
+  the rest of the database's live pages (run records, Main Notes, settings, indexes and page
+  overhead). The parts add up to the counted usage. Rows with 0 bytes are hidden. Saved UI
+  elements and Other account data are marked "Not removed here": the panel offers no deletion
+  for them (UI elements are removed with the Sandbox element tools). The breakdown is read
+  only when the panel opens, never by the meter.
 - A panel delete runs only the previewed plan: the preview returns a `plan_token` (SHA-256
   of every session id it lists for deletion, files and folders); the run must send it back
   and is refused with 409 ("The cleanup changed since your preview; preview again.") when
