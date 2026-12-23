@@ -1639,7 +1639,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
     for (const view of stuckOpen) list.append(stuckCard(view, now, idle));
     for (const row of idleOpen) list.append(idleCard(row));
     const total = snapshot.scheduler?.total, read = (snapshot.scheduler?.tasks || []).length;
-    if (all === 'idle' && Number.isFinite(total) && total > read) list.append(Object.assign(document.createElement('p'), {className: 'bq-coming-note', textContent: 'The first ' + read + ' of ' + total + ' open tasks.'}));
+    // Shown whatever is open: only past the page's 220-task reading limit does any open task lack a chip.
+    if (Number.isFinite(total) && total > read) list.append(Object.assign(document.createElement('p'), {className: 'bq-coming-note', textContent: (total - read) + ' of ' + total + ' open tasks (older ones) are not shown here.'}));
 
     // A task or release that its own action took off the list still gets its answer.
     if (controls?.message && !idle.some(row => idleId(row) === controls.jobId) && !jobs.some(job => job.job_id === controls.jobId)) {
@@ -1682,6 +1683,43 @@ export function mountBuilds(panel, onStatus = () => {}) {
       boardList.append(rest);
     }
   }
+  // #411: the dashboard answer holds only the first page of open tasks (20, oldest first), so the newest had no chip,
+  // card or Controls. The rest are read page by page through the scheduler route, at most every TASK_PAGES_MS and
+  // at most TASK_PAGES_MAX pages (200 more tasks); past that the page says how many it does not show.
+  const TASK_PAGES_MS = 30000;
+  const TASK_PAGES_MAX = 10;
+  let laterTasks = [], laterAt = 0, laterTotal = null, laterUnread = 0, laterReading = false;
+  async function readLaterTasks(first) {
+    const tasks = [];
+    // Past the limit the newest pages are read and the middle (older) ones left out, so the newest always show.
+    const room = first.tasks.length + 20 * TASK_PAGES_MAX;
+    // The scheduler route takes offsets up to 1000 (SchedulerRequest), so the start never goes past it.
+    let offset = (first.total || 0) > room ? Math.min(1000, (first.total || 0) - 20 * TASK_PAGES_MAX) : first.next_offset, pages = 0;
+    while (offset != null && pages < TASK_PAGES_MAX && !stopped) {
+      const page = await scheduler.send({action: 'reservations', offset, limit: 20});
+      tasks.push(...(page.tasks || []));
+      offset = page.next_offset;
+      pages++;
+    }
+    return {tasks, unread: Math.max(0, (first.total || 0) - first.tasks.length - tasks.length)};
+  }
+  async function withLaterTasks(data) {
+    const first = data.scheduler;
+    if (!first || !Array.isArray(first.tasks)) return;
+    if (first.next_offset == null) { laterTasks = []; laterUnread = 0; laterTotal = first.total; return; }
+    // One page reader at a time: one that outlived its time limit finishes in the background before another starts.
+    if (!laterReading && (Date.now() - laterAt > TASK_PAGES_MS || laterTotal !== first.total)) {
+      laterReading = true;
+      const reading = readLaterTasks(first).finally(() => { laterReading = false; });
+      // Its own time limit, so a hung page read never holds the list (#397).
+      const read = await Promise.race([reading,
+        new Promise((_, fail) => setTimeout(() => fail(Error('later tasks timed out')), READ_LIMIT_MS))]).catch(() => null);
+      if (read) { laterTasks = read.tasks; laterUnread = read.unread; laterAt = Date.now(); laterTotal = first.total; }
+    }
+    const listed = new Set(first.tasks.map(task => task.id || task.label));
+    first.tasks = [...first.tasks, ...laterTasks.filter(task => !listed.has(task.id || task.label))];
+    first.unread = laterUnread;
+  }
   async function load() {
     if (loading || stopped || document.hidden) return;
     loading = true;
@@ -1693,6 +1731,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
       const data = await response.json();
       if (!Array.isArray(data.jobs)) throw Error('Build status response is invalid');
       data.readAt = Date.now() / 1000;
+      await withLaterTasks(data);
       withAside(data);
       savedAt = null;
       keep(data);
