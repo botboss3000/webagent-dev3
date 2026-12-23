@@ -969,14 +969,13 @@ impl<
             } else {
                 60
             });
-        let rid = run["id"].as_str().unwrap_or_default().to_owned();
         // Kept outside the deadline: a call the model answered was used even when the step then
         // times out or fails.
         let mut served = Vec::new();
         let asked =
             tokio::time::timeout(DEADLINE, Self::ask_status(app, run, reply, &mut served)).await;
         let failed = |error: String| vec![json!({"type":"closing_status","error":error})];
-        let (mut status, rows) = match asked {
+        let (status, rows) = match asked {
             Ok(Ok(Some(found))) => found,
             Ok(Ok(None)) => (
                 Self::unavailable_status(app, run).await,
@@ -991,6 +990,30 @@ impl<
                 failed(format!("timed out after {}s", DEADLINE.as_secs())),
             ),
         };
+        Self::record_closing(app, run, status, rows, &served).await
+    }
+
+    /// A status task cut off by a loop restart left `run` pending: record the status the run
+    /// gets when the call cannot answer (the code-decided flag, or the fallback), through the
+    /// same record-once save, so the chat's pending note clears. Nothing re-asks the model.
+    pub(crate) async fn finish_cut_off_closing(app: &Self, run: &Value) -> Result<()> {
+        let status = Self::unavailable_status(app, run).await;
+        let rows = vec![
+            json!({"type":"closing_status","error":"loop restarted before the status was recorded"}),
+        ];
+        Self::record_closing(app, run, status, rows, &[]).await
+    }
+
+    /// Record a status on the finished run, once: a run no longer `completed`, or with a status
+    /// already, keeps what it has, so a late or repeated caller writes nothing.
+    async fn record_closing(
+        app: &Self,
+        run: &Value,
+        mut status: Value,
+        rows: Vec<Value>,
+        served: &[StatusCall],
+    ) -> Result<()> {
+        let rid = run["id"].as_str().unwrap_or_default().to_owned();
         let settings: gate_controls::AgentClosing =
             serde_json::from_value(run["closing_settings"].clone()).unwrap_or_default();
         if settings.require_notification
@@ -1001,12 +1024,11 @@ impl<
             status["notification"] = json!(NOTE_UNAVAILABLE);
         }
         task_left_flag(run, &mut status);
-        // Record it on the finished run, once; a run saved since keeps what it has.
         let mut current = app.run(&rid).await?;
         if current["status"] != "completed" || !current["closing"].is_null() {
             return Ok(());
         }
-        Self::record_status_calls(&mut current, &served);
+        Self::record_status_calls(&mut current, served);
         current["closing"] = status;
         current["closing_late"] = json!(true);
         if let Some(object) = current.as_object_mut() {

@@ -1,7 +1,7 @@
 //! Runtime acceptance tests: Run lifecycle: queue, stops, recovery after restart, background work and late tool results.
-use crate::store::session::FollowupQueueStoreExt;
-use crate::store::participation::ParticipationStoreExt;
 use super::*;
+use crate::store::participation::ParticipationStoreExt;
+use crate::store::session::FollowupQueueStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 
@@ -163,6 +163,65 @@ async fn recovery_settles_cut_off_writes_and_requeues_safe_reads() {
 
 // A context pause caused only by restart cancellation resumes at startup; a
 // genuine context fault, a stale pause and uncertain work stay paused.
+/// A loop restart between a reply's publication and its Run status leaves the run pending:
+/// start-up records the fallback status once, clearing the chat's pending note, and a second
+/// start-up (or a run whose status already arrived) writes nothing.
+#[tokio::test]
+async fn startup_finishes_a_run_status_cut_off_by_a_restart_once() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let id = queued(&app, &sid).await;
+    running(&app, &id, "first").await;
+    // Restart after the publication save, before the status task recorded anything.
+    let mut run = app.run(&id).await.unwrap();
+    run["status"] = json!("completed");
+    run["closing_pending"] = json!({"flag": null});
+    app.save(&mut run).await.unwrap();
+    let wait_for_status = || async {
+        for _ in 0..100 {
+            let run = app.run(&id).await.unwrap();
+            if run["closing"].is_object() {
+                return run;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("status never recorded");
+    };
+    recover(&app, true).await.unwrap();
+    let finished = wait_for_status().await;
+    assert_eq!(finished["closing"]["fallback"], true, "{finished}");
+    assert_eq!(finished["closing_late"], true);
+    assert!(finished["closing_pending"].is_null(), "{finished}");
+    // The restart's `closing:` row is stored with the activity rows, not on the run record.
+    let closing_rows = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM interactions WHERE run_id=? AND step LIKE 'closing:status:%'",
+        )
+        .bind(&id)
+        .fetch_one(&app.store.pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(closing_rows().await, 1);
+    // Restart after the status was recorded: nothing is written again.
+    recover(&app, true).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(app.run(&id).await.unwrap(), finished);
+    assert_eq!(closing_rows().await, 1);
+    // A status that arrived before the restart is kept as it is.
+    let sid2 = conversation(&app).await;
+    let id2 = queued(&app, &sid2).await;
+    running(&app, &id2, "second").await;
+    let mut answered = app.run(&id2).await.unwrap();
+    answered["status"] = json!("completed");
+    answered["closing"] = json!({"flag":"complete","notification":"All done"});
+    app.save(&mut answered).await.unwrap();
+    let before = app.run(&id2).await.unwrap();
+    recover(&app, true).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(app.run(&id2).await.unwrap(), before);
+}
+
 #[tokio::test]
 async fn startup_requeues_restart_cancelled_context_pause_only() {
     let (_root, app) = fixture().await;

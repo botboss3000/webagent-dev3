@@ -112,6 +112,11 @@ mod usage_resume_tests {
 /// The session flag a settled run leaves: the closing status after a normal finish,
 /// `error` or `stopped` otherwise. Live and approval states return `None`; the session
 /// lists read those from the run itself.
+/// Whether `run` was published with its status (flag and note) still to come.
+pub(crate) fn closing_left_pending(run: &Value) -> bool {
+    run["status"] == "completed" && run["closing"].is_null() && run["closing_pending"].is_object()
+}
+
 fn session_flag(run: &Value) -> Option<Value> {
     let status = run["status"].as_str()?;
     let system = |flag: &str, note: Value| json!({"flag":flag,"flag_source":"system","notification":note,"notification_pending":false,"flag_run_id":run["id"]});
@@ -315,7 +320,8 @@ impl<
             "public_error":run["error"].as_str().map(crate::runtime::failure::public_error),
             "provider_retry_at":run["provider_retry_at"],
             "pending":run["pending"],"uncertain":run["uncertain"],"turns":run["turns"],"phase":run["phase"],"created_at":run["created_at"],"updated_at":run["updated_at"],"parked":run["parked"],
-            "run_health":run["run_health"],"compaction_only":run["compaction_only"]});
+            "run_health":run["run_health"],"compaction_only":run["compaction_only"],
+            "closing_pending":closing_left_pending(run)});
             crate::send_future(sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
             .bind(format!("run_view:{}",run["id"].as_str().unwrap())).bind(self.records.encode_user_record(&view)?).execute(&mut **tx)).await?;
             Ok(())
@@ -683,6 +689,18 @@ impl<
         } else {
             sqlx::query("SELECT d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.status='failed' ORDER BY r.updated_at DESC LIMIT 50").fetch_all(self.pool).await?
         };
+        rows.iter()
+            .map(|r| self.records.unseal(&r.get::<Vec<u8>, _>("value")))
+            .collect()
+    }
+
+    /// The views of the account's newest `limit` completed runs, newest first (the
+    /// `runs_status` index), for start-up recovery of a status left pending.
+    pub async fn recent_completed_runs(&self, limit: i64) -> Result<Vec<Value>> {
+        let rows = sqlx::query("SELECT d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.status='completed' ORDER BY r.updated_at DESC LIMIT ?")
+            .bind(limit)
+            .fetch_all(self.pool)
+            .await?;
         rows.iter()
             .map(|r| self.records.unseal(&r.get::<Vec<u8>, _>("value")))
             .collect()

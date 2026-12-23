@@ -287,6 +287,13 @@ which may change only `closing`, `closing_pending`, its usage and activity rows)
 list, unless a newer run's flag is already there. Each attempt is a `closing:` activity
 row; context assembly skips those steps. A user's next message never waits for it.
 
+The status task lives only in the loop process. When the loop stops after publication and
+before the status is recorded, start-up recovery finds the run among the account's newest 20
+completed runs (the run view's `closing_pending` mark) and, once the run is 120 s old (past the
+task's 60 s deadline, so a task still running in another loop finishes first), records the
+fallback status through the same record-once save, with a `closing:` row naming the restart.
+The model is not asked again; a status already recorded is kept and nothing is written twice.
+
 ## Provider-specific projection
 
 provider-projection emits bounded references into host-supplied items. The shared

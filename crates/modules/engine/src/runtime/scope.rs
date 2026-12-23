@@ -66,6 +66,9 @@ impl<
     pub async fn active_runs_for(&self, sid: &str) -> Result<Vec<Value>> {
         self.repository().active_runs_for(sid).await
     }
+    pub async fn recent_completed_runs(&self, limit: i64) -> Result<Vec<Value>> {
+        self.repository().recent_completed_runs(limit).await
+    }
     pub async fn recent_runs(&self, sid: Option<&str>) -> Result<Vec<Value>> {
         self.repository().recent_runs(sid).await
     }

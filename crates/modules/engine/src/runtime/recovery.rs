@@ -1294,6 +1294,9 @@ impl<
                 Ok::<(), anyhow::Error>(())
             };
             account_turn(&app.handles.gate, progress, needed, work).await?;
+            if startup {
+                Self::finish_cut_off_closings(&user_app).await;
+            }
             // Detached tasks take the lock only around their writes (see the function).
             if needed {
                 Self::follow_detached_builds(&user_app).await?;
@@ -1326,6 +1329,62 @@ impl<
         }
         Ok(())
     }
+
+    /// Start-up only: a reply published just before the loop stopped can be left with its
+    /// status (flag and note) pending, because the status task died with the loop and nothing
+    /// else resumes it. Each such run among the account's newest completed runs gets the
+    /// fallback status once it is [`CLOSING_GRACE_SECS`] old, by when a status task still
+    /// running in another loop has passed its own deadline; the record-once save keeps a
+    /// status that arrived first. Failures are logged; the run keeps its pending note.
+    async fn finish_cut_off_closings(app: &Self) {
+        let views = match app.store.recent_completed_runs(CLOSING_SCAN).await {
+            Ok(views) => views,
+            Err(error) => {
+                tracing::warn!(%error, "Pending run statuses not checked");
+                return;
+            }
+        };
+        for view in views
+            .into_iter()
+            .filter(|view| view["closing_pending"] == true)
+        {
+            let Some(id) = view["id"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            let wait = closing_wait(view["updated_at"].as_u64().unwrap_or(0), now());
+            let app = app.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                let finished = match app.run(&id).await {
+                    Ok(run) if crate::repository::closing_left_pending(&run) => {
+                        Self::finish_cut_off_closing(&app, &run).await
+                    }
+                    Ok(_) => Ok(()),
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = finished {
+                    tracing::warn!(run_id = %id, "Pending run status not finished: {error:#}");
+                }
+            });
+        }
+    }
+}
+
+/// How many of an account's newest completed runs start-up checks for a pending status: a
+/// restart cuts off only the replies published just before it.
+const CLOSING_SCAN: i64 = 20;
+/// Age a pending status must reach before start-up records the fallback: past the status
+/// task's 60 s deadline, with margin.
+/// None in tests, which wait for it.
+const CLOSING_GRACE_SECS: u64 = if cfg!(feature = "test-support") {
+    0
+} else {
+    120
+};
+
+/// How long to wait before finishing a status pending since `updated_at` (seconds), at `now`.
+fn closing_wait(updated_at: u64, now: u64) -> Duration {
+    Duration::from_secs((updated_at + CLOSING_GRACE_SECS).saturating_sub(now))
 }
 
 /// LOOP-GATE-G2: whether recovery has anything to look at in one account, from its active runs
@@ -2035,6 +2094,14 @@ mod tests {
             "{short}"
         );
         assert!(!short.contains('…'), "{short}");
+    }
+
+    #[test]
+    fn a_pending_status_waits_until_the_grace_passed() {
+        let grace = CLOSING_GRACE_SECS;
+        assert_eq!(closing_wait(1000, 1000), Duration::from_secs(grace));
+        assert_eq!(closing_wait(1000, 1000 + grace + 5), Duration::ZERO);
+        assert_eq!(closing_wait(0, 1000 + grace), Duration::ZERO);
     }
 
     #[test]
