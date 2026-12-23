@@ -1,5 +1,6 @@
 ---
 status: spec
+covers: crates/modules/accounts/src/guest_*.rs, crates/modules/accounts/src/widget_trial.rs
 summary: Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit, ended sign-in sweep) and the creation log (persistent daily caps, refusals, pruning to daily counts, Users page view)
 ---
 

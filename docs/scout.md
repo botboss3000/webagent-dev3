@@ -1,5 +1,6 @@
 ---
 status: living
+covers: crates/modules/engine/src/runtime/scout.rs, crates/modules/engine/src/scout_stats.rs
 summary: Scout narrows a focused file_read, file_search, web_read, shell or build_work log result (and file_edit locate) to the matching lines using search, the Scout decision model and the Helper text model
 ---
 

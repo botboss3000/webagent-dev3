@@ -119,9 +119,9 @@ def check(arguments):
     if verdict == "pass" and any(item["verdict"] == "not met" for item in findings):
         raise Invalid("pass cannot include a not met criterion")
     if verdict == "revise" and not any(
-        item["verdict"] == "not met" and item["required_change"] for item in findings
+        item["verdict"] in ("not met", "partly", "unclear") and item["required_change"] for item in findings
     ):
-        raise Invalid("revise needs a not met finding with a required change")
+        raise Invalid("revise needs a not met, partly or unclear finding with a required change")
     covered = [
         item["id"] for item in criteria
         if any(row["criterion"] == item["id"] for row in findings)

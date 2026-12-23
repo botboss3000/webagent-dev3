@@ -1,5 +1,6 @@
 ---
 status: living
+covers: crates/modules/chat/src/messaging.rs, crates/modules/chat/host/session_messaging.rs
 summary: Native cross-session messaging (steer/now)
 ---
 

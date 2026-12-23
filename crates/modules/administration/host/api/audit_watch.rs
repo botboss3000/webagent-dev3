@@ -3,7 +3,7 @@
 //! acknowledges them with the agent's model and delivers open audit cards into builder
 //! chats. The broker records verdicts through the audit tools themselves.
 use crate::model_selection::ModelSelectionStoreExt;
-use crate::store::session::ChatSessionStoreExt;
+use crate::store::session::{ChatSessionStoreExt, FollowupQueueStoreExt};
 use crate::store::StoreRootExt;
 use crate::tools::administrator::Host;
 use crate::EngineAppExt;
@@ -113,6 +113,12 @@ async fn tick(app: &App) -> anyhow::Result<()> {
             tracing::error!(%error, "Build audit later messages deferred");
         }
     }
+    for launch in page["running"].as_array().cloned().unwrap_or_default() {
+        if let Err(error) = report_failed_auditor(&caller, &launch).await {
+            // The launch stays listed; the next poll reads its run again.
+            tracing::error!(%error, "Build auditor run check deferred");
+        }
+    }
     // Docs reviewer launches have their own broker queue; a poll failure never stops the audit work above.
     match webagent_administration_host::dashboard::audit(
         &Host(&caller),
@@ -128,10 +134,118 @@ async fn tick(app: &App) -> anyhow::Result<()> {
                     tracing::error!(%error, "Docs review launch deferred");
                 }
             }
+            for launch in docs["running"].as_array().cloned().unwrap_or_default() {
+                if let Err(error) = report_ended_docs_review(&caller, &launch).await {
+                    // The launch stays listed; the next poll reads its run again.
+                    tracing::error!(%error, "Docs review run check deferred");
+                }
+            }
         }
         Err(error) => tracing::error!(error = %error.1, "Docs review launch poll failed"),
     }
     Ok(())
+}
+
+/// How an auditor chat's last run ended: `Some(None)` completed, `Some(reason)` failed, was
+/// cancelled or stopped on an error, `None` while it is still going.
+fn run_end(run: &Value) -> Option<Option<String>> {
+    let error = run["error"].as_str().filter(|error| !error.is_empty());
+    match run["status"].as_str().unwrap_or_default() {
+        "completed" => Some(None),
+        status @ ("failed" | "cancelled") => Some(Some(run_reason(status, error))),
+        "stopped" if error.is_some() => Some(Some(run_reason("stopped", error))),
+        _ => None,
+    }
+}
+
+/// The public reason of a run that ended early, short enough for an audit question.
+fn run_reason(status: &str, error: Option<&str>) -> String {
+    let detail = error.map_or(
+        "no reason recorded",
+        webagent_engine::runtime::failure::public_error,
+    );
+    format!("its run {status}: {detail}")
+        .chars()
+        .take(280)
+        .collect()
+}
+
+/// Reports an auditor whose run ended early, so its release is settled now with the reason
+/// instead of waiting for the auditor time limit. A run that completed without a verdict is
+/// left to that limit, because a turn-end reminder may still start another run.
+async fn report_failed_auditor(app: &App, launch: &Value) -> anyhow::Result<()> {
+    let (id, sid) = running_chat(launch)?;
+    let last = app.store.followup_last_run(sid).await?;
+    let Some(Some(reason)) = last.as_ref().and_then(run_end) else {
+        return Ok(());
+    };
+    file_failed_run(app, "build auditor", sid, &reason).await;
+    webagent_administration_host::dashboard::audit(
+        &Host(app),
+        json!({"action": "launch_failed", "launch_id": id, "reason": reason}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+/// Tells the broker how a docs reviewer's run ended; a failed one is also filed as an issue,
+/// because no release waits for it and nobody would notice.
+async fn report_ended_docs_review(app: &App, launch: &Value) -> anyhow::Result<()> {
+    let (id, sid) = running_chat(launch)?;
+    let last = app.store.followup_last_run(sid).await?;
+    let Some(end) = last.as_ref().and_then(run_end) else {
+        return Ok(());
+    };
+    let status = if end.is_some() { "failed" } else { "finished" };
+    if let Some(reason) = &end {
+        file_failed_run(app, "docs auditor", sid, reason).await;
+    }
+    webagent_administration_host::dashboard::audit(
+        &Host(app),
+        json!({"action": "docs_ended", "launch_id": id, "status": status,
+            "reason": end.unwrap_or_default()}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+/// The launch id and chat of one started auditor.
+fn running_chat(launch: &Value) -> anyhow::Result<(&str, &str)> {
+    let id = launch["id"].as_str().unwrap_or_default();
+    let sid = launch["session_id"].as_str().unwrap_or_default();
+    if !component_id(id) || !session_id(sid) {
+        anyhow::bail!("Running auditor launch is missing its id or chat");
+    }
+    Ok((id, sid))
+}
+
+/// Counts one failed auditor run in the issue tracker; a filing problem is only logged, so it
+/// never keeps the broker from hearing about the failure.
+async fn file_failed_run(app: &App, who: &str, sid: &str, reason: &str) {
+    use webagent_issue_reporting as issues;
+    let place = format!("{who}: run failed");
+    let evidence = format!("The {who} chat ended without a result: {reason}");
+    let meta = json!({"session_id": sid});
+    let found = issues::Detected {
+        source: "the build audit watch",
+        feature: "Builds",
+        kind: "bug",
+        priority: "normal",
+        place: &place,
+        cause: reason,
+        evidence: &evidence,
+        meta: &meta,
+        at_once: true,
+    };
+    let filed = match issues::Issues::open(&app.store.root).await {
+        Ok(tracker) => tracker.file_detected(&found, sid, "system").await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = filed {
+        tracing::warn!(%error, "Failed auditor run was not filed as an issue");
+    }
 }
 
 /// Sends the user's newest messages in an open audit's builder chat to the broker, which keeps
@@ -784,8 +898,24 @@ fn model_family(model: &str) -> String {
 
 #[cfg(test)]
 mod owner_tests {
-    use super::owner_exists;
+    use super::{owner_exists, run_end};
     use crate::store::StoreRootExt;
+
+    #[test]
+    fn only_a_run_that_ended_is_reported_and_only_a_bad_end_has_a_reason() {
+        let end = |status: &str, error: &str| {
+            run_end(&serde_json::json!({"status": status, "error": error}))
+        };
+        for going in ["queued", "running", "waiting_approval", "parked", "paused"] {
+            assert!(end(going, "").is_none(), "{going}");
+        }
+        assert!(end("stopped", "").is_none());
+        assert_eq!(end("completed", ""), Some(None));
+        for bad in ["failed", "cancelled", "stopped"] {
+            let reason = end(bad, "The model is unreachable").flatten().unwrap();
+            assert!(reason.starts_with(&format!("its run {bad}: ")), "{reason}");
+        }
+    }
 
     #[tokio::test]
     async fn a_gone_owner_is_given_up_once_with_a_recorded_reason() {

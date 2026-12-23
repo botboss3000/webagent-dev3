@@ -1,5 +1,6 @@
 ---
 status: living
+covers: crates/modules/chat/src/task_list.rs
 summary: Session task list: filing, steps, the Plan line of a code change, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited, the tool-error issue reminder and the ask_user_form hints), on and off (the Abilities page toggle), settings
 ---
 

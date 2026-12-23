@@ -1,5 +1,6 @@
 ---
 status: living
+covers: crates/modules/context/src/compaction.rs, crates/modules/engine/src/runtime/*compaction.rs, crates/modules/models/src/compaction.rs
 summary: Model limits (agent-wide ceiling), folds, merges, block compaction, summary retries, major reorders, summarizer, task folds, keep-alive
 ---
 

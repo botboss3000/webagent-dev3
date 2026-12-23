@@ -1,5 +1,6 @@
 ---
 status: living
+covers: crates/modules/issue_reporting/**, abilities/*/issue_reporting/**
 summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; system failures (failed runs, provider errors, error log lines, HTTP 500s, uncertain actions, dependency scan and nightly test failures, broker start and broker-side release failures) filed through the same intake, capped at 20 new detected entries a day; the chat Issues tracker panel; the Issues admin page and its routes
 ---
 

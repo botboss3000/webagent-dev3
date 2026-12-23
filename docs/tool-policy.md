@@ -1,5 +1,6 @@
 ---
 status: living
+covers: crates/modules/engine/src/runtime/policy.rs, crates/modules/engine/src/runtime/critical_guard.rs, crates/modules/actions/src/**
 summary: Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design)
 ---
 

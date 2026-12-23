@@ -29,6 +29,10 @@ When a pre-build auditor answers revise, the broker stores the inputs digest tha
 
 The revise gate's reason (`AuditStore.deploy_gate`, copied onto the failed job by `_audit_deploy_allowed`) lists the latest revise verdict's unmet findings and required changes (`AuditStore.revise_findings`), so the builder's failure notice says what to fix.
 
+When an auditor's run fails or is cancelled, the app reports it within seconds (`report_failed_auditor` in `audit_watch.rs`, broker action `launch_failed`) and files an issue. The broker then applies the time-limit policy at once: a low-tier change passes with that recorded, and a normal or high one asks the user, naming the reason. A run that completes without a verdict is left to the normal time limit.
+
+A `revise` needs a finding that is not met, partly met or unclear, with a required change (both auditor runners check it).
+
 An auditor can read the task it audits while it works: the `v3_build_audit` action `task_view` (`audit_request` in `build-service/host.py`) takes only the auditor's session id, finds that session's own launch (`launch_for_session`) and returns that one task's last 8 jobs (id, operation, check, status, phase, inputs, reason), its current draft diff and the recorded evidence. With an optional `path` (one changed file) the diff is that file's whole patch, capped at `AUDIT_FULL_DIFF_BYTES` (60000 characters), so the auditor can read a file the brief trimmed. Any session without an auditor launch is refused. The pre-build auditor reaches it through the `prebuild_audit_task_view` tool, whose only argument is that optional `path`: `src/ability_plugins.rs` (`task_view_request`) sends the caller's authenticated session id and the path, never a model-supplied session, so an auditor can never name another session.
 
 Every auditor call to the broker (`call_broker` in `src/ability_plugins.rs`, used by the verdict tools and the task view) waits at most 60 seconds; past that the tool fails with `error_kind` `broker_timeout` and a refusal saying nothing was recorded and to call once more, then report the timeout.
@@ -690,14 +694,16 @@ pointers as one follow-up issue. A daily timer queues one more launch that asks 
 fix open docs follow-up issues in a docs-only release; its request is retried for up to 5 minutes
 while the broker is restarting. Launches use their own queue, not the
 audit tables, so an audit never waits on them; with no docs agent assigned nothing is queued.
-The app starts the reviewer's chat from that queue.
+The app starts the reviewer's chat from that queue and reports how its run ended (`docs_ended`,
+`report_ended_docs_review`): `finished`, or `failed` with the reason. A failed run, such as an
+expired model login, is also filed as an issue, because no release waits for it.
 
 Tests: `tests/test_docs_launches.py` (covering-doc matching, the launch queue, the release
 and daily messages, the daily timer and its retry).
 
 Limits:
 
-- Only pages with `covers` front matter trigger a launch; today only this page has it.
+- Only pages with `covers` front matter trigger a launch: this page and the main back-end specs have it.
 - `docs_audit_verdict` checks the decision's shape and returns it. Nothing stores or
   forwards it, so the verdict lives only in the reviewer's chat, and its `follow_ups` are
   not filed by themselves: the reviewer files the follow-up issue with `issue_write`, which

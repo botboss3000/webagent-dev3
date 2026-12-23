@@ -30,7 +30,7 @@ broker adds "Something else…" and shows your words unchanged.
 
 - Every finding must name a criterion in the frozen intent record.
 - `pass` may not contain a `not met` criterion.
-- `revise` needs at least one `not met` finding with a required change.
+- `revise` needs at least one `not met`, `partly` or `unclear` finding with a required change.
 - Every finding needs `tests`; `weak` or `missing` coverage needs `missing_cases`.
 
 The tool returns the validated verdict, the criteria covered and the unmet

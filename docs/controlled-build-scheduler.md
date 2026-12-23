@@ -1,5 +1,6 @@
 ---
 status: runbook
+covers: build-service/scheduler.py
 summary: Build scheduler actions and policy, including the 12-21 lock, check-reuse and pressure settings
 ---
 

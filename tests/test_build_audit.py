@@ -479,7 +479,7 @@ class PostbuildAbilityPackageTests(unittest.TestCase):
             "criterion": "guide", "verdict": "not met", "evidence": "missing",
             "required_change": "Write it", "user_input_needed": False,
                      "tests": {"coverage": "not needed", "missing_cases": []}}))
-        self.assertIn("revise needs a not met finding", refused("revise", {
+        self.assertIn("revise needs a not met, partly or unclear finding", refused("revise", {
             "criterion": "guide", "verdict": "met", "evidence": "ok",
             "required_change": "", "user_input_needed": False,
                      "tests": {"coverage": "not needed", "missing_cases": []}}))
@@ -840,7 +840,10 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
                      "tests": {"coverage": "not needed", "missing_cases": []}}]
         failed = self.run_runner(self.request(verdict="revise", findings=no_change))
         self.assertEqual(failed["status"], "failed")
-        self.assertEqual(failed["output"]["error"], "revise needs a not met finding with a required change")
+        self.assertEqual(failed["output"]["error"], "revise needs a not met, partly or unclear finding with a required change")
+        for status in ("partly", "unclear"):
+            open_point = [dict(no_change[0], verdict=status, required_change="Add the index")]
+            self.assertEqual(self.run_runner(self.request(verdict="revise", findings=open_point))["status"], "success")
         unknown = [{"criterion": "other", "verdict": "met", "evidence": "read",
                     "required_change": "", "user_input_needed": False,
                      "tests": {"coverage": "not needed", "missing_cases": []}}]

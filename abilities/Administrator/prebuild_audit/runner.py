@@ -121,9 +121,9 @@ def check(arguments):
     if verdict == "pass" and any(item["verdict"] == "not met" for item in findings):
         raise Invalid("pass cannot include a not met criterion")
     if verdict == "revise" and not any(
-        item["verdict"] == "not met" and item["required_change"] for item in findings
+        item["verdict"] in ("not met", "partly", "unclear") and item["required_change"] for item in findings
     ):
-        raise Invalid("revise needs a not met finding with a required change")
+        raise Invalid("revise needs a not met, partly or unclear finding with a required change")
     covered = [
         item["id"] for item in criteria
         if any(row["criterion"] == item["id"] for row in findings)
@@ -146,8 +146,11 @@ def respond(request):
         return {"protocol": 1, "invocation_id": invocation, "status": status, "output": output}
 
     if request.get("tool") == TASK_VIEW:
-        if request.get("arguments") not in (None, {}):
-            return reply("failed", {"error": "prebuild_audit_task_view takes no arguments"})
+        view = request.get("arguments") or {}
+        if not isinstance(view, dict) or set(view) - {"path"} or not (
+                isinstance(view.get("path", "-"), str) and 1 <= len(view.get("path", "-")) <= 400):
+            return reply("failed", {"error": "prebuild_audit_task_view takes only path: one changed file "
+                                             "as the brief lists it, or no arguments for the overview"})
         return reply("success", {})
     if request.get("tool") != TOOL:
         return reply("failed", {"error": "unknown tool"})

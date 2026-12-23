@@ -1,5 +1,6 @@
 ---
 status: living
+covers: crates/modules/context/src/assembly.rs, crates/context-assembly/**, crates/modules/engine/src/runtime/call_context.rs
 summary: What goes into each model call: placement, per-step guidance, task list in context, provider projection, dedup
 ---
 

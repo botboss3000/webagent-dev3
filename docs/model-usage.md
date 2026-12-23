@@ -1,5 +1,6 @@
 ---
 status: living
+covers: crates/modules/usage/src/**, crates/modules/engine/src/usage_*.rs
 summary: Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time
 ---
 

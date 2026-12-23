@@ -142,7 +142,7 @@
   "hints": {
     "arguments": {
       "criteria": "criteria is the frozen list exactly as the broker supplied it: 1 to 64 objects of exactly {id (2-41 characters, lowercase slug), text (1-500 characters)}.",
-      "verdict": "verdict is pass, revise, ask or stop. pass may not contain a not met finding; revise needs a not met finding with a required_change; ask needs a finding with question and choices.",
+      "verdict": "verdict is pass, revise, ask or stop. pass may not contain a not met finding; revise needs a not met, partly or unclear finding with a required_change; ask needs a finding with question and choices.",
       "findings": "findings is 1 to 64 objects, each naming one criterion id from criteria, with criterion, verdict (met, partly, not met, unclear, out of scope), evidence (1-4000), required_change (0-2000, empty when none), user_input_needed (boolean) and tests {coverage: adequate|weak|missing|not needed, missing_cases: list of up to 8 one-line cases, required for weak or missing}. Optional: question (1-200) with choices (2-3, each 1-80); cause with area (1-120) for a not met finding."
     }
   }

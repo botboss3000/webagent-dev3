@@ -1,5 +1,6 @@
 ---
 status: current
+covers: crates/modules/files/src/storage_policy.rs
 summary: Per-user storage limit - what is counted, levels and notices, the storage panel and auto-cleanup, what is never deleted
 ---
 

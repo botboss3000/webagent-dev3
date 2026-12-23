@@ -1,5 +1,6 @@
 ---
 status: living
+covers: crates/modules/models/src/selection.rs, crates/modules/models/src/agent_rosters.rs, crates/modules/models/src/backup_policy.rs, crates/modules/engine/src/runtime/models.rs
 summary: Which model serves each kind of call, backups, pinning, Claude API wire format
 ---
 

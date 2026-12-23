@@ -1,5 +1,6 @@
 ---
 status: living
+covers: crates/modules/engine/src/runtime/recovery.rs, crates/modules/engine/src/runtime/failure.rs, crates/modules/engine/src/runtime/resume.rs
 summary: Failure classes, retries, bridge route model detection and timers, and a build finish that got no broker reply
 ---
 
