@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sendWithRetry } from './send.js';
+import { sendWithRetry, postMessage } from './send.js';
+import { createAccess } from './access.js';
 import { createKeys } from './keys.js';
 
 test('a transient failure is retried, a refusal is not', async (t) => {
@@ -19,4 +20,24 @@ test('a key is stable until forgotten', () => {
   assert.equal(keyId('send:1'), first);
   forgetKey('send:1');
   assert.notEqual(keyId('send:1'), first);
+});
+
+test('a joined staff member replies through operator-replies; others send ordinary messages (#431)', async () => {
+  const calls = [];
+  const client = { send: async (...a) => calls.push(['send', ...a]), operatorReply: async (...a) => calls.push(['operator', ...a]) };
+  const composer = { querySelector: () => null, querySelectorAll: () => [] };
+  const access = createAccess(composer, {});
+  const body = { text: 'hi', attachment_ids: [], client_message_id: 'c1' };
+  await postMessage(client, access, 's1', body);
+  access.update({ access: { operator_reply: false } });
+  await postMessage(client, access, 's1', body);
+  access.update({ access: { operator_reply: true } });
+  await postMessage(client, access, 's1', body);
+  assert.deepEqual(calls, [['send', 's1', body], ['send', 's1', body], ['operator', 's1', { text: 'hi', client_message_id: 'c1' }]]);
+  await assert.rejects(postMessage(client, access, 's1', { ...body, attachment_ids: ['a'] }), /text only/);
+  // A final refusal: sendWithRetry does not retry it.
+  let tries = 0;
+  await assert.rejects(sendWithRetry(() => { tries++; return postMessage(client, access, 's1', { ...body, attachment_ids: ['a'] }); }), (e) => e.status === 400);
+  assert.equal(tries, 1);
+  assert.equal(calls.length, 3);
 });

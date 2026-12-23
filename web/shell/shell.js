@@ -700,7 +700,8 @@ async function renderRoute() {
   try {
     const page = await resolvePage(state.route);
     if (!current()) { finishSlide(); return; }
-    const meta = page.meta || {};
+    // The Automations module page exports no meta, so the shell names it (#433).
+    const meta = page.meta || (state.route.startsWith('/automations') ? { title: 'Automations' } : {});
     document.body.classList.toggle('page-full-bleed', meta.fullBleed === true);
     if (titleHost) titleHost.textContent = meta.title || 'Page';
     if (noteHost) noteHost.textContent = meta.note || '';

@@ -14,7 +14,7 @@ import { mountDictation } from './dictation.js';
 import { createHistorySync } from '../transcript/history-sync.js';
 import { createKeys } from './keys.js';
 import { createAccess } from './access.js';
-import { sendWithRetry } from './send.js';
+import { sendWithRetry, postMessage } from './send.js';
 import { mountFollowups } from './followups.js';
 import { mountServerNotices } from './server-notices.js';
 import { createAppView } from './app-view.js';
@@ -180,6 +180,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const note = (message) => progress.note(message);
   const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { note(error.message); } };
   const access = createAccess(composer, surface);
+  // Declared before the awaits below: the details panel's sendText can use it at once.
+  const post = (body) => postMessage(client, access, session.id, body);
   const notices = mountServerNotices({ band: progress.band, request, getAgentId: () => session.agent_id || agentId });
   const appView = createAppView({ me, sessionId: session.id, panels, composer, request, note, navigate: !transport.request });
   const followups = mountFollowups({
@@ -194,7 +196,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     note,
     canEdit: () => access.canSend(),
     canControl: () => access.canControl(),
-    sendText: (text) => client.send(session.id, { text, attachment_ids: [], client_message_id: crypto.randomUUID() }),
+    sendText: (text) => post({ text, attachment_ids: [], client_message_id: crypto.randomUUID() }),
     openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}?view=summary`); await surface.attachChat({ ...(data.session || {}), id }); },
   });
   surface.chatDetails = details;
@@ -313,7 +315,11 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       return;
     }
     // "/compact [focus]" folds earlier context through its own endpoint; it is never sent to the agent.
-    const compact = /^\/compact(?:\s+(.*))?$/is.exec(typed);
+    // A joined staff member's reply (#431) is plain text: no commands, no page context, no run.
+    const operator = access.operatorReply();
+    // Refused here, before the composer clears: the text and files stay, and nothing is retried.
+    if (operator && attachments.count()) { progress.note('Operator replies support text only'); return; }
+    const compact = !operator && /^\/compact(?:\s+(.*))?$/is.exec(typed);
     if (compact && !attachments.count()) {
       const focus = (compact[1] || '').trim();
       field.value = '';
@@ -334,7 +340,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       return;
     }
     // Page context the embedding website passed (setElementContext) rides along, marked untrusted.
-    const context = surface.elementContext || '';
+    const context = operator ? '' : surface.elementContext || '';
     const text = typed + (context ? '\n\n[Untrusted page context selected by user]\n' + context : '');
     let ids;
     try { ids = attachments.ids(); } catch (error) { progress.note(error.message); return; }
@@ -347,8 +353,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     try {
       // One id for every attempt: the server replays its receipt for a repeated id.
       const clientMessageId = crypto.randomUUID();
-      const sent = await sendWithRetry(() => client.send(session.id, { text, attachment_ids: ids, client_message_id: clientMessageId }), note);
+      const sent = await sendWithRetry(() => post({ text, attachment_ids: ids, client_message_id: clientMessageId }), note);
       attachments.committed(ids);
+      if (operator) progress.note('');
       void notices.refresh();
       return sent;
     } catch (error) {

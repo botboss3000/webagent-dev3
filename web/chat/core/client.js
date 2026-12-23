@@ -397,6 +397,8 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     create: body => request('/sessions', 'POST', {...body, reuse_draft: true}),
     /** Submits one user message and its attachment IDs to a session. */
     send: (id, body) => request('/sessions/' + id + '/messages', 'POST', body),
+    /** Posts a joined staff member's reply into a shared chat; it starts no agent run. */
+    operatorReply: (id, body) => request('/sessions/' + id + '/operator-replies', 'POST', body),
     /** Requests cancellation of a run. */
     cancel: (id, body) => request('/runs/' + id + '/cancel', 'POST', body),
     /** Lists background work that a conversation stop leaves running. */

@@ -12,3 +12,11 @@ export async function sendWithRetry(send, note = () => {}) {
     }
   }
 }
+
+/** Posts one message. #431: a staff member who joined a shared chat (access.operator_reply) replies as
+ *  the operator, text only, through its own route, and no agent run starts; the server's event shows it. */
+export function postMessage(client, access, sessionId, body) {
+  if (!access.operatorReply()) return client.send(sessionId, body);
+  if (body.attachment_ids?.length) return Promise.reject(Object.assign(new Error('Operator replies support text only'), { status: 400 }));
+  return client.operatorReply(sessionId, { text: body.text, client_message_id: body.client_message_id });
+}

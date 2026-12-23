@@ -925,6 +925,28 @@ test('Components opens the gallery inside the panel', async () => {
   });
 });
 
+test('#/automations names its page in the header (#433)', async () => {
+  await withPage(true, async ({ browser, origin }) => {
+    for (const [width, touch] of [[1280, false], [390, true]]) {
+      const context = await browser.newContext({ viewport: { width, height: touch ? 844 : 900 }, hasTouch: touch, isMobile: touch });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(String(error)));
+      page.setDefaultTimeout(8000);
+      // The module page exports no meta, like the real one.
+      await page.route('**/api/v3/modules/automation/assets/page.js*', (route) => route.fulfill({
+        contentType: 'text/javascript', body: "export async function start(mount) { mount.textContent = 'automation page'; }",
+      }));
+      await page.route('**/api/v3/modules/automation/assets/page.css*', (route) => route.fulfill({ contentType: 'text/css', body: '' }));
+      await page.goto(`${origin}/web/index.html#/automations`, { waitUntil: 'load' });
+      await page.waitForFunction(() => document.getElementById('page-body')?.textContent.includes('automation page'));
+      assert.equal(await page.locator('#page-title').textContent(), 'Automations', `header at ${width}px`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+});
+
 test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
   await withPage(true, async ({ browser, origin }) => {
     const context = await browser.newContext({
