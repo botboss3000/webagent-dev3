@@ -33,7 +33,7 @@
 //!
 //! One writer per `app.db` file in a process ([`start`]); a process without one (the API,
 //! tests) writes directly.
-use crate::usage_ledger::{self, RunParty, RunTotals, Turn};
+use crate::usage_ledger::{self, RunParty, RunTotals, StatusShare, Turn};
 use anyhow::Result;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, VecDeque};
@@ -84,6 +84,12 @@ pub enum Record {
         totals: RunTotals,
         at: i64,
     },
+    /// One model's Run status calls of a run, flushed as of `at` under that model.
+    StatusFlush {
+        run: String,
+        share: StatusShare,
+        at: i64,
+    },
     /// R2: a run finished: reconcile the requester run slots once its save has committed
     /// (the process's registered reconcile, [`Started::set_reconcile`]). Several in one drain
     /// run one reconcile, which covers every changed account.
@@ -97,6 +103,7 @@ impl std::fmt::Debug for Record {
         match self {
             Self::Turn { requester, day, .. } => write!(f, "Turn({requester}, {day})"),
             Self::Flush { run, .. } => write!(f, "Flush({run})"),
+            Self::StatusFlush { run, .. } => write!(f, "StatusFlush({run})"),
             Self::Reconcile => f.write_str("Reconcile"),
             Self::Action(name, _) => write!(f, "Action({name})"),
         }
@@ -119,14 +126,19 @@ impl Record {
                         .map(|agent| (usage_ledger::AGENT, agent.clone(), *day)),
                 )
                 .collect(),
-            Self::Flush { .. } | Self::Reconcile | Self::Action(..) => Vec::new(),
+            Self::Flush { .. } | Self::StatusFlush { .. } | Self::Reconcile | Self::Action(..) => {
+                Vec::new()
+            }
         }
     }
 
     /// Whether this record is one of the writer's own statements (written in the batch's
     /// transaction).
     fn statement(&self) -> bool {
-        matches!(self, Self::Turn { .. } | Self::Flush { .. })
+        matches!(
+            self,
+            Self::Turn { .. } | Self::Flush { .. } | Self::StatusFlush { .. }
+        )
     }
 }
 
@@ -563,6 +575,9 @@ async fn write(pool: &SqlitePool, batch: &[Record]) -> Result<()> {
                 at,
             } => {
                 usage_ledger::flush_in(&mut tx, run, party.as_ref(), *totals, *at).await?;
+            }
+            Record::StatusFlush { run, share, at } => {
+                usage_ledger::flush_status_in(&mut tx, run, share, *at).await?;
             }
             Record::Reconcile | Record::Action(..) => {}
         }

@@ -1514,6 +1514,95 @@ async fn a_finished_run_takes_its_note_from_the_run_status_model() {
     server.abort();
 }
 
+/// A Run status answer the model gave before the step ran out of time keeps its usage, once,
+/// under the model that served it; the call that never answered adds nothing.
+#[tokio::test]
+async fn an_answered_run_status_call_keeps_its_usage_when_the_step_times_out() {
+    use axum::{routing::post, Router};
+    use std::sync::atomic::AtomicUsize;
+    let (_root, mut app) = fixture().await;
+    let mut runtime: Value =
+        serde_json::from_slice(&std::fs::read(&app.runtime_path).unwrap()).unwrap();
+    runtime["workflow"]["modules"] = json!({"publication":["closing_status"]});
+    std::fs::write(&app.runtime_path, serde_json::to_vec(&runtime).unwrap()).unwrap();
+    let status = Arc::new(AtomicUsize::new(0));
+    let seen = status.clone();
+    let mock = Router::new().route(
+        "/responses",
+        post(move |body: String| {
+            let seen = seen.clone();
+            async move {
+                let mut input = 100;
+                if body.contains(":closing") {
+                    // The first answer is unusable, so it is asked again; that call hangs.
+                    if seen.fetch_add(1, Ordering::SeqCst) > 0 {
+                        std::future::pending::<()>().await;
+                    }
+                    input = 7;
+                }
+                let output = json!({"type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":"Final answer"}]});
+                let event = json!({"type":"response.completed",
+                "response":{"status":"completed","output":[output],
+                    "usage":{"input_tokens":input,"output_tokens":3}}});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {event}\n\n"),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock).await.unwrap();
+    });
+    app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+    let sid = conversation(&app).await;
+    let id = queued(&app, &sid).await;
+    running(&app, &id, "first").await;
+    execute_run(
+        app.clone(),
+        id.clone(),
+        "first".into(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    for _ in 0..200 {
+        if status.load(Ordering::SeqCst) == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(status.load(Ordering::SeqCst), 2);
+    // The step's deadline is short in tests.
+    let mut run = Value::Null;
+    for _ in 0..400 {
+        run = app.run(&id).await.unwrap();
+        if run["closing"].is_object() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let figures = json!({"usage":run["usage"],"status_usage":run["status_usage"],
+        "status_calls":status.load(Ordering::SeqCst),"closing":run["closing"]});
+    assert_eq!(run["closing"]["fallback"], true, "{figures:#}");
+    assert_eq!(run["usage"]["reported_calls"], 2, "{figures:#}");
+    let unreported = run["usage"]["unreported_calls"].as_u64();
+    assert_eq!(unreported.unwrap_or(0), 0, "{figures:#}");
+    assert_eq!(run["usage"]["input_tokens"], 107, "{figures:#}");
+    let served = &run["run_status_selection_plan"]["candidates"][0];
+    let shares = run["status_usage"].as_object().unwrap();
+    assert_eq!(shares.len(), 1, "{figures:#}");
+    let share = shares.values().next().unwrap();
+    assert_eq!(share["model"], served["upstream_model"], "{figures:#}");
+    assert_eq!(share["entry_id"], served["entry_id"], "{figures:#}");
+    assert_eq!(share["calls"], 1, "{figures:#}");
+    assert_eq!(share["input_tokens"], 7, "{figures:#}");
+    server.abort();
+}
+
 /// An interrupted run gets its status from code: no Run status model call is made.
 #[tokio::test]
 async fn an_interrupted_run_gets_its_status_without_a_run_status_call() {

@@ -961,26 +961,33 @@ impl<
     async fn closing_call(app: &Self, run: &Value, reply: Vec<Value>) -> Result<()> {
         // The whole status call has a deadline; a hung, failed or unusable call still records a
         // status, so the session list's pending note always clears.
-        const DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+        // Shorter in tests, which wait for it.
+        const DEADLINE: std::time::Duration =
+            std::time::Duration::from_secs(if cfg!(feature = "test-support") {
+                5
+            } else {
+                60
+            });
         let rid = run["id"].as_str().unwrap_or_default().to_owned();
-        let asked = tokio::time::timeout(DEADLINE, Self::ask_status(app, run, reply)).await;
+        // Kept outside the deadline: a call the model answered was used even when the step then
+        // times out or fails.
+        let mut served = Vec::new();
+        let asked =
+            tokio::time::timeout(DEADLINE, Self::ask_status(app, run, reply, &mut served)).await;
         let failed = |error: String| vec![json!({"type":"closing_status","error":error})];
-        let (mut status, rows, responses) = match asked {
+        let (mut status, rows) = match asked {
             Ok(Ok(Some(found))) => found,
             Ok(Ok(None)) => (
                 Self::unavailable_status(app, run).await,
                 failed("no status".into()),
-                Vec::new(),
             ),
             Ok(Err(error)) => (
                 Self::unavailable_status(app, run).await,
                 failed(format!("{error:#}")),
-                Vec::new(),
             ),
             Err(_) => (
                 Self::unavailable_status(app, run).await,
                 failed(format!("timed out after {}s", DEADLINE.as_secs())),
-                Vec::new(),
             ),
         };
         let settings: gate_controls::AgentClosing =
@@ -998,9 +1005,7 @@ impl<
         if current["status"] != "completed" || !current["closing"].is_null() {
             return Ok(());
         }
-        for response in &responses {
-            X::record_usage(&mut current, response);
-        }
+        Self::record_status_calls(&mut current, &served);
         current["closing"] = status;
         current["closing_late"] = json!(true);
         if let Some(object) = current.as_object_mut() {
@@ -1020,17 +1025,19 @@ impl<
     }
 
     /// The status call of [`Self::closing_call`] without recording it: the status, its
-    /// activity rows and the provider responses (for usage), or `None` when the run may no
+    /// activity rows, or `None` when the run may no
     /// longer call a model. The System model answers from the user's request and the final
     /// reply in its own session. A failed call follows the run's backup policy on the System
     /// model's pinned plan (same-model retries, then its Models-page backups) without pausing
     /// the run; an invalid answer is asked again up to `closer.attempts` times. The turn-end
-    /// task check asks for it before publication.
+    /// task check asks for it before publication. Every answered call is added to `served` as it
+    /// arrives, so its usage survives a later failure or a dropped step.
     async fn ask_status(
         app: &Self,
         run: &Value,
         reply: Vec<Value>,
-    ) -> Result<Option<(Value, Vec<Value>, Vec<Value>)>> {
+        served: &mut Vec<StatusCall>,
+    ) -> Result<Option<(Value, Vec<Value>)>> {
         use webagent_models::model_selection::{FailoverState, FailureKind, NextAction};
         let config = gate_registry::closing_config()?;
         let settings: gate_controls::AgentClosing =
@@ -1070,7 +1077,6 @@ impl<
         let base = vec![json!({"role":"user","content":format!(
             "The user's request:\n{request}\n\nThe agent's final reply:\n{text}")})];
         let mut rows = Vec::new();
-        let mut responses = Vec::new();
         // A run without a pinned Run status plan falls back at once.
         // Each half (flag, note) keeps its latest valid answer across retries.
         let (mut kept_flag, mut kept_note) = (None::<String>, None::<String>);
@@ -1173,7 +1179,13 @@ impl<
                                 Err(_) => {}
                             }
                         }
-                        responses.push(response);
+                        let candidate = &plan.candidates[state.candidate_index];
+                        served.push(StatusCall {
+                            response,
+                            entry_id: candidate.entry_id.clone(),
+                            model: candidate.upstream_model.clone(),
+                            connection_owner_id: candidate.connection_owner_id.clone(),
+                        });
                         row["flag"] = json!(kept_flag);
                         row["notification"] = json!(kept_note);
                         if wrong.is_empty() {
@@ -1248,7 +1260,21 @@ impl<
             status["code_flag"] = json!(true);
         }
         task_left_flag(run, &mut status);
-        Ok(Some((status, rows, responses)))
+        Ok(Some((status, rows)))
+    }
+
+    /// Count the answered Run status calls in the run's usage, and under the model that served
+    /// each (`status_usage`).
+    fn record_status_calls(run: &mut Value, served: &[StatusCall]) {
+        for call in served {
+            X::record_usage(run, &call.response);
+            crate::usage_ledger::record_status_share(
+                run,
+                &call.entry_id,
+                &call.model,
+                &call.connection_owner_id,
+            );
+        }
     }
 
     /// The status saved when the Run status call times out, fails or gives nothing: the
@@ -1462,10 +1488,16 @@ impl<
                 .filter(|item| item["type"] == "message")
                 .cloned()
                 .collect();
-            if let Some((status, rows, responses)) = Self::ask_status(app, run, reply).await? {
-                for response in &responses {
-                    X::record_usage(run, response);
-                }
+            let mut served = Vec::new();
+            let asked = Self::ask_status(app, run, reply, &mut served).await;
+            Self::record_status_calls(run, &served);
+            // A failed step leaves the status to the call after publication, so the run is saved
+            // with the usage of the calls it answered.
+            let asked = asked.unwrap_or_else(|error| {
+                tracing::warn!("Early Run status call failed: {error:#}");
+                None
+            });
+            if let Some((status, rows)) = asked {
                 let turn = model_turn(run);
                 for (index, row) in rows.into_iter().enumerate() {
                     compaction_activity(
@@ -6779,24 +6811,15 @@ impl CompactionCall {
 /// ran it as well (D19): `compaction_usage` holds each model's share of the run's total, so
 /// the usage chart shows it under that model, marked as compaction.
 fn record_compaction_usage(run: &mut Value, entry_id: &str, model: &str) {
-    let latest = run["usage"]["latest"].clone();
-    let key = if entry_id.is_empty() { model } else { entry_id };
-    let row = &mut run["compaction_usage"][key];
-    row["entry_id"] = json!(entry_id);
-    row["model"] = json!(model);
-    for field in [
-        "input_tokens",
-        "output_tokens",
-        "cached_input_tokens",
-        "cache_write_tokens",
-    ] {
-        let total = row[field].as_u64().unwrap_or(0);
-        row[field] = json!(total.saturating_add(latest[field].as_u64().unwrap_or(0)));
-    }
-    row["calls"] = json!(row["calls"].as_u64().unwrap_or(0) + 1);
-    if let Some(cost) = latest["cost_usd"].as_f64() {
-        row["known_cost_usd"] = json!(row["known_cost_usd"].as_f64().unwrap_or(0.0) + cost);
-    }
+    crate::usage_ledger::record_share(run, "compaction_usage", entry_id, model);
+}
+
+/// A Run status call the model answered, and the model that served it.
+struct StatusCall {
+    response: Value,
+    entry_id: String,
+    model: String,
+    connection_owner_id: String,
 }
 
 /// Shorter attempts an oversize fold summary gets before the run pauses.

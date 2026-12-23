@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Model usage totals and analytics routes, batched totals, one report at a time
+summary: Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time
 ---
 
 # Model usage
@@ -23,6 +23,31 @@ Totals take one row (`entry_id`, `model`, `include_unassigned=1`) or a batch:
 `items` is a JSON list of up to 100 `{entry_id, model, include_unassigned}` rows and the
 reply is `{"results": [...]}` in the same order. Each batch result is exactly the
 single-row result for that row (test `usage_report_one_call_matches_old_path`).
+
+## Which model a call counts under
+
+A run's `usage` is the total of all its calls. Two kinds of call may be served by another model
+than the run's own, so the run also keeps their share per model, and both the Models pages and the
+usage feed count that share under the serving model:
+
+- **Compaction calls**: `compaction_usage`, marked as compaction in the chart. The usage feed
+  still counts these under the run's model.
+- **Run status calls** (the flag and note of a finished reply): `status_usage`
+  (`record_status_calls` in `crates/modules/engine/src/runtime/run.rs`). The feed
+  (`usage_turns`, `usage_agent`, read by billing and the agent Dashboard) gets separate rows for
+  them, under their own mark `<run>:status:<entry>` in `usage_marks`; whether they are catalog
+  usage follows the serving model's connection, not the run's.
+
+Run status calls are normally made after the run is saved as `completed` and are added to it by a
+second save, so a reader right at the run's end may briefly see a total without them. Every call
+the model answered is counted once, also when the step then times out (60 s) or fails; a call
+that never answered adds nothing, and an answer without usage counts as an unreported call. They
+are still lost when the loop stops during the step, that second save fails, or the run was
+changed or got its status another way meanwhile. A status call asked for before publication (the
+turn-end task check) that fails no longer stops the run: its answered calls are counted and the
+status is asked for again after publication. They are left
+out of the daily turn counts (`usage_daily`, `docs/person-limits.md`). Runs recorded before
+2026-12-22 keep their Run status calls under the run's model.
 
 ## Cost and limits
 

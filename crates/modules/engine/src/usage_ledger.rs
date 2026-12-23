@@ -16,8 +16,10 @@
 //! restart the first switch is not split. `usage_marks` holds what each run has flushed, so a repeated or
 //! recovered flush adds only the difference. In a loop process both writes are queued for its
 //! shared-database writer ([`crate::usage_writer`]) instead of being made inside the run step.
+//! Run status calls are the System side's: the feed names the model that served them, under a
+//! mark of their own (`<run>:status:<entry>`), and the daily counts leave them out.
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::sync::atomic::{AtomicI64, Ordering};
 use webagent_access::authority::LiveAccess;
@@ -747,31 +749,135 @@ pub struct RunTotals {
     pub output_tokens: u64,
     /// Provider-reported cost in millionths of a US dollar.
     pub cost_micros: u64,
-    /// Whether any of the run's calls reported a cost (otherwise its rows carry no cost).
-    pub cost_reported: bool,
+    /// Calls that reported a cost (with none, the run's rows carry no cost).
+    pub known_cost_calls: u64,
     /// Model calls the run has made.
     pub calls: u64,
 }
 
 impl RunTotals {
-    /// The totals of `run` (zero before its first model call).
+    /// The totals of `run` (zero before its first model call) without its Run status calls,
+    /// which are flushed under the model that served them ([`StatusShare`]).
     #[must_use]
     pub fn of(run: &Value) -> Self {
-        let usage = &run["usage"];
+        StatusShare::all(run)
+            .iter()
+            .fold(Self::numbers(&run["usage"]), |totals, share| {
+                totals.without(&share.totals)
+            })
+    }
+
+    fn numbers(usage: &Value) -> Self {
         let count = |field: &str| usage[field].as_u64().unwrap_or(0);
         let cost = usage["known_cost_usd"]
             .as_f64()
             .filter(|cost| cost.is_finite() && *cost >= 0.0);
         let calls = count("reported_calls") + count("unreported_calls");
+        let unknown = count("unknown_cost_calls");
         Self {
             input_tokens: count("input_tokens"),
             cached_input_tokens: count("cached_input_tokens"),
             output_tokens: count("output_tokens"),
             cost_micros: cost.map_or(0, |cost| (cost * 1_000_000.0).round() as u64),
-            cost_reported: calls > count("unknown_cost_calls"),
+            known_cost_calls: calls.saturating_sub(unknown),
             calls,
         }
     }
+
+    fn without(self, share: &Self) -> Self {
+        Self {
+            input_tokens: self.input_tokens.saturating_sub(share.input_tokens),
+            cached_input_tokens: self
+                .cached_input_tokens
+                .saturating_sub(share.cached_input_tokens),
+            output_tokens: self.output_tokens.saturating_sub(share.output_tokens),
+            cost_micros: self.cost_micros.saturating_sub(share.cost_micros),
+            known_cost_calls: self.known_cost_calls.saturating_sub(share.known_cost_calls),
+            calls: self.calls.saturating_sub(share.calls),
+        }
+    }
+}
+
+/// Count the call just recorded as the run's latest under the model that ran it as well:
+/// `run[field]` holds each model's share of the run's total usage, by roster entry (or by model
+/// name when it has none).
+pub fn record_share<'run>(
+    run: &'run mut Value,
+    field: &str,
+    entry_id: &str,
+    model: &str,
+) -> &'run mut Value {
+    let latest = run["usage"]["latest"].clone();
+    let key = if entry_id.is_empty() { model } else { entry_id };
+    let row = &mut run[field][key];
+    row["entry_id"] = json!(entry_id);
+    row["model"] = json!(model);
+    for field in [
+        "input_tokens",
+        "output_tokens",
+        "cached_input_tokens",
+        "cache_write_tokens",
+    ] {
+        let total = row[field].as_u64().unwrap_or(0);
+        row[field] = json!(total.saturating_add(latest[field].as_u64().unwrap_or(0)));
+    }
+    row["calls"] = json!(row["calls"].as_u64().unwrap_or(0) + 1);
+    if let Some(cost) = latest["cost_usd"].as_f64() {
+        row["known_cost_usd"] = json!(row["known_cost_usd"].as_f64().unwrap_or(0.0) + cost);
+    }
+    row
+}
+
+/// [`record_share`] for an answered Run status call (`status_usage`), with what its feed rows
+/// need: who added the model's connection and how many calls reported no cost.
+pub fn record_status_share(
+    run: &mut Value,
+    entry_id: &str,
+    model: &str,
+    connection_owner_id: &str,
+) {
+    let unknown = run["usage"]["latest"]["cost_usd"].is_null();
+    let row = record_share(run, "status_usage", entry_id, model);
+    row["connection_owner_id"] = json!(connection_owner_id);
+    row["unknown_cost_calls"] =
+        json!(row["unknown_cost_calls"].as_u64().unwrap_or(0) + u64::from(unknown));
+}
+
+/// What one model's Run status calls used in a run (a row of its `status_usage`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusShare {
+    pub key: String,
+    pub model: String,
+    pub connection_owner_id: String,
+    pub totals: RunTotals,
+}
+
+impl StatusShare {
+    /// Every model's share in `run`.
+    #[must_use]
+    pub fn all(run: &Value) -> Vec<Self> {
+        let text = |value: &Value| value.as_str().unwrap_or("").to_owned();
+        run["status_usage"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(key, row)| {
+                let mut numbers = row.clone();
+                numbers["reported_calls"] = row["calls"].clone();
+                Self {
+                    key: key.clone(),
+                    model: text(&row["model"]).chars().take(128).collect(),
+                    connection_owner_id: text(&row["connection_owner_id"]),
+                    totals: RunTotals::numbers(&numbers),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Whether a model whose connection `added` added is a catalog model for the agent of `owner`.
+fn catalog_model(added: Option<&str>, owner: &str) -> bool {
+    added.is_none_or(|added| added.is_empty() || added != owner)
 }
 
 /// Whose usage a run's rows are: the agent's owner (who pays), the agent, the requester and
@@ -819,7 +925,7 @@ impl RunParty {
             agent: agent.to_owned(),
             requester: requester.to_owned(),
             model: model.chars().take(128).collect(),
-            catalog: connection_owner.is_none_or(|added| added.is_empty() || added != owner),
+            catalog: catalog_model(connection_owner, owner),
         }
     }
 }
@@ -896,6 +1002,58 @@ async fn submit_flush(
     Ok(())
 }
 
+/// Flush one model's Run status calls of `run`, queued behind the run's own flush or written
+/// here when there is no writer.
+async fn submit_status_flush(
+    pool: &SqlitePool,
+    run: &str,
+    share: StatusShare,
+    at: i64,
+) -> Result<()> {
+    let record = crate::usage_writer::Record::StatusFlush {
+        run: run.to_owned(),
+        share,
+        at,
+    };
+    if let Err(crate::usage_writer::Record::StatusFlush { run, share, at }) =
+        crate::usage_writer::submit(pool, record).await
+    {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        flush_status_in(&mut tx, &run, &share, at).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+/// [`flush_in`] for one model's Run status calls of `run`: charged to the owner, agent and
+/// requester of the run's own flushes, under the model that served the calls, with their own
+/// mark. A run never flushed adds nothing.
+pub(crate) async fn flush_status_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    run: &str,
+    share: &StatusShare,
+    now: i64,
+) -> Result<bool> {
+    let Some((owner, agent, requester)) = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT owner_id,agent_id,requester_id FROM usage_marks WHERE run_id=?",
+    )
+    .bind(run)
+    .fetch_optional(&mut **tx)
+    .await?
+    else {
+        return Ok(false);
+    };
+    let party = RunParty {
+        catalog: catalog_model(Some(&share.connection_owner_id), &owner),
+        owner,
+        agent,
+        requester,
+        model: share.model.clone(),
+    };
+    let mark = format!("{run}:status:{}", share.key);
+    flush_in(tx, &mark, Some(&party), share.totals, now).await
+}
+
 /// Whether a saved run in this state flushes its usage: it finished, stopped, paused or parked.
 #[must_use]
 pub fn flushes_when_saved(run: &Value) -> bool {
@@ -914,6 +1072,9 @@ pub async fn flush_saved(pool: &SqlitePool, run: &Value) -> Result<()> {
         return Ok(());
     };
     submit_flush(pool, id, None, RunTotals::of(run), now()).await?;
+    for share in StatusShare::all(run) {
+        submit_status_flush(pool, id, share, now()).await?;
+    }
     flushed(id, 0, true);
     LAST_SEEN
         .lock()
@@ -1058,7 +1219,7 @@ pub(crate) async fn flush_in(
             .bind(added[1])
             .bind(added[2])
             .bind(added[4])
-            .bind(totals.cost_reported.then_some(added[3]))
+            .bind((totals.known_cost_calls > 0).then_some(added[3]))
             .bind(now)
             .execute(&mut **tx)
             .await?;
@@ -1085,7 +1246,7 @@ pub(crate) async fn flush_in(
                 .bind(added[1])
                 .bind(added[2])
                 .bind(added[4])
-                .bind(totals.cost_reported.then_some(added[3]))
+                .bind((totals.known_cost_calls > 0).then_some(added[3]))
                 .execute(&mut **tx)
                 .await?;
         }
@@ -1275,7 +1436,7 @@ mod tests {
             cached_input_tokens: input / 2,
             output_tokens: output,
             cost_micros,
-            cost_reported: true,
+            known_cost_calls: 1,
             calls: input / 10,
         }
     }
@@ -1368,7 +1529,7 @@ mod tests {
         );
         // A run whose provider reports no cost carries none (null), never a made-up zero.
         let mut unreported = totals(10, 1, 0);
-        unreported.cost_reported = false;
+        unreported.known_cost_calls = 0;
         assert!(flush(&pool, "r2", Some(&party("own", false)), unreported, now).await);
         assert_eq!(rows(&pool).await[2].7, None);
         assert!(!rows(&pool).await[2].2);
@@ -1399,16 +1560,82 @@ mod tests {
                 cached_input_tokens: 4,
                 output_tokens: 2,
                 cost_micros: 12_500,
-                cost_reported: true,
+                known_cost_calls: 1,
                 calls: 2
             }
         );
-        assert!(
-            !RunTotals::of(
+        assert_eq!(
+            RunTotals::of(
                 &serde_json::json!({"usage":{"reported_calls":1,"unknown_cost_calls":1}})
             )
-            .cost_reported
+            .known_cost_calls,
+            0
         );
+    }
+
+    /// A run's Run status calls are charged to the model that served them, once, however often the
+    /// run is flushed; the rest stays with the run's model.
+    #[tokio::test]
+    async fn run_status_calls_are_charged_to_the_model_that_served_them() {
+        let pool = pool().await;
+        let now = now();
+        let call = |run: &mut Value, input: u64, cost: Option<f64>| {
+            let usage = &mut run["usage"];
+            usage["latest"] = json!({"input_tokens":input,"output_tokens":5,"cost_usd":cost});
+            for (field, add) in [
+                ("input_tokens", input),
+                ("output_tokens", 5),
+                ("reported_calls", 1),
+                ("unknown_cost_calls", u64::from(cost.is_none())),
+            ] {
+                usage[field] = json!(usage[field].as_u64().unwrap_or(0) + add);
+            }
+            if let Some(cost) = cost {
+                usage["known_cost_usd"] =
+                    json!(usage["known_cost_usd"].as_f64().unwrap_or(0.0) + cost);
+            }
+        };
+        let mut run = json!({"id":"s1"});
+        call(&mut run, 1000, Some(0.01));
+        let main = party("main", true);
+        assert!(flush(&pool, "s1", Some(&main), RunTotals::of(&run), now).await);
+        for _ in 0..2 {
+            call(&mut run, 70, None);
+            record_status_share(&mut run, "small", "status-model", "owner");
+        }
+        assert_eq!(RunTotals::of(&run).calls, 1);
+        assert_eq!(RunTotals::of(&run).known_cost_calls, 1);
+        // Saved (and so flushed) twice: the second adds nothing.
+        flush_saved(&pool, &run).await.unwrap();
+        flush_saved(&pool, &run).await.unwrap();
+        let named: Vec<(String, String, bool, i64, i64, Option<i64>)> = sqlx::query_as(
+            "SELECT requester_id,model,catalog,input_tokens,output_tokens,cost_micros FROM usage_turns ORDER BY seq",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            named,
+            vec![
+                ("visitor".into(), "main".into(), true, 1000, 5, Some(10_000)),
+                // The owner's own model is not a catalog model, whatever the run's model is, and
+                // an unreported cost stays unknown.
+                (
+                    "visitor".into(),
+                    "status-model".into(),
+                    false,
+                    140,
+                    10,
+                    None
+                ),
+            ]
+        );
+        let calls: Vec<(String, i64)> =
+            sqlx::query_as("SELECT model,SUM(calls) FROM usage_agent WHERE period='day' GROUP BY model ORDER BY model")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(calls, vec![("main".into(), 1), ("status-model".into(), 2)]);
     }
 
     #[tokio::test]
@@ -1534,7 +1761,7 @@ mod tests {
         assert!(flush(&pool, "r1", None, totals(160, 30, 900), now + 70).await);
         // A second model that reports no cost keeps a null cost, never a made-up zero.
         let mut unreported = totals(20, 2, 0);
-        unreported.cost_reported = false;
+        unreported.known_cost_calls = 0;
         assert!(flush(&pool, "r2", Some(&party("m2", false)), unreported, now).await);
         // Another agent's run is not counted here.
         let mut elsewhere = party("m1", true);

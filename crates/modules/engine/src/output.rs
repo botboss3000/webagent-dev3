@@ -14,8 +14,18 @@ pub const BUILD_TOOLS: [(&str, &[&str]); 3] = [
     (
         "build_edit",
         &[
-            "begin", "review", "reservations", "reserve", "rebase", "heartbeat", "take_over",
-            "recover", "suspend", "note", "note_remove", "ui_waivers",
+            "begin",
+            "review",
+            "reservations",
+            "reserve",
+            "rebase",
+            "heartbeat",
+            "take_over",
+            "recover",
+            "suspend",
+            "note",
+            "note_remove",
+            "ui_waivers",
         ],
     ),
     (
@@ -62,7 +72,10 @@ pub const BUILD_TOOLS: [(&str, &[&str]); 3] = [
 /// to build_work, so the engine, repeat guard and permissions see the one internal tool. A
 /// call naming another action keeps its name and its own schema refuses it.
 pub fn canonical_build_calls(output: &mut [Value]) {
-    for item in output.iter_mut().filter(|item| item["type"] == "function_call") {
+    for item in output
+        .iter_mut()
+        .filter(|item| item["type"] == "function_call")
+    {
         let Some((_, actions)) = BUILD_TOOLS.iter().find(|(name, _)| item["name"] == *name) else {
             continue;
         };
@@ -412,7 +425,13 @@ mod tests {
         let names: Vec<_> = output.iter().map(|item| item["name"].clone()).collect();
         assert_eq!(
             names,
-            ["build_work", "build_work", "build_work", "build_status", "file_read"]
+            [
+                "build_work",
+                "build_work",
+                "build_work",
+                "build_status",
+                "file_read"
+            ]
         );
     }
 
@@ -564,7 +583,16 @@ mod tests {
 /// Each model's share of the run's usage that its compaction calls used (`compaction_usage`,
 /// keyed by roster entry), limited to numbers and the model's entry id and name, at most 16.
 pub fn public_compaction_usage(run: &Value) -> Value {
-    let Some(rows) = run["compaction_usage"].as_object() else {
+    public_shares(&run["compaction_usage"])
+}
+
+/// [`public_compaction_usage`] for the run's Run status calls (`status_usage`).
+pub fn public_status_usage(run: &Value) -> Value {
+    public_shares(&run["status_usage"])
+}
+
+fn public_shares(shares: &Value) -> Value {
+    let Some(rows) = shares.as_object() else {
         return Value::Null;
     };
     let text =

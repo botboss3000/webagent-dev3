@@ -265,6 +265,36 @@ pub fn report_fields(usage: &Value) -> Value {
     kept
 }
 
+/// Each model's share of a run's usage (its view's `compaction_usage` or `status_usage`), taken
+/// out of the run's own `usage` so nothing counts twice. `compaction` marks the shares.
+#[must_use]
+pub fn take_shares(rows: &Value, usage: &mut Value, compaction: bool) -> Vec<Value> {
+    let mut shares = Vec::new();
+    for row in rows.as_object().into_iter().flat_map(|rows| rows.values()) {
+        let mut share = json!({"entry_id":row["entry_id"],"model":row["model"]});
+        if compaction {
+            share["compaction"] = json!(true);
+        }
+        for field in [
+            "input_tokens",
+            "output_tokens",
+            "cached_input_tokens",
+            "cache_write_tokens",
+        ] {
+            let tokens = row[field].as_u64().unwrap_or(0);
+            share[field] = json!(tokens);
+            usage[field] = json!(usage[field].as_u64().unwrap_or(0).saturating_sub(tokens));
+        }
+        let cost = row["known_cost_usd"].as_f64().unwrap_or(0.0);
+        share["known_cost_usd"] = json!(cost);
+        if let Some(total) = usage["known_cost_usd"].as_f64() {
+            usage["known_cost_usd"] = json!((total - cost).max(0.0));
+        }
+        shares.push(share);
+    }
+    shares
+}
+
 /// Usage reports for the Models pages. `webagent-usage-reports` implements it:
 /// linked into stable builds, its own service process (`usage-reports`) in dev builds.
 #[module_interface(version = 1)]
@@ -321,6 +351,38 @@ pub trait UsageReports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compaction_usage_moves_to_the_model_that_ran_it() {
+        let mut usage = json!({"input_tokens":1000,"output_tokens":100,
+            "cached_input_tokens":0,"cache_write_tokens":0,"known_cost_usd":1.0});
+        let rows = json!({"flash":{"entry_id":"flash","model":"deepseek-flash","calls":1,
+            "input_tokens":400,"output_tokens":40,"cached_input_tokens":0,
+            "cache_write_tokens":0,"known_cost_usd":0.25}});
+        let shares = take_shares(&rows, &mut usage, true);
+        assert_eq!(shares.len(), 1);
+        assert_eq!(shares[0]["model"], "deepseek-flash");
+        assert_eq!(shares[0]["compaction"], true);
+        assert_eq!(shares[0]["input_tokens"], 400);
+        assert_eq!(usage["input_tokens"], 600);
+        assert_eq!(usage["output_tokens"], 60);
+        assert_eq!(usage["known_cost_usd"], 0.75);
+        assert!(take_shares(&Value::Null, &mut usage, true).is_empty());
+    }
+
+    /// Run status calls move to their model too, without the compaction mark.
+    #[test]
+    fn status_usage_moves_to_the_model_that_served_it() {
+        let mut usage = json!({"input_tokens":1000,"output_tokens":100,"known_cost_usd":1.0});
+        let rows = json!({"small":{"entry_id":"small","model":"small-model","calls":2,
+            "input_tokens":70,"output_tokens":7}});
+        let shares = take_shares(&rows, &mut usage, false);
+        assert_eq!(shares[0]["entry_id"], "small");
+        assert!(shares[0]["compaction"].is_null());
+        assert_eq!(usage["input_tokens"], 930);
+        assert_eq!(usage["output_tokens"], 93);
+        assert_eq!(usage["known_cost_usd"], 1.0);
+    }
 
     #[test]
     fn limits_keep_known_fields_only() {

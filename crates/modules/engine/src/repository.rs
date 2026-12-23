@@ -311,7 +311,7 @@ impl<
             // absence marks a view written before it (the projection then reads the run).
             // `provider_retry_at` lets the chat count down to a queued retry's next attempt;
             // `public_error` is the text every reader may see (failure::public_error).
-            let view = serde_json::json!({"requester_user_id":run["requester_user_id"],"usage":new_usage,"compaction_usage":crate::output::public_compaction_usage(run),"model":crate::output::public_run_model(run),"attachments":run["attachments"],"run_revision":run["run_revision"],"context_assembly_report":run["context_assembly_report"],"context_controls":run["context_controls"],"compactions":run["compactions"],"dispatch_mode":run["dispatch_mode"],"chat_model_revision":run["chat_model_revision"],"id":run["id"],"session_id":run["session_id"],"status":run["status"],"error":run["error"],
+            let view = serde_json::json!({"requester_user_id":run["requester_user_id"],"usage":new_usage,"compaction_usage":crate::output::public_compaction_usage(run),"status_usage":crate::output::public_status_usage(run),"model":crate::output::public_run_model(run),"attachments":run["attachments"],"run_revision":run["run_revision"],"context_assembly_report":run["context_assembly_report"],"context_controls":run["context_controls"],"compactions":run["compactions"],"dispatch_mode":run["dispatch_mode"],"chat_model_revision":run["chat_model_revision"],"id":run["id"],"session_id":run["session_id"],"status":run["status"],"error":run["error"],
             "public_error":run["error"].as_str().map(crate::runtime::failure::public_error),
             "provider_retry_at":run["provider_retry_at"],
             "pending":run["pending"],"uncertain":run["uncertain"],"turns":run["turns"],"phase":run["phase"],"created_at":run["created_at"],"updated_at":run["updated_at"],"parked":run["parked"],
@@ -2109,6 +2109,7 @@ fn closing_only_update(previous: &Value, run: &Value) -> bool {
                 "closing_late",
                 "closing_pending",
                 "usage",
+                "status_usage",
                 "_activity_items",
                 "updated_at",
             ] {
