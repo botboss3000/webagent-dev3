@@ -10,7 +10,7 @@ Use this when the user asks to change how the app or this agent behaves or looks
 3. Save with the tool for the layer `find_setting` used:
    - `change_user_setting`: the user's own settings.
    - `change_agent_setting`: an agent's settings; pass the same `agent` you gave `find_setting`, if any.
-   - `change_app_setting`: app-wide settings. Off unless this agent's operator enabled it, and only works for administrators. If you don't have it, say app-wide changes aren't available here.
+   - `change_app_setting`: app-wide settings. Only on agents an administrator owns, off unless this agent's operator enabled it, and only works for administrators. If you don't have it, say app-wide changes aren't available here.
 
 Change one setting per call, only what the user asked for. Never guess a value the user did not give. After saving, report the setting, old value and new value.
 
