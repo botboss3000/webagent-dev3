@@ -48,6 +48,45 @@ pub const STATUS_FILTERS: &[&str] = &[
 ];
 /// The actions `issue_write` accepts.
 pub const WRITE_ACTIONS: &[&str] = &["submit", "occurrence", "comment"];
+
+/// A write's answer to someone who is not an administrator, who may not read the tracker:
+/// entry numbers and link kinds, never another entry's title, text or status. An occurrence on
+/// entry `occurrence_of` answers the same whether or not that entry exists, so nobody can read
+/// the tracker by trying numbers.
+pub fn reporter_answer(written: Option<Value>, occurrence_of: Option<i64>) -> Option<Value> {
+    if let Some(entry) = occurrence_of {
+        return Some(json!({
+            "entry": entry,
+            "note": format!("Recorded on entry #{entry} if it exists."),
+        }));
+    }
+    let written = written?;
+    let mut answer = serde_json::Map::new();
+    for key in [
+        "created",
+        "entry",
+        "occurrence",
+        "feature",
+        "kind",
+        "similar_features",
+        "matched_on",
+    ] {
+        if !written[key].is_null() {
+            answer.insert(key.to_owned(), written[key].clone());
+        }
+    }
+    if let Some(related) = written["related"].as_array() {
+        let related: Vec<Value> = related
+            .iter()
+            .map(|link| {
+                json!({"entry": link["entry"], "kind": link["kind"], "score": link["score"],
+                    "matched_on": link["matched_on"]})
+            })
+            .collect();
+        answer.insert("related".to_owned(), Value::Array(related));
+    }
+    Some(Value::Object(answer))
+}
 /// The actions `issue_read` accepts.
 pub const READ_ACTIONS: &[&str] = &["search", "get", "calibration"];
 /// The relations one entry may hold to another. `suggested` is the machine's word-overlap
@@ -1195,6 +1234,22 @@ impl Issues {
             "entry": entry,
             "comment": inserted.last_insert_rowid(),
         })))
+    }
+
+    /// [`Self::comment`] for someone who is not an administrator: only on an entry they filed.
+    /// `None` both when no entry has that number and when it is someone else's, so the answer
+    /// does not tell whether it exists.
+    pub async fn comment_own(&self, entry: i64, body: &str, user: &str) -> Result<Option<Value>> {
+        let own =
+            sqlx::query_scalar::<_, i64>("SELECT id FROM entries WHERE id=? AND created_by=?")
+                .bind(entry)
+                .bind(user)
+                .fetch_optional(&self.pool)
+                .await?;
+        if user.is_empty() || own.is_none() {
+            return Ok(None);
+        }
+        self.comment(entry, body, user).await
     }
 
     /// Stored entries matching `args`, newest update first.
@@ -3445,6 +3500,111 @@ mod tests {
         let entry = issues.get(only_entry(&first)).await.unwrap().unwrap();
         assert_eq!(entry["entry"]["priority"], "high");
         assert_eq!(entry["entry"]["status"], "wontfix");
+    }
+
+    #[tokio::test]
+    /// Someone who is not an administrator comments only on entries they filed, and gets the
+    /// same refusal for someone else's entry as for a number nobody filed.
+    async fn reporters_comment_only_on_their_own_entries() {
+        let (_root, issues) = tracker().await;
+        let filed = issues
+            .submit(
+                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
+                "s1",
+                "alice",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = only_entry(&filed);
+        assert!(issues
+            .comment_own(entry, "Mine.", "alice")
+            .await
+            .unwrap()
+            .is_some());
+        assert!(issues
+            .comment_own(entry, "Not mine.", "bob")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(issues
+            .comment_own(entry + 99, "Nobody's.", "bob")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(issues
+            .comment_own(entry, "No one.", "")
+            .await
+            .unwrap()
+            .is_none());
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(read["comments"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    /// A reporter's answer names related entries by number only, and an occurrence answers
+    /// the same for an entry that exists and one that does not.
+    async fn reporter_answers_hold_no_titles_text_or_status() {
+        let (_root, issues) = tracker().await;
+        let first = issues
+            .submit(
+                &submission("bug", "Secret title of chat scroll jumps", "Chat scrolling"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let existing = only_entry(&first);
+        let second = issues
+            .submit(
+                &submission(
+                    "bug",
+                    "Secret title of chat scroll jumps again",
+                    "Chat scrolling",
+                ),
+                "s2",
+                "bob",
+            )
+            .await
+            .unwrap();
+        let answer = reporter_answer(second, None).unwrap();
+        assert_eq!(answer["related"][0]["entry"], existing);
+        let text = answer.to_string();
+        for hidden in [
+            "Secret",
+            "\"title\"",
+            "\"status\"",
+            "came_back",
+            "matched\"",
+        ] {
+            assert!(!text.contains(hidden), "{hidden} in {text}");
+        }
+        let found = issues
+            .occurrence(existing, "Again.", "", "s3", "bob")
+            .await
+            .unwrap();
+        let missing = issues
+            .occurrence(existing + 99, "Again.", "", "s3", "bob")
+            .await
+            .unwrap();
+        assert!(found.is_some() && missing.is_none());
+        assert_eq!(
+            reporter_answer(found, Some(existing)).unwrap()["note"],
+            reporter_answer(None, Some(existing)).unwrap()["note"]
+        );
+        let shape = |answer: Value| {
+            answer
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shape(reporter_answer(None, Some(existing + 99)).unwrap()),
+            shape(reporter_answer(None, Some(existing)).unwrap())
+        );
     }
 
     #[tokio::test]

@@ -40,6 +40,9 @@ Do not file:
   `low` for polish.
 - `occurrence` (`entry`, `note`, optional `error_signature`) records it happening again.
 - `comment` (`entry`, `body`) appends; comments are never edited.
+- For a caller who is not an administrator, answers name other entries by number only (no
+  title, text or status), an occurrence is acknowledged the same whether or not the entry
+  exists, and `comment` works only on entries that caller filed.
 
 Write what you actually saw, in words a later reader would search for.
 

@@ -57,14 +57,14 @@ async fn execute_body(
         .as_str()
         .unwrap_or("shared_default")
         .to_owned();
-    // Everyone writes; only an administrator searches, reads or manages the tracker.
-    let administrator = name == issues::TOOL_WRITE
-        || host
-            .session_access(call.sid, &agent)
-            .await?
-            .principal
-            .administrator();
-    if let Some(reason) = issues::check_administrator(administrator) {
+    // Everyone writes; only an administrator searches, reads or manages the tracker, so a
+    // write's answer to anyone else shows no other entry's words (reporter_answer).
+    let administrator = host
+        .session_access(call.sid, &agent)
+        .await?
+        .principal
+        .administrator();
+    if let Some(reason) = issues::check_administrator(administrator || name == issues::TOOL_WRITE) {
         return Ok(json!({"status":"denied","no_effect":true,"output":reason}));
     }
     let store = issues::Issues::open(&host.store().root).await?;
@@ -92,12 +92,31 @@ async fn execute_body(
                         )
                         .await?
                 }
-                "comment" => {
+                "comment" if administrator => {
                     store
                         .comment(entry, request.body.as_deref().unwrap_or(""), host.actor())
                         .await?
                 }
+                "comment" => {
+                    let body = request.body.as_deref().unwrap_or("");
+                    let own = store.comment_own(entry, body, host.actor()).await?;
+                    if own.is_none() {
+                        return Ok(rejected(format!(
+                            "No entry numbered {entry} that you filed; you can comment only on your own entries."
+                        )));
+                    }
+                    own
+                }
                 _ => store.submit(&request, call.sid, host.actor()).await?,
+            };
+            let written = if administrator || request.action.trim() == "comment" {
+                written
+            } else {
+                let occurrence_of = match request.action.trim() {
+                    "occurrence" => Some(entry),
+                    _ => request.add_to,
+                };
+                issues::reporter_answer(written, occurrence_of)
             };
             let output = match written {
                 Some(output) => output,
@@ -125,7 +144,9 @@ async fn execute_body(
                     Ok(json!({"status":"success","output":store.calibration().await?}))
                 }
                 _ => match store.get(request.entry.unwrap_or_default()).await? {
-                    Some(output) => Ok(json!({"status":"success","output":newest_occurrences(output)})),
+                    Some(output) => {
+                        Ok(json!({"status":"success","output":newest_occurrences(output)}))
+                    }
                     None => Ok(rejected(format!(
                         "No entry is numbered {}.",
                         request.entry.unwrap_or_default()
@@ -169,12 +190,15 @@ fn newest_occurrences(mut output: serde_json::Value) -> serde_json::Value {
 mod tests {
     #[test]
     fn get_lists_only_the_newest_occurrences() {
-        let many: Vec<_> = (1..=25).map(|i| serde_json::json!({"occurrence": i})).collect();
+        let many: Vec<_> = (1..=25)
+            .map(|i| serde_json::json!({"occurrence": i}))
+            .collect();
         let out = super::newest_occurrences(serde_json::json!({"occurrences": many, "causes": []}));
         assert_eq!(out["occurrences"].as_array().unwrap().len(), 10);
         assert_eq!(out["occurrences"][0]["occurrence"], 16);
         assert_eq!(out["occurrences_total"], 25);
-        let few = super::newest_occurrences(serde_json::json!({"occurrences": [{"occurrence": 1}]}));
+        let few =
+            super::newest_occurrences(serde_json::json!({"occurrences": [{"occurrence": 1}]}));
         assert!(few.get("occurrences_total").is_none());
     }
 

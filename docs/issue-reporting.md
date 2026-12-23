@@ -105,6 +105,15 @@ Like Main Notes, the ability is off until an agent turns it on
 (`controls::DEFAULT_OFF`), so its tool schemas are absent from the prompt of an agent that
 never files or reads reports; once on, its tools follow their own modes.
 
+A caller who is not an administrator may not read the tracker, so `issue_write` answers them
+without other entries' words (`reporter_answer` in the module): `related` keeps each entry's
+number, link kind and score but no title or status, a signature match drops `matched` and
+`came_back`, and `occurrence` (or `submit` with `add_to`) answers "Recorded on entry #N if it
+exists" whether or not entry N exists, so numbers cannot be tried to map the tracker. Their
+`comment` is accepted only on an entry they filed (`Issues::comment_own`); someone else's
+entry and an unknown number get the same refusal. Administrators and the operator write route
+get the full answers.
+
 `submit` needs `kind`, `feature`, `title` and the kind's fields: a `bug` needs `symptom`
 and `evidence`, an `improvement` needs `proposed_change` and `benefit`, a `friction` needs
 `awkward` and `cost`. The body and detail columns store the kind's two fields in order.
