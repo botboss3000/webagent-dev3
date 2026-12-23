@@ -76,7 +76,7 @@
   min-height: var(--composer-height);
   border-radius: var(--ap-composer-radius, var(--composer-radius, calc(var(--control-size, 40px) / 2)));
   overflow: hidden;
-  clip-path: inset(0 round var(--composer-radius, calc(var(--control-size, 40px) / 2)));
+  clip-path: inset(0 round var(--ap-composer-radius, var(--composer-radius, calc(var(--control-size, 40px) / 2))));
   pointer-events: none;
 }
 

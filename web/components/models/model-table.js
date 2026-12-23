@@ -1987,6 +1987,34 @@ export function mountModelTable(host, opts = {}) {
     ['decision_default', 'Decision default', '◆', 'Decision jobs (the critical guard and Scout) without their own model run on this model. Optional.', 'decision', true],
   ];
   const roleCapable = (p, cap) => cap === 'decision' ? !!p.decision_capable : p.text_capable !== false;
+  // #384: when one model holds both the Modes and System defaults and the roster has other text
+  // models, name the cheapest of them as a possible System default. Only a suggestion: no role
+  // changes. Prices are the row's own reference price, else the provider's published price.
+  async function suggestCheaperSystemDefault() {
+    const id = String(S.roleAssignments.system_default || '');
+    if (!id || id !== String(S.roleAssignments.standard || '')) return;
+    const text = S.providers.filter(row => row.text_capable !== false && row.entry_id);
+    const current = text.find(row => String(row.entry_id) === id);
+    if (!current || text.length < 2) return;
+    const price = async (row) => {
+      const own = numericCost(row.reference_cost_input);
+      if (own != null) return own + (numericCost(row.reference_cost_output) || 0);
+      const key = `${row.provider || ''}|${row.model || ''}`;
+      try { metaCache[key] ??= await fetchModelInfo(row.model, row.provider); } catch { return null; }
+      const meta = metaCache[key] || {};
+      return typeof meta.cost_input === 'number' ? meta.cost_input + (meta.cost_output || 0) : null;
+    };
+    const currentPrice = await price(current);
+    if (currentPrice == null) return;
+    let best = null, bestPrice = currentPrice;
+    for (const row of text) {
+      if (row === current) continue;
+      const rowPrice = await price(row);
+      if (rowPrice != null && rowPrice < bestPrice) { best = row; bestPrice = rowPrice; }
+    }
+    if (!best) return;
+    setModelStatus(`${current.display_name || current.model} serves both Modes and System tasks. ${best.display_name || best.model} costs less: mark it System default to run system tasks and compaction on it.`);
+  }
   function _buildRoleToggle(parent, capable, checked, label, tooltip, onChange, locked, lockHint, incapableHint) {
     const row = document.createElement('div'); row.className = 'ac-saved-role-row';
     const lbl = document.createElement('span'); lbl.className = 'ac-saved-role-label';
@@ -2925,6 +2953,7 @@ export function mountModelTable(host, opts = {}) {
       try {
         if (S.providers.length) await saveRoster();
         _flashSaveCheck(cb.closest('.ac-saved-cap'), SAVED);
+        suggestCheaperSystemDefault();
         renderSaved();
         // Re-open this row's popover — renderSaved destroys the DOM, so we
         // re-find the new row by uid and open its popover.
@@ -3362,6 +3391,12 @@ export function mountModelTable(host, opts = {}) {
           for (const [role, , , , , optional] of DEFAULT_ROLES) if (!optional) S.roleAssignments[role] ??= String(newP.entry_id);
           await saveRoster();
         }
+        // #383: the first decision-capable model becomes the Decision default (it can be unmarked).
+        if (newP.decision_capable && !S.roleAssignments.decision_default && newP.entry_id
+            && !S.providers.some(row => row !== newP && row.decision_capable)) {
+          S.roleAssignments.decision_default = String(newP.entry_id);
+          await saveRoster();
+        }
       } catch (error) {
         S.providers = S.providers.filter(row => row !== newP);
         S.roleAssignments = previousRoles;
@@ -3374,6 +3409,7 @@ export function mountModelTable(host, opts = {}) {
       pendingSubscriptionRow = null;
     }
     setModelStatus(inlineCatalogAdd ? '' : 'Saved', true);
+    if (savedRow && !inlineCatalogAdd) suggestCheaperSystemDefault();
     displayNameInput.value = '';
     renderSubscriptionAuth();
     onModelChange();
