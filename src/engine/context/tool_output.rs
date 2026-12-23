@@ -477,7 +477,11 @@ mod repeated_call_id_tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(session["notification"], error_text);
+        // The session note is the public text; the raw error stays with the run.
+        assert_eq!(
+            session["notification"],
+            webagent_engine::runtime::failure::NEEDS_ADMIN
+        );
         assert!(!session.to_string().contains(id));
         let (messages, _) = app.store.chat_snapshot(&sid).await.unwrap();
         let notice = messages

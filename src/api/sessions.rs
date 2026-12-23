@@ -46,6 +46,8 @@ pub(crate) async fn inspect_state(app: &App, sid: &str, args: &InspectArgs) -> R
                 .chat_page(sid, args.after.unwrap_or(0), args.limit.unwrap_or(20))
                 .await?;
             if let Some(messages) = page["messages"].as_array_mut() {
+                // No caller's authority is checked here, so no notice's full cause is shown.
+                super::chat_sessions::drop_notice_details(messages);
                 for message in messages {
                     let content = preview(&message["content"], 512);
                     message.as_object_mut().unwrap().remove("content");
@@ -60,7 +62,11 @@ pub(crate) async fn inspect_state(app: &App, sid: &str, args: &InspectArgs) -> R
                 .run_summaries(sid, args.limit.unwrap_or(20))
                 .await?;
             for run in &mut runs {
-                if !run["error"].is_null() {
+                // The raw error can be the operator-only cause; show what the notice shows.
+                if let Some(raw) = run["error"].as_str() {
+                    let public = webagent_engine::runtime::failure::public_error(raw);
+                    run["error"] = preview(&json!(public), 512);
+                } else if !run["error"].is_null() {
                     let error = preview(&run["error"], 512);
                     run["error"] = error;
                 }

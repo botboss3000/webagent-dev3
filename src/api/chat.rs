@@ -2,8 +2,8 @@
 use super::{
     access, append_tool, bad, conflict, digest, json, key, loop_runtime, marker, memory,
     model_selection, now, parallel_batch, public_run, required, scanned_user_ids, session_agent_id,
-    status, terminal, tools, uploads, user_app, workflow, Api, ApiError, App, Duration, Event,
-    HashMap, HeaderMap, Infallible, Json, KeepAlive, Path, Query, Result, Sse, State, StatusCode,
+    status, terminal, tools, user_app, workflow, Api, ApiError, App, Duration, Event, HashMap,
+    HeaderMap, Infallible, Json, KeepAlive, Path, Query, Result, Sse, State, StatusCode,
     SystemTime, Uuid, Value, UNIX_EPOCH,
 };
 use crate::store::participation::ParticipationStoreExt;
@@ -175,7 +175,8 @@ pub(crate) async fn events(
         );
     let auth_key = auth_doc["_auth_key"].as_str().unwrap_or("").to_owned();
     let expires = auth_doc["expires"].as_u64().unwrap_or(0);
-    let user_id = auth_doc["_user_id"].as_str().unwrap_or("admin").to_owned();
+    // No reader identity: fail closed (an empty id is refused by the access checks below).
+    let user_id = auth_doc["_user_id"].as_str().unwrap_or("").to_owned();
     let generation = auth_doc["generation"].clone();
     let agent_id = session_agent_id(&app, &id).await?;
     let access_revision = crate::shared_chat::live_access(&app.store, &user_id, &id, &agent_id)
@@ -332,20 +333,7 @@ pub(crate) async fn events(
                         ),
                     ));
                 }
-                queue = match app.store.chat_events(&id, cursor).await {
-                    Ok(mut v) => {
-                        if uploads::message_files(&app, &mut v).await.is_err()
-                            || crate::manager::decorate(&app, &mut v).await.is_err()
-                            || crate::shared_projection::messages(&app, &mut v)
-                                .await
-                                .is_err()
-                        {
-                            return None;
-                        }
-                        v
-                    }
-                    Err(_) => return None,
-                };
+                queue = stream_batch(&app, &id, cursor, &user_id, &agent_id).await?;
                 if !queue.is_empty() {
                     // Re-run the full check before sending, then refresh the summary soon after.
                     checked = 0;
@@ -945,6 +933,86 @@ pub(crate) async fn command(
     let mut views = vec![result];
     crate::shared_projection::runs(&app, &mut views).await?;
     Ok(Json(views.remove(0)))
+}
+/// The next live-stream batch after `cursor`, projected for `reader` exactly as the chat read
+/// is (`reader_messages`, which also drops operator-only notice details), with the reader's
+/// authority read fresh for every non-empty batch. `None` ends the stream.
+async fn stream_batch(
+    app: &App,
+    id: &str,
+    cursor: i64,
+    reader: &str,
+    agent: &str,
+) -> Option<Vec<Value>> {
+    let mut batch = app.store.chat_events(id, cursor).await.ok()?;
+    if !batch.is_empty() {
+        super::chat_sessions::reader_messages(app, reader, agent, &mut batch)
+            .await
+            .ok()?;
+    }
+    Some(batch)
+}
+#[cfg(test)]
+mod stream_notice_detail_tests {
+    use super::*;
+    use webagent_access_host_storage::AccessRepositoryStore;
+
+    // The live stream's own batch leaves out a notice's full cause for a member and keeps it
+    // for the agent's owner.
+    #[tokio::test]
+    async fn a_stream_batch_drops_a_notice_detail_for_a_member() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let account = json!({"user_id":"member","username":"member","role":"user","tier_id":"free","status":"active","access_revision":1,"generation":"fixture","is_approved":true});
+        sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES(?,?,?)")
+            .bind("member")
+            .bind("member")
+            .bind(app.store.seal(&account).unwrap())
+            .execute(&app.store.app_pool)
+            .await
+            .unwrap();
+        app.store
+            .access_repository()
+            .manage_agent_member(
+                "admin",
+                "member",
+                "shared_default",
+                Some("member"),
+                false,
+                0,
+            )
+            .await
+            .unwrap();
+        let sid = crate::runtime_tests::conversation(&app).await;
+        sqlx::query(
+            "INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES(?,?,'r','notice',?,?)",
+        )
+        .bind("notice-row")
+        .bind(&sid)
+        .bind(app.store.seal(&json!({"text":"needs attention","detail":"full cause"})).unwrap())
+        .bind(now() as i64)
+        .execute(&app.store.pool)
+        .await
+        .unwrap();
+        let notice = |batch: Vec<Value>| {
+            batch
+                .into_iter()
+                .find(|row| row["role"] == "notice")
+                .unwrap()
+        };
+        let member = notice(
+            stream_batch(&app, &sid, 0, "member", "shared_default")
+                .await
+                .unwrap(),
+        );
+        assert_eq!(member["content"]["text"], "needs attention");
+        assert!(member["content"].get("detail").is_none());
+        let owner = notice(
+            stream_batch(&app, &sid, 0, "admin", "shared_default")
+                .await
+                .unwrap(),
+        );
+        assert_eq!(owner["content"]["detail"], "full cause");
+    }
 }
 #[cfg(test)]
 mod shared_command_projection_tests {

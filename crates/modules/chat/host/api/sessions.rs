@@ -728,19 +728,27 @@ async fn public_messages(
     session: &Value,
     messages: &mut [Value],
 ) -> std::result::Result<bool, ApiError> {
+    let agent = session["agent_id"].as_str().unwrap_or("shared_default");
+    Ok(reader_messages(app, crate::shared_chat::actor(app), agent, messages).await?)
+}
+/// The one projection of chat rows for a reader: the chat reads above and the live event
+/// stream both call it, so they cannot differ. Attaches files, the shared-chat projection,
+/// manager labels and context-fix decisions, then drops each notice's full cause
+/// (`content.detail`) unless `reader` is the agent's operator or an installation
+/// administrator. Reads the reader's authority fresh on every call. Returns whether the
+/// reader operates the agent.
+pub(crate) async fn reader_messages(
+    app: &App,
+    reader: &str,
+    agent: &str,
+    messages: &mut [Value],
+) -> anyhow::Result<bool> {
     uploads::message_files(app, messages).await?;
     crate::shared_projection::messages(app, messages).await?;
     crate::manager::decorate(app, messages).await?;
     crate::api::context_remedy::decorate(app, messages).await?;
     // Agent operators decide fixes such as raising the compaction trigger after a context error.
-    let rights = app
-        .store
-        .agent_authority(
-            crate::shared_chat::actor(app),
-            session["agent_id"].as_str().unwrap_or("shared_default"),
-        )
-        .await
-        .ok();
+    let rights = app.store.agent_authority(reader, agent).await.ok();
     let agent_operator = rights
         .as_ref()
         .is_some_and(|rights| rights["can_manage"] == true);
@@ -749,13 +757,19 @@ async fn public_messages(
         .as_ref()
         .is_some_and(|rights| rights["installation_administrator"] == true);
     if !agent_operator && !installation_admin {
-        for item in messages.iter_mut().filter(|item| item["role"] == "notice") {
-            if let Some(content) = item["content"].as_object_mut() {
-                content.remove("detail");
-            }
-        }
+        drop_notice_details(messages);
     }
     Ok(agent_operator)
+}
+/// Removes each notice's operator-only full cause (`content.detail`). Every reader of chat
+/// rows that does not check the reader's authority, such as state inspection (which also
+/// feeds the agent's state_inspect tool), drops it unconditionally.
+pub(crate) fn drop_notice_details(messages: &mut [Value]) {
+    for item in messages.iter_mut().filter(|item| item["role"] == "notice") {
+        if let Some(content) = item["content"].as_object_mut() {
+            content.remove("detail");
+        }
+    }
 }
 /// Characters of a first message returned for the Spawns panel preview.
 const FIRST_MESSAGE_PREVIEW: usize = 600;
@@ -1802,5 +1816,135 @@ mod tree_tests {
         let mut wide = vec![node("root", None)];
         wide.extend((0..250).map(|i| (format!("c{i:03}"), Some("root".to_owned()))));
         assert_eq!(tree_members("root", &wide).len(), TREE_MAX_MEMBERS);
+    }
+}
+#[cfg(test)]
+mod notice_detail_tests {
+    use super::*;
+    use webagent_access_host_storage::AccessRepositoryStore;
+
+    fn notice(run: &str) -> Value {
+        json!({"role":"notice","run_id":run,"content":{"text":"needs attention","detail":"full cause",
+            "remedy":{"kind":"raise_compaction_trigger","state":"proposed"}}})
+    }
+
+    // Members and shared-chat participants never get a notice's full cause; the agent's
+    // operator and an installation administrator do. The context fix shows its decision
+    // for every reader. The chat reads and the live stream share this one function.
+    #[tokio::test]
+    async fn only_operators_and_administrators_read_a_notice_detail() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        for (id, role, tier) in [
+            ("member", "user", "free"),
+            ("participant", "user", "free"),
+            ("installadmin", "administrator", "administrator"),
+            ("operator", "user", "free"),
+        ] {
+            let account = json!({"user_id":id,"username":id,"role":role,"tier_id":tier,"status":"active","access_revision":1,"generation":"fixture","is_approved":true});
+            sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES(?,?,?)")
+                .bind(id)
+                .bind(id)
+                .bind(app.store.seal(&account).unwrap())
+                .execute(&app.store.app_pool)
+                .await
+                .unwrap();
+        }
+        app.store
+            .access_repository()
+            .manage_agent_member(
+                "admin",
+                "member",
+                "shared_default",
+                Some("member"),
+                false,
+                0,
+            )
+            .await
+            .unwrap();
+        app.store
+            .access_repository()
+            .manage_agent_member(
+                "admin",
+                "operator",
+                "shared_default",
+                Some("operator"),
+                false,
+                0,
+            )
+            .await
+            .unwrap();
+        app.store
+            .put("context_remedy:run-1", &json!({"state":"approved"}))
+            .await
+            .unwrap();
+        for (reader, sees) in [
+            ("member", false),
+            ("participant", false),
+            ("admin", true),
+            ("installadmin", true),
+            ("operator", true),
+        ] {
+            let mut rows = vec![notice("run-1")];
+            reader_messages(&app, reader, "shared_default", &mut rows)
+                .await
+                .unwrap();
+            assert_eq!(rows[0]["content"]["detail"].is_string(), sees, "{reader}");
+            assert_eq!(rows[0]["content"]["text"], "needs attention", "{reader}");
+            assert_eq!(
+                rows[0]["content"]["remedy"]["state"], "approved",
+                "{reader}"
+            );
+        }
+    }
+
+    // State inspection (its API route and the agent's state_inspect tool) never previews a
+    // notice's full cause, whoever asks.
+    #[tokio::test]
+    async fn state_inspection_previews_leave_out_a_notice_detail() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        sqlx::query(
+            "INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES(?,?,'r','notice',?,?)",
+        )
+        .bind("notice-row")
+        .bind(&sid)
+        .bind(app.store.seal(&json!({"text":"needs attention","detail":"full cause"})).unwrap())
+        .bind(now() as i64)
+        .execute(&app.store.pool)
+        .await
+        .unwrap();
+        let args: crate::api::sessions::InspectArgs =
+            serde_json::from_value(json!({"resource":"chat","limit":50})).unwrap();
+        let page = crate::api::sessions::inspect_state(&app, &sid, &args)
+            .await
+            .unwrap();
+        let text = page.to_string();
+        assert!(text.contains("needs attention"), "{text}");
+        assert!(!text.contains("full cause"), "{text}");
+        // The runs view shows a run's public error, never the raw operator-only cause.
+        let raw = "Invalid workflow policy; administrator review required";
+        app.store
+            .put(
+                "run_view:inspect-run",
+                &json!({"status":"failed","error":raw}),
+            )
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO run_index(id,session_id,status,updated_at) VALUES(?,?,?,?)")
+            .bind("inspect-run")
+            .bind(&sid)
+            .bind("failed")
+            .bind(now() as i64)
+            .execute(&app.store.pool)
+            .await
+            .unwrap();
+        let args: crate::api::sessions::InspectArgs =
+            serde_json::from_value(json!({"resource":"runs","limit":50})).unwrap();
+        let runs = crate::api::sessions::inspect_state(&app, &sid, &args)
+            .await
+            .unwrap()
+            .to_string();
+        assert!(runs.contains("inspect-run"), "{runs}");
+        assert!(!runs.contains(raw), "{runs}");
     }
 }

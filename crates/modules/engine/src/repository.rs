@@ -126,7 +126,10 @@ fn session_flag(run: &Value) -> Option<Value> {
             .as_str()
             .filter(|text| !text.is_empty())
             .map_or(Value::Null, |text| {
-                json!(text.chars().take(200).collect::<String>())
+                // Every reader of the session list and stream sees this note: the public text,
+                // never the raw error, which can be the operator-only cause.
+                let public = crate::runtime::failure::public_error(text);
+                json!(public.chars().take(200).collect::<String>())
             })
     };
     Some(match status {
@@ -186,8 +189,13 @@ mod session_flag_tests {
         let failed = session_flag(&json!({"id":"r","status":"failed","error":"Boom"})).unwrap();
         assert_eq!(
             (failed["flag"].as_str(), failed["notification"].as_str()),
-            (Some("error"), Some("Boom"))
+            (Some("error"), Some(crate::runtime::failure::NEEDS_ADMIN))
         );
+        // A raw operator-only cause never becomes the session's note.
+        let paused = session_flag(&json!({"id":"r","status":"paused",
+            "error":"Paused after 3 failed attempts: socket closed"}))
+        .unwrap();
+        assert!(!paused.to_string().contains("socket closed"));
         let stop = session_flag(&json!({"id":"r","status":"stopped",
             "error":"Provider request interrupted"}))
         .unwrap();
