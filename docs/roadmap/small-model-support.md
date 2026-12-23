@@ -47,9 +47,9 @@ Phase 1 shipped as guidance (broker task `small-model-guidance`); phase 2 is pla
 
 5. Plan before editing: the task list records the files, the callers found and the checks to
    run; the turn-end check compares the work with that plan. Shipped: a `Plan:` line in the
-   section notes (Task Progress skill, `task_list_write` skill). Planned: the turn-end reminder
-   text (`turn_end_nudge`) asks for the comparison (the file is compiled in, so it ships with a
-   code release), and phase 2 (`crates/modules/chat` `left_at_turn_end`) quotes the line back.
+   section notes (Task Progress skill, `task_list_write` skill), and the turn-end reminder text
+   (`turn_end_nudge`) asks for the comparison (broker task `model-input-limit`). Planned:
+   phase 2 (`crates/modules/chat` `left_at_turn_end`) quotes the line back.
 6. A background check is not a reason to end the turn: keep working on independent steps;
    end only when nothing else is left. Shipped as guidance (`build_release` skill and hints,
    `build_work` hints, `build_edit` skill); the turn-end check still does not remind a run

@@ -65,7 +65,7 @@ reply, passes the ceiling.
 | --- | --- |
 | `ceiling_tokens` | The agent's ceiling, capped by the model's own limit (the row's ceiling, else automatic); blank, the model's own limit. Neither: no limits, and Publish asks for a ceiling. |
 | `output_tokens` (output reservation) | The agent's value, else the app file's `output_tokens`, else 64,000; capped by the catalog output, the model's published `max_output` and the ceiling less 16,384 (never below 1,024). |
-| `input_tokens` | Ceiling less the output reservation: the largest request. |
+| `input_tokens` | Ceiling less the output reservation: the largest request. A model that publishes a smaller input limit (`max_input`, models.dev `limit.input`, less the bridge margin) first holds the ceiling at that limit plus the output reservation, so the fold point, the trigger share and the run's hard request limit (the ceiling less the output) all follow from it, and no ceiling set by hand can pass it. The Model page shows it as **Max in**. |
 | `fold_tokens` (fold point) | 98% (`FOLD_PERCENT`) of `input_tokens`: where the run stops and folds before calling. |
 | `trigger_tokens` | Row's trigger, else the agent's `trigger_percent` (Summary trigger, 10–95) of the ceiling, else 60% (`DEFAULT_TRIGGER_PERCENT`), stopped at the fold point: where a background summary starts while the run keeps working. The output reservation is in tokens, so on a smaller model it takes a bigger share and can pull the fold point below the trigger share; that model starts its summary at the fold point. |
 

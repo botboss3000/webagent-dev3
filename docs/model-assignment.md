@@ -68,7 +68,9 @@ the per-mode text models (`models_view` in `crates/modules/agents/host/api.rs`).
 ## Model facts: limits, effort levels and image input
 
 `crates/modules/models/src/providers.rs` merges three sources for each model, field by field.
-Context limit and output maximum: reported, then public, then file. Effort levels: the file's
+Context limit, output maximum and input limit (`max_input`, the largest request when it is
+smaller than the context limit, from models.dev `limit.input`): reported, then public, then file;
+bridges take their margin off the context and input limits. Effort levels: the file's
 own row, then reported, then public, and only for a provider whose file shows effort control.
 Image input: reported, then file, then public. Names and measured values
 (`characters_per_token`, cache timeout): the file.
@@ -81,7 +83,7 @@ Image input: reported, then file, then public. Names and measured values
 
 Only a bridge computer paired on an administrator's or the Model Catalog's link sets facts,
 because every agent uses them (`save_facts` in `host/harness_bridge.rs`). A ChatGPT subscription
-takes nothing from models.dev and Codex no limits from it: it lists the larger API limits. The
+takes nothing from models.dev and Codex no limits from it (no context, output or input limit): it lists the larger API limits. The
 Grok and Antigravity bridges pass text only, so the public catalog never adds image input there.
 
 ## Resolution

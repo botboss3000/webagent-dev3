@@ -107,10 +107,9 @@ app checks what it would leave undone:
 If something is left, the reply names no blocker, and reminders remain, the reply stays
 shown in the chat and the run continues with a reminder. The reminder names the work left
 and the choices: keep working; mark a step `blocked` or `cancelled` with the reason; write
-down the steps done; or ask the user. Planned (`config/configuration/prompts/task_list.json`
-is compiled in, so it waits for a code release): for a code change it will also ask the agent
-to compare its work with the `Plan:` line of the section's notes, which the Task Progress skill
-asks for before the first edit. It joins the history as a `task_list_read` row
+down the steps done; or ask the user. For a code change it also asks the agent to compare its
+work with the `Plan:` line of the section's notes, which the Task Progress skill asks for
+before the first edit (text: `turn_end_nudge` in `config/configuration/prompts/task_list.json`). It joins the history as a `task_list_read` row
 attributed to the turn-end check, last in the history of the one model call that answers
 it, so it shows in the activity group (`docs/context-assembly.md`).
 
