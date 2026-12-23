@@ -294,6 +294,8 @@ POST /api/v3/chat-invitations/redeem
 POST /api/v3/config/apply
 POST /api/v3/config/propose
 POST /api/v3/core/vault/{sid}/{name}
+POST /api/v3/core/webhooks/{id}/token
+POST /api/v3/core/webhooks/{id}/token/show
 POST /api/v3/diagnostics/background/events
 POST /api/v3/diagnostics/ui-trace/events
 POST /api/v3/embed/authorize
@@ -321,9 +323,11 @@ POST /api/v3/models/bridge/{provider}/pairing
 POST /api/v3/models/connections/subscription/reset
 POST /api/v3/models/connections/{id}/authorization
 POST /api/v3/models/connections/{id}/authorization/reset
+POST /api/v3/models/connections/{id}/models
 POST /api/v3/models/discovery
 POST /api/v3/models/me/connections/{id}/authorization
 POST /api/v3/models/me/connections/{id}/authorization/reset
+POST /api/v3/models/me/connections/{id}/discover
 POST /api/v3/models/me/connections/{id}/key
 POST /api/v3/models/me/credentials/load
 POST /api/v3/modules/{id}/call

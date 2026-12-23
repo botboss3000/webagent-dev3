@@ -436,7 +436,8 @@ pub(super) fn router(app: App) -> Router {
         )
         .route(
             "/models/me/connections/{id}/discover",
-            get(account_models::connection_discover),
+            // #462: it calls the provider with the saved key, so it is a POST; the old GET says so.
+            post(account_models::connection_discover).get(replaced_by_post),
         )
         .route("/models/agents/{id}/adoptions", post(account_models::adopt))
         .route(
@@ -614,6 +615,14 @@ pub(super) fn router(app: App) -> Router {
         .route(
             "/core/webhooks/{id}/setup",
             get(tools::core_webhooks::setup),
+        )
+        .route(
+            "/core/webhooks/{id}/token",
+            post(tools::core_webhooks::new_token),
+        )
+        .route(
+            "/core/webhooks/{id}/token/show",
+            post(tools::core_webhooks::show_token),
         )
         .route(
             "/usage/models/analytics",
@@ -839,7 +848,15 @@ mod cache_policy_tests {
     }
 }
 
+/// #462: a read that calls a provider with a saved credential moved from GET to POST.
+async fn replaced_by_post() -> ApiError {
+    ApiError(
+        StatusCode::GONE,
+        "This address was replaced by a POST with the request token; reload the page".into(),
+    )
+}
 // Native Core tools arrive after persisted tool-policy/approval checks. Domain handlers still own tenant and revision admission.
+
 pub(crate) fn core_tools_router() -> Router<App> {
     Router::new()
         .nest(

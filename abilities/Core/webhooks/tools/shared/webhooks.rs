@@ -40,6 +40,23 @@ pub const TOOLS: &[&str] = &[
 pub fn token_digest(token: &str) -> String {
     digest(&json!(token))
 }
+/// A new bearer token for receiver `id`: the sealed binding of its owner, the owner's account
+/// generation and the receiver's expiry (register and "Make a new token" share it, #462).
+///
+/// # Errors
+/// Sealing failed.
+pub fn issue_token(
+    store: &StoreCore,
+    id: &str,
+    owner: &str,
+    generation: &Value,
+    expires_at: u64,
+) -> Result<String> {
+    Ok(
+        URL_SAFE_NO_PAD.encode(store.seal(&json!({"purpose":PURPOSE,"webhook_id":id,
+        "owner_id":owner,"generation":generation,"expires_at":expires_at}))?),
+    )
+}
 /// The sealed binding of bearer `token` for webhook `id` with its digest, or `None` when
 /// it is malformed, for another purpose or webhook, or expired.
 #[must_use]

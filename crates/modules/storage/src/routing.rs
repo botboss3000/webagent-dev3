@@ -49,6 +49,7 @@ pub fn plane_for(key: &str) -> Plane {
         || key.starts_with("core_rating:")
         || key.starts_with("core_webhook:")
         || key.starts_with("core_webhook_log:")
+        || key.starts_with("core_webhook_setup:")
         || key.starts_with("core_spawn_origin:")
         || key.starts_with("base_tasks:")
         || key.starts_with("base_component:")
@@ -146,6 +147,8 @@ pub fn always_sealed(key: &str) -> bool {
         || key.starts_with("session_main_notes:")
         || key.starts_with("session_scripts:")
         || key.starts_with("saved_scripts:")
+        // #462: a webhook's readable token until its one showing.
+        || key.starts_with("core_webhook_setup:")
 }
 
 /// Reject document access naming an agent other than the handle's bound agent.

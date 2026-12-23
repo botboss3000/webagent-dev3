@@ -240,7 +240,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       if(provider==='openai_subscription'){
         const connectionId=catalog.entries[entry_id]?.connection_id||drafts.get(entry_id);
         if(!connectionId)return {models:await previewModels(provider),preview:true};
-        try{return await request('/models/connections/'+encodeURIComponent(connectionId)+'/models?agent_id='+encodeURIComponent(agentId));}
+        try{return await request('/models/connections/'+encodeURIComponent(connectionId)+'/models?agent_id='+encodeURIComponent(agentId),'POST',{});}
         catch(error){
           if(error.status===428)return {models:await previewModels(provider),preview:true};
           return {models:[],error:error.message||'Subscription model catalog unavailable'};

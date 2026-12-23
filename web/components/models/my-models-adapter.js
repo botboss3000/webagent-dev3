@@ -99,7 +99,7 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
     fetchModels: async ({ provider, api_key, entry_id }) => {
       const connectionId = data?.entries[entry_id]?.connection_id || pending.get(entry_id);
       if (!api_key?.trim() && connectionId && stored(connectionId)) {
-        try { return await request(path(connectionId) + '/discover'); }
+        try { return await request(path(connectionId) + '/discover', 'POST', {}); }
         catch (error) { return { models: await previewModels(provider), preview: true, preview_message: error.message }; }
       }
       if (provider === 'openai_subscription' || !api_key?.trim() && (await providerPresets())[provider]?.models?.length)

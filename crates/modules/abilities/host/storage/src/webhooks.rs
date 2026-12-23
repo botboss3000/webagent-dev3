@@ -13,8 +13,7 @@ pub(crate) async fn ingest(
     payload: &Value,
 ) -> Result<Value> {
     uuid::Uuid::parse_str(id)?;
-    if event_id.is_empty() || event_id.len() > 128 || serde_json::to_vec(payload)?.len() > 16384
-    {
+    if event_id.is_empty() || event_id.len() > 128 || serde_json::to_vec(payload)?.len() > 16384 {
         bail!("Webhook event exceeds bounds");
     }
     let record_key = format!("core_webhook:{id}");
@@ -89,15 +88,138 @@ pub(crate) async fn ingest(
     log["revision"] = json!(seq);
     log["daily_count"] = json!(daily + 1);
     sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(&log_key).bind(store.seal(&log)?).execute(&mut *tx).await?;
-    store.stage_notification(
-        &mut tx,
-        &format!("core-webhook:{id}:{seq}"),
-        "webhook.received",
-        sid,
-        None,
-        Some(id),
-    )
-    .await?;
+    store
+        .stage_notification(
+            &mut tx,
+            &format!("core-webhook:{id}:{seq}"),
+            "webhook.received",
+            sid,
+            None,
+            Some(id),
+        )
+        .await?;
     tx.commit().await?;
     Ok(json!({"accepted":true,"duplicate":false,"seq":seq}))
+}
+
+/// The live receiver record under the writer lock, for a change in one transaction.
+async fn locked_record<'a>(
+    store: &StoreCore,
+    tx: &mut sqlx::Transaction<'a, sqlx::Sqlite>,
+    record_key: &str,
+) -> Result<Value> {
+    sqlx::query("UPDATE docs SET key=key WHERE key=?")
+        .bind(record_key)
+        .execute(&mut **tx)
+        .await?;
+    let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+        .bind(record_key)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| anyhow!("Receiver missing"))?;
+    let record = store.unseal(&raw)?;
+    let spec = &record["artifact"];
+    if spec["deleted"] == true || spec["expires_at"].as_u64().unwrap_or(0) <= now() {
+        bail!("Receiver revoked or expired");
+    }
+    Ok(record)
+}
+
+/// #462: takes the receiver's readable setup token, once. The record keeps only its digest, in
+/// the same transaction, so of two openings at the same moment exactly one gets it. `None` when
+/// it was already shown. The revision is unchanged, so receiving is not affected.
+pub(crate) async fn take_setup_token(store: &StoreCore, id: &str) -> Result<Option<String>> {
+    uuid::Uuid::parse_str(id)?;
+    let record_key = format!("core_webhook:{id}");
+    let _guard = store.context_gate.write().await;
+    let mut tx = store.pool.begin().await?;
+    let mut record = locked_record(store, &mut tx, &record_key).await?;
+    let setup_key = format!("core_webhook_setup:{id}");
+    // A receiver made since #462 keeps its readable token in its own document.
+    let stored: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+        .bind(&setup_key)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let token = if let Some(raw) = stored {
+        sqlx::query("DELETE FROM docs WHERE key=?")
+            .bind(&setup_key)
+            .execute(&mut *tx)
+            .await?;
+        store.unseal(&raw)?["token"].as_str().map(str::to_owned)
+    } else {
+        // An older receiver kept it in its record, and its register call's receipt kept a copy:
+        // both go now, after this one last showing.
+        let Some(token) = record["artifact"]
+            .as_object_mut()
+            .and_then(|artifact| artifact.remove("token"))
+        else {
+            return Ok(None);
+        };
+        sqlx::query("UPDATE docs SET value=? WHERE key=?")
+            .bind(store.seal(&record)?)
+            .bind(&record_key)
+            .execute(&mut *tx)
+            .await?;
+        scrub_receipts(store, &mut tx, id).await?;
+        token.as_str().map(str::to_owned)
+    };
+    tx.commit().await?;
+    Ok(token)
+}
+
+/// Removes the readable token from older register receipts of receiver `id` (#462).
+async fn scrub_receipts<'a>(
+    store: &StoreCore,
+    tx: &mut sqlx::Transaction<'a, sqlx::Sqlite>,
+    id: &str,
+) -> Result<()> {
+    let rows: Vec<(String, Vec<u8>)> =
+        sqlx::query_as("SELECT key, value FROM docs WHERE key LIKE 'receipt:base:%'")
+            .fetch_all(&mut **tx)
+            .await?;
+    for (key, raw) in rows {
+        let Ok(mut receipt) = store.unseal(&raw) else {
+            continue;
+        };
+        let output = &mut receipt["output"];
+        if output["kind"] != "core_webhook" || output["id"] != id {
+            continue;
+        }
+        if let Some(artifact) = output["artifact"].as_object_mut() {
+            if artifact.remove("token").is_some() {
+                sqlx::query("UPDATE docs SET value=? WHERE key=?")
+                    .bind(store.seal(&receipt)?)
+                    .bind(&key)
+                    .execute(&mut **tx)
+                    .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// #462: a new token for the receiver. Only its digest is kept; the old token stops at once,
+/// and any readable copy still stored goes too.
+pub(crate) async fn replace_token(store: &StoreCore, id: &str, token_digest: &str) -> Result<()> {
+    uuid::Uuid::parse_str(id)?;
+    let record_key = format!("core_webhook:{id}");
+    let _guard = store.context_gate.write().await;
+    let mut tx = store.pool.begin().await?;
+    let mut record = locked_record(store, &mut tx, &record_key).await?;
+    let artifact = record["artifact"]
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("Invalid receiver"))?;
+    artifact.remove("token");
+    artifact.insert("token_digest".into(), json!(token_digest));
+    sqlx::query("DELETE FROM docs WHERE key=?")
+        .bind(format!("core_webhook_setup:{id}"))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE docs SET value=? WHERE key=?")
+        .bind(store.seal(&record)?)
+        .bind(&record_key)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }

@@ -1,5 +1,4 @@
 //! Agent-scoped model administration. Installation oversight never implies credential ownership.
-use webagent_app_models::ModelsAppExt;
 use crate::access::Principal;
 use crate::access::Relationship;
 #[cfg(test)]
@@ -12,7 +11,7 @@ use crate::{Api, ApiError, App};
 use axum::{
     extract::{Path, Query},
     http::StatusCode,
-    routing::get,
+    routing::{get, post},
     Extension, Json, Router,
 };
 use serde_json::{json, Value};
@@ -20,6 +19,7 @@ use std::collections::HashMap;
 use webagent_access_host_storage::AccessRepositoryStore;
 #[cfg(test)]
 use webagent_accounts_host::AccountsStore;
+use webagent_app_models::ModelsAppExt;
 pub use webagent_models::api::selection::{ApiKey, Discovery};
 #[path = "model_draft.rs"]
 mod model_draft;
@@ -110,6 +110,14 @@ async fn pending_subscription_authorization(
 }
 
 // Subscription discovery is scoped to the selected owned connection.
+/// #462: the model list moved to POST; the old GET says so.
+async fn subscription_models_replaced() -> ApiError {
+    ApiError(
+        StatusCode::GONE,
+        "This address was replaced by a POST with the request token; reload the page".into(),
+    )
+}
+
 async fn subscription_models(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
@@ -373,7 +381,11 @@ pub fn router() -> Router<App> {
             "/connections/authorization/pending",
             get(pending_subscription_authorization),
         )
-        .route("/connections/{id}/models", get(subscription_models))
+        // #462: it calls the subscription provider with the stored sign-in, so it is a POST.
+        .route(
+            "/connections/{id}/models",
+            post(subscription_models).get(subscription_models_replaced),
+        )
         .route(
             "/connections/{id}/api-key",
             axum::routing::put(connection_key),

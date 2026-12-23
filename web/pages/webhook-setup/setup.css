@@ -1,0 +1,17 @@
+/* Webhook setup page (#462): readable at phone width; the token wraps instead of scrolling. */
+body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 16px; color: #1d1d1f; background: #fff; }
+main { max-width: 760px; margin: 0 auto; }
+code, pre { font: 14px/1.4 ui-monospace, monospace; }
+pre { white-space: pre-wrap; word-break: break-all; padding: 12px; border: 1px solid #c7c7cc; border-radius: 8px; background: #f5f5f7; }
+.new-token { margin: 24px 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.new-token-result { flex-basis: 100%; }
+.new-token button { min-height: 44px; padding: 0 16px; font: inherit; border: 1px solid #c7c7cc; border-radius: 8px; background: #fff;
+  -webkit-tap-highlight-color: transparent; cursor: pointer; }
+.new-token button:active { background: #e5e5ea; }
+.new-token button:disabled { opacity: .6; cursor: default; }
+@media (prefers-color-scheme: dark) {
+  body { color: #f5f5f7; background: #1c1c1e; }
+  pre { background: #2c2c2e; border-color: #48484a; }
+  .new-token button { background: #2c2c2e; color: inherit; border-color: #48484a; }
+  .new-token button:active { background: #3a3a3c; }
+}

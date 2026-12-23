@@ -37,6 +37,17 @@ pub trait AbilitiesStore {
         event_id: &'a str,
         payload: &'a Value,
     ) -> impl Future<Output = Result<Value>> + Send + 'a;
+    /// Takes a live receiver's readable setup token once (#462); `None` when already shown.
+    fn core_webhook_take_setup_token<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl Future<Output = Result<Option<String>>> + Send + 'a;
+    /// Gives a live receiver a new token digest (#462); the old token stops at once.
+    fn core_webhook_replace_token<'a>(
+        &'a self,
+        id: &'a str,
+        token_digest: &'a str,
+    ) -> impl Future<Output = Result<()>> + Send + 'a;
     /// Changes this user's saved scripts for `agent` under the writer lock. A missing
     /// document reaches `change` as null. With `expected`, a different document revision
     /// fails without changing anything. The document is written even when `change` only
@@ -69,6 +80,19 @@ impl AbilitiesStore for StoreCore {
         payload: &'a Value,
     ) -> impl Future<Output = Result<Value>> + Send + 'a {
         webhooks::ingest(self, id, revision, token_digest, event_id, payload)
+    }
+    fn core_webhook_take_setup_token<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl Future<Output = Result<Option<String>>> + Send + 'a {
+        webhooks::take_setup_token(self, id)
+    }
+    fn core_webhook_replace_token<'a>(
+        &'a self,
+        id: &'a str,
+        token_digest: &'a str,
+    ) -> impl Future<Output = Result<()>> + Send + 'a {
+        webhooks::replace_token(self, id, token_digest)
     }
     fn saved_scripts_change<'a>(
         &'a self,

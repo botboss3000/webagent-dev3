@@ -1,8 +1,7 @@
 //! register_webhook: stable webhook IDs and bounded private inbox registration.
-use super::{public, token_digest, write_call, Args, PURPOSE};
+use super::{issue_token, public, token_digest, write_call, Args};
 use crate::{Call, NativeHost};
 use anyhow::{anyhow, Result};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::{json, Value};
 use uuid::Uuid;
 use webagent_accounts_host::AccountsStore;
@@ -66,10 +65,18 @@ pub(super) async fn register(
         .account_by_id(host.actor())
         .await?
         .ok_or_else(|| anyhow!("Caller unavailable"))?;
-    let token=URL_SAFE_NO_PAD.encode(store.seal(&json!({"purpose":PURPOSE,"webhook_id":id,"owner_id":host.actor(),"generation":account["generation"],"expires_at":expires}))?);
-    let artifact = json!({"name":label,"max_entries":cap,"expires_at":expires,"agent_id":run["agent_id"],"token":token,"token_digest":token_digest(&token),"creation_digest":digest(args),"deleted":false});
+    let token = issue_token(store, &id, host.actor(), &account["generation"], expires)?;
+    let artifact = json!({"name":label,"max_entries":cap,"expires_at":expires,"agent_id":run["agent_id"],"token_digest":token_digest(&token),"creation_digest":digest(args),"deleted":false});
     let saved = host
         .write_artifact(write_call(call, run)?, "core_webhook", &id, 0, &artifact)
+        .await?;
+    // #462: the readable token lives only in its own sealed document, taken once by the setup
+    // page; the record and this call's receipt keep only its digest.
+    store
+        .put(
+            &format!("core_webhook_setup:{id}"),
+            &json!({"token": token}),
+        )
         .await?;
     Ok(public(
         &json!({"id":id,"revision":saved["revision"],"artifact":artifact}),

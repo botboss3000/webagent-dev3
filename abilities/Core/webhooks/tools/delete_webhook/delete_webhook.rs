@@ -22,5 +22,9 @@ pub(super) async fn delete(
             &json!({"deleted":true}),
         )
         .await?;
+    // #462: a token never shown goes with its receiver.
+    host.store()
+        .delete(&format!("core_webhook_setup:{id}"))
+        .await?;
     Ok(json!({"webhook_id":id,"revision":output["revision"],"revoked":true}))
 }

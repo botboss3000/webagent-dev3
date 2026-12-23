@@ -398,6 +398,7 @@ fn namespaces_route_to_their_authority_and_views_are_agent_bound() {
     assert!(
         routing::always_sealed("module_state:x")
             && routing::always_sealed("session_context_assets:s")
+            && routing::always_sealed("core_webhook_setup:x")
             && !routing::always_sealed("session:s")
     );
 }

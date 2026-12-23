@@ -357,6 +357,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/git-hosts/credentials/{name}"),
     public("/api/v3/core/webhook-receive/{id}"),
     none("/api/v3/core/webhooks/{id}/setup"),
+    none("/api/v3/core/webhooks/{id}/token"),
+    none("/api/v3/core/webhooks/{id}/token/show"),
     read("/api/v3/diagnostics/background/config"),
     none("/api/v3/diagnostics/background/events"),
     read("/api/v3/diagnostics/ui-trace/config"),
