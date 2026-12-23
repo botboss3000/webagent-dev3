@@ -7,6 +7,8 @@ summary: Long runs read and save only the new part of a run (open 2026-12-03) - 
 
 **Scheduled 2026-12-23** (roadmap build agreed with the user). Stage 0 first: counters, then measure. Later stages only through their gates.
 
+**In progress (broker task long-chats-stage0).** Stage 0 counters (`run_input`, `run_*` kept-copy counters, the loop `steps.run_save` timings; `docs/capacity.md`, `docs/logging.md`). Final design with Review desk's comments: `work/night-designs/long-chats.md` in the control project (wins over the PR package). Next: a tester measurement, then the stage 1 gate (stop if manifest work is under about 10 % of step time).
+
 **Review 2026-12-20 (session "Roadmapper").** A staged design now exists: `work/roadmap-prs/long-runs-incremental/PR.md` in the control project (per-item hashes and a chained total; stage 0 adds only counters, later stages are gated on tester levels).
 
 No design yet; the user asked for one on 12-03. A run on a long chat keeps its whole input

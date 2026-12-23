@@ -516,6 +516,74 @@ async fn progress_updates_keep_only_the_newest_per_run() {
     );
 }
 
+/// LONG-CHATS stage 0: saves and reads move the run-input counters. The counters are process
+/// wide and other tests run beside this one, so each is checked to have moved by at least this
+/// test's own share.
+#[tokio::test]
+async fn run_input_counters_count_saves_edits_and_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let handle = handle(root.path(), "admin");
+    let pool = pool::open_pool(&root.path().join("user_data/admin/admin.db"), true, true)
+        .await
+        .unwrap();
+    let save = |run: Value| {
+        let pool = pool.clone();
+        let handle = &handle;
+        async move {
+            let mut tx = pool.begin().await.unwrap();
+            let metadata = recovery::save_run_input(&mut tx, handle, "run:c1", &run)
+                .await
+                .unwrap();
+            docs::upsert(&mut tx, "run:c1", &handle.seal(&metadata).unwrap())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+    };
+    let counter = |name: &str| recovery::run_input_counters()[name].as_u64().unwrap();
+    let names = [
+        "saves_first",
+        "saves_unproven",
+        "rows_appended",
+        "rows_replaced",
+        "saves_with_edits",
+        "rows_deleted",
+        "full_reads",
+        "full_read_rows",
+    ];
+    let before: Vec<u64> = names.iter().map(|name| counter(name)).collect();
+    let items = |texts: &[&str]| {
+        texts
+            .iter()
+            .map(|text| json!({"role":"user","content":text}))
+            .collect::<Vec<_>>()
+    };
+    save(json!({"id":"c1","status":"running","input":items(&["a", "b", "c"])})).await;
+    let mut tx = pool.begin().await.unwrap();
+    let raw = docs::read(&mut tx, "run:c1").await.unwrap().unwrap();
+    recovery::read_document(&mut tx, &handle, &raw)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    // An edit in the middle (b to B) and one appended item, then a cut back to two items.
+    save(json!({"id":"c1","status":"running","input":items(&["a", "B", "c", "d"])})).await;
+    save(json!({"id":"c1","status":"running","input":items(&["a", "B"])})).await;
+    let moved: Vec<u64> = names
+        .iter()
+        .zip(&before)
+        .map(|(name, at)| counter(name) - at)
+        .collect();
+    // first save, re-read saves, 3+1 appended, 1 replaced, 1 save with an edit plus the cut,
+    // 2 rows cut, one full read of 3 rows.
+    for (name, (got, least)) in names.iter().zip(moved.iter().zip([1, 2, 4, 1, 2, 2, 1, 3])) {
+        assert!(
+            *got >= least,
+            "{name} moved {got}, expected at least {least}"
+        );
+    }
+    assert!(counter("manifest_items_max") >= 4);
+}
+
 #[tokio::test]
 async fn recovery_input_round_trips_reuses_ciphertext_and_detects_tampering() {
     let root = tempfile::tempdir().unwrap();

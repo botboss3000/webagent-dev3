@@ -97,11 +97,60 @@ pub fn count(event: Event) -> u64 {
     PROCESS.count(event)
 }
 
-/// This process's counters since start, by name, with the step hold parts under `hold`.
+/// This process's counters since start, by name, with the step hold parts under `hold` and the
+/// run save timings under `run_save`.
 pub fn snapshot() -> Value {
     let mut out = PROCESS.snapshot();
     out["hold"] = HOLD.snapshot();
+    out["run_save"] = run_save_snapshot();
     out
+}
+
+/// LONG-CHATS stage 0 (docs/roadmap/long-runs-incremental.md): where a run save spends its time,
+/// counters only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunTime {
+    /// A whole run save (`save_run_inner`), every exit included.
+    Save,
+    /// The claim's write of the run it takes (under the loop's lock).
+    ClaimWrite,
+    /// Unsealing the stored run record inside a save.
+    MetadataUnseal,
+}
+
+const RUN_TIMES: usize = 3;
+const RUN_TIME_NAMES: [&str; RUN_TIMES] = ["save", "claim_write", "metadata_unseal"];
+static RUN_COUNT: [AtomicU64; RUN_TIMES] = [const { AtomicU64::new(0) }; RUN_TIMES];
+static RUN_MICROS: [AtomicU64; RUN_TIMES] = [const { AtomicU64::new(0) }; RUN_TIMES];
+
+/// Times one [`RunTime`] from `start` until it is dropped.
+pub struct RunTimer(RunTime, Instant);
+
+impl RunTimer {
+    pub fn start(kind: RunTime) -> Self {
+        Self(kind, Instant::now())
+    }
+}
+
+impl Drop for RunTimer {
+    fn drop(&mut self) {
+        let micros = u64::try_from(self.1.elapsed().as_micros()).unwrap_or(u64::MAX);
+        RUN_COUNT[self.0 as usize].fetch_add(1, Ordering::Relaxed);
+        RUN_MICROS[self.0 as usize].fetch_add(micros, Ordering::Relaxed);
+    }
+}
+
+/// `{"save": {"count": n, "us": n}, "claim_write": {...}, "metadata_unseal": {...}}`.
+pub fn run_save_snapshot() -> Value {
+    let mut out = serde_json::Map::new();
+    for (index, name) in RUN_TIME_NAMES.iter().enumerate() {
+        out.insert(
+            (*name).to_owned(),
+            json!({"count": RUN_COUNT[index].load(Ordering::Relaxed),
+                "us": RUN_MICROS[index].load(Ordering::Relaxed)}),
+        );
+    }
+    Value::Object(out)
 }
 
 /// A part of the gate hold a run step takes at its top (run.rs, `execute_run_inner`), in the
@@ -281,6 +330,20 @@ impl Hold {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_timer_counts_once_when_dropped() {
+        let count = || {
+            run_save_snapshot()["claim_write"]["count"]
+                .as_u64()
+                .unwrap()
+        };
+        let before = count();
+        drop(RunTimer::start(RunTime::ClaimWrite));
+        // Other tests may time claims at the same moment: at least this one is counted.
+        assert!(count() > before);
+        assert!(snapshot()["run_save"]["metadata_unseal"]["us"].is_u64());
+    }
 
     const ALL: [Event; EVENTS] = [
         Event::Preparation,

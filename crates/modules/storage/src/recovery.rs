@@ -5,6 +5,51 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+// LONG-CHATS stage 0 (docs/roadmap/long-runs-incremental.md): what the run-input save and read
+// cost in this process, counters only. One relaxed add each; shown by `pool::counters()`.
+static SAVES_FIRST: AtomicU64 = AtomicU64::new(0);
+static SAVES_PROVEN: AtomicU64 = AtomicU64::new(0);
+static SAVES_UNPROVEN: AtomicU64 = AtomicU64::new(0);
+static SAVE_ROWS_US: AtomicU64 = AtomicU64::new(0);
+static ROWS_APPENDED: AtomicU64 = AtomicU64::new(0);
+static ROWS_REPLACED: AtomicU64 = AtomicU64::new(0);
+static SAVES_WITH_EDITS: AtomicU64 = AtomicU64::new(0);
+static ROWS_DELETED: AtomicU64 = AtomicU64::new(0);
+static MANIFEST_ITEMS_MAX: AtomicU64 = AtomicU64::new(0);
+static FULL_READS: AtomicU64 = AtomicU64::new(0);
+static FULL_READ_ROWS: AtomicU64 = AtomicU64::new(0);
+static FULL_READ_US: AtomicU64 = AtomicU64::new(0);
+
+fn micros(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
+/// This process's run-input counters: saves with no stored reference (`saves_first`), with
+/// rows proven by a kept copy (`saves_proven`) or read again (`saves_unproven`); time in the
+/// row save (`save_rows_us`); rows written past the stored ones (`rows_appended`) and over
+/// stored ones (`rows_replaced`, an edit inside the history such as compaction or dedup), the
+/// saves with such an edit (`saves_with_edits`) and rows cut off (`rows_deleted`); the longest
+/// hash list written (`manifest_items_max`); and full reads with their rows and time.
+pub fn run_input_counters() -> Value {
+    let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+    json!({
+        "saves_first": load(&SAVES_FIRST),
+        "saves_proven": load(&SAVES_PROVEN),
+        "saves_unproven": load(&SAVES_UNPROVEN),
+        "save_rows_us": load(&SAVE_ROWS_US),
+        "rows_appended": load(&ROWS_APPENDED),
+        "rows_replaced": load(&ROWS_REPLACED),
+        "saves_with_edits": load(&SAVES_WITH_EDITS),
+        "rows_deleted": load(&ROWS_DELETED),
+        "manifest_items_max": load(&MANIFEST_ITEMS_MAX),
+        "full_reads": load(&FULL_READS),
+        "full_read_rows": load(&FULL_READ_ROWS),
+        "full_read_us": load(&FULL_READ_US),
+    })
+}
 
 // RECOVERY-MANIFEST: hashes are committed inside AEAD-sealed metadata, never
 // trusted from a caller or an unencrypted side table. Pair content and ciphertext
@@ -92,6 +137,7 @@ pub async fn read_document<C: ScopedCodec>(
         if reference["version"] != 1 {
             return Err(anyhow!("Unsupported recovery input version"));
         }
+        let started = Instant::now();
         let rid = value["id"]
             .as_str()
             .ok_or_else(|| anyhow!("Recovery record has no run id"))?;
@@ -125,6 +171,9 @@ pub async fn read_document<C: ScopedCodec>(
             }
             input.push(item);
         }
+        FULL_READS.fetch_add(1, Ordering::Relaxed);
+        FULL_READ_ROWS.fetch_add(input.len() as u64, Ordering::Relaxed);
+        FULL_READ_US.fetch_add(micros(started), Ordering::Relaxed);
         value.as_object_mut().unwrap().remove("_recovery_input");
         value["input"] = Value::Array(input);
     }
@@ -199,9 +248,12 @@ fn save_run_input_rows<'a, C: ScopedCodec>(
     prior: Option<&'a Value>,
     proven: Option<&'a Value>,
 ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
-    webagent_boundary::future(save_run_input_rows_body(
-        tx, codec, key, value, prior, proven,
-    ))
+    webagent_boundary::future(async move {
+        let started = Instant::now();
+        let saved = save_run_input_rows_body(tx, codec, key, value, prior, proven).await;
+        SAVE_ROWS_US.fetch_add(micros(started), Ordering::Relaxed);
+        saved
+    })
 }
 async fn save_run_input_rows_body<C: ScopedCodec>(
     tx: &mut SqliteConnection,
@@ -228,6 +280,8 @@ async fn save_run_input_rows_body<C: ScopedCodec>(
             let count = usize::try_from(reference["count"].as_u64()?).ok()?;
             recovery_manifest(reference, count).ok().flatten()
         });
+    let first = prior.is_none();
+    let proven_rows = known.is_some();
     let stored_rows;
     let mut previous_hashes = Vec::new();
     // RUN-SAVE A3: the kept copy's items, used only on the proven path and only when they match
@@ -279,6 +333,7 @@ async fn save_run_input_rows_body<C: ScopedCodec>(
         }
     }
     let mut manifest = Vec::with_capacity(input.len());
+    let (mut appended, mut replaced) = (0_u64, 0_u64);
     for (ordinal, item) in input.iter().enumerate() {
         if kept_items.get(ordinal) == Some(item) {
             // Equal to the stored row's content: its manifest pair still describes it.
@@ -296,6 +351,11 @@ async fn save_run_input_rows_body<C: ScopedCodec>(
             manifest.push((plain_hash, recovery_digest(&sealed)));
             sqlx::query("INSERT INTO recovery_input(run_id,ordinal,item) VALUES(?,?,?) ON CONFLICT(run_id,ordinal) DO UPDATE SET item=excluded.item")
                 .bind(rid).bind(ordinal as i64).bind(sealed).execute(&mut *tx).await?;
+            if ordinal < stored_rows {
+                replaced += 1;
+            } else {
+                appended += 1;
+            }
         }
     }
     // The stored rows (read above in this transaction with ordinals 0..rows.len() and no gap,
@@ -317,6 +377,23 @@ async fn save_run_input_rows_body<C: ScopedCodec>(
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
     );
+    // Counted only for a save that reached its metadata (a refused save writes nothing).
+    let deleted = stored_rows.saturating_sub(input.len()) as u64;
+    let saves = if first {
+        &SAVES_FIRST
+    } else if proven_rows {
+        &SAVES_PROVEN
+    } else {
+        &SAVES_UNPROVEN
+    };
+    saves.fetch_add(1, Ordering::Relaxed);
+    ROWS_APPENDED.fetch_add(appended, Ordering::Relaxed);
+    ROWS_REPLACED.fetch_add(replaced, Ordering::Relaxed);
+    ROWS_DELETED.fetch_add(deleted, Ordering::Relaxed);
+    if replaced > 0 || deleted > 0 {
+        SAVES_WITH_EDITS.fetch_add(1, Ordering::Relaxed);
+    }
+    MANIFEST_ITEMS_MAX.fetch_max(manifest.len() as u64, Ordering::Relaxed);
     metadata["_recovery_input"] = json!({"version":1,"count":input.len(),"manifest":manifest});
     Ok(metadata)
 }

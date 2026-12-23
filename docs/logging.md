@@ -304,7 +304,9 @@ gate on to the tool's own admission) stops counting there, so the parts sum to a
 The parts count only time under the gate; time a part spent in a read-only window is under
 `hold.free.<part>`, and the wait to take the gate back is in neither. The `steps` snapshot also
 counts `step_restarts` (a window found its run written) and `steps_held_through` (a step kept
-the gate after two restarts). Counters only: plain atomics, read by no decision.
+the gate after two restarts). It also carries `run_save` (long chats stage 0): `save` (whole run saves),
+`claim_write` (a claim's write of the run it takes) and `metadata_unseal` (unsealing the stored run record
+inside a save), each `{count, us}`. Counters only: plain atomics, read by no decision.
 
 In debug and test builds only, a task that already holds the gate and asks for it again
 (`lock`, `lock_step` or `shared`) panics with both call sites instead of hanging; a hold counts

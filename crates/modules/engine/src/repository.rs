@@ -2,6 +2,7 @@
 //! All foreign-owner effects use the caller's existing SQL transaction.
 use crate::partition::{Member, MemberState};
 use crate::ports::{AdmissionEffects, ChatEffects, NotificationEffects, Records, UsageEffects};
+use crate::runtime::step_counters::{RunTime, RunTimer};
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
@@ -910,6 +911,8 @@ impl<
         counted: bool,
     ) -> impl std::future::Future<Output = Result<Option<i64>>> + Send + 's {
         webagent_boundary::future(async move {
+            // LONG-CHATS stage 0: the whole save, every exit included.
+            let _timed = RunTimer::start(RunTime::Save);
             let rid = run["id"]
                 .as_str()
                 .ok_or_else(|| anyhow!("Run has no id"))?
@@ -975,7 +978,9 @@ impl<
                 // Terminal idempotency compares the whole document, so retain the
                 // corruption-checking reconstruction on that path. write_document
                 // still verifies retained items before committing any input delta.
+                let unsealing = RunTimer::start(RunTime::MetadataUnseal);
                 let metadata = self.records.unseal(&raw)?;
+                drop(unsealing);
                 prior_input = metadata.get("_recovery_input").cloned();
                 notice_possible = notice_shown(&metadata);
                 if metadata["history_removed"] == true {
@@ -1844,6 +1849,8 @@ impl<
             let same_checks = ["session_id", "participation_generation"]
                 .iter()
                 .all(|field| claimed[*field] == previous[*field]);
+            // LONG-CHATS stage 0: the claim's copy of the run under the loop's lock.
+            let claim_write = RunTimer::start(RunTime::ClaimWrite);
             let saved = if same_checks {
                 crate::send_future(self.records.write_run_document(
                     &mut tx,
@@ -1858,6 +1865,7 @@ impl<
                     .await?;
                 None
             };
+            drop(claim_write);
             self.index_run(&mut tx, &claimed).await?;
             crate::send_future(self.notifications.stage_notification(
                 &mut tx,

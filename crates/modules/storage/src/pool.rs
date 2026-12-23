@@ -898,6 +898,8 @@ pub fn counters() -> serde_json::Value {
         "kept_copies": crate::cache::kept_counters(),
         // DICTIONARY-BOUND: loaded compression dictionaries against their budget.
         "dictionaries": crate::dictionary::counters(),
+        // LONG-CHATS stage 0: run-input save and read costs.
+        "run_input": crate::recovery::run_input_counters(),
         "at": at,
     })
 }

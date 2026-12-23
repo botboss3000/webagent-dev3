@@ -35,6 +35,10 @@ static SHARED: AtomicU64 = AtomicU64::new(0);
 
 /// LONG-RUN S2: look-only reads of a run answered without its history (kept-copy miss).
 static WITHOUT_HISTORY: AtomicU64 = AtomicU64::new(0);
+/// LONG-CHATS stage 0: the same hits, misses and stale reads for run records (`run:` keys) only.
+static RUN_HITS: AtomicU64 = AtomicU64::new(0);
+static RUN_MISSES: AtomicU64 = AtomicU64::new(0);
+static RUN_STALE: AtomicU64 = AtomicU64::new(0);
 
 /// Count one look-only run read answered without its history (LONG-RUN S2).
 pub fn note_without_history() {
@@ -51,7 +55,7 @@ pub fn note_shared() {
 /// `hits` (kept at the reader's counter), `misses` (nothing kept for the key), `stale` (kept at
 /// another counter), `inserts`, `evictions` (dropped for the budget), `too_large` (refused over
 /// the per-record limit), `largest_bytes` (largest record offered), and `bytes` / `entries`
-/// held now.
+/// held now; `run_hits`, `run_misses` and `run_stale` count run records (`run:` keys) alone.
 pub fn kept_counters() -> Value {
     let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
     serde_json::json!({
@@ -66,6 +70,9 @@ pub fn kept_counters() -> Value {
         "entries": load(&ENTRIES),
         "shared": load(&SHARED),
         "without_history": load(&WITHOUT_HISTORY),
+        "run_hits": load(&RUN_HITS),
+        "run_misses": load(&RUN_MISSES),
+        "run_stale": load(&RUN_STALE),
     })
 }
 
@@ -124,15 +131,25 @@ impl CountedRecords {
 
     /// The document `key` when it was cached at exactly `counter`.
     pub fn get(&mut self, key: &str, counter: i64) -> Option<Arc<Value>> {
+        let run = key.starts_with("run:");
         let Some(entry) = self.entries.get_mut(key) else {
             MISSES.fetch_add(1, Ordering::Relaxed);
+            if run {
+                RUN_MISSES.fetch_add(1, Ordering::Relaxed);
+            }
             return None;
         };
         if entry.counter != counter {
             STALE.fetch_add(1, Ordering::Relaxed);
+            if run {
+                RUN_STALE.fetch_add(1, Ordering::Relaxed);
+            }
             return None;
         }
         HITS.fetch_add(1, Ordering::Relaxed);
+        if run {
+            RUN_HITS.fetch_add(1, Ordering::Relaxed);
+        }
         self.clock = self.clock.wrapping_add(1);
         entry.stamp = self.clock;
         Some(entry.value.clone())
@@ -374,6 +391,10 @@ mod tests {
         assert!(grew("misses", 2), "{after}");
         assert!(grew("hits", 1), "{after}");
         assert!(grew("stale", 1), "{after}");
+        // Every key here is a run record, so the run-only counters move as much.
+        assert!(grew("run_misses", 2), "{after}");
+        assert!(grew("run_hits", 1), "{after}");
+        assert!(grew("run_stale", 1), "{after}");
         assert!(grew("inserts", 6), "{after}");
         assert!(grew("too_large", 1), "{after}");
         assert!(grew("evictions", 1), "{after}");
