@@ -6247,10 +6247,26 @@ class Broker:
             why = str(error)[:160]
         if missing == []:
             return "close", reason + "; every published file is committed (" + ", ".join(c[:12] for c in commits[-3:]) + ")", None
-        if not row["scopes"]:
-            return "keep", reason + "; " + why + ": left for a person", None
+        # Only pruned release files count as "nothing to check"; a git or read error keeps the task.
+        if missing is None and not row["scopes"] and why == "the release's published files are no longer on disk":
+            # Nothing held: no claims, and a working copy (if any) is judged like any draft by the caller.
+            return "close", reason + "; " + why + "; it holds no claims, so nothing is at risk", None
         if missing:
-            return "keep", reason + "; " + why + ": the task and its " + str(len(row["scopes"])) + " claims stay to protect them", None
+            # A published file is at risk only while the checkout holds it uncommitted (modified, untracked or ignored).
+            # Later committed edits that replaced the released bytes leave nothing to protect.
+            dirty = self._stale_git("status", "--porcelain", "--ignored", "--untracked-files=all", "--", *missing)
+            if dirty.returncode:
+                return "keep", reason + "; " + why + "; git status failed, so the task and its claims stay", None
+            if dirty.stdout.strip():
+                changed = sorted({line[3:] for line in dirty.stdout.decode().splitlines()})[:5]
+                return "keep", reason + "; " + why + "; uncommitted in the checkout (" + ", ".join(changed) + \
+                    "): the task and its " + str(len(row["scopes"])) + " claims stay to protect them", None
+            last = []
+            for path in missing[:5]:
+                found = self._stale_git("log", "-1", "--format=%h %cs", "--", path)
+                last.append(path + " last committed " + (found.stdout.decode().strip() or "never (absent)"))
+            return "close", reason + "; differs from the release but clean in the checkout, so nothing is at risk: " + \
+                "; ".join(last), None
         folders = self._stale_claim_folders(row["scopes"])
         if folders is None:
             return "keep", reason + "; " + why + "; a claim's folder cannot be named, so its " + str(len(row["scopes"])) + \
@@ -6265,6 +6281,21 @@ class Broker:
             return "keep", reason + "; " + why + "; uncommitted changes under its claims (" + ", ".join(changed) + "), so they stay", None
         return "release_claims", reason + "; " + why + "; nothing uncommitted under its claims (" + \
             ", ".join(sorted(set(folders))[:5]) + "), so they were released", None
+
+    def _stale_draft_is_release(self, item):
+        """Whether a released task's working copy holds exactly what its release published (no later edits). False when
+        the release's files are gone or the draft cannot be read."""
+        job = self.jobs.get(item.get("job_id")) or {}
+        candidate = self.state / str(job.get("job_id")) / "candidate.tar"
+        try:
+            draft = self._stale_draft(item)
+            if draft is None or not candidate.is_file():
+                return False
+            released = release.entries(candidate.read_bytes(), context_digest)
+        except (ValueError, OSError):
+            return False
+        content = lambda entry: entry[1] if entry else None  # bytes only: a tree's file mode may differ from the archive's
+        return all(content(draft[2].get(path)) == content(released.get(path)) for path in draft[3])
 
     def _stale_from_draft(self, row, item, policy, now, live):
         """Outside the lock: (action, reason, draft) from the task's working copy. live() reads the checkout once a pass."""
@@ -6339,8 +6370,10 @@ class Broker:
             try:
                 if pre and pre[0] == "released":
                     action, reason, draft = self._stale_released(row, item, pre[1], policy, now)
-                    if action == "close" and Path(item.get("workspace_path") or "/nonexistent").exists():
-                        # The release is in Git, but the draft may hold later edits: they decide as for any open draft.
+                    if action == "close" and Path(item.get("workspace_path") or "/nonexistent").exists() \
+                            and not self._stale_draft_is_release(item):
+                        # The draft holds edits made after the release (or the release's files are gone, so that cannot
+                        # be told): they decide as for any open draft, kept and archived after the 7 days.
                         draft_action, draft_reason, draft = self._stale_from_draft(row, item, policy, now, live)
                         if draft_action != "close":
                             action, reason = ("keep" if draft_action == "release_claims" else draft_action), reason + "; but " + draft_reason

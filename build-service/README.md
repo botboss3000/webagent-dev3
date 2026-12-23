@@ -2471,8 +2471,10 @@ Every 10 minutes the leftover loop (`reconcile_leftovers`, `prune_stale_tasks`) 
 - a released task whose commit-and-release close-out failed or never finished: **close** when every file the release
   published (its `candidate.tar` and `changed_paths`) is in a commit on the checkout's branch made after the release
   started, with the released bytes (a deleted file: absent in such a commit; a later change to the file is fine, an
-  identical older version does not count), recording the commits. Otherwise it stays, and its claims stay while the
-  published bytes Git lacks are named. When the release's files were already pruned, its claims go after
+  identical older version does not count), recording the commits. A published path that differs is at risk only while
+  the checkout holds it uncommitted (`git status --ignored --untracked-files=all`): when every such path is clean the
+  released bytes were replaced by later commits, so the task closes, recording each path's last commit; otherwise it
+  stays with its claims and names the paths. A released task whose files were pruned and that holds no claims closes. When the release's files were already pruned, its claims go after
   `orphan_release_seconds` without a session if `git status --ignored` shows nothing uncommitted in the folders they
   protect (a path claim's file; a module claim's folder: `module:backend:X` crates/modules/X, `module:crate:P` P,
   `module:asset:P` P, `module:ability:A` abilities/A, `module:general` src, `module:broker` build-service); a claim

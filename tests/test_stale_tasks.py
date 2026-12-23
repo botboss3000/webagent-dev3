@@ -282,12 +282,24 @@ class StaleTaskTests(unittest.TestCase):
             self.assertEqual(rows["committed-release"]["action"], "close", rows["committed-release"])
             self.assertIn(head[:12], rows["committed-release"]["reason"])
             self.assertEqual(self.row(key)["state"], "abandoned")
+            # Published, then replaced by a later commit, checkout clean: nothing at risk, closes.
+            self.released("replaced-release", {"v3/src/a.txt": "an older release\n"}, scopes=["path:v3/src/a.txt"])
+            row = self.prune(1.1)["replaced-release"]
+            self.assertEqual(row["action"], "close", row)
+            self.assertIn("src/a.txt last committed", row["reason"])
+            # Published and still uncommitted in the checkout: stays.
+            (root / "src" / "a.txt").write_text("never committed\n")
             key, item = self.released("uncommitted-release", {"v3/src/a.txt": "never committed\n"}, scopes=["path:v3/src/a.txt"])
             rows = self.prune(8)
             self.assertEqual(rows["uncommitted-release"]["action"], "keep")
             self.assertIn("src/a.txt", rows["uncommitted-release"]["reason"])
             self.assertEqual(self.row(key)["scopes"], ["path:v3/src/a.txt"])  # its claims protect the uncommitted bytes
             self.assertTrue(rows["uncommitted-release"]["stuck"])
+            # c) shown as a leftover notice with the reason
+            listed = self.call("v3_build_leftovers", trusted=dict(self.trusted, local_caller=True))
+            kept = [n for n in listed["notices"] if n["task_id"] == "uncommitted-release"]
+            self.assertEqual(kept[0]["status"], "kept")
+            self.assertIn("not committed (src/a.txt)", kept[0]["notification"])
             # Released and committed, but the draft was edited afterwards: those edits keep it (archived after 7 days).
             key6, item6 = self.released("edited-after-release", {"v3/src/a.txt": "published\n"})
             Path(item6["workspace_path"], "README.md").write_text("edited after release\n")
@@ -300,10 +312,14 @@ class StaleTaskTests(unittest.TestCase):
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", str(root), "commit", "-qam", "later"], check=True)
             self.released("changed-later-release", {"v3/src/a.txt": "published\n"})
             self.assertEqual(self.prune(1.1)["changed-later-release"]["action"], "close")
-            # Bytes only in a commit older than the release: stays.
+            # Bytes only in a commit older than the release, replaced since:
             _, old = self.released("old-bytes-release", {"v3/src/a.txt": "published\n"})
             self.broker.jobs[old["job_id"]]["started_at"] = time.time() + 3600
-            self.assertEqual(self.prune(1.1)["old-bytes-release"]["action"], "keep")
+            # Its bytes were never committed after the release, but later commits replaced them and the checkout is
+            # clean, so nothing is at risk (the planning rule of 12-22 11PM): it closes, naming the path's last commit.
+            row = self.prune(1.1)["old-bytes-release"]
+            self.assertEqual(row["action"], "close")
+            self.assertIn("src/a.txt last committed", row["reason"])
             # Release files gone: claims go after a day when nothing under them is uncommitted, module claims included.
             key3, item3 = self.released("pruned-release", {"v3/README.md": "readme\n"},
                                         scopes=["path:v3/README.md", "module:backend:chat"])
@@ -322,12 +338,31 @@ class StaleTaskTests(unittest.TestCase):
             row = self.prune(2)["unknown-module-release"]
             self.assertIn("cannot be named", row["reason"])
             self.assertTrue(row["stuck"])
-            # c) shown as a leftover notice with the reason
-            listed = self.call("v3_build_leftovers", trusted=dict(self.trusted, local_caller=True))
-            kept = [n for n in listed["notices"] if n["task_id"] == "uncommitted-release"]
-            self.assertEqual(kept[0]["status"], "kept")
-            self.assertIn("not committed (src/a.txt)", kept[0]["notification"])
-
+            # Release files gone and nothing held: closes.
+            key7, item7 = self.released("nothing-held-release", {"v3/README.md": "readme\n"})
+            (self.broker.state / item7["job_id"] / "candidate.tar").unlink()
+            import shutil
+            shutil.rmtree(item7["workspace_path"])
+            self.assertEqual(self.prune(1.1)["nothing-held-release"]["action"], "close")
+            # Release files gone but a working copy with edits: the 7-day archive rule, never a direct close.
+            key9, item9 = self.released("copy-left-release", {"v3/README.md": "readme\n"})
+            (self.broker.state / item9["job_id"] / "candidate.tar").unlink()
+            Path(item9["workspace_path"], "README.md").write_text("draft edit\n")
+            self.assertEqual(self.prune(1.1)["copy-left-release"]["action"], "keep")
+            self.assertEqual(self.prune(8)["copy-left-release"]["action"], "archive")
+            # Replaced by later commits while the working copy still holds the released bytes: closes.
+            key10, item10 = self.released("copy-is-release", {"v3/src/b.txt": "released b\n"})
+            Path(item10["workspace_path"], "src", "b.txt").write_text("released b\n")
+            (root / "src" / "b.txt").write_text("later b\n")
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", str(root), "add", "-A"], check=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", str(root), "commit", "-qm", "b"], check=True)
+            row = self.prune(1.1)["copy-is-release"]
+            self.assertEqual(row["action"], "close", row)
+            # A git error is not "nothing to check": the same kind of task stays.
+            key8, item8 = self.released("git-error-release", {"v3/README.md": "readme\n"})
+            shutil.rmtree(item8["workspace_path"])
+            with patch.object(self.broker, "_stale_git", return_value=subprocess.CompletedProcess([], 128, b"", b"")):
+                self.assertEqual(self.prune(1.1)["git-error-release"]["action"], "keep")
     def test_unreadable_draft_saved_raw_verified_then_closed(self):
         tree, key, item = self.begin("unreadable-task")
         (tree / "README.md").write_text("raw edit\n")
