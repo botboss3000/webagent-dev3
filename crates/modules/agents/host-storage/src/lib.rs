@@ -1,15 +1,13 @@
 //! Additive split of nondefault agent records from the original shared agent DB (moved below the
 //! root in root split A1; the root names it `agent_storage`).
 //! The default agent keeps its existing path and all legacy rows remain for rollback.
-use webagent_access as access;
-use webagent_store_host::store::StoreExt;
-use webagent_store_host::Store;
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
 use std::path::Path;
+use webagent_access as access;
 #[cfg(test)]
 use webagent_access_host_storage::AccessPolicyStore;
 #[cfg(test)]
@@ -17,6 +15,8 @@ use webagent_access_host_storage::AccountsInit;
 #[cfg(test)]
 use webagent_access_host_storage::CapabilityStore;
 use webagent_accounts_host::AccountsStore;
+use webagent_store_host::store::StoreExt;
+use webagent_store_host::Store;
 
 const MARKER: &str = "storage:agent_split_v1";
 
@@ -254,13 +254,17 @@ async fn validate_destination(
             bail!("Foreign or invalid agent audit receipt");
         }
     }
-    // Notes owns these exact encrypted records outside the agent: namespace.
-    let notes=sqlx::query("SELECT key,value FROM docs WHERE key IN ('main_chat','main_chat_pending','main_notes_emitted')")
+    // Notes owns these exact encrypted records outside the agent: namespace: the owner's under
+    // the bare key, and each other person's under `<key>:user:<id>` (store-host main_notes.rs).
+    let notes=sqlx::query("SELECT key,value FROM docs WHERE key IN ('main_chat','main_chat_pending','main_notes_emitted') OR key GLOB 'main_chat:user:*' OR key GLOB 'main_chat_pending:user:*' OR key GLOB 'main_notes_emitted:user:*'")
         .fetch_all(pool).await?;
     for row in &notes {
         let key: String = row.get("key");
+        let Some(base) = notes_key_base(&key) else {
+            bail!("Foreign or invalid agent Notes record");
+        };
         let value = store.unseal(&row.get::<Vec<u8>, _>("value"))?;
-        let valid = match key.as_str() {
+        let valid = match base {
             "main_notes_emitted" => value.as_u64().is_some(),
             "main_chat" => value.is_object() && value["agent_id"].as_str() == Some(id),
             "main_chat_pending" => {
@@ -292,6 +296,51 @@ async fn validate_destination(
         bail!("Agent database contains foreign rows");
     }
     Ok(())
+}
+
+/// The Notes record kind of `key`: one of the three bare keys, or one of them followed by
+/// `:user:<id>` with a valid user id. None for anything else.
+fn notes_key_base(key: &str) -> Option<&'static str> {
+    ["main_chat", "main_chat_pending", "main_notes_emitted"]
+        .into_iter()
+        .find(|base| {
+            key == *base
+                || key
+                    .strip_prefix(base)
+                    .and_then(|rest| rest.strip_prefix(":user:"))
+                    .is_some_and(access::valid_id)
+        })
+}
+
+#[cfg(test)]
+mod notes_key_tests {
+    use super::notes_key_base;
+
+    #[test]
+    /// The owner's bare keys and another person's `:user:<id>` keys are Notes records; any
+    /// other key, or a bad user id, is not.
+    fn notes_keys_of_other_users_are_accepted() {
+        assert_eq!(notes_key_base("main_chat"), Some("main_chat"));
+        assert_eq!(notes_key_base("main_chat:user:alice"), Some("main_chat"));
+        assert_eq!(
+            notes_key_base("main_chat_pending:user:bob"),
+            Some("main_chat_pending")
+        );
+        assert_eq!(
+            notes_key_base("main_notes_emitted:user:carol"),
+            Some("main_notes_emitted")
+        );
+        for foreign in [
+            "main_chat:other",
+            "main_chat:user:",
+            "main_chat:user:a b",
+            "main_chat:user:../x",
+            "main_chatx",
+            "secret",
+        ] {
+            assert_eq!(notes_key_base(foreign), None, "{foreign}");
+        }
+    }
 }
 
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
@@ -697,6 +746,53 @@ mod tests {
                 sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
                     .bind(key)
                     .bind(bytes)
+                    .execute(&agent.agent_pool)
+                    .await
+                    .unwrap();
+            }
+        }
+        store.migrate_agent_storage(dir.path()).await.unwrap();
+        // #504: another person's Notes under `<key>:user:<id>` are accepted and counted; one for
+        // another agent, with a bad user id or under any other key is still refused.
+        let mut theirs = webagent_chat::main_chat::empty();
+        theirs["agent_id"] = json!("notes_agent");
+        let own_rows = [
+            ("main_chat:user:member_b", theirs.clone()),
+            (
+                "main_chat_pending:user:member_b",
+                json!({"request":"theirs","state":theirs.clone()}),
+            ),
+            ("main_notes_emitted:user:member_b", json!(3)),
+        ];
+        for (key, value) in &own_rows {
+            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
+                .bind(key)
+                .bind(agent.seal(value).unwrap())
+                .execute(&agent.agent_pool)
+                .await
+                .unwrap();
+        }
+        store.migrate_agent_storage(dir.path()).await.unwrap();
+        for (key, value) in [
+            ("main_chat:user:member_b", json!({"agent_id":"other_agent"})),
+            ("main_chat:user:Bad Id", theirs.clone()),
+            ("main_chat:other", theirs.clone()),
+        ] {
+            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+                .bind(key).bind(agent.seal(&value).unwrap()).execute(&agent.agent_pool).await.unwrap();
+            assert!(
+                store.migrate_agent_storage(dir.path()).await.is_err(),
+                "{key}"
+            );
+            sqlx::query("DELETE FROM docs WHERE key=?")
+                .bind(key)
+                .execute(&agent.agent_pool)
+                .await
+                .unwrap();
+            if let Some((_, value)) = own_rows.iter().find(|(own, _)| *own == key) {
+                sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
+                    .bind(key)
+                    .bind(agent.seal(value).unwrap())
                     .execute(&agent.agent_pool)
                     .await
                     .unwrap();
