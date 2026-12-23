@@ -171,8 +171,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    timeout after Ns; stage ...; last test reported: NAME` (or `no test reported yet` when no
    test started). NAME is the last test that began, from Rust `test name ... ` or unittest -v
    `test_x (module.Class.test_x) ... ` lines, so a hang shows as a test that never finishes.
-   A check's lease (its host authorization) has two windows. Queued, a local caller's
-   check stays valid for `QUEUED_CHECK_SECONDS` (4 h; no app session renews it), an app session's
+   A check's lease (its host authorization) has two windows. Queued, the broker renews a local
+   caller's check ("Time limit of waiting jobs"), an app session's stays valid
    for as long as the session renews its lease. At start the broker still refuses it when it was
    revoked, its task changed ownership or its draft changed, then narrows the lease to the run
    window: `timeout_seconds` + 120 s (900 + 120 s for `ui_test`); a test group keeps the lease that
@@ -1394,8 +1394,7 @@ binaries are built exactly as before.
 - **Backup and damage** (fallback order: warm target, backup, today's seed copy):
   when a target is handed back, the incremental folders its compile replaced are
   deleted (`stale_incremental`, as in seeding) and a (path, size) `inventory.json`
-  is written. A background copy (`warm_backup_start`: `ionice -c3 nice -n 19 cp
-  -a`, written aside, checked against that inventory, renamed to `slot/backup`
+  is written. A background copy (`warm_backup_start`, written aside, checked against that inventory, renamed to `slot/backup`
   with the slot's state and sources) runs after the hand-back; the next take
   cancels a copy still running and keeps the previous complete backup, so it never
   delays a release. At take, before any compile, damage is: a leftover marker
@@ -1408,7 +1407,16 @@ binaries are built exactly as before.
   any error in take or prepare gives up the slot and the job seeds a copy as
   before, recording why. Damage that only shows during the compile fails that one
   release; its target is discarded and the retry starts from the backup. Disk:
-  target plus backup (about 7 GB each without stale incremental folders).
+  target plus backup (about 26 GB each on 12-23), and a third folder while a copy is made. The copy keeps to 60 MB/s and 1,000 files a second,
+  rests at least as long as each step took, and writes each 4 MB to the disk
+  before the next (`warm_copy`): unpaced, it held the apps' database commits for
+  minutes (#537). It takes about 8 to 15 minutes, so a release that starts sooner
+  cancels it and the previous complete backup stays. An old backup costs only
+  compile time: sources are compared by content, so all that changed since is
+  compiled again, and past `warm_target_cold_rebuild_days` it is dropped. A
+  cancelled copy deletes its partial folder; one cut off by a broker restart is
+  deleted when the next copy starts. `ionice` has no effect here:
+  the disk has no I/O scheduler.
 - **Return**: after the tests settle (or the job fails), the target goes back to
   the slot (`returned: adopted`) only after success, failed tests, or a Rust code
   error (Cargo exit 101 "could not compile"), with no engine phase still running.
@@ -3230,6 +3238,30 @@ lease says `host job authorization expired`. A trusted `revoke_reason` is accept
 with the `revoked: ` prefix and is cut to 120 characters. A cancelled workspace operation
 revokes only its own `workspace_leases` entry, never the session's build jobs.
 
+### Time limit of waiting jobs
+
+A job's lease (`lease_until`) limits running work and ends forgotten jobs; waiting in the queue
+does not use it up (#541: release cbace84f waited 4 h 7 min and failed unrun with `host job
+authorization expired`).
+
+- **Local callers** (releases and checks): the broker renews a queued job's lease itself
+  (`_renew_queued`, before every start decision and on the 60 s tick), also one that ran out
+  while the job still waits. It stops `QUEUE_RENEW_SECONDS` (48 h) after the job was handed in,
+  or after the last decision (`proceed`, accepted UI test failure) that queued it again. When the
+  last lease then runs out (within 4 h; a test group's also covers its repetitions), the job is
+  cancelled with a reason that says so, so it no longer holds up later jobs.
+- **In-app sessions**: the app renews the lease while the session's authority holds and revokes
+  the job when it changed. A job whose session is gone ends when its lease runs out (a release:
+  up to 4 h after its hand-in, or after its start). The broker does not renew
+  these while they wait; only a check queued again after a restart or a pre-emption gets a new run window.
+- **At its start** a release that passes every check gets `RELEASE_LEASE_SECONDS` (4 h) from
+  then (`_running_lease`), as does each member of a merged build. A check gets its run window (a test
+  group keeps the lease that covers every repetition).
+
+Renewal grants nothing else. A revoked job, a changed permission, a cancelled job and a task that
+was abandoned, orphaned or taken over (`assert_job`) are refused as before, however much time is left. A queued job that is revoked or expired is refused
+at its turn even when its task was orphaned meanwhile; it no longer waits there and holds up later releases.
+
 ## Code claims are advisory
 
 Any number of tasks may edit the same source files at once, each in its own draft. Path
@@ -3486,7 +3518,7 @@ sidekick. The check's own compiles then run here.
   its check fails, its release-when-passed ends, another release is queued or running, or a broker install waits. It
   does not start in those cases either, nor while the sidekick is off, paused or busy. It never runs the suite here.
 - **The warm release folder is never at stake**: the job works on that folder's backup copy (`early_target_take`).
-  Stopped in mid compile, only the copy is lost and is made again in the background (50 to 88 s measured), so the
+  Stopped in mid compile, only the copy is lost and is made again in the background (about 8 to 15 minutes at its limited pace), so the
   next release still finds the warm folder. After a sound end its folder becomes the warm one and the previous one its
   backup, until a fresh background copy replaces that. Without a backup copy of the current warm folder it does not
   start, and starts that copy if none runs.
@@ -3515,7 +3547,7 @@ set gets one run. The record, the evidence checks, the bounded wait and the `ear
   release does not complete, a target leaves the queue, a broker install waits, the setting changes, a restart. Its own
   target starting is no reason to stop: that release waits for it.
 - **Folder**: a backup copy one build older than the warm folder will do, since the front release has just returned that
-  folder and its fresh copy takes 50 to 88 s. The result replaces the warm folder it started beside, never one a build
+  folder and its fresh copy takes about 8 to 15 minutes; until then only a stacked job can start early, from an older backup. The result replaces the warm folder it started beside, never one a build
   returned later. A third release in a row then finds this job's folder as the warm one, with a backup.
 - **While `stacked` is set, `merge_precheck` and `compile_ahead` start nothing**: all three want the sidekick at the same
   moment. The cost: a merged set that fails is found out in its own build instead of ahead of it, and no verdict splits

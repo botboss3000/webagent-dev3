@@ -32,7 +32,7 @@ class ReleaseSlotTests(unittest.TestCase):
         job = {"job_id": job_id, "request_key": "fixture-" + job_id, "status": "queued", "phase": "queued_check",
                "operation": "check", "check_task": task, "created_at": self.count, "user_id": "fixture-user",
                "workspace": str(fixtures.uuid.uuid5(fixtures.uuid.NAMESPACE_URL, "s")),
-               "task_id": "check-%d" % self.count, "log": ""}
+               "task_id": "check-%d" % self.count, "log": "", "lease_until": host.time.time() + 600}
         self.broker.jobs[job_id] = job
         self.broker.check_runs[job_id] = (job,)
         return job

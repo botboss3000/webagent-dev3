@@ -143,7 +143,8 @@ class OperatorAcceptTests(unittest.TestCase):
         self.assertEqual((override["files"], override["by"], override["inputs_sha256"]), (sorted([A, B]), "codex-local", "1" * 64))
         self.assertIn("history", override)
         self.assertEqual((self.job["status"], self.job["phase"], self.job["sync_resume"]), ("queued", "waiting", True))
-        self.assertGreater(self.job["lease_until"], time.time()); self.assertEqual(result["status"], "queued")
+        self.assertGreater(self.job["lease_until"], time.time() + 4 * 3600 - 60); self.assertEqual(result["status"], "queued")
+        self.assertAlmostEqual(self.job["queue_renew_from"], time.time(), delta=60)  # its 48 hours in the queue start again
         self.assertIn("ui_test_override", self.broker._view(self.job)); self.assertIn("ui_test_failure", self.broker._view(self.job))
 
     def test_rejections_leave_job_paused(self):

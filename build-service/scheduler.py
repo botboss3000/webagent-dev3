@@ -1278,6 +1278,7 @@ class Scheduler:
         contested orphan claims. full=False (a guarded request or a listing) adds the rest (registry trim, wait-cycle
         log, retention, board, queued patch fits) at most once per scheduler.housekeeping_full_seconds; the 60 s tick
         always runs it. Before 12-21 every guarded request ran the whole pass under the broker lock (6-20 s each)."""
+        self.broker._renew_queued()  # first: the ownership renewal below covers only jobs whose lease holds
         if self.mode!="enforce":return
         self.store.touch_many([(job["ownership_id"],self.owner({"user_id":job["user_id"]},job["workspace"]),job["ownership_epoch"])
                                for job in list(self.broker.jobs.values())

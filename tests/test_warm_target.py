@@ -1,5 +1,5 @@
 """Warm compile target kept in place (executor.warm_target_*, scheduler.warm_target_in_place): one rule per test."""
-import importlib.util,json,os,tempfile,time,types,unittest,unittest.mock,uuid
+import importlib.util,json,os,tempfile,threading,time,types,unittest,unittest.mock,uuid
 from pathlib import Path
 import test_admin_build as fixtures
 spec=importlib.util.spec_from_file_location("warm_executor",Path(__file__).parents[1]/"build-service/executor.py")
@@ -254,14 +254,14 @@ class WarmTargetTests(unittest.TestCase):
         self.assertEqual("periodic_cold_rebuild",job["warm_target"]["reason"]);self.assertFalse((slot/"backup").exists())
     def test_the_next_take_cancels_a_backup_still_running_and_keeps_the_previous_one(self):
         self.cycle();slot=self.slot();previous=self.worker.warm_inventory(slot/"backup/target")
-        real=module.subprocess.Popen
-        def slow(argv,**options):return real(["sleep","30"],**options)
+        copying=threading.Event()
+        def slow(worker,source,target,cancel):
+            target.mkdir();copying.set();return not cancel.wait(30)
         job,source,output=self.job();self.worker.warm_target_take(job,output);self.worker.warm_target_prepare(job,self.blob,source,output,True)
         self.compile(output,units=("webagent_v3-aa","webagent_engine-bb"))
-        with unittest.mock.patch.object(module.subprocess,"Popen",slow):
+        with unittest.mock.patch.object(module.Executor,"warm_copy",slow):
             self.worker.warm_target_return(job,None)
-            deadline=time.time()+10
-            while self.worker.warm_backups.get(slot.name,{}).get("process")is None and time.time()<deadline:time.sleep(0.05)
+            self.assertTrue(copying.wait(10))
         handle=self.worker.warm_backups[slot.name]
         nxt,_,nxt_output=self.job()
         started=time.monotonic();self.assertTrue(self.worker.warm_target_take(nxt,nxt_output))
@@ -270,6 +270,34 @@ class WarmTargetTests(unittest.TestCase):
         self.assertEqual("cancelled",job["warm_target"]["backup"])
         self.assertEqual(previous,self.worker.warm_inventory(slot/"backup/target"))
         self.assertEqual([],[p.name for p in slot.iterdir()if p.name.startswith("backup.")])
+    def test_a_copy_cut_off_by_a_broker_restart_is_deleted_by_the_next_one(self):
+        self.cycle();slot=self.slot()
+        for name in ("backup.new-dead","backup.old-dead"):(slot/name/"target").mkdir(parents=True);(slot/name/"target/x").write_text("x")
+        self.cycle()
+        self.assertEqual([],[p.name for p in slot.iterdir()if p.name.startswith("backup.")]);self.assertTrue((slot/"backup/target").is_dir())
+    def test_the_backup_copy_keeps_what_cp_a_keeps(self):
+        source=self.root/"copy-source";(source/"deps/empty").mkdir(parents=True)
+        big=source/"deps/lib.rlib";big.write_bytes(os.urandom(self.worker.WARM_COPY_CHUNK+5));os.link(big,source/"lib.rlib")
+        tool=source/"deps/tool";tool.write_text("x");tool.chmod(0o755);(source/"deps/none").touch()
+        for path in (big,tool,source/"deps/empty",source/"deps",source):os.utime(path,ns=(10**18,10**18+7))
+        copy=self.root/"copy-target"
+        self.assertTrue(self.worker.warm_copy(source,copy,threading.Event()))
+        self.assertEqual(self.worker.warm_inventory(source),self.worker.warm_inventory(copy))
+        self.assertEqual(big.read_bytes(),(copy/"deps/lib.rlib").read_bytes())
+        self.assertEqual((copy/"lib.rlib").stat().st_ino,(copy/"deps/lib.rlib").stat().st_ino)
+        self.assertNotEqual(big.stat().st_ino,(copy/"lib.rlib").stat().st_ino)
+        for name in (".","deps","deps/empty","deps/lib.rlib","deps/tool","deps/none"):
+            for field in ("st_mode","st_mtime_ns","st_uid","st_gid"):
+                self.assertEqual(getattr((source/name).stat(),field),getattr((copy/name).stat(),field),(name,field))
+    def test_the_backup_copy_holds_its_pace_and_stops_on_cancel(self):
+        source=self.root/"pace-source";source.mkdir();(source/"a").write_bytes(b"x"*40000)
+        with unittest.mock.patch.multiple(module.Executor,WARM_COPY_CHUNK=10000,WARM_COPY_FLUSH_MIN=1,WARM_COPY_BYTES_PER_SECOND=100000):
+            started=time.monotonic()
+            self.assertTrue(self.worker.warm_copy(source,self.root/"pace-target",threading.Event()))
+            self.assertGreaterEqual(time.monotonic()-started,0.38)
+            cancel=threading.Event();cancel.set()
+            self.assertFalse(self.worker.warm_copy(source,self.root/"pace-stopped",cancel))
+            self.assertEqual(10000,(self.root/"pace-stopped/a").stat().st_size)
     def test_a_prepare_error_falls_back_to_the_seed_copy(self):
         self.cycle()
         job,source,output=self.job();self.assertTrue(self.worker.warm_target_take(job,output))

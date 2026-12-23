@@ -205,7 +205,7 @@ class BrokerTests(unittest.TestCase):
     def test_an_ended_install_hold_leaves_no_text_on_a_check_that_still_waits(self):
         # 12-23: checks said "held by the broker install" long after it ended, and the Steward reported that wait.
         job = self.queued_group()
-        job["check_task"] = "test"
+        job.update(check_task="test", lease_until=time.time() + 7200)
         held = ["held by the broker install of task fix-a: starts by itself once the install ends", None]
         with patch.object(self.broker, "_has_unresolved_release", return_value=False), \
                 patch.object(self.broker, "_check_held", side_effect=held), \

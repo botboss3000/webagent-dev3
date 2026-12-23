@@ -733,9 +733,13 @@ REJECTION_KINDS=(
 # A session's live app lease keeps its owned tasks from lapsing for at most this long after
 # the task's last recorded action (a user away for hours still frees the claims for takeover).
 SESSION_TASK_KEEP_ALIVE_SECONDS = 7200
-# How long a check queued by a local caller stays valid while it waits: no app session
-# renews its lease. Its run window (timeout + 120 s; 900 + 120 s for ui_test) starts when it starts.
+# How long a check queued by a local caller is valid at first; while it waits the broker renews
+# it (_renew_queued). Its run window (timeout + 120 s; 900 + 120 s for ui_test) starts when it starts.
 QUEUED_CHECK_SECONDS = 4 * 3600
+# README "Time limit of waiting jobs" (#541): the time a release gets when it is handed in and again when it starts,
+# and how long the broker keeps renewing a local caller's waiting job before it counts as forgotten.
+RELEASE_LEASE_SECONDS = 4 * 3600
+QUEUE_RENEW_SECONDS = 48 * 3600
 # README "Release when passed": the check kinds finish --if-checked takes as evidence, and how far past its own time
 # limit a running check may go before its pending release ends by the clock (the check is taken as lost).
 THEN_RELEASE_KINDS = ("test", "check", "combined", "ui_test")
@@ -7847,7 +7851,7 @@ class Broker:
             release.extract(release_root, candidate, context_digest)
             job.update(inputs_sha256=digest, base_inputs_sha256=context_digest(live)[0],
                        changed_paths=changed, release_root=str(release_root),
-                       parallel_ui=True, phase="admitted")
+                       parallel_ui=True, phase="admitted", lease_until=self._running_lease(job))
             self._save(job)
             self.active_ui = job["job_id"]
             self.ui_pool.submit(self._run, job, candidate)
@@ -9180,7 +9184,7 @@ class Broker:
                     if wants is None or wants[0]!=self.active_jobs:wants=(set(self.active_jobs),self._release_wants_slot(held,owners,pending))
                     if wants[1]:
                         job["waiting_reason"]="waits: the last %d build slots are kept for releases"%kept;continue
-                if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
+                if controlled and not self._authority_ended(job)and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
                     # Its wait has a name too, e.g. the Rust check pool (max_rust_checks) in use.
                     job["waiting_reason"]=self._scope_reason(job,pending);continue
                 call=self.check_runs.pop(job["job_id"])
@@ -9202,7 +9206,7 @@ class Broker:
             below=chain[:chain.index(job.get("task_id"))] if job.get("operation")=="host_service_deploy" and job.get("task_id") in first else ()
             if releasing.intersection(below):
                 job["waiting_reason"]="waits for the release of the broker install it went over ("+", ".join(t for t in below if t in releasing)+")";continue
-            if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
+            if controlled and not self._authority_ended(job)and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
                 self._waiting(job,self._scope_reason(job,pending));continue
             try:
                 task_id=job.get("task_id") or next((v["task_id"] for v in self.work.values() if v.get("job_id")==job["job_id"]),None)
@@ -9302,13 +9306,13 @@ class Broker:
                 job.update(inputs_sha256=digest, base_inputs_sha256=context_digest(live)[0],
                            changed_paths=changed, release_root=str(release_root),
                            batch_members=[member["job_id"] for member in members],
-                           phase="admitted")
+                           phase="admitted", lease_until=self._running_lease(job))
                 for member in members:
                     peer = self.state / member["job_id"]
                     (peer / "candidate.tar").write_bytes(candidate)
                     member.update(inputs_sha256=digest, base_inputs_sha256=job["base_inputs_sha256"],
                                   batch_parent=job["job_id"], status="running",
-                                  phase="batched_waiting")
+                                  phase="batched_waiting", lease_until=self._running_lease(member))
                     self._save(member)
                 self._save(job)
                 self.active_jobs.add(job["job_id"])
@@ -9511,7 +9515,9 @@ class Broker:
                                        "inputs_sha256": job["inputs_sha256"], "history": self.ui_publication.history(sorted(files))}
             # Same durable requeue as a synchronization "proceed": the candidate is rebased onto the live
             # base, so any changed input yields a new inputs_sha256 and the override no longer applies.
-            job.update(status="queued", phase="waiting", lease_until=deadline, sync_resume=True,
+            # The same time as a synchronization "proceed", never less than it had.
+            job.update(status="queued", phase="waiting", sync_resume=True, queue_renew_from=time.time(),
+                       lease_until=max(deadline, time.time() + RELEASE_LEASE_SECONDS),
                        reason=("Agent" if agent else "Operator") + " accepted the UI test failure; resuming publication")
             self._save(job)
             self._start_next()
@@ -9578,7 +9584,7 @@ class Broker:
     # queue before any deployment effect. Every move is recorded on the job (queue_moves); sessions whose jobs are
     # passed, and the owner of a job someone else moved, get one board note each.
     BUMP_KEEP = ("lease_until", "access_fingerprint", "revoked", "ownership_id", "ownership_epoch", "source_generation",
-                 "queue_moves", "passed_count")
+                 "queue_moves", "passed_count", "queue_renew_from")
 
     def queue_move(self, args, trusted, workspace, agent):
         """queue_move: move queued job_id to place (front, back, before or after target_job_id); queue_bump: send
@@ -10256,6 +10262,55 @@ class Broker:
         if job.get("bump_request") and not job.get("effects_started"):
             raise PermissionError("bumped back to the queue by " + str(job["bump_request"].get("by") or "an operator"))
 
+    @staticmethod
+    def _authority_ended(job):
+        """A revoked or expired queued job goes straight to _lease, which refuses it. Held by queue_eligible instead,
+        as it is once its task is orphaned, it would wait forever and keep the build token from every later release."""
+        return bool(job.get("revoked")) or job.get("lease_until", 0) <= time.time()
+
+    @staticmethod
+    def _running_lease(job):
+        """The full running time for a release that starts now, however long it waited (#541). Only for a job whose
+        _lease held in this pass and that really starts: a job that keeps waiting gets nothing here."""
+        return max(job["lease_until"], time.time() + RELEASE_LEASE_SECONDS)
+
+    def _queued_renewal(self, job, now):
+        """What a local caller's waiting job needs now: its renewed lease_until, 0 to end it as forgotten, else None."""
+        if (job.get("status") != "queued" or job.get("user_id") not in scheduler_module.LOCAL_OPERATORS
+                or job.get("workspace") != LOCAL_WORKSPACE
+                or not (job.get("isolated") or job.get("operation") == "check") or job.get("job_id") in self.active_jobs
+                or job.get("revoked") or job.get("cancel_request")):
+            return None
+        since = max(job.get("queue_created_at") or job.get("created_at") or 0, job.get("queue_renew_from") or 0)
+        if now - since >= QUEUE_RENEW_SECONDS:
+            return 0 if job.get("lease_until", 0) <= now else None
+        # A test group's lease also covers every repetition.
+        until = now + RELEASE_LEASE_SECONDS + (job.get("test_repeat") or 0) * (job.get("test_run_timeout") or 0)
+        return until if job.get("lease_until", 0) < until - 600 else None
+
+    def _renew_queued(self):
+        """Waiting costs a local caller's job no time (README "Time limit of waiting jobs", #541): nothing else renews
+        its lease, as the app does for its sessions' jobs. It grants nothing else: revocation, cancellation and task
+        ownership are checked at the start as before. A forgotten job ends here, not at its turn. Saved at most every
+        ten minutes per job; a listing with nothing due does not wait for the broker lock."""
+        now = time.time()
+        due = [job for job in list(self.jobs.values()) if self._queued_renewal(job, now) is not None]
+        if not due:
+            return
+        with self.lock:
+            for job in due:
+                until = self._queued_renewal(job, now)
+                if until is None:
+                    continue
+                if until:
+                    job["lease_until"] = until
+                else:
+                    self.check_runs.pop(job["job_id"], None)
+                    job.update(status="cancelled", phase="finished", finished_at=now,
+                               reason="nothing ran: it waited in the queue for more than %d hours and counts as forgotten; "
+                                      "hand it in again if it is still wanted" % (QUEUE_RENEW_SECONDS // 3600))
+                self._save(job)
+
     def _batch_lease(self, job):
         if job.get("merge_members"):
             return self._merge_lease(job)
@@ -10604,7 +10659,7 @@ class Broker:
                  "task_id": None, "tool_name": "build_work", "summary": "Merged build of %d releases" % len(members),
                  "merge_members": [m["job_id"] for m in members], "merge_cohort": scheduler_module.merge_cohort(head),
                  "merge_round": max((m.get("merge") or {}).get("round", 0) for m in members),
-                 "lease_until": min(m.get("lease_until", 0) for m in members), "access_fingerprint": "0" * 64, "revoked": False,
+                 "lease_until": time.time() + RELEASE_LEASE_SECONDS, "access_fingerprint": "0" * 64, "revoked": False,
                  "inputs_sha256": digest, "base_inputs_sha256": context_digest(live)[0], "changed_paths": union,
                  "release_root": str(folder / "release"), "images": {}, "log": "",
                  "publication_policy_version": head.get("publication_policy_version", 0), **caps,
@@ -10613,6 +10668,8 @@ class Broker:
                                       if any(scheduler_module.merge_route(m) == route for m in members)), "test")}
         for member in members:
             changed, report = prepared[member["job_id"]]
+            # The build starts now: each member (admitted under its own _lease) gets the full running time.
+            member["lease_until"] = self._running_lease(member)
             member.pop("waiting_reason", None);member.pop("waiting_since", None)
             member.update(status="running", phase="batched_waiting", changed_paths=list(changed),
                           merge=dict(member.get("merge") or {}, group=identity, size=len(members),
@@ -14536,7 +14593,7 @@ class Broker:
             job["body_digest"],self.scheduler.write_record,recover_legacy=args.get("recover_preparation",False))
         if proof!=job.get("retry_preparation"):raise ValueError("Retry preparation receipt changed")
         item.update(job_id=job["job_id"],finished_at=time.time());self._save_work()
-        job.update(status="queued",phase="waiting",lease_until=max(deadline,time.time()+4*3600))
+        job.update(status="queued",phase="waiting",lease_until=max(deadline,time.time()+RELEASE_LEASE_SECONDS))
         self._save(job);self.jobs[job["job_id"]]=job;self.requests[job["request_key"]]=job["job_id"]
         self._start_next()
         return self._view(job)
@@ -14659,7 +14716,7 @@ class Broker:
                  "changed_paths":prior["changed_paths"],"release_root":prior["release_root"],
                  "publication_policy_version":prior.get("publication_policy_version",0),
                  "compiler_memory_cap":prior.get("compiler_memory_cap"),"package_memory_cap":prior.get("package_memory_cap"),
-                 "images":{},"log":"","tool_name":"build_work","lease_until":max(deadline,time.time()+4*3600),
+                 "images":{},"log":"","tool_name":"build_work","lease_until":max(deadline,time.time()+RELEASE_LEASE_SECONDS),
                  "access_fingerprint":fingerprint,"revoked":False,
                  "ownership_id":item["key"],"ownership_epoch":state["epoch"],"source_generation":state["generation"],
                  "synchronization":report,"legacy_image_proof":proof,"retry_mode":mode,"cached_rebuild_lineage":lineage,"packaging_resume":packaging_resume}
@@ -17134,7 +17191,7 @@ class Broker:
                         # The proceed path needs the same four-hour host lease as a normal finish;
                         # an app caller's short incoming lease otherwise expires mid-release.
                         job.update(status="queued", phase="waiting", sync_ack_digest=report["digest"],
-                                   lease_until=max(deadline, time.time() + 4 * 3600),
+                                   lease_until=max(deadline, time.time() + RELEASE_LEASE_SECONDS), queue_renew_from=time.time(),
                                    synchronization=report, sync_resume=True)
                     else:
                         raise ValueError("Choose synchronize, proceed or cancel")
@@ -17815,7 +17872,7 @@ class Broker:
                                time.time() + CONFIG["scheduler"].get("park_after_minutes", 15) * 60} if audit_id else {}),
                            "created_at": time.time(), "status": "queued", "phase": "waiting", "compiler_memory_cap":cap,"package_memory_cap":package_cap,
                            "images": {}, "log": "", "tool_name": "v3_build_work",
-                           "lease_until": max(lease_until, time.time() + 4 * 3600),
+                           "lease_until": max(lease_until, time.time() + RELEASE_LEASE_SECONDS),
                            "access_fingerprint": fingerprint, "revoked": False,
                            "base_release": self._published_release_identity()}
                     if decision == "proceed":

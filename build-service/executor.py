@@ -1,5 +1,5 @@
 """Attributable compilation/testing and artifact-fed packaging in the pinned toolchain."""
-import contextlib,fcntl,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,threading,time,types,uuid,tomllib
+import contextlib,ctypes,fcntl,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,threading,time,types,uuid,tomllib
 from pathlib import Path
 import importlib.util
 # The broker's one credential-masking function (board_host.mask_credentials), applied to each piece of a cut log.
@@ -3478,35 +3478,99 @@ class Executor:
             parent=Path(folder).relative_to(target)
             for name in names:value[(parent/name).as_posix()]=os.lstat(os.path.join(folder,name)).st_size
         return value
+    # The disk pace of a background backup copy. The apps' databases share the disk and its journal: an unpaced copy
+    # (26 GB at 100-175 MB/s each way) held their commits for up to minutes (#537).
+    WARM_COPY_CHUNK=4*1024*1024
+    WARM_COPY_BYTES_PER_SECOND=60*1024*1024
+    WARM_COPY_FILES_PER_SECOND=1000
+    # A smaller last piece is left to the kernel: together they are too little to hold anyone up.
+    WARM_COPY_FLUSH_MIN=64*1024
+    @staticmethod
+    def warm_flush(fd,offset,size):
+        """Write one just-copied range to the disk now, without a journal commit (sync_file_range: wait before, write,
+        wait after), so a copy never leaves gigabytes for a later flush that every other writer waits behind."""
+        call=ctypes.CDLL(None,use_errno=True).sync_file_range
+        call.argtypes=[ctypes.c_int,ctypes.c_int64,ctypes.c_int64,ctypes.c_uint];call.restype=ctypes.c_int
+        if call(fd,offset,size,7)!=0:
+            code=ctypes.get_errno();raise OSError(code,os.strerror(code))
+    def warm_copy(self,source,target,cancel):
+        """Copy a folder as cp -a does (modes, owners, times, extended attributes, hard links inside it) at a fixed
+        disk pace, slower when the disk itself is slow. False as soon as `cancel` is set."""
+        links={};folders=[]
+        def pace(began,cost):
+            """Rest until this step's share of the pace has passed, and at least as long as the step took."""
+            took=time.monotonic()-began
+            return cancel.wait(max(cost-took,took))
+        def failed(error):raise error
+        began=time.monotonic();small=0
+        for folder,names,files in os.walk(source,onerror=failed):
+            here=Path(target)/Path(folder).relative_to(source)
+            here.mkdir(mode=0o700,exist_ok=True);folders.append((folder,here))
+            if any(os.path.islink(os.path.join(folder,name))for name in names+files):raise ValueError("Warm target symlink")
+            for name in files:
+                path=os.path.join(folder,name);copy=here/name;info=os.lstat(path)
+                if not stat.S_ISREG(info.st_mode):raise ValueError("Warm target special file")
+                first=links.get((info.st_dev,info.st_ino))
+                if first is not None:os.link(first,copy)
+                else:
+                    with open(path,"rb",buffering=0)as reader,open(copy,"xb",buffering=0)as writer:
+                        offset=0;step=time.monotonic()
+                        while chunk:=reader.read(self.WARM_COPY_CHUNK):
+                            view=memoryview(chunk)
+                            while view:view=view[writer.write(view):]
+                            if len(chunk)>=self.WARM_COPY_FLUSH_MIN:self.warm_flush(writer.fileno(),offset,len(chunk))
+                            offset+=len(chunk)
+                            if len(chunk)<self.WARM_COPY_FLUSH_MIN and offset==len(chunk):continue
+                            if pace(step,len(chunk)/self.WARM_COPY_BYTES_PER_SECOND):return False
+                            step=began=time.monotonic();small=0  # rested already
+                    os.chown(copy,info.st_uid,info.st_gid);shutil.copystat(path,copy)
+                    if info.st_nlink>1:links[(info.st_dev,info.st_ino)]=copy
+                small+=1
+                if small==100:
+                    if pace(began,small/self.WARM_COPY_FILES_PER_SECOND):return False
+                    began=time.monotonic();small=0
+            if cancel.is_set():return False
+        # Folders last, deepest first: adding their files changed their times.
+        for folder,copy in reversed(folders):
+            info=os.lstat(folder);os.chown(copy,info.st_uid,info.st_gid);shutil.copystat(folder,copy)
+        return True
     def warm_backup_start(self,slot,record):
-        """Copy the slot's target to slot/backup in the background, at idle IO and CPU priority, never on a release's
+        """Copy the slot's target to slot/backup in the background, at a limited disk pace, never on a release's
         critical path: the copy runs after the target was handed back and the next take cancels it (warm_backup_cancel),
         keeping the previous complete backup. Written aside (backup.new-*), checked against the target's inventory,
         then renamed in with the slot's state, sources and inventory."""
-        cancel=threading.Event();handle={"cancel":cancel,"process":None}
+        cancel=threading.Event();handle={"cancel":cancel}
         self.__dict__.setdefault("warm_backups",{})[slot.name]=handle
         def work():
             started=time.monotonic();temporary=slot/("backup.new-"+uuid.uuid4().hex[:8])
             try:
                 with self.target_lock():
+                    # Left by a broker that stopped in mid copy: every live use of these names is under this lock or
+                    # belongs to an ended copy that is deleting it.
+                    left=[*slot.glob("backup.new-*"),*slot.glob("backup.old-*")]
                     if cancel.is_set()or not(slot/"target").is_dir():return
                     files=self.warm_read(slot/"inventory.json").get("files");state=self.warm_read(slot/"state.json")
                     sources=self.warm_read(slot/"sources.json")
                     temporary.mkdir(mode=0o700)
-                    handle["process"]=subprocess.Popen(["ionice","-c3","nice","-n","19","cp","-a","--",str(slot/"target"),str(temporary/"target")],
-                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-                code=handle["process"].wait()
+                # On Linux this sets the priority of this thread alone.
+                os.setpriority(os.PRIO_PROCESS,threading.get_native_id(),19)
+                for folder in left:shutil.rmtree(folder,ignore_errors=True)
+                try:copied=self.warm_copy(slot/"target",temporary/"target",cancel)
+                except (OSError,ValueError):
+                    # A take renames the target away mid-copy: that is the cancel, not a fault.
+                    if not cancel.is_set():raise
+                    copied=False
                 with self.target_lock():
-                    if cancel.is_set()or code!=0 or self.warm_inventory(temporary/"target")!=files:
+                    if cancel.is_set()or not copied or self.warm_inventory(temporary/"target")!=files:
                         record["backup"]="cancelled"if cancel.is_set()else"failed";return
                     for name,value in (("state.json",state),("sources.json",sources),("inventory.json",{"files":files})):
                         self.warm_write(temporary/name,value)
                     old=slot/("backup.old-"+uuid.uuid4().hex[:8])
                     if(slot/"backup").exists():os.rename(slot/"backup",old)
                     os.rename(temporary,slot/"backup");self.warm_sync_folder(slot)
-                    shutil.rmtree(old,ignore_errors=True)
                     record.update(backup="made",backup_seconds=round(time.monotonic()-started,3))
-            except (OSError,ValueError,subprocess.SubprocessError)as error:
+                shutil.rmtree(old,ignore_errors=True)  # after the lock: a release must not wait for it
+            except (OSError,ValueError)as error:
                 record["backup"]="failed: "+type(error).__name__
             finally:
                 shutil.rmtree(temporary,ignore_errors=True)
@@ -3518,10 +3582,6 @@ class Executor:
         handle=self.__dict__.get("warm_backups",{}).get(slot.name)
         if handle is None:return
         handle["cancel"].set()
-        process=handle.get("process")
-        if process is not None and process.poll()is None:
-            try:process.kill()
-            except OSError:pass
     def warm_target_take(self,job,output):
         """_warm_target_take, timed into warm_target.take_seconds. A release never fails because of the warm target:
         any error here gives up the slot (the marker this job wrote, its ownership) and the job seeds as before."""
@@ -3774,7 +3834,7 @@ class Executor:
         """(slot, None) when an early release job can start from the warm folder's backup copy, else (slot, reason).
         It never takes the warm folder itself, so stopping it in mid compile costs the next release nothing.
         older (a stacked job): a complete backup of an earlier build will do; it only compiles more. The release in
-        front has just returned the warm folder, and its fresh copy takes 50-88 s."""
+        front has just returned the warm folder, and its fresh copy takes about 8 to 15 minutes."""
         slot=self.warm_slot(job or{})
         if not self.warm_enabled(job):return slot,"scheduler.warm_target_in_place is off"
         if (slot/"in-use.json").exists():return slot,"another build is using the warm release folder"

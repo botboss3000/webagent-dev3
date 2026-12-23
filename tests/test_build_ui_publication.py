@@ -67,6 +67,8 @@ class PreparedRunner(fixtures.FakeRunner):
 
 class ConcurrentUIEntryTests(unittest.TestCase):
     def setUp(self):
+        # The auditors assigned in the live config/system/build-audit.json must not hold these fixture releases.
+        audit_off=patch.object(fixtures.host.Broker,"_audit_config",lambda broker:None);audit_off.start();self.addCleanup(audit_off.stop)
         self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name);self.sid=str(uuid.uuid4());self.serial=0
         self.policy=patch.object(fixtures.host,"CONFIG",{**fixtures.host.CONFIG,"scheduler":{**fixtures.host.CONFIG.get("scheduler",{}),"mode":"enforce","component_indexing":True,"max_phases":4,"ui_file_reservations":True,"max_ui_preparations":2,"concurrent_ui_preparation":True}})
         self.asset_patch=patch.object(fixtures.host,"ASSET_ROOT",self.root/"assets")
@@ -821,6 +823,7 @@ class PublicationAdmissionIntegrationTests(ConcurrentUIEntryTests):
         report=self.call("build_work",{"action":"preflight","task_id":"resume-publish-wait"})["synchronization"]
         self.call("build_work",{"action":"decide","task_id":"resume-publish-wait","sync_decision":"proceed","expected_sync_digest":report["digest"]})
         self.assertEqual(self.wait([job])[0]["status"],"completed")
+        self.assertAlmostEqual(self.broker.jobs[job]["queue_renew_from"],time.time(),delta=60)  # its 48 hours in the queue start again (#541)
 
 
 class EarlyBuildWorkTests(unittest.TestCase):
