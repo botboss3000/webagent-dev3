@@ -128,7 +128,7 @@ test('chips scroll sideways on one line on a phone and wrap on a desktop', async
     await openWith(page, { runs });
     const found = await shape(page);
     assert.deepEqual([found.lines, found.scrolls, found.page], [1, true, true], JSON.stringify(found));
-    assert.ok(found.first >= 0, 'the first chip starts inside the screen: ' + found.first);
+    assert.ok(found.first >= 8, 'the first chip lines up with the message box, not the screen edge: ' + found.first);
   });
   await withPage({ width: 720, height: 800 }, async (page) => {
     await openWith(page, { runs });

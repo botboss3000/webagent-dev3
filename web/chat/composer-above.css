@@ -39,8 +39,9 @@
 .composer-suggestions-slot { width: 100%; min-width: 0; }
 
 /* The suggestion chips: a centred wrapping row; on a narrow screen one sideways carousel line.
+   The side padding matches the message box's margin, so the first chip never touches the screen edge.
    chat-footer.json chips.surface paints them like the progress note's chips. */
-.composer-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: 100%; padding: 2px 0; }
+.composer-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; box-sizing: border-box; max-width: 100%; padding: 2px 8px; }
 .composer-suggestions:empty { display: none; }
 .composer-suggestion {
   flex: 0 1 auto;
