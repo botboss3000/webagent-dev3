@@ -1,3 +1,4 @@
+use super::critical_guard::{apply_guard, GuardCall};
 use super::ports::{
     AgentPolicy, ChatAuthority, ContextDiagnostics, CredentialBindings, FollowupQueue,
     InstallationAccess, MainGuidance, ModelDiagnostics, ModuleBindings, NativePolicy, PromptSlots,
@@ -436,6 +437,67 @@ impl<
             .await?;
         let execution_mode = app.session_mode(&sid).await?;
         let saved_index = run["call_index"].as_u64().unwrap_or(0);
+        // The critical tool guard asks a model, so its questions come first, with the loop's
+        // lock let go; the step then starts again and finds the answers on the run.
+        let guard_mode = |name: &str, args: &Value| {
+            Self::guard_mode(
+                tools::scout::judged_as(name, args),
+                &visibility["settings"],
+                !access.capability_level.runtime.critical_guard_on(),
+            )
+        };
+        let mut unjudged = Vec::new();
+        for (idx, call) in calls.iter().enumerate() {
+            let name = call["name"].as_str().unwrap_or("");
+            let args = match call["arguments"]
+                .as_str()
+                .map(serde_json::from_str::<Value>)
+            {
+                Some(Ok(args)) if args.is_object() => args,
+                _ => continue,
+            };
+            let Some(mode) = guard_mode(name, &args) else {
+                continue;
+            };
+            let key = GuardCall::key(&call["call_id"], name, &args);
+            let judged = tools::scout::judged_as(name, &args);
+            let loaded = &run["loaded_abilities"];
+            if run["batch"][idx]["state"] != "new"
+                || run["guard_answers"][&key].is_object()
+                || app
+                    .live_tool_decision(access, judged, &visibility, &ability_state, loaded)
+                    .for_execution_mode(&execution_mode)
+                    .permission
+                    == access::Permission::Off
+            {
+                continue;
+            }
+            // The task gate files the user's requests, which the guard then reads.
+            let mut view = run.clone();
+            view["pending"] = json!({"id":uuid()});
+            Self::task_gate(app, &view, &sid, id, name, &visibility).await?;
+            unjudged.push(GuardCall {
+                key,
+                name: name.to_owned(),
+                args,
+                mode,
+            });
+        }
+        if !unjudged.is_empty() {
+            let asked = app.guard_unlocked(guard, &run, id, generation, cancel, &unjudged);
+            if let Some((_hold, mut current, records)) = Box::pin(asked).await? {
+                if current["calls"] == run["calls"] {
+                    if !current["guard_answers"].is_object() {
+                        current["guard_answers"] = json!({});
+                    }
+                    for (call, record) in unjudged.iter().zip(records) {
+                        current["guard_answers"][&call.key] = record;
+                    }
+                    app.save(&mut current).await?;
+                }
+            }
+            return Ok(());
+        }
         // Calls admitted earlier in this turn: an identical later call is held, not run twice.
         let mut admitted = std::collections::HashMap::new();
         for (idx, model_call) in calls.iter().enumerate() {
@@ -499,22 +561,13 @@ impl<
             }
             // The critical tool guard, as for a single call.
             if result.is_none() {
-                let mut view = run.clone();
-                view["pending"] = pending.clone();
-                if let Some(record) = app
-                    .critical_guard(
-                        &view,
-                        tools::scout::judged_as(&name, &args),
-                        &args,
-                        &visibility["settings"],
-                        !access.capability_level.runtime.critical_guard_on(),
-                    )
-                    .await?
-                {
-                    if record["mode"] == "enforce" && record["passed"] != true {
-                        pending["guard_hold"] = json!(true);
-                    }
-                    pending["guard"] = record;
+                if let Some(mode) = guard_mode(&name, &args) {
+                    let key = GuardCall::key(&model_call["call_id"], &name, &args);
+                    // Asked for above; a missing answer never lets the call through.
+                    let record = run["guard_answers"]
+                        .as_object_mut()
+                        .and_then(|a| a.remove(&key));
+                    apply_guard(&mut pending, record, mode);
                 }
             }
             if result.is_none() {
@@ -1037,6 +1090,9 @@ impl<
                 &json!({"run_id":id,"name":item["pending"]["name"],"result":item["result"]})).await?;
             }
             run["batch"] = Value::Null;
+            if let Some(fields) = run.as_object_mut() {
+                fields.remove("guard_answers");
+            }
             run["phase"] = json!("model");
             app.save(&mut run).await?;
             return Ok(());

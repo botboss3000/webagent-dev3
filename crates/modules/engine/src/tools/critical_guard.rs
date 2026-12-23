@@ -125,6 +125,15 @@ impl Mode {
             _ => Self::Enforce,
         }
     }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Record => "record",
+            Self::Enforce => "enforce",
+        }
+    }
 }
 
 /// One user message the guard may link: its task-gate label (`u7`) and text.
@@ -396,11 +405,7 @@ pub fn from_text(reply: &str, messages: &[Message], model: &str) -> Option<Verdi
 /// `verdict` is null when no model answered, with `error` saying why.
 #[must_use]
 pub fn record(verdict: Option<&Verdict>, error: Option<&str>, mode: Mode, passed: bool) -> Value {
-    let mode = match mode {
-        Mode::Off => "off",
-        Mode::Record => "record",
-        Mode::Enforce => "enforce",
-    };
+    let mode = mode.as_str();
     match verdict {
         Some(v) => json!({"verdict":v.asked.as_str(),"confidence":v.confidence,
             "message":v.message,"model":v.model,"mode":mode,"passed":passed,"at":crate::now()}),

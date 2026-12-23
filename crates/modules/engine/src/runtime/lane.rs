@@ -150,8 +150,8 @@ impl<
         self.lane_answer_gated(run, input, instructions, false)
     }
 
-    /// [`Self::lane_answer`] for a caller that already holds the dispatch gate (a tool step,
-    /// such as the critical tool guard): the gate is not taken again. A failed model call
+    /// [`Self::lane_answer`], where `gate_held` leaves the dispatch gate alone: for a caller
+    /// that holds it, or must not wait for it (the critical tool guard). A failed model call
     /// follows the pinned plan's backup policy like a chat run: same-model retries after the
     /// standard waits, then the role's Models-page backups, on a cursor local to this call.
     pub fn lane_answer_gated<'a>(

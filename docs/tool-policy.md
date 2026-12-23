@@ -300,6 +300,10 @@ asked for this action and which of their messages did
   roster uses it. Such a model reads only `max_input_tokens` (from the relay's list), so
   the guard shows it the newest messages whose whole request still fits (about four
   characters a token). The `decide_with_jev` tool stays TypeSafe-only.
+- **When:** the question is asked with the loop's lock let go, so other chats go on meanwhile; the
+  critical calls of a parallel turn are asked together. The answer is saved on the run, bound to
+  the call and its arguments, and the step starts again with every check made afresh. A run
+  stopped or taken over meanwhile drops the answer, and a missing answer never counts as passed.
 - **Outcome:** a `requested` answer at or above `guard.pass_confidence` (a text model's
   answer has no confidence and counts at face value) lets the call continue. Anything
   else, including no model answering, holds the call for the user's approval

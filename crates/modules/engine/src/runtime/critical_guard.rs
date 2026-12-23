@@ -15,6 +15,7 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
 use webagent_models::model_selection::{FailoverState, ModelRole, SelectionPlan};
 use webagent_models::provider::ProviderId;
 
@@ -46,6 +47,39 @@ fn guard_input(
     (rules::state(name, shown, guard, &messages), messages)
 }
 
+/// One critical call for the guard to judge, in the mode that applies to it.
+pub(super) struct GuardCall {
+    pub key: String,
+    pub name: String,
+    pub args: Value,
+    pub mode: Mode,
+}
+
+impl GuardCall {
+    /// What a stored answer is bound to: exactly this call with exactly these arguments.
+    pub fn key(call_id: &Value, name: &str, args: &Value) -> String {
+        crate::digest(&json!([call_id, name, args]))
+    }
+}
+
+/// The record of a call no model judged: it did not pass, so the call waits for the user.
+fn unasked(mode: Mode) -> Value {
+    let mut record = rules::record(None, Some("the guard did not answer"), mode, false);
+    record["line"] = json!(rules::approval_line(&record));
+    record
+}
+
+/// Puts the guard's answer on `pending`, in the mode that applies now. In enforce mode
+/// anything but a passed answer, a missing one included, holds the call for the user.
+pub(super) fn apply_guard(pending: &mut Value, record: Option<Value>, mode: Mode) {
+    let mut record = record
+        .filter(Value::is_object)
+        .unwrap_or_else(|| unasked(mode));
+    record["mode"] = json!(mode.as_str());
+    pending["guard_hold"] = json!(mode == Mode::Enforce && record["passed"] != true);
+    pending["guard"] = record;
+}
+
 impl<
         S: ScopedStorage
             + ChatEffects
@@ -63,20 +97,10 @@ impl<
         X: AgentPolicy<S> + MainGuidance<S>,
     > Runtime<S, C, B, A, H, M, X>
 {
-    /// The guard record for call `name(args)` of `run`, or `None` when the tool is not
-    /// critical or the agent's guard mode (`settings`, the agent's ability settings) is off.
-    /// A guard that cannot reach any model returns a record that did not pass, never an error.
-    pub async fn critical_guard(
-        &self,
-        run: &Value,
-        name: &str,
-        args: &Value,
-        settings: &Value,
-        warn_only: bool,
-    ) -> Result<Option<Value>> {
-        let Some(definition) = webagent_abilities::tool_definitions::get(name) else {
-            return Ok(None);
-        };
+    /// The mode in which the guard judges tool `name`, or `None` when the tool is not critical
+    /// or the agent's guard mode (`settings`, the agent's ability settings) is off.
+    pub(super) fn guard_mode(name: &str, settings: &Value, warn_only: bool) -> Option<Mode> {
+        let definition = webagent_abilities::tool_definitions::get(name)?;
         let setting = &settings["task_progress"]["critical_guard"];
         let mode = if setting.is_null() && !GUARD_DEFAULT.load(Ordering::Relaxed) {
             Mode::Off
@@ -84,10 +108,56 @@ impl<
             Mode::parse(setting)
         };
         // The caller's level turned the guard off (Runtime): judge and record, never hold.
-        let mode = if warn_only && mode == Mode::Enforce { Mode::Record } else { mode };
-        if !definition.critical || mode == Mode::Off {
+        let mode = if warn_only && mode == Mode::Enforce {
+            Mode::Record
+        } else {
+            mode
+        };
+        (definition.critical && mode != Mode::Off).then_some(mode)
+    }
+
+    /// Judges `calls` of run `id` with the loop's lock `hold` let go, since a model may take
+    /// seconds to answer, all calls at once. Returns the run read again under the lock and one
+    /// record per call; `None` when it was stopped or taken over meanwhile, so no answer
+    /// counts. The caller saves the records and starts the step again: every check of the step
+    /// is then made afresh, and only the saved answer is not asked for twice.
+    pub(super) async fn guard_unlocked<'a>(
+        &'a self,
+        hold: webagent_gate::StepHold<'_>,
+        run: &Value,
+        id: &'a str,
+        generation: &str,
+        cancel: &CancellationToken,
+        calls: &[GuardCall],
+    ) -> Result<Option<(webagent_gate::StepHold<'a>, Value, Vec<Value>)>> {
+        drop(hold);
+        let asked = futures_util::future::join_all(calls.iter().map(|call| {
+            let name = crate::tools::scout::judged_as(&call.name, &call.args);
+            self.critical_guard(run, name, &call.args, call.mode)
+        }));
+        let records = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Ok(None),
+            records = asked => records,
+        };
+        let hold = self.step_hold(id).await;
+        let current = self.run(id).await?;
+        if current["generation"] != generation
+            || crate::status(&current) != "running"
+            || cancel.is_cancelled()
+        {
             return Ok(None);
         }
+        Ok(Some((hold, current, records)))
+    }
+
+    /// The guard record for the critical call `name(args)` of `run`. A guard that cannot
+    /// reach any model returns a record that did not pass, never an error. Asks a model: never
+    /// call it with the loop's lock held ([`Self::guard_unlocked`]).
+    async fn critical_guard(&self, run: &Value, name: &str, args: &Value, mode: Mode) -> Value {
+        let Some(definition) = webagent_abilities::tool_definitions::get(name) else {
+            return unasked(mode);
+        };
         let policy = Policy::live();
         let sid = run["session_id"].as_str().unwrap_or("");
         let rid = run["id"].as_str().unwrap_or("");
@@ -107,7 +177,7 @@ impl<
         let passed = verdict.as_ref().is_some_and(|v| v.passes(&policy));
         let mut record = rules::record(verdict.as_ref(), error.as_deref(), mode, passed);
         record["line"] = json!(rules::approval_line(&record));
-        Ok(Some(record))
+        record
     }
 
     /// An administrator's guard probe: guard check for call `name(args)` with user `messages`,
@@ -226,11 +296,54 @@ impl<
             .unwrap_or_default();
         let input = vec![json!({"role":"user","content":rules::text_prompt(state)})];
         let answer = self
-            // The tool step running the guard holds the dispatch gate already.
+            // Without the loop's lock: waiting for it would use up the guard's few seconds and
+            // hold calls nobody needs to approve. The model's access is still checked right
+            // before the request leaves.
             .lane_answer_gated(&lane, input, INSTRUCTIONS, true)
             .await
             .map_err(lane_error)?;
         rules::from_text(&answer, messages, &model)
             .ok_or_else(|| anyhow!("Guard model gave no verdict"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_passed_answer_lets_an_enforced_call_through() {
+        let passed = json!({"passed":true,"mode":"record"});
+        let refused = json!({"passed":false,"mode":"record"});
+        for (record, mode, hold) in [
+            (Some(passed.clone()), Mode::Enforce, false),
+            (Some(refused.clone()), Mode::Enforce, true),
+            (None, Mode::Enforce, true),
+            (Some(Value::Null), Mode::Enforce, true),
+            (Some(refused), Mode::Record, false),
+            (None, Mode::Record, false),
+        ] {
+            let mut pending = json!({});
+            apply_guard(&mut pending, record, mode);
+            assert_eq!(pending["guard_hold"], hold);
+            assert_eq!(pending["guard"]["mode"], mode.as_str());
+        }
+    }
+
+    #[test]
+    fn a_stored_answer_is_bound_to_its_call_and_arguments() {
+        let key = GuardCall::key(&json!("c1"), "send", &json!({"to":"a"}));
+        assert_eq!(
+            key,
+            GuardCall::key(&json!("c1"), "send", &json!({"to":"a"}))
+        );
+        assert_ne!(
+            key,
+            GuardCall::key(&json!("c1"), "send", &json!({"to":"b"}))
+        );
+        assert_ne!(
+            key,
+            GuardCall::key(&json!("c2"), "send", &json!({"to":"a"}))
+        );
     }
 }

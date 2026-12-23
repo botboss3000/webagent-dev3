@@ -946,11 +946,7 @@ impl<
     /// never over a newer run's.
     fn start_closing_call(app: &Self, run: &Value, output: &[Value]) {
         let (app, run) = (app.clone(), run.clone());
-        let reply: Vec<Value> = output
-            .iter()
-            .filter(|item| item["type"] == "message")
-            .cloned()
-            .collect();
+        let reply = reply_messages(output);
         tokio::spawn(async move {
             let rid = run["id"].as_str().unwrap_or_default().to_owned();
             if let Err(error) = Self::closing_call(&app, &run, reply).await {
@@ -1425,6 +1421,100 @@ impl<
         }
     }
 
+    /// The flag check the turn-end task check would need for this reply
+    /// ([`Self::task_turn_end_tasks`]), made before the loop's lock is taken for the reply:
+    /// other chats go on while the models answer. Made only where the locked part would use
+    /// the answer; it repeats every condition and uses the answer only if they still hold. Ends
+    /// with the run's cancel and after [`EARLY_FLAG_DEADLINE`]; no answer costs one reminder.
+    async fn early_flag(
+        app: &Self,
+        id: &str,
+        generation: &str,
+        cancel: &CancellationToken,
+        settings: &Value,
+        response: &Value,
+    ) -> EarlyFlag {
+        let mut early = EarlyFlag::default();
+        let asked = async {
+            let mut run = app.run(id).await?;
+            if run["generation"] != generation
+                || status(&run) != "running"
+                || run["task_off"] == true
+                || open_panel(&run)
+                || app.shutoff().await?
+                || !app.run_model_authorized(&run).await
+            {
+                return Ok::<_, anyhow::Error>(());
+            }
+            let output = response["output"].as_array().cloned().unwrap_or_default();
+            let output = reply_trailer(&run, &output)?.unwrap_or(output);
+            if !engine_output::tool_calls(&output, crate::tool_output::CONTROL_NAME).is_empty()
+                || engine_output::text(&output).trim().is_empty()
+                || !closing_enabled(&run, &app.current_workflow_policy().await?)?
+            {
+                return Ok(());
+            }
+            let (sid, _, _) =
+                webagent_context::assets::identity(&run, app.store.current_user_id())?;
+            let tasks = app.store.background_scan(Some(&sid)).await?;
+            if tasks.iter().any(|task| !super::background::finished(task)) {
+                return Ok(());
+            }
+            run["task_left"] = Value::Null;
+            let left = Self::tasks_left(app, &run, &sid, settings).await?;
+            if left.is_some_and(|left| left.used < left.of) {
+                Self::blocker_flag(app, &run, &output, &mut early).await;
+            }
+            Ok(())
+        };
+        let ended = tokio::select! {
+            biased;
+            () = cancel.cancelled() => Ok(Ok(())),
+            asked = tokio::time::timeout(EARLY_FLAG_DEADLINE, asked) => asked,
+        };
+        match ended {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(run_id=%id, "Turn-end flag check failed: {error:#}"),
+            Err(_) => tracing::warn!(run_id=%id, "Turn-end flag check timed out"),
+        }
+        early
+    }
+
+    /// The task work a reply would leave undone and the reminders used; `None` when nothing is
+    /// left or the check is off.
+    async fn tasks_left(
+        app: &Self,
+        run: &Value,
+        sid: &str,
+        settings: &Value,
+    ) -> Result<Option<TasksLeft>> {
+        let number = |value: &Value, default: u64| {
+            value
+                .as_u64()
+                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+                .unwrap_or(default)
+        };
+        let of = number(&settings["turn_end_nudges"], 2);
+        let after = number(&settings["steps_after_calls"], 3);
+        let used = run["task_nudges"].as_u64().unwrap_or(0);
+        let worked = after > 0 && run["task_work_calls"].as_u64().unwrap_or(0) >= after;
+        if of == 0 {
+            return Ok(None);
+        }
+        let left =
+            Box::pin(
+                app.native
+                    .session_tasks_left(app.store.records(), sid, worked, used + 1, of),
+            )
+            .await?;
+        Ok(left.map(|(nudge, left)| TasksLeft {
+            nudge,
+            left,
+            used,
+            of,
+        }))
+    }
+
     /// The turn-end check: detected friction is filed first, then the task list's check (see
     /// [`Self::task_turn_end_tasks`]) and the unreleased-broker-work reminder.
     async fn task_turn_end(
@@ -1432,21 +1522,13 @@ impl<
         run: &mut Value,
         sid: &str,
         settings: &Value,
-        closing_enabled: bool,
+        early: EarlyFlag,
         output: &[Value],
     ) -> Result<bool> {
         Box::pin(Self::improvement_flush(app, run, sid)).await;
         // Task Progress off on the Abilities page: no task list check.
         if run["task_off"] != true
-            && Box::pin(Self::task_turn_end_tasks(
-                app,
-                run,
-                sid,
-                settings,
-                closing_enabled,
-                output,
-            ))
-            .await?
+            && Box::pin(Self::task_turn_end_tasks(app, run, sid, settings, early)).await?
         {
             return Ok(true);
         }
@@ -1493,8 +1575,9 @@ impl<
     /// Work is left when an open section has steps not finished, or, after the Task Progress
     /// setting `steps_after_calls` tool calls of work, an open section has no steps. Code
     /// settles the blockers it can see: an unanswered choice or form panel, or background work
-    /// still running, ends the turn. Otherwise the flag check ([`Self::blocker_flag`]) reads the
-    /// reply, and a blocker the run bears out ([`blocker_holds`]) ends the turn. The full status
+    /// still running, ends the turn. Otherwise `early` holds the flag check's answer
+    /// ([`Self::early_flag`]), asked before the loop's lock was taken, and a blocker the run
+    /// bears out ([`blocker_holds`]) ends the turn; nothing is asked here. The full status
     /// (note and suggestions) is asked once, after publication, for the reply that really ends
     /// the run. After `turn_end_nudges` nudges the turn ends and `task_left` names the work for
     /// that status.
@@ -1503,29 +1586,15 @@ impl<
         run: &mut Value,
         sid: &str,
         settings: &Value,
-        closing_enabled: bool,
-        output: &[Value],
+        early: EarlyFlag,
     ) -> Result<bool> {
         run["task_left"] = Value::Null;
-        let number = |value: &Value, default: u64| {
-            value
-                .as_u64()
-                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
-                .unwrap_or(default)
-        };
-        let of = number(&settings["turn_end_nudges"], 2);
-        let after = number(&settings["steps_after_calls"], 3);
-        let used = run["task_nudges"].as_u64().unwrap_or(0);
-        let worked = after > 0 && run["task_work_calls"].as_u64().unwrap_or(0) >= after;
-        if of == 0 {
-            return Ok(false);
-        }
-        let Some((nudge, left)) =
-            Box::pin(
-                app.native
-                    .session_tasks_left(app.store.records(), sid, worked, used + 1, of),
-            )
-            .await?
+        let Some(TasksLeft {
+            nudge,
+            left,
+            used,
+            of,
+        }) = Self::tasks_left(app, run, sid, settings).await?
         else {
             return Ok(false);
         };
@@ -1548,15 +1617,17 @@ impl<
             if tasks.iter().any(|task| !super::background::finished(task)) {
                 return Ok(false);
             }
-            if closing_enabled {
-                let flag = Box::pin(Self::blocker_flag(app, run, output)).await;
-                let failures = run["task_failures"].as_u64().unwrap_or(0);
-                if let Some(flag) = flag.filter(|flag| blocker_holds(flag, failures)) {
-                    if flag == "needs_input" {
-                        needs_input();
-                    }
-                    return Ok(false);
+            let turn = model_turn(run);
+            for (index, row) in early.rows.into_iter().enumerate() {
+                let key = format!("closing:status:{turn}:early:{}", index + 1);
+                compaction_activity(run, key, row);
+            }
+            let failures = run["task_failures"].as_u64().unwrap_or(0);
+            if let Some(flag) = early.flag.filter(|flag| blocker_holds(flag, failures)) {
+                if flag == "needs_input" {
+                    needs_input();
                 }
+                return Ok(false);
             }
             run["task_nudges"] = json!(used + 1);
             run["task_nudge"] = json!(nudge);
@@ -1570,58 +1641,43 @@ impl<
     /// The flag check before a reminder: which status the reply in `output` claims, asked of the
     /// Decision default model (`turn_flag.rs`), else, when it is unset or gives no sure answer,
     /// of the Run status model as a flag-only status call. `None` when neither answers in time.
-    /// The checks join the run's activity and the Run status calls its usage.
-    async fn blocker_flag(app: &Self, run: &mut Value, output: &[Value]) -> Option<String> {
+    /// The activity rows of the checks and the answered Run status calls join `early`.
+    async fn blocker_flag(app: &Self, run: &Value, output: &[Value], early: &mut EarlyFlag) {
         const DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
-        let reply: Vec<Value> = output
-            .iter()
-            .filter(|item| item["type"] == "message")
-            .cloned()
-            .collect();
-        let mut rows = Vec::new();
-        let mut flag = match app.decision_flag(run, &engine_output::text(&reply)).await {
+        let reply = reply_messages(output);
+        match app.decision_flag(run, &engine_output::text(&reply)).await {
             Ok(Some(answer)) => {
-                rows.push(
+                early.rows.push(
                     json!({"type":"closing_status","system":true,"model":answer.model,
                     "flag":answer.flag,"confidence":answer.confidence}),
                 );
-                Some(answer.flag)
+                early.flag = Some(answer.flag);
+                return;
             }
-            Ok(None) => None,
-            Err(error) => {
-                rows.push(json!({"type":"closing_status","error":format!("{error:#}")}));
-                None
-            }
-        };
-        if flag.is_none() {
-            let mut served = Vec::new();
-            let asked = tokio::time::timeout(
-                DEADLINE,
-                Self::ask_status(app, run, reply, StatusAsk::FlagOnly, &mut served),
-            )
-            .await;
-            Self::record_status_calls(run, &served);
-            match asked {
-                Ok(Ok(Some((status, found)))) => {
-                    rows.extend(found);
-                    if status["fallback"] != true {
-                        flag = status["flag"].as_str().map(str::to_owned);
-                    }
-                }
-                Ok(Ok(None)) => {}
-                Ok(Err(error)) => {
-                    rows.push(json!({"type":"closing_status","error":format!("{error:#}")}));
-                }
-                Err(_) => rows.push(json!({"type":"closing_status",
-                    "error":format!("timed out after {}s", DEADLINE.as_secs())})),
-            }
+            Ok(None) => {}
+            Err(error) => early
+                .rows
+                .push(json!({"type":"closing_status","error":format!("{error:#}")})),
         }
-        let turn = model_turn(run);
-        for (index, row) in rows.into_iter().enumerate() {
-            let key = format!("closing:status:{turn}:early:{}", index + 1);
-            compaction_activity(run, key, row);
+        let asked = tokio::time::timeout(
+            DEADLINE,
+            Self::ask_status(app, run, reply, StatusAsk::FlagOnly, &mut early.served),
+        )
+        .await;
+        match asked {
+            Ok(Ok(Some((status, found)))) => {
+                early.rows.extend(found);
+                if status["fallback"] != true {
+                    early.flag = status["flag"].as_str().map(str::to_owned);
+                }
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(error)) => early
+                .rows
+                .push(json!({"type":"closing_status","error":format!("{error:#}")})),
+            Err(_) => early.rows.push(json!({"type":"closing_status",
+                "error":format!("timed out after {}s", DEADLINE.as_secs())})),
         }
-        flag
     }
 
     /// Start a background summary for `fold` beside the main call. While its cache is warm
@@ -2307,6 +2363,10 @@ impl<
                 .as_u64()
                 .expect("run counters are numbers") as usize;
             let calls = run["calls"].as_array().cloned().unwrap_or_default();
+            // The guard judged these calls without the new message.
+            if let Some(fields) = run.as_object_mut() {
+                fields.remove("guard_answers");
+            }
             for call in calls.iter().skip(idx) {
                 let result = json!({"status":"not_run","output":
                     "Requested but not run: the user sent a message before this call started. \
@@ -2744,25 +2804,40 @@ impl<
         // The critical tool guard: a critical call that no user message clearly asks for
         // waits for the user's approval (see docs/tool-policy.md). Its record also goes to the
         // action ledger. An approved call comes back here and is not checked again.
-        if effective.permission != access::Permission::Off
-            && run["pending"]["guard"].is_null()
-            && run["pending"]["decision"] != "approve"
-        {
-            if let Some(record) = app
-                .critical_guard(
-                    &run,
-                    tools::scout::judged_as(&name, &args),
-                    &args,
-                    &visibility["settings"],
-                    !access.capability_level.runtime.critical_guard_on(),
-                )
-                .await?
-            {
-                if record["mode"] == "enforce" && record["passed"] != true {
-                    run["pending"]["guard_hold"] = json!(true);
+        let guard_mode = Self::guard_mode(
+            tools::scout::judged_as(&name, &args),
+            &visibility["settings"],
+            !access.capability_level.runtime.critical_guard_on(),
+        );
+        if let Some(mode) = guard_mode.filter(|_| {
+            effective.permission != access::Permission::Off
+                && run["pending"]["guard_hold"].is_null()
+                && run["pending"]["decision"] != "approve"
+        }) {
+            // The model is asked with the loop's lock let go; then this step starts again with
+            // the answer on the pending call.
+            if run["pending"]["guard"].is_null() {
+                app.save(&mut run).await?;
+                let calls = [super::critical_guard::GuardCall {
+                    key: String::new(),
+                    name: name.clone(),
+                    args: args.clone(),
+                    mode,
+                }];
+                let asked = app.guard_unlocked(_guard, &run, id, generation, cancel, &calls);
+                let asked = Box::pin(asked);
+                if let Some((_hold, mut current, mut records)) = asked.await? {
+                    if current["pending"]["id"] == run["pending"]["id"]
+                        && current["pending"]["guard"].is_null()
+                    {
+                        current["pending"]["guard"] = records.remove(0);
+                        app.save(&mut current).await?;
+                    }
                 }
-                run["pending"]["guard"] = record;
+                return Ok(std::ops::ControlFlow::Continue(None));
             }
+            let record = run["pending"]["guard"].take();
+            super::critical_guard::apply_guard(&mut run["pending"], Some(record), mode);
             // Broker coordination between one user's own chats skips the guard's hold.
             if run["pending"]["guard_hold"] == true && name == "message_session" {
                 let blocking = Self::blocking_sessions(app, &run).await;
@@ -6332,14 +6407,46 @@ impl<
                 };
                 drop(completion);
                 let written = collector.await.unwrap_or_default();
+                // As the reply arrived: a restart during the question below must not discard it.
+                let stopping = cancel.is_cancelled();
+                let replaced = model_cancel.is_cancelled();
+                let early = match &response {
+                    Ok(reply) => {
+                        let settings = &visibility["settings"]["task_progress"];
+                        Box::pin(Self::early_flag(
+                            &app,
+                            &id,
+                            &generation,
+                            &cancel,
+                            settings,
+                            reply,
+                        ))
+                        .await
+                    }
+                    Err(_) => EarlyFlag::default(),
+                };
                 let _guard = app.step_hold(&id).await;
                 let mut run = app.run(&id).await?;
                 if run["generation"] != generation || status(&run) != "running" {
-                    if response.is_err() && cancel.is_cancelled() && run["stopped_by"] == "user" {
-                        app.store.after_stop(&run, &written).await?;
+                    if cancel.is_cancelled() && run["stopped_by"] == "user" {
+                        let mut text = written;
+                        // A whole reply, stopped while its status was asked: it is shown and
+                        // counts for the day. The ended run itself takes no more changes.
+                        if let Ok(reply) = &response {
+                            let output = reply["output"].as_array();
+                            let whole = engine_output::text(output.map_or(&[][..], Vec::as_slice));
+                            if !whole.trim().is_empty() {
+                                text = whole;
+                            }
+                            X::record_usage(&mut run, reply);
+                            Self::ledger_turn(&app, &access, &run).await;
+                        }
+                        app.store.after_stop(&run, &text).await?;
                     }
                     return Ok(());
                 }
+                // The status answers were used, whatever becomes of this reply.
+                Self::record_status_calls(&mut run, &early.served);
                 let model_authorized = app.run_model_authorized(&run).await;
                 // Shadow (P3): the grant against the step's revision answer; never decides.
                 app.shadow_check_at(
@@ -6358,7 +6465,7 @@ impl<
                     app.save(&mut run).await?;
                     return Ok(());
                 }
-                if cancel.is_cancelled() || app.shutoff().await? {
+                if stopping || app.shutoff().await? {
                     if Self::preserve_restart_interruption(&app, &mut run).await? {
                         return Ok(());
                     }
@@ -6370,7 +6477,7 @@ impl<
                 }
                 // Only the model call was cancelled ("send now"): discard its partial
                 // response, take the waiting message and call the model again.
-                if model_cancel.is_cancelled() {
+                if replaced {
                     if app.apply_steering(&mut run).await? {
                         run["phase"] = json!("model");
                         app.save(&mut run).await?;
@@ -6505,16 +6612,7 @@ impl<
                         run["phase"] = json!("tools");
                         // A turn-end nudge is for the one call that answered it.
                         run["task_nudge"] = Value::Null;
-                        let closing: gate_controls::AgentClosing =
-                            serde_json::from_value(run["closing_settings"].clone())
-                                .unwrap_or_default();
-                        let closing_enabled = closing.active()
-                            && gate_registry::selected(
-                                &publication_policy,
-                                workflow::Checkpoint::Publication,
-                            )?
-                            .iter()
-                            .any(|item| item.id == gate_registry::CLOSING_STATUS);
+                        let closing_enabled = closing_enabled(&run, &publication_policy)?;
                         if calls.is_empty() {
                             if text.trim().is_empty() {
                                 let continuations =
@@ -6612,7 +6710,7 @@ impl<
                                         &mut run,
                                         &task_sid,
                                         &visibility["settings"]["task_progress"],
-                                        closing_enabled,
+                                        early,
                                         output,
                                     )
                                     .await
@@ -6958,6 +7056,50 @@ struct StatusCall {
     entry_id: String,
     model: String,
     connection_owner_id: String,
+}
+
+/// How long the whole turn-end flag check may take. Shorter in tests, which wait for it.
+const EARLY_FLAG_DEADLINE: Duration = Duration::from_secs(if cfg!(feature = "test-support") {
+    5
+} else {
+    60
+});
+
+/// The flag check made before the lock: the flag, its activity rows, and the answered Run status
+/// calls, whose usage counts even when the flag does not.
+#[derive(Default)]
+struct EarlyFlag {
+    flag: Option<String>,
+    rows: Vec<Value>,
+    served: Vec<StatusCall>,
+}
+
+/// Task work a reply would leave undone: the reminder, the work named for the status, and the
+/// reminders used of those allowed.
+struct TasksLeft {
+    nudge: String,
+    left: String,
+    used: u64,
+    of: u64,
+}
+
+/// Whether the agent wants a Run status and the publication policy selects it.
+fn closing_enabled(run: &Value, policy: &workflow::Policy) -> Result<bool> {
+    let closing: gate_controls::AgentClosing =
+        serde_json::from_value(run["closing_settings"].clone()).unwrap_or_default();
+    Ok(closing.active()
+        && gate_registry::selected(policy, workflow::Checkpoint::Publication)?
+            .iter()
+            .any(|item| item.id == gate_registry::CLOSING_STATUS))
+}
+
+/// The message items of a reply.
+fn reply_messages(output: &[Value]) -> Vec<Value> {
+    output
+        .iter()
+        .filter(|item| item["type"] == "message")
+        .cloned()
+        .collect()
 }
 
 /// Shorter attempts an oversize fold summary gets before the run pauses.

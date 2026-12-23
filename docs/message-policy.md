@@ -66,6 +66,8 @@ is executed after a stop. What can still arrive is **text the model had written*
   printed as a `late` reply. Claude Code and Codex clients also list the tool calls the harness
   asked for, marked "not run". The server waits up to 20 seconds for it.
 - API models that do not stream have nothing to show.
+- **A whole reply** stopped while its run status was asked ([task-progress.md](task-progress.md)).
+  It counts for the day's usage; the ended run's own figures stay as they were at the stop.
 
 That text is saved as its own chat bubble (`chat` row `after_stop:<run>:<n>`, with
 `message_kind: "after_stop"`) labelled **"Completed after the stop request · not shown to the

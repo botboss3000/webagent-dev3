@@ -1551,9 +1551,44 @@ pub(crate) async fn late_single_tool_case(name: &str, action: &str, mutation: &s
 /// fixture assigns no Decision model) answering `verdict`. Returns the run and the model
 /// requests the guard made.
 pub(crate) async fn guarded_turn(verdict: &'static str) -> (App, Value, Vec<Value>) {
+    let turn = guarded_fixture(verdict, None).await;
+    running(&turn.app, &turn.id, "guard-first").await;
+    execute_run(
+        turn.app.clone(),
+        turn.id.clone(),
+        "guard-first".into(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let run = turn.app.run(&turn.id).await.unwrap();
+    let requests = turn.requests.lock().await.clone();
+    turn.server.abort();
+    (turn.app, run, requests)
+}
+
+/// A queued Auto-mode run for [`guarded_turn`] and what its model stub records.
+pub(crate) struct GuardedTurn {
+    pub(crate) _root: tempfile::TempDir,
+    pub(crate) app: App,
+    pub(crate) id: String,
+    /// The agent's critical call, as the model asks for it.
+    pub(crate) call: Value,
+    /// The guard's model requests.
+    pub(crate) requests: Arc<Mutex<Vec<Value>>>,
+    pub(crate) server: tokio::task::JoinHandle<()>,
+}
+
+/// Builds the turn. While the guard's question is open another step must get the loop's lock
+/// (else the question is answered with an error). With `stop`, the question cancels that
+/// token and is never answered.
+pub(crate) async fn guarded_fixture(
+    verdict: &'static str,
+    stop: Option<CancellationToken>,
+) -> GuardedTurn {
     use axum::routing::post;
 
-    let (_root, mut app) = fixture().await;
+    let (root, mut app) = fixture().await;
     enable_ability(&app, "self_editing").await;
     let mut settings = app.store.agent_abilities().await.unwrap();
     let revision = settings["revision"].as_u64().unwrap();
@@ -1571,16 +1606,24 @@ pub(crate) async fn guarded_turn(verdict: &'static str) -> (App, Value, Vec<Valu
         "name":"save_own_skill","arguments":args.to_string()});
     let guard_requests = Arc::new(Mutex::new(Vec::<Value>::new()));
     let agent_calls = Arc::new(Mutex::new(0usize));
-    let (captured, calls) = (guard_requests.clone(), agent_calls.clone());
+    let (captured, calls, asked) = (guard_requests.clone(), agent_calls.clone(), call.clone());
+    let gate = app.gate.clone();
     let mock = Router::new().route(
         "/responses",
         post(move |Json(body): Json<Value>| {
-            let (captured, calls, call) = (captured.clone(), calls.clone(), call.clone());
+            let (captured, calls, call) = (captured.clone(), calls.clone(), asked.clone());
+            let (gate, stop) = (gate.clone(), stop.clone());
             async move {
                 let output = if body.to_string().contains("You check one action") {
                     captured.lock().await.push(body);
+                    if let Some(stop) = stop {
+                        stop.cancel();
+                        std::future::pending::<()>().await;
+                    }
+                    let free = tokio::time::timeout(Duration::from_secs(3), gate.lock()).await;
+                    let text = if free.is_ok() { verdict } else { "lock held" };
                     json!([{"type":"message","role":"assistant",
-                        "content":[{"type":"output_text","text":verdict}]}])
+                        "content":[{"type":"output_text","text":text}]}])
                 } else {
                     let mut calls = calls.lock().await;
                     *calls += 1;
@@ -1629,17 +1672,12 @@ pub(crate) async fn guarded_turn(verdict: &'static str) -> (App, Value, Vec<Valu
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    running(&app, &id, "guard-first").await;
-    execute_run(
-        app.clone(),
-        id.clone(),
-        "guard-first".into(),
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    let run = app.run(&id).await.unwrap();
-    let requests = guard_requests.lock().await.clone();
-    server.abort();
-    (app, run, requests)
+    GuardedTurn {
+        _root: root,
+        app,
+        id,
+        call,
+        requests: guard_requests,
+        server,
+    }
 }

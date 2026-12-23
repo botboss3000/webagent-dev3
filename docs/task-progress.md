@@ -129,6 +129,10 @@ Run status model (which falls back to the System default) is asked for the flag 
 When neither answers, the reply gets the reminder. Agents with both the status flag and the note
 off have no flag check. Cases 1 and 3 (`needs_input`) raise the steward's `turn_needs_input` event.
 
+The flag check is made before the loop's lock is taken for the reply (`early_flag` in `run.rs`), so
+other chats go on meanwhile. It ends with Stop and after 60 seconds in all, and its answer counts
+only if the run is still the same running turn, not stopped, and still allowed its model.
+
 The full run status call (flag, note, suggestions) is made once, after publication, for the reply
 that really ends the run (`docs/context-assembly.md`).
 

@@ -2414,6 +2414,83 @@ async fn background_auto_reads_reauthorize_live_grants_without_inheriting_approv
     assert!(!background_tasks::permitted(&app, &task).await.unwrap());
 }
 
+/// A Stop while the guard's model is asked ends the question at once; the call stays unjudged
+/// and is not run.
+#[tokio::test]
+async fn a_stop_during_the_guard_question_drops_it() {
+    let cancel = CancellationToken::new();
+    let turn = guarded_fixture("requested u1", Some(cancel.clone())).await;
+    running(&turn.app, &turn.id, "guard-stop").await;
+    let step = execute_run(
+        turn.app.clone(),
+        turn.id.clone(),
+        "guard-stop".into(),
+        cancel,
+    );
+    tokio::time::timeout(TEST_TIMEOUT, step)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(turn.requests.lock().await.len(), 1);
+    let run = turn.app.run(&turn.id).await.unwrap();
+    assert!(run["pending"]["guard"].is_null(), "{}", run["pending"]);
+    assert_eq!(run["pending"]["state"], "requested");
+    turn.server.abort();
+}
+
+/// In a parallel turn the guard's answers are fetched first, without the lock and without
+/// starting any call; the repeated step then holds the critical call for the user.
+#[tokio::test]
+async fn a_parallel_turn_asks_the_guard_before_it_starts() {
+    let turn = guarded_fixture("not_requested none", None).await;
+    let (app, id) = (&turn.app, &turn.id);
+    let mut run = app.run(id).await.unwrap();
+    run["phase"] = json!("tools");
+    run["calls"] = json!([turn.call, {"type":"function_call","call_id":"time",
+        "name":"get_time","arguments":"{}"}]);
+    for call in run["calls"].as_array().unwrap().clone() {
+        run["input"].as_array_mut().unwrap().push(call);
+    }
+    app.save(&mut run).await.unwrap();
+    running(app, id, "guard-batch").await;
+    let policy = current_workflow_policy(app).await.unwrap();
+    let access = app
+        .store
+        .live_access(app.store.current_user_id(), "shared_default")
+        .await
+        .unwrap();
+    let cancel = CancellationToken::new();
+    for pass in 0..2 {
+        let guard = app.gate.lock().await;
+        let run = app.run(id).await.unwrap();
+        parallel_batch::execute_parallel_batch(
+            app,
+            id,
+            "guard-batch",
+            &cancel,
+            &policy,
+            &access,
+            run,
+            guard,
+        )
+        .await
+        .unwrap();
+        if pass == 0 {
+            let run = app.run(id).await.unwrap();
+            assert_eq!(run["guard_answers"].as_object().unwrap().len(), 1);
+            assert_eq!(run["status"], "running");
+            assert!(run["pending"].is_null());
+        }
+    }
+    assert_eq!(turn.requests.lock().await.len(), 1);
+    let run = app.run(id).await.unwrap();
+    assert_eq!(run["status"], "waiting_approval");
+    assert_eq!(run["pending"]["call_id"], "skill-call");
+    assert_eq!(run["pending"]["guard_hold"], true);
+    assert_eq!(run["pending"]["guard"]["verdict"], "not_requested");
+    turn.server.abort();
+}
+
 #[tokio::test]
 async fn the_critical_tool_guard_holds_an_unmatched_call_even_in_auto_mode() {
     let (_app, run, requests) = guarded_turn("unclear none").await;

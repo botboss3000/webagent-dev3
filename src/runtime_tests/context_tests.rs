@@ -1113,13 +1113,21 @@ async fn a_reply_with_task_work_left_is_reminded_twice_then_marked_incomplete() 
     let count = Arc::new(AtomicUsize::new(0));
     let bodies = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
     let (seen, kept) = (count.clone(), bodies.clone());
+    // Run status questions during which no other step could get the loop's lock.
+    let stalled = Arc::new(AtomicUsize::new(0));
+    let (blocked, gate) = (stalled.clone(), app.gate.clone());
     let mock = Router::new().route(
         "/responses",
         post(move |body: String| {
             let (seen, kept) = (seen.clone(), kept.clone());
+            let (blocked, gate) = (blocked.clone(), gate.clone());
             async move {
                 // Run status calls use their own `:closing` session; only replies are counted.
                 let text = if body.contains(":closing") {
+                    let free = tokio::time::timeout(Duration::from_secs(3), gate.lock()).await;
+                    if free.is_err() {
+                        blocked.fetch_add(1, Ordering::SeqCst);
+                    }
                     if body.contains("Which file") {
                         "flag: needs_input\nnote: Asked user"
                     } else {
@@ -1186,6 +1194,11 @@ async fn a_reply_with_task_work_left_is_reminded_twice_then_marked_incomplete() 
     }
     // A flag-only check before each reminder holds the plain-text question as needs_input.
     assert_eq!(count.load(Ordering::SeqCst), 4, "three calls, then one");
+    assert_eq!(
+        stalled.load(Ordering::SeqCst),
+        0,
+        "asked with the lock held"
+    );
     let bodies = bodies.lock().unwrap();
     // The reminder is a task_list_read row in that call's history (per-step guidance follows it).
     let last = |i: usize| bodies[i]["input"].to_string();
@@ -1522,6 +1535,109 @@ async fn a_finished_run_takes_its_note_from_the_run_status_model() {
     assert_eq!(run["closing"]["fallback"], false, "{run}");
     assert_eq!(closing.load(Ordering::SeqCst), 1, "{run}");
     server.abort();
+}
+
+/// A Stop while the turn-end check waits for the Run status model gets the loop's lock and ends
+/// the question; the reply the model had finished is still shown.
+#[tokio::test]
+async fn a_stop_during_the_status_question_still_shows_the_reply() {
+    let (_root, app, sid, id) = interrupted_status_question(true).await;
+    assert_eq!(app.run(&id).await.unwrap()["status"], "cancelled");
+    let (chat, _) = app.store.chat_snapshot(&sid).await.unwrap();
+    let shown = chat
+        .iter()
+        .find(|row| row["id"].as_str().unwrap_or("").starts_with("after_stop:"))
+        .expect("the finished reply is shown");
+    assert!(shown["content"].to_string().contains("Halfway there"));
+}
+
+/// A restart in the same moment keeps the finished reply in the run, so the model is not asked
+/// for it again.
+#[tokio::test]
+async fn a_restart_during_the_status_question_keeps_the_reply() {
+    let (_root, app, _, id) = interrupted_status_question(false).await;
+    let run = app.run(&id).await.unwrap();
+    assert!(run["input"].to_string().contains("Halfway there"));
+}
+
+/// Runs a turn that leaves a task step open until its Run status question, which is never
+/// answered, then presses Stop or (without `stop`) cancels the run as a restart does.
+async fn interrupted_status_question(stop: bool) -> (TempDir, App, String, String) {
+    use axum::{routing::post, Router};
+    let (root, mut app) = fixture().await;
+    let mut runtime: Value =
+        serde_json::from_slice(&std::fs::read(&app.runtime_path).unwrap()).unwrap();
+    runtime["workflow"]["modules"] = json!({"publication":["closing_status"]});
+    std::fs::write(&app.runtime_path, serde_json::to_vec(&runtime).unwrap()).unwrap();
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let asking = asked.clone();
+    let mock = Router::new().route(
+        "/responses",
+        post(move |body: String| {
+            let asking = asking.clone();
+            async move {
+                if body.contains(":closing") {
+                    asking.notify_one();
+                    std::future::pending::<()>().await;
+                }
+                let output = json!({"type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":"Halfway there"}]});
+                let event = json!({"type":"response.completed",
+                "response":{"status":"completed","output":[output]}});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {event}\n\n"),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock).await.unwrap();
+    });
+    app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+    let sid = conversation(&app).await;
+    let list = json!({"revision":1,"next_section":1,"sections":[{"id":"s1","title":"Release",
+        "origin":"user","status":"open","steps":[{"id":"s1.1","label":"Run the checks",
+        "status":"in_progress"}],"next_step":1}]});
+    app.store
+        .task_list_user_write(&sid, "seed", 0, &list, &json!(["s1 added"]), &json!({}))
+        .await
+        .unwrap();
+    let id = queued(&app, &sid).await;
+    running(&app, &id, "first").await;
+    let cancel = CancellationToken::new();
+    app.active.lock().await.insert(id.clone(), cancel.clone());
+    let step = tokio::spawn(execute_run(
+        app.clone(),
+        id.clone(),
+        "first".into(),
+        cancel.clone(),
+    ));
+    tokio::time::timeout(TEST_TIMEOUT, asked.notified())
+        .await
+        .unwrap();
+    if stop {
+        let stopped = command(
+            State(app.clone()),
+            Path((id.clone(), "cancel".into())),
+            Json(json!({"client_request_id":"stop-status"})),
+        );
+        let _ = tokio::time::timeout(TEST_TIMEOUT, stopped)
+            .await
+            .unwrap()
+            .unwrap();
+    } else {
+        cancel.cancel();
+    }
+    tokio::time::timeout(TEST_TIMEOUT, step)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    server.abort();
+    (root, app, sid, id)
 }
 
 /// A Run status answer the model gave before the step ran out of time keeps its usage, once,
