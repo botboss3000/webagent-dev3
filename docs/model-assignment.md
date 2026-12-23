@@ -51,7 +51,7 @@ only moved by marking another model, and a model holding one cannot be removed w
 text model could take it. The Decision default is optional: it is marked only on decision
 models and may be unchecked; the Model page marks the first decision model added to a roster with
 no other decision model. When one model holds both the Modes and System defaults and the roster has
-a cheaper text model (by its reference price, else the published price), the Model page names it as a
+a cheaper text model (by the provider's published price), the Model page names it as a
 possible System default after a save; it never moves the default itself. Publish is refused while either default does not name a text model of
 the roster (`ModesDefaultMissing`, `SystemDefaultMissing` in `publish_problems`). The
 retired `system` role below is unrelated to the System default. When a saved roster loads,

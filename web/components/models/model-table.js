@@ -1989,7 +1989,7 @@ export function mountModelTable(host, opts = {}) {
   const roleCapable = (p, cap) => cap === 'decision' ? !!p.decision_capable : p.text_capable !== false;
   // #384: when one model holds both the Modes and System defaults and the roster has other text
   // models, name the cheapest of them as a possible System default. Only a suggestion: no role
-  // changes. Prices are the row's own reference price, else the provider's published price.
+  // changes. Prices are the provider's published price (v3 rows carry no own price).
   async function suggestCheaperSystemDefault() {
     const id = String(S.roleAssignments.system_default || '');
     if (!id || id !== String(S.roleAssignments.standard || '')) return;
@@ -1997,8 +1997,6 @@ export function mountModelTable(host, opts = {}) {
     const current = text.find(row => String(row.entry_id) === id);
     if (!current || text.length < 2) return;
     const price = async (row) => {
-      const own = numericCost(row.reference_cost_input);
-      if (own != null) return own + (numericCost(row.reference_cost_output) || 0);
       const key = `${row.provider || ''}|${row.model || ''}`;
       try { metaCache[key] ??= await fetchModelInfo(row.model, row.provider); } catch { return null; }
       const meta = metaCache[key] || {};
