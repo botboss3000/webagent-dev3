@@ -8393,14 +8393,16 @@ class Broker:
     def _release_held(self,job,owners=None):
         """Why a queued release must not start yet, else None (12-21): a pending install's hold, or another task's broker
         install that is live and uncommitted - its own release publishes first (page and plugin releases too), while
-        that release is queued or running or within install_release_grace_seconds of the install (its owner finishing)."""
+        that release is queued or running or within install_release_grace_seconds of the install (its owner finishing).
+        An install owner waits only for the installs below its own (oldest first): waiting for a newer one too made two
+        stacked installs' releases wait for each other and stopped the whole queue (12-23)."""
         task=job.get("task_id") or next((v["task_id"] for v in self.work.values() if v.get("job_id")==job["job_id"]),None)
         hold=self._install_hold()
         if hold is not None and task!=hold:
             return "broker install pending (task "+str(hold)+"): new releases wait so the install finds a gap"
         grace=float(CONFIG.get("scheduler",{}).get("install_release_grace_seconds",300))
         for owner,at in (self._install_owner_times() if owners is None else owners):
-            if owner==task:continue
+            if owner==task:break
             own=[j for j in self.jobs.values() if j.get("task_id")==owner and j.get("operation")in RELEASE_OPERATIONS and j.get("status")in("queued","running")]
             if own:
                 return "waits for the release of task "+owner+", whose broker install is live and uncommitted (its bytes are untested until it commits)"

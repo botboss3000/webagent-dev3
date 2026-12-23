@@ -58,6 +58,16 @@ class InstallHoldTests(unittest.TestCase):
         fake=broker(jobs={"r":{"task_id":"owner-task","operation":"plugin_deploy","status":"queued"}},owners=(("owner-task",now-3600),))
         self.assertIn("owner-task",host.Broker._release_held(fake,{"job_id":"j","task_id":"page-task"}))
         self.assertIsNone(host.Broker._release_held(fake,{"job_id":"r","task_id":"owner-task"}))
+    def test_stacked_install_owners_release_oldest_first_and_never_wait_for_each_other(self):
+        """12-23: two installs, both releases queued: each waited for the other and the whole queue stopped."""
+        now=time.time()
+        jobs={k:{"job_id":k,"task_id":k+"-task","operation":"host_service_deploy","status":"queued"}for k in("old","new")}
+        fake=broker(jobs=jobs,owners=(("old-task",now-900),("new-task",now-60)))
+        self.assertIsNone(host.Broker._release_held(fake,jobs["old"]))
+        self.assertIn("old-task",host.Broker._release_held(fake,jobs["new"]))
+        self.assertIn("old-task",host.Broker._release_held(fake,{"job_id":"j","task_id":"page-task"}))
+        del jobs["old"]
+        self.assertIsNone(host.Broker._release_held(fake,jobs["new"]))
     def test_the_install_owners_release_of_any_kind_goes_first(self):
         first={"owner-task"}
         older={"operation":"ui_deploy","task_id":"page-task","created_at":1}
