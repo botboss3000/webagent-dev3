@@ -5247,6 +5247,35 @@ def dashboard_mark(job):
             bool(job.get("bump_request")))
 
 
+# README "Broker failures": what the app's issue intake files. Release failures on the broker's own side only:
+# never compile, test, check or audit results, and no message text.
+BROKER_FAILURE_KINDS = ("contract", "input-drift", "authority", "dependency")
+BROKER_FAILURES_KEEP = 20
+
+
+def broker_failures(jobs, start_file=None):
+    """{"starts": recovered start-failure runs, "releases": newest broker-side release failures}, both bounded."""
+    path = Path(start_file or Path(CONFIG["runtime_root"]) / "start-failures.json")
+    try:
+        record = json.loads(path.read_bytes()[:256 * 1024])
+        starts = [{"id": int(row["id"]), "count": int(row["count"]), "first_at": float(row["first_at"]),
+                   "last_at": float(row["last_at"]), "recovered_at": float(row["recovered_at"]),
+                   "kinds": {str(k)[:160]: int(v) for k, v in list((row.get("kinds") or {}).items())[:9]}}
+                  for row in (record.get("recovered") or [])[-BROKER_FAILURES_KEEP:]]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        starts = []
+    releases = []
+    for job in sorted(jobs, key=lambda row: row.get("finished_at") or row.get("created_at") or 0, reverse=True):
+        if (job.get("operation") in (None, "check") or job.get("status") != "failed"
+                or job.get("failure_kind") not in BROKER_FAILURE_KINDS or "audit" in str(job.get("reason") or "")):
+            continue
+        releases.append({"job_id": job["job_id"], "operation": job["operation"], "phase": str(job.get("phase") or "")[:60],
+                         "kind": job["failure_kind"], "finished_at": job.get("finished_at")})
+        if len(releases) >= BROKER_FAILURES_KEEP:
+            break
+    return {"starts": starts, "releases": releases}
+
+
 def dashboard_index_row(view):
     """One light row of the older-releases index: identity, state, times, names and the first line of its reason."""
     reason = next((line.strip() for line in str(view.get("reason") or "").splitlines() if line.strip()), "")
@@ -8441,6 +8470,7 @@ class Broker:
                 for row in (scheduler_rows or {}).get("tasks", []) if isinstance(scheduler_rows, dict) else []:
                     row["last_activity_at"] = by_task.get(row.get("label"), {}).get("last_activity_at")
                 steward = dashboard_steward(self.steward_card())
+                failures = broker_failures(list(self.jobs.values()))
             containers = {}
             for role, target in zip(("api", "loop"), TARGETS):
                 try:
@@ -8453,6 +8483,7 @@ class Broker:
             value = {"source_git": source_status_snapshot(CONFIG["checkout_root"]),
                      "leftovers": leftovers, "leftover_total": len(leftovers), "leftover_policy": policy,
                      "archived_tasks": self._stale_archives(),
+                     "broker_failures": failures,
                      "jobs": jobs, "older": older, "busy": busy, "queue_hold": queue_hold, "parked": parked, "now": time.time(),
                      "containers": containers, "synchronization": self._dashboard_sync(release_id),
                      "scheduler": scheduler_rows, "steward": steward,
@@ -14177,6 +14208,10 @@ class Broker:
             if task=="check"and profile not in("default","live"):raise ValueError("then_release needs check=check with the default or live profile")
             if task=="combined"and not any(part in("compile:default","compile:live")for part in parts or()):
                 raise ValueError("then_release with check=combined needs a compile:default or compile:live part")
+            # #399: finish --if-checked also needs a passed compile:core part; refuse now, not after the whole check ran.
+            if task=="combined"and "compile:core"not in(parts or()):
+                raise ValueError("then_release with check=combined needs a compile:core part too (the release runs the core-features "
+                                 "check and finish --if-checked refuses evidence without it): add --part compile:core")
             if task=="ui_test"and "ui_tests"in args:raise ValueError("then_release needs a full check=ui_test, without ui_tests")
         # The finish the broker sends carries what the caller's own finish would: the app's server-side user intent
         # for the build audit, and the cited requests and stage part. Finish validates them when it runs.

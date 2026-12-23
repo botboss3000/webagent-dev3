@@ -3589,3 +3589,23 @@ points to `status` with no arguments. `status` itself with such a `broker_id` re
 same read-only `other` row as `status task_id` (#308). The refusal keeps its "Unknown
 Broker ID" prefix: App Default Save reads it as "task gone". Code:
 `broker_arguments` and `unknown_broker_id` in `host.py` (#94).
+
+## Broker failures
+
+What the app's issue intake files about the broker itself (brief 11, 12-22). Both are in the `v3_build_dashboard`
+answer as `broker_failures`, the read the app's alert watch already makes; no message text is kept.
+
+- `starts`: start failures. The root supervisor (`install.py` `_supervisor`) counts every start that fails before
+  readiness, except a requested stop, in `runtime/build/start-failures.json` (root-owned, 0644). The count, first and last
+  time, and kinds go there: `"<ExceptionType> at <file>:<line> (broker|supervisor)"`, at most 8, the rest as `other`.
+  For "broker exited during startup" the kind comes from the child's last traceback in `broker-error.log`, read
+  before the next start truncates it. At the next good start the pending count becomes one row of `recovered`
+  (newest 20, `id` = first failure time in whole seconds). The dashboard shows the recovered rows.
+- `releases`: the newest 20 release jobs (not checks) that failed on the broker's own side: `failure_kind`
+  `contract`, `input-drift`, `authority` or `dependency`, except audit holds. Each row is `job_id`, `operation`, `phase`,
+  `kind` and `finished_at`, taken from the job registry. Compile and test failures are the author's own and are not listed.
+
+`buildctl monitor` shows the board notes already open when it first follows a job ("already open: ...") and does not
+wake on them. A note wake says that the job is still running and that the wake is not its outcome (12-22: three monitors
+exited on old install notices while their releases ran). A check with `then_release` and `check=combined` must have a
+`compile:core` part. It is refused at request time (#399), so it never runs to the end and is refused afterwards.

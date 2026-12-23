@@ -561,6 +561,7 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
     def show(progress):
         print(status_line(progress) + "\n\n" + stage_table(progress), flush=True)
     held, quiet, following_check = None, 0, False
+    first_read = True
     while True:
         if job_id is None:
             task = own_task(task_id, request)
@@ -640,6 +641,16 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
                    "stalled": (saved or {}).get("stalled", []),
                    "notes_seen": (saved or {}).get("notes_seen", []),
                    "queue_notice_next": (saved or {}).get("queue_notice_next", 600)}
+        if first_read and (saved is None or saved.get("job_id") != job_id):
+            # Notes already on the board when this job is first followed are shown, not woken on: they were posted
+            # before it (12-22: fix 10's own install notices and another task's stopped-check note ended three
+            # monitors while their releases ran). The --notes watcher and the board still carry them.
+            for entry in (progress.get("notes") or []) + (progress.get("wait_cycles") or []):
+                seen_id = entry["id"] if "id" in entry else "cycle:" + entry.get("job_id", "")
+                if seen_id not in current["notes_seen"]:
+                    print("already open: " + board_line(entry, task_id))
+                    current["notes_seen"].append(seen_id)
+        first_read = False
         if saved is None or saved.get("job_id") != job_id:
             saved = current;save(current);show(progress)
         merge_wait = bool(progress.get("merge_quiet"))
@@ -668,7 +679,9 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
             for entry in fresh:
                 print(board_line(entry, task_id))
                 current["notes_seen"].append(entry["id"] if "id" in entry else "cycle:" + entry.get("job_id", ""))
-            saved = current;save(current);show(progress);return DECISION_EXIT
+            saved = current;save(current);show(progress)
+            print(f"job {job_id} is still {status}: this wake is a board note, not its outcome; answer if needed, then relaunch the monitor", flush=True)
+            return DECISION_EXIT
         if merge_wait:
             pause(POLL_SECONDS);continue
         for stage in progress.get("running_stages", []):

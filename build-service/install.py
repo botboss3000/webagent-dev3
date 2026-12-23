@@ -24,6 +24,7 @@ import threading
 import subprocess
 import sys
 import time
+import traceback
 import uuid
 import sqlite3
 import tempfile
@@ -569,6 +570,86 @@ def startup_ready_seconds(config):
     return config.get("scheduler", {}).get("startup_ready_seconds", 90)
 
 
+# Start failures for the app's issue intake (README "Broker failures"): content-free, root-owned, world-readable so
+# the broker (service account) can show it; no message text, only exception types and code locations.
+START_FAILURES = "start-failures.json"
+START_FAILURES_KEEP = 20
+
+
+def _read_tail(parent, name, limit):
+    """The last `limit` bytes of a root-owned regular file in parent, or b"" when it is missing or not ours."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+    except FileNotFoundError:
+        return b""
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or PRIVILEGES.owner(info) != 0:
+            return b""
+        os.lseek(fd, max(0, info.st_size - limit), os.SEEK_SET)
+        return os.read(fd, limit)
+    finally:
+        os.close(fd)
+
+
+def start_failure_kind(error, child_log=b""):
+    """'<ExceptionType> at <file>:<line> (broker|supervisor)', or a fixed phrase; never message text."""
+    reason = str(error)
+    if isinstance(error, RuntimeError) and reason == "broker exited during startup":
+        text = child_log.decode("utf-8", "replace").rsplit("Traceback (most recent call last):", 1)
+        block = text[-1] if len(text) == 2 else ""
+        frames = list(re.finditer(r'File "([^"]+)", line (\d+)', block))
+        # The exception line is the first unindented line after the last frame; later lines may be message text.
+        after = block[frames[-1].end():] if frames else ""
+        kind = re.search(r"^([A-Za-z_][\w.]*)(?::|$)", after, re.M)
+        if frames and kind:
+            return kind.group(1)[-60:] + " at " + Path(frames[-1].group(1)).name[:60] + ":" + frames[-1].group(2) + " (broker)"
+        return "broker exited during startup without a traceback"
+    if isinstance(error, RuntimeError) and reason.startswith("broker did not become ready"):
+        return "broker did not become ready in time"
+    frames = traceback.extract_tb(error.__traceback__) if error.__traceback__ else []
+    where = " at " + Path(frames[-1].filename).name[:60] + ":" + str(frames[-1].lineno) if frames else ""
+    return type(error).__name__[:60] + where + " (supervisor)"
+
+
+def _start_record(runtime):
+    try:
+        value = json.loads(_read_tail(runtime, START_FAILURES, 256 * 1024) or b"{}")
+    except ValueError:
+        value = {}
+    if not isinstance(value, dict):
+        value = {}
+    pending = value.get("pending") if isinstance(value.get("pending"), dict) else None
+    recovered = [row for row in value.get("recovered") or [] if isinstance(row, dict)]
+    return {"pending": pending, "recovered": recovered[-START_FAILURES_KEEP:]}
+
+
+def record_start_failure(runtime, kind, now=None):
+    """Count one failed start since the last good one (at most 8 kinds; the rest count as other)."""
+    now = time.time() if now is None else now
+    value = _start_record(runtime)
+    pending = value["pending"] or {"count": 0, "first_at": now, "kinds": {}}
+    pending["count"] = int(pending.get("count", 0)) + 1
+    pending["last_at"] = now
+    kinds = pending.setdefault("kinds", {})
+    key = kind if kind in kinds or len(kinds) < 8 else "other"
+    kinds[key] = int(kinds.get(key, 0)) + 1
+    value["pending"] = pending
+    publish(runtime, START_FAILURES, json.dumps(value, sort_keys=True).encode(), 0o644)
+
+
+def record_start_success(runtime, now=None):
+    """At a good start, move the pending failures (if any) to the bounded recovered list."""
+    value = _start_record(runtime)
+    pending = value["pending"]
+    if not pending:
+        return
+    row = {**pending, "id": int(pending.get("first_at", 0)), "recovered_at": time.time() if now is None else now}
+    value["recovered"] = (value["recovered"] + [row])[-START_FAILURES_KEEP:]
+    value["pending"] = None
+    publish(runtime, START_FAILURES, json.dumps(value, sort_keys=True).encode(), 0o644)
+
+
 def _supervisor(service, ready):
     _COPY_STOP.clear()
     stopping = False
@@ -595,6 +676,7 @@ def _supervisor(service, ready):
     snapshot_listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     resource_listener = socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
     snapshot_stopping = threading.Event()
+    started = False
     try:
         # Bind through a retained directory descriptor, not a mutable path.
         sockname = "/proc/self/fd/" + str(runtime) + "/build.sock"
@@ -671,6 +753,11 @@ def _supervisor(service, ready):
         else:
             raise RuntimeError("broker did not become ready within " + str(ready_seconds) + " seconds (scheduler startup_ready_seconds)")
         publish(runtime, "ready.json", json.dumps({"ready": True, "supervisor_pid": os.getpid(), "broker_pid": child}).encode())
+        try:
+            record_start_success(runtime)
+        except Exception:  # noqa: BLE001 - the record never stops a good start
+            pass
+        started = True
         os.write(ready, b"ready\n")
         os.close(ready)
         ready = None
@@ -685,6 +772,15 @@ def _supervisor(service, ready):
                 if stopping:
                     break
                 time.sleep(.1)
+    except BaseException as error:
+        # A start that failed before readiness (not a stop asked for): counted for the app's issue intake. The child's
+        # traceback is read now, before the next start truncates broker-error.log.
+        if not started and not stopping:
+            try:
+                record_start_failure(runtime, start_failure_kind(error, _read_tail(runtime, "broker-error.log", 65536)))
+            except Exception:  # noqa: BLE001
+                pass
+        raise
     finally:
         if child:
             try:

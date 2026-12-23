@@ -71,6 +71,20 @@ class ThenReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "only together with then_release"):
             self.check(item, check="test", intent={"raw_messages": []})
 
+    def test_a_combined_check_without_compile_core_is_refused_at_request_time(self):
+        """#399 (12-22 check fd57c780): accepted, then refused by finish after the whole check ran."""
+        item = self.begin("then-release-core")
+        self.write(item, "README.md", "core\n")
+        enabled = patch.object(self.broker.resources, "enabled", True)
+        enabled.start()
+        self.addCleanup(enabled.stop)
+        with self.assertRaisesRegex(ValueError, "needs a compile:core part too"):
+            self.check(item, check="combined", parts=["compile:default", "test:administration"], then_release=True)
+        self.assertNotIn("then_release", item)
+        self.broker.pool = qm.Recorder()
+        result = self.check(item, check="combined", parts=["compile:default", "compile:core"], then_release=True)
+        self.assertEqual(result["job_id"], item["then_release"]["check"])
+
     def test_the_request_records_the_intent_and_freezes_the_draft(self):
         item = self.begin("then-release-freeze")
         self.write(item, "README.md", "freeze\n")

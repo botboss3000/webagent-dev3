@@ -476,8 +476,9 @@ class MonitorTests(unittest.TestCase):
         note = {"id": "n1", "from_task": "other-task", "session": "Fix login", "author": "t480/codex", "verified": True, "text": "I need module:broker"}
         cycle = {"job_id": "575893ae-0000", "task_id": "holder-task", "text": "Wait cycle: task-1 is queued behind other-task"}
         queued = self.progress(status="queued", job_seconds=5, notes=[note])
-        code, out = self.run_monitor([queued], task="task-1")
+        code, out = self.run_monitor([self.progress(status="queued", job_seconds=5), queued], task="task-1")
         self.assertEqual(code, 4)
+        self.assertIn("job job-1 is still queued: this wake is a board note, not its outcome", out)
         self.assertIn('note n1 from other-task (session "Fix login", t480/codex): I need module:broker', out)
         self.assertIn(' note task-1 "your reply" --to other-task', out)  # the exact answer, from this task
         code, out = self.run_monitor([dict(queued, wait_cycles=[cycle])], task="task-1")
@@ -492,13 +493,22 @@ class MonitorTests(unittest.TestCase):
         note = {"id": "n2", "from_task": "other-task", "session": "s", "author": "o", "text": "ping"}
         own = {"id": "n3", "from_task": "task-1", "session": "s", "author": "o", "text": "mine"}
         queued = self.progress(status="queued", job_seconds=5, notes=[note, own])
-        code, out = self.run_monitor([queued], task="task-1")
+        code, out = self.run_monitor([self.progress(status="queued", job_seconds=5), queued], task="task-1")
         self.assertEqual(code, 4);self.assertIn("ping", out);self.assertNotIn("mine", out)
         moved = self.progress(running=[{"stage": "dependencies", "id": "1", "seconds": 1}], notes=[note, own])
         code, _ = self.run_monitor([moved], task="task-1")
         self.assertEqual(code, 3)  # the stage change wakes; its save keeps the shown note
         code, _ = self.run_monitor([moved, self.progress(status="failed", notes=[note])], task="task-1")
         self.assertEqual(code, 1)  # the note does not wake again
+
+    def test_notes_open_before_the_job_is_followed_are_shown_without_waking(self):
+        """12-22 (fix 10 c7791489, fix 9 461939af, 8b 0d28dda7): the broker's earlier install notices were on the board
+        when the monitor first read the running release, and it exited at once. They are shown, not woken on."""
+        old = {"id": "n9", "from_task": None, "session": "unknown", "author": "broker", "text": "your broker install is live"}
+        running = self.progress(running=[{"stage": "broker tests", "id": "3", "seconds": 1}], notes=[old])
+        code, out = self.run_monitor([running, running, self.progress(status="failed", notes=[old])], task="task-1")
+        self.assertEqual(code, 1)  # the outcome, not the old note
+        self.assertIn("already open: note n9", out)
 
     def test_status_line_between_stages_and_short_time_left(self):
         between = self.progress(finished=[{"stage": "compile tests", "id": "2", "seconds": 60}], remaining_seconds=[20, 40])
