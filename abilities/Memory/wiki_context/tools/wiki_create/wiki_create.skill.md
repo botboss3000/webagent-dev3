@@ -35,7 +35,7 @@ team", a pasted document or a long explanation):
      names, related component names, and 2–4 questions the article answers
      ("how do I deploy a change"). These are what let differently worded
      searches find it.
-5. Leave `status` as `draft` (visible to staff only) unless the user asks to
+5. Leave `status` as `draft` (visible to app administrators only) unless the user asks to
    publish. Never publish credentials, personal data or internal-only details.
 6. Report back: each article's title and slug, created or updated, its status,
    and anything you left out or need the user to confirm.

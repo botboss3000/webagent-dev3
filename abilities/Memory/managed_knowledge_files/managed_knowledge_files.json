@@ -8,8 +8,8 @@
   "placeholder": false,
   "readiness": "ready",
   "config": {},
-  "migration_note": "Compiled Rust adapter storing text files in the agent plane. Staff (owner or member) save and delete; any permitted session reads. No binary/PDF extraction or automatic recall yet. Deployment requires rebuilding both API and loop.",
-  "skill_summary": "Search and read the agent's staff-maintained knowledge files; staff can save or delete them.",
+  "migration_note": "Compiled Rust adapter storing text files in the agent plane. The owner and appointed agent administrators save and delete; any permitted session reads. No binary/PDF extraction or automatic recall yet. Deployment requires rebuilding both API and loop.",
+  "skill_summary": "Search and read the agent's knowledge files kept by the agent's owner; the owner and appointed agent administrators can save or delete them.",
   "owner_tier": [
     "free",
     "administrator"

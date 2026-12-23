@@ -30,7 +30,6 @@ async fn run(
 ) -> std::result::Result<Value, ApiError> {
     let viewer = wiki::Viewer {
         administrator,
-        staff: administrator,
         actor: user,
     };
     // The request's own fields are not the operation's arguments, which refuse unknown ones.

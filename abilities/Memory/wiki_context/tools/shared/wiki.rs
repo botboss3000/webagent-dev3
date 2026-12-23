@@ -7,7 +7,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 use webagent_abilities::tool_arguments::read;
-use webagent_access::Relationship;
 use webagent_host_core::{now, StoreCore};
 
 #[path = "../wiki_backlinks/wiki_backlinks.rs"]
@@ -189,14 +188,27 @@ async fn save(store: &StoreCore, article: &Value) -> Result<()> {
     store.put(&format!("{ARTICLES}{slug}"), article).await
 }
 
-/// Who is asking. Only administrators write; staff also see drafts and history.
+/// Who is asking. Only app administrators write, and only they see drafts, deleted articles
+/// and history; everyone else (an agent's owner and members included) sees published articles.
 pub struct Viewer<'a> {
     pub administrator: bool,
-    pub staff: bool,
     pub actor: &'a str,
 }
 
-/// Runs one Wiki tool. Reads hide drafts from non-staff; writes need an app administrator.
+/// Whether a person sees drafts, deleted articles and history: only an app administrator. An
+/// agent's owner or member is not one, whatever their relationship to the agent.
+fn sees_internal(principal: &webagent_access::Principal) -> bool {
+    principal.administrator()
+}
+
+/// Whether `article` shows to a viewer: published and not deleted, or any undeleted article for
+/// an app administrator.
+fn visible_to(article: &Value, administrator: bool) -> bool {
+    article["deleted"] != true && (administrator || article["status"] == "published")
+}
+
+/// Runs one Wiki tool. Reads hide drafts from everyone but app administrators; writes need an app
+/// administrator.
 ///
 /// A build-time boundary (`webagent_boundary::future`): with `dev-boundaries` on, the body is
 /// compiled once, here, not again in every crate that awaits it; off (stable), it is the
@@ -225,15 +237,10 @@ async fn execute_body(
         .to_owned();
     // The actor is the real participant, not a shared chat's owner.
     let access = host.session_access(call.sid, &agent).await?;
-    let administrator = access.principal.administrator();
-    let staff = administrator
-        || matches!(
-            access.relationship,
-            Relationship::Owner | Relationship::Member
-        );
+    // Drafts, history and deleted articles are the installation's, so only app administrators
+    // see them, as on the Wiki pages (src/api/wiki.rs); an agent's owner or members do not.
     let viewer = Viewer {
-        administrator,
-        staff,
+        administrator: sees_internal(&access.principal),
         actor: host.actor(),
     };
     // The application plane is shared by every caller's store view.
@@ -257,12 +264,12 @@ pub async fn operate(
             json!({"status":"denied","output":"Only app administrators can change the server Wiki"}),
         );
     }
-    let staff = viewer.staff || viewer.administrator;
+    let administrator = viewer.administrator;
     // shortcut: every call decodes all articles; fine to ~1000 articles, index if it grows.
     let all = store.list(ARTICLES).await?;
     let visible: Vec<&Value> = all
         .iter()
-        .filter(|a| a["deleted"] != true && (staff || a["status"] == "published"))
+        .filter(|a| visible_to(a, administrator))
         .collect();
     let stored = |slug: &str| all.iter().find(|a| a["slug"] == slug);
     let actor = viewer.actor;
@@ -271,8 +278,10 @@ pub async fn operate(
         "wiki_list" => wiki_list::run(args, &visible)?,
         "wiki_get" => wiki_get::run(args, &visible)?,
         "wiki_backlinks" => wiki_backlinks::run(args, &visible)?,
-        "wiki_history" | "wiki_get_revision" if !staff => {
-            return Ok(json!({"status":"denied","output":"Wiki history needs staff access"}));
+        "wiki_history" | "wiki_get_revision" if !administrator => {
+            return Ok(
+                json!({"status":"denied","output":"Wiki history is for app administrators"}),
+            );
         }
         "wiki_history" => wiki_history::run(store, args, &all).await?,
         "wiki_get_revision" => wiki_get_revision::run(store, args).await?,

@@ -1,10 +1,10 @@
 //! Agent-owned text knowledge files (menus, price lists, policies, FAQs).
-//! Staff save and delete; every session of the agent can list, search and read.
+//! The owner and appointed agent administrators save and delete; every session of the agent can
+//! list, search and read.
 use crate::{Call, NativeHost};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
-use webagent_access::Relationship;
 
 #[path = "../knowledge_file_delete/knowledge_file_delete.rs"]
 mod knowledge_file_delete;
@@ -61,6 +61,12 @@ pub fn execute<'a>(
     webagent_boundary::future(execute_body(host, call, name, args, cancel))
 }
 
+/// Whether knowledge files may be changed at capability level `level` (`None`: unreadable):
+/// only the `operator` level, held by the agent's owner and appointed agent administrators.
+fn writes_allowed(level: Option<&str>) -> bool {
+    level == Some("operator")
+}
+
 async fn execute_body(
     host: &dyn NativeHost,
     call: Call<'_>,
@@ -74,13 +80,20 @@ async fn execute_body(
         .unwrap_or("shared_default")
         .to_owned();
     let actor = host.actor().to_owned();
+    // Writes only for the agent's owner and appointed agent administrators (capability level
+    // `operator`), read when the call runs; a plain or app-login member, a visitor and an
+    // unreadable level are refused. Reads stay open: the agent answers its users from these files.
     if !crate::is_read(name)
-        && !matches!(
-            host.relationship(call.sid, &agent).await?,
-            Relationship::Owner | Relationship::Member
+        && !writes_allowed(
+            host.capability_level(call.sid, &agent)
+                .await
+                .ok()
+                .as_deref(),
         )
     {
-        return Ok(json!({"status":"denied","output":"Staff access required"}));
+        return Ok(
+            json!({"status":"denied","output":"This tool is not available to you in this chat."}),
+        );
     }
     let store = host.agent_store(&agent).await?;
     let prefix = format!("agent:{agent}:knowledge:");

@@ -1,7 +1,7 @@
 //! Deterministic model fixtures exercise admission independently of LLM judgment quality.
-use crate::store::session::ChatSessionStoreExt;
-use crate::store::participation::ParticipationStoreExt;
 use super::*;
+use crate::store::participation::ParticipationStoreExt;
+use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
 use axum::{routing::post, Json, Router};
 async fn settings(app: &App, enabled: bool) {
@@ -465,4 +465,114 @@ async fn staff_messages_skip_review_unless_staff_review_is_on() {
     let sent = submit(&app, &sid, "staff", "List the newest visitor messages.").await;
     assert!(sent["run_id"].is_string());
     assert!(sent["review_id"].is_null());
+}
+#[tokio::test]
+/// #455: with review on and staff review off, a member the owner added by hand skips review,
+/// and a member who only has an app login is reviewed like a visitor.
+async fn only_hand_added_members_skip_review() {
+    use tower::ServiceExt;
+    use webagent_access_host_storage::AccessRepositoryStore;
+    use webagent_accounts_host::AccountsStore;
+    let (_root, app) = crate::runtime_tests::fixture().await;
+    staff_settings(&app, true, false).await;
+    // Signed-in accounts join the agent as members by app login.
+    let store = app.store.for_agent("shared_default").await.unwrap();
+    let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")
+        .fetch_one(&store.agent_pool)
+        .await
+        .unwrap();
+    let mut metadata = store.unseal(&raw).unwrap();
+    metadata["member_access"] = json!({"app_login_members": true});
+    sqlx::query("UPDATE agents SET metadata=? WHERE id='shared_default'")
+        .bind(store.seal_agent(&metadata).unwrap())
+        .execute(&store.agent_pool)
+        .await
+        .unwrap();
+    let account = |name: &'static str| {
+        let app = app.clone();
+        async move {
+            let created = app
+                .store
+                .create_user_account(name, "fixture-long-password-hash")
+                .await
+                .unwrap();
+            let id = created["user_id"].as_str().unwrap().to_owned();
+            app.store
+                .update_account_access(&id, 1, crate::access::AccountStatus::Active, "free")
+                .await
+                .unwrap();
+            id
+        }
+    };
+    let by_hand = account("review-hand-added").await;
+    let by_login = account("review-app-login").await;
+    app.store
+        .assign_agent_membership(
+            "admin",
+            &by_hand,
+            "shared_default",
+            crate::access::Relationship::Member,
+            false,
+            0,
+        )
+        .await
+        .unwrap();
+    let router = crate::router(app.clone());
+    let call = |user: String, method: &'static str, url: String, body: Value| {
+        let (app, router) = (app.clone(), router.clone());
+        async move {
+            let stored = app.store.account_by_id(&user).await.unwrap().unwrap();
+            let token = crate::uuid();
+            app.store
+                .put(
+                    &format!("auth:{}", crate::digest(&json!(token))),
+                    &json!({"user_id":user,"csrf":"fixture","expires":crate::now()+3600,
+                        "generation":stored["generation"]}),
+                )
+                .await
+                .unwrap();
+            let request = axum::http::Request::builder()
+                .method(method)
+                .uri(url)
+                .header("cookie", format!("v3_session={token}"))
+                .header("content-type", "application/json")
+                .header("x-csrf-token", "fixture")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            (
+                status,
+                serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+            )
+        }
+    };
+    let mut admitted = Vec::new();
+    for user in [&by_hand, &by_login] {
+        let (status, created) = call(
+            user.clone(),
+            "POST",
+            "/api/v3/sessions".into(),
+            json!({"client_request_id":uuid(),"agent_id":"shared_default"}),
+        )
+        .await;
+        assert!(status.is_success(), "{status} {created}");
+        let sid = created["id"].as_str().unwrap().to_owned();
+        let (status, sent) = call(
+            user.clone(),
+            "POST",
+            format!("/api/v3/sessions/{sid}/messages"),
+            json!({"client_message_id":uuid(),"text":"Do you have this jacket in medium?"}),
+        )
+        .await;
+        assert!(status.is_success(), "{status} {sent}");
+        admitted.push(sent);
+    }
+    // Added by hand: a run starts at once, no review.
+    assert!(admitted[0]["review_id"].is_null(), "{}", admitted[0]);
+    // App login only: the message waits for review.
+    assert!(admitted[1]["review_id"].is_string(), "{}", admitted[1]);
 }

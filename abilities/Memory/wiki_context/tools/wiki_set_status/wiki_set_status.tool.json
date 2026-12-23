@@ -1,6 +1,6 @@
 {
   "name": "wiki_set_status",
-  "description": "App administrators only. Publish an article (published: visible to visitors) or make it internal (draft: staff only).",
+  "description": "App administrators only. Publish an article (published: visible to visitors) or make it internal (draft: app administrators only).",
   "effect": "write",
   "default_policy": {
     "operator": "allow"

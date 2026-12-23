@@ -1,6 +1,6 @@
 {
   "name": "knowledge_file_save",
-  "description": "Staff only: create or replace a text or Markdown knowledge file.",
+  "description": "Only for the agent's owner and its appointed administrators: create or replace a text or Markdown knowledge file.",
   "effect": "write",
   "retention": {
     "drop_input_fields": [
@@ -9,8 +9,8 @@
   },
   "default_policy": {
     "operator": "require_approval",
-    "member": "require_approval",
-    "visitor": "require_approval"
+    "member": "off",
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

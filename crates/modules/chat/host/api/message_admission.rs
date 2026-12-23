@@ -720,13 +720,20 @@ async fn prepare_message_inner_body(
             return Err(conflict("Run queue is full"));
         }
     }
-    // Review screens visitors; the agent's owner and members skip it unless it also
-    // reviews staff. The access read above in this call decides it: the shared-chat
-    // adjustment only turns a revoked relationship into a caller, neither of them staff.
-    let staff = matches!(
-        access.relationship,
-        crate::access::Relationship::Owner | crate::access::Relationship::Member
-    );
+    // Review screens visitors; the agent's owner and the members the owner or its agent administrators added by hand skip
+    // it unless it also reviews staff. A member who only has an app login (or came through a
+    // visitor path) is reviewed, and so is anyone whose membership record cannot be read.
+    let staff = match access.relationship {
+        crate::access::Relationship::Owner => true,
+        crate::access::Relationship::Member => app
+            .store
+            .agent_membership(&access.principal.user_id, &agent_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|membership| added_by_hand(&membership)),
+        _ => false,
+    };
     let staff_exempt = staff
         && crate::manager::config::incoming(&app.store, &agent_id)
             .await
@@ -1109,6 +1116,13 @@ pub(crate) async fn record_admitted_turn(app: &App, agent: &str, message_id: &Va
     }
 }
 
+/// Whether a stored membership was added by hand by the owner or an agent administrator (origin `explicit`, or none on
+/// records from before origins were kept), not by an app login, a visitor path or leaving.
+fn added_by_hand(membership: &Value) -> bool {
+    membership["relationship"] == "member"
+        && matches!(membership["origin"].as_str(), None | Some("explicit"))
+}
+
 #[cfg(test)]
 mod failed_run_note_tests {
     use super::failed_run_note;
@@ -1212,5 +1226,30 @@ mod admission_error_tests {
         let answer = admission_error(error);
         assert_eq!(answer.0, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(answer.1, "Operation failed; check development logs");
+    }
+}
+
+#[cfg(test)]
+mod review_skip_tests {
+    use super::added_by_hand;
+    use serde_json::json;
+
+    #[test]
+    /// Only a member the owner added by hand skips review; an app-login member, a visitor
+    /// membership, one that left or was removed, and an unknown origin are reviewed.
+    fn only_members_added_by_hand_skip_review() {
+        assert!(added_by_hand(
+            &json!({"relationship":"member","origin":"explicit"})
+        ));
+        assert!(added_by_hand(&json!({"relationship":"member"})));
+        for origin in ["app_login", "visitor", "left", "removed", "share_link"] {
+            assert!(
+                !added_by_hand(&json!({"relationship":"member","origin":origin})),
+                "{origin}"
+            );
+        }
+        assert!(!added_by_hand(
+            &json!({"relationship":"caller","origin":"explicit"})
+        ));
     }
 }

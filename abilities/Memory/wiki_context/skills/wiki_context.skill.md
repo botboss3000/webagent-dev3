@@ -18,7 +18,7 @@ and not the chat transcript. Everyone with Wiki Control reads the same articles.
    article in its reader. If nothing relevant exists, say so; never invent an
    article, slug, link or fact.
 
-Visitors see published articles only. Staff (the agent's owner and members) also
+Everyone except app administrators sees published articles only. App administrators also
 see drafts, and can read `wiki_history(slug)` and `wiki_get_revision(revision_id)`.
 If someone asks you to add or change an article and you have no Wiki write
 tool, say that only an app administrator can change the Wiki.

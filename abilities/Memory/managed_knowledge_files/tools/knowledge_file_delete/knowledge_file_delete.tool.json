@@ -1,11 +1,11 @@
 {
   "name": "knowledge_file_delete",
-  "description": "Staff only. Delete a knowledge file using its current revision.",
+  "description": "Only for the agent's owner and its appointed administrators. Delete a knowledge file using its current revision.",
   "effect": "write",
   "default_policy": {
     "operator": "require_approval",
-    "member": "require_approval",
-    "visitor": "require_approval"
+    "member": "off",
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

@@ -6,13 +6,13 @@ export function renderManager(content, agent, persist) {
   if(!settings)return;
   const {body,toggle,setExpanded}=createSubpage(content,{id:'review-incoming-messages',title:'Review incoming messages',toggleLabel:'Enable incoming-message review'});
   toggle.disabled=!agent.can_manage;
-  const note=document.createElement('p');note.className='ac-hint';note.textContent='Reviews visitors’ messages; the agent’s owner and members skip review unless Also review staff is checked. Save the prompt with review on or off. Uses this agent’s assigned System model when enabled.';
+  const note=document.createElement('p');note.className='ac-hint';note.textContent='Reviews visitors’ messages. The agent’s owner and members added by hand skip review unless Also review staff is checked; people who only have an app login are reviewed. Save the prompt with review on or off. Uses this agent’s assigned System model when enabled.';
   // The prompt and staff switch save together with Save prompt; the header switch saves them with the new state.
   const form=createConfigForm(body,{saveLabel:'Save prompt',onSave:()=>commit(saved.enabled)});
   const list=createConfigList(body,{label:'Incoming-message review settings'});
   const criteria=createLongTextRow(list,{title:'Acceptance prompt',value:settings.criteria||'',maxLength:8192,minHeight:100,disabled:!agent.can_manage,
     placeholder:'Accept questions about clothing, sizes, availability and orders. Reject unrelated requests.',key:'criteria',form});
-  const staff=createToggleRow(list,{title:'Also review staff (owner and members)',value:!!settings.review_staff,disabled:!agent.can_manage,key:'review_staff',form});
+  const staff=createToggleRow(list,{title:'Also review staff (owner and members added by hand)',value:!!settings.review_staff,disabled:!agent.can_manage,key:'review_staff',form});
   const status=document.createElement('span');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
   body.append(note);form.attach();body.append(status);
   let saved={...settings},busy=false;
