@@ -6004,9 +6004,21 @@ class Broker:
             raise ValueError("Invalid leftover notice policy")
         return value
 
+    def _stuck_reasons(self):
+        """Keys of tasks stale-task pruning keeps with no end in sight, and why (its last report, kept across restarts)."""
+        if getattr(self, "_stale_stuck", None) is None:
+            try:
+                report = json.loads((self.work_dir / "stale-task-report.json").read_text())
+                self._stale_stuck = {t["key"]: t["reason"] for t in report.get("tasks", []) if t.get("stuck") and t.get("key")}
+            except (OSError, ValueError, KeyError, TypeError):
+                self._stale_stuck = {}
+        return self._stale_stuck
+
     def _leftover_state(self, item, policy, now):
         if item.get("status") == "abandoned":
             return None
+        if item.get("key") in self._stuck_reasons():
+            return "kept", int(item.get("last_activity_at") or item.get("created_at") or now)
         job = self.jobs.get(item.get("job_id"), {})
         if item.get("status") == "open":
             last = item.get("last_activity_at", item.get("created_at", now))
@@ -6044,7 +6056,9 @@ class Broker:
             if old and old.get("id") == identity:
                 continue
             task_id = item["task_id"]
-            message = (f"Task {task_id} is inactive and retains unfinished work. "
+            message = (f"Task {task_id} is kept by stale-task pruning: {self._stuck_reasons().get(item.get('key'), 'see buildctl leftovers')}. Look at it, then"
+                " close it or mark it keep in the leftover policy." if status == "kept" else
+                f"Task {task_id} is inactive and retains unfinished work. "
                 "Investigate its edits; abandon it only after preserving unique work."
                 if status == "stale_open" else
                 f"Task {task_id} has a {status} build. Investigate the retained work and "
@@ -6131,11 +6145,13 @@ class Broker:
         for folder, dirs, names in os.walk(path):
             if any(os.path.islink(os.path.join(folder, name)) for name in dirs + names):
                 raise ValueError("working copy holds a symlink")
+        # Taken before the snapshot: an edit from here on changes it, and the locked close compares it (_stale_apply).
+        fingerprint = self._draft_fingerprint(tree)
         base = release.entries((tree / "baseline.tar").read_bytes(), context_digest)
         draft = release.entries(release.snapshot(tree, TASK_CONTEXT, context_digest), context_digest)
         changed = sorted(p for p in set(base) | set(draft) if p.startswith("v3/") and not p.startswith("v3/data/")
                          and not release.inspection_path(p) and base.get(p) != draft.get(p))
-        return tree, base, draft, changed
+        return tree, base, draft, changed, fingerprint
 
     def _stale_precheck(self, row, item, policy):
         """Under the broker lock: (action, reason) when the task's records decide it, else None (its draft decides)."""
@@ -6150,23 +6166,123 @@ class Broker:
             return "keep", "not an isolated task"
         if item.get("status") == "closed" and not self.scheduler.failed_release(item):
             job = self.jobs.get(item.get("job_id")) or {}
-            if job.get("status") == "completed" and self.scheduler.closeout_failed(item):
-                return "keep", "released, but its commit-and-release close-out failed: an administrator abandon retries it"
             if job.get("status") == "completed":
-                return "close", "released; the close-out never finished"
+                # Decided outside the lock from the checkout's Git history (_stale_released).
+                return "released", "released; the close-out " + ("failed" if self.scheduler.closeout_failed(item) else "never finished")
             return "keep", "closed with a " + str(job.get("status") or "missing") + " release; left for a person"
         return None
 
+    STALE_MODULE_FOLDERS = (("module:backend:", "crates/modules/"), ("module:crate:", ""), ("module:asset:", ""),
+                            ("module:ability:", "abilities/"), ("module:advisory:", ""))
+    STALE_MODULE_FIXED = {"module:general": "src", "module:broker": "build-service"}
+
+    def _stale_claim_folders(self, scopes):
+        """The checkout folder (or file) each claim protects, relative to the checkout; None when one cannot be named."""
+        folders = []
+        for scope in scopes:
+            if scope.startswith("path:"):
+                folders.append(scope.removeprefix("path:").removeprefix("v3/"))
+            elif scope in self.STALE_MODULE_FIXED:
+                folders.append(self.STALE_MODULE_FIXED[scope])
+            else:
+                folder = next((root + scope.removeprefix(prefix) for prefix, root in self.STALE_MODULE_FOLDERS
+                               if scope.startswith(prefix)), None)
+                if not folder or ".." in Path(folder).parts or Path(folder).is_absolute() or not (SOURCE / folder).exists():
+                    return None
+                folders.append(folder)
+        return folders
+
+    def _stale_git(self, *args, timeout=60):
+        return subprocess.run(["git", "-C", str(SOURCE), "--literal-pathspecs", *args], capture_output=True, timeout=timeout)
+
+    def _stale_committed(self, job):
+        """([], commits) when every file the release published is in a commit on the checkout's branch made after the
+        release started, with the released bytes (a deleted file: absent in such a commit); (paths not so, commits)
+        otherwise. A later commit may change the file again; an identical older version does not count."""
+        paths = job.get("changed_paths")
+        candidate = self.state / str(job.get("job_id")) / "candidate.tar"
+        if not isinstance(paths, list) or not paths or not candidate.is_file():
+            raise ValueError("the release's published files are no longer on disk")
+        if self._stale_git("rev-parse", "--verify", "-q", "HEAD").returncode:
+            raise ValueError("the checkout has no readable HEAD")
+        since = int(job.get("started_at") or job.get("created_at") or 0)
+        files = release.entries(candidate.read_bytes(), context_digest)
+        missing, commits = [], set()
+        for path in paths:
+            name = path if path.startswith("v3/") else "v3/" + path
+            relative = name.removeprefix("v3/")
+            blob = None
+            if name in files:
+                hashed = subprocess.run(["git", "-C", str(SOURCE), "hash-object", "--stdin"], input=files[name][1],
+                                        capture_output=True, timeout=30, check=True)
+                blob = hashed.stdout.decode().strip()
+            # A deletion counts in any later commit that lacks the file; published bytes in a later commit touching it.
+            later = self._stale_git("log", "--format=%H", "--since=@" + str(since), *(("-1",) if blob is None else ("--", relative)))
+            if later.returncode:
+                raise ValueError("git log failed for " + relative)
+            found = None
+            for commit in later.stdout.decode().split():
+                entry = self._stale_git("ls-tree", commit, "--", relative)
+                if entry.returncode:
+                    raise ValueError("git ls-tree failed for " + relative)
+                listed = entry.stdout.decode().split()
+                if (blob is None and not listed) or (blob is not None and len(listed) >= 3 and listed[2] == blob):
+                    found = commit
+                    break
+            if found:
+                commits.add(found)
+            else:
+                missing.append(relative)
+        return missing, sorted(commits)
+
+    def _stale_released(self, row, item, reason, policy, now):
+        """Outside the lock: a released task whose close-out did not finish. Closed when Git holds every published file;
+        else kept with its draft. Its claims go after a day without a session when every folder they protect has no
+        uncommitted change in the checkout (a claim whose folder cannot be named keeps them all)."""
+        try:
+            missing, commits = self._stale_committed(self.jobs.get(item.get("job_id")) or {})
+            why = str(len(missing)) + " published file(s) not committed (" + ", ".join(missing[:5]) + ")"
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            missing, commits = None, []
+            why = str(error)[:160]
+        if missing == []:
+            return "close", reason + "; every published file is committed (" + ", ".join(c[:12] for c in commits[-3:]) + ")", None
+        if not row["scopes"]:
+            return "keep", reason + "; " + why + ": left for a person", None
+        if missing:
+            return "keep", reason + "; " + why + ": the task and its " + str(len(row["scopes"])) + " claims stay to protect them", None
+        folders = self._stale_claim_folders(row["scopes"])
+        if folders is None:
+            return "keep", reason + "; " + why + "; a claim's folder cannot be named, so its " + str(len(row["scopes"])) + \
+                " claims stay", None
+        if now - row["heartbeat"] < policy["orphan_release_seconds"]:
+            return "keep", reason + "; " + why + "; claims checked after a day without a session", None
+        dirty = self._stale_git("status", "--porcelain", "--ignored", "--", *sorted(set(folders)))
+        if dirty.returncode:
+            return "keep", reason + "; " + why + "; git status failed, so its claims stay", None
+        if dirty.stdout.strip():
+            changed = sorted({line[3:] for line in dirty.stdout.decode().splitlines()})[:5]
+            return "keep", reason + "; " + why + "; uncommitted changes under its claims (" + ", ".join(changed) + "), so they stay", None
+        return "release_claims", reason + "; " + why + "; nothing uncommitted under its claims (" + \
+            ", ".join(sorted(set(folders))[:5]) + "), so they were released", None
+
     def _stale_from_draft(self, row, item, policy, now, live):
         """Outside the lock: (action, reason, draft) from the task's working copy. live() reads the checkout once a pass."""
-        draft = self._stale_draft(item)
+        idle = now - max(item.get("last_activity_at") or 0, item.get("created_at") or 0)
+        try:
+            draft = self._stale_draft(item)
+        except ValueError as error:
+            # The draft cannot be read safely: after the 7 days its files are saved raw instead of as a patch.
+            if idle >= policy["archive_after_seconds"]:
+                return "archive_raw", "draft cannot be read safely (" + str(error)[:120] + "); idle " + str(int(idle // 86400)) + " d", None
+            return "keep", "draft cannot be read safely (" + str(error)[:120] + "); saved raw and closed after " + \
+                str(policy["archive_after_seconds"] // 86400) + " d", None
         if draft is None:
             return "close", "working copy gone; nothing to archive", None
         checkout = live()
         unpublished = [p for p in draft[3] if draft[2].get(p) != checkout.get(p)]
         if not unpublished:
             return "close", ("no edits" if not draft[3] else "every edit is already in the published source"), draft
-        idle = now - max(item.get("last_activity_at") or 0, item.get("created_at") or 0)
         if idle >= policy["archive_after_seconds"]:
             return "archive", str(len(unpublished)) + " unpublished file(s), idle " + str(int(idle // 86400)) + " d", draft
         heartbeat_idle = now - row["heartbeat"]
@@ -6221,30 +6337,55 @@ class Broker:
             entry = {"task": row["label"], "state": row["state"], "claims": len(row["scopes"]),
                      "silent_hours": int((now - row["heartbeat"]) // 3600)}
             try:
-                action, reason, draft = (*pre, None) if pre else self._stale_from_draft(row, item, policy, now, live)
+                if pre and pre[0] == "released":
+                    action, reason, draft = self._stale_released(row, item, pre[1], policy, now)
+                    if action == "close" and Path(item.get("workspace_path") or "/nonexistent").exists():
+                        # The release is in Git, but the draft may hold later edits: they decide as for any open draft.
+                        draft_action, draft_reason, draft = self._stale_from_draft(row, item, policy, now, live)
+                        if draft_action != "close":
+                            action, reason = ("keep" if draft_action == "release_claims" else draft_action), reason + "; but " + draft_reason
+                else:
+                    action, reason, draft = (*pre, None) if pre else self._stale_from_draft(row, item, policy, now, live)
                 if draft is not None:
                     entry["files"] = len([p for p in draft[3] if draft[2].get(p) != live().get(p)])
                 entry.update(action=action, reason=reason)
                 if policy["mode"] == "on" and action != "keep":
-                    archive = self._stale_archive(key, item, draft, now) if action == "archive" else None
+                    archive = None
+                    if action == "archive":
+                        archive = self._stale_archive(key, item, draft, now)
+                    elif action == "archive_raw":
+                        archive, draft = self._stale_raw_archive(key, item, now)
                     with self.lock:
                         current = self.work.get(key)
-                        if self._stale_stamp(key, current) != stamp or (current is not None and self._stale_skip(current, policy)):
+                        # The draft must be byte-for-byte what was looked at (and archived): an edit since then waits for the
+                        # next pass. Edits go through the broker lock, and the close below happens under it, so none lands between.
+                        moved = draft is not None and (not draft[0].is_dir() or self._draft_fingerprint(draft[0]) != draft[4])
+                        if moved or self._stale_stamp(key, current) != stamp or (current is not None and self._stale_skip(current, policy)):
                             entry.update(action="keep", reason="changed during the pass; looked at again on the next one")
                         else:
                             entry["done"] = self._stale_apply(key, row, item, action, reason, archive, now)
-                    if entry.get("done") == "archive" and item.get("workspace_path"):
+                    if entry.get("done") in {"archive", "archive_raw"} and item.get("workspace_path"):
                         shutil.rmtree(item["workspace_path"], ignore_errors=True)
             except Exception as error:  # noqa: BLE001 - one task's failure leaves it alone; the rest go on
                 entry.update(action="keep", reason="left alone after an error: " + type(error).__name__ + ": " + str(error)[:200])
+            entry["key"] = key
+            # Kept with no end in sight: shown as a leftover notice until someone looks (_leftover_state "kept").
+            entry["stuck"] = entry["action"] == "keep" and not entry["reason"].startswith(
+                ("marked keep", "pinned", "suspended on purpose", "a job is", "changed during")) and not any(
+                wait in entry["reason"] for wait in ("h (archived after", "saved raw and closed after", "claims checked after a day"))
             report.append(entry)
+        with self.lock:
+            stuck = {entry["key"]: entry["reason"] for entry in report if entry["stuck"]}
+            if stuck != getattr(self, "_stale_stuck", None):
+                self._stale_stuck = stuck
+                self._reconcile_leftover_state(now)
         write({"at": int(now), "mode": policy["mode"], "tasks": report})
         return {"mode": policy["mode"], "tasks": report}
 
     def _stale_apply(self, key, row, item, action, reason, archive, now):
         """Under the broker lock: carry out one decision. The caller frees an archived task's working copy afterwards."""
         if archive:
-            reason += "; archived as " + archive
+            reason += "; archived as " + archive + (" (restore by hand)" if action == "archive_raw" else "")
         if action == "release_claims":
             self.scheduler.store.retire(key, "Stale task: " + reason)
             text = ("Automatic: task " + row["label"] + " has had no heartbeat for over a day, so its claims were released. "
@@ -6257,7 +6398,8 @@ class Broker:
                 self.mark_abandoned(item)
             self.scheduler.store.retire(key, "Stale task closed: " + reason[:400], abandon=True)
             text = "Automatic: stale task " + row["label"] + " was closed (" + reason + ")." + (
-                " Restore it with: buildctl restore-task " + archive if archive else "")
+                "" if not archive else " Its files are saved raw in coordination/archived-tasks/" + archive + " (restore by hand)."
+                if action == "archive_raw" else " Restore it with: buildctl restore-task " + archive)
         if row["scopes"]:
             self.scheduler.notify_waiters(row["label"], row["scopes"], "Stale task " + row["label"] + ": claims released")
         if item is not None:
@@ -6309,7 +6451,7 @@ class Broker:
         """Save the draft as patch + base + record under coordination/archived-tasks/<name>/, verified, and return its name.
         The folder appears (one rename) only with verified.json inside, so a crash leaves no half archive; a pass after a
         crash between archive and close finds the same name and only closes."""
-        tree, base, files, changed = draft
+        tree, base, files, changed, _ = draft
         root = self.work_dir / "archived-tasks"
         root.mkdir(mode=0o700, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=".partial-", dir=root))
@@ -6332,15 +6474,102 @@ class Broker:
                     "patch_sha256": digest, "archived_at": int(now), "last_activity_at": item.get("last_activity_at")}
             (staging / "meta.json").write_text(json.dumps(meta, indent=1))
             (staging / "verified.json").write_text(json.dumps({"patch_sha256": digest, "verified_at": int(now)}))
-            for path in staging.iterdir():
-                with open(path, "rb") as stream:
-                    os.fsync(stream.fileno())
+            self._stale_sync(staging)
             if final.exists():
                 shutil.rmtree(final)
             os.replace(staging, final)
+            descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
             return name
         finally:
             shutil.rmtree(staging, ignore_errors=True)
+
+    def _stale_raw_archive(self, key, item, now):
+        """Save an unreadable draft raw: every regular file that differs from baseline.tar, both sides, with checksums
+        re-read and checked; meta says restore by hand. Returns (name, draft) where draft carries the tree fingerprint
+        taken first, for the locked close. Raises (task kept) on a symlink, a missing baseline or any unsafe name."""
+        workspace = Path(item.get("workspace_path") or "")
+        tree = workspace.parent
+        if tree.parent != self.work_dir / "trees" or tree.is_symlink() or workspace.is_symlink() or not workspace.is_dir() \
+                or not (tree / "baseline.tar").is_file():
+            raise ValueError("no readable working copy and baseline to save raw")
+        fingerprint = self._draft_fingerprint(tree)
+        def safe(name):
+            parts = Path(name).parts
+            if not name.startswith("v3/") or Path(name).is_absolute() or ".." in parts:
+                raise ValueError("unsafe path in draft")
+            return name
+        base = {}
+        with tarfile.open(tree / "baseline.tar") as archive:
+            for member in archive:
+                name = member.name.removeprefix("./")
+                # Other archive namespaces (ui/ ...) are not part of the draft; only v3/ is compared.
+                if member.isfile() and name.startswith("v3/"):
+                    base[safe(name)] = archive.extractfile(member).read()
+        draft = {}
+        for folder, dirs, names in os.walk(workspace):
+            for name in dirs + names:
+                path = os.path.join(folder, name)
+                if os.path.islink(path):
+                    raise ValueError("working copy holds a symlink")
+                if name in names:
+                    draft[safe(os.path.relpath(path, tree))] = Path(path).read_bytes()
+        changed = sorted(p for p in set(base) | set(draft) if not p.startswith("v3/data/") and base.get(p) != draft.get(p))
+        sums = {p: {"base": hashlib.sha256(base[p]).hexdigest() if p in base else None,
+                    "draft": hashlib.sha256(draft[p]).hexdigest() if p in draft else None} for p in changed}
+        digest = hashlib.sha256(canonical(sums)).hexdigest()
+        name = re.sub(r"[^A-Za-z0-9._-]", "-", item["task_id"])[:80] + "-raw-" + digest[:12]
+        root = self.work_dir / "archived-tasks"
+        root.mkdir(mode=0o700, exist_ok=True)
+        if ((root / name) / "verified.json").is_file():
+            return name, (tree, None, None, None, fingerprint)
+        staging = Path(tempfile.mkdtemp(prefix=".partial-", dir=root))
+        try:
+            for side, files in (("base", base), ("draft", draft)):
+                for path in changed:
+                    if path in files:
+                        target = staging / side / path
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(files[path])
+            for path, pair in sums.items():
+                for side in ("base", "draft"):
+                    target = staging / side / path
+                    found = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else None
+                    if found != pair[side]:
+                        raise ValueError("raw copy of " + path + " does not match its checksum")
+            meta = {"id": name, "task": item["task_id"], "summary": item.get("summary", ""), "user_id": item.get("user_id"),
+                    "workspace": item.get("workspace"), "session": (item.get("provenance") or {}).get("session_id"),
+                    "changed_paths": changed, "checksums": sums, "restore": "by hand", "archived_at": int(now),
+                    "last_activity_at": item.get("last_activity_at")}
+            (staging / "meta.json").write_text(json.dumps(meta, indent=1))
+            (staging / "verified.json").write_text(json.dumps({"checksums_sha256": digest, "verified_at": int(now)}))
+            self._stale_sync(staging)
+            if (root / name).exists():
+                shutil.rmtree(root / name)
+            os.replace(staging, root / name)
+            descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+            return name, (tree, None, None, None, fingerprint)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+    @staticmethod
+    def _stale_sync(folder):
+        """fsync every file and folder under an archive before its rename, then the parent after it is in place (the
+        working copy is deleted once the archive counts; 11-02's power cut left fresh files empty). The caller syncs the
+        parent folder after the rename."""
+        for path in sorted(folder.rglob("*"), key=lambda p: len(p.parts), reverse=True) + [folder]:
+            descriptor = os.open(path, os.O_RDONLY | (os.O_DIRECTORY if path.is_dir() else 0))
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
 
     def _stale_archives(self, now=None):
         """Archived tasks of the last STALE_ARCHIVE_SHOWN seconds for the Builds page, newest first."""
@@ -6356,7 +6585,8 @@ class Broker:
                 continue
             if now - meta.get("archived_at", 0) <= self.STALE_ARCHIVE_SHOWN:
                 rows.append({key: meta.get(key) for key in ("id", "task", "summary", "archived_at", "restored_as")}
-                            | {"files": len(meta.get("changed_paths") or []), "restore": "buildctl restore-task " + meta["id"]})
+                            | {"files": len(meta.get("changed_paths") or []), "restore": "by hand: " + str(folder)
+                               if meta.get("restore") == "by hand" else "buildctl restore-task " + meta["id"]})
         return sorted(rows, key=lambda row: row["archived_at"] or 0, reverse=True)
 
     def archive_task(self, args, trusted, workspace):
@@ -6390,6 +6620,8 @@ class Broker:
         if folder.is_symlink() or not (folder / "verified.json").is_file():
             raise ValueError("No verified archive named " + args["archive_id"])
         meta = json.loads((folder / "meta.json").read_text())
+        if meta.get("restore") == "by hand":
+            raise ValueError("Archive " + meta["id"] + " holds raw files (base/ and draft/ beside meta.json): restore it by hand")
         # Archived labels are valid task ids (8-80 of A-Za-z0-9_-); the suffix keeps the new id within 80.
         stem = re.sub(r"[^A-Za-z0-9_-]", "-", meta["task"])[:70]
         existing = {item["task_id"] for item in self.work.values()}

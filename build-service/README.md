@@ -2466,15 +2466,31 @@ in `build-jobs/*.json` are never removed by this trim.
 Every 10 minutes the leftover loop (`reconcile_leftovers`, `prune_stale_tasks`) looks at each ownership row
 `waiting` or `orphaned` with no heartbeat for `stale_after_seconds` (leftover policy, default 1 day) and decides:
 
-- no work item, an already abandoned item, a working copy that is gone, a released task whose close-out never
-  finished, no edits, or edits already identical in the published checkout: **close** (row abandoned, work item
-  abandoned when it was open or its release failed) and record why;
+- no work item, an already abandoned item, a working copy that is gone, no edits, or edits already identical in the
+  published checkout: **close** (row abandoned, work item abandoned when it was open or its release failed) and record why;
+- a released task whose commit-and-release close-out failed or never finished: **close** when every file the release
+  published (its `candidate.tar` and `changed_paths`) is in a commit on the checkout's branch made after the release
+  started, with the released bytes (a deleted file: absent in such a commit; a later change to the file is fine, an
+  identical older version does not count), recording the commits. Otherwise it stays, and its claims stay while the
+  published bytes Git lacks are named. When the release's files were already pruned, its claims go after
+  `orphan_release_seconds` without a session if `git status --ignored` shows nothing uncommitted in the folders they
+  protect (a path claim's file; a module claim's folder: `module:backend:X` crates/modules/X, `module:crate:P` P,
+  `module:asset:P` P, `module:ability:A` abilities/A, `module:general` src, `module:broker` build-service); a claim
+  whose folder cannot be named keeps them all, and says so;
+- a draft that cannot be read safely (a path outside the build allowlist, an odd tree): after `archive_after_seconds`
+  its differing files are saved raw (`base/`, `draft/`, checksums in `meta.json`, re-read and checked), marked
+  `restore: by hand`, then closed; when even that fails (a symlink, no baseline) it stays;
 - unpublished edits idle for `archive_after_seconds` (7 days): **archive** to `coordination/archived-tasks/<task>-<sha>/`
   (`patch.diff` as a git binary patch, `baseline.tar`, `meta.json` with summary, owner, claims and paths), checked with
   `git apply --check` against the full base, then close and free the working copy. The folder appears in one rename
   with `verified.json` inside, so a crash leaves no half archive, and a pass after a crash between archive and close
   finds it and only closes. Nothing deletes archives;
 - otherwise, claims held with no heartbeat for `orphan_release_seconds` (1 day): **release the claims**, keep the draft.
+
+Before closing, under the broker lock, the working copy's stat fingerprint must equal the one taken before it was
+read; an edit in between makes the task wait for the next pass, and the close in that locked step refuses later edits.
+A task kept with no end in sight (a reason other than keep, pinned, suspended, a job in flight or a wait still running)
+becomes a leftover notice with status `kept` and its reason, on the Builds page and in `buildctl leftovers`.
 
 Left alone: any queued, running, parked, needs-decision or uncertain job; a suspended task; a label in the policy's
 `keep` list (or `keep: true` on the work item); the pinned recovery job; a closed task whose release ended any other

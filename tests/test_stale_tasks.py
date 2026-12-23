@@ -199,7 +199,7 @@ class StaleTaskTests(unittest.TestCase):
         (tree.parent / "baseline.tar").unlink()
         rows = self.prune(8)
         self.assertEqual(rows["no-baseline"]["action"], "keep")
-        self.assertIn("unexpected shape", rows["no-baseline"]["reason"])
+        self.assertIn("save raw", rows["no-baseline"]["reason"])  # past 7 days: raw save tried, impossible, kept
         self.assertEqual(item["status"], "open")
         tree, key, item = self.begin("symlinked")
         (tree / "link").symlink_to("README.md")
@@ -207,14 +207,6 @@ class StaleTaskTests(unittest.TestCase):
         self.assertEqual(rows["symlinked"]["action"], "keep")
         self.assertIn("symlink", rows["symlinked"]["reason"])
         self.assertEqual(item["status"], "open")
-        tree, key, item = self.begin("closeout-failed")
-        job_id = "22222222-2222-4222-8222-222222222222"
-        self.broker.jobs[job_id] = {"job_id": job_id, "status": "completed", "created_at": 1, "finished_at": 2,
-                                    "rebuild_closeout": {"status": "failed"}}
-        item.update(status="closed", job_id=job_id)
-        rows = self.prune(8)
-        self.assertEqual(rows["closeout-failed"]["action"], "keep")
-        self.assertNotEqual(self.row(key)["state"], "abandoned")
 
     def test_bad_policy_is_reported_and_nothing_done(self):
         self.begin("policy-task")
@@ -234,6 +226,129 @@ class StaleTaskTests(unittest.TestCase):
             rows = self.prune(8)
         self.assertEqual(rows["racing-task"]["action"], "keep")
         self.assertEqual(item["status"], "open")
+
+    def test_edit_between_snapshot_and_close_is_not_lost(self):
+        tree, key, item = self.begin("late-edit-task")
+        (tree / "README.md").write_text("first\n")
+        real = self.broker._stale_archive
+        def archive_then_edit(*args):
+            name = real(*args)
+            (tree / "README.md").write_text("late edit\n")  # lands after the snapshot, without touching the work item
+            return name
+        with patch.object(self.broker, "_stale_archive", side_effect=archive_then_edit):
+            rows = self.prune(8)
+        self.assertEqual(rows["late-edit-task"]["action"], "keep")
+        self.assertEqual(item["status"], "open")
+        self.assertEqual((tree / "README.md").read_text(), "late edit\n")
+        rows = self.prune(8)  # the next pass archives the edit too, then closes
+        self.assertEqual(rows["late-edit-task"]["action"], "archive")
+        archived = [f for f in self.archives() if json.loads((f / "meta.json").read_text())["task"] == "late-edit-task"
+                    and (f / "patch.diff").read_bytes().count(b"late edit")]
+        self.assertEqual(len(archived), 1)
+        self.assertFalse(tree.exists())
+
+    def released(self, task_id, files, scopes=()):
+        """A closed task whose release completed but whose close-out failed, with its published files on disk."""
+        tree, key, item = self.begin(task_id)
+        job_id = str(__import__("uuid").uuid4())
+        folder = self.broker.state / job_id
+        folder.mkdir()
+        (folder / "candidate.tar").write_bytes(fixtures.context(extra={k: v for k, v in files.items() if v is not None}))
+        self.broker.jobs[job_id] = {"job_id": job_id, "status": "completed", "created_at": 1, "finished_at": 2,
+                                    "changed_paths": sorted(files), "rebuild_closeout": {"status": "failed"}}
+        item.update(status="closed", job_id=job_id)
+        if scopes:
+            self.give_claims(key, list(scopes))
+        return key, item
+
+    def git_checkout(self, files):
+        root = Path(self.temp.name) / "checkout"
+        root.mkdir(exist_ok=True)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", str(root)]
+        subprocess.run(git + ["init", "-q"], check=True)
+        for name, body in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(body)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-qm", "release"], check=True)
+        return root, subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True).stdout.decode().strip()
+
+    def test_released_task_closes_only_when_git_holds_every_published_file(self):
+        root, head = self.git_checkout({"src/a.txt": "published\n", "README.md": "readme\n", "crates/modules/chat/lib.rs": "x\n"})
+        with patch.object(host, "SOURCE", root):
+            key, item = self.released("committed-release", {"v3/src/a.txt": "published\n", "v3/gone.txt": None},
+                                      scopes=["path:v3/src/a.txt"])
+            rows = self.prune(1.1)
+            self.assertEqual(rows["committed-release"]["action"], "close", rows["committed-release"])
+            self.assertIn(head[:12], rows["committed-release"]["reason"])
+            self.assertEqual(self.row(key)["state"], "abandoned")
+            key, item = self.released("uncommitted-release", {"v3/src/a.txt": "never committed\n"}, scopes=["path:v3/src/a.txt"])
+            rows = self.prune(8)
+            self.assertEqual(rows["uncommitted-release"]["action"], "keep")
+            self.assertIn("src/a.txt", rows["uncommitted-release"]["reason"])
+            self.assertEqual(self.row(key)["scopes"], ["path:v3/src/a.txt"])  # its claims protect the uncommitted bytes
+            self.assertTrue(rows["uncommitted-release"]["stuck"])
+            # Released and committed, but the draft was edited afterwards: those edits keep it (archived after 7 days).
+            key6, item6 = self.released("edited-after-release", {"v3/src/a.txt": "published\n"})
+            Path(item6["workspace_path"], "README.md").write_text("edited after release\n")
+            row = self.prune(1.1)["edited-after-release"]
+            self.assertEqual(row["action"], "keep")
+            self.assertIn("but 1 unpublished", row["reason"])
+            self.assertEqual(self.prune(8)["edited-after-release"]["action"], "archive")
+            # A later commit changing the file again does not stop it closing.
+            (root / "src" / "a.txt").write_text("newer\n")
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", str(root), "commit", "-qam", "later"], check=True)
+            self.released("changed-later-release", {"v3/src/a.txt": "published\n"})
+            self.assertEqual(self.prune(1.1)["changed-later-release"]["action"], "close")
+            # Bytes only in a commit older than the release: stays.
+            _, old = self.released("old-bytes-release", {"v3/src/a.txt": "published\n"})
+            self.broker.jobs[old["job_id"]]["started_at"] = time.time() + 3600
+            self.assertEqual(self.prune(1.1)["old-bytes-release"]["action"], "keep")
+            # Release files gone: claims go after a day when nothing under them is uncommitted, module claims included.
+            key3, item3 = self.released("pruned-release", {"v3/README.md": "readme\n"},
+                                        scopes=["path:v3/README.md", "module:backend:chat"])
+            (self.broker.state / item3["job_id"] / "candidate.tar").unlink()
+            self.assertEqual(self.prune(2)["pruned-release"]["action"], "release_claims")
+            self.assertEqual(self.row(key3)["scopes"], [])
+            key4, item4 = self.released("dirty-release", {"v3/README.md": "readme\n"}, scopes=["module:backend:chat"])
+            (self.broker.state / item4["job_id"] / "candidate.tar").unlink()
+            (root / "crates" / "modules" / "chat" / "lib.rs").write_text("uncommitted\n")
+            row = self.prune(2)["dirty-release"]
+            self.assertEqual(row["action"], "keep")
+            self.assertIn("crates/modules/chat/lib.rs", row["reason"])
+            self.assertEqual(self.row(key4)["scopes"], ["module:backend:chat"])
+            key5, item5 = self.released("unknown-module-release", {"v3/README.md": "readme\n"}, scopes=["module:weird:thing"])
+            (self.broker.state / item5["job_id"] / "candidate.tar").unlink()
+            row = self.prune(2)["unknown-module-release"]
+            self.assertIn("cannot be named", row["reason"])
+            self.assertTrue(row["stuck"])
+            # c) shown as a leftover notice with the reason
+            listed = self.call("v3_build_leftovers", trusted=dict(self.trusted, local_caller=True))
+            kept = [n for n in listed["notices"] if n["task_id"] == "uncommitted-release"]
+            self.assertEqual(kept[0]["status"], "kept")
+            self.assertIn("not committed (src/a.txt)", kept[0]["notification"])
+
+    def test_unreadable_draft_saved_raw_verified_then_closed(self):
+        tree, key, item = self.begin("unreadable-task")
+        (tree / "README.md").write_text("raw edit\n")
+        (tree / "empty.py").write_text("")
+        (tree / "src" / "a.txt").unlink()
+        with patch.object(self.broker, "_stale_draft", side_effect=ValueError("snapshot escaped build allowlist")):
+            rows = self.prune(3)
+            self.assertEqual(rows["unreadable-task"]["action"], "keep")
+            self.assertFalse(rows["unreadable-task"]["stuck"])  # waits for the 7 days
+            rows = self.prune(8)
+        self.assertEqual(rows["unreadable-task"]["action"], "archive_raw", rows["unreadable-task"])
+        [folder] = self.archives()
+        meta = json.loads((folder / "meta.json").read_text())
+        self.assertEqual((meta["restore"], meta["changed_paths"]), ("by hand", ["v3/README.md", "v3/empty.py", "v3/src/a.txt"]))
+        self.assertEqual((folder / "draft" / "v3" / "README.md").read_text(), "raw edit\n")
+        self.assertEqual((folder / "base" / "v3" / "src" / "a.txt").read_text(), "a\n")
+        self.assertFalse((folder / "draft" / "v3" / "src" / "a.txt").exists())
+        self.assertEqual(item["status"], "abandoned")
+        self.assertFalse(tree.exists())
+        with self.assertRaises(ValueError):
+            self.call("v3_build_task_restore", {"archive_id": folder.name}, trusted=dict(self.trusted, local_caller=True))
 
     def test_policy_validation(self):
         for invalid in ({"mode": "delete"}, {"archive_after_seconds": 5}, {"keep": "x"}, {"orphan_release_seconds": True}):
