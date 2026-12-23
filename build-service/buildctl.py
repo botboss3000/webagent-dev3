@@ -957,6 +957,9 @@ def main():
     maintenance=commands.add_parser("maintenance")
     maintenance.add_argument("action",choices=("status","drain","resume","hold","stacks"),help="stacks: write every broker thread's stack to coordination/diagnostics (operator)")
     maintenance.add_argument("--task-id")
+    succ=commands.add_parser("successor",help="hand an open task's draft and claims to a fresh empty replacement task (same chat, no unresolved job)")
+    succ.add_argument("task_id",help="the fresh replacement task");succ.add_argument("--from",dest="source",required=True,help="the open task it replaces")
+    succ.add_argument("--expected",required=True,help="the replacement's current inputs digest");succ.add_argument("--request-id")
     note=commands.add_parser("note",help="leave a note on a task (yours or a blocking one); it is archived when that task ends")
     note.add_argument("task_id",help="your own task, shown as the author");note.add_argument("text")
     note.add_argument("--to",dest="target",help="the task to post on (default: your own)")
@@ -1020,6 +1023,10 @@ def main():
         if not args.sync_decision or not args.sync_digest or args.reason:
             parser.error("decide takes a sync decision with --sync-digest (or --accept-ui-failure); "
                          "to cancel a paused job use: buildctl cancel <job-id>")
+    if args.command=="successor":
+        request={"action":"successor_task","task_id":args.task_id,"source_task_id":args.source,"transfer_claims":True,
+                 "expected_inputs_sha256":args.expected,"request_id":args.request_id or "successor-"+uuid.uuid4().hex[:16]}
+        print(json.dumps(call("build_work",request),sort_keys=True));return 0
     if args.command=="test-group":
         if (args.task is None)!=(args.expected is None):parser.error("--task and --expected go together")
         request={"action":"test_group","group":args.group,"repeat":args.repeat,"request_id":args.request_id or "tg-"+uuid.uuid4().hex[:16],

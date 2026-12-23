@@ -12808,12 +12808,28 @@ class Broker:
         return result
 
 
+    @staticmethod
+    def _successor_chat(item):
+        """The chat that began a task (its provenance session_id). Every local chat shares one operator and workspace,
+        so there is no fallback: a task without it cannot prove which chat began it."""
+        value=(item.get("provenance")or{}).get("session_id")
+        return value.strip() if isinstance(value,str) and value.strip() else None
+
+    def _successor_unresolved(self,previous,workspace,message):
+        """Refuse while the source has a queued, running, uncertain or decision-waiting job, naming it."""
+        for j in self.jobs.values():
+            if j.get("task_id")==previous["task_id"] and j.get("user_id")==previous["user_id"] and j.get("workspace")==workspace and j.get("status")in {"queued","running","uncertain","needs_decision"}:
+                raise ValueError("%s: job %s is %s" % (message,j.get("job_id"),j.get("status")))
+
     def successor_task(self,request,args):
         """Import a terminal frozen proposal through normal checked writes; never replay deployment."""
-        required={"action","task_id","source_job_id","request_id","expected_inputs_sha256"}
+        # The source is a failed/cancelled proposal (source_job_id) or, since broker task replacement-claims,
+        # an open task with no unresolved job (source_task_id): its current draft is frozen into the record.
+        required={"action","task_id","request_id","expected_inputs_sha256"}|({"source_task_id"}if "source_task_id"in args else{"source_job_id"})
         trusted=request["trusted"];workspace=request["workspace"]
         if set(args)-{"transfer_claims"}!=required or type(args.get("transfer_claims",False))is not bool or not trusted.get("local_caller"):
             raise PermissionError("Exact operator successor request required")
+        if "source_task_id"in args and args.get("transfer_claims")is not True:raise ValueError("An open source task is replaced with transfer_claims")
         self._incoming_lease(trusted)
         item=self.scheduler.item(args,trusted,workspace)
         owner=self.scheduler.owner(trusted,workspace)
@@ -12825,18 +12841,30 @@ class Broker:
             if record["digest"]!=digest:raise ValueError("Successor request ID reused")
             if record["state"]=="done":return record["result"]
         else:
-            job=self.jobs.get(args["source_job_id"],{})
-            if not job or not self._owned(job,trusted,workspace):raise PermissionError("Owned frozen source job required")
-            previous=self.scheduler.item({"task_id":job.get("task_id")},trusted,workspace)
-            if previous["key"]==item["key"]:raise ValueError("Distinct successor task required")
-            if previous.get("job_id")!=job.get("job_id") or previous.get("status")!="closed" or previous.get("mode")!="isolated":
-                raise ValueError("Latest closed isolated proposal required")
-            if job.get("status")not in {"failed","cancelled","interrupted","stale"} or job.get("effects_started") or job.get("batch_parent") or job.get("batch_members"):
-                raise ValueError("Reconcile effects before importing a terminal preactivation proposal")
-            if any(j.get("task_id")==previous["task_id"] and j.get("user_id")==previous["user_id"] and j.get("workspace")==workspace and j.get("status")in {"queued","running","uncertain","needs_decision"} for j in self.jobs.values()):
-                raise ValueError("Source task has unresolved execution")
+            open_source="source_task_id"in args
+            if open_source:
+                previous=self.scheduler.item({"task_id":args["source_task_id"]},trusted,workspace)
+                if previous["key"]==item["key"]:raise ValueError("Distinct successor task required")
+                if previous.get("status")!="open" or previous.get("mode")!="isolated":raise ValueError("Open isolated source task required")
+                # One operator identity serves every local chat: the chat that began the task must be the same.
+                chats=(self._successor_chat(previous),self._successor_chat(item))
+                if None in chats:raise PermissionError("Same-chat proof unavailable: both tasks need a session_id from begin")
+                if chats[0]!=chats[1]:raise PermissionError("Only a task begun by the same chat can be replaced")
+                job={"job_id":None}
+            else:
+                job=self.jobs.get(args["source_job_id"],{})
+                if not job or not self._owned(job,trusted,workspace):raise PermissionError("Owned frozen source job required")
+                previous=self.scheduler.item({"task_id":job.get("task_id")},trusted,workspace)
+                if previous["key"]==item["key"]:raise ValueError("Distinct successor task required")
+                if previous.get("job_id")!=job.get("job_id") or previous.get("status")!="closed" or previous.get("mode")!="isolated":
+                    raise ValueError("Latest closed isolated proposal required")
+                if job.get("status")not in {"failed","cancelled","interrupted","stale"} or job.get("effects_started") or job.get("batch_parent") or job.get("batch_members"):
+                    raise ValueError("Reconcile effects before importing a terminal preactivation proposal")
+            self._successor_unresolved(previous,workspace,"Source task has unresolved execution")
             held=self.scheduler.store.get(previous["key"])
-            if held["generation"]!=job.get("source_generation"):raise ValueError("Frozen ownership generation changed")
+            if open_source:
+                if not held["scopes"]:raise ValueError("Source task holds no reservations: nothing blocks the successor")
+            elif held["generation"]!=job.get("source_generation"):raise ValueError("Frozen ownership generation changed")
             if held["requested"]or(held["scopes"]and not args.get("transfer_claims")):raise ValueError("Yield original reservations through release_claims before successor import")
             if self.scheduler.pending(previous["key"]) or self.scheduler.pending(item["key"]):raise ValueError("Scheduler transition requires recovery")
             if item.get("status")!="open" or item.get("mode")!="isolated" or item.get("successor"):
@@ -12851,7 +12879,8 @@ class Broker:
             if {p:v for p,v in current.items() if not release.inspection_path(p)}!=published:
                 raise ValueError("Successor baseline is stale; begin a fresh task")
             source_tree=Path(previous["workspace_path"]).parent
-            frozen=(self.state/job["job_id"]/"task.tar").read_bytes()
+            if open_source:frozen=release.snapshot(source_tree,TASK_CONTEXT,context_digest)
+            else:frozen=(self.state/job["job_id"]/"task.tar").read_bytes()
             if context_digest(release.snapshot(source_tree,TASK_CONTEXT,context_digest))[0]!=context_digest(frozen)[0]:
                 raise ValueError("Frozen proposal changed")
             source_base=(source_tree/"baseline.tar").read_bytes()
@@ -12859,9 +12888,13 @@ class Broker:
             merged,changed=release.candidate(source_base,frozen,live,context_digest)
             patch=checked_git_modes(release.proposal_patch(snapshot,merged,context_digest))
             if not patch:raise ValueError("Proposal already present in current release")
-            record={"state":"prepared","digest":digest,"source_job_id":job["job_id"],
+            # Paths the source changed that the release also changed since the source began: reported, merged by candidate().
+            base_entries=release.entries(source_base,context_digest);live_entries=release.entries(live,context_digest)
+            overlaps=sorted(p for p in changed if base_entries.get(p)!=live_entries.get(p))
+            record={"state":"prepared","digest":digest,"source_job_id":job["job_id"],"overlaps":overlaps,
+                **({"source_mode":"open"}if open_source else{}),
                 "source_task_id":previous["task_id"],"source_task_key":previous["key"],
-                "source_summary":previous["summary"],"source_generation":job.get("source_generation"),
+                "source_summary":previous["summary"],"source_generation":held["generation"]if open_source else job.get("source_generation"),
                 "source_sha256":context_digest(frozen)[0],"baseline_sha256":context_digest(live)[0],
                 "changed_paths":changed,"patch":patch,"request_id":args["request_id"]}
             if args.get("transfer_claims")and held["scopes"]:
@@ -12874,12 +12907,18 @@ class Broker:
             self.scheduler.write_record(path,record)
         # Preparation alone grants no future authority over a proposal that has since resumed.
         if args["request_id"] not in item.get("applies",{}):
-            previous=self.work[record["source_task_key"]];job=self.jobs[record["source_job_id"]]
+            previous=self.work[record["source_task_key"]]
             state=self.scheduler.store.get(previous["key"])
-            if previous.get("job_id")!=job["job_id"] or previous.get("status")!="closed" or job.get("effects_started") or job.get("status")not in {"failed","cancelled","interrupted","stale"}:
-                raise ValueError("Successor source resumed; reconcile before importing")
             transfer=record.get("claim_transfer")
             moved=self.scheduler.store.receipt(transfer["request"])if transfer else None
+            if record.get("source_mode")=="open":
+                # Still open (or already handed over by this same request after an interruption).
+                if previous.get("status")!="open" and not(moved and previous.get("status")=="abandoned"):
+                    raise ValueError("Successor source resumed; reconcile before importing")
+            else:
+                job=self.jobs[record["source_job_id"]]
+                if previous.get("job_id")!=job["job_id"] or previous.get("status")!="closed" or job.get("effects_started") or job.get("status")not in {"failed","cancelled","interrupted","stale"}:
+                    raise ValueError("Successor source resumed; reconcile before importing")
             if state["generation"]!=record["source_generation"]or state["requested"]:
                 raise ValueError("Successor source ownership changed")
             if transfer:
@@ -12901,6 +12940,7 @@ class Broker:
                 if target["epoch"]!=moved["task"]["epoch"]or not set(transfer["scopes"])<=set(target["scopes"]):raise ValueError("Successor destination ownership changed")
                 item.update(ownership_epoch=target["epoch"],ownership_revision=target["revision"],source_generation=target["generation"])
                 self._save_work()
+                if record.get("source_mode")=="open" and previous.get("status")=="open":self.mark_abandoned(previous)
         # A saved checked-apply receipt settles an interrupted response without a second edit.
         result=self.handle({**request,"name":"v3_source_apply","arguments":{
             "task_id":item["task_id"],"request_id":args["request_id"],

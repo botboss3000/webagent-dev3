@@ -1421,6 +1421,57 @@ class SuccessorRecoveryTests(unittest.TestCase):
             self.call("build_work",{**args,"expected_inputs_sha256":"0"*64})
         self.assertFalse(self.runner.calls)
 
+    def open_source(self,path="build-service/replacement_probe.py"):
+        """An open task with an unreleased edit and its claims; a fresh empty replacement beside it."""
+        original=self.begin("old-open-task");self.write(original,path,"draft\n")
+        item=self.begin("new-open-task");tree=Path(item["workspace_path"]).parent
+        return original,item,{"action":"successor_task","task_id":item["task_id"],"source_task_id":original["task_id"],
+            "transfer_claims":True,"request_id":"successor-open-import",
+            "expected_inputs_sha256":self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(tree))}
+
+    def test_open_source_hands_its_draft_and_module_broker_claims_to_the_replacement(self):
+        original,item,args=self.open_source();store=self.broker.scheduler.store
+        held=store.get(original["key"])["scopes"];self.assertIn("module:broker",held)
+        # Neither task names its chat: no proof, refused, nothing moved.
+        with self.assertRaisesRegex(PermissionError,"Same-chat proof unavailable"):self.call("build_work",{**args,"request_id":"successor-open-noid"})
+        self.assertEqual(store.get(original["key"])["scopes"],held)
+        original["provenance"]={"session_id":" "};item["provenance"]={"session_id":""}
+        with self.assertRaisesRegex(PermissionError,"Same-chat proof unavailable"):self.call("build_work",{**args,"request_id":"successor-open-blank"})
+        self.assertEqual(store.get(original["key"])["scopes"],held);self.assertFalse(store.get(item["key"])["scopes"])
+        item.pop("provenance")
+        original["provenance"]={"session_id":"this-chat"}
+        with self.assertRaisesRegex(PermissionError,"Same-chat proof unavailable"):self.call("build_work",{**args,"request_id":"successor-open-oneid"})
+        item["provenance"]={"session_id":"this-chat"}
+        result=self.call("build_work",args)
+        self.assertEqual(result["status"],"imported")
+        self.assertEqual((Path(item["workspace_path"])/"build-service/replacement_probe.py").read_text(),"draft\n")
+        self.assertEqual((Path(original["workspace_path"])/"build-service/replacement_probe.py").read_text(),"draft\n")
+        self.assertTrue(set(held)<=set(store.get(item["key"])["scopes"]))
+        source=store.get(original["key"]);self.assertEqual((source["state"],source["scopes"]),("abandoned",[]))
+        self.assertEqual(source["evidence"]["transfer_to"],item["key"]);self.assertEqual(original["status"],"abandoned")
+        self.assertEqual(item["successor"]["overlaps"],[]);self.assertEqual(self.call("build_work",args),result)
+
+    def test_open_source_refuses_another_chat_unresolved_job_and_draft_change_moving_nothing(self):
+        store=self.broker.scheduler.store
+        original,item,args=self.open_source();held=store.get(original["key"])
+        original["provenance"]={"session_id":"other-chat"};item["provenance"]={"session_id":"this-chat"}
+        with self.assertRaisesRegex(PermissionError,"same chat"):self.call("build_work",args)
+        original["provenance"]=dict(item["provenance"])
+        self.broker.jobs["queued-x"]={"job_id":"queued-x","task_id":original["task_id"],"user_id":original["user_id"],"workspace":self.workspace,"status":"queued"}
+        with self.assertRaisesRegex(ValueError,"job queued-x is queued"):self.call("build_work",{**args,"request_id":"successor-open-2"})
+        del self.broker.jobs["queued-x"]
+        with self.assertRaisesRegex(PermissionError,"operator"):self.call("build_work",{k:v for k,v in args.items()if k!="transfer_claims"}|{"transfer_claims":"yes"})
+        with self.assertRaisesRegex(ValueError,"transfer_claims"):self.call("build_work",{**args,"transfer_claims":False,"request_id":"successor-open-3"})
+        # The draft changes after the handover was prepared: refused, nothing moved, source still open.
+        write_record=self.broker.scheduler.write_record
+        def edit_after(path,record):
+            write_record(path,record)
+            if record.get("state")=="prepared":(Path(original["workspace_path"])/"build-service/replacement_probe.py").write_text("changed\n")
+        with patch.object(self.broker.scheduler,"write_record",side_effect=edit_after):
+            with self.assertRaisesRegex(ValueError,"bytes changed"):self.call("build_work",{**args,"request_id":"successor-open-4"})
+        self.assertEqual(store.get(original["key"])["scopes"],held["scopes"]);self.assertEqual(original["status"],"open")
+        self.assertFalse(store.get(item["key"])["scopes"])
+
     def test_pending_withdrawal_unblocks_successor_without_reopening_source(self):
         original,job=self.proposal();store=self.broker.scheduler.store
         holder=self.begin("successor-queue-holder");v=store.get(holder["key"])

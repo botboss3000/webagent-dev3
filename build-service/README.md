@@ -2194,6 +2194,20 @@ writes/builds must reacquire their derived claims and pass normal merge checks.
 Exact-request retry repairs the registry after interrupted persistence. This is
 not task completion, an administrator takeover, or authorization to deploy.
 
+## Replacing an open task (`buildctl successor`)
+
+`buildctl successor NEW --from OLD --expected <NEW digest>` hands an open task's unreleased draft and
+every claim it holds (including `module:broker` when its files derive it) to a fresh, empty replacement
+task in one step (`successor_task` with `source_task_id` and `transfer_claims`). It is accepted only when:
+both tasks belong to the same operator and workspace and were begun by the same chat (provenance
+`session_id`, which both must carry: a task begun without one cannot be replaced this way); the replacement is open, isolated and empty; the old task holds claims that its changed
+files need; and the old task has no queued, running, uncertain or decision-waiting job (the refusal names
+that job). The draft is merged onto current source, paths the release also changed since the old task
+began are reported as `overlaps`, the old task's folder keeps its bytes, and the old task ends
+`abandoned` with `transfer_to`. If the draft changes during the handover, or any check fails, nothing is
+moved and the old task stays open with its claims. A failed or cancelled proposal still uses
+`source_job_id` as before.
+
 ## Failed releases, reopen and abandon
 
 A task whose latest release failed, was cancelled or went stale before any
