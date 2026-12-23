@@ -9255,7 +9255,7 @@ class Broker:
                                 reason=scrub(str(error), self.runner.secrets),
                                 finished_at=time.time())
                             self._save(follower)
-                if controlled and not resuming and scheduler_module.merge_eligible(job):
+                if controlled and not resuming and self._merge_eligible(job):
                     # README "Merge wait": a short wait for a declared release-when-passed check (off by default).
                     waiting = self._merge_wait_reason(job, pending, changed)
                     if waiting is not None:
@@ -9263,11 +9263,11 @@ class Broker:
                         continue
                 job.pop("bump_hold", None)  # starting now, as head or alone: merges normally from here on
                 self._merge_note_keep(job)
-                if controlled and not resuming and not scheduler_module.merge_eligible(job):
+                if controlled and not resuming and not self._merge_eligible(job):
                     # A left-out release says why (12-21: inapp waited behind root-split-a1, which had no evidence).
                     self._merge_left_out(job, pending, "the release ahead of it ("+str(job.get("task_id"))+", job "+job["job_id"][:8]
-                                         +") builds alone because "+str(scheduler_module.merge_ineligible_reason(job)))
-                if controlled and not resuming and scheduler_module.merge_eligible(job):
+                                         +") builds alone because "+str(scheduler_module.merge_ineligible_reason(job, self._merge_unchecked())))
+                if controlled and not resuming and self._merge_eligible(job):
                     # Merged releases (README "Merged releases"): None builds this head alone, exactly as before.
                     group = self._merge_form(job, pending, live, changed, reserved)
                     self._merge_wait_settle(job, group)
@@ -10273,6 +10273,13 @@ class Broker:
             broker_log("merge settings unreadable, merging off: " + type(error).__name__)
             return None
 
+    def _merge_unchecked(self):
+        """scheduler.merge_unchecked_max_members from the live settings; an unreadable file reads as 1 (off)."""
+        return scheduler_module.merge_unchecked_size(self._merge_settings())
+
+    def _merge_eligible(self, job):
+        return scheduler_module.merge_eligible(job, self._merge_unchecked())
+
     def _merge_policy(self):
         """(on, max_members) from the live settings; an unreadable file reads as off."""
         settings = self._merge_settings()
@@ -10499,9 +10506,9 @@ class Broker:
         replaced at each start, moved to merge_note_history when the release itself starts). Merging off: nothing is written."""
         if not self._merge_policy()[0]:
             return
-        now = time.time()
+        now, unchecked = time.time(), self._merge_unchecked()
         for job in pending:
-            if job is head or job.get("status") != "queued" or not scheduler_module.merge_eligible(job):
+            if job is head or job.get("status") != "queued" or not scheduler_module.merge_eligible(job, unchecked):
                 continue
             job["merge_note"] = {"at": round(now, 3), "head": head["job_id"], "head_task": head.get("task_id"),
                                  "reason": "not merged: " + reason}
@@ -10564,7 +10571,7 @@ class Broker:
 
         queued = [job for job in pending if job.get("status") == "queued" and job["job_id"] not in self.active_jobs]
         return scheduler_module.merge_select(head, queued, size, self._merge_session, paths_of, admit, light,
-                                             shared, fits), prepared
+                                             shared, fits, self._merge_unchecked()), prepared
 
     def _merge_candidate(self, members, live, checkout):
         """(merged, union, base_entries): the re-merge a release makes anyway, each member's draft in queue order
@@ -10602,7 +10609,8 @@ class Broker:
                  "release_root": str(folder / "release"), "images": {}, "log": "",
                  "publication_policy_version": head.get("publication_policy_version", 0), **caps,
                  **({"merge_precheck": precheck} if precheck else {}),
-                 "merge_route": "compile" if any(scheduler_module.merge_route(m) == "compile" for m in members) else "test"}
+                 "merge_route": next((route for route in ("unchecked", "compile")
+                                      if any(scheduler_module.merge_route(m) == route for m in members)), "test")}
         for member in members:
             changed, report = prepared[member["job_id"]]
             member.pop("waiting_reason", None);member.pop("waiting_since", None)
@@ -10753,7 +10761,7 @@ class Broker:
             pending = sorted(self.jobs.values(), key=lambda value: self._start_order(value, first))
             head = next((job for job in pending if job.get("status") == "queued" and job.get("isolated")
                          and job.get("operation") == "build_deploy" and job["job_id"] not in self.active_jobs), None)
-            if head is None or not scheduler_module.merge_eligible(head):
+            if head is None or not self._merge_eligible(head):
                 return None
             # A new verdict (a split sends the next check to the older half) also changes what to check.
             signature = (build["job_id"], build.get("inputs_sha256"), size, len(self.__dict__.get("_precheck_verdicts") or {}),
@@ -11040,7 +11048,7 @@ class Broker:
             base = (self.state / build["job_id"] / "candidate.tar").read_bytes()
             on, size = scheduler_module.merge_policy(settings)
             members = [head]
-            if on and scheduler_module.merge_eligible(head):
+            if on and self._merge_eligible(head):
                 members, _ = self._merge_selection(head, pending, base, size, light=scheduler_module.merge_light_size(settings))
             if not members:
                 return None
@@ -11461,7 +11469,7 @@ class Broker:
         """The releases that would build together when head starts (as _merge_form selects them), or head alone."""
         settings = self._merge_settings() or {}
         on, size = scheduler_module.merge_policy(settings)
-        if not on or not scheduler_module.merge_eligible(head) or self.task_ui_waivers(head):
+        if not on or not self._merge_eligible(head) or self.task_ui_waivers(head):
             return [head]
         members, _ = self._merge_selection(head, pending, base, size, light=scheduler_module.merge_light_size(settings),
                                            shared=scheduler_module.merge_shared_paths(settings))
@@ -11615,8 +11623,8 @@ class Broker:
 
     def _merge_count(self, route, **added):
         """Per-route counters of merged builds (groups, failed, extra_builds) in coordination/merge-stats.json, so the
-        lighter route's limit (merge_light_max_members) can be raised on evidence. A group counts on the "compile"
-        route when any member was admitted on a compile check. Best effort: a counter never fails a build."""
+        limits (merge_light_max_members, merge_unchecked_max_members) can be tuned on evidence. A group counts on the
+        "unchecked" route when any member had no passed check, else on "compile" when any had only a compile check. Best effort: a counter never fails a build."""
         path = self.state / "coordination" / "merge-stats.json"
         try:
             with self.lock:
@@ -17584,6 +17592,7 @@ class Broker:
                                      or (j.get("rust_tests") or {}).get("status") == "failed"
                                      or (j.get("check_task") == "ui_test" and ui.get("status") == "failed")
                                      or any(r.get("status") == "failed" for r in j.get("check_parts_result") or [])))
+                    red_check = None  # a check that failed on exactly these inputs: such a release never merges
                     try:
                         if not latest and not own:
                             refused("this task has no check job.", "Run check=test or check=ui_test for these inputs, then finish --if-checked.")
@@ -17630,6 +17639,7 @@ class Broker:
                             (p.get("created_at") or 0) > (j.get("created_at") or 0) and covers(p, j) for p in passes)]
                         failed_here = sorted((j for j in own if red(j) and j["job_id"] not in outweighed), key=lambda j: -(j.get("created_at") or 0))
                         if failed_here:
+                            red_check = failed_here[0]["job_id"]
                             refused("check " + str(failed_here[0].get("job_id"))[:8] + " (" + str(failed_here[0].get("check_task"))
                                     + ") failed on these inputs.", "Fix the failures and run the check again, then finish --if-checked.")
                         check_job, first_error = None, None
@@ -17659,7 +17669,8 @@ class Broker:
                         if strict:
                             raise
                         evidence_choice = {"source": "none",
-                                           "reason": str(missing).replace("finish --if-checked refused: ", "", 1)[:400]}
+                                           "reason": str(missing).replace("finish --if-checked refused: ", "", 1)[:400],
+                                           **({"failed_check": red_check} if red_check else {})}
                     else:
                         if strict or soft:
                             evidence_choice = {"source": "if_checked" if strict else "if_checked_default",

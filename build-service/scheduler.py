@@ -90,6 +90,12 @@ def merge_light_size(scheduler):
     admitted on the lighter route (a passed compile check). 1, or any invalid value, turns that route off."""
     size=(scheduler or{}).get("merge_light_max_members",2)if isinstance(scheduler,dict)else 1
     return size if type(size)is int and 1<=size<=4 else 1
+def merge_unchecked_size(scheduler):
+    """scheduler.merge_unchecked_max_members (default 4, 1-6): the most members of a merged build that holds a release
+    without passed check evidence. The merged build runs the whole suite either way. 1, or any invalid value, makes
+    such releases build alone."""
+    size=scheduler.get("merge_unchecked_max_members",4)if isinstance(scheduler,dict)else 1
+    return size if type(size)is int and 1<=size<=6 else 1
 # The workspace's shared build files (README "Merged releases", scheduler.merge_shared_build_files): when the switch is
 # on they leave the disjoint-path test, and a release changing one joins only if its draft applies cleanly onto the
 # merged candidate so far (release.candidate merges Cargo.lock per package and Cargo.toml by lines). Crate manifests
@@ -103,9 +109,10 @@ def rust_path(path):
     return p.endswith(".rs")or p.split("/")[-1]in("Cargo.toml","Cargo.lock","build.rs")or p.startswith(("src/","crates/"))
 
 def merge_route(job):
-    """Which check admitted a release to merged builds: "test" (a full check=test or ui_test) or "compile" (the lighter
-    route: a passed compile check on the exact inputs)."""
+    """Which check admitted a release to merged builds: "test" (a full check=test or ui_test), "compile" (the lighter
+    route: a passed compile check on the exact inputs) or "unchecked" (no passed check on them)."""
     evidence=job.get("check_evidence")or{}
+    if not evidence:return"unchecked"
     return evidence.get("route")or("compile"if evidence.get("check_task")=="check"else"test")
 def merge_member(job):
     return isinstance(job.get("merge"),dict)
@@ -114,49 +121,51 @@ def merge_quiet(job):
     return merge_member(job)and job.get("phase")in MERGE_QUIET_PHASES and job.get("status")in("queued","running")
 def merge_cohort(job):
     return(job.get("merge")or{}).get("cohort")
-def merge_eligible(job):
+def merge_checked(job,unchecked=1):
+    """Whether a release's check state lets it merge: passed evidence, or none while unchecked (merge_unchecked_size)
+    is over 1 and no check failed on exactly these inputs (evidence_choice.failed_check, set by finish)."""
+    return(job.get("check_evidence")or{}).get("status")=="passed"or(
+        unchecked>1 and not job.get("check_evidence")and not(job.get("evidence_choice")or{}).get("failed_check"))
+def merge_eligible(job,unchecked=1):
     """Whether a queued release may join a merged build, judged on its own record."""
     return(job.get("operation")=="build_deploy"and job.get("isolated")is True and job.get("status")=="queued"
-        and(job.get("check_evidence")or{}).get("status")=="passed"
+        and merge_checked(job,unchecked)
         and not(job.get("merge")or{}).get("alone")and not any(job.get(key)for key in MERGE_BLOCKERS)
         and(not job.get("audit_id")or job.get("audit_passed")is True))
-def merge_ineligible_reason(job):
-    """Why merge_eligible(job) is false, in words for a receipt, or None when it is eligible."""
+def merge_ineligible_reason(job,unchecked=1):
+    """Why merge_eligible(job, unchecked) is false, in words for a receipt, or None when it is eligible."""
     if job.get("operation")!="build_deploy"or job.get("isolated")is not True:return"it is not an isolated release"
     if job.get("status")!="queued":return"it is not queued"
-    if(job.get("check_evidence")or{}).get("status")!="passed":
+    if not merge_checked(job,unchecked):
         why=(job.get("evidence_choice")or{}).get("reason")
         return"it has no passed check evidence"+(": "+why if why else" (finish with if_checked after a passing check=check, check=test or full ui_test)")
     if(job.get("merge")or{}).get("alone"):return"it builds alone after a merged build failed"
     if job.get("audit_id")and job.get("audit_passed")is not True:return"its pre-build audit has not passed yet"
     blocker=next((key for key in MERGE_BLOCKERS if job.get(key)),None)
     return"it is a "+blocker.replace("_"," ")+" release, which always builds alone"if blocker else None
-def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,light=1,shared=frozenset(),fits=lambda job,members:True):
+def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,light=1,shared=frozenset(),fits=lambda job,members:True,unchecked=1):
     """The head, then queued releases in queue order that fit: eligible, same cohort, at most MERGE_PER_SESSION per
     session, changed paths disjoint from every member's, size members at most. paths_of(job) gives a job's own changed
     paths, or nothing when it cannot join now; admit(job) runs the broker's per-job checks. Nobody is waited for.
     light (merge_light_size) caps a group that holds any member admitted on the compile route; 1 keeps such releases
-    out of merged builds (a compile-route head then builds alone). shared (merge_shared_paths) are paths several members
+    out of merged builds (a compile-route head then builds alone). unchecked (merge_unchecked_size) does the same for
+    a release without a passed check, and a compile check never allows fewer members than no check. shared (merge_shared_paths) are paths several members
     may change; a release changing one that a member already changes joins only if fits(job, members) (its draft
     applies onto the merged candidate of members without a conflict); otherwise only that release stays out."""
-    cap=size
-    if merge_route(head)=="compile":
-        if light<2:return[head]
-        cap=min(size,light)
+    limits={"test":size,"compile":max(light,unchecked),"unchecked":unchecked}
+    cap=min(size,limits.get(merge_route(head),size))
+    if cap<2:return[head]
     head_paths=paths_of(head)
     if not head_paths:return[head]
     members=[head];used=set(head_paths)-shared;touched=set(head_paths)&shared;sessions={session_of(head):1}
     for job in queued:
         if len(members)>=cap:break
-        if job is head or not merge_eligible(job)or merge_cohort(job)!=merge_cohort(head):continue
+        if job is head or not merge_eligible(job,unchecked)or merge_cohort(job)!=merge_cohort(head):continue
         # A bumped job (README "Manual queue order") is not pulled straight back into another head's build until it
         # has started once as head or alone (bump_hold); members of one bumped build (shared cohort) still regroup.
         if job.get("bump_hold")and merge_cohort(job)is None:continue
-        joined=cap
-        if merge_route(job)=="compile":
-            if light<2:continue
-            joined=min(cap,light)
-            if len(members)+1>joined:continue
+        joined=min(cap,limits.get(merge_route(job),size))
+        if len(members)+1>joined:continue
         session=session_of(job)
         if sessions.get(session,0)>=MERGE_PER_SESSION or not admit(job):continue
         paths=paths_of(job)

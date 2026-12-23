@@ -34,7 +34,9 @@ CRATES = {
 
 
 def merge_on(size=4):
-    return patch.dict(host.CONFIG["scheduler"], {"merge_queued_releases": True, "merge_max_members": size})
+    # Releases without a passed check stay out here; test_merge_unchecked.py covers them.
+    return patch.dict(host.CONFIG["scheduler"], {"merge_queued_releases": True, "merge_max_members": size,
+                                                 "merge_unchecked_max_members": 1})
 
 
 class Recorder:

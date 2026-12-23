@@ -3305,7 +3305,7 @@ startable queued `build_deploy` in queue order heads it and releases queued at t
 group. A bumped job ("Manual queue order", `bump_hold`) joins only as head, or with the members of
 its own bumped build (a shared cohort), until it has started once as head or alone; a job moved by
 hand otherwise merges as usual. A member must be a plain isolated `build_deploy` with passing `check_evidence` (`finish
---if-checked`), no retry, rebuild, resume or acknowledged-drift field
+--if-checked`) or none at all ("Releases without a passed check" below), no retry, rebuild, resume or acknowledged-drift field
 (`MERGE_BLOCKERS`), a passed pre-build audit when it is audited (`audit_passed`, refreshed by
 `_audit_mark_passed` at each queue pass), changed paths disjoint from every other member's (`docs/index.md` aside), no
 synchronization decision due, the same publication policy, at most two per owning session, and
@@ -3375,6 +3375,16 @@ compile-route releases out of merged builds). The merged build still runs the wh
 usual attribution and split path. Each member's `merge.route` and the group's `merge_route` record the route;
 `<state_root>/coordination/merge-stats.json` counts per route `groups`, `failed` and `extra_builds` (the builds a
 failure adds), so the limit can be raised on evidence.
+
+Releases without a passed check (`scheduler.merge_unchecked_max_members`, default 4, 1-6, read live; user request
+12-23): a queued release with no `check_evidence` also merges, as head or member, in a group of at most that many
+members (never over `merge_max_members`); 1 makes such releases build alone, the rule before 12-23. Cause: on 12-23 17 of 20 queued releases had
+no passed check (checks cancelled, pre-empted or outdated by another release's re-merge), an unchecked head built
+alone, and nothing merged. Nothing goes live untested: the merged build runs the whole suite, as a lone build does, and
+a failure takes the usual attribution and split path. A release whose own check failed on exactly these inputs
+(`evidence_choice.failed_check`, set by finish) still builds alone. A compile check never allows fewer members than no
+check, so the compile-route limit is the larger of the two settings. Such a member's `merge.route`, and the
+group's `merge_route` when it holds one, is `unchecked`, counted on its own in `merge-stats.json`.
 
 Shared build files (`scheduler.merge_shared_build_files`, default `false`, read live; planner decision 12-20):
 `v3/Cargo.lock` and the root `v3/Cargo.toml` leave the disjoint-path test (`scheduler.MERGE_SHARED_PATHS`). A release
