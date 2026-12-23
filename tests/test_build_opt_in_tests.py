@@ -293,6 +293,14 @@ class NightlyTests(unittest.TestCase):
         summary, _ = self.run_nightly(job)
         self.assertEqual((summary["status"], summary["groups"][0]["tests"]), ("passed", 1))
 
+    def test_a_run_the_broker_cancelled_before_it_ran_is_skipped(self):
+        """12-22 job 61f37ca6: a broker restart cancelled the check before any test ran; the timer reported failed."""
+        job = {"status": "cancelled", "reason": "broker restarted before the check started and its task is no longer open; nothing ran"}
+        summary, _ = self.run_nightly(job)
+        self.assertEqual((summary["status"], summary["groups"][0]["status"]), ("skipped", "skipped"))
+        failed = {"status": "cancelled", "test_group_result": {"runs": [{"status": "failed", "tests": {"multi_loop_tests::a": "failed"}}]}}
+        self.assertEqual(self.run_nightly(failed)[0]["status"], "failed")
+
     def test_a_broker_restart_while_polling_is_retried_not_a_failure(self):
         job = {"status": "completed", "test_group_result": {"runs": [{"status": "passed", "tests": {"multi_loop_tests::a": "passed"}}]}}
         summary, calls = self.run_nightly(job, refusals=3)

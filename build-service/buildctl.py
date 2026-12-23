@@ -53,7 +53,7 @@ def nightly_tests(request=None,now=time.time,sleep=time.sleep,root=None,groups=N
     The broker admits each run only while no release build runs; a run still queued after
     queue_limit seconds is cancelled and recorded as skipped (no alert). A broker that cannot be
     reached (a broker install restarts it) is retried each minute; one that stays unreachable
-    gives skipped, never a test failure. The summary holds only states, ids, counts and test
+    gives skipped, never a test failure, and so does a run the broker cancelled (a restart). The summary holds only states, ids, counts and test
     names; the failure output stays in the job receipt."""
     request=call if request is None else request
     root=Path(CONFIG["checkout_root"]).parent/"opt-in-tests"if root is None else Path(root)
@@ -97,7 +97,10 @@ def nightly_tests(request=None,now=time.time,sleep=time.sleep,root=None,groups=N
                     failed.update(n for n,v in run.get("tests",{}).items()if v=="failed")
                     if run.get("status")=="timed_out":failed.add("timed_out")
                 row["tests"]=len(names);row["failed_tests"]=sorted(failed)[:50]
-                row["status"]="passed"if job.get("status")=="completed"else"failed"
+                # A check the broker cancelled itself (a broker restart before it ran, 12-22 job 61f37ca6) ran no
+                # test: skipped, not a failure.
+                row["status"]=("passed"if job.get("status")=="completed"else"skipped"if job.get("status")=="cancelled"
+                               and not failed else"failed")
                 # A pre-empted group runs again on the then-current release: name the source actually tested.
                 row["inputs_sha256"]=job.get("inputs_sha256")or row["inputs_sha256"]
         except Exception as error:

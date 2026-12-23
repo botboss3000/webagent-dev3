@@ -423,8 +423,9 @@ LOOP_DRAIN_STOP_SECONDS = 240
 # The app's /runtime folder: the parent of the broker's runtime_root, beside the checkout.
 RESTART_CAUSE = Path(CONFIG["runtime_root"]).parent / "control" / "restart-cause.json"
 # Replacement phases before any new consumer has passed its health check.
-# How long the release's own boot host read is repeated when the socket does not answer.
-BOOT_READ_SECONDS = 30
+def boot_read_seconds():
+    """How long a release repeats its own boot host read when the socket does not answer (scheduler.boot_read_seconds)."""
+    return CONFIG["scheduler"].get("boot_read_seconds", 30)
 ADOPTABLE_PHASES = ("promoting_checkout", "checking_api", "checking_loop")
 # Automatic uncertain-check records kept on one job receipt (oldest dropped first).
 UNCERTAIN_RECORDS = 20
@@ -2329,17 +2330,32 @@ def broker_change(job):
 
 def test_file_refs(text):
     """Module names a test file imports or loads by file name (`load('host.py')`)."""
-    return set(re.findall(r"^\s*(?:from|import)\s+(\w+)",text,re.M))|set(re.findall(r"[\"'/](\w+)\.py[\"']",text))
+    # Every module of `import a, b as c` (12-23: only the first was seen), and `from a import ...`.
+    imported={part.split()[0].split(".")[0]for line in re.findall(r"^\s*import\s+([\w., ]+)",text,re.M)
+              for part in line.split(",")if part.strip()}
+    return imported|set(re.findall(r"^\s*from\s+(\w+)",text,re.M))|set(re.findall(r"[\"'/](\w+)\.py[\"']",text))
 
-def broker_test_files(root,changed):
-    """Changed tests/test_*.py files that are broker tests: they import or load a build-service module (12-22:
-    a release changing only broker tests ran no broker gate). Other test files never start the gate."""
+def broker_test_files(root,changed,base=None):
+    """Changed tests/*.py files that start the broker gate (12-22: a release changing only broker tests ran no
+    broker gate): a test_*.py that imports or loads a build-service module, and a shared helper (tests/x.py) that a
+    broker test file imports. A deleted file is judged by its checkout copy (`base`, default the checkout), so
+    deleting a broker test or a helper still runs the gate; its importers then fail to import. Others never do."""
     modules={p.stem for p in (Path(root)/"v3/build-service").glob("*.py")}
+    tests=Path(root)/"v3/tests";base=Path(SOURCE if base is None else base)/"tests"
+    broker=None
     found=[]
     for p in changed:
-        name=re.fullmatch(r"(?:v3/)?tests/(test_\w+)\.py",str(p))
-        path=Path(root)/"v3/tests"/(name[1]+".py")if name else None
-        if path and path.is_file()and test_file_refs(path.read_text(errors="replace"))&modules:found.append(name[1])
+        name=re.fullmatch(r"(?:v3/)?tests/(\w+)\.py",str(p))
+        if not name:continue
+        path=tests/(name[1]+".py")
+        if not path.is_file():path=base/(name[1]+".py")
+        if not path.is_file():continue
+        if name[1].startswith("test_"):
+            if test_file_refs(path.read_text(errors="replace"))&modules:found.append(name[1])
+            continue
+        if broker is None:
+            broker=[t for t in sorted(tests.glob("test_*.py"))if test_file_refs(t.read_text(errors="replace"))&modules]
+        if any(name[1]in test_file_refs(t.read_text(errors="replace"))for t in broker):found.append(name[1])
     return found
 
 def merge_parts_note(parts):
@@ -5417,6 +5433,7 @@ def terminal_scratch_jobs(jobs, work, now=None, failed_after=86400):
 
 
 class Broker:
+    boot_read_seconds=staticmethod(boot_read_seconds)
     """Authenticate callers and durably coordinate isolated source, releases, recovery and ownership."""
 
     @property
@@ -11786,7 +11803,7 @@ class Broker:
         self.runner.verify_ui(job.get("changed_paths",()))
         self._promote_live_abilities(job,candidate)
         job["consumer_adoption"]=self.runner.verify_plugin_adoption(job["job_id"])
-        job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=BOOT_READ_SECONDS)
+        job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=boot_read_seconds())
         # This explicit operator request authorizes only the remaining checked
         # source promotion. Ordinary expired leases still cannot be renewed.
         job["lease_until"]=min(deadline,time.time()+180)
@@ -12353,7 +12370,7 @@ class Broker:
                 raise ValueError("Rollback container not retained stopped")
         self.runner.verify_ui(job.get("changed_paths",()))
         if hasattr(self.runner,"engine_execution_modes"):
-            job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=BOOT_READ_SECONDS)
+            job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=boot_read_seconds())
         job["lease_until"]=min(deadline,time.time()+180)
         job["operator_reconciliation_authorized_at"]=time.time()
         self._save(job)
@@ -17642,7 +17659,7 @@ class Broker:
             self._promote_live_abilities(job,blob,self._task_base(job))
             if hasattr(self.runner,"verify_plugin_adoption"):
                 job["consumer_adoption"]=self.runner.verify_plugin_adoption(job["job_id"])
-                job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=BOOT_READ_SECONDS)
+                job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=boot_read_seconds())
             for role,name in zip(("api","loop"),TARGETS):
                 if self.runner.inspect(name).get("Id")!=previous[role].get("Id"):
                     raise RuntimeError("Unrelated container replaced during plugin publication")
@@ -18029,7 +18046,7 @@ class Broker:
                     with host_phase(job,"checking_ui"):
                         self.runner.verify_ui(job.get("changed_paths", ()))
             if hasattr(self.runner,"engine_execution_modes"):
-                job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=BOOT_READ_SECONDS)
+                job["engine_execution_modes"]=self.runner.engine_execution_modes(job["job_id"],boot_wait=boot_read_seconds())
             if job.get("isolated"):
                 self._phase(job, "promoting_checkout")
                 with host_phase(job,"promoting_checkout"):

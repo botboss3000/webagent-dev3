@@ -303,6 +303,9 @@ class FailureDisplayTests(unittest.TestCase):
         self.assertEqual(client.failure_excerpt(job), "newer")
         self.assertEqual(client.failure_excerpt({**job, "status": "completed"}), "")
         self.assertEqual(client.failure_excerpt({"status": "failed"}), "")
+        # An empty excerpt on the newest run is skipped for the last one that has text, and all empty gives "".
+        self.assertEqual(client.failure_excerpt({"status": "failed", "phase_timings": [{"failure_excerpt": "real"}, {"failure_excerpt": ""}]}), "real")
+        self.assertEqual(client.failure_excerpt({"status": "failed", "phase_timings": [{"failure_excerpt": ""}]}), "")
 
 
 class MonitorTests(unittest.TestCase):

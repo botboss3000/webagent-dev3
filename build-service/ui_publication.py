@@ -661,7 +661,7 @@ class UIPublication:
                 # UI JSON templates use the plugin lane; retain its consumer
                 # adoption and engine-mode proof even though no executable changed.
                 job["consumer_adoption"]=self.broker.runner.verify_plugin_adoption(job["job_id"])
-                job["engine_execution_modes"]=self.broker.runner.engine_execution_modes(job["job_id"],boot_wait=30)
+                job["engine_execution_modes"]=self.broker.runner.engine_execution_modes(job["job_id"],boot_wait=self.broker.boot_read_seconds())
             # Checked promotion preflights all paths and tolerates exact before/after
             # bytes after a partial promotion; unrelated checkout bytes are preserved.
             self.broker.runner.promote_checkout(before,candidate,job.get("changed_paths",()),self.broker._task_base(job))

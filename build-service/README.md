@@ -143,7 +143,9 @@ the live checkout or containers by hand. All commands below run **on the server*
    every top-level `tests/test_*.py` that imports or names a changed `build-service/*.py`
    module, directly or through another test module; a changed broker test file, one that imports or loads a
    `build-service/*.py` module, also starts the gate on its own, with itself and its importers, 12-22, also inside a
-   merged build; other `tests/` files never do) and fails on a new failure; releases with no broker file
+   merged build; so does a deleted broker test file (judged by its checkout copy) and a changed or deleted shared
+   helper `tests/x.py` that a broker test file imports, which then runs those importers, 12-23; other `tests/`
+   files never do) and fails on a new failure; releases with no broker file
    never run these tests. The gate is the release's `broker_tests` phase (12-21: group G's gate ran 75 files,
    2,004 tests, about 5.5 min with no phase, so its job read "admitted"). `python_tests: ["gate"]`
    (`--python-test gate`) runs exactly the gate's file set as a check (receipt `python_gate_files`); the
@@ -611,7 +613,8 @@ buildctl job JOB_ID     # test_group_result: each repetition, each test, failure
 - **Nightly:** the broker install writes `webagent-dev-opt-in-tests.timer` (about 02:40, as the
   checkout owner, `Nice=19`). It runs `buildctl nightly-tests`: every listed group once on the
   published source. A run still queued behind release builds after 3 h is cancelled and recorded
-  as skipped. The summary (states, job ids, test counts and failed test names only) goes to
+  as skipped, and so is a run the broker cancelled itself before any test ran (a broker restart,
+  12-22). The summary (states, job ids, test counts and failed test names only) goes to
   `../opt-in-tests/latest.json` beside the checkout; administrators read it through
   `v3_opt_in_tests` (bounded, strict, no links), which feeds the Dashboard card and the
   administrator alert. The timer is written by the installer, which is the previous release's
@@ -783,7 +786,8 @@ cannot replace the installed service; operators install an exact reviewed tree
 with --install-tree HASH while idle.
 
 Startup readiness: the supervisor (`install._supervisor`) forks the broker, then probes `build.sock` every
-0.1 s until the broker's accept loop answers. It waits up to `scheduler.startup_ready_seconds`
+0.1 s until the broker's accept loop answers. (A release's own boot host read repeats for up to
+`scheduler.boot_read_seconds`, default 30, when the boot host socket does not answer; UI publication recovery too.) It waits up to `scheduler.startup_ready_seconds`
 (default 90 in `scheduler-defaults.json`; the installation JSON may set a whole number of
 seconds from 10 to 900). A broker that exits first fails with "broker exited during startup";
 one that never answers fails with "broker did not become ready within N seconds (scheduler

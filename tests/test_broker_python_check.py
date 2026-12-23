@@ -99,6 +99,44 @@ class ReleaseGateTests(unittest.TestCase):
                              ["test_fix", "test_uses"])
             self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/docs/x.md"]), [])
 
+    def test_deleted_broker_tests_and_shared_helpers_start_the_gate(self):
+        """12-23: a deleted broker test file or a changed/deleted shared test helper ran no broker gate."""
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as checkout:
+            Path(temp, "v3/build-service").mkdir(parents=True); Path(temp, "v3/build-service/host.py").write_text("")
+            tests = Path(temp, "v3/tests"); tests.mkdir(parents=True)
+            (tests / "test_fix.py").write_text("host = load('host.py')\nimport broker_support\n")
+            (tests / "broker_support.py").write_text("X = 1\n")
+            (tests / "app_support.py").write_text("Y = 1\n")
+            (tests / "test_app.py").write_text("import app_support\n")
+            old = Path(checkout, "tests"); old.mkdir()
+            (old / "test_gone.py").write_text("host = load('host.py')\n")
+            (old / "test_gone_app.py").write_text("import json\n")
+            (old / "gone_support.py").write_text("Z = 1\n")
+            files = lambda changed: host.broker_test_files(Path(temp), changed, base=checkout)
+            # Deleted: judged by the checkout copy.
+            self.assertEqual(files(["v3/tests/test_gone.py"]), ["test_gone"])
+            self.assertEqual(files(["v3/tests/test_gone_app.py"]), [])
+            # A shared helper starts the gate only when a broker test file imports it.
+            self.assertEqual(files(["v3/tests/broker_support.py"]), ["broker_support"])
+            self.assertEqual(files(["v3/tests/app_support.py"]), [])
+            (tests / "test_fix.py").write_text("host = load('host.py')\nimport json, broker_support as bs, gone_support\n")
+            self.assertEqual(files(["v3/tests/gone_support.py"]), ["gone_support"])
+            # The gate then runs the broker test files that import the helper.
+            with patch.object(host, "SOURCE", Path(checkout)):
+                self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/tests/broker_support.py"]), ["test_fix"])
+                self.assertTrue(host.broker_change({"operation": "build_deploy", "release_root": temp,
+                                                    "changed_paths": ["v3/tests/test_gone.py"]}))
+
+    def test_every_module_of_an_import_line_is_a_reference(self):
+        self.assertEqual(host.test_file_refs("import a, b as c,d.e\nfrom f import g\nx = load('h.py')\n"), {"a", "b", "d", "f", "h"})
+
+    def test_the_boot_read_wait_is_a_scheduler_setting(self):
+        with patch.dict(host.CONFIG["scheduler"], {"boot_read_seconds": 45}):
+            self.assertEqual(host.boot_read_seconds(), 45)
+        with patch.dict(host.CONFIG["scheduler"]):
+            host.CONFIG["scheduler"].pop("boot_read_seconds", None)
+            self.assertEqual(host.boot_read_seconds(), 30)
+
     def test_a_changed_broker_test_file_alone_starts_the_gate(self):
         """12-22: a release changing only broker tests (no build-service file) ran no broker gate."""
         with tempfile.TemporaryDirectory() as temp:
