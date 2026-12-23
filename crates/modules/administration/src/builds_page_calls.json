@@ -1,0 +1,566 @@
+{
+ "_about": "Every Builds page control that acts on a task or job: the body the page sends, the broker call the app builds from it, checked by crates/modules/administration/src/dashboard.rs (app side) and tests/test_builds_page_contract.py (broker side), #402.",
+ "calls": [
+  {
+   "control": "Abandon (task claims list, card Controls)",
+   "route": "POST /admin/builds/tasks/{task_id}/control",
+   "kind": "task_control",
+   "path": "page-contract-task",
+   "body": {
+    "action": "abandon",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reason": "Abandoned from the Builds page",
+    "request_id": "page-1234abcd"
+   },
+   "tool": "v3_build_work",
+   "arguments": {
+    "action": "abandon",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reason": "Abandoned from the Builds page",
+    "request_id": "page-1234abcd"
+   }
+  },
+  {
+   "control": "Release claims (suspend)",
+   "route": "POST /admin/builds/tasks/{task_id}/control",
+   "kind": "task_control",
+   "path": "page-contract-task",
+   "body": {
+    "action": "suspend",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reason": "Claims released from the Builds page",
+    "request_id": "page-5678abcd"
+   },
+   "tool": "v3_build_work",
+   "arguments": {
+    "action": "suspend",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reason": "Claims released from the Builds page",
+    "request_id": "page-5678abcd"
+   }
+  },
+  {
+   "control": "Stop",
+   "route": "POST /admin/builds/{job_id}/cancel",
+   "kind": "cancel",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": {
+    "request_id": "22222222-2222-4222-8222-222222222222",
+    "expected_job_ids": [
+     "11111111-1111-4111-8111-111111111111"
+    ]
+   },
+   "tool": "v3_build_cancel",
+   "arguments": {
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "request_id": "22222222-2222-4222-8222-222222222222",
+    "expected_job_ids": [
+     "11111111-1111-4111-8111-111111111111"
+    ]
+   }
+  },
+  {
+   "control": "Settle (adopt)",
+   "route": "POST /admin/builds/{job_id}/reconcile",
+   "kind": "reconcile",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": {
+    "reconcile": "adopt",
+    "reason": "Settled from the Builds page",
+    "request_id": "page-abcd1234-xyz"
+   },
+   "tool": "v3_build_reconcile",
+   "arguments": {
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "reconcile": "adopt",
+    "reason": "Settled from the Builds page",
+    "request_id": "page-abcd1234-xyz"
+   }
+  },
+  {
+   "control": "Move to front",
+   "route": "POST /admin/builds/{job_id}/queue",
+   "kind": "queue",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": {
+    "action": "queue_move",
+    "place": "front",
+    "reason": "Moved from the Builds page"
+   },
+   "tool": "v3_build_queue_move",
+   "arguments": {
+    "action": "queue_move",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "place": "front",
+    "reason": "Moved from the Builds page"
+   }
+  },
+  {
+   "control": "Move after another job",
+   "route": "POST /admin/builds/{job_id}/queue",
+   "kind": "queue",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": {
+    "action": "queue_move",
+    "place": "after",
+    "target_job_id": "22222222-2222-4222-8222-222222222222",
+    "reason": "Moved from the Builds page"
+   },
+   "tool": "v3_build_queue_move",
+   "arguments": {
+    "action": "queue_move",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "place": "after",
+    "reason": "Moved from the Builds page",
+    "target_job_id": "22222222-2222-4222-8222-222222222222"
+   }
+  },
+  {
+   "control": "Send back to the queue",
+   "route": "POST /admin/builds/{job_id}/queue",
+   "kind": "queue",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": {
+    "action": "queue_bump",
+    "place": "back",
+    "reason": "Sent back from the Builds page"
+   },
+   "tool": "v3_build_queue_move",
+   "arguments": {
+    "action": "queue_bump",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "place": "back",
+    "reason": "Sent back from the Builds page"
+   }
+  },
+  {
+   "control": "Take over (preview)",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "takeover_preview",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "takeover_preview",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "control": "Take over (new follow-up task)",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "create",
+    "task_id": "followup-contract",
+    "summary": "Administrator followup for page-contract-task"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "create",
+    "task_id": "followup-contract",
+    "summary": "Administrator followup for page-contract-task"
+   }
+  },
+  {
+   "control": "Take over",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "takeover",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "target_task_id": "followup-contract",
+    "reason": "Taken over from the Builds page",
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "takeover",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "request_id": "22222222-2222-4222-8222-222222222222",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "target_task_id": "followup-contract",
+    "reason": "Taken over from the Builds page"
+   }
+  },
+  {
+   "control": "Raise priority",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "priority",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "phase_id": "compile",
+    "expected_revision": 0,
+    "priority": 1,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "priority",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "request_id": "22222222-2222-4222-8222-222222222222",
+    "expected_revision": 0,
+    "phase_id": "compile",
+    "priority": 1
+   }
+  },
+  {
+   "control": "Pause",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "pause",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "phase_id": "compile",
+    "expected_revision": 0,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "pause",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "request_id": "22222222-2222-4222-8222-222222222222",
+    "expected_revision": 0,
+    "phase_id": "compile"
+   }
+  },
+  {
+   "control": "Extend park (+5 min)",
+   "route": "POST /admin/builds/{job_id}/extend-park",
+   "kind": "literal",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": null,
+   "tool": "v3_build_extend_park",
+   "arguments": {
+    "job_id": "11111111-1111-4111-8111-111111111111"
+   }
+  },
+  {
+   "control": "Mark reviewed (leftover)",
+   "route": "POST /admin/builds/leftovers/{id}/review",
+   "kind": "literal",
+   "path": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "body": null,
+   "tool": "v3_build_leftover_review",
+   "arguments": {
+    "notice_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+   }
+  },
+  {
+   "control": "Restore (archived task)",
+   "route": "POST /admin/builds/archived/{id}/restore",
+   "kind": "literal",
+   "path": "contract-task-63870b478d1f",
+   "body": null,
+   "tool": "v3_build_task_restore",
+   "arguments": {
+    "archive_id": "contract-task-63870b478d1f"
+   }
+  },
+  {
+   "control": "Resume when safe",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "resume",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "phase_id": "compile",
+    "expected_revision": 0,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "resume",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "phase_id": "compile",
+    "expected_revision": 0,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   }
+  },
+  {
+   "control": "Lower priority",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "priority",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "phase_id": "compile",
+    "expected_revision": 0,
+    "priority": -1,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "priority",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "phase_id": "compile",
+    "expected_revision": 0,
+    "priority": -1,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   }
+  },
+  {
+   "control": "Reconcile stopped phase",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "reconcile",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "phase_id": "compile",
+    "expected_revision": 0,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "reconcile",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "phase_id": "compile",
+    "expected_revision": 0,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   }
+  },
+  {
+   "control": "Heartbeat",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "heartbeat",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "heartbeat",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   }
+  },
+  {
+   "control": "Recover ownership",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "recover",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "recover",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   }
+  },
+  {
+   "control": "Continue corrections",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "continue",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "continue",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   }
+  },
+  {
+   "control": "Hand off",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "handoff",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "target_task_id": "followup-contract",
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "handoff",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "target_task_id": "followup-contract",
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   }
+  },
+  {
+   "control": "Verify and complete (acceptance)",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "acceptance",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "commit": "cccccccccccccccccccccccccccccccccccccccc",
+    "acceptance": [
+     {
+      "check": "page check",
+      "passed": true
+     }
+    ],
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "acceptance",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "commit": "cccccccccccccccccccccccccccccccccccccccc",
+    "acceptance": [
+     {
+      "check": "page check",
+      "passed": true
+     }
+    ],
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   }
+  },
+  {
+   "control": "Verify and complete",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "complete",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "complete",
+    "task_id": "page-contract-task",
+    "task_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected_revision": 1,
+    "expected_epoch": 1,
+    "request_id": "22222222-2222-4222-8222-222222222222"
+   }
+  },
+  {
+   "control": "Claims list (read)",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "reservations",
+    "offset": 20,
+    "limit": 20
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "reservations",
+    "offset": 20,
+    "limit": 20
+   }
+  },
+  {
+   "control": "Phases (read)",
+   "route": "POST /admin/builds/scheduler",
+   "kind": "scheduler",
+   "path": null,
+   "body": {
+    "action": "resources"
+   },
+   "tool": "v3_build_scheduler",
+   "arguments": {
+    "action": "resources"
+   }
+  },
+  {
+   "control": "Move before another job",
+   "route": "POST /admin/builds/{job_id}/queue",
+   "kind": "queue",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": {
+    "action": "queue_move",
+    "place": "before",
+    "target_job_id": "22222222-2222-4222-8222-222222222222",
+    "reason": "Changed by hand on the Builds page"
+   },
+   "tool": "v3_build_queue_move",
+   "arguments": {
+    "action": "queue_move",
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "place": "before",
+    "reason": "Changed by hand on the Builds page",
+    "target_job_id": "22222222-2222-4222-8222-222222222222"
+   }
+  },
+  {
+   "control": "Settle (mark not installed)",
+   "route": "POST /admin/builds/{job_id}/reconcile",
+   "kind": "reconcile",
+   "path": "11111111-1111-4111-8111-111111111111",
+   "body": {
+    "reconcile": "mark_not_installed",
+    "reason": "Settled from the Builds page",
+    "request_id": "page-abcd1234-xyz"
+   },
+   "tool": "v3_build_reconcile",
+   "arguments": {
+    "job_id": "11111111-1111-4111-8111-111111111111",
+    "reconcile": "mark_not_installed",
+    "reason": "Settled from the Builds page",
+    "request_id": "page-abcd1234-xyz"
+   }
+  }
+ ]
+}

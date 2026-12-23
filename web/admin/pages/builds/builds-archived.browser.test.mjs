@@ -19,12 +19,17 @@ const answer=()=>({jobs:[],scheduler:{tasks:[]},resources:{},leftovers:[],board:
   {id:'old-ui-task-raw-0226c69ed339',task:'old-ui-task',summary:'Old chat edits',archived_at:1797980000,restored_as:null,files:4,
    restore:'by hand: /archive/old-ui-task-raw-0226c69ed339'},
   {id:'misfit-task-1234567890ab',task:'misfit-task',summary:'Edits that no longer fit',archived_at:1797970000,restored_as:'misfit-task-r1',
-   restored_ok:false,files:1,restore:'buildctl restore-task misfit-task-1234567890ab'}]});
+   restored_ok:false,files:1,restore:'buildctl restore-task misfit-task-1234567890ab'},
+  {id:'closed-again-task-aaaaaaaaaaaa',task:'closed-again-task',summary:'Restored once, then abandoned',archived_at:1797960000,
+   restored_as:'closed-again-task-r1',restored_open:false,files:3,restore:'buildctl restore-task closed-again-task-aaaaaaaaaaaa'},
+  {id:'ancient-task-bbbbbbbbbbbb',task:'ancient-task',summary:'Archived long ago',archived_at:1790000000,older:true,files:2,
+   restore:'buildctl restore-task ancient-task-bbbbbbbbbbbb'}]});
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost');res.setHeader('content-type','application/json');
  const reply=body=>{res.end(JSON.stringify(body));};
  if(url.pathname==='/api/v3/auth/me'){reply({is_admin:true,csrf_token:'fixture-csrf'});return;}
  if(url.pathname==='/api/v3/admin/builds'){reply(answer());return;}
+ if(url.pathname==='/api/v3/admin/builds/archived/closed-again-task-aaaaaaaaaaaa/restore'&&req.method==='POST'){reply({task_id:null,status:'not_restored',restored:false,archive_id:'closed-again-task-aaaaaaaaaaaa',patch_path:'/archive/closed-again-task-aaaaaaaaaaaa/patch.diff',message:'The saved edits no longer fit the current code, so no task was opened. The archive is kept: a chat can redo the change from /archive/closed-again-task-aaaaaaaaaaaa/patch.diff (base: baseline.tar beside it).'});return;}
  if(url.pathname==='/api/v3/admin/builds/archived/popovers-task-63870b478d1f/restore'&&req.method==='POST'){posts++;await new Promise(r=>setTimeout(r,300));reply({task_id:'popovers-task-r1',status:'open',restored:true,archive_id:'popovers-task-63870b478d1f'});return;}
  if(url.pathname==='/api/v3/models/agents'){reply({agents:[],caller_id:'admin',can_create_agent:true});return;}
  if(url.pathname==='/api/v3/admin/configuration/build_audit'){reply({id:'build_audit',config:{},digest:'d'});return;}
@@ -62,7 +67,11 @@ try{
   await until(page,()=>Boolean(document.querySelector('.build-archived')&&!document.querySelector('.build-archived').hidden),'the archived list');
   await page.evaluate(()=>{document.querySelectorAll('details').forEach(d=>{d.open=true;});});
   const rows=await page.evaluate(()=>[...document.querySelectorAll('.build-archived-row')].map(r=>({text:r.innerText,buttons:[...r.querySelectorAll('button')].map(b=>b.textContent)})));
-  assert.equal(rows.length,3);
+  assert.equal(rows.length,4,'older archive hidden until Show older');
+  assert.match(rows[3].text,/Restored before as closed-again-task-r1; that task was closed/);assert.deepEqual(rows[3].buttons,['Restore']);
+  await page.evaluate(()=>document.querySelector('.build-archived-more button').click());
+  assert.equal(await page.evaluate(()=>document.querySelectorAll('.build-archived-row').length),5,'Show older lists it');
+  await page.evaluate(()=>document.querySelector('.build-archived-more button').click());
   assert.match(rows[2].text,/did not apply/);assert.match(rows[2].text,/archive is kept unchanged in build-jobs\/coordination\/archived-tasks\/misfit-task-1234567890ab/);assert.deepEqual(rows[2].buttons,[]);
   assert.match(rows[0].text,/popovers-task/);assert.match(rows[0].text,/Session: Popover fixes/);assert.match(rows[0].text,/2 files/);
   assert.deepEqual(rows[0].buttons,['Restore']);
@@ -82,6 +91,11 @@ try{
   assert.equal(hand.text,'Take over broker task popovers-task-r1 and continue it.');
   assert.equal(hand.copy,true);
   assert.equal(hand.right<=hand.width+0.5&&hand.scroll<=hand.width,true,'fits ('+(mobile?'phone':'desktop')+')');
+  // Edits that no longer fit: no task, the saved patch named, Restore still offered.
+  await press('.build-archived-row[data-archive="closed-again-task-aaaaaaaaaaaa"] button[data-queue="restore"]');
+  await press('.build-archived-row[data-archive="closed-again-task-aaaaaaaaaaaa"] button[data-queue="yes"]');
+  await until(page,()=>/no task was opened/.test(document.querySelector('.build-archived-row[data-archive="closed-again-task-aaaaaaaaaaaa"]').innerText),'the misfit message');
+  assert.match(await page.evaluate(()=>document.querySelector('.build-archived-row[data-archive="closed-again-task-aaaaaaaaaaaa"]').innerText),/patch\.diff/);
   await page.close();
  }
  console.log('builds-archived browser test passed');

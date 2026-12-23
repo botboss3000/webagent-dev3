@@ -277,6 +277,36 @@ pub fn reply_complete(name: &str, response: &Value) -> bool {
 mod tests {
     use super::*;
 
+    /// #402: every Builds page control's body, as the page sends it, becomes exactly the broker call the
+    /// contract file lists; tests/test_builds_page_contract.py sends those calls to the broker's real
+    /// argument checks, so the page, the app and the broker cannot drift apart unnoticed.
+    #[test]
+    fn page_controls_build_the_contract_calls() {
+        let contract: Value =
+            serde_json::from_str(include_str!("builds_page_calls.json")).expect("contract JSON");
+        let mut checked = 0;
+        for call in contract["calls"].as_array().expect("calls") {
+            let path = call["path"].as_str().unwrap_or_default();
+            let body = call["body"].clone();
+            let built = match call["kind"].as_str().expect("kind") {
+                "task_control" => {
+                    serde_json::from_value::<TaskControlRequest>(body).unwrap().arguments(path)
+                }
+                "cancel" => serde_json::from_value::<CancelRequest>(body).unwrap().arguments(path),
+                "reconcile" => {
+                    serde_json::from_value::<ReconcileRequest>(body).unwrap().arguments(path)
+                }
+                "queue" => serde_json::from_value::<QueueMoveRequest>(body).unwrap().arguments(path),
+                "scheduler" => serde_json::from_value::<SchedulerRequest>(body).unwrap().arguments(),
+                // Routes without a body: the host builds `{field: path}` itself (host dashboard.rs).
+                _ => continue,
+            };
+            assert_eq!(built.as_ref(), Some(&call["arguments"]), "{}", call["control"]);
+            checked += 1;
+        }
+        assert!(checked >= 25, "contract too small: {checked}");
+    }
+
     fn cancel(value: Value) -> CancelRequest {
         serde_json::from_value(value).expect("cancel request")
     }

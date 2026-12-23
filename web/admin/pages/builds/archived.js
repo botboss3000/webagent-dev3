@@ -59,7 +59,7 @@ export function archivedSection({restore, refresh}) {
   const states = new Map();
   // The Copy button's last result per restored task, kept across the page's redraws.
   const copied = new Map();
-  let last = [], frozen = false;
+  let last = [], frozen = false, showOlder = false;
 
   function handRow(task, card) {
     const line = document.createElement('p');
@@ -82,7 +82,9 @@ export function archivedSection({restore, refresh}) {
     root.hidden = !last.length;
     count.textContent = String(last.length);
     list.replaceChildren();
-    for (const row of last) {
+    // Archives older than 14 days stay reachable behind Show older (nothing deletes them).
+    const older = last.filter(row => row.older);
+    for (const row of last.filter(row => showOlder || !row.older)) {
       const state = states.get(row.id) || {};
       const card = document.createElement('article');
       card.className = 'build-retained-notice build-archived-row';
@@ -98,9 +100,12 @@ export function archivedSection({restore, refresh}) {
       meta.textContent = [session ? 'Session: ' + session : '', when ? 'Archived ' + when : '',
         Number.isFinite(row.files) ? row.files + (row.files === 1 ? ' file' : ' files') : ''].filter(Boolean).join(' · ');
       card.append(name, about, meta);
-      const restoredAs = state.restoredAs || row.restored_as;
+      // A restored task is handed over only while it is open; once it closed without a release, Restore is offered again.
+      // A restore made on this page counts until the broker's list says that task closed.
+      const restoredAs = row.restored_open === false && row.restored_as === state.restoredAs ? null
+        : state.restoredAs || (row.restored_open !== false ? row.restored_as : null);
       // The broker records whether the saved edits applied (restored_ok); an empty task is not handed to a chat.
-      const misfit = state.failed && state.restoredAs ? true : row.restored_ok === false;
+      const misfit = !state.restoredAs && row.restored_ok === false;
       if (String(row.restore || '').startsWith('by hand')) {
         const where = document.createElement('p');
         where.textContent = 'Saved as raw files; restore by hand from ' + row.restore.replace(/^by hand:\s*/, '') + '.';
@@ -136,8 +141,10 @@ export function archivedSection({restore, refresh}) {
           let next;
           try {
             const answer = await restore(row.id);
+            // Edits that no longer fit open no task: the answer names the saved patch for a chat to redo the change from.
             next = answer.restored === false
-              ? {failed: true, message: answer.message || 'The saved edits do not apply to current source.', restoredAs: answer.task_id}
+              ? {failed: true, message: answer.message || 'The saved edits no longer fit the current code, so no task was opened. ' +
+                'The saved patch is ' + (answer.patch_path || 'in the archive folder') + '.'}
               : {restoredAs: answer.task_id, message: 'Restored as ' + answer.task_id + '.'};
           } catch (error) {
             next = {failed: true, message: error.message};
@@ -148,6 +155,11 @@ export function archivedSection({restore, refresh}) {
         });
         card.append(box);
       } else {
+        if (row.restored_as && row.restored_open === false) {
+          const before = document.createElement('p');
+          before.textContent = 'Restored before as ' + row.restored_as + '; that task was closed, so it can be restored again.';
+          card.append(before);
+        }
         const buttons = document.createElement('div');
         buttons.className = 'tp-control-buttons';
         const ask = cardButton('Restore', 'restore', () => { states.set(row.id, {asking: true}); draw(); });
@@ -162,6 +174,12 @@ export function archivedSection({restore, refresh}) {
         card.append(note);
       }
       list.append(card);
+    }
+    if (older.length) {
+      const more = document.createElement('div');
+      more.className = 'tp-control-buttons build-archived-more';
+      more.append(cardButton(showOlder ? 'Hide older' : 'Show older (' + older.length + ')', 'older', () => { showOlder = !showOlder; draw(); }));
+      list.append(more);
     }
   }
   return {root, draw};
