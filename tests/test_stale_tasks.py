@@ -118,6 +118,8 @@ class StaleTaskTests(unittest.TestCase):
         again = self.call("v3_build_task_restore", {"archive_id": name}, trusted=local)
         self.assertEqual((first["restored"], again["restored"], again["task_id"]), (False, False, first["task_id"]))
         self.assertIn("by hand", again["message"])
+        [row] = [r for r in self.broker._stale_archives() if r["id"] == name]
+        self.assertEqual((row["restored_as"], row["restored_ok"]), (first["task_id"], False))
 
     def test_crash_between_archive_and_close_finishes_on_next_pass(self):
         tree, key, item = self.begin("crashy-task")

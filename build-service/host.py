@@ -6617,7 +6617,7 @@ class Broker:
             except (OSError, ValueError):
                 continue
             if now - meta.get("archived_at", 0) <= self.STALE_ARCHIVE_SHOWN:
-                rows.append({key: meta.get(key) for key in ("id", "task", "summary", "archived_at", "restored_as")}
+                rows.append({key: meta.get(key) for key in ("id", "task", "summary", "archived_at", "restored_as", "restored_ok")}
                             | {"files": len(meta.get("changed_paths") or []), "restore": "by hand: " + str(folder)
                                if meta.get("restore") == "by hand" else "buildctl restore-task " + meta["id"]})
         return sorted(rows, key=lambda row: row["archived_at"] or 0, reverse=True)
