@@ -7133,7 +7133,8 @@ fn form_hint(reply: &str, plan: bool) -> Option<&'static str> {
         "form above",
         "panel below",
         "presented a form",
-        "presented the",
+        "presented the form",
+        "form should now show",
         "sent a form",
         "sent you a form",
         "showed a form",
@@ -7225,6 +7226,9 @@ mod closing_holds_tests {
         assert!(form_hint("Done. The check passed.", true).is_none());
         assert!(form_hint("Steps:\n1. Edit\n2. Release", false).is_none());
         assert!(form_hint("Should I go ahead?", false).is_none());
+        // #323: presenting results is no form claim; saying a form shows is.
+        assert!(form_hint("I presented the results above.", false).is_none());
+        assert!(form_hint("The form should now show your options.", false).is_some());
     }
 
     #[test]

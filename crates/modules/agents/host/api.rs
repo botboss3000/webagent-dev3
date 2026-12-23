@@ -187,8 +187,45 @@ async fn identity_get(
         "compaction_overridden":override_settings.is_some(),"compaction_valid":compaction_valid,
         "description":owned["description"],"revision":owned["revision"],
         "admin_contact_email":metadata["admin_contact_email"].as_str().unwrap_or(""),
+        "models":store.agent_model_catalog(&id).await.map_or(Value::Null, |catalog| models_view(&catalog, &id)),
         "can_manage":rights["can_manage"]}),
     ))
+}
+/// The agent's text model and its backups by entry id and upstream model (#276), so
+/// `get_agent` shows what the agent runs on; null when no roster is saved.
+fn models_view(catalog: &webagent_models::model_selection::Catalog, agent: &str) -> Value {
+    let Some(roster) = catalog.agent_models.get(agent) else {
+        return Value::Null;
+    };
+    let model = |entry: &str| json!({"entry_id":entry,"model":catalog.entries.get(entry).map(|e| e.upstream_model.as_str())});
+    let text = roster
+        .roles
+        .get(&webagent_models::model_selection::ModelRole::Standard)
+        .map(|role| role.entry_id.as_str());
+    let backups: Vec<Value> = text
+        .and_then(|entry| roster.aliases.get(entry))
+        .into_iter()
+        .flatten()
+        .map(|entry| model(entry))
+        .collect();
+    json!({"text":text.map(model),"text_backups":backups,"mode_models":roster.mode_models})
+}
+#[cfg(test)]
+mod models_view_tests {
+    use serde_json::json;
+
+    #[test]
+    fn the_text_model_and_its_backups_are_named() {
+        let catalog: webagent_models::model_selection::Catalog = serde_json::from_value(json!({
+            "revision":1,"connections":{},"entries":{},
+            "agent_models":{"a1":{"revision":1,"agent_id":"a1","owner_id":"u","entry_ids":["e1","e2"],
+                "roles":{"standard":{"entry_id":"e1"}},"aliases":{"e1":["e2"]}}}}))
+        .expect("catalog");
+        let view = super::models_view(&catalog, "a1");
+        assert_eq!(view["text"]["entry_id"], "e1");
+        assert_eq!(view["text_backups"][0]["entry_id"], "e2");
+        assert!(super::models_view(&catalog, "other").is_null());
+    }
 }
 /// Identity fields that hold one composer setting each (the configuration composer).
 pub(crate) const IDENTITY_SETTINGS: [&str; 7] = [

@@ -447,6 +447,17 @@ pub fn apply(list: &List, mut write: Write, now: u64) -> Result<(List, Vec<Strin
         }
         cited.extend(added);
     }
+    // Reopening comes before docs and steps, so one write can reopen a section and change it.
+    if existing
+        && section.status != Status::Open
+        && matches!(
+            write.section.status,
+            Some(Status::Open | Status::InProgress)
+        )
+    {
+        set_section_status(section, Status::Open, now)?;
+        changes.push(format!("{} {}", section.id, Status::Open.word()));
+    }
     // Decisions first, so the same write can finish the closeout step.
     for doc in write.docs {
         changes.push(write_doc(section, doc)?);
@@ -1763,6 +1774,21 @@ mod tests {
         )
         .unwrap();
         assert!(apply(&reopened, write(edit), 7).is_ok());
+        // Reopen and change in one write.
+        let (both, changes) = apply(
+            &closed,
+            write(serde_json::json!({"section":{"id":"s1","status":"open"},
+                "steps":[{"label":"More"}]})),
+            8,
+        )
+        .unwrap();
+        assert_eq!(both.sections[0].status, Status::Open);
+        assert_eq!(both.sections[0].steps.len(), 2);
+        assert_eq!(
+            changes.iter().filter(|c| c.contains("open")).count(),
+            1,
+            "{changes:?}"
+        );
     }
 
     #[test]
@@ -1789,7 +1815,13 @@ mod tests {
 
     #[test]
     fn a_write_without_section_id_or_title_names_the_missing_id() {
-        let error = apply(&List::default(), write(serde_json::json!({"section":{},"steps":[{"label":"One"}]})), 1).unwrap_err().to_string();
+        let error = apply(
+            &List::default(),
+            write(serde_json::json!({"section":{},"steps":[{"label":"One"}]})),
+            1,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("give its id"), "{error}");
     }
 
@@ -1828,11 +1860,14 @@ mod tests {
     fn two_plans_keep_their_own_sections_and_older_sections_keep_the_single_plan() {
         let one = vec!["First".to_owned()];
         let two = vec!["Second".to_owned()];
-        let (list, _) = apply(&List::default(), plan_section("plan-1", "One", "", &one), 1).unwrap();
+        let (list, _) =
+            apply(&List::default(), plan_section("plan-1", "One", "", &one), 1).unwrap();
         let (list, _) = apply(&list, plan_section("plan-2", "Two", "", &two), 2).unwrap();
         let (list, _) = apply(
             &list,
-            write(serde_json::json!({"section":{"id":"s1"},"steps":[{"id":"s1.1","status":"done"}]})),
+            write(
+                serde_json::json!({"section":{"id":"s1"},"steps":[{"id":"s1.1","status":"done"}]}),
+            ),
             3,
         )
         .unwrap();

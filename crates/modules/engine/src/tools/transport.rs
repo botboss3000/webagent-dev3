@@ -541,6 +541,28 @@ const BROKER_RESTART_WAITS: [std::time::Duration; 7] = [
     std::time::Duration::from_secs(15),
 ];
 
+/// Broker actions that only read: a reply lost to a broker restart is asked again once
+/// (#360). A fixed list, so a call that can change anything is never repeated (`notes` is
+/// left out: it hands over one-time notices and deletes them).
+const BROKER_READS: [&str; 8] = [
+    "status",
+    "reservations",
+    "takeover_preview",
+    "resources",
+    "receipt",
+    "production_status",
+    "production_list",
+    "dependency_cache_status",
+];
+
+/// Whether a protected-host call only reads broker state ([`BROKER_READS`]).
+fn broker_read(name: &str, args: &Value) -> bool {
+    name == "build_work"
+        && args["action"]
+            .as_str()
+            .is_some_and(|a| BROKER_READS.contains(&a))
+}
+
 async fn execute_rpc(
     name: &str,
     args: &Value,
@@ -686,12 +708,19 @@ async fn execute_on_body(
     };
     let mut waits = delays.iter();
     let mut retried = false;
+    let mut read_repeated = false;
     let response = loop {
         // Each failure here proves the worker never took the call.
         let (failure, refused_connect) = match attempt(&link, &encoded, !host).await? {
             Attempt::Reply(line, _) => break line,
             Attempt::NotConnected(failure) => (failure, true),
             Attempt::Lost(failure, true) => (failure, false),
+            // A broker read whose reply was lost (a restart) is asked once more; a restarting
+            // broker then refuses the connect and the restart waits apply.
+            Attempt::Lost(_, false) if host && !read_repeated && broker_read(name, args) => {
+                read_repeated = true;
+                continue;
+            }
             Attempt::Lost(failure, false) => return Err(failure.into()),
             Attempt::Acked(failure, identity, instance) => {
                 match resume(&link, name, session, identity, &instance, delays).await? {
@@ -958,6 +987,39 @@ mod ack_tests {
             assert_eq!(request["job_table"], json!({"max_jobs":64}));
             assert!(request.get("resume").is_none());
         }
+    }
+
+    async fn broker(socket: &Path, action: &str) -> anyhow::Result<Value> {
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            execute_on(
+                "build_work",
+                &json!({"action":action}),
+                SESSION,
+                socket,
+                None,
+                CancellationToken::new(),
+                Peer::Host(&[]),
+            ),
+        )
+        .await
+        .expect("call finished")
+    }
+
+    /// #360: a broker read whose reply a restart cut off is asked once more; a change never.
+    #[tokio::test]
+    async fn a_lost_broker_read_is_asked_again_once_and_a_change_is_not() {
+        let (_dir, path) = socket();
+        let server = worker(
+            UnixListener::bind(&path).expect("bind"),
+            vec![Step::Drop, Step::Answer, Step::Drop, Step::Drop, Step::Drop],
+        );
+        broker(&path, "status").await.expect("read asked again");
+        broker(&path, "finish")
+            .await
+            .expect_err("a change is not repeated");
+        broker(&path, "status").await.expect_err("only one repeat");
+        assert_eq!(server.await.expect("broker").len(), 5);
     }
 
     #[tokio::test]

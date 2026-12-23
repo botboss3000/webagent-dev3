@@ -668,6 +668,32 @@ fn accepts(schema: &Value, value: &Value, depth: usize) -> bool {
         _ => false,
     }
 }
+/// Which top-level argument a refused call got wrong (#268), named so the agent can fix it.
+fn argument_problem(schema: &Value, args: &Value) -> String {
+    let Some(given) = args.as_object() else {
+        return "the arguments must be an object".to_owned();
+    };
+    let props = schema["properties"].as_object();
+    for (key, value) in given {
+        let shown: String = key.chars().take(64).collect();
+        match props.and_then(|props| props.get(key)) {
+            None => return format!("unknown argument `{shown}`"),
+            Some(field) if !accepts(field, value, 1) => {
+                return format!("`{shown}` has the wrong type, value or length")
+            }
+            Some(_) => {}
+        }
+    }
+    let missing = schema["required"].as_array().and_then(|keys| {
+        keys.iter()
+            .filter_map(Value::as_str)
+            .find(|key| !given.contains_key(*key))
+    });
+    match missing {
+        Some(key) => format!("missing required argument `{key}`"),
+        None => "the arguments do not match the tool's schema".to_owned(),
+    }
+}
 /// The worker receives only this validated pinned binding after the caller's existing admission fences.
 pub enum Invocation {
     Denied(Value),
@@ -711,12 +737,19 @@ pub fn prepare_invocation<H: Host>(
     } else {
         &package.generation
     };
-    if expected != binding["generation"].as_str().unwrap_or("")
-        || !package.owns(name)
-        || !accepts(&binding["schema"]["parameters"], args, 0)
-    {
+    if expected != binding["generation"].as_str().unwrap_or("") || !package.owns(name) {
         return Ok(Invocation::Denied(
-            json!({"status":"denied","output":"Plugin binding or arguments invalid"}),
+            json!({"status":"denied","output":"Plugin binding invalid"}),
+        ));
+    }
+    let parameters = &binding["schema"]["parameters"];
+    if !accepts(parameters, args, 0) {
+        let output = format!(
+            "Plugin arguments invalid: {}",
+            argument_problem(parameters, args)
+        );
+        return Ok(Invocation::Denied(
+            json!({"status":"denied","output":output}),
         ));
     }
     let trusted = json!({"ability_plugin":{"root":root,"generation":expected,"generation_scheme":scheme,"id":id,"name":name,"invocation_id":invocation}});
@@ -732,6 +765,10 @@ pub mod registered_tests {
             let s = json!({"type":"object","properties":{"text":{"type":"string","maxLength":3}},"required":["text"],"additionalProperties":false});
             validate_schema(&s, 0).unwrap();
             assert!(accepts(&s, &json!({"text":"yes"}), 0));
+            // #268: the refusal names the argument.
+            assert!(argument_problem(&s, &json!({"text":"long"})).contains("`text` has the wrong"));
+            assert!(argument_problem(&s, &json!({"text":"yes","extra":1})).contains("`extra`"));
+            assert!(argument_problem(&s, &json!({})).contains("missing required argument `text`"));
             for v in [
                 json!({}),
                 json!({"text":true}),

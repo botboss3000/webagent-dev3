@@ -1537,6 +1537,13 @@ fn next_step(follow: &Value, output: &Value) -> Option<String> {
              never authorises overwriting another writer."
                 .to_owned(),
         ),
+        // A check never deploys, and its task stays open with the edits in place.
+        "cancelled" | "interrupted" if follow["pending"]["arguments"]["action"] == "check" => Some(
+            "The check stopped before it finished. A check never deploys anything, and the task \
+             stays open with your edits in place: run the same check again; do not reopen or \
+             redo edits."
+                .to_owned(),
+        ),
         "cancelled" | "interrupted" => Some(
             "Read build_work action=status with this job_id to see whether anything deployed. If \
              nothing did, call action=reopen with expected_revision, expected_epoch and a new \
@@ -2381,11 +2388,17 @@ mod tests {
         for (state, word) in [
             ("uncertain", "Reconcile"),
             ("needs_decision", "decide"),
-            ("cancelled", "reopen"),
-            ("interrupted", "reopen"),
+            ("cancelled", "run the same check again"),
+            ("interrupted", "run the same check again"),
         ] {
             let text = next_step(&follow, &json!({"status":state})).unwrap();
             assert!(text.contains(word), "{state}: {text}");
+        }
+        // A stopped release keeps its reopen advice.
+        let release = json!({"pending":{"arguments":{"action":"finish"}}});
+        for state in ["cancelled", "interrupted"] {
+            let text = next_step(&release, &json!({"status":state})).unwrap();
+            assert!(text.contains("action=reopen"), "{state}: {text}");
         }
         let finish = json!({"pending":{"arguments":{"action":"finish",
             "expected_inputs_sha256":"abc123"}}});

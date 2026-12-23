@@ -104,6 +104,32 @@ async fn recipient_capabilities(
         json!({"mode_revision":mode_revision,"visibility_revision":visibility["revision"],"ability_state_revision":state["revision"],"visibility_digest":digest(&visibility),"state_digest":digest(&state),"catalog_digest":digest(&app.abilities.catalog_with(&visibility,&state))}),
     )
 }
+/// A refusal the agent may read, for a failed `private_session` check at approval time.
+/// `own` is the calling chat; a target chat already passed `in_scope`, so it is one this
+/// conversation may reach. Other errors keep the general text.
+fn public_session_refusal(error: anyhow::Error, own: bool) -> anyhow::Error {
+    let Some(AuthorityChanged(reason)) = error.downcast_ref::<AuthorityChanged>() else {
+        return error;
+    };
+    let text = match (*reason, own) {
+        ("Private session owner required", _) => {
+            "Only the owner of this chat can message other chats from it."
+        }
+        ("Owner-private sessions required", true) => {
+            "This chat is shared or its agent allows sharing; cross-session tools work only \
+             from an owner-private chat."
+        }
+        ("Owner-private sessions required", false) => {
+            "That chat is shared or its agent allows sharing; only owner-private chats can \
+             receive messages."
+        }
+        ("Private session unavailable", false) => {
+            "That chat is not active (archived or closed); unarchive it or start a new one."
+        }
+        _ => return error,
+    };
+    webagent_access::PublicRefusal(text).into()
+}
 /// Resolve an approval binding without any mutation or provider call.
 pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) -> Result<Value> {
     let source = run["session_id"]
@@ -114,9 +140,14 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
         .unwrap_or(app.store.current_user_id())
         != app.store.current_user_id()
     {
-        bail!("Private session owner required");
+        return Err(webagent_access::PublicRefusal(
+            "Only the user who started this run can message other chats from it.",
+        )
+        .into());
     }
-    let s = private_session(app, source).await?;
+    let s = private_session(app, source)
+        .await
+        .map_err(|error| public_session_refusal(error, true))?;
     let source_agent = s["agent_id"].as_str().unwrap_or("shared_default");
     let mut notify = name == "start_spawn";
     let mut fork_message = Value::Null;
@@ -124,7 +155,10 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
         let a: StartArgs = serde_json::from_value(args.clone())?;
         checked_text(&a.text)?;
         if name == "delegate_to_agent" && a.agent_id.is_none() {
-            bail!("Saved agent ID required");
+            return Err(webagent_access::PublicRefusal(
+                "delegate_to_agent needs agent_id: the id of a saved agent.",
+            )
+            .into());
         }
         let delegating = a.agent_id.as_deref().is_some_and(|id| id != source_agent);
         if name == "start_session" {
@@ -157,10 +191,7 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
         }
 
         let agent = a.agent_id.unwrap_or_else(|| source_agent.into());
-        let policy = shared_chat::policy(&app.store, &agent).await?;
-        if policy.shareable || policy.admin_view || policy.admin_join {
-            bail!("Owner-private agent required");
-        }
+        // Access first, so the sharing text below speaks only of agents the user can use.
         if !app
             .store
             .live_access(app.store.current_user_id(), &agent)
@@ -168,6 +199,14 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
             .admitted()
         {
             bail!("Agent unavailable");
+        }
+        let policy = shared_chat::policy(&app.store, &agent).await?;
+        if policy.shareable || policy.admin_view || policy.admin_join {
+            return Err(webagent_access::PublicRefusal(
+                "That agent allows sharing, so it cannot run a private chat for you; pick an \
+                 owner-private agent.",
+            )
+            .into());
         }
         let mut body = json!({"agent_id":agent});
         if let Some(title) = &a.title {
@@ -215,7 +254,9 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
         if !matches!(a.delivery.as_str(), "steer" | "now") {
             bail!("Invalid delivery");
         }
-        let target = private_session(app, &a.session_id).await?;
+        let target = private_session(app, &a.session_id)
+            .await
+            .map_err(|error| public_session_refusal(error, false))?;
         let agent = target["agent_id"]
             .as_str()
             .unwrap_or("shared_default")
@@ -1061,6 +1102,30 @@ mod tests {
             CancellationToken::new(),
         )
         .await
+    }
+    /// #227/#241: the agent learns which of its own checks failed; other errors keep the
+    /// general text, and nothing names another user's chat or agent.
+    #[test]
+    fn messaging_refusals_name_the_failed_check() {
+        let public = |error: anyhow::Error| {
+            error
+                .downcast_ref::<webagent_access::PublicRefusal>()
+                .map(|refusal| refusal.0)
+        };
+        let shared =
+            public_session_refusal(authority_changed("Owner-private sessions required"), true);
+        assert!(public(shared).unwrap().starts_with("This chat is shared"));
+        let archived =
+            public_session_refusal(authority_changed("Private session unavailable"), false);
+        assert!(public(archived).unwrap().contains("not active"));
+        // The calling chat missing, an unadmitted agent and plain errors stay general.
+        for error in [
+            public_session_refusal(authority_changed("Private session unavailable"), true),
+            public_session_refusal(authority_changed("Agent unavailable"), false),
+            public_session_refusal(anyhow::anyhow!("other"), false),
+        ] {
+            assert!(public(error).is_none());
+        }
     }
     #[test]
     fn an_uncertain_action_notice_forbids_a_blind_retry() {

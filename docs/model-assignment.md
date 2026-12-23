@@ -60,6 +60,10 @@ Session naming, Message admission and Manager where those have none. Role-level
 `backup_entry_ids` and `limits` are ignored. The run fields `system_selection_plan` and
 `system_failover_state` keep their old names but hold the **Message admission** plan.
 
+An agent's identity read (`GET /models/agents/{id}/identity`, the `get_agent` tool) carries
+`models`: the Standard (text) entry and its backups, each as entry id and upstream model, plus
+the per-mode text models (`models_view` in `crates/modules/agents/host/api.rs`).
+
 ## Model facts: limits, effort levels and image input
 
 `crates/modules/models/src/providers.rs` merges three sources for each model, field by field.

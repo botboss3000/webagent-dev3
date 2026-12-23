@@ -131,7 +131,7 @@ user's answer and no draft reminder is sent.
 
 **Asking without a form.** Last, when no form is open and the run has not had this hint yet
 (`form_hint` on the run), `form_hint` in `run.rs` reads the final reply and sends one reminder,
-never a block, when it claims a form was shown ("form below", "sent you a form", ...), lists
+never a block, when it claims a form was shown ("form below", "sent you a form", "form should now show", ...; not a bare "presented the"), lists
 two or more numbered options with a pick word or question mark, or, in Plan mode
 (`session_mode`), ends on a question. The reminder suggests calling `ask_user_form` or ending
 the turn as it is. These are phrase matches, so a false hint costs at most one extra step.
