@@ -450,6 +450,18 @@ pub(super) fn router(app: App) -> Router {
         )
         .route("/agents/{id}/slots", get(ability_admin::slots))
         .route(
+            "/agents/{id}/slots/{name}/versions",
+            get(ability_admin::slot_versions).delete(ability_admin::slot_versions_delete),
+        )
+        .route(
+            "/agents/{id}/slots/{name}/versions/{seq}",
+            get(ability_admin::slot_version),
+        )
+        .route(
+            "/agents/{id}/slots/{name}/versions/{seq}/restore",
+            post(ability_admin::slot_restore),
+        )
+        .route(
             "/agents/{id}/slots/{name}",
             get(ability_admin::slot)
                 .put(ability_admin::slot_put)
@@ -634,6 +646,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/auth/me", get(me))
         .route("/auth/ui-config", get(chat_ui_config_revalidated))
         .route("/auth/profile", put(update_profile))
+        .route("/auth/time-zone", put(update_time_zone))
         .route(
             "/auth/session-policy",
             get(session_policy).put(update_session_policy),

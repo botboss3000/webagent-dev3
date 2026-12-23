@@ -42,13 +42,20 @@ pub fn look_version(app_digest: &str, web_revision: i64) -> String {
     hasher.update(web_revision.to_le_bytes());
     hex::encode(&hasher.finalize()[..6])
 }
+/// The welcome text and starter questions shown in an empty chat (display only: never stored in
+/// the conversation or sent to the model). Readable by anyone admitted to the agent and, while
+/// its website widget is enabled, by website visitors.
+pub const WELCOME_DOCUMENT: &str = "welcome";
+pub const MAX_WELCOME_CHARS: usize = 500;
+pub const MAX_STARTERS: usize = 4;
+pub const MAX_STARTER_CHARS: usize = 120;
 pub const MAX_OVERLAY_BYTES: usize = 64 * 1024;
 const LIMITS: [&str; 2] = ["max_file_size_mb", "max_per_message"];
 
 pub fn known_document(document: &str) -> bool {
     matches!(
         document,
-        "chat" | WEB_DOCUMENT | webagent_models::backup_policy::DOCUMENT
+        "chat" | WEB_DOCUMENT | WELCOME_DOCUMENT | webagent_models::backup_policy::DOCUMENT
     )
 }
 
@@ -147,8 +154,71 @@ pub fn validate(document: &str, base: &Value, overlay: &Value) -> Result<(), Str
                 .map(|_| ())
                 .map_err(|error| error.to_string())
         }
+        WELCOME_DOCUMENT => validate_welcome(overlay),
         _ => Err("Unknown chat configuration document".into()),
     }
+}
+
+/// `{text, starters}`: plain text only (drawn with textContent, links not made clickable).
+/// `text` up to 500 characters (line breaks allowed), up to 4 starters of 120 characters on one
+/// line each; no other keys and no other control characters.
+fn validate_welcome(overlay: &Value) -> Result<(), String> {
+    let map = overlay.as_object().ok_or("Welcome must be an object")?;
+    if let Some(key) = map.keys().find(|key| *key != "text" && *key != "starters") {
+        return Err(format!("Unknown welcome key {key}"));
+    }
+    let plain = |text: &str, lines: bool| {
+        !text
+            .chars()
+            .any(|c| c.is_control() && !(lines && c == '\n'))
+    };
+    match &map.get("text") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(text)) => {
+            if text.chars().count() > MAX_WELCOME_CHARS || !plain(text, true) {
+                return Err("Welcome text is up to 500 characters of plain text".into());
+            }
+        }
+        Some(_) => return Err("Welcome text must be text".into()),
+    }
+    match &map.get("starters") {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::Array(items)) => {
+            if items.len() > MAX_STARTERS {
+                return Err("Up to 4 starter questions".into());
+            }
+            for item in items {
+                let text = item.as_str().ok_or("Starter questions must be text")?;
+                if text.trim().is_empty()
+                    || text.chars().count() > MAX_STARTER_CHARS
+                    || !plain(text, false)
+                {
+                    return Err("Each starter question is 1 to 120 characters on one line".into());
+                }
+            }
+            Ok(())
+        }
+        Some(_) => Err("Starter questions must be a list".into()),
+    }
+}
+
+/// The welcome a chat draws: `{text, starters}` with blanks removed, or `None` when empty.
+pub fn welcome_view(overlay: &Value) -> Option<Value> {
+    if validate_welcome(overlay).is_err() {
+        return None;
+    }
+    let text = overlay["text"].as_str().unwrap_or("").trim().to_owned();
+    let starters: Vec<String> = overlay["starters"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    (!text.is_empty() || !starters.is_empty()).then(|| json!({"text": text, "starters": starters}))
 }
 
 /// The document a client or enforcement point uses; an overlay invalid against the current base is ignored.

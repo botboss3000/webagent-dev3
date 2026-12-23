@@ -114,7 +114,13 @@ async fn request_fold(app: &App, sid: &str, source: &str, focus: &str, until: Va
 pub(crate) async fn answer(app: App, sid: String, cid: String, body: Value) -> Answer {
     only_fields(
         &body,
-        &["answer", "revision", "client_message_id", "attachment_ids"],
+        &[
+            "answer",
+            "revision",
+            "client_message_id",
+            "attachment_ids",
+            "time_zone",
+        ],
     )?;
     let request_id = required(&body, "client_message_id", 128)?.to_owned();
     let revision = body["revision"]
@@ -141,6 +147,10 @@ pub(crate) async fn answer(app: App, sid: String, cid: String, body: Value) -> A
         .map_err(|error| bad(&error.to_string()))?;
     let mut message = json!({"text":text,"client_message_id":request_id,
         "component_id":cid,"component_revision":revision,"component_answer":body["answer"]});
+    // The browser's zone, as on a typed message: kept on the run only (message admission checks it).
+    if let Some(zone) = body.get("time_zone") {
+        message["time_zone"] = zone.clone();
+    }
     if let Some(ids) = body.get("attachment_ids") {
         message["attachment_ids"] = ids.clone();
     }

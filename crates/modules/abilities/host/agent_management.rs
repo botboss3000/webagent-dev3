@@ -29,7 +29,8 @@ pub async fn request(app: &App, method: &str, path: String, body: Value) -> Resu
     caller.chat_access = None;
     caller.chat_actor = Some(actor.clone());
     let router = api::core_tools_router()
-        .layer(Extension(json!({"_user_id":actor})))
+        // `_via` is set only here, never from a request: slot saves through this router are agent tool edits.
+        .layer(Extension(json!({"_user_id":actor,"_via":"agent_tool"})))
         .layer(Extension(caller.clone()))
         .with_state(caller);
     let request = axum::http::Request::builder()

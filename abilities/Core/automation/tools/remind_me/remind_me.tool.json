@@ -21,7 +21,18 @@
       },
       "delay_ms": {
         "type": "integer",
-        "minimum": 1
+        "minimum": 1,
+        "description": "Milliseconds from now. Give this or at_local, not both."
+      },
+      "at_local": {
+        "type": "string",
+        "maxLength": 16,
+        "description": "Local date and time YYYY-MM-DDTHH:MM, for example 2026-12-24T09:00. Give this or delay_ms."
+      },
+      "timezone": {
+        "type": "string",
+        "maxLength": 64,
+        "description": "IANA zone for at_local, such as Europe/Berlin. Omit to use the person's saved zone."
       },
       "daily_cap": {
         "type": "integer",
@@ -64,8 +75,7 @@
     },
     "required": [
       "request_id",
-      "prompt",
-      "delay_ms"
+      "prompt"
     ],
     "additionalProperties": false
   },

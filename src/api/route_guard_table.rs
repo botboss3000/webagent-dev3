@@ -14,6 +14,7 @@ DELETE /api/v3/agents/{id}/chat-config/{document}
 DELETE /api/v3/agents/{id}/mcp/connections/{connection}
 DELETE /api/v3/agents/{id}/saved-scripts/scripts/{name}
 DELETE /api/v3/agents/{id}/slots/{name}
+DELETE /api/v3/agents/{id}/slots/{name}/versions
 DELETE /api/v3/agents/{id}/ui-elements/{scope}/{name}
 DELETE /api/v3/auth/email
 DELETE /api/v3/auth/passkeys/{id}
@@ -127,6 +128,8 @@ GET /api/v3/agents/{id}/saved-scripts
 GET /api/v3/agents/{id}/shared-sessions
 GET /api/v3/agents/{id}/slots
 GET /api/v3/agents/{id}/slots/{name}
+GET /api/v3/agents/{id}/slots/{name}/versions
+GET /api/v3/agents/{id}/slots/{name}/versions/{seq}
 GET /api/v3/agents/{id}/source-control/sites
 GET /api/v3/agents/{id}/tool-use
 GET /api/v3/agents/{id}/ui-elements
@@ -275,6 +278,7 @@ POST /api/v3/agents/{id}/mcp/inspect
 POST /api/v3/agents/{id}/mcp/search
 POST /api/v3/agents/{id}/saved-approvals/{entry}
 POST /api/v3/agents/{id}/saved-scripts/proposals/{proposal}
+POST /api/v3/agents/{id}/slots/{name}/versions/{seq}/restore
 POST /api/v3/approvals/{id}/decision
 POST /api/v3/auth/change-password
 POST /api/v3/auth/email/resend
@@ -413,6 +417,7 @@ PUT /api/v3/agents/{id}/source-control/sites/{site}
 PUT /api/v3/auth/email
 PUT /api/v3/auth/profile
 PUT /api/v3/auth/session-policy
+PUT /api/v3/auth/time-zone
 PUT /api/v3/control
 PUT /api/v3/models/agents/{id}/credentials
 PUT /api/v3/models/agents/{id}/identity

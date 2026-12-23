@@ -914,7 +914,18 @@ pub(crate) async fn slot_put(
 ) -> Api {
     let _guard = app.gate.lock().await;
     authority(&app, &identity, &id, true).await?;
-    prompt_slot_put_api(State(app.clone()), Path((id.clone(), name)), Json(body)).await
+    let via = if identity["_via"] == "agent_tool" {
+        "agent_tool"
+    } else {
+        "page"
+    };
+    prompt_slot_put_via(
+        State(app.clone()),
+        Path((id.clone(), name)),
+        Json(body),
+        via,
+    )
+    .await
 }
 pub(crate) async fn slot_delete(
     State(app): State<App>,
@@ -926,10 +937,277 @@ pub(crate) async fn slot_delete(
     authority(&app, &identity, &id, true).await?;
     prompt_slot_delete_api(State(app.clone()), Path((id.clone(), name)), Json(body)).await
 }
+// Instruction history (docs/agent-instructions.md): managers list, read and restore saved
+// versions; only the owner or an administrator deletes them. HTTP only: agent tools and agent
+// credentials have no route here (credential_routes `none`), so an agent cannot rewrite or erase
+// the record that undoes its own edits. The rules live in storage-host `prompt_versions`.
+pub(crate) async fn slot_versions(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path((id, name)): Path<(String, String)>,
+) -> Api {
+    authority(&app, &identity, &id, true).await?;
+    let scoped = admin_agent_view(&app, &id).await?;
+    let versions = scoped
+        .store
+        .prompt_versions(&name)
+        .await
+        .map_err(|_| bad("Invalid prompt slot"))?;
+    Ok(Json(json!({"slot_name":name,"versions":versions})))
+}
+pub(crate) async fn slot_version(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path((id, name, seq)): Path<(String, String, i64)>,
+) -> Api {
+    authority(&app, &identity, &id, true).await?;
+    let scoped = admin_agent_view(&app, &id).await?;
+    let text = scoped
+        .store
+        .prompt_version_text(&name, seq)
+        .await
+        .map_err(|_| bad("Invalid prompt slot"))?;
+    let text = text.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Version not found".into()))?;
+    Ok(Json(json!({"slot_name":name,"seq":seq,"content":text})))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RestoreBody {
+    expected_revision: i64,
+}
+/// Saves the kept text as a new version through the ordinary fenced save, so a restore can be
+/// undone too. A locked slot refuses, and a deleted slot is recreated.
+pub(crate) async fn slot_restore(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path((id, name, seq)): Path<(String, String, i64)>,
+    Json(body): Json<RestoreBody>,
+) -> Api {
+    let _guard = app.gate.lock().await;
+    authority(&app, &identity, &id, true).await?;
+    let scoped = admin_agent_view(&app, &id).await?;
+    let text = scoped
+        .store
+        .prompt_version_text(&name, seq)
+        .await
+        .map_err(|_| bad("Invalid prompt slot"))?;
+    let text = text.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Version not found".into()))?;
+    let current = scoped.store.get_prompt_slot(&name).await?;
+    if current.as_ref().is_some_and(|slot| slot["lock"] == true) {
+        return Err(conflict("This text is locked; unlock it before restoring"));
+    }
+    prompt_slot_put_api(
+        State(app.clone()),
+        Path((id, name)),
+        Json(PromptSlotPutBody {
+            content: text,
+            expected_revision: body.expected_revision,
+            order_index: None,
+            lock: None,
+            merge_mode: None,
+        }),
+    )
+    .await
+}
+pub(crate) async fn slot_versions_delete(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path((id, name)): Path<(String, String)>,
+) -> Api {
+    let _guard = app.gate.lock().await;
+    // Fail closed: a signed-in user who is the agent's recorded owner, or an administrator.
+    let user = identity["_user_id"]
+        .as_str()
+        .filter(|user| !user.is_empty())
+        .ok_or_else(denied)?;
+    let rights = authority(&app, &identity, &id, true).await?;
+    let owner = rights["owner_id"]
+        .as_str()
+        .is_some_and(|owner| !owner.is_empty() && owner == user);
+    if !owner && rights["installation_administrator"] != true {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Only the agent's owner or an administrator can delete its history".into(),
+        ));
+    }
+    let scoped = admin_agent_view(&app, &id).await?;
+    let removed = scoped
+        .store
+        .delete_prompt_versions(&name, user, now() as i64)
+        .await
+        .map_err(|error| {
+            if error.to_string().contains("locked") {
+                conflict("This text is locked")
+            } else {
+                bad("Invalid prompt slot")
+            }
+        })?;
+    tracing::info!(agent = %id, slot = %name, removed, by = %user, "instruction history deleted");
+    Ok(Json(json!({"slot_name":name,"removed":removed})))
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn versions_restore_refuses_locked_and_only_owners_delete_history() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let admin = json!({"_user_id":"admin"});
+        let saved = app
+            .store
+            .upsert_prompt_slot("history_test", "first", None, None, None, 0)
+            .await
+            .unwrap();
+        app.store
+            .upsert_prompt_slot(
+                "history_test",
+                "second",
+                None,
+                None,
+                None,
+                saved["revision"].as_i64().unwrap(),
+            )
+            .await
+            .unwrap();
+        let listed = slot_versions(
+            State(app.clone()),
+            Extension(admin.clone()),
+            Path(("shared_default".into(), "history_test".into())),
+        )
+        .await
+        .unwrap()
+        .0;
+        let first = listed["versions"][1]["seq"].as_i64().unwrap();
+        // Restore is an ordinary fenced save: a stale revision is refused, the current one works.
+        assert!(slot_restore(
+            State(app.clone()),
+            Extension(admin.clone()),
+            Path(("shared_default".into(), "history_test".into(), first)),
+            Json(RestoreBody {
+                expected_revision: 1
+            })
+        )
+        .await
+        .is_err());
+        let restored = slot_restore(
+            State(app.clone()),
+            Extension(admin.clone()),
+            Path(("shared_default".into(), "history_test".into(), first)),
+            Json(RestoreBody {
+                expected_revision: 2,
+            }),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(restored["slot"]["content"], "first");
+        // A locked text refuses restore.
+        app.store
+            .upsert_prompt_slot("history_test", "first", None, Some(true), None, 3)
+            .await
+            .unwrap();
+        let refused = slot_restore(
+            State(app.clone()),
+            Extension(admin.clone()),
+            Path(("shared_default".into(), "history_test".into(), first)),
+            Json(RestoreBody {
+                expected_revision: 4,
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::CONFLICT);
+        // Only the owner or an administrator deletes history: a manager who is neither gets 403
+        // and the history stays; a request without a user is refused.
+        let manager = app
+            .store
+            .create_user_account("history_manager", "fixture-only-password-hash")
+            .await
+            .unwrap();
+        let manager_id = manager["user_id"].as_str().unwrap().to_owned();
+        app.store
+            .update_account_access(&manager_id, 1, crate::access::AccountStatus::Active, "free")
+            .await
+            .unwrap();
+        app.store
+            .assign_agent_membership(
+                "admin",
+                &manager_id,
+                "shared_default",
+                crate::access::Relationship::Member,
+                true,
+                0,
+            )
+            .await
+            .unwrap();
+        let before = app
+            .store
+            .prompt_versions("history_test")
+            .await
+            .unwrap()
+            .len();
+        let manager_identity = json!({"_user_id":manager_id});
+        assert!(slot_versions(
+            State(app.clone()),
+            Extension(manager_identity.clone()),
+            Path(("shared_default".into(), "history_test".into()))
+        )
+        .await
+        .is_ok());
+        let refused = slot_versions_delete(
+            State(app.clone()),
+            Extension(manager_identity),
+            Path(("shared_default".into(), "history_test".into())),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        assert!(slot_versions_delete(
+            State(app.clone()),
+            Extension(json!({"_user_id":""})),
+            Path(("shared_default".into(), "history_test".into()))
+        )
+        .await
+        .is_err());
+        assert_eq!(
+            app.store
+                .prompt_versions("history_test")
+                .await
+                .unwrap()
+                .len(),
+            before
+        );
+        // A save through the agent tools' internal router (identity `_via`) is an agent edit.
+        let tool_save = slot_put(
+            State(app.clone()),
+            Extension(json!({"_user_id":"admin","_via":"agent_tool"})),
+            Path(("shared_default".into(), "tool_test".into())),
+            Json(
+                serde_json::from_value(json!({"content":"tool text","expected_revision":0}))
+                    .unwrap(),
+            ),
+        )
+        .await;
+        assert!(tool_save.is_ok());
+        assert_eq!(
+            app.store.prompt_versions("tool_test").await.unwrap()[0]["via"],
+            "agent_tool"
+        );
+        // Agent credentials and the agent browser have no way to the history.
+        for path in [
+            "/api/v3/agents/{id}/slots/{name}/versions",
+            "/api/v3/agents/{id}/slots/{name}/versions/{seq}",
+            "/api/v3/agents/{id}/slots/{name}/versions/{seq}/restore",
+        ] {
+            assert!(!crate::api::credential_routes::agent_browser_may_read(
+                Some(path)
+            ));
+            assert!(!crate::api::credential_routes::widget_may(
+                &axum::http::Method::GET,
+                Some(path)
+            ));
+        }
+    }
     #[tokio::test]
     async fn delegated_ceiling_follows_the_editors_tier_access() {
         let (_root, app) = crate::runtime_tests::fixture().await;

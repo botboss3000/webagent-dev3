@@ -1162,6 +1162,34 @@ mod agent_config {
     }
 
     #[test]
+    fn welcome_document_validates_plain_text_and_limits() {
+        assert!(known_document("welcome"));
+        let base = json!({});
+        let good = json!({"text":"Hello!\nAsk me anything.","starters":["What can you do?","Opening hours?"]});
+        assert!(validate("welcome", &base, &good).is_ok());
+        assert_eq!(
+            welcome_view(&good).unwrap()["starters"][1],
+            "Opening hours?"
+        );
+        assert!(welcome_view(&json!({"text":"  ","starters":[]})).is_none());
+        let long = "x".repeat(501);
+        let starter = "y".repeat(121);
+        for bad in [
+            json!({"text": long}),
+            json!({"text":"tab\there"}),
+            json!({"starters":["a","b","c","d","e"]}),
+            json!({"starters":[starter]}),
+            json!({"starters":["two\nlines"]}),
+            json!({"starters":["  "]}),
+            json!({"starters":[1]}),
+            json!({"html":"<b>x</b>"}),
+            json!({"text": 5}),
+        ] {
+            assert!(validate("welcome", &base, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn web_document_is_known_validated_and_resolved_by_the_webapp_module() {
         assert!(known_document("web") && known_document("chat") && !known_document("web2"));
         assert!(!known_document("session_dropdown"));

@@ -4,6 +4,7 @@
 // granted), and the parent website drives the chat through versioned postMessage commands.
 
 import { mountChat } from '../chat/chat.js';
+import { sendStarter, starterList } from '../chat/messages/welcome.js';
 import { isLightTheme, seedChatConfig, themed } from '../components/chat-config/chat-config.js';
 import { watchAuthorization } from './auth-handoff.js';
 import { openSignInPanel } from '../chat/core/sign-in-panel.js';
@@ -198,6 +199,10 @@ const transport = {
   onLogin: () => login(),
   onRuns: (items) => { noteFinishedRuns(items); runs = items; void drainAutoRuns(); },
   get me() { return identity; },
+  // The owner's welcome (public, only while the widget is enabled); its starters join the
+  // suggestion row above the message box instead of a second row.
+  welcome: descriptor.welcome || null,
+  starterRow: true,
 };
 await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
 // The chat's sample messages are for the app's preview; the widget starts empty.
@@ -262,7 +267,8 @@ async function drainAutoRuns() {
     pendingRuns.delete(id);
     const sentAt = Math.floor(Date.now() / 1000);
     await request('/sessions/' + encodeURIComponent(target) + '/messages', 'POST',
-      { text: pageEventText(item), attachment_ids: [], client_message_id: crypto.randomUUID() });
+      { text: pageEventText(item), attachment_ids: [], client_message_id: crypto.randomUUID(),
+        time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined });
     // A closed widget's chat does not follow live updates, so ask the session itself.
     watchOffscreen(target, sentAt);
   } catch (error) {
@@ -278,9 +284,26 @@ strip.setAttribute('aria-label', 'Suggestions');
 // First in the composer's footer (a column pinned to the bottom), so the chips sit just above
 // the message box.
 root.querySelector('#composer')?.prepend(strip);
+const starters = starterList(descriptor.welcome);
+// Starters show only while the chat is empty, first in the row; page suggestions with the same
+// text are not repeated, and a phone shows at most four chips.
+const chatEmpty = () => !root.querySelector('#chat-messages [data-public-id]');
 function renderSuggestions() {
-  const items = suggestions.list();
-  strip.replaceChildren(...items.map((item) => {
+  const shownStarters = chatEmpty() ? starters : [];
+  const limit = matchMedia('(max-width: 600px)').matches ? 4 : 8;
+  const items = suggestions.list().filter((item) => !shownStarters.includes(item.text)).slice(0, Math.max(0, limit - shownStarters.length));
+  const starterChips = shownStarters.map((text) => {
+    const chip = document.createElement('span');
+    chip.className = 'wa-suggestion wa-starter';
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.className = 'wa-suggestion-text';
+    use.textContent = text;
+    use.addEventListener('click', () => sendStarter(root, text));
+    chip.append(use);
+    return chip;
+  });
+  strip.replaceChildren(...starterChips, ...items.map((item) => {
     const chip = document.createElement('span');
     chip.className = 'wa-suggestion';
     const use = document.createElement('button');
@@ -297,7 +320,7 @@ function renderSuggestions() {
     chip.append(use, dismiss);
     return chip;
   }));
-  strip.hidden = !items.length;
+  strip.hidden = !items.length && !starterChips.length;
   // The host shows the newest three by the closed launcher.
   emit('suggestions', { items: items.slice(0, 3).map(({ id, text }) => ({ id, text })) });
 }
@@ -313,6 +336,12 @@ async function useSuggestion(id) {
   return sent;
 }
 renderSuggestions();
+// The starters leave the row once the chat has its first message.
+if (starters.length) {
+  const watched = root.querySelector('#chat-messages');
+  if (watched) new MutationObserver(() => { if (!chatEmpty() && strip.querySelector('.wa-starter')) renderSuggestions(); })
+    .observe(watched, { childList: true, subtree: true });
+}
 
 // A returning visitor reconnects at once; a first visit still creates nothing until they type.
 void refresh();

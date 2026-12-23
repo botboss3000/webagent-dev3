@@ -346,6 +346,23 @@ impl StorageStore {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_secs() as i64;
         let sealed = self.seal_agent(&json!(next_content))?;
+        crate::prompt_versions::record(
+            &mut tx,
+            self.current_agent_id(),
+            name,
+            existing.map(|row| {
+                (
+                    row.get::<i64, _>("revision"),
+                    row.get::<Vec<u8>, _>("content"),
+                )
+            }),
+            revision,
+            &sealed,
+            self.current_user_id(),
+            "agent_tool",
+            now,
+        )
+        .await?;
         if existing.is_some() {
             let updated = sqlx::query(
                 "UPDATE agent_prompts SET content=?,revision=?,updated_at=?

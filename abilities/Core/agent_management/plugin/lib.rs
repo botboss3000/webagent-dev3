@@ -110,12 +110,16 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
         "list_my_agents" => host.request("agents.list", json!({}), json!({})).await,
         "get_agent" => {
             let params = json!({"agent_id": args.id("agent_id")?});
-            let result = host.request("agents.identity.read", params, json!({})).await?;
+            let result = host
+                .request("agents.identity.read", params, json!({}))
+                .await?;
             bounded(result, args.path()?)
         }
         "list_agent_tools" => {
             let params = json!({"agent_id": args.id("agent_id")?});
-            let result = host.request("agents.abilities.read", params, json!({})).await?;
+            let result = host
+                .request("agents.abilities.read", params, json!({}))
+                .await?;
             bounded(result, args.path()?)
         }
         "create_agent" => {
@@ -211,7 +215,7 @@ async fn skills<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<Value,
 
 async fn chat_config<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<Value, String> {
     let document = match args.text("document") {
-        Some(document @ ("chat" | "web")) => document,
+        Some(document @ ("chat" | "web" | "welcome")) => document,
         _ => return Err("Unknown chat configuration document".into()),
     };
     let params = json!({"agent_id": args.id("agent_id")?, "document": document});
@@ -304,14 +308,22 @@ fn shorten(value: &Value, pointer: &str, depth: usize) -> Value {
             while !text.is_char_boundary(cut) {
                 cut -= 1;
             }
-            json!(format!("{}… [{} bytes; path {pointer}]", &text[..cut], text.len()))
+            json!(format!(
+                "{}… [{} bytes; path {pointer}]",
+                &text[..cut],
+                text.len()
+            ))
         }
         Value::Array(items) if depth == 0 => {
             json!(format!("[list of {} items; path {pointer}]", items.len()))
         }
         Value::Object(map) if depth == 0 => {
             let keys: Vec<&str> = map.keys().take(8).map(String::as_str).collect();
-            json!(format!("[object with {} keys ({}); path {pointer}]", map.len(), keys.join(", ")))
+            json!(format!(
+                "[object with {} keys ({}); path {pointer}]",
+                map.len(),
+                keys.join(", ")
+            ))
         }
         Value::Array(items) => {
             let mut shown: Vec<Value> = items
@@ -332,7 +344,10 @@ fn shorten(value: &Value, pointer: &str, depth: usize) -> Value {
             map.iter()
                 .map(|(key, item)| {
                     let escaped = key.replace('~', "~0").replace('/', "~1");
-                    (key.clone(), shorten(item, &format!("{pointer}/{escaped}"), depth - 1))
+                    (
+                        key.clone(),
+                        shorten(item, &format!("{pointer}/{escaped}"), depth - 1),
+                    )
                 })
                 .collect(),
         ),
@@ -390,7 +405,9 @@ impl<'a> Arguments<'a> {
         match self.text("path") {
             None => Ok(None),
             Some(path) if path.starts_with('/') && path.len() <= MAX_PATH => Ok(Some(path)),
-            Some(_) => Err("path must be a JSON pointer starting with / (at most 512 bytes)".into()),
+            Some(_) => {
+                Err("path must be a JSON pointer starting with / (at most 512 bytes)".into())
+            }
         }
     }
 

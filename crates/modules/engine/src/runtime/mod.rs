@@ -31,6 +31,7 @@ pub mod held_write;
 pub mod images;
 pub mod keep_alive;
 pub mod lane;
+pub mod local_time;
 pub mod models;
 pub mod native;
 pub mod parked;

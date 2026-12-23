@@ -40,6 +40,9 @@ pub async fn open_agent_pool(root: &Path, agent_id: &str) -> Result<SqlitePool> 
         -- Former recycling-bin statuses become archive statuses on first open.
         UPDATE agents SET status=replace(status,'deleted','archived') WHERE status IN ('deleted','deleted_disabled');")
         .execute(&pool).await?;
+    sqlx::raw_sql(crate::prompt_versions::SCHEMA)
+        .execute(&pool)
+        .await?;
     webagent_storage::revisions::install_agent(&pool).await?;
     webagent_agents::avatar::install(&pool).await?;
     Ok(pool)

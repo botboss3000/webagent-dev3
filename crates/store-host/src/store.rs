@@ -39,6 +39,31 @@ pub trait StoreExt: Sized {
         expected_revision: i64,
         receipt: Option<(&str, &str)>,
     ) -> Result<Value>;
+    /// The same save without a receipt, kept in history as made `via` the page or an agent tool.
+    #[allow(clippy::too_many_arguments)]
+    async fn upsert_prompt_slot_via(
+        &self,
+        name: &str,
+        content: &str,
+        order_index: Option<i64>,
+        lock: Option<bool>,
+        merge_mode: Option<&str>,
+        expected_revision: i64,
+        via: &str,
+    ) -> Result<Value>;
+    /// The save itself: optional receipt and the history's `via`.
+    #[allow(clippy::too_many_arguments)]
+    async fn upsert_prompt_slot_full(
+        &self,
+        name: &str,
+        content: &str,
+        order_index: Option<i64>,
+        lock: Option<bool>,
+        merge_mode: Option<&str>,
+        expected_revision: i64,
+        receipt: Option<(&str, &str)>,
+        via: &str,
+    ) -> Result<Value>;
     /// Delete one prompt slot through the same revision-fenced path used by native actions.
     async fn delete_prompt_slot(&self, name: &str, expected_revision: i64) -> Result<bool>;
     /// Delete only the expected slot revision and bind an optional action receipt to the same commit.
@@ -420,6 +445,57 @@ impl StoreExt for Store {
         expected_revision: i64,
         receipt: Option<(&str, &str)>,
     ) -> Result<Value> {
+        // A receipted save is an agent tool's (native prompt_slot_write).
+        let via = if receipt.is_some() {
+            "agent_tool"
+        } else {
+            "page"
+        };
+        self.upsert_prompt_slot_full(
+            name,
+            content,
+            order_index,
+            lock,
+            merge_mode,
+            expected_revision,
+            receipt,
+            via,
+        )
+        .await
+    }
+    async fn upsert_prompt_slot_via(
+        &self,
+        name: &str,
+        content: &str,
+        order_index: Option<i64>,
+        lock: Option<bool>,
+        merge_mode: Option<&str>,
+        expected_revision: i64,
+        via: &str,
+    ) -> Result<Value> {
+        self.upsert_prompt_slot_full(
+            name,
+            content,
+            order_index,
+            lock,
+            merge_mode,
+            expected_revision,
+            None,
+            via,
+        )
+        .await
+    }
+    async fn upsert_prompt_slot_full(
+        &self,
+        name: &str,
+        content: &str,
+        order_index: Option<i64>,
+        lock: Option<bool>,
+        merge_mode: Option<&str>,
+        expected_revision: i64,
+        receipt: Option<(&str, &str)>,
+        via: &str,
+    ) -> Result<Value> {
         StorageStore::validate_prompt_slot_name(name)?;
         if content.len() > PROMPT_SLOT_CONTENT_MAX {
             return Err(anyhow!("Prompt slot content exceeds limit"));
@@ -513,6 +589,24 @@ impl StoreExt for Store {
         let revision = expected_revision
             .checked_add(1)
             .ok_or_else(|| anyhow!("Invalid prompt slot revision"))?;
+        // Every saved text is kept for compare and restore (a receipted save is an agent tool's).
+        webagent_storage_host::prompt_versions::record(
+            &mut tx,
+            &self.agent_id,
+            name,
+            existing.map(|row| {
+                (
+                    row.get::<i64, _>("revision"),
+                    row.get::<Vec<u8>, _>("content"),
+                )
+            }),
+            revision,
+            &sealed,
+            self.current_user_id(),
+            via,
+            now,
+        )
+        .await?;
         if existing.is_some() {
             let changed = sqlx::query(
                 "UPDATE agent_prompts SET order_index=?,lock=?,merge_mode=?,content=?,revision=?,updated_at=?
@@ -574,8 +668,8 @@ impl StoreExt for Store {
                 return Ok(record["result"]["output"]["deleted"] == true);
             }
         }
-        let actual: Option<i64> = sqlx::query_scalar(
-            "SELECT revision FROM agent_prompts WHERE agent_id=? AND slot_name=?",
+        let actual: Option<(i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT revision, content FROM agent_prompts WHERE agent_id=? AND slot_name=?",
         )
         .bind(&self.agent_id)
         .bind(name)
@@ -583,10 +677,23 @@ impl StoreExt for Store {
         .await?;
         match actual {
             None => return Err(anyhow!("Prompt slot not found")),
-            Some(revision) if revision != expected_revision => {
+            Some((revision, _)) if revision != expected_revision => {
                 return Err(anyhow!("Prompt slot revision mismatch"));
             }
-            Some(_) => {}
+            // The removed text stays restorable: kept as a version when none holds it yet.
+            Some((revision, content)) => {
+                webagent_storage_host::prompt_versions::keep(
+                    &mut tx,
+                    &self.agent_id,
+                    name,
+                    revision,
+                    &content,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_secs() as i64,
+                )
+                .await?;
+            }
         }
         let changed = sqlx::query(
             "DELETE FROM agent_prompts WHERE agent_id=? AND slot_name=? AND revision=?",

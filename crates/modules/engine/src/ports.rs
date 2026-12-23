@@ -54,6 +54,14 @@ pub trait Records: webagent_access::storage::RecordCodec + Sync {
     fn review_log<'a>(&'a self, _run: &'a Value) -> impl Future<Output = ()> + Send + 'a {
         async {}
     }
+    /// The requester's saved profile (time zone, display name) for the per-step local time
+    /// line, or `None` when unknown. Read once per run; never fails a run.
+    fn requester_profile<'a>(
+        &'a self,
+        _user: &'a str,
+    ) -> impl Future<Output = Option<Value>> + Send + 'a {
+        async { None }
+    }
 }
 pub trait ChatEffects: Sync {
     fn require_active_session<'a, 'c>(

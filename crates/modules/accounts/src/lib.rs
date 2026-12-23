@@ -126,6 +126,11 @@ pub fn valid_id(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
+/// An IANA time zone name such as `Europe/Berlin`, at most 64 characters (checked before
+/// the parse).
+pub fn valid_time_zone(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 64 && value.parse::<chrono_tz::Tz>().is_ok()
+}
 /// Usernames of test accounts start with this; people cannot register or take one.
 pub const TEST_USERNAME_PREFIX: &str = "test-";
 /// Refusal when a change would alter a test account's role or tier.

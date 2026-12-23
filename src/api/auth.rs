@@ -11,7 +11,7 @@ pub(crate) use crate::account_authentication::{
     list_auth_sessions, login, login_second_factor, login_second_factor_passkey_options, logout,
     me, passkey_login_finish, passkey_login_options, password_reset, password_reset_confirm,
     revoke_auth_session, session_policy, setup_admin, setup_status, update_profile,
-    update_session_policy,
+    update_session_policy, update_time_zone,
 };
 use axum::response::IntoResponse;
 use std::sync::Arc;

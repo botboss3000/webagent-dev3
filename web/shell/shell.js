@@ -157,6 +157,14 @@ function drawerFrame() {
 }
 
 /* ── Data ── */
+// Saves this browser's time zone on the account while the person has not chosen one by hand
+// (the server keeps a manual choice). Guests are skipped: their zone goes with each message.
+function syncTimeZone(me) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (!me?.user_id || me.role === 'guest' || !zone || me.time_zone === zone || me.time_zone_source === 'manual') return;
+  void import('./api.js').then(({ api }) => api('/auth/time-zone', 'PUT', { time_zone: zone, source: 'browser' })).catch(() => {});
+}
+
 async function loadMe() {
   try {
     const response = await fetch('/api/v3/auth/me', { headers: { accept: 'application/json' } });
@@ -1001,6 +1009,7 @@ async function boot() {
   const agentsLoad = signedOut ? null : loadAgents();
   state.me = await loadMe();
   installLayoutDebug(state.me?.user);
+  syncTimeZone(state.me);
   // The Automations link shows only while its module is installed and served (the catalog drops it otherwise).
   if (!signedOut) void fetch('/api/v3/pages/catalog', { credentials: 'same-origin', cache: 'no-store' })
     .then((response) => (response.ok ? response.json() : null))

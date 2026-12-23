@@ -7,7 +7,9 @@ summary: Widget page triggers: events, rules, suggestions, the app's corner chat
 
 A website that embeds an agent's chat widget can tell the widget what the visitor does (a click,
 a section viewed, an item added to the cart). The agent owner's **trigger rules** decide which of
-those events become **suggestions**: short messages shown as chips above the widget's composer and
+those events become **suggestions**: short messages shown as chips above the widget's composer (after the
+agent's starter questions while the chat is empty, without repeating one; see web-chat-config.md "Welcome and
+starter questions") and
 as bubbles by the closed launcher. Tapping one sends its text as the visitor's own message. Design:
 the control project's `work/widget-triggers/design.md`; build status there too.
 

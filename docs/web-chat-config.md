@@ -1,6 +1,6 @@
 ---
 status: living (surface layer released)
-summary: Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes, its phone sheet on the shared shelf, the footer's and header's Design and Content modes with their layout grid), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
+summary: Web chat appearance and configuration: the per-agent welcome text and starter questions in an empty chat, surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes, its phone sheet on the shared shelf, the footer's and header's Design and Content modes with their layout grid), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
 ---
 
 # Web chat appearance and configuration
@@ -399,6 +399,30 @@ Whole looks `soft_panels` and `ocean` in `config/web/looks.json` are written in 
 
 The Chat configurator page edits these groups through their setting rows (section "The Chat
 configurator page").
+
+## Welcome and starter questions
+
+An agent's managers write a welcome (up to 500 characters, line breaks allowed) and up to four
+starter questions (up to 120 characters each, one line) on the agent's Identity page, section
+Welcome, or with `manage_agent_chat_config` `document: "welcome"`. It is the per-agent document
+kind `welcome` in the same revision-fenced store as `web` (`agent:<id>:ui_config:welcome`,
+validated by `validate_welcome` in `crates/modules/chat/src/agent_config.rs`): only the keys
+`text` and `starters`, no control characters.
+
+- `GET /api/v3/agents/{id}/chat-config/welcome` answers a manager the editor view (with
+  `welcome`, the trimmed `{text, starters}` or `null`) and anyone else admitted to the agent only
+  `{agent_id, welcome}`; `PATCH`/`DELETE` need a manager, as for the other documents.
+- The public widget descriptor (`GET /api/v3/embed/{id}/descriptor`) carries `welcome` only while
+  the agent's website widget is enabled, otherwise `null`: public by design, like trigger rules.
+- `web/chat/messages/welcome.js` draws it at the top of an empty transcript as a card, with
+  `textContent` (no Markdown, no HTML, links not clickable), the text clamped to four lines with
+  More. CSS hides it once the transcript has a row or shows a status line. It is never a message
+  row, never saved and never sent to the model.
+- A starter tap types the question into the message box and presses Send, so it takes the typed
+  message's path: no guest or chat exists before it, and guest creation and rate limits apply.
+- In the website chat the starters join the suggestion row above the message box (first, while
+  the chat is empty); page suggestions with the same text are not repeated, and a phone shows at
+  most four chips in that row.
 
 ## Chips above the composer
 

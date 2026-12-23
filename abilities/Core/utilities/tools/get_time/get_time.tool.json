@@ -1,11 +1,11 @@
 {
   "name": "get_time",
-  "description": "Current time in UTC or a fixed UTC offset; IANA timezones are unsupported",
+  "description": "Current time in UTC, a fixed UTC offset or an IANA time zone such as Europe/Berlin",
   "parameters": {
     "type": "object",
     "properties": {
       "timezone": {
-        "maxLength": 9,
+        "maxLength": 64,
         "type": "string"
       }
     },

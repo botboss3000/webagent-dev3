@@ -36,3 +36,26 @@
   color: var(--fg-3);
   overflow-wrap: anywhere;
 }
+
+/* Instructions (instructions.js): texts with history, compare and restore. */
+.instr-slot { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border); }
+.instr-slot:first-child { border-top: 0; }
+.instr-slot-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--fg-1); overflow-wrap: anywhere; }
+.instr-locked { font-weight: 400; color: var(--fg-3); }
+.instr-text { width: 100%; box-sizing: border-box; min-height: 96px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-sm, 8px);
+  background: var(--bg-0); color: var(--fg-1); font: inherit; font-size: 14px; line-height: 1.45; resize: vertical; }
+.instr-text:focus-visible { outline: 2px solid var(--accent, var(--brand)); outline-offset: 1px; }
+.instr-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.instr-status { font-size: 12px; color: var(--fg-3); }
+.instr-history { display: flex; flex-direction: column; gap: 6px; }
+.instr-history[hidden] { display: none; }
+.instr-version { display: block; width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-sm, 8px); background: var(--bg-elev);
+  color: var(--fg-1); font: inherit; font-size: 13px; text-align: start; overflow-wrap: anywhere; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.instr-version:hover { background: var(--bg-tint); }
+.instr-version:active { background: var(--bg-tint-strong, var(--bg-tint)); border-color: var(--border-strong, var(--border)); }
+.instr-version-deleted { cursor: default; color: var(--fg-3); }
+.instr-compare { display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-sm, 8px); }
+.instr-diff { margin: 0; max-height: 320px; overflow: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.instr-add { color: var(--success, #2e7d32); }
+.instr-del { color: var(--danger); text-decoration: line-through; }
+.instr-same { color: var(--fg-2); }

@@ -29,6 +29,9 @@ impl StorageStore {
             UNIQUE(agent_id,slot_name));
             CREATE INDEX IF NOT EXISTS agent_prompts_order ON agent_prompts(agent_id,order_index,slot_name);")
             .execute(&self.agent_pool).await?;
+        sqlx::raw_sql(crate::prompt_versions::SCHEMA)
+            .execute(&self.agent_pool)
+            .await?;
         webagent_storage::revisions::install_agent(&self.agent_pool).await?;
         let mut tx = self.agent_pool.begin().await?;
         let exists: Option<String> =

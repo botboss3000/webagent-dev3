@@ -27,6 +27,7 @@ async fn base(app: &App, document: &str) -> Result<Value> {
     match document {
         "chat" => read_chat_document(&app.chat_preferences_path).await,
         overlays::WEB_DOCUMENT => Ok(webagent_webapp::web_config::load_live()?.base),
+        overlays::WELCOME_DOCUMENT => Ok(json!({})),
         webagent_models::backup_policy::DOCUMENT => Ok(serde_json::to_value(
             webagent_models::backup_policy::BackupPolicy::live(),
         )?),
@@ -49,6 +50,22 @@ async fn managed(app: &App, agent: &str, document: &str) -> std::result::Result<
         ));
     }
     Ok(admin_agent_view(app, agent).await?.store)
+}
+
+/// The agent's welcome for a caller admitted to it (session-creation authority), else `null`
+/// (absence and denial look the same).
+pub(crate) async fn welcome(app: &App, agent: &str) -> std::result::Result<Value, ApiError> {
+    let admitted = agent.len() <= 128
+        && app
+            .store
+            .live_access(app.store.current_user_id(), agent)
+            .await
+            .is_ok_and(|access| access.admitted());
+    if !admitted {
+        return Ok(Value::Null);
+    }
+    let stored = record(&app.store, agent, overlays::WELCOME_DOCUMENT).await?;
+    Ok(overlays::welcome_view(&stored["overlay"]).unwrap_or(Value::Null))
 }
 
 /// Leave this agent's committed web revision in the folder the API process reads, so its open
@@ -227,9 +244,26 @@ pub(crate) async fn get(
     State(app): State<App>,
     Path((agent, document)): Path<(String, String)>,
 ) -> Api {
+    // Anyone admitted to the agent reads its welcome (only {agent_id, welcome}); managers get the
+    // full editor view below.
+    if document == overlays::WELCOME_DOCUMENT {
+        let manages = app
+            .store
+            .agent_authority(app.store.current_user_id(), &agent)
+            .await
+            .is_ok_and(|r| r["can_manage"] == true);
+        if !manages {
+            return Ok(Json(
+                json!({"agent_id":agent,"welcome":welcome(&app, &agent).await?}),
+            ));
+        }
+    }
     let store = managed(&app, &agent, &document).await?;
     let record = overlays::read(&store.agent_pool, &store, &agent, &document).await?;
-    let view = response(&agent, &document, &record, &base(&app, &document).await?);
+    let mut view = response(&agent, &document, &record, &base(&app, &document).await?);
+    if document == overlays::WELCOME_DOCUMENT {
+        view["welcome"] = overlays::welcome_view(&record["overlay"]).unwrap_or(Value::Null);
+    }
     let view = match (&document[..], record["revision"].as_i64()) {
         (overlays::WEB_DOCUMENT, revision) => with_look(view, revision),
         _ => view,

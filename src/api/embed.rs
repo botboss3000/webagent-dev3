@@ -607,7 +607,23 @@ pub(super) async fn descriptor(
     let (widget, web_chat) = widget_files(&app, &id).await?;
     // The page events this widget turns into suggestions (public by design: no secrets).
     let triggers = triggers_record(&app, &id).await?;
+    // The owner's welcome and starter questions (public by design, like the trigger rules), only
+    // while the agent's website widget is enabled: an agent without one never shows it here.
+    let welcome = if config["config"]["enabled"] == true {
+        let scoped = admin_agent_view(&app, &id).await?;
+        let stored = webagent_chat::agent_config::read(
+            &scoped.store.agent_pool,
+            &scoped.store,
+            &id,
+            webagent_chat::agent_config::WELCOME_DOCUMENT,
+        )
+        .await?;
+        webagent_chat::agent_config::welcome_view(&stored["overlay"]).unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
     let mut response = Json(json!({
+        "welcome": welcome,
         "agent": {"id": id, "name": name, "avatar_color": avatar_color},
         "config": config["config"],
         "triggers": {
@@ -2673,6 +2689,62 @@ mod tests {
         .unwrap()
         .0;
         assert_eq!(saved["routing"], "main_chat");
+    }
+    #[tokio::test]
+    async fn descriptor_carries_welcome() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let admin = json!({"_user_id":"admin"});
+        let agent = app.store.for_agent("shared_default").await.unwrap();
+        let welcome = json!({"text":"Hi! I answer questions about orders.","starters":["Where is my order?"]});
+        webagent_chat::agent_config::save(
+            &agent.agent_pool,
+            &agent,
+            "shared_default",
+            webagent_chat::agent_config::WELCOME_DOCUMENT,
+            webagent_chat::agent_config::Change::Patch(&welcome),
+            0,
+            &json!({}),
+            "admin",
+            1,
+        )
+        .await
+        .unwrap();
+        let read = |origin: String| {
+            let app = app.clone();
+            async move {
+                let mut args = HashMap::new();
+                args.insert("origin".to_owned(), origin);
+                let answered = descriptor(
+                    State(app),
+                    Path("shared_default".into()),
+                    Query(args),
+                    HeaderMap::new(),
+                )
+                .await
+                .unwrap();
+                let bytes = axum::body::to_bytes(answered.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                serde_json::from_slice::<Value>(&bytes).unwrap()
+            }
+        };
+        // No enabled widget: even the app's own origin, which is always answered, gets no welcome.
+        let app_origin = webagent_webapp::pages::public_origin();
+        assert!(read(app_origin.clone()).await["welcome"].is_null());
+        let _ = config_put(
+            State(app.clone()),
+            Extension(admin.clone()),
+            Path("shared_default".into()),
+            Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}})),
+        )
+        .await
+        .unwrap();
+        let body = read("https://example.com".into()).await;
+        assert_eq!(
+            body["welcome"]["text"],
+            "Hi! I answer questions about orders."
+        );
+        assert_eq!(body["welcome"]["starters"][0], "Where is my order?");
     }
     /// One request with a sign-in cookie or a widget bearer; returns the status and JSON body.
     async fn trial_call(

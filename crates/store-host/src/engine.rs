@@ -29,6 +29,17 @@ impl Records for Store {
     fn current_user_id(&self) -> &str {
         StoreCore::current_user_id(self)
     }
+    fn requester_profile<'a>(
+        &'a self,
+        user: &'a str,
+    ) -> impl std::future::Future<Output = Option<Value>> + Send + 'a {
+        async move {
+            <StoreCore as webagent_accounts_host::AccountsStore>::user_profile(self, user)
+                .await
+                .ok()
+                .flatten()
+        }
+    }
     fn encode_user_record(&self, value: &Value) -> Result<Vec<u8>> {
         StoreCore::encode_user_record(self, value)
     }

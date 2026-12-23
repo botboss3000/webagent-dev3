@@ -23,6 +23,7 @@ pub mod execution_metadata;
 pub mod mode_names;
 pub mod own_skills;
 pub mod prompt_slots;
+pub mod prompt_versions;
 pub mod publication;
 pub mod reasoning_cleanup;
 pub mod requester_quota;

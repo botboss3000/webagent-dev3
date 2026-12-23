@@ -42,6 +42,37 @@ pub async fn update_profile<C: RecordCodec>(
         .ok_or_else(|| bad("Account unavailable"))?;
     Ok(Json(repo.update_user_profile(id, username, display).await?))
 }
+/// `PUT /auth/time-zone {time_zone, source}`: the account's IANA time zone. `source` is
+/// `manual` (chosen on the account page; always written) or `browser` (filled in by the app;
+/// written only while the person has not chosen one by hand). Guests are refused: a guest's
+/// zone travels with each message and is never stored on an account.
+pub async fn update_time_zone<C: RecordCodec>(
+    repo: &Repository<'_, C>,
+    doc: &Value,
+    body: &Value,
+) -> Api {
+    if doc["_role"] == "guest" {
+        return Err(Error::Public(
+            StatusCode::FORBIDDEN,
+            "A guest's time zone is not stored".into(),
+        ));
+    }
+    let zone = body["time_zone"].as_str().unwrap_or("");
+    if !crate::valid_time_zone(zone) {
+        return Err(bad(
+            "Unknown time zone; use an IANA name such as Europe/Berlin",
+        ));
+    }
+    let manual = match body["source"].as_str() {
+        Some("manual") => true,
+        Some("browser") => false,
+        _ => return Err(bad("source must be manual or browser")),
+    };
+    let id = doc["_user_id"]
+        .as_str()
+        .ok_or_else(|| bad("Account unavailable"))?;
+    Ok(Json(repo.set_time_zone(id, zone, manual).await?))
+}
 pub async fn session_policy<C: RecordCodec>(repo: &Repository<'_, C>, doc: &Value) -> Api {
     Ok(Json(
         json!({"days":repo.session_days(doc["_user_id"].as_str().unwrap_or("admin")).await?}),

@@ -284,6 +284,9 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/agents/{id}/slots"),
     none("/api/v3/agents/{id}/tool-use"),
     read("/api/v3/agents/{id}/slots/{name}"),
+    none("/api/v3/agents/{id}/slots/{name}/versions"),
+    none("/api/v3/agents/{id}/slots/{name}/versions/{seq}"),
+    none("/api/v3/agents/{id}/slots/{name}/versions/{seq}/restore"),
     none("/api/v3/agents/{id}/source-control/sites"),
     none("/api/v3/agents/{id}/source-control/sites/{site}"),
     read("/api/v3/agents/{id}/ui-elements"),
@@ -328,6 +331,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/auth/sessions/{id}"),
     public("/api/v3/auth/setup-admin"),
     public("/api/v3/auth/setup-status"),
+    // Own time zone: people only (guests refused in the handler).
+    none("/api/v3/auth/time-zone"),
     read("/api/v3/auth/ui-config"),
     public("/api/v3/browser/ack"),
     none("/api/v3/browser/consents"),

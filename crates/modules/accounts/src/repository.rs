@@ -176,6 +176,32 @@ impl<C: RecordCodec> Repository<'_, C> {
         )
     }
 
+    /// Saves the profile's time zone; a `browser` value never replaces a manual choice.
+    /// Returns `{time_zone, time_zone_source}` as stored after the call.
+    pub async fn set_time_zone(&self, user_id: &str, zone: &str, manual: bool) -> Result<Value> {
+        if !crate::valid_id(user_id) || !crate::valid_time_zone(zone) {
+            bail!("Invalid time zone input");
+        }
+        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query("SELECT value FROM user_profiles WHERE user_id=?")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let mut profile = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
+        let chosen = profile["time_zone_source"] == "manual";
+        if manual || (!chosen && profile["time_zone"] != zone) {
+            profile["time_zone"] = json!(zone);
+            profile["time_zone_source"] = json!(if manual { "manual" } else { "browser" });
+            sqlx::query("UPDATE user_profiles SET value=? WHERE user_id=?")
+                .bind(self.seal(&profile)?)
+                .bind(user_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(json!({"time_zone":profile["time_zone"],"time_zone_source":profile["time_zone_source"]}))
+    }
+
     pub async fn session_days(&self, id: &str) -> Result<u64> {
         let profile = self.user_profile(id).await?;
         Ok(profile

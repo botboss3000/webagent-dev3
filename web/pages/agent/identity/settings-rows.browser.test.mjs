@@ -44,7 +44,7 @@ try{
    };
    window.remount=async()=>{await renderIdentity(document.querySelector('#host'),request,{agentId:'one'});};await remount();
   },light);
-  const titles=['Profile','Member access','Website chat widget','Shared conversations','Duplicate tool results','Lifetime/budget retention','Chat modes','Review incoming messages','Final response','Voice output','Chat configurator','Chat designer'];
+  const titles=['Profile','Member access','Website chat widget','Shared conversations','Duplicate tool results','Instructions','Lifetime/budget retention','Chat modes','Review incoming messages','Final response','Voice output','Welcome','Chat configurator','Chat designer'];
   const rowFor=title=>page.locator('.spl-row',{hasText:title}).first();
   const openRow=async title=>{
    await rowFor(title).click();
@@ -203,7 +203,8 @@ try{
   await toList();
   await page.evaluate(async()=>{fixture.agent.can_manage=false;await remount();});
   assert.equal(await page.locator('[data-register-section="website-chat-widget"]').count(),0);
-  assert.equal(await page.locator('.spl-row').count(),titles.length-1);
+  // Without manage rights the widget, Instructions and Welcome sections are not shown.
+  assert.equal(await page.locator('.spl-row').count(),titles.length-3);
   await openRow('Chat modes');assert.equal(await page.locator('[data-field="default_execution_mode"]').isDisabled(),true);await toList();
   await openRow('Review incoming messages');assert.equal(await page.getByLabel('Enable incoming-message review',{exact:true}).isDisabled(),true);await toList();
   await openRow('Final response');assert.equal(await page.getByLabel('Notification guidance',{exact:true}).getAttribute('contenteditable'),'false');await toList();

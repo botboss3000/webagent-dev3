@@ -11,6 +11,7 @@ export function renderCreateAgent(host,request,{onCreated,templates=loadTemplate
   const list=createConfigList(form,{label:'New agent'});
   const name=createTextRow(list,{title:'Name',hint:'Shown on the agent card and in chat.',placeholder:'Research assistant',maxLength:200}).control;
   const description=createLongTextRow(list,{title:'Description',hint:'Helps members pick the right agent.',placeholder:'What this agent is for (optional)',maxLength:2000,minHeight:72});
+  const instructions=createLongTextRow(list,{title:'What should this agent do?',hint:'Its main instructions; change them later under Identity → Instructions, where every save is kept.',placeholder:'Answer questions about our products politely and briefly. (optional)',maxLength:16384,minHeight:96});
   const style=createSelectRow(list,{title:'Chat style',hint:'Starting look for the agent\'s chat. No template and WebAgent default both follow the app\'s chat configuration; a template copies a saved agent\'s look, which you can change later under Identity → Chat configurator.',options:templateOptions,value:'none'});
   templates().then(list=>{const select=style.control;for(const [value,label] of list)select.add(new Option(label,value));}).catch(()=>{});
   const status=node('p','','ac-hint');status.setAttribute('role','status');
@@ -29,7 +30,9 @@ export function renderCreateAgent(host,request,{onCreated,templates=loadTemplate
       const created=await request('/models/agents','POST',body);
       let done='Created '+created.name+'.';
       try{await applyTemplate(request,created.id,style.getValue());}catch(error){done='Created '+created.name+', but its chat style was not applied: '+error.message;}
-      id=requestId();draft='';form.reset();description.setValue('');style.setValue('none');status.textContent=done;
+      const text=instructions.getValue().trim();
+      if(text){try{await request('/agents/'+encodeURIComponent(created.id)+'/slots/identity','PUT',{content:text,expected_revision:0});}catch(error){done+=' Its instructions were not saved: '+error.message;}}
+      id=requestId();draft='';form.reset();description.setValue('');instructions.setValue('');style.setValue('none');status.textContent=done;
       await onCreated(created);
     }catch(error){status.textContent='Agent not created: '+error.message;}
     finally{submit.disabled=false;}

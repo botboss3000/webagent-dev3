@@ -264,6 +264,49 @@ fn next_cron(trigger: &Value, after: i64) -> Result<i64, String> {
     }
     Err("cron_has_no_bounded_occurrence".into())
 }
+/// remind_me's `at_local` ("2026-12-24T09:00") in `timezone`, else the caller's saved zone:
+/// the arguments again with a `once` trigger at that moment. A time skipped by a clock change
+/// moves to the first valid minute after it; a repeated hour takes the first. Past times and
+/// a missing zone are refused.
+fn at_local(args: &Value, saved_zone: Option<&str>, now: i64) -> Result<Value, String> {
+    use chrono::{NaiveDateTime, TimeZone};
+    if !args["delay_ms"].is_null() || !args["trigger"].is_null() {
+        return Err("use_at_local_or_delay_ms_not_both".into());
+    }
+    let zone = args["timezone"]
+        .as_str()
+        .or(saved_zone)
+        .filter(|z| !z.is_empty())
+        .ok_or("timezone_required_none_saved")?;
+    if zone.len() > 64 {
+        return Err("invalid_timezone".into());
+    }
+    let tz: Tz = zone.parse().map_err(|_| "invalid_timezone")?;
+    let text = args["at_local"].as_str().unwrap_or("");
+    let naive = NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M")
+        .map_err(|_| "invalid_at_local; use YYYY-MM-DDTHH:MM")?;
+    let mut probe = naive;
+    let at = loop {
+        if let Some(found) = tz.from_local_datetime(&probe).earliest() {
+            break found;
+        }
+        probe += chrono::Duration::minutes(1);
+        if probe - naive > chrono::Duration::hours(3) {
+            return Err("invalid_at_local".into());
+        }
+    };
+    let at_ms = at.timestamp_millis();
+    if at_ms <= now {
+        return Err("at_local_in_the_past".into());
+    }
+    let mut out = args.clone();
+    if let Some(map) = out.as_object_mut() {
+        map.remove("at_local");
+        map.remove("timezone");
+        map.insert("trigger".into(), json!({"kind":"once","at_ms":at_ms}));
+    }
+    Ok(out)
+}
 fn trigger(
     args: &Value,
     now: i64,
@@ -603,6 +646,13 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
             if a["runner"].as_str().is_some_and(|s| s != "inline") {
                 return Err("unsupported_runner".into());
             }
+            let local;
+            let a = if reminder && a["at_local"].is_string() {
+                local = at_local(a, r.context["time_zone"].as_str(), now)?;
+                &local
+            } else {
+                a
+            };
             let (t, next) = trigger(a, now, event, reminder)?;
             if t["kind"] == "cron" && cfg["allow_recurring_schedules"] == false {
                 return Err("recurring_schedules_disabled".into());
@@ -1267,6 +1317,42 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+    #[test]
+    fn remind_at_local_handles_dst_gap_and_past_time() {
+        // 2026-03-29 02:30 does not exist in Berlin (clocks jump 02:00 -> 03:00): 03:00 CEST.
+        let now = 1_767_225_600_000; // 2026-01-01 00:00 UTC
+        let gap = at_local(
+            &json!({"at_local":"2026-03-29T02:30","prompt":"p"}),
+            Some("Europe/Berlin"),
+            now,
+        )
+        .unwrap();
+        assert_eq!(gap["trigger"]["at_ms"], 1_774_746_000_000_i64);
+        assert!(gap.get("at_local").is_none());
+        // An explicit zone wins over the saved one: 09:00 in New York is 14:00 UTC in winter.
+        let ny = at_local(
+            &json!({"at_local":"2026-01-02T09:00","timezone":"America/New_York"}),
+            Some("Europe/Berlin"),
+            now,
+        )
+        .unwrap();
+        assert_eq!(ny["trigger"]["at_ms"], 1_767_362_400_000_i64);
+        assert_eq!(
+            at_local(&json!({"at_local":"2025-12-31T09:00"}), Some("UTC"), now).unwrap_err(),
+            "at_local_in_the_past"
+        );
+        assert_eq!(
+            at_local(&json!({"at_local":"2026-01-02T09:00"}), None, now).unwrap_err(),
+            "timezone_required_none_saved"
+        );
+        assert!(at_local(
+            &json!({"at_local":"2026-01-02T09:00","delay_ms":5}),
+            Some("UTC"),
+            now
+        )
+        .is_err());
+        assert!(at_local(&json!({"at_local":"tomorrow"}), Some("UTC"), now).is_err());
     }
     #[test]
     fn timezone_dst_first_fold_and_gap() {

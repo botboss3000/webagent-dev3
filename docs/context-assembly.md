@@ -1,7 +1,7 @@
 ---
 status: living
-covers: crates/modules/context/src/assembly.rs, crates/context-assembly/**, crates/modules/engine/src/runtime/call_context.rs
-summary: What goes into each model call: placement, per-step guidance, task list in context, provider projection, dedup
+covers: crates/modules/context/src/assembly.rs, crates/modules/engine/src/runtime/local_time.rs, crates/context-assembly/**, crates/modules/engine/src/runtime/call_context.rs
+summary: What goes into each model call: placement, per-step guidance (with the requester's local time), task list in context, provider projection, dedup
 ---
 
 # Live model-call context
@@ -27,7 +27,7 @@ the first byte that changed.
 | Summary blocks B1, B2, ... | One summary per fold | A merge rewrites the oldest ones into one |
 | Trailing group K | One group after the newest block: latest `set_execution_mode` result, combined Main Notes changes, combined task list changes | Each fold starts its range with the previous K, puts its block where K was and a recombined K after it |
 | Verbatim tail | Recent turns word for word | Grows each call; every fold keeps at least the tail (a share of the ceiling, rounded up to whole turns) and summarizes the older part |
-| Per-step guidance message | Mode turn guidance, the one-line task state, the run status request (direct models) and, once per new run-health issue, a review prompt | Sent after the history for one call only, never saved |
+| Per-step guidance message | Mode turn guidance, the "Now:" local time line, the one-line task state, the run status request (direct models) and, once per new run-health issue, a review prompt | Sent after the history for one call only, never saved |
 
 Folds, merges, major reorders and keep-alive: [compaction.md](compaction.md#at-a-glance).
 
@@ -48,7 +48,8 @@ the mounted checkout first, then the call's release snapshot); validation and te
 candidate use `resolved_prompts_at`. Both assemble the live
 Markdown prompt files under `config/configuration/prompts` (`name.md` text, `name.json`
 settings, folders nest). There is no base prompt file: an agent's instructions are its
-prompt slots (host-owned encrypted records, read again by `prepare_capability`), and
+prompt slots (host-owned encrypted records, read again by `prepare_capability`; edited and
+versioned as in [agent-instructions.md](agent-instructions.md), versions never sent), and
 general rules live in the core Base skill.
 
 `src/storage/context_assets.rs` keeps encrypted conversation selections scoped by agent
@@ -85,6 +86,20 @@ schemas stay in each endpoint's native request field.
 task step line, the run status request, a one-call review prompt for a new run issue) are
 joined into one message in the profile's instruction role and appended after the history
 for that call only. It is never saved, so the next request differs only from that point.
+
+**The local time line** (`crates/modules/engine/src/runtime/local_time.rs`). Every call adds
+`Now: Wed 23 Dec 2026, 14:05 in Europe/Berlin (the local time of "Ana", who started this
+run).`, to the minute. The display name is self-chosen, so it is put on one line in quotes,
+without control, invisible or quote characters, at most 64 characters. The zone and name belong to the run's requester (in a shared chat
+the person whose message started the run; an automation's requester, read again at each run)
+and are read once per run: a zone the person chose on the account page wins, then the browser
+zone sent with the message (`time_zone` on the message; a guest's only source, kept on the
+run and never stored on an account), then the zone the app saved from the browser. A missing,
+unknown or over-64-character zone gives the time in UTC with "time zone is unknown; ask before
+using local times". The account zone is set by `PUT /auth/time-zone {time_zone, source}`
+(`manual` always writes, `browser` never replaces a manual choice; guests refused) and shown
+on the account page. Another owner's agent learns only the time of the person chatting with
+it.
 
 **What the tool definitions depend on.** The tool list is every installed tool of an
 ability that is not Off, minus tools switched Off, abilities removed from the session and

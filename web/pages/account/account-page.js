@@ -49,7 +49,8 @@ export function mountAccount(mount) {
 
   function render() {
     const guest = me.role === 'guest';
-    for (const id of ['account-profile-form', 'account-password-form', 'account-session-policy-form']) $(id).hidden = guest;
+    for (const id of ['account-profile-form', 'account-password-form', 'account-session-policy-form', 'account-time-zone-form']) $(id).hidden = guest;
+    renderTimeZone();
     $('account-identity').textContent = me.user || '';
     $('account-login-name').value = me.user || '';
     $('account-display-name').value = me.display_name || me.user || '';
@@ -179,6 +180,27 @@ export function mountAccount(mount) {
       } else { status.classList.add('is-error'); status.textContent = error.message; }
     }
   };
+  // The saved zone and where it came from; the browser fills it in until one is chosen here.
+  function renderTimeZone() {
+    const list = $('account-time-zone-list');
+    if (!list.childElementCount && Intl.supportedValuesOf) {
+      for (const zone of Intl.supportedValuesOf('timeZone')) { const option = document.createElement('option'); option.value = zone; list.append(option); }
+    }
+    $('account-time-zone').value = me?.time_zone || '';
+    $('account-time-zone-status').textContent = !me?.time_zone ? 'Not set yet.'
+      : me.time_zone_source === 'manual' ? 'Chosen by you.' : 'Taken from your browser.';
+  }
+  async function saveTimeZone(zone) {
+    const status = $('account-time-zone-status');
+    try {
+      const saved = await api('/auth/time-zone', 'PUT', { time_zone: zone, source: 'manual' });
+      me = { ...me, ...saved };
+      renderTimeZone();
+      status.textContent = 'Saved. Chosen by you.';
+    } catch (error) { status.textContent = error.message; }
+  }
+  $('account-time-zone-form').onsubmit = (event) => { event.preventDefault(); void saveTimeZone($('account-time-zone').value.trim()); };
+  $('account-time-zone-browser').onclick = () => void saveTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone || '');
   $('account-sessions-refresh').onclick = () => void refresh();
   $('account-session-policy-form').onsubmit = async (event) => {
     event.preventDefault();

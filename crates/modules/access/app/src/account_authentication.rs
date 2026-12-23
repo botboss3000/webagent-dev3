@@ -78,6 +78,15 @@ pub async fn update_profile(
         .await
         .map_err(Into::into)
 }
+pub async fn update_time_zone(
+    State(app): State<App>,
+    Extension(doc): Extension<Value>,
+    Json(body): Json<Value>,
+) -> Api {
+    webagent_accounts::self_service::update_time_zone(&app.store.accounts_repository(), &doc, &body)
+        .await
+        .map_err(Into::into)
+}
 pub async fn session_policy(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
     webagent_accounts::self_service::session_policy(&app.store.accounts_repository(), &doc)
         .await

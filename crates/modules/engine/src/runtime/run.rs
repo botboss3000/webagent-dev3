@@ -4138,6 +4138,30 @@ impl<
                         call: call_number,
                     });
                 }
+                // Today's date and the requester's local time, for this call only (never saved).
+                // The zone is read once per run, so an automation gets its requester's current
+                // zone at each run.
+                if !run["requester_time_zone"].is_string() || !run["requester_name"].is_string() {
+                    let user = run["requester_user_id"].as_str().unwrap_or("").to_owned();
+                    let profile = if user.is_empty() {
+                        None
+                    } else {
+                        crate::ports::Records::requester_profile(app.store.records(), &user).await
+                    };
+                    super::local_time::remember(&mut run, profile.as_ref());
+                }
+                contributions.push(context_input::Contribution {
+                    id: "local_time".into(),
+                    source: "native_local_time".into(),
+                    lifetime: context_input::Lifetime::Call,
+                    content: super::local_time::line(
+                        chrono::Utc::now(),
+                        run["requester_time_zone"].as_str().unwrap_or(""),
+                        run["requester_name"].as_str().unwrap_or(""),
+                    ),
+                    turn: run["turns"].as_u64().unwrap_or(0),
+                    call: call_number,
+                });
                 // A newly seen issue group gets one call-scoped chance to be explained.
                 let review_entry = run["run_health"]["review_pending"].clone();
                 if review_entry.is_null() {

@@ -111,6 +111,38 @@ async fn encrypted_creation_defaults_and_duplicate_rollback() {
     );
 }
 #[tokio::test]
+async fn time_zone_set_and_browser_does_not_override_manual() {
+    let f = Fixture::new().await;
+    let a = f.active("member").await;
+    let r = f.repo();
+    let set = r.set_time_zone(&a, "Europe/Berlin", false).await.unwrap();
+    assert_eq!(set["time_zone_source"], "browser");
+    r.set_time_zone(&a, "Asia/Tokyo", true).await.unwrap();
+    let kept = r.set_time_zone(&a, "Europe/Paris", false).await.unwrap();
+    assert_eq!(kept["time_zone"], "Asia/Tokyo");
+    assert_eq!(kept["time_zone_source"], "manual");
+    let profile = r.user_profile(&a).await.unwrap().unwrap();
+    assert_eq!(profile["time_zone"], "Asia/Tokyo");
+}
+#[tokio::test]
+async fn time_zone_rejects_unknown_and_long_names_and_guests() {
+    let f = Fixture::new().await;
+    let a = f.active("member").await;
+    let r = f.repo();
+    let long = "A".repeat(65);
+    for zone in ["", "Mars/Base", long.as_str()] {
+        assert!(!crate::valid_time_zone(zone));
+        assert!(r.set_time_zone(&a, zone, true).await.is_err());
+    }
+    assert!(crate::valid_time_zone("America/New_York"));
+    let guest = serde_json::json!({"_role":"guest","_user_id":a});
+    let body = serde_json::json!({"time_zone":"Europe/Berlin","source":"browser"});
+    assert!(crate::self_service::update_time_zone(&r, &guest, &body)
+        .await
+        .is_err());
+    assert!(r.user_profile(&a).await.unwrap().unwrap()["time_zone"].is_null());
+}
+#[tokio::test]
 async fn profile_and_password_are_scoped_and_cas_guarded() {
     let f = Fixture::new().await;
     let a = f.active("member").await;

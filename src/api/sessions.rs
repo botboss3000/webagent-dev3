@@ -104,11 +104,11 @@ pub(crate) const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentT
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PromptSlotPutBody {
-    content: String,
-    expected_revision: i64,
-    order_index: Option<i64>,
-    lock: Option<bool>,
-    merge_mode: Option<String>,
+    pub(crate) content: String,
+    pub(crate) expected_revision: i64,
+    pub(crate) order_index: Option<i64>,
+    pub(crate) lock: Option<bool>,
+    pub(crate) merge_mode: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -270,6 +270,15 @@ pub(crate) async fn prompt_slot_put_api(
     Path((id, name)): Path<(String, String)>,
     Json(body): Json<PromptSlotPutBody>,
 ) -> Api {
+    prompt_slot_put_via(State(app), Path((id, name)), Json(body), "page").await
+}
+/// The slot save, kept in history with `via` (`page` or `agent_tool`).
+pub(crate) async fn prompt_slot_put_via(
+    State(app): State<App>,
+    Path((id, name)): Path<(String, String)>,
+    Json(body): Json<PromptSlotPutBody>,
+    via: &'static str,
+) -> Api {
     let app = admin_agent_view(&app, &id).await?;
     let command = PromptWriteArgs {
         action: "put".into(),
@@ -285,13 +294,14 @@ pub(crate) async fn prompt_slot_put_api(
     }
     let slot = app
         .store
-        .upsert_prompt_slot(
+        .upsert_prompt_slot_via(
             &command.slot_name,
             command.content.as_deref().unwrap(),
             command.order_index,
             command.lock,
             command.merge_mode.as_deref(),
             command.expected_revision,
+            via,
         )
         .await
         .map_err(prompt_slot_error)?;

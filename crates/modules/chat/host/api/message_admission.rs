@@ -1005,6 +1005,11 @@ async fn prepare_message_inner_body(
     let mut run = json!({"agent_id":agent_id,"selection_plan":plan,"failover_state":model_selection::FailoverState::default(),"instructions":instructions,"provider_selection":selection.value(),"id":run_id,"session_id":id,"status":"queued","phase":"model","context_hydration_pending":true,"input":input,"calls":[],"call_index":0,"loaded_abilities":[],"ability_catalog_version":app.abilities.version(),
         "turns":0,"attempt":0,"pending":null,"generation":"","uncertain":false,"error":null,"created_at":now(),"updated_at":now()});
     run["requester_user_id"] = json!(crate::shared_chat::actor(app));
+    // The sender's browser zone for this run only (the engine checks it and treats a bad one as
+    // unknown); never written to an account.
+    if let Some(zone) = body["time_zone"].as_str().filter(|zone| zone.len() <= 64) {
+        run["message_time_zone"] = json!(zone);
+    }
     // The run status call summarises against this request, not the hydrated input's last item.
     run["request_text"] = json!(text);
     if body["compaction_only"] == true {

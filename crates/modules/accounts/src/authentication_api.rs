@@ -234,7 +234,7 @@ pub async fn me<C: RecordCodec, H: Host>(repo: &Repository<'_, C>, host: &H, doc
         .administrator_account(&account)
         .map_err(|_| bad("Account unavailable"))?;
     Ok(Json(
-        json!({"user":account["username"],"user_id":user,"display_name":profile.as_ref().map(|p|&p["display_name"]),"is_admin":administrator,"role":account["role"],"status":account["status"],"tier_id":account["tier_id"],"csrf_token":doc["csrf"]}),
+        json!({"user":account["username"],"user_id":user,"display_name":profile.as_ref().map(|p|&p["display_name"]),"time_zone":profile.as_ref().map(|p|&p["time_zone"]),"time_zone_source":profile.as_ref().map(|p|&p["time_zone_source"]),"is_admin":administrator,"role":account["role"],"status":account["status"],"tier_id":account["tier_id"],"csrf_token":doc["csrf"]}),
     ))
 }
 pub async fn logout<C: RecordCodec>(

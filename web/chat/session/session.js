@@ -4,6 +4,7 @@
 // part of the old chat used as is until the chat engine moves to web/ (see web/README.md).
 
 import { api } from '../../shell/api.js';
+import { mountWelcome } from '../messages/welcome.js';
 import { createChatClient } from '../core/client.js';
 import { mountProgress } from './progress.js';
 import { mountPanels } from '../panels/panels.js';
@@ -90,6 +91,13 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const transcript = surface.querySelector('#chat-messages');
   const composer = surface.querySelector('#composer');
   if (!transcript?.showTranscript || !composer) return () => {};
+  // The agent's welcome above an empty chat: given by the website chat's descriptor, else read for
+  // a caller admitted to the agent (a signed-out reader gets none). Never part of the conversation.
+  const welcomeAgent = chosen?.agent_id || agentId;
+  void (transport.welcome !== undefined ? Promise.resolve(transport.welcome)
+    : request('/agents/' + encodeURIComponent(welcomeAgent) + '/chat-config/welcome').then((data) => data?.welcome).catch(() => null))
+    .then((welcome) => { if (transcript.isConnected) mountWelcome(transcript, welcome, surface, { chips: !transport.starterRow }); })
+    .catch(() => {});
   let me;
   try { me = transport.me || await request('/auth/me'); } catch {
     // Signed out in open registration with no session: the first send signs in as a guest.
@@ -181,7 +189,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { note(error.message); } };
   const access = createAccess(composer, surface);
   // Declared before the awaits below: the details panel's sendText can use it at once.
-  const post = (body) => postMessage(client, access, session.id, body);
+  // Every message carries this browser's time zone for its run only (never stored on an account).
+  const post = (body) => postMessage(client, access, session.id,
+    { ...body, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined });
   const notices = mountServerNotices({ band: progress.band, request, getAgentId: () => session.agent_id || agentId });
   const appView = createAppView({ me, sessionId: session.id, panels, composer, request, note, navigate: !transport.request });
   const followups = mountFollowups({

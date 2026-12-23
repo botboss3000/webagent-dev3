@@ -120,3 +120,18 @@ body.light-mode .bubble-md .md-table > table:not(:where([data-theme-mode="dark"]
 .bubble-md .md-table.is-pinned.has-more-left:not(.has-more-right) { -webkit-mask-image: none; mask-image: none; }
 .bubble-md .md-table.is-pinned.has-more-left.has-more-right { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); }
 .bubble-md .md-table:focus-visible { outline: 2px solid var(--accent, var(--brand)); outline-offset: -2px; }
+/* The agent's welcome and starter questions in an empty chat (messages/welcome.js): agent-styled,
+   gone once the transcript has a row or shows a status line. */
+.chat-welcome { margin: 24px var(--bubble-pad) 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md, 12px); background: var(--bg-elev); color: var(--fg-1); }
+#chat-messages:has([data-public-id]) .chat-welcome, #chat-messages[data-transcript="status"] .chat-welcome { display: none; }
+.chat-welcome-text { margin: 0; white-space: pre-line; overflow-wrap: anywhere; font-size: calc(14px * var(--font-scale, 1)); line-height: 1.45;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
+.chat-welcome-text.chat-welcome-open { display: block; -webkit-line-clamp: none; line-clamp: none; }
+.chat-welcome-more { margin-top: 4px; padding: 4px 0; border: 0; background: transparent; color: var(--accent, var(--brand)); font: inherit; font-size: calc(13px * var(--font-scale, 1)); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.chat-welcome-starters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.chat-welcome-text + .chat-welcome-starters { margin-top: 10px; }
+.chat-welcome-starter { min-height: 36px; max-width: 100%; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-0); color: var(--fg-1);
+  font: inherit; font-size: calc(13px * var(--font-scale, 1)); text-align: start; overflow-wrap: anywhere; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.chat-welcome-starter:hover { background: var(--bg-tint); }
+.chat-welcome-starter:active { border-color: var(--border-strong, var(--border)); background: var(--bg-tint-strong, var(--bg-tint)); }
+.chat-welcome-starter:focus-visible, .chat-welcome-more:focus-visible { outline: 2px solid var(--accent, var(--brand)); outline-offset: 2px; }

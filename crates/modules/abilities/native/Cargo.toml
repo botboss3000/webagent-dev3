@@ -11,6 +11,8 @@ edition = "2021"
 webagent-gate = { path = "../../../gate" }
 webagent-boundary = { path = "../../../boundary" }
 anyhow = "1"
+chrono = "0.4"
+chrono-tz = "0.10"
 base64 = "=0.22.1"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }

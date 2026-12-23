@@ -25,9 +25,25 @@ pub fn owns(name: &str) -> bool {
 fn utc() -> String {
     "UTC".into()
 }
-fn offset(zone: &str) -> Result<i64> {
+/// Seconds east of UTC for `zone` at `timestamp`: UTC, a fixed `UTC±HH:MM` offset, or an IANA
+/// name such as `Europe/Berlin` (its offset at that moment, so clock changes are followed).
+fn offset(zone: &str, timestamp: i64) -> Result<i64> {
+    use chrono::{Offset, TimeZone};
     if zone == "UTC" {
         return Ok(0);
+    }
+    if !zone.starts_with("UTC") {
+        let tz: chrono_tz::Tz = zone.parse().map_err(|_| {
+            anyhow::anyhow!(
+                "Unsupported timezone; use an IANA name such as Europe/Berlin, UTC or UTC+HH:MM"
+            )
+        })?;
+        let at = chrono::DateTime::from_timestamp(timestamp, 0).context("Clock out of range")?;
+        return Ok(i64::from(
+            tz.offset_from_utc_datetime(&at.naive_utc())
+                .fix()
+                .local_minus_utc(),
+        ));
     }
     let b = zone.as_bytes();
     if b.len() != 9
@@ -72,7 +88,10 @@ fn clock(name: &str, args: &Value, timestamp: i64) -> Result<Value> {
         }
         (a.timezone, a.format)
     };
-    let delta = offset(&zone)?;
+    if zone.len() > 64 {
+        bail!("Unsupported timezone; names are at most 64 characters");
+    }
+    let delta = offset(&zone, timestamp)?;
     let local = timestamp.checked_add(delta).context("Clock out of range")?;
     if !(-62135596800..=253402300799).contains(&local) {
         bail!("Clock out of range");
@@ -92,7 +111,16 @@ fn clock(name: &str, args: &Value, timestamp: i64) -> Result<Value> {
         "short" => date,
         "iso" => format!(
             "{date}T{time}{}",
-            if zone == "UTC" { "+00:00" } else { &zone[3..] }
+            if delta == 0 {
+                "+00:00".to_owned()
+            } else {
+                format!(
+                    "{}{:02}:{:02}",
+                    if delta < 0 { '-' } else { '+' },
+                    delta.abs() / 3600,
+                    delta.abs() / 60 % 60
+                )
+            }
         ),
         _ => {
             let weekdays = [

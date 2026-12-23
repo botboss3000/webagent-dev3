@@ -145,7 +145,7 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
             : { values: Object.fromEntries(answers.map((item) => [item.name, item.value])), comments: Object.fromEntries(answers.filter((item) => item.comment).map((item) => [item.name, item.comment])) };
           // Files wait until their uploads finish; a failed one blocks the answer and says why.
           const ids = surface.chatAttachments?.ids() || [];
-          await client.answerComponent(sessionId, spec.id, { answer: submitted, revision: Number(row.revision || 0), client_message_id: key('answer:' + spec.id), attachment_ids: ids });
+          await client.answerComponent(sessionId, spec.id, { answer: submitted, revision: Number(row.revision || 0), client_message_id: key('answer:' + spec.id), attachment_ids: ids, ...browserZone() });
           surface.chatAttachments?.committed(ids);
           settle(submitted);
           await refresh();
@@ -255,4 +255,9 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   /* The Browser Control Allow site panel, or null to clear it. */
   function site(detail, session) { actions.showSite(detail, session); }
   return { runs, components, credential, access, site, destroy() { clearTimeout(announceTimer); actions.destroy(); host.remove(); } };
+}
+
+/** The browser's time zone for a run started by an answer, as typed messages send it. */
+function browserZone() {
+  try { const zone = Intl.DateTimeFormat().resolvedOptions().timeZone; return zone && zone.length <= 64 ? { time_zone: zone } : {}; } catch { return {}; }
 }

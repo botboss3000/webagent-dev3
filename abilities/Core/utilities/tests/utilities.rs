@@ -33,16 +33,37 @@ fn clock_handles_offsets_leap_days_and_limits() {
         "9999-12-31"
     );
     for zone in [
-        "America/Detroit",
+        "America/Nowhere",
         "UTC+14:01",
         "UTC+00:60",
         "UTC+١٠:00",
         "UTC../../",
     ] {
-        assert!(offset(zone).is_err());
+        assert!(offset(zone, 0).is_err());
     }
     assert!(clock("get_date", &json!({"format":"short"}), i64::MAX).is_err());
+    assert!(clock("get_time", &json!({"timezone":"A".repeat(65)}), 0).is_err());
     assert!(clock("get_time", &json!({"format":"iso"}), 0).is_err());
+}
+#[test]
+fn clock_accepts_iana_names() {
+    // 2026-01-15 12:00 UTC (winter) and 2026-07-15 12:00 UTC (summer) in Berlin.
+    let winter = clock(
+        "get_date",
+        &json!({"format":"iso","timezone":"Europe/Berlin"}),
+        1768478400,
+    )
+    .unwrap();
+    assert_eq!(winter["text"], "2026-01-15T13:00:00+01:00");
+    let summer = clock("get_time", &json!({"timezone":"Europe/Berlin"}), 1784116800).unwrap();
+    assert_eq!(summer["text"], "14:00:00");
+    let west = clock(
+        "get_date",
+        &json!({"format":"iso","timezone":"America/New_York"}),
+        1768478400,
+    )
+    .unwrap();
+    assert_eq!(west["text"], "2026-01-15T07:00:00-05:00");
 }
 #[tokio::test]
 async fn native_execution_reports_errors_and_obeys_cancellation() {

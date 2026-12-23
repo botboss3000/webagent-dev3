@@ -340,7 +340,7 @@ fn request(
     scope: &Value,
 ) -> Value {
     json!({"protocol":1,"operation":op,"args":args,"state":state,"now_ms":now()*1000,
-        "context":{"user_id":app.store.current_user_id(),"agent_id":scope["agent_id"],"session_id":scope["session_id"],"settings":scope["settings"],"startup":scope["startup"],"origin_occurrence":scope["origin_occurrence"],"interactive_user":scope["interactive_user"],"generation":gen,"administrator":admin,"dispatch_authorized":dispatch,"module_id":id,"latest_event_seq":scope["latest_event_seq"],"event_scan_cursor":scope["event_scan_cursor"],"readable_agents":scope["readable_agents"]}})
+        "context":{"user_id":app.store.current_user_id(),"agent_id":scope["agent_id"],"session_id":scope["session_id"],"settings":scope["settings"],"startup":scope["startup"],"origin_occurrence":scope["origin_occurrence"],"interactive_user":scope["interactive_user"],"time_zone":scope["time_zone"],"generation":gen,"administrator":admin,"dispatch_authorized":dispatch,"module_id":id,"latest_event_seq":scope["latest_event_seq"],"event_scan_cursor":scope["event_scan_cursor"],"readable_agents":scope["readable_agents"]}})
 }
 // Caller input never supplies this read authority. Filter before package pagination.
 fn scoped_read_operation(op: &str) -> bool {
@@ -861,8 +861,17 @@ async fn execution_scope(
         }
         settings["max_automations_per_user"] = json!(own.min(u64::from(cap)));
     }
+    // The caller's saved time zone: remind_me's default for a local time given without one.
+    let time_zone = app
+        .store
+        .user_profile(app.store.current_user_id())
+        .await
+        .ok()
+        .flatten()
+        .map(|profile| profile["time_zone"].clone())
+        .unwrap_or(Value::Null);
     Ok(
-        json!({"agent_id":agent,"session_id":sid,"settings":settings,"interactive_user":interactive}),
+        json!({"agent_id":agent,"session_id":sid,"settings":settings,"interactive_user":interactive,"time_zone":time_zone}),
     )
 }
 pub(crate) async fn admin_list(Extension(app): Extension<App>) -> Api {

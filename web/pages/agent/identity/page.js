@@ -3,6 +3,8 @@ import {renderMemberAccess} from './member-access.js';
 import { renderSharedChat } from './shared-chat.js';
 import { renderEmbedSettings } from './embed.js';
 import { renderClosing } from './closing.js';
+import { renderInstructions } from './instructions.js';
+import { renderWelcome } from './welcome.js';
 import { renderVoiceOutput } from './voice.js';
 import { renderManager } from './manager.js';
 import { renderToolOutputPolicy } from './tool-output-policy.js';
@@ -248,10 +250,12 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
     });
     if(agent.can_manage){const add=document.createElement('button');add.type='button';add.className='ac-btn ac-btn-ghost';add.textContent='Add mode';add.addEventListener('click',()=>{let n=1;while(modes.some(m=>m.id==='custom-'+n))n++;modes.push({id:'custom-'+n,label:'New mode',description:'',prompt:'',turn_label:'Harness guidance:',turn_guidance:'',builtin:false,_new:true});renderModes();});editor.append(add);}
   };renderModes();
+  void renderInstructions(stage, request, {agentId, canManage: agent.can_manage});
   renderManager(stage, agent, persist);
 
   renderClosing(stage, agent, persist);
   renderVoiceOutput(stage, agent, persist);
+  void renderWelcome(stage, request, {agentId, canManage: agent.can_manage});
   renderAppearance(stage, request, {agentId, canManage: agent.can_manage});
   renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage});
 
