@@ -538,8 +538,8 @@ mod compaction_usage_tests {
     fn compaction_calls_count_under_the_model_that_ran_them() {
         let mut run = json!({"usage":{"latest":{"input_tokens":400,"output_tokens":40,
             "cached_input_tokens":100,"cost_usd":0.5}}});
-        record_compaction_usage(&mut run, "flash", "deepseek-flash");
-        record_compaction_usage(&mut run, "flash", "deepseek-flash");
+        record_compaction_usage(&mut run, "flash", "deepseek-flash", "");
+        record_compaction_usage(&mut run, "flash", "deepseek-flash", "");
         let row = &run["compaction_usage"]["flash"];
         assert_eq!(row["model"], "deepseek-flash");
         assert_eq!(row["calls"], 2);
@@ -550,7 +550,7 @@ mod compaction_usage_tests {
         let public = crate::output::public_compaction_usage(&run);
         assert_eq!(public["flash"]["output_tokens"], 80);
         // A model with no roster entry (a legacy run) is kept under its name.
-        record_compaction_usage(&mut run, "", "legacy-model");
+        record_compaction_usage(&mut run, "", "legacy-model", "");
         assert_eq!(run["compaction_usage"]["legacy-model"]["calls"], 1);
     }
 
@@ -561,6 +561,7 @@ mod compaction_usage_tests {
             |response: Result<Value, String>| super::super::block_compaction::BlockAttempt {
                 model: "m".into(),
                 entry_id: "e".into(),
+                connection_owner_id: String::new(),
                 label: Value::Null,
                 input_bytes: 0,
                 response,
@@ -1716,7 +1717,8 @@ impl<
         let sid = request.sid.to_owned();
         let mut job = json!({"state":"running","plan":plan,"step":step,"summarizer":summarizer,
             "fork":bridge_fork,"fork_failures":request.fork_failures,
-            "reason":reason,"model":selection.model,"entry_id":entry_id});
+            "reason":reason,"model":selection.model,"entry_id":entry_id,
+            "connection_owner_id":crate::usage_ledger::connection_owner(&token_run, &entry_id)});
         app.store
             .put(&background_compaction::key(&sid), &job)
             .await?;
@@ -1829,7 +1831,9 @@ impl<
         let sid = sid.to_owned();
         let mut job = json!({"state":"running","plan":plan,"step":step,"summarizer":"compaction",
             "fork":false,"reason":reason,"model":running.selection.model,
-            "entry_id":running.entry_id});
+            "entry_id":running.entry_id,
+            "connection_owner_id":
+                crate::usage_ledger::connection_owner(&running.run, &running.entry_id)});
         app.store
             .put(&background_compaction::key(&sid), &job)
             .await?;
@@ -4660,6 +4664,7 @@ impl<
                                 &mut run,
                                 job["entry_id"].as_str().unwrap_or_default(),
                                 job["model"].as_str().unwrap_or_default(),
+                                job["connection_owner_id"].as_str().unwrap_or_default(),
                             );
                             Self::ledger_turn(&app, &access, &run).await;
                             run["input"] = json!(compacted);
@@ -5028,6 +5033,7 @@ impl<
                                         &mut run,
                                         &attempt.entry_id,
                                         &attempt.model,
+                                        &attempt.connection_owner_id,
                                     );
                                     compaction_result(
                                         &mut run,
@@ -5386,7 +5392,15 @@ impl<
                     }
                     if let Ok(value) = &response {
                         X::record_usage(&mut run, value);
-                        record_compaction_usage(&mut run, &compaction_entry, &selection.model);
+                        record_compaction_usage(
+                            &mut run,
+                            &compaction_entry,
+                            &selection.model,
+                            &crate::usage_ledger::connection_owner(
+                                &compaction_run,
+                                &compaction_entry,
+                            ),
+                        );
                         Self::ledger_turn(&app, &access, &run).await;
                     }
                     let summary = response.ok().and_then(|value| {
@@ -6810,8 +6824,8 @@ impl CompactionCall {
 /// Count a compaction call's usage, just recorded as the run's latest, under the model that
 /// ran it as well (D19): `compaction_usage` holds each model's share of the run's total, so
 /// the usage chart shows it under that model, marked as compaction.
-fn record_compaction_usage(run: &mut Value, entry_id: &str, model: &str) {
-    crate::usage_ledger::record_share(run, "compaction_usage", entry_id, model);
+fn record_compaction_usage(run: &mut Value, entry_id: &str, model: &str, owner: &str) {
+    crate::usage_ledger::record_compaction_share(run, entry_id, model, owner);
 }
 
 /// A Run status call the model answered, and the model that served it.

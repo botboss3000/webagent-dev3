@@ -16,8 +16,9 @@
 //! restart the first switch is not split. `usage_marks` holds what each run has flushed, so a repeated or
 //! recovered flush adds only the difference. In a loop process both writes are queued for its
 //! shared-database writer ([`crate::usage_writer`]) instead of being made inside the run step.
-//! Run status calls are the System side's: the feed names the model that served them, under a
-//! mark of their own (`<run>:status:<entry>`), and the daily counts leave them out.
+//! Run status and compaction calls may be served by another model than the run's: the feed names
+//! the model that served them, under marks of their own (`<run>:status:<entry>`,
+//! `<run>:compaction:<entry>`). The daily counts leave Run status calls out.
 use anyhow::Result;
 use serde_json::{json, Value};
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -756,11 +757,11 @@ pub struct RunTotals {
 }
 
 impl RunTotals {
-    /// The totals of `run` (zero before its first model call) without its Run status calls,
-    /// which are flushed under the model that served them ([`StatusShare`]).
+    /// The totals of `run` (zero before its first model call) without its Run status and
+    /// compaction calls, which are flushed under the model that served them ([`ModelShare`]).
     #[must_use]
     pub fn of(run: &Value) -> Self {
-        StatusShare::all(run)
+        ModelShare::all(run)
             .iter()
             .fold(Self::numbers(&run["usage"]), |totals, share| {
                 totals.without(&share.totals)
@@ -807,8 +808,18 @@ pub fn record_share<'run>(
     entry_id: &str,
     model: &str,
 ) -> &'run mut Value {
-    let latest = run["usage"]["latest"].clone();
     let key = if entry_id.is_empty() { model } else { entry_id };
+    record_row(run, field, key, entry_id, model)
+}
+
+fn record_row<'run>(
+    run: &'run mut Value,
+    field: &str,
+    key: &str,
+    entry_id: &str,
+    model: &str,
+) -> &'run mut Value {
+    let latest = run["usage"]["latest"].clone();
     let row = &mut run[field][key];
     row["entry_id"] = json!(entry_id);
     row["model"] = json!(model);
@@ -828,44 +839,100 @@ pub fn record_share<'run>(
     row
 }
 
-/// [`record_share`] for an answered Run status call (`status_usage`), with what its feed rows
-/// need: who added the model's connection and how many calls reported no cost.
+/// Where a run keeps the shares the usage feed charges to the model that served them, and their
+/// name in the feed's marks. `compaction_feed` is apart from `compaction_usage`, whose older rows
+/// the feed already counted under the run's model.
+const FED_SHARES: [(&str, &str); 2] = [
+    ("status_usage", "status"),
+    ("compaction_feed", "compaction"),
+];
+
+/// [`record_share`] for an answered Run status call (`status_usage`).
 pub fn record_status_share(
     run: &mut Value,
     entry_id: &str,
     model: &str,
     connection_owner_id: &str,
 ) {
+    record_fed_share(run, "status_usage", entry_id, model, connection_owner_id);
+}
+
+/// [`record_share`] for a compaction call: `compaction_usage` for the Models pages and
+/// `compaction_feed` for the usage feed.
+pub fn record_compaction_share(
+    run: &mut Value,
+    entry_id: &str,
+    model: &str,
+    connection_owner_id: &str,
+) {
+    record_share(run, "compaction_usage", entry_id, model);
+    record_fed_share(run, "compaction_feed", entry_id, model, connection_owner_id);
+}
+
+/// Who added the connection of `entry_id` in the plan of `view`, the run view a call is made on;
+/// empty when the plan does not say (one made before plans kept it).
+#[must_use]
+pub fn connection_owner(view: &Value, entry_id: &str) -> String {
+    view["selection_plan"]["candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|candidate| candidate["entry_id"] == entry_id)
+        .and_then(|candidate| candidate["connection_owner_id"].as_str())
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// [`record_share`] with what the share's feed rows need: who added the model's connection and
+/// how many calls reported no cost. A call without a known owner goes to a row of its own, which
+/// the feed leaves under the run's own model: guessing could charge an owner for their own model,
+/// and one row for both would book the call twice once a later call names the owner.
+fn record_fed_share(
+    run: &mut Value,
+    field: &str,
+    entry_id: &str,
+    model: &str,
+    connection_owner_id: &str,
+) {
     let unknown = run["usage"]["latest"]["cost_usd"].is_null();
-    let row = record_share(run, "status_usage", entry_id, model);
-    row["connection_owner_id"] = json!(connection_owner_id);
+    let row = if connection_owner_id.is_empty() {
+        let key = format!("{entry_id}?{model}");
+        record_row(run, field, &key, entry_id, model)
+    } else {
+        let row = record_share(run, field, entry_id, model);
+        row["connection_owner_id"] = json!(connection_owner_id);
+        row
+    };
     row["unknown_cost_calls"] =
         json!(row["unknown_cost_calls"].as_u64().unwrap_or(0) + u64::from(unknown));
 }
 
-/// What one model's Run status calls used in a run (a row of its `status_usage`).
+/// What one model's Run status or compaction calls used in a run (a row of [`FED_SHARES`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StatusShare {
+pub struct ModelShare {
     pub key: String,
     pub model: String,
     pub connection_owner_id: String,
     pub totals: RunTotals,
 }
 
-impl StatusShare {
-    /// Every model's share in `run`.
+impl ModelShare {
+    /// Every model's share in `run` whose connection owner is known.
     #[must_use]
     pub fn all(run: &Value) -> Vec<Self> {
         let text = |value: &Value| value.as_str().unwrap_or("").to_owned();
-        run["status_usage"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        FED_SHARES
+            .iter()
+            .flat_map(|(field, name)| {
+                let rows = run[*field].as_object().into_iter().flatten();
+                rows.map(move |(key, row)| (format!("{name}:{key}"), row))
+            })
+            .filter(|(_, row)| row["connection_owner_id"].is_string())
             .map(|(key, row)| {
                 let mut numbers = row.clone();
                 numbers["reported_calls"] = row["calls"].clone();
                 Self {
-                    key: key.clone(),
+                    key,
                     model: text(&row["model"]).chars().take(128).collect(),
                     connection_owner_id: text(&row["connection_owner_id"]),
                     totals: RunTotals::numbers(&numbers),
@@ -1002,36 +1069,36 @@ async fn submit_flush(
     Ok(())
 }
 
-/// Flush one model's Run status calls of `run`, queued behind the run's own flush or written
+/// Flush one model's share of `run`, queued behind the run's own flush or written
 /// here when there is no writer.
-async fn submit_status_flush(
+async fn submit_share_flush(
     pool: &SqlitePool,
     run: &str,
-    share: StatusShare,
+    share: ModelShare,
     at: i64,
 ) -> Result<()> {
-    let record = crate::usage_writer::Record::StatusFlush {
+    let record = crate::usage_writer::Record::ShareFlush {
         run: run.to_owned(),
         share,
         at,
     };
-    if let Err(crate::usage_writer::Record::StatusFlush { run, share, at }) =
+    if let Err(crate::usage_writer::Record::ShareFlush { run, share, at }) =
         crate::usage_writer::submit(pool, record).await
     {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        flush_status_in(&mut tx, &run, &share, at).await?;
+        flush_share_in(&mut tx, &run, &share, at).await?;
         tx.commit().await?;
     }
     Ok(())
 }
 
-/// [`flush_in`] for one model's Run status calls of `run`: charged to the owner, agent and
+/// [`flush_in`] for one model's share of `run`: charged to the owner, agent and
 /// requester of the run's own flushes, under the model that served the calls, with their own
 /// mark. A run never flushed adds nothing.
-pub(crate) async fn flush_status_in(
+pub(crate) async fn flush_share_in(
     tx: &mut Transaction<'_, Sqlite>,
     run: &str,
-    share: &StatusShare,
+    share: &ModelShare,
     now: i64,
 ) -> Result<bool> {
     let Some((owner, agent, requester)) = sqlx::query_as::<_, (String, String, String)>(
@@ -1050,7 +1117,7 @@ pub(crate) async fn flush_status_in(
         requester,
         model: share.model.clone(),
     };
-    let mark = format!("{run}:status:{}", share.key);
+    let mark = format!("{run}:{}", share.key);
     flush_in(tx, &mark, Some(&party), share.totals, now).await
 }
 
@@ -1072,8 +1139,8 @@ pub async fn flush_saved(pool: &SqlitePool, run: &Value) -> Result<()> {
         return Ok(());
     };
     submit_flush(pool, id, None, RunTotals::of(run), now()).await?;
-    for share in StatusShare::all(run) {
-        submit_status_flush(pool, id, share, now()).await?;
+    for share in ModelShare::all(run) {
+        submit_share_flush(pool, id, share, now()).await?;
     }
     flushed(id, 0, true);
     LAST_SEEN
@@ -1636,6 +1703,156 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(calls, vec![("main".into(), 1), ("status-model".into(), 2)]);
+    }
+
+    /// A run's compaction calls are charged to the model that served them, once; compaction calls
+    /// recorded before the feed kept them apart stay with the run's model, as already flushed.
+    #[tokio::test]
+    async fn compaction_calls_are_charged_to_the_model_that_served_them() {
+        let pool = pool().await;
+        let call = |run: &mut Value, input: u64| {
+            let usage = &mut run["usage"];
+            usage["latest"] = json!({"input_tokens":input,"output_tokens":5,"cost_usd":0.01});
+            for (field, add) in [
+                ("input_tokens", input),
+                ("output_tokens", 5),
+                ("reported_calls", 1),
+            ] {
+                usage[field] = json!(usage[field].as_u64().unwrap_or(0) + add);
+            }
+            usage["known_cost_usd"] = json!(usage["known_cost_usd"].as_f64().unwrap_or(0.0) + 0.01);
+        };
+        let mut run = json!({"id":"c1"});
+        // Two calls of the earlier release: the run's own and a compaction call.
+        call(&mut run, 1000);
+        call(&mut run, 300);
+        record_share(&mut run, "compaction_usage", "small", "small-model");
+        let main = party("main", true);
+        assert!(flush(&pool, "c1", Some(&main), RunTotals::of(&run), now()).await);
+        // Compaction by its own model, then by the run's (a fork).
+        call(&mut run, 400);
+        record_compaction_share(&mut run, "small", "small-model", "owner");
+        call(&mut run, 500);
+        record_compaction_share(&mut run, "big", "main", "admin");
+        // The same model's Run status call keeps its own mark.
+        call(&mut run, 7);
+        record_status_share(&mut run, "small", "small-model", "owner");
+        flush_saved(&pool, &run).await.unwrap();
+        flush_saved(&pool, &run).await.unwrap();
+        let fed: Vec<(String, bool, i64, Option<i64>)> = sqlx::query_as(
+            "SELECT model,catalog,input_tokens,cost_micros FROM usage_turns ORDER BY input_tokens",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            fed,
+            vec![
+                ("small-model".into(), false, 7, Some(10_000)),
+                ("small-model".into(), false, 400, Some(10_000)),
+                ("main".into(), true, 500, Some(10_000)),
+                ("main".into(), true, 1300, Some(20_000)),
+            ]
+        );
+        // An unknown owner (an old plan, a record with no model entry): the calls stay under the
+        // run's own model and its class, whether compaction or Run status.
+        let view = json!({"selection_plan":{"candidates":[
+            {"entry_id":"old"},{"entry_id":"new","connection_owner_id":"owner"}]}});
+        assert_eq!(connection_owner(&view, "new"), "owner");
+        for entry in ["old", ""] {
+            let id = format!("unknown-{entry}");
+            let mut run = json!({"id":id});
+            call(&mut run, 60);
+            record_compaction_share(&mut run, entry, "x", &connection_owner(&view, entry));
+            call(&mut run, 1);
+            record_status_share(&mut run, entry, "x", "");
+            let own = party("own", false);
+            assert!(flush(&pool, &id, Some(&own), RunTotals::of(&run), now()).await);
+            flush_saved(&pool, &run).await.unwrap();
+        }
+        let kept: Vec<(String, bool, i64)> = sqlx::query_as(
+            "SELECT model,catalog,input_tokens FROM usage_turns WHERE input_tokens IN (1,60,61)",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            kept,
+            vec![("own".into(), false, 61), ("own".into(), false, 61)]
+        );
+        // The Models pages still get every compaction call.
+        assert_eq!(run["compaction_usage"]["small"]["input_tokens"], 700);
+        assert_eq!(run["compaction_usage"]["small"]["calls"], 2);
+    }
+
+    /// Whatever mix of known and unknown connection owners one model's calls have, and whichever
+    /// release saved them, the feed's models together hold exactly the calls made.
+    #[tokio::test]
+    async fn every_split_call_is_charged_to_the_model_that_served_it_or_the_main_model_once() {
+        #[derive(Clone, Copy)]
+        enum Call {
+            Known,
+            Unknown,
+            /// Saved by the release before owners were optional: an unknown owner was "", and
+            /// compaction calls had no feed row.
+            Earlier,
+        }
+        use Call::{Earlier, Known, Unknown};
+        let cases: [(&str, &[Call], u64); 7] = [
+            ("unknown then known", &[Unknown, Known], 1),
+            ("known then unknown", &[Known, Unknown], 1),
+            ("both known", &[Known, Known], 2),
+            ("both unknown", &[Unknown, Unknown], 0),
+            ("unknown, known, unknown", &[Unknown, Known, Unknown], 1),
+            ("earlier then known", &[Earlier, Known], 1),
+            ("earlier then unknown", &[Earlier, Unknown], 0),
+        ];
+        for compaction in [true, false] {
+            for (case, calls, known) in cases {
+                for flush_each in [true, false] {
+                    let pool = pool().await;
+                    let main = party("main", true);
+                    let mut run = json!({"id":"r","usage":{"input_tokens":0,"reported_calls":0}});
+                    for (step, kind) in calls.iter().enumerate() {
+                        run["usage"]["latest"] = json!({"input_tokens":100});
+                        run["usage"]["input_tokens"] = json!(100 * (step + 1));
+                        run["usage"]["reported_calls"] = json!(step + 1);
+                        match (kind, compaction) {
+                            (Known, true) => record_compaction_share(&mut run, "e", "m", "owner"),
+                            (Unknown, true) => record_compaction_share(&mut run, "e", "m", ""),
+                            (Earlier, true) => {
+                                record_share(&mut run, "compaction_usage", "e", "m");
+                            }
+                            (Known, false) => record_status_share(&mut run, "e", "m", "owner"),
+                            (Unknown, false) => record_status_share(&mut run, "e", "m", ""),
+                            (Earlier, false) => {
+                                record_share(&mut run, "status_usage", "e", "m")
+                                    ["connection_owner_id"] = json!("");
+                            }
+                        }
+                        if flush_each || step + 1 == calls.len() || matches!(kind, Earlier) {
+                            flush(&pool, "r", Some(&main), RunTotals::of(&run), now()).await;
+                            flush_saved(&pool, &run).await.unwrap();
+                            flush_saved(&pool, &run).await.unwrap();
+                        }
+                    }
+                    let fed: Vec<(String, i64)> = sqlx::query_as(
+                        "SELECT model,input_tokens FROM usage_turns WHERE input_tokens>0",
+                    )
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+                    let total: i64 = fed.iter().map(|row| row.1).sum();
+                    let label = format!("{case}, compaction {compaction}, each {flush_each}");
+                    assert_eq!(total, 100 * calls.len() as i64, "{label}: {fed:?}");
+                    let served: i64 = fed.iter().filter(|r| r.0 == "m").map(|r| r.1).sum();
+                    // An earlier status row was already charged to its model.
+                    let earlier = !compaction && matches!(calls[0], Earlier);
+                    let expected = 100 * (known + u64::from(earlier)) as i64;
+                    assert_eq!(served, expected, "{label}: {fed:?}");
+                }
+            }
+        }
     }
 
     #[tokio::test]

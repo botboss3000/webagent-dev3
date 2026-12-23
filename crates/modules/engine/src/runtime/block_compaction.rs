@@ -33,6 +33,7 @@ pub(super) struct BlockModel {
 pub(super) struct BlockAttempt {
     pub model: String,
     pub entry_id: String,
+    pub connection_owner_id: String,
     /// Position fields for the chat's row: `block`/`blocks`, or `merge`.
     pub label: Value,
     pub input_bytes: usize,
@@ -330,6 +331,10 @@ impl<
             attempts.push(BlockAttempt {
                 model: model.selection.model.clone(),
                 entry_id: model.entry_id.clone(),
+                connection_owner_id: crate::usage_ledger::connection_owner(
+                    &model.run,
+                    &model.entry_id,
+                ),
                 label: label.clone(),
                 input_bytes: prompt.len(),
                 response,

@@ -1898,6 +1898,7 @@ async fn compaction_only_run_folds_without_a_model_call() {
         async move {
             captured.lock().await.push(body);
             let event = json!({"type":"response.completed","response":{"status":"completed",
+                "usage":{"input_tokens":700,"output_tokens":7},
                 "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Folded earlier work"}]}]}});
             ([("content-type","text/event-stream")], format!("data: {event}\n\n"))
         }
@@ -1934,6 +1935,19 @@ async fn compaction_only_run_folds_without_a_model_call() {
     let done = app.run(&id).await.unwrap();
     assert_eq!(done["status"], "completed");
     assert_eq!(done["compactions"], 1);
+    // The background job carried who added its model: the agent's owner, so the usage feed gets
+    // the call once and never as a catalog model.
+    let fed = done["compaction_feed"].as_object().unwrap();
+    assert_eq!(fed.len(), 1);
+    assert!(fed
+        .values()
+        .all(|row| row["connection_owner_id"] == "admin"));
+    let rows: Vec<(bool, i64)> =
+        sqlx::query_as("SELECT catalog,input_tokens FROM usage_turns WHERE input_tokens>0")
+            .fetch_all(&app.store.app_pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, vec![(false, 700)]);
     let requests = requests.lock().await;
     assert_eq!(requests.len(), 1, "only the summary call is made");
     assert!(requests[0]["input"].to_string().contains("the API design"));

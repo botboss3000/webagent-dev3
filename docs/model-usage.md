@@ -30,13 +30,20 @@ A run's `usage` is the total of all its calls. Two kinds of call may be served b
 than the run's own, so the run also keeps their share per model, and both the Models pages and the
 usage feed count that share under the serving model:
 
-- **Compaction calls**: `compaction_usage`, marked as compaction in the chart. The usage feed
-  still counts these under the run's model.
+- **Compaction calls**: `compaction_usage`, marked as compaction in the chart, and
+  `compaction_feed`, the same share for the usage feed (`record_compaction_share` in
+  `crates/modules/engine/src/usage_ledger.rs`).
 - **Run status calls** (the flag and note of a finished reply): `status_usage`
-  (`record_status_calls` in `crates/modules/engine/src/runtime/run.rs`). The feed
-  (`usage_turns`, `usage_agent`, read by billing and the agent Dashboard) gets separate rows for
-  them, under their own mark `<run>:status:<entry>` in `usage_marks`; whether they are catalog
-  usage follows the serving model's connection, not the run's.
+  (`record_status_calls` in `crates/modules/engine/src/runtime/run.rs`).
+
+The feed (`usage_turns`, `usage_agent`, read by billing and the agent Dashboard) gets separate
+rows for these shares when the run is saved finished, stopped, paused or parked, under their own
+marks `<run>:compaction:<entry>` and `<run>:status:<entry>` in `usage_marks`; whether they are
+catalog usage follows the serving model's connection, not the run's. Each call carries who added
+that connection (a background compaction keeps it in its stored job). When that is unknown (a
+plan or job made before it was kept, a record with no model entry), the call stays under the
+run's own model and class, so an owner is never charged for their own model by a guess.
+Compaction calls recorded before `compaction_feed` existed (2026-12-22) stay there too.
 
 Run status calls are normally made after the run is saved as `completed` and are added to it by a
 second save, so a reader right at the run's end may briefly see a total without them. Every call
