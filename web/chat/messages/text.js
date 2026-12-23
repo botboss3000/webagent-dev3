@@ -8,30 +8,44 @@ const AUTO_LOAD = ['src', 'srcset', 'poster', 'background'];
 
 const host = name => name.replace(/\.$/, '');
 
-/* Whether one address, resolved as a browser does, names this app's own /api/ path: same host
-   (http or https, any port, a trailing dot ignored) and a decoded path under /api/, with `\`
-   read as `/` (an undecodable path counts). */
+/* Whether a decoded, normalised app path (exact case, `/` separators) is one a message may load:
+   an attachment's content (/api/v3/sessions/<id>/attachments/<id>/content, as attachments-row.js
+   and notice-rows.js build it) or a /web/ static asset. A `.` or `..` segment is never allowed. */
+function allowedAppPath(path) {
+  const parts = path.split('/');
+  if (parts[0] !== '' || parts.slice(1).some(part => part === '.' || part === '..')) return false;
+  if (parts[1] === 'web') return parts.length > 2 && parts.slice(2).every(Boolean);
+  return parts.length === 8 && parts[1] === 'api' && parts[2] === 'v3' && parts[3] === 'sessions' && parts[4] !== ''
+    && parts[5] === 'attachments' && parts[6] !== '' && parts[7] === 'content';
+}
+
+/* Whether one address, resolved as a browser does, loads this app's own origin outside the allowed
+   forms (allowedAppPath): same host (http or https, any port, a trailing dot ignored), its path
+   decoded, `\` read as `/` and repeated leading slashes as one; compared in its exact case, as the
+   server routes (`/WEB/x` is not an asset and is dropped). An undecodable path
+   counts; a fragment-only reference (`#f`) loads nothing and is kept. */
 function appApiAddress(raw, base) {
   const value = String(raw).replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
-  if (!value) return false;
+  if (!value || value.startsWith('#')) return false;
   let url;
   try { url = new URL(value, base); } catch { return false; }
   if (!['http:', 'https:'].includes(url.protocol) || host(url.hostname) !== host(new URL(base).hostname)) return false;
   let path;
   try { path = decodeURIComponent(url.pathname); } catch { return true; }
-  return path.replace(/\\/g, '/').replace(/^\/+/, '/').toLowerCase().startsWith('/api/');
+  return !allowedAppPath(path.replace(/\\/g, '/').replace(/^\/+/, '/'));
 }
 
 // ASCII whitespace, the only separator in srcset.
 const SPACE = /[\t\n\f\r ]+/;
 
-/* Whether an auto-loaded value names this app's own /api/ path, read as one address or as a
-   srcset list (each entry's address before its descriptor): message text loads no app address
-   by itself; such a request is made only by a control. */
-export function loadsAppApi(value, base = window.location.href) {
+/* Whether an auto-loaded value loads this app's own origin outside the allowed forms (an
+   attachment's content, a /web/ asset), read as one address or as a srcset list (each entry's
+   address before its descriptor): message text loads no other app address by itself. */
+export function loadsAppApi(value, base = window.location.href, list = false) {
   const text = String(value);
-  return appApiAddress(text, base)
-    || text.split(',').some(entry => appApiAddress(entry.replace(/^[\t\n\f\r ]+/, '').split(SPACE)[0] || '', base));
+  // A srcset is read only as its entries: the whole list is no address, and under the allow-list it would never pass.
+  if (list) return text.split(',').some(entry => appApiAddress(entry.replace(/^[\t\n\f\r ]+/, '').split(SPACE)[0] || '', base));
+  return appApiAddress(text, base);
 }
 
 /* Every `url(...)` address in an attribute value (quoted or not). */
@@ -52,12 +66,31 @@ export function cssUrls(value) {
   return found;
 }
 
+/* Whether an attribute's url(...) values load this app's own origin outside the allowed forms. A url()
+   read as CSS (SVG fill, mask, filter, ...) decodes CSS escapes (`\61` is `a`), so a value with a
+   backslash anywhere could read differently there than here: it counts as loading (text attributes
+   such as alt and title are not judged). */
+export function cssLoadsAppApi(value, base = window.location.href) {
+  // CSS escapes also work in the function name (`\75rl(` is `url(`), so any backslash counts.
+  const text = String(value);
+  return text.includes('\\') || (/url\(/i.test(text) && cssUrls(text).some(u => appApiAddress(u, base)));
+}
+
+// Attributes that are only text: never read as CSS or as an address.
+const TEXT_ATTRS = ['alt', 'title', 'aria-label', 'aria-description'];
+
+/* Whether the backslash rule (cssLoadsAppApi) judges this attribute: not text attributes, not data-*
+   (data-tex carries TeX, full of backslashes, and the browser never reads data-* as CSS or an
+   address) and not a link's href, which loads only when the person clicks it. */
+const cssRead = (node, name) => !TEXT_ATTRS.includes(name) && !name.startsWith('data-')
+  && !(name === 'href' && node.nodeName.toLowerCase() === 'a');
+
 function dropAppApiLoads(node, data) {
   const loads = AUTO_LOAD.includes(data.attrName)
     || (['href', 'xlink:href'].includes(data.attrName) && node.nodeName.toLowerCase() !== 'a');
   const base = window.location.href;
-  if ((loads && loadsAppApi(data.attrValue, base))
-    || (/url\(/i.test(data.attrValue) && cssUrls(data.attrValue).some(u => appApiAddress(u, base)))) {
+  if ((loads && loadsAppApi(data.attrValue, base, data.attrName === 'srcset'))
+    || (cssRead(node, data.attrName) && cssLoadsAppApi(data.attrValue, base))) {
     data.keepAttr = false;
   }
 }

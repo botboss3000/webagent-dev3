@@ -23,13 +23,15 @@ window.createBubbleRow = createBubbleRow;
 window.ready = true;
 </script>`;
 
-// App-address requests the fixture server saw (any path under /api/).
+// App-address requests the fixture server saw (any path under /api/), and every path it was asked for.
 const apiHits = [];
+const allHits = [];
 
 async function withPage(run) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
     if (url.pathname.startsWith('/api/')) apiHits.push(url.pathname);
+    allHits.push(url.pathname);
     if (url.pathname === '/') { response.writeHead(200, { 'content-type': TYPES['.html'] }); return response.end(PAGE); }
     try {
       const file = path.join(WEB, '..', path.normalize(url.pathname));
@@ -187,6 +189,30 @@ test('assistant Markdown: images and media never load an app /api/ address by th
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.deepEqual(apiHits, [], `no /api/ request: ${r.html}`);
     assert.match(r.html, /src="\/web\/ok\.png"/, 'other images keep their address');
+  });
+});
+
+test('assistant Markdown: maths keeps its TeX (data-tex with backslashes) after sanitising', async () => {
+  await withPage(async (page) => {
+    const r = await render(page, 'agent', 'Area <span class="md-math" data-tex="\\pi r^2">x</span>\n\n<div class="md-math md-math-block" data-tex="\\frac{1}{2}" data-display="true">y</div>');
+    clean(r);
+    const kept = await page.evaluate(() => [...document.querySelectorAll('#host .md-math')].map(el => [el.dataset.tex, el.dataset.display || '']));
+    assert.deepEqual(kept, [['\\pi r^2', ''], ['\\frac{1}{2}', 'true']], r.html);
+  });
+});
+
+test('assistant Markdown: an attachment content image loads, an /app image does not', async () => {
+  await withPage(async (page) => {
+    apiHits.length = 0;
+    allHits.length = 0;
+    const content = '/api/v3/sessions/s1/attachments/f1/content';
+    const r = await render(page, 'agent', `![file](${content})\n\n![app](/app)`);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // The fixture answers 404 for the missing file; the request still reached it.
+    assert.deepEqual(apiHits, [content], `the attachment loads: ${r.html}`);
+    assert.ok(!allHits.includes('/app'), `no /app request: ${allHits.join(', ')}`);
+    assert.match(r.html, /src="\/api\/v3\/sessions\/s1\/attachments\/f1\/content"/);
+    assert.doesNotMatch(r.html, /src="\/app"/);
   });
 });
 

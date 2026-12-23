@@ -2800,3 +2800,115 @@ async fn orphan_check_keeps_a_placeholder_whose_run_sits_past_stale_runs() {
         .unwrap();
     assert_eq!(closed["status"], "cancelled");
 }
+
+/// A signed-in browser caller of the real router.
+struct Signed {
+    token: String,
+    csrf: String,
+}
+
+/// A new active member of the default agent, optionally appointed its administrator.
+async fn signed_member(app: &App, name: &str, agent_administrator: bool) -> (String, Signed) {
+    use webagent_accounts_host::AccountsStore;
+    let id = app
+        .store
+        .create_user_account(name, "fixture-only-password-hash")
+        .await
+        .unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.store
+        .update_account_access(&id, 1, crate::access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    app.store
+        .assign_agent_membership(
+            "admin",
+            &id,
+            "shared_default",
+            crate::access::Relationship::Member,
+            agent_administrator,
+            0,
+        )
+        .await
+        .unwrap();
+    let generation = app.store.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
+    let signed = sign_in(app, &id, generation).await;
+    (id, signed)
+}
+
+async fn sign_in(app: &App, id: &str, generation: Value) -> Signed {
+    let (token, csrf) = (uuid(), uuid());
+    app.store
+        .put(
+            &format!("auth:{}", crate::digest(&json!(token))),
+            &json!({"user_id":id,"generation":generation,"csrf":csrf,"expires":crate::now()+3600}),
+        )
+        .await
+        .unwrap();
+    Signed { token, csrf }
+}
+
+async fn decide_as(app: &App, caller: &Signed, approval_id: &str) -> StatusCode {
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri(format!("/api/v3/approvals/{approval_id}/decision"))
+        .header("content-type", "application/json")
+        .header("cookie", format!("v3_session={}", caller.token))
+        .header("x-csrf-token", &caller.csrf)
+        .body(Body::from(
+            json!({"client_request_id":uuid(),"decision":"deny"}).to_string(),
+        ))
+        .unwrap();
+    crate::router(app.clone())
+        .oneshot(request)
+        .await
+        .unwrap()
+        .status()
+}
+
+/// A pending approval naming neither `authorization.owner_user_id` nor `requester_user_id` is
+/// decided only by the owner of the store keeping it. A participant finds it through the shared
+/// directory and is refused (403); staff and an appointed agent administrator who are not
+/// participants never find it, since `shared_sessions_for` lists only owned and joined chats
+/// (404). The run stays waiting until the owner decides.
+#[tokio::test]
+async fn an_unattributed_approval_is_decided_only_by_its_store_owner() {
+    use webagent_chat_host_storage::SharedChatStore;
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let owner = app.store.current_user_id().to_owned();
+    app.store
+        .register_shared_session(&owner, &sid, "shared_default")
+        .await
+        .unwrap();
+    let mut run = json!({"id":"unattributed-wait","session_id":sid,"agent_id":"shared_default",
+        "status":"waiting_approval","pending":{"id":"ap-unattributed","name":"get_time","call_id":"c1"}});
+    app.save_override(&mut run).await.unwrap();
+    let (participant_id, participant) = signed_member(&app, "approval_participant", false).await;
+    assert!(app.store.shared_join(&sid, &participant_id).await.unwrap());
+    let (_, agent_admin) = signed_member(&app, "approval_agent_admin", true).await;
+    let (_, staff) = signed_member(&app, "approval_staff", false).await;
+    assert_eq!(
+        decide_as(&app, &participant, "ap-unattributed").await,
+        StatusCode::FORBIDDEN
+    );
+    for outsider in [&agent_admin, &staff] {
+        let status = decide_as(&app, outsider, "ap-unattributed").await;
+        assert!(
+            matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+            "{status}"
+        );
+    }
+    assert_eq!(
+        app.run("unattributed-wait").await.unwrap()["status"],
+        "waiting_approval"
+    );
+    let owner_caller = sign_in(&app, &owner, json!("fixture-generation")).await;
+    let status = decide_as(&app, &owner_caller, "ap-unattributed").await;
+    assert!(
+        !matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+        "{status}"
+    );
+}

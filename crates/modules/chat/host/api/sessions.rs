@@ -971,8 +971,20 @@ pub(crate) struct SessionModeBody {
     pub(crate) confirm_write: bool,
 }
 /// Opening a session in the app: an experimental keep-alive may ping it once before its
-/// cache times out. Recorded only for sessions keep-alive is following.
+/// cache times out. Recorded only for sessions keep-alive is following. The marker is a write
+/// to the owner's store, so only the chat's own people (owner, participants) may set it; an
+/// Observer (staff reviewing a visitor's chat) is refused like on every other write route.
 pub(crate) async fn session_visit(State(app): State<App>, Path(id): Path<String>) -> Api {
+    if app
+        .chat_access
+        .as_ref()
+        .is_some_and(|access| !access.can_write())
+    {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Conversation access does not permit this action".into(),
+        ));
+    }
     if app.store.get(&key("session", &id)).await?.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
     }
@@ -1992,5 +2004,80 @@ mod notice_detail_tests {
             .to_string();
         assert!(runs.contains("inspect-run"), "{runs}");
         assert!(!runs.contains(raw), "{runs}");
+    }
+}
+
+#[cfg(test)]
+mod session_visit_tests {
+    use super::*;
+    use crate::shared_chat::{AccessKind, SessionAccess};
+
+    /// The owner's app as `actor` reaches the chat with access `kind`.
+    fn as_access(app: &App, sid: &str, actor: &str, kind: AccessKind) -> App {
+        let mut scoped = app.clone();
+        scoped.chat_actor = Some(actor.to_owned());
+        scoped.chat_access = Some(SessionAccess {
+            actor_id: actor.to_owned(),
+            owner_id: app.store.current_user_id().to_owned(),
+            session_id: sid.to_owned(),
+            agent_id: "shared_default".into(),
+            kind,
+        });
+        scoped
+    }
+
+    /// A chat keep-alive follows, with no visit recorded yet.
+    async fn followed_chat(app: &App) -> String {
+        let sid = crate::runtime_tests::conversation(app).await;
+        app.store
+            .put(&format!("keep_alive:{sid}"), &json!({"stopped":false}))
+            .await
+            .unwrap();
+        sid
+    }
+
+    async fn visit_marker(app: &App, sid: &str) -> Option<Value> {
+        app.store
+            .get(&format!("keep_alive_visit:{sid}"))
+            .await
+            .unwrap()
+    }
+
+    /// Staff reaching a visitor's chat as an Observer cannot visit-mark it; nothing is written.
+    #[tokio::test]
+    async fn an_observer_cannot_mark_a_visit() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = followed_chat(&app).await;
+        let observer = as_access(&app, &sid, "staff-user", AccessKind::Observer);
+        let refused = session_visit(State(observer), Path(sid.clone())).await;
+        assert!(matches!(refused, Err(ApiError(StatusCode::FORBIDDEN, _))));
+        assert!(visit_marker(&app, &sid).await.is_none());
+    }
+
+    /// The owner marks a visit.
+    #[tokio::test]
+    async fn the_owner_marks_a_visit() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = followed_chat(&app).await;
+        let owner = app.store.current_user_id().to_owned();
+        let scoped = as_access(&app, &sid, &owner, AccessKind::Owner);
+        let answer = session_visit(State(scoped), Path(sid.clone()))
+            .await
+            .unwrap();
+        assert_eq!(answer.0["recorded"], true);
+        assert!(visit_marker(&app, &sid).await.is_some());
+    }
+
+    /// A participant marks a visit.
+    #[tokio::test]
+    async fn a_participant_marks_a_visit() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = followed_chat(&app).await;
+        let scoped = as_access(&app, &sid, "participant-user", AccessKind::Participant);
+        let answer = session_visit(State(scoped), Path(sid.clone()))
+            .await
+            .unwrap();
+        assert_eq!(answer.0["recorded"], true);
+        assert!(visit_marker(&app, &sid).await.is_some());
     }
 }

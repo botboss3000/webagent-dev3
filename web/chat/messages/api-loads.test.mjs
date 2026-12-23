@@ -4,17 +4,30 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 globalThis.window = { marked: require('../../vendor/marked.min.js'), location: { href: 'https://app.test/app' } };
-const { loadsAppApi, sanitize } = await import('./text.js');
+const { loadsAppApi, cssLoadsAppApi, sanitize } = await import('./text.js');
 
-test('auto-loaded addresses on the app\'s /api/ path are recognised', () => {
-  for (const value of ['/api/v3/sessions/s/ui-preview/a', 'https://app.test/api/x', '/x/../api/y', '/API/z', '/a.png 1x, /api/b 2x', '//app.test/api/q']) {
-    assert.equal(loadsAppApi(value), true, value);
-  }
+const CONTENT = '/api/v3/sessions/s1/attachments/f1/content';
+const DROPPED = [
+  '/api/v3/sessions/s/ui-preview/a', 'https://app.test/api/x', '/x/../api/y', '/API/z', '//app.test/api/q', '/apix',
+  '/app', '/admin', '/health/ready', 'img.png', '/api/v3/sessions/a/attachments/b',
+  '/api/v3/sessions/a/attachments/b/content/../../../../x', '/api/v3/sessions/a/attachments/b/content/%2e%2e/x',
+  '/api/v3/sessions/a/attachments/%2e%2e/content', '/web/%2E%2E/api/x', '/web/../app',
+  '/api/v3/sessions//attachments/b/content', '/WEB/x.png', '/Api/V3/sessions/a/attachments/b/content', '\\api\\v3\\x', 'https://app.test./app', '/api/%E0%A4%A',
+];
+const KEPT = [CONTENT, 'https://app.test' + CONTENT, '/web/x.png', '/web/ok.png', 'data:image/png;base64,AA',
+  'https://other.test/x.png', 'https://other.test/api/x', '#f', ''];
+
+test('only attachment content and /web/ assets load from the app\'s own origin', () => {
+  for (const value of DROPPED) assert.equal(loadsAppApi(value), true, value);
+  for (const value of KEPT) assert.equal(loadsAppApi(value), false, value);
 });
 
-test('other addresses are kept', () => {
-  for (const value of ['/web/a.png', 'https://other.test/api/x', 'data:image/png;base64,AA', '/apix', '', 'img.png 1x, /web/b.png 2x']) {
-    assert.equal(loadsAppApi(value), false, value);
+test('srcset is judged per entry', () => {
+  assert.equal(loadsAppApi('/web/a.png 1x, ' + CONTENT + ' 2x', undefined, true), false);
+  assert.equal(loadsAppApi('https://other.test/a.png 1x, /web/b.png 2x', undefined, true), false);
+  for (const value of DROPPED.filter(Boolean)) {
+    if (value.includes(',')) continue;
+    assert.equal(loadsAppApi('/web/a.png 1x, ' + value + ' 2x', undefined, true), true, value);
   }
 });
 
@@ -95,11 +108,15 @@ const MUST_DROP = [
 ];
 for (const value of MUST_DROP) {
   for (const [tag, attr] of [['IMG', 'src'], ['IMG', 'srcset'], ['feImage', 'href'], ['image', 'xlink:href']]) {
+    // A list is a list only in srcset; as one src it is a single /web/ path (allowed, and harmless).
+    if (value.includes(',') && attr !== 'srcset' && value.startsWith('/web/')) continue;
     test(`drops ${tag}.${attr}=${JSON.stringify(value)}`, () => assert.equal(keptBy(tag, attr, value), false));
   }
 }
 // '/\\api' resolves to //api, another host.
-const MUST_KEEP = ['/\\api/v3', 'https://app.test.evil/api/x', '/apix%5C', '/web/a.png', 'https://other.test/api/x', '/apix', 'data:image/png;base64,AA'];
+// A backslash anywhere is dropped (CSS escapes), so `/\\api/v3` (host `api` to a URL parser) is no longer kept.
+const MUST_KEEP = ['https://app.test.evil/api/x', '/web/a.png', 'https://other.test/api/x', 'data:image/png;base64,AA'];
+test('a src with a backslash is dropped', () => assert.equal(keptBy('IMG', 'src', '/\\api/v3'), false));
 for (const value of MUST_KEEP) test(`keeps ${JSON.stringify(value)}`, () => assert.equal(keptBy('IMG', 'src', value), true));
 
 test('url(...) in any attribute is dropped when it names the app\'s /api/', () => {
@@ -122,4 +139,32 @@ test('url( values are read in linear time and still found', async () => {
   cssUrls(`url(${' '.repeat(50000)}`.repeat(4));
   assert.ok(Date.now() - start < 500);
   assert.deepEqual(cssUrls(`url( "/api/a" ) url('/b') url(/c)`), ['/api/a', '/b', '/c']);
+});
+
+test('poster, srcset, background and url() follow the same allow-list', async () => {
+  const seen = purifyStub([
+    ['VIDEO', 'poster', '/app'], ['VIDEO', 'poster', CONTENT], ['IMG', 'srcset', '/web/a.png 1x, /app 2x'],
+    ['IMG', 'srcset', CONTENT + ' 1x, /web/b.png 2x'], ['TABLE', 'background', '/api/v3/sessions/a/attachments/b'],
+    ['TABLE', 'background', 'https://other.test/t.png'], ['rect', 'filter', 'url(/api/v3/sessions/a/attachments/b/content/%2e%2e/x)'],
+    ['rect', 'filter', 'url(#f)'], ['rect', 'fill', 'url("/web/p.svg#g")'], ['rect', 'fill', "url('/admin')"],
+    ['IMG', 'src', 'data:image/png;base64,AA'],
+  ]);
+  sanitize('');
+  assert.deepEqual(seen.kept, ['VIDEO.poster', 'IMG.srcset', 'TABLE.background', 'rect.filter', 'rect.fill', 'IMG.src']);
+});
+
+test('url() values with CSS escapes are dropped; plain other-host and fragment url() values stay', () => {
+  // CSS reads `\\61` as `a`: `url(/\\61pp#m)` is /app#m there, though a URL parser sees host 61pp.
+  for (const value of ['url(/\\61pp#m)', 'url("/\\61pp")', 'url(\\2f app)', 'url(/web/x\\.png)', 'url(/app)', '\\75rl(/app#m)', 'u\\72l(/app)'])
+    assert.equal(cssLoadsAppApi(value, 'https://app.test/app'), true, value);
+  for (const value of ['url(#f)', 'url(https://other.test/x.png)', 'url(/web/x.png)', 'red', ''])
+    assert.equal(cssLoadsAppApi(value, 'https://app.test/app'), false, value);
+});
+
+test('the backslash rule spares TeX in data-tex and a link\'s href, and still drops CSS-escaped url()', () => {
+  assert.equal(keptBy('SPAN', 'data-tex', '\\frac{1}{2}'), true);
+  assert.equal(keptBy('DIV', 'data-tex', '\\pi r^2'), true);
+  assert.equal(keptBy('A', 'href', 'https://other.test/a\\b'), true);
+  assert.equal(keptBy('rect', 'fill', 'url(/\\61pp#m)'), false);
+  assert.equal(keptBy('IMG', 'src', '/\\api/v3/x'), false);
 });
