@@ -12,6 +12,7 @@ come from the host profile.
 """
 import difflib
 import getpass
+import grp
 import hashlib
 import hmac
 import fnmatch
@@ -21,6 +22,7 @@ import pwd
 import secrets
 import shutil
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -136,6 +138,121 @@ REVERT_LABEL = "broker-auto-revert"
 # The helper's answer to the broker's revert request, beside it (lifecycle.ROLLBACK_DONE).
 ROLLBACK_DONE = "broker-rollback.done.json"
 MAX_FILE = 1024 * 1024
+
+
+# Paths another account can change (12-23) ------------------------------------------------------
+# Root acts in folders the broker account owns (its coordination folder, /etc/webagent/production) and on paths a
+# requester names. Every such folder is reached from / one component at a time without following a link, files are
+# opened without following a link and without blocking, and new files are made under a fresh name and renamed into
+# place, so a link or pipe another account leaves there is refused or replaced, never read or written through.
+def has_acl(fd):
+    """Whether an extended ACL is set on the open file or folder: it can deny one account what the mode bits give
+    every account, so content under one never counts as readable by everyone."""
+    try:
+        return "system.posix_acl_access" in os.listxattr(fd)
+    except OSError:
+        return False
+
+
+def open_folder(folder):
+    """(handle, searchable) for an absolute folder reached without following a link; searchable says whether every
+    folder on the way lets any account through by its mode bits (o+x) with no ACL. The caller closes the handle."""
+    folder = Path(folder)
+    if not folder.is_absolute() or ".." in folder.parts:
+        raise ValueError("an absolute folder without '..' is needed: " + str(folder))
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        searchable = bool(os.fstat(fd).st_mode & stat.S_IXOTH) and not has_acl(fd)
+        for part in folder.parts[1:]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            searchable = searchable and bool(os.fstat(fd).st_mode & stat.S_IXOTH) and not has_acl(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, searchable
+
+
+def open_regular(path):
+    """The regular file at path as (binary stream, stat, readable by every account), or None when nothing is there.
+    A link on the way or at the name, a folder, pipe or device is refused."""
+    path = Path(path)
+    try:
+        folder, searchable = open_folder(path.parent)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise PermissionError(str(path) + ": a folder on its path is a link or not a folder ("
+                              + (error.strerror or type(error).__name__) + "); nothing was read") from None
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise PermissionError(str(path) + " is a link or cannot be opened ("
+                              + (error.strerror or type(error).__name__) + "); nothing was read") from None
+    finally:
+        os.close(folder)
+    stream = os.fdopen(fd, "rb")
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        stream.close()
+        raise PermissionError(str(path) + " is not a regular file; nothing was read")
+    return stream, info, searchable and bool(info.st_mode & stat.S_IROTH) and not has_acl(fd)
+
+
+def write_in(folder, name, data, mode, uid, gid):
+    """Atomically replace name in the folder handle with data: a new file only this call made (never a link), owner and
+    mode set on the open file, flushed, then renamed over name, so a link at name is replaced, not followed."""
+    temporary = "." + name + "." + secrets.token_hex(6) + ".webagent-host"
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=folder)
+    try:
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fchown(fd, uid, gid)
+            os.fchmod(fd, mode)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
+    except BaseException:
+        try:
+            os.unlink(temporary, dir_fd=folder)
+        except OSError:
+            pass
+        raise
+    os.fsync(folder)
+
+
+def remove_file(path):
+    """Remove the file at path (nothing when it is already gone), its folder reached without following a link."""
+    path = Path(path)
+    try:
+        folder, _ = open_folder(path.parent)
+    except FileNotFoundError:
+        return
+    try:
+        os.unlink(path.name, dir_fd=folder)
+    except FileNotFoundError:
+        pass
+    finally:
+        os.close(folder)
+
+
+def owner_text(info):
+    """user:group of a stat result, by name where the names exist."""
+    try:
+        user = pwd.getpwuid(info.st_uid).pw_name
+    except KeyError:
+        user = str(info.st_uid)
+    try:
+        group = grp.getgrgid(info.st_gid).gr_name
+    except KeyError:
+        group = str(info.st_gid)
+    return user + ":" + group
 MAX_REQUEST = 256 * 1024
 
 
@@ -266,10 +383,24 @@ class Helper:
         if action == "noop":
             return "Test request: changes nothing on the host."
         if action == "file_write":
-            path = Path(args["path"])
-            old = path.read_text(errors="replace") if path.is_file() else ""
-            diff = "".join(difflib.unified_diff(old.splitlines(True), args["content"].splitlines(True),
-                                                str(path) + (" (current)" if path.exists() else " (new file)"), str(path) + " (proposed)"))
+            # The card goes to the requester before any decision (12-23): it shows the current content only when the
+            # mode bits let every account read the file and its folders and no ACL is set (this can hide content some
+            # accounts could read, never the reverse). Otherwise size, owner and mode, and no "No change" answer
+            # either, which would let a requester test guesses of the content.
+            path, new = Path(args["path"]), args["content"]
+            current, old = open_regular(path), ""
+            if current is not None:
+                stream, info, public = current
+                with stream:
+                    data = stream.read(MAX_FILE + 1) if public else b""
+                if not public or len(data) > MAX_FILE:
+                    return ("Write " + str(path) + ". The current file has " + str(info.st_size) + " bytes, owner "
+                            + owner_text(info) + ", mode " + format(stat.S_IMODE(info.st_mode), "04o") + "; content not shown: "
+                            + ("only administrators can read this file" if not public else "it is larger than 1 MiB")
+                            + ".\n\nNew content (" + str(len(new.encode())) + " bytes):\n" + new)
+                old = data.decode(errors="replace")
+            diff = "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
+                                                str(path) + (" (current)" if current is not None else " (new file)"), str(path) + " (proposed)"))
             return diff or "No change: the file already has this content."
         if action == "host_revert":
             target = self.load(args["request_id"])
@@ -332,25 +463,31 @@ class Helper:
         return "Read host status: uptime, disk use, listed units and containers."
 
     def snapshot(self, request_id, path):
-        """Save the current bytes and mode of path (or its absence) before a write."""
+        """Save the current bytes and mode of path (or its absence) before a write; return the saved file's stat, or
+        None when there was none. Read without following a link (12-23: it copied whatever a link pointed at)."""
         folder = self.state / "snapshots" / request_id
         folder.mkdir(parents=True, mode=0o700)
-        if path.exists():
-            info = path.stat()
-            shutil.copyfile(path, folder / "content")
-            (folder / "meta.json").write_text(json.dumps({"path": str(path), "existed": True, "mode": info.st_mode & 0o7777,
-                                                          "uid": info.st_uid, "gid": info.st_gid}))
-        else:
+        current = open_regular(path)
+        if current is None:
             (folder / "meta.json").write_text(json.dumps({"path": str(path), "existed": False}))
+            return None
+        stream, info, _ = current
+        with stream, (folder / "content").open("wb") as saved:
+            shutil.copyfileobj(stream, saved)
+        (folder / "meta.json").write_text(json.dumps({"path": str(path), "existed": True, "mode": info.st_mode & 0o7777,
+                                                      "uid": info.st_uid, "gid": info.st_gid}))
+        return info
 
     @staticmethod
     def write(path, data, mode=0o644, uid=None, gid=None):
-        """Atomic replace in the same directory; a new file belongs to the helper (root)."""
-        temporary = path.with_name("." + path.name + ".webagent-host")
-        temporary.write_bytes(data)
-        os.chown(temporary, os.geteuid() if uid is None else uid, os.getegid() if gid is None else gid)
-        os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        """Atomic replace in the same directory; a new file belongs to the helper (root). The folder is reached and the
+        file made without following a link (12-23: a fixed temporary name let a planted link redirect the write)."""
+        path = Path(path)
+        folder, _ = open_folder(path.parent)
+        try:
+            write_in(folder, path.name, data, mode, os.geteuid() if uid is None else uid, os.getegid() if gid is None else gid)
+        finally:
+            os.close(folder)
 
     def execute(self, action, args, request_id=None):
         def run(command, timeout=30):
@@ -362,9 +499,8 @@ class Helper:
             return {"changed": False}
         if action == "file_write":
             path = Path(args["path"])
-            self.snapshot(request_id, path)
-            if path.exists():
-                info = path.stat()
+            info = self.snapshot(request_id, path)
+            if info is not None:
                 self.write(path, args["content"].encode(), info.st_mode & 0o7777, info.st_uid, info.st_gid)
             else:
                 self.write(path, args["content"].encode())
@@ -401,7 +537,7 @@ class Helper:
             if meta["existed"]:
                 self.write(path, (folder / "content").read_bytes(), meta["mode"], meta["uid"], meta["gid"])
             else:
-                path.unlink(missing_ok=True)
+                remove_file(path)
             target["reverted_by"] = request_id
             self.save(target)
             return {"path": str(path), "restored_from": target["id"]}
@@ -1328,17 +1464,35 @@ class Helper:
         tasks with the real outcome. The answer is kept in broker-rollback.done.json, readable by the broker, which
         never asks again for the same running release."""
         path = self.rollback_path()
+        # The request sits in the broker account's folder (12-23): reach it without following a link and read only a
+        # single regular file of the folder's owner, without blocking (a pipe there would hang this thread). Anything
+        # else counts as no valid request and is answered and removed like one.
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            folder, _ = open_folder(path.parent)
         except FileNotFoundError:
             return None
-        with os.fdopen(fd) as stream:
-            raw = stream.read(65537)
         try:
-            request = json.loads(raw) if len(raw) <= 65536 else None
-        except ValueError:
-            request = None
-        running = Path(self.build_config()["service_dir"]).name
+            try:
+                fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+            except FileNotFoundError:
+                os.close(folder)
+                return None
+            except OSError:
+                fd = None
+            raw = b""
+            if fd is not None:
+                with os.fdopen(fd, "rb") as stream:
+                    info, owner = os.fstat(stream.fileno()), os.fstat(folder)
+                    if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == owner.st_uid:
+                        raw = stream.read(65537)
+            try:
+                request = json.loads(raw) if raw and len(raw) <= 65536 else None
+            except ValueError:
+                request = None
+            running = Path(self.build_config()["service_dir"]).name
+        except BaseException:
+            os.close(folder)
+            raise
         outcome, notify = {"reverted": False, "release": running}, False
         try:
             if not isinstance(request, dict) or request.get("release") != running:
@@ -1389,12 +1543,19 @@ class Helper:
                         outcome["resume"] = "failed: " + str(error)[-200:]
             return outcome
         finally:
-            done = path.with_name(ROLLBACK_DONE)
-            done.write_text(json.dumps({"request": request, "outcome": outcome, "at": self.clock()}))
-            # The broker reads the answer (it never asks twice for one running release).
-            folder = path.parent.stat()
-            os.chown(done, folder.st_uid, folder.st_gid)
-            path.unlink(missing_ok=True)
+            # The broker reads the answer (it never asks twice for one running release). It is written through the
+            # folder handle under a fresh name and renamed over the answer's name (12-23: it was written and chowned
+            # through a path the broker account controls).
+            try:
+                owner = os.fstat(folder)
+                write_in(folder, ROLLBACK_DONE, json.dumps({"request": request, "outcome": outcome, "at": self.clock()}).encode(),
+                         0o644, owner.st_uid, owner.st_gid)
+                try:
+                    os.unlink(path.name, dir_fd=folder)
+                except FileNotFoundError:
+                    pass
+            finally:
+                os.close(folder)
             self.log({"event": "auto_rollback", **outcome})
             if notify:
                 self.revert_notes(request, outcome)

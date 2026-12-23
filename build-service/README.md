@@ -2149,7 +2149,9 @@ meanwhile cancels the revert), it writes a mark (`revert-drain.json` in its stat
 paused on a decision do not hold it), restores that install's last-known-good release with the health
 test (`host_revert`, recorded with `decided_by: auto-rollback`), resumes, and removes the mark. A mark
 left behind (a failed resume, or the helper stopped in between) is resumed on every pass, the first at
-helper start. The answer goes to `broker-rollback.done.json`, owned like its folder so the broker reads it:
+helper start. The answer goes to `broker-rollback.done.json`, owned like its folder so the broker reads it; the
+helper reaches that folder without following a link, writes the answer under a fresh name and renames it into place,
+and answers a request that is not one regular file of the folder's owner (a link or a pipe) as invalid and removes it:
 the broker never asks again for the same running release, so a revert that cannot run (for example an
 install not made by the helper, `MANUAL_INSTALL`) is reported once and left to an operator. The helper's
 notes give the real outcome: reverted with the health test passed or failed, not reverted and why, and a

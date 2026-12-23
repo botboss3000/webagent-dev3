@@ -120,10 +120,26 @@ class HelperTests(unittest.TestCase):
         self.helper.handle(APP, {"op": "decide", "id": record["id"], "decision": "approve", "admin": "admin", **more})
         return self.wait(record["id"])
 
+    def public_folder(self):
+        """A folder every account may enter, in the test's own temporary folder: the card shows a diff only there."""
+        import stat
+        if not all(os.stat(p).st_mode & stat.S_IXOTH for p in Path(self.temp.name).parents):
+            self.skipTest("the temporary folder's parents are not searchable by every account here")
+        os.chmod(self.temp.name, 0o755)
+        folder = Path(self.temp.name) / "etc"
+        folder.mkdir(exist_ok=True)
+        os.chmod(folder, 0o755)
+        return folder
+
+    def file_write(self, path, content):
+        self.helper.profile["editable"] = [self.temp.name + "/*"]
+        return self.helper.handle(APP, {"op": "request", "action": "file_write", "args": {"path": str(path), "content": content},
+                                        "requester": {"session": "s"}})
+
     def test_file_write_snapshots_and_reverts_exactly(self):
-        target = Path(self.temp.name) / "etc" / "app.conf"
-        target.parent.mkdir()
+        target = self.public_folder() / "app.conf"
         target.write_text("old\n")
+        os.chmod(target, 0o644)
         self.helper.profile["editable"] = [str(target.parent) + "/*"]
         write = self.helper.handle(APP, {"op": "request", "action": "file_write", "args": {"path": str(target), "content": "new\n"}, "requester": {"session": "s"}})
         self.assertIn("-old", write["preview"]); self.assertIn("+new", write["preview"])
@@ -136,6 +152,74 @@ class HelperTests(unittest.TestCase):
         self.assertEqual("old\n", target.read_text())
         with self.assertRaises(ValueError):  # a write is reverted once
             self.helper.handle(APP, {"op": "request", "action": "host_revert", "args": {"request_id": write["id"]}, "requester": {"session": "s"}})
+
+    def test_the_card_never_shows_a_file_not_every_account_can_read(self):
+        """12-23: the card showed the current content of root-only files to the requester before any decision."""
+        import hashlib
+        secret = self.public_folder() / "secret.conf"
+        secret.write_text("token-abc\n")
+        os.chmod(secret, 0o600)
+        for content in ("token-abc\n", "other\n"):  # the same bytes too: no "No change" answer to test a guess with
+            card = self.file_write(secret, content)["preview"]
+            current, _, proposed = card.partition("New content")
+            self.assertNotIn("token-abc", current)
+            self.assertNotIn(hashlib.sha256(b"token-abc\n").hexdigest()[:12], card)
+            self.assertIn("10 bytes", current)
+            self.assertIn("mode 0600", current)
+            self.assertIn("content not shown: only administrators can read this file", current)
+            self.assertNotIn("No change", card)
+            self.assertTrue(proposed.endswith(content))
+        # The same file readable by every account shows the usual diff, unless an ACL could deny one account.
+        os.chmod(secret, 0o644)
+        card = self.file_write(secret, "other\n")["preview"]
+        self.assertIn("-token-abc", card)
+        self.assertIn("+other", card)
+        with mock.patch.object(helper_module.os, "listxattr", return_value=["system.posix_acl_access"]):
+            card = self.file_write(secret, "third\n")["preview"]
+        self.assertNotIn("token-abc", card.partition("New content")[0])
+        self.assertIn("content not shown", card)
+
+    def test_file_write_never_reads_or_writes_through_a_link(self):
+        """12-23: write() used a fixed temporary name and the snapshot copied through links."""
+        folder = self.public_folder()
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        victim = outside / "victim.conf"
+        victim.write_text("victim\n")
+        # A link for a folder on the path: refused before anything is read.
+        (Path(self.temp.name) / "linked").symlink_to(outside)
+        with self.assertRaisesRegex(PermissionError, "link"):
+            self.file_write(Path(self.temp.name) / "linked" / "victim.conf", "new\n")
+        # A link left at the old fixed temporary name is never written through.
+        target = folder / "app.conf"
+        target.write_text("old\n")
+        (folder / ".app.conf.webagent-host").symlink_to(victim)
+        self.helper.set_passphrase(PASS)
+        self.assertEqual("done", self.approve(self.file_write(target, "new\n"), passphrase=PASS)["state"])
+        self.assertEqual(("new\n", "victim\n"), (target.read_text(), victim.read_text()))
+        # The file swapped for a link after the card was made: the write is refused and the link's target untouched.
+        record = self.file_write(target, "newer\n")
+        target.unlink()
+        target.symlink_to(victim)
+        self.assertEqual("failed", self.approve(record, passphrase=PASS)["state"])
+        self.assertEqual("victim\n", victim.read_text())
+
+    def test_write_replaces_a_link_at_the_name(self):
+        folder = Path(self.temp.name)
+        victim = folder / "victim"
+        victim.write_text("victim")
+        name = folder / "answer.json"
+        name.symlink_to(victim)
+        helper_module.Helper.write(name, b"new", 0o640)
+        self.assertEqual(("victim", "new", False), (victim.read_text(), name.read_text(), name.is_symlink()))
+        self.assertEqual(0o640, name.stat().st_mode & 0o777)
+        self.assertEqual([], [p.name for p in folder.iterdir() if p.name.endswith(".webagent-host")])
+        (folder / "linked").symlink_to(folder)
+        with self.assertRaises(OSError):
+            helper_module.Helper.write(folder / "linked" / "victim", b"x")
+        with self.assertRaises(OSError):
+            helper_module.remove_file(folder / "linked" / "victim")
+        self.assertEqual("victim", victim.read_text())
 
     def test_paths_outside_the_profile_and_boot_paths(self):
         with self.assertRaises(PermissionError):
@@ -341,7 +425,7 @@ class HelperTests(unittest.TestCase):
             return type("R", (), {"returncode": int(failed), "stdout": "files_service current", "stderr": "boom"})()
         self.helper.runner = runner
         self.fail_install = True
-        with mock.patch.object(helper_module.os, "chown"), mock.patch.object(self.helper, "install_extras") as old_extras:
+        with mock.patch.object(helper_module.os, "chown"), mock.patch.object(helper_module.os, "fchown"), mock.patch.object(self.helper, "install_extras") as old_extras:
             with self.assertRaisesRegex(RuntimeError, "install step failed"):
                 self.helper.update_helper("r1")
             self.assertEqual("old helper\n", (helper_dir / "host_helper.py").read_text())  # restored
@@ -358,7 +442,7 @@ class HelperTests(unittest.TestCase):
         target = Path(self.temp.name) / "sbin" / "buildctl"
         target.parent.mkdir()
         self.helper.profile["operator_command"] = str(target)
-        with mock.patch.object(helper_module.os, "chown"):
+        with mock.patch.object(helper_module.os, "chown"), mock.patch.object(helper_module.os, "fchown"):
             self.assertTrue(self.helper.update_operator_command())
             self.assertFalse(self.helper.update_operator_command())  # current: unchanged
         text = target.read_text()
@@ -625,6 +709,66 @@ class SupervisorTests(unittest.TestCase):
         self.helper.save(target)
         self.commands.clear()
         return target
+
+    def test_the_revert_check_closes_its_folder_on_every_path(self):
+        """Review desk 12-23: the folder handle stays open from the request read to the answer; no path may leak it."""
+        def open_files():
+            return len(os.listdir("/proc/self/fd"))
+        before = open_files()
+        self.assertIsNone(self.auto_revert([]))                       # no coordination folder yet
+        folder = self.revert_request("another")                       # a request for another release
+        self.assertEqual("the request does not name the running broker", self.auto_revert([])["why"])
+        self.assertIsNone(self.auto_revert([]))                       # answered: no request left
+        (folder / "broker-rollback.json").write_text("not json")      # an unreadable request
+        self.assertEqual("the request does not name the running broker", self.auto_revert([])["why"])
+        self.revert_request("old")                                    # the running broker, no supervised install
+        self.assertEqual("no supervised broker_install installed the running broker", self.auto_revert([])["why"])
+        self.assertEqual(before, open_files())
+
+    def test_the_revert_answer_never_follows_a_link(self):
+        """12-23: the answer was written and chowned through broker-rollback.done.json by path."""
+        import json
+        folder = self.revert_request("old")
+        victim = self.state_root / "victim.json"
+        victim.write_text("victim")
+        (folder / helper_module.ROLLBACK_DONE).symlink_to(victim)
+        outcome = self.auto_revert([])
+        done = folder / helper_module.ROLLBACK_DONE
+        self.assertEqual(("victim", False), (victim.read_text(), done.is_symlink()))
+        self.assertEqual(json.loads(done.read_text())["outcome"]["why"], outcome["why"])
+        self.assertFalse((folder / "broker-rollback.json").exists())
+
+    def test_a_pipe_or_link_as_the_revert_request_is_answered_without_blocking(self):
+        """12-23: a pipe at the request's name blocked the helper's revert thread; a link was refused every pass."""
+        import json, threading
+        folder = self.state_root / "coordination"
+        folder.mkdir(exist_ok=True)
+        request = folder / "broker-rollback.json"
+        os.mkfifo(request)
+        # A blocking open would wait for a writer: this opens the other end after 10 s, so a regression fails the
+        # timing check below instead of hanging the suite.
+        finished = threading.Event()
+        def unblock():
+            if not finished.wait(10):
+                try:
+                    os.close(os.open(request, os.O_WRONLY | os.O_NONBLOCK))
+                except OSError:
+                    pass
+        threading.Thread(target=unblock, daemon=True).start()
+        started = time.monotonic()
+        outcome = self.auto_revert([])
+        finished.set()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(outcome["why"], "the request does not name the running broker")
+        self.assertFalse(os.path.lexists(request))
+        # A link at the request's name is answered the same way and never read through.
+        secret = self.state_root / "secret.json"
+        secret.write_text(json.dumps({"release": "old", "token": "abc"}))
+        request.symlink_to(secret)
+        outcome = self.auto_revert([])
+        self.assertEqual(outcome["why"], "the request does not name the running broker")
+        self.assertNotIn("abc", (folder / helper_module.ROLLBACK_DONE).read_text())
+        self.assertFalse(os.path.lexists(request))
 
     def auto_revert(self, notes):
         with mock.patch.object(helper_module.time, "sleep"), \

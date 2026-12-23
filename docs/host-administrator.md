@@ -85,7 +85,7 @@ inside a live allow window (HOSTACT-1).
 | Action | Root-equivalent | Undo | Notes |
 | --- | --- | --- | --- |
 | `host_status` | no (read) | — | uptime, disk, listed units and containers |
-| `file_write` | yes | exact (`host_revert`) | only `/etc/webagent/*`; boot/disk paths need the passphrase and no window |
+| `file_write` | yes | exact (`host_revert`) | only `/etc/webagent/*`; boot/disk paths need the passphrase and no window; the card shows the current content only when the mode bits let every account read the file and its folders and no ACL is set (otherwise its size, owner and mode, and the new content); a link anywhere on the path is refused with a message naming it, never written through (helper from task helper-leak-fixes on) |
 | `host_revert` | yes | exact | undoes one finished `file_write`, `broker_install` or `boot_launcher_update`, once |
 | `unit_restart` | no | best effort | only units in the host profile |
 | `container_restart` | no | best effort | only containers in the host profile. Waits its turn for the boot host's effects lock (`boot-supervisor/effects.lock`, held by releases replacing containers, `reconfigure.py apply` and boot recovery) up to `restart_lock_seconds` (120), restarts while holding it, and lets go on every exit; still held then, it refuses naming the running deploy and leaves the container untouched. Without a boot host (no effects.lock, no ui.sock) it restarts directly |
@@ -107,6 +107,13 @@ agents: decisions belong to the human administrator.
 Profile: root-owned `/etc/webagent/host-profile.json` (`window_openers`, `approvers`, `units`,
 `containers`, `operator_account`, `allow_max_seconds`, `terminal_drop_groups`). Log:
 `/var/lib/webagent-host/log.jsonl`.
+
+The helper reaches every file it reads or writes for an action without following a link: a linked folder anywhere on
+the path, from `/` down, makes it refuse (task helper-leak-fixes). That covers `file_write` targets, the broker's
+config, unit and boot pin restored after a failed install, and the broker's `coordination/` folder used by the
+automatic revert. So these paths must have no linked folders. On a host that has one (for example `/var/run` or
+merged-usr `/bin` and `/lib`), name the real folder in the profile and the broker config; today's development host
+has none.
 
 Broker startup readiness (`broker_install` health test and every broker start): the supervisor
 (`build-service/install.py` `_supervisor`) forks the broker and probes `build.sock` every 0.1 s
