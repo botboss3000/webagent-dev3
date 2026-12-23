@@ -972,8 +972,11 @@ impl<
         // Kept outside the deadline: a call the model answered was used even when the step then
         // times out or fails.
         let mut served = Vec::new();
-        let asked =
-            tokio::time::timeout(DEADLINE, Self::ask_status(app, run, reply, &mut served)).await;
+        let asked = tokio::time::timeout(
+            DEADLINE,
+            Self::ask_status(app, run, reply, StatusAsk::Full, &mut served),
+        )
+        .await;
         let failed = |error: String| vec![json!({"type":"closing_status","error":error})];
         let (status, rows) = match asked {
             Ok(Ok(Some(found))) => found,
@@ -1053,18 +1056,24 @@ impl<
     /// reply in its own session. A failed call follows the run's backup policy on the System
     /// model's pinned plan (same-model retries, then its Models-page backups) without pausing
     /// the run; an invalid answer is asked again up to `closer.attempts` times. The turn-end
-    /// task check asks for it before publication. Every answered call is added to `served` as it
-    /// arrives, so its usage survives a later failure or a dropped step.
+    /// flag check asks only for the flag ([`StatusAsk::FlagOnly`]). Every answered call is added
+    /// to `served` as it arrives, so its usage survives a later failure or a dropped step.
     async fn ask_status(
         app: &Self,
         run: &Value,
         reply: Vec<Value>,
+        ask: StatusAsk,
         served: &mut Vec<StatusCall>,
     ) -> Result<Option<(Value, Vec<Value>)>> {
         use webagent_models::model_selection::{FailoverState, FailureKind, NextAction};
-        let config = gate_registry::closing_config()?;
-        let settings: gate_controls::AgentClosing =
+        let mut config = gate_registry::closing_config()?;
+        let mut settings: gate_controls::AgentClosing =
             serde_json::from_value(run["closing_settings"].clone()).unwrap_or_default();
+        if ask == StatusAsk::FlagOnly {
+            settings.require_flag = true;
+            settings.require_notification = false;
+            config.suggestions.max = 0;
+        }
         let mut prompt = gate_controls::closer_prompt().unwrap_or_default();
         // Task work left after the last turn-end nudge is named, so the flag says so.
         if let Some(left) = run["task_left"].as_str() {
@@ -1103,6 +1112,8 @@ impl<
         // A run without a pinned Run status plan falls back at once.
         // Each half (flag, note) keeps its latest valid answer across retries.
         let (mut kept_flag, mut kept_note) = (None::<String>, None::<String>);
+        // Suggestions are optional: the latest answer that gives any keeps them.
+        let mut kept_suggestions: Vec<String> = Vec::new();
         let dispatch =
             match role_dispatch_run(run, webagent_models::model_selection::ModelRole::RunStatus) {
                 Ok(found) if app.run_model_authorized(&found).await => Some(found),
@@ -1185,8 +1196,12 @@ impl<
                         if output.iter().any(|item| item["type"] == "function_call") {
                             wrong.push("a tool was called instead of answering".to_owned());
                         } else {
-                            let (flag, note) =
-                                gate_controls::read_closer(&engine_output::text(&output), &config);
+                            let answer = engine_output::text(&output);
+                            let suggestions = gate_controls::read_suggestions(&answer, &config);
+                            if !suggestions.is_empty() {
+                                kept_suggestions = suggestions;
+                            }
+                            let (flag, note) = gate_controls::read_closer(&answer, &config);
                             match flag {
                                 Ok(flag) => kept_flag = Some(flag),
                                 Err(e) if settings.require_flag && kept_flag.is_none() => {
@@ -1273,8 +1288,15 @@ impl<
                 status["notification"] = json!(note);
             }
         }
+        if !kept_suggestions.is_empty() {
+            status["suggestions"] = json!(kept_suggestions);
+        }
         if status["fallback"] == true {
             rows.push(json!({"type":"closing_status","fallback":true}));
+        }
+        // The flag check wants the model's own flag; its caller settled the code signals first.
+        if ask == StatusAsk::FlagOnly {
+            return Ok(Some((status, rows)));
         }
         // The code-decided flag always wins over the model's.
         if let Some(flag) = Self::code_flag(app, run).await {
@@ -1437,7 +1459,6 @@ impl<
             .flatten()
         {
             run["task_nudge"] = json!(nudge);
-            run["closing"] = Value::Null;
             return Ok(true);
         }
         // A tool error or retry this run gets one reminder to file its cause (docs/issue-reporting.md).
@@ -1450,7 +1471,6 @@ impl<
                 );
             }
             run["task_nudge"] = json!(nudge);
-            run["closing"] = Value::Null;
             return Ok(true);
         }
         // A reply that asks the user without a form gets one reminder per turn; never a block.
@@ -1462,7 +1482,6 @@ impl<
             if let Some(nudge) = form_hint(&reply_text(output), plan) {
                 run["form_hint"] = json!(true);
                 run["task_nudge"] = json!(nudge);
-                run["closing"] = Value::Null;
                 return Ok(true);
             }
         }
@@ -1472,11 +1491,13 @@ impl<
     /// The turn-end task check (docs/task-progress.md): whether a final reply that would leave
     /// task work undone gets a nudge (`true`: the run continues) instead of ending the turn.
     /// Work is left when an open section has steps not finished, or, after the Task Progress
-    /// setting `steps_after_calls` tool calls of work, an open section has no steps. A status
-    /// naming a blocker (`needs_input`, `waiting`, `failed`) ends the turn only when the run
-    /// bears it out ([`closing_holds`]): an unanswered choice or form panel is `needs_input`
-    /// without a model call; otherwise the System model's status call is asked now. After
-    /// `turn_end_nudges` nudges the turn ends and `task_left` names the work for the status.
+    /// setting `steps_after_calls` tool calls of work, an open section has no steps. Code
+    /// settles the blockers it can see: an unanswered choice or form panel, or background work
+    /// still running, ends the turn. Otherwise the flag check ([`Self::blocker_flag`]) reads the
+    /// reply, and a blocker the run bears out ([`blocker_holds`]) ends the turn. The full status
+    /// (note and suggestions) is asked once, after publication, for the reply that really ends
+    /// the run. After `turn_end_nudges` nudges the turn ends and `task_left` names the work for
+    /// that status.
     async fn task_turn_end_tasks(
         app: &Self,
         run: &mut Value,
@@ -1508,73 +1529,99 @@ impl<
         else {
             return Ok(false);
         };
-        // A panel the user has not answered yet waits on them: it holds as `needs_input`.
-        if used < of && open_panel(run) {
-            return Ok(false);
-        }
-        // Ask the Run status call before deciding; after the last reminder it is the run's
-        // status, so the task-left rule applies before publication.
-        if closing_enabled && run["closing"].is_null() {
-            let reply = output
-                .iter()
-                .filter(|item| item["type"] == "message")
-                .cloned()
-                .collect();
-            let mut served = Vec::new();
-            let asked = Self::ask_status(app, run, reply, &mut served).await;
-            Self::record_status_calls(run, &served);
-            // A failed step leaves the status to the call after publication, so the run is saved
-            // with the usage of the calls it answered.
-            let asked = asked.unwrap_or_else(|error| {
-                tracing::warn!("Early Run status call failed: {error:#}");
-                None
-            });
-            if let Some((status, rows)) = asked {
-                let turn = model_turn(run);
-                for (index, row) in rows.into_iter().enumerate() {
-                    compaction_activity(
-                        run,
-                        format!("closing:status:{turn}:early:{}", index + 1),
-                        row,
-                    );
-                }
-                run["closing"] = status;
-            }
-        }
-        let flag = run["closing"]["flag"].as_str().unwrap_or("").to_owned();
-        if matches!(flag.as_str(), "needs_input" | "waiting" | "failed") {
-            let running = flag == "waiting"
-                && app
-                    .store
-                    .background_scan(Some(sid))
-                    .await?
-                    .iter()
-                    .any(|task| !super::background::finished(task));
-            let failures = run["task_failures"].as_u64().unwrap_or(0);
-            if closing_holds(&flag, running, failures) {
-                if flag == "needs_input" {
-                    let source = json!({"run_id":run["id"]});
-                    let store = app.store.records();
-                    app.native
-                        .steward_event(store, sid, "turn_needs_input", source);
-                }
+        if used < of {
+            let source = json!({"run_id":run["id"]});
+            let needs_input = || {
+                app.native.steward_event(
+                    app.store.records(),
+                    sid,
+                    "turn_needs_input",
+                    source.clone(),
+                );
+            };
+            // A panel the user has not answered yet waits on them.
+            if open_panel(run) {
+                needs_input();
                 return Ok(false);
             }
-        }
-        if used < of {
+            let tasks = app.store.background_scan(Some(sid)).await?;
+            if tasks.iter().any(|task| !super::background::finished(task)) {
+                return Ok(false);
+            }
+            if closing_enabled {
+                let flag = Box::pin(Self::blocker_flag(app, run, output)).await;
+                let failures = run["task_failures"].as_u64().unwrap_or(0);
+                if let Some(flag) = flag.filter(|flag| blocker_holds(flag, failures)) {
+                    if flag == "needs_input" {
+                        needs_input();
+                    }
+                    return Ok(false);
+                }
+            }
             run["task_nudges"] = json!(used + 1);
             run["task_nudge"] = json!(nudge);
-            // That status described a reply that no longer ends the turn.
-            run["closing"] = Value::Null;
             return Ok(true);
         }
+        // The status call after publication applies `task_left_flag` from this.
         run["task_left"] = json!(left);
-        if run["closing"].is_object() {
-            let mut status = run["closing"].clone();
-            task_left_flag(run, &mut status);
-            run["closing"] = status;
-        }
         Ok(false)
+    }
+
+    /// The flag check before a reminder: which status the reply in `output` claims, asked of the
+    /// Decision default model (`turn_flag.rs`), else, when it is unset or gives no sure answer,
+    /// of the Run status model as a flag-only status call. `None` when neither answers in time.
+    /// The checks join the run's activity and the Run status calls its usage.
+    async fn blocker_flag(app: &Self, run: &mut Value, output: &[Value]) -> Option<String> {
+        const DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+        let reply: Vec<Value> = output
+            .iter()
+            .filter(|item| item["type"] == "message")
+            .cloned()
+            .collect();
+        let mut rows = Vec::new();
+        let mut flag = match app.decision_flag(run, &engine_output::text(&reply)).await {
+            Ok(Some(answer)) => {
+                rows.push(
+                    json!({"type":"closing_status","system":true,"model":answer.model,
+                    "flag":answer.flag,"confidence":answer.confidence}),
+                );
+                Some(answer.flag)
+            }
+            Ok(None) => None,
+            Err(error) => {
+                rows.push(json!({"type":"closing_status","error":format!("{error:#}")}));
+                None
+            }
+        };
+        if flag.is_none() {
+            let mut served = Vec::new();
+            let asked = tokio::time::timeout(
+                DEADLINE,
+                Self::ask_status(app, run, reply, StatusAsk::FlagOnly, &mut served),
+            )
+            .await;
+            Self::record_status_calls(run, &served);
+            match asked {
+                Ok(Ok(Some((status, found)))) => {
+                    rows.extend(found);
+                    if status["fallback"] != true {
+                        flag = status["flag"].as_str().map(str::to_owned);
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    rows.push(json!({"type":"closing_status","error":format!("{error:#}")}));
+                }
+                Err(_) => rows.push(json!({"type":"closing_status",
+                    "error":format!("timed out after {}s", DEADLINE.as_secs())})),
+            }
+        }
+        let turn = model_turn(run);
+        for (index, row) in rows.into_iter().enumerate() {
+            let key = format!("closing:status:{turn}:early:{}", index + 1);
+            compaction_activity(run, key, row);
+        }
+        flag
     }
 
     /// Start a background summary for `fold` beside the main call. While its cache is warm
@@ -6872,6 +6919,15 @@ fn record_compaction_usage(run: &mut Value, entry_id: &str, model: &str, owner: 
     crate::usage_ledger::record_compaction_share(run, entry_id, model, owner);
 }
 
+/// What a status call asks the Run status model for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StatusAsk {
+    /// The finished run's flag, note and suggestions, as the agent's settings require them.
+    Full,
+    /// The flag alone, for the turn-end check of a reply that may still get a reminder.
+    FlagOnly,
+}
+
 /// A Run status call the model answered, and the model that served it.
 struct StatusCall {
     response: Value,
@@ -7209,12 +7265,12 @@ fn form_hint(reply: &str, plan: bool) -> Option<&'static str> {
     None
 }
 
-/// Whether a blocker status a reply claims holds against the run: `waiting` needs a
-/// background call or build still running, `failed` a tool call that failed this run;
-/// `needs_input` stays the model's judgement. A claim that does not hold gets the reminder.
-fn closing_holds(flag: &str, running: bool, failures: u64) -> bool {
+/// Whether a blocker status a reply claims holds against the run: `failed` needs a tool call
+/// that failed this run; `needs_input` stays the model's judgement. A `waiting` claim never
+/// holds here, since background work still running was settled first. A claim that does not
+/// hold gets the reminder.
+fn blocker_holds(flag: &str, failures: u64) -> bool {
     match flag {
-        "waiting" => running,
         "failed" => failures > 0,
         "needs_input" => true,
         _ => false,
@@ -7222,25 +7278,16 @@ fn closing_holds(flag: &str, running: bool, failures: u64) -> bool {
 }
 
 #[cfg(test)]
-mod closing_holds_tests {
-    use super::closing_holds;
-
+mod turn_end_tests {
     #[test]
-    fn waiting_holds_only_while_work_runs() {
-        assert!(closing_holds("waiting", true, 0));
-        assert!(!closing_holds("waiting", false, 3));
-    }
-
-    #[test]
-    fn failed_holds_only_after_a_failed_call() {
-        assert!(closing_holds("failed", false, 1));
-        assert!(!closing_holds("failed", true, 0));
-    }
-
-    #[test]
-    fn needs_input_holds_and_other_flags_do_not() {
-        assert!(closing_holds("needs_input", false, 0));
-        assert!(!closing_holds("complete", true, 1));
+    fn a_claimed_blocker_holds_only_when_the_run_bears_it_out() {
+        use super::blocker_holds;
+        assert!(blocker_holds("needs_input", 0));
+        assert!(blocker_holds("failed", 1));
+        assert!(!blocker_holds("failed", 0));
+        for flag in ["waiting", "complete", "unverified"] {
+            assert!(!blocker_holds(flag, 1), "{flag}");
+        }
     }
 
     #[test]

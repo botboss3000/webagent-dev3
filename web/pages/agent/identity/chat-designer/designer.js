@@ -48,7 +48,7 @@ const BAR_NAMES = {composer: 'footer', header: 'header'};
 const componentOf = part => (part === 'header' ? 'header' : 'composer');
 // The part that sets one control's look: the message field and the progress note have their own.
 const controlPart = (component, id) => (component === 'header' ? {part: 'header-control', sub: id}
-  : id === 'input' ? {part: 'field', sub: 'input'} : id === 'progress' ? {part: 'chips', sub: ''} : {part: 'composer-control', sub: id});
+  : id === 'input' ? {part: 'field', sub: 'input'} : id === 'progress' || id === 'run-activity' ? {part: 'chips', sub: ''} : {part: 'composer-control', sub: id});
 // Shorter names for the grid's narrow cells.
 const SHORT_NAMES = {input: 'Field', 'chat-options': 'Options', 'chat-configurator': 'Designer'};
 const STAGE_HINTS = {idle: 'Shows while the field is empty and not in use (the sample shows this one).',
@@ -340,7 +340,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   // comma list of control ids. The header keeps a list of rows, the message box numbered rows.
   const HEADER_IDS = ['agent-name', 'agent-avatar', 'session-title', 'session-shelf', 'sidebar', 'window-grip', 'window-minimize',
     'window-close', 'window-dock'];
-  const COMPOSER_IDS = ['input', 'send', 'stop', 'attach', 'mic', 'mode', 'models', 'chat-options', 'progress'];
+  const COMPOSER_IDS = ['input', 'send', 'stop', 'attach', 'mic', 'mode', 'models', 'chat-options', 'run-activity', 'progress'];
   function slotGrid(option, value, commit, name) {
     const list = option.component === 'header';
     const rowAt = index => (list ? (Array.isArray(value) ? value[index] : undefined) : value?.[String(index + 1)]) || {};

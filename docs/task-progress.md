@@ -109,13 +109,24 @@ asks for before the first edit. It joins the history as a `task_list_read` row
 attributed to the turn-end check, last in the history of the one model call that answers
 it, so it shows in the activity group (`docs/context-assembly.md`).
 
-A reply **names a blocker**, and ends the turn without a reminder, when its run status flag
-is `needs_input` (it asks the user for an answer or decision), `waiting` (it waits on
-background work) or `failed`. A run that ends waiting on its own background work is never
-reminded either. Code settles it first: background work still running, task failures, or a
-choice or form panel the user has not answered. Otherwise the run status call (the Run
-status model, `docs/context-assembly.md`) runs before the decision, on every route, and its
-flag decides; that status is then the run's, so no second call follows publication.
+A reply **names a blocker**, and ends the turn without a reminder, in these cases, checked in
+this order:
+
+1. A choice or form panel the user has not answered.
+2. Background work of the session still running.
+3. The flag check says the reply asks the user something (`needs_input`), or says the work could
+   not be done (`failed`) and a tool call did fail in this run. A question in plain text is
+   therefore enough; a form is not required.
+
+The agent's Decision default model is asked first: one
+fixed question on the start of the request and the end of the reply, 10 seconds, sure enough at
+Scout's confidence bar (`runtime/turn_flag.rs`). With no Decision default, or no sure answer, the
+Run status model (which falls back to the System default) is asked for the flag alone, 30 seconds.
+When neither answers, the reply gets the reminder. Agents with both the status flag and the note
+off have no flag check. Cases 1 and 3 (`needs_input`) raise the steward's `turn_needs_input` event.
+
+The full run status call (flag, note, suggestions) is made once, after publication, for the reply
+that really ends the run (`docs/context-assembly.md`).
 
 After the last reminder the turn ends. The run status request then names the work left, and
 a `complete` or `unverified` flag becomes **`incomplete`** (`task_left_flag`): stopped with
@@ -165,10 +176,10 @@ without administrator access, and a save by anyone else keeps their stored value
 
 ### Cost
 
-A turn with nothing left, or one whose reply names a blocker, costs nothing extra (the run
-status call it would make anyway is made earlier, on the Run status model). Each reminder costs one model
-call plus one short Run status call (asked again for the next reply), at most
-`turn_end_nudges` per turn, and adds one history row.
+A turn with nothing left, or one held by an open panel or running background work, costs nothing
+extra. Otherwise each reminder decision costs one short flag check, and each reminder one model
+call (at most `turn_end_nudges` per turn) and one history row. The full Run status call is made
+once, for the reply that ends the run.
 
 ## Out of scope
 

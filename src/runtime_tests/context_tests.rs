@@ -1173,8 +1173,18 @@ async fn a_reply_with_task_work_left_is_reminded_twice_then_marked_incomplete() 
         )
         .await
         .unwrap();
-        runs.push(app.run(&id).await.unwrap());
+        // The run's own status call ends after publication; wait for it.
+        let mut run = Value::Null;
+        for _ in 0..100 {
+            run = app.run(&id).await.unwrap();
+            if run["closing"].is_object() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        runs.push(run);
     }
+    // A flag-only check before each reminder holds the plain-text question as needs_input.
     assert_eq!(count.load(Ordering::SeqCst), 4, "three calls, then one");
     let bodies = bodies.lock().unwrap();
     // The reminder is a task_list_read row in that call's history (per-step guidance follows it).

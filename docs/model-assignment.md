@@ -33,11 +33,11 @@ Roles (`ModelRole`) and the capability each needs:
 | --- | --- | --- |
 | Standard ("Modes default", ★) | text | Chat calls when no mode or chat pick applies; stand-in for Image, Voice and Dictation. |
 | SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Run status, Message admission, Manager, Helper, and the critical tool guard when no Decision default is set. |
-| DecisionDefault ("Decision default", ◆) | decision | Optional. Stand-in for the decision jobs: Critical guard and Scout. |
+| DecisionDefault ("Decision default", ◆) | decision | Optional. Stand-in for the decision jobs: Critical guard and Scout. Also asked first by the turn-end flag check (`runtime/turn_flag.rs`), which uses the Run status model when it is unset or gives no sure answer. |
 | Compaction | text | Summaries the running model may not write itself. |
 | Admission ("Message admission") | text | Incoming-message review gate. |
 | SessionNaming ("Session naming") | text | Chat titles. |
-| RunStatus ("Run status") | text | The flag and note a finished run leaves in the session list. |
+| RunStatus ("Run status") | text | The flag and note a finished run leaves in the session list, and up to three next-prompt suggestions after a completed run (same call). |
 | Manager | text | Manager runtime and scheduler. |
 | Decision ("Critical guard") | decision | Critical tool guard, `decide_with_jev`. |
 | Scout | decision | Picks the parts of a large file, search or log that match a tool call's `focus`. |

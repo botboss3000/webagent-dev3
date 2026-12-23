@@ -11,6 +11,11 @@
       "target_words": 5,
       "max_chars": 100
     },
+    "suggestions": {
+      "max": 3,
+      "target_words": 4,
+      "max_chars": 60
+    },
     "fallback_flag": "unflagged",
     "flags": [
       {

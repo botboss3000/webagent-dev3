@@ -46,6 +46,7 @@ pub mod scout;
 pub mod shadow_sampling;
 pub mod skill_sync;
 pub mod step_counters;
+mod turn_flag;
 pub mod watchdog;
 #[cfg(any(test, feature = "test-support"))]
 pub mod window_probe;

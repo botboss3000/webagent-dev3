@@ -10,6 +10,8 @@ import { isLive } from '../controls/session-dropdown/row.js';
 import { paintSurface } from '../../components/appearance/appearance.js';
 import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
 import { fontStack } from '../../components/appearance/fonts.js';
+import { makeCarousel } from '../../components/carousel/carousel.js';
+import { activityState, promptsFor, suggestionChip } from '../controls/run-activity/run-activity.js';
 
 // Run states as the activity view names them (the old panel's paintActivity mapping).
 const STATE = { completed: 'completed', failed: 'failed', stopped: 'cancelled', waiting_gate: 'finalizing' };
@@ -62,10 +64,38 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
   // The progress note sits wherever chat-footer.json places the progress control: it moves back
   // into that control after each composer rebuild and is off the page when no stage places it.
   const holder = Object.assign(document.createElement('div'), { className: 'chat-progress' });
+  // The run-activity control's suggestions: one-click next prompts (session.js sends them), a
+  // wrapping row that scrolls sideways as a carousel on narrow screens.
+  const chips = Object.assign(document.createElement('div'), { className: 'composer-suggestions' });
+  chips.setAttribute('role', 'group');
+  chips.setAttribute('aria-label', 'Suggested next prompts');
+  const stopCarousel = makeCarousel(chips);
+  let latest = [], noting = false, shown = '', statusRead = '';
+  // Sets the run-activity control's state from the newest run and redraws its suggestions.
+  const paintActivity = () => {
+    const box = composer.querySelector('.composer-run-activity');
+    if (!box) return;
+    const live = (run) => !run.parked && isLive({ run_status: run.status });
+    const state = activityState(latest, live, noting);
+    box.dataset.state = state;
+    let failed = null;
+    try { failed = JSON.parse(box.dataset.failedPrompts || 'null'); } catch { /* the default prompts */ }
+    // A reader who cannot send, or a joined staff member (whose reply starts no run), is offered none.
+    const { can_send: canSend, operator_reply: operator } = surface.chatAccess || {};
+    const list = canSend === false || operator === true ? [] : promptsFor(state, latest, failed || undefined);
+    const key = list.join('\n');
+    if (key === shown) return;
+    shown = key;
+    chips.replaceChildren(...list.map(suggestionChip));
+  };
   const place = () => {
     const slot = composer.querySelector('.composer-progress-slot');
     if (!slot) holder.remove();
     else if (holder.parentElement !== slot) slot.append(holder);
+    const tray = composer.querySelector('.composer-suggestions-slot');
+    if (!tray) chips.remove();
+    else if (chips.parentElement !== tray) tray.append(chips);
+    paintActivity();
   };
   const follow = new MutationObserver(place);
   follow.observe(composer, { childList: true, subtree: true });
@@ -74,13 +104,13 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
   const isAdmin = () => me.is_admin === true;
   const progress = mountComposerProgress({ host: holder, isAdmin });
   paintChips(surface, holder);
+  paintChips(surface, chips);
   const elements = createChatElements({
     app: { get currentSessionId() { return sessionId; } },
     isAdmin,
     chatUiFlag: (key, fallback) => (key === 'show_activity_groups' ? true : fallback),
     cacheUser: () => me.user_id || '',
   });
-  let latest = [];
   const paint = () => {
     try {
       elements.render({ sessionId, runs: latest.map((run) => ({ ...run, state: STATE[run.status] || run.status })) }, list);
@@ -107,6 +137,8 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
     latest = items.filter((run) => !run.session_id || run.session_id === sessionId);
     client.updateRuns(latest.map((run) => ({ session_id: sessionId, ...run })));
     progress.update(latest);
+    noting = false;
+    paintActivity();
     paint();
     schedule();
   }
@@ -117,9 +149,16 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
     band,
     /** Stops the activity view's own refreshing while the tab is unused. */
     pause() { elements.disconnect(); },
+    /** Reads the runs once more when the session row shows a finished run's saved status: its
+     * suggestions are saved with it, a moment after the run's last poll. */
+    statusSaved(row) {
+      if (!row?.flag_run_id || row.notification_pending || row.flag_run_id === statusRead) return;
+      statusRead = row.flag_run_id;
+      if (composer.querySelector('.composer-run-activity')) void poll();
+    },
     /** Polls again at once after the tab wakes. */
     resume() { void poll(); },
-    note: (text) => { progress.note(text); if (text) { clearTimeout(timer); timer = setTimeout(poll, 1000); } },
+    note: (text) => { progress.note(text); noting = Boolean(text); paintActivity(); if (text) { clearTimeout(timer); timer = setTimeout(poll, 1000); } },
     destroy() {
       stopped = true;
       clearTimeout(timer);
@@ -127,6 +166,8 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
       progress.destroy();
       elements.disconnect();
       holder.remove();
+      stopCarousel();
+      chips.remove();
       band.remove();
     },
   };

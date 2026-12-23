@@ -72,8 +72,25 @@ pub fn public_run(run: &Value) -> Value {
         "context_controls":{"trigger_tokens":run["context_controls"]["trigger_tokens"].as_u64(),"tail_tokens":run["context_controls"]["tail_tokens"].as_u64(),"tail_percent":run["context_controls"]["tail_percent"].as_u64(),"tail_floor_tokens":run["context_controls"]["tail_floor_tokens"].as_u64(),"characters_per_token":run["context_controls"]["characters_per_token"].as_u64(),"bytes_per_token":run["context_controls"]["bytes_per_token"].as_f64(),"ceiling_tokens":run["context_controls"]["ceiling_tokens"].as_u64(),"merge_tokens":run["context_controls"]["merge_tokens"].as_u64(),"merge_floor_tokens":run["context_controls"]["merge_floor_tokens"].as_u64(),"merge_percent":run["context_controls"]["merge_percent"].as_u64(),"min_fold_tokens":run["context_controls"]["min_fold_tokens"].as_u64(),"summary_tokens":run["context_controls"]["summary_tokens"].as_u64(),"summarizer":run["context_controls"]["summarizer"].as_str(),"output_reserve_tokens":run["context_controls"]["output_reserve_tokens"].as_u64(),"context_tokens":run["context_controls"]["context_tokens"].as_u64()},
         "mode":run["dispatch_mode"],
         "chat_model_revision":run["chat_model_revision"].as_u64(),
+        "created_at":run["created_at"].as_i64(),
+        "suggestions":public_suggestions(run),
         "context_summary":public_context_summary(run)})
 }
+/// A finished run's next-prompt suggestions, from its view or, for a full run record, its saved
+/// status: at most [`MAX_SUGGESTIONS`] short strings.
+fn public_suggestions(run: &Value) -> Vec<&str> {
+    let list = run["suggestions"]
+        .as_array()
+        .or_else(|| run["closing"]["suggestions"].as_array());
+    list.into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|text| !text.trim().is_empty() && text.chars().count() <= 200)
+        .take(MAX_SUGGESTIONS)
+        .collect()
+}
+/// The most suggestions a reader is sent (the closing gate's own bound is lower or equal).
+const MAX_SUGGESTIONS: usize = 5;
 /// The run phase a public view may show: one of a fixed set, never stored text.
 pub fn known_phase(value: &Value) -> Option<&str> {
     match value.as_str()? {
@@ -110,5 +127,17 @@ mod tests {
         assert_eq!(public["uncertain_calls"].as_array().map(Vec::len), Some(1));
         assert_eq!(public["uncertain_calls"][0]["call_id"], "c");
         assert_eq!(public_run(&json!({"phase":"tools"}))["phase"], "tools");
+    }
+
+    #[test]
+    fn suggestions_come_from_the_view_or_the_saved_status() {
+        let view = json!({"suggestions":["Add tests","",7,"x".repeat(201),"Ship it"]});
+        assert_eq!(
+            public_run(&view)["suggestions"],
+            json!(["Add tests", "Ship it"])
+        );
+        let full = json!({"closing":{"flag":"complete","suggestions":["Add tests"]}});
+        assert_eq!(public_run(&full)["suggestions"], json!(["Add tests"]));
+        assert_eq!(public_run(&json!({}))["suggestions"], json!([]));
     }
 }

@@ -119,14 +119,14 @@ test('the gallery lists exactly the component folders on disk', async () => {
       await page.waitForSelector('.gallery-panel[data-panel="mini-transcript"]');
       const panels = await page.$$eval('.gallery-panel', (nodes) => nodes.map((node) => ({
         id: node.dataset.panel,
-        drawn: !!node.querySelector('.chat-action, .chat-activity-panel, .v2-activity-group, .v2-activity-body'),
+        drawn: !!node.querySelector('.chat-action, .chat-activity-panel, .v2-activity-group, .v2-activity-body, .composer-suggestion'),
         text: node.textContent,
       })));
       assert.deepEqual(panels.map((panel) => panel.id), [
         'credential', 'credential-saved', 'access', 'access-revoke', 'access-removed', 'site',
         'tool-approval', 'messaging-approval', 'run-waiting', 'send-error',
         'choice', 'choice-answered', 'form', 'form-paged', 'form-answered', 'form-dismissed', 'status', 'todo',
-        'activity', 'activity-group', 'activity-group-open', 'mini-transcript',
+        'activity', 'run-activity', 'activity-group', 'activity-group-open', 'mini-transcript',
       ], `every panel variant is listed at ${width}px`);
       for (const panel of panels) assert.ok(panel.drawn && !/needs the running chat/.test(panel.text), `${panel.id} draws`);
       const toolRows = await page.$eval('.gallery-panel[data-panel="activity"] .chat-activity-panel', (node) => node.childElementCount);

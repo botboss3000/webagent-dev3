@@ -20,7 +20,7 @@ use webagent_models::provider::ProviderId;
 const DECISION_SECONDS: u64 = 20;
 const HELPER_SECONDS: u64 = 60;
 
-fn lane_error(error: LaneError) -> anyhow::Error {
+pub(super) fn lane_error(error: LaneError) -> anyhow::Error {
     match error {
         LaneError::Rejected(_, message) => anyhow!(message),
         LaneError::Dispatch(error) | LaneError::Internal(error) => error,

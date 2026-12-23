@@ -20,13 +20,51 @@
   pointer-events: auto;
 }
 /* A card or notice takes the place of whatever the stage puts above the bar (chat-footer.json
-   above band, such as the progress note), so the two never stack. Staged files sit inside the bar. */
-#composer:has(> .chat-footer-notices :is(.chat-action, .chat-band-hint:not([hidden]))) .composer-zone-above {
+   above band, such as the progress note), so the two never stack. A hidden card (the chat keeps
+   some ready) counts as none. Staged files sit inside the bar. */
+#composer:has(> .chat-footer-notices :is(.chat-action, .chat-band-hint):not([hidden], [hidden] *)) .composer-zone-above {
   display: none;
 }
 
 /* The progress control's slot (controls/progress) spans its band row and centres the note. */
 .composer-progress-slot { display: flex; justify-content: center; width: 100%; min-width: 0; }
+
+/* The run-activity control (controls/run-activity): each child shows only in the run states its
+   data-shown-in lists, so the area shows progress while a run is live and suggestions after. */
+.composer-run-activity { display: flex; flex-direction: column; width: 100%; min-width: 0; }
+.composer-run-activity > [data-shown-in] { display: none; }
+.composer-run-activity[data-state="running"] > [data-shown-in~="running"],
+.composer-run-activity[data-state="completed"] > [data-shown-in~="completed"],
+.composer-run-activity[data-state="failed"] > [data-shown-in~="failed"] { display: flex; justify-content: center; }
+.composer-suggestions-slot { width: 100%; min-width: 0; }
+
+/* The suggestion chips: a centred wrapping row; on a narrow screen one sideways carousel line.
+   chat-footer.json chips.surface paints them like the progress note's chips. */
+.composer-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: 100%; padding: 2px 0; }
+.composer-suggestions:empty { display: none; }
+.composer-suggestion {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid var(--border, transparent);
+  border-radius: 999px;
+  background: var(--bg-2);
+  color: inherit;
+  font: inherit;
+  font-size: 0.9em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) { .composer-suggestion:hover { background: var(--bg-tint); } }
+.composer-suggestion:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 600px) {
+  .composer-suggestions { flex-wrap: nowrap; justify-content: safe center; }
+  .composer-suggestion { flex: none; max-width: 80%; }
+}
 
 /* ── Preview bar (absolute, sits above the composer, overlaps the band at higher z) ── */
   #chat-preview-bar {

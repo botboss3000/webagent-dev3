@@ -338,7 +338,7 @@ export function themeOptions(inherited, extras = []) {
 /** Where each part sits in the mock chat, most specific first: [part, selector, the sub id]. */
 const TARGETS = [
   ['field', '[data-composer-control="input"]', () => 'input'],
-  ['chips', '[data-composer-control="progress"], .chat-progress, .composer-zone-above', () => ''],
+  ['chips', '[data-composer-control="run-activity"], [data-composer-control="progress"], .chat-progress, .composer-zone-above', () => ''],
   ['composer-control', '[data-composer-control]', element => element.dataset.composerControl],
   ['composer', '.composer-surface, .composer-zones', () => ''],
   ['panels', '.chat-panel-card, .chat-action, .v2-activity-group, #chat-action-panel, .chat-footer-notices', () => ''],
@@ -519,13 +519,13 @@ export {same};
 export const STAGES = [['idle', 'Idle'], ['compact', 'Compact'], ['primary', 'Primary']];
 /** The controls each bar can hold, in the order the add list shows them. */
 export const LAYOUT_IDS = {
-  composer: ['input', 'send', 'stop', 'mic', 'attach', 'mode', 'models', 'chat-options', 'progress', 'details', 'context-summary',
-    'chat-configurator'],
+  composer: ['input', 'send', 'stop', 'mic', 'attach', 'mode', 'models', 'chat-options', 'run-activity', 'progress', 'details',
+    'context-summary', 'chat-configurator'],
   header: ['agent-avatar', 'agent-name', 'session-title', 'session-shelf', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
     'window-close'],
 };
 export const CONTROL_TITLES = {input: 'Message field', send: 'Send', stop: 'Stop', mic: 'Mic', attach: 'Attach', mode: 'Mode',
-  models: 'Models', 'chat-options': 'Chat options', progress: 'Progress', details: 'Details', 'context-summary': 'Context',
+  models: 'Models', 'chat-options': 'Chat options', 'run-activity': 'Run activity', progress: 'Progress', details: 'Details', 'context-summary': 'Context',
   'chat-configurator': 'Chat designer', 'agent-avatar': 'Avatar', 'agent-name': 'Agent name', 'session-title': 'Session title',
   'session-shelf': 'Sessions', sidebar: 'Sidebar', 'window-grip': 'Move', 'window-minimize': 'Minimize', 'window-dock': 'Dock',
   'window-close': 'Close'};

@@ -14,6 +14,7 @@ const CONTROLS = {
   mic: () => import('./mic/mic.js'),
   send: () => import('./send/send.js'),
   progress: () => import('./progress/progress.js'),
+  'run-activity': () => import('./run-activity/run-activity.js'),
   sidebar: () => import('./sidebar/sidebar.js'),
   'session-title': () => import('./session-title/session-title.js'),
   details: () => import('./details/details.js'),

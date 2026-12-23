@@ -631,7 +631,7 @@ pub enum ModelRole {
     Compaction,
     /// Names new chats.
     SessionNaming,
-    /// Writes the flag and note a finished run leaves in the session list.
+    /// Writes the flag and note a finished run leaves in the session list, and its next-prompt suggestions.
     RunStatus,
     /// Classifies messages sent to a running chat.
     Admission,

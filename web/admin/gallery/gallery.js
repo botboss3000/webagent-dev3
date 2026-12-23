@@ -625,6 +625,22 @@ async function activityPanel() {
   return wrap;
 }
 
+// The run-activity control above the composer after a completed run: its suggestion chips, drawn
+// by the control's own code from sample suggestions.
+async function runActivitySpecimen() {
+  linkCss(new URL('composer-above.css', CHAT_BASE).href);
+  const { create, promptsFor, suggestionChip } = await import(new URL('controls/run-activity/run-activity.js', CHAT_BASE).href);
+  const box = create({});
+  box.dataset.state = 'completed';
+  const chips = Object.assign(document.createElement('div'), { className: 'composer-suggestions' });
+  chips.setAttribute('role', 'group');
+  chips.setAttribute('aria-label', 'Suggested next prompts');
+  const runs = [{ status: 'completed', suggestions: ['Add tests', 'Explain the change', 'Release it'] }];
+  chips.append(...promptsFor('completed', runs).map(suggestionChip));
+  box.querySelector('.composer-suggestions-slot')?.append(chips);
+  return box;
+}
+
 // A finished run's activity, grouped by the chat's own activityGroups, for the activity group and
 // mini transcript specimens: a finished read, a failed browser read and a site request.
 async function sampleActivityGroup() {
@@ -708,6 +724,11 @@ async function mountActionPanels(host) {
     host.append(panelCard('activity', 'Activity panel: tool calls this run', await activityPanel()));
   } catch {
     host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The activity panel needs the running chat to draw.' }));
+  }
+  try {
+    host.append(panelCard('run-activity', 'Run activity: suggestions after a run', await runActivitySpecimen()));
+  } catch {
+    host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The run-activity control needs the running chat to draw.' }));
   }
   for (const [id, title, make] of [
     ['activity-group', 'Activity group: counter summary', () => activityGroupSpecimen(false)],

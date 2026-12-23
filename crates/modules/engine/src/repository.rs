@@ -322,7 +322,9 @@ impl<
             "provider_retry_at":run["provider_retry_at"],
             "pending":run["pending"],"uncertain":run["uncertain"],"turns":run["turns"],"phase":run["phase"],"created_at":run["created_at"],"updated_at":run["updated_at"],"parked":run["parked"],
             "run_health":run["run_health"],"compaction_only":run["compaction_only"],
-            "closing_pending":closing_left_pending(run)});
+            "closing_pending":closing_left_pending(run),
+            // The saved status's next prompts, for the composer's run-activity control.
+            "suggestions":run["closing"]["suggestions"]});
             crate::send_future(sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
             .bind(format!("run_view:{}",run["id"].as_str().unwrap())).bind(self.records.encode_user_record(&view)?).execute(&mut **tx)).await?;
             Ok(())

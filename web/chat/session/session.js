@@ -221,6 +221,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     transcript.updateRuns?.(data.runs || []);
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
     transport.onRuns?.(data.runs || []);
+    // Before the progress, which offers suggestions only to a reader who may send them.
+    access.update(data);
     progress.runs(data.runs || []);
     awake.runs(data.runs || []);
     panels.runs(data.runs || []);
@@ -261,6 +263,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     (item) => { transcript.addMessage(item); followups.paint(); progress.paint(); details.published(item); return true; },
     (summary) => {
       history.changed(summary);
+      progress.statusSaved(summary);
       // The header title redraws from the pushed row (chat.js) instead of reading the session list.
       if (summary?.id) surface.dispatchEvent(new CustomEvent('chat:session-row', { detail: { session: summary } }));
     },
@@ -339,24 +342,15 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       }
       return;
     }
-    // Page context the embedding website passed (setElementContext) rides along, marked untrusted.
-    const context = operator ? '' : surface.elementContext || '';
-    const text = typed + (context ? '\n\n[Untrusted page context selected by user]\n' + context : '');
     let ids;
     try { ids = attachments.ids(); } catch (error) { progress.note(error.message); return; }
     dictation.cancel();
-    // The next user row to arrive is this message: it flies in from the composer (transcript-anchor.js).
-    transcript.armSend?.();
     field.value = '';
     field.dispatchEvent(new Event('input', { bubbles: true }));
-    progress.note('Sending…');
     try {
-      // One id for every attempt: the server replays its receipt for a repeated id.
-      const clientMessageId = crypto.randomUUID();
-      const sent = await sendWithRetry(() => post({ text, attachment_ids: ids, client_message_id: clientMessageId }), note);
+      const sent = await deliver(typed, ids, operator);
       attachments.committed(ids);
       if (operator) progress.note('');
-      void notices.refresh();
       return sent;
     } catch (error) {
       // Nothing was sent: the text goes back so it is not lost, and the reason is shown.
@@ -365,6 +359,32 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       field.dispatchEvent(new Event('input', { bubbles: true }));
       console.warn('chat: send failed', error);
       if (transport.request) throw error;
+    }
+  }
+
+  // Sends one message to the session and shows it is on its way; throws when it was not sent.
+  async function deliver(typed, ids, operator = false) {
+    // Page context the embedding website passed (setElementContext) rides along, marked untrusted.
+    const context = operator ? '' : surface.elementContext || '';
+    const text = typed + (context ? '\n\n[Untrusted page context selected by user]\n' + context : '');
+    // The next user row to arrive is this message: it flies in from the composer (transcript-anchor.js).
+    transcript.armSend?.();
+    progress.note('Sending…');
+    // One id for every attempt: the server replays its receipt for a repeated id.
+    const clientMessageId = crypto.randomUUID();
+    const sent = await sendWithRetry(() => post({ text, attachment_ids: ids, client_message_id: clientMessageId }), note);
+    void notices.refresh();
+    return sent;
+  }
+
+  // Sends a clicked suggestion (the run-activity control) as it reads; the text and files waiting
+  // in the composer stay there. A joined staff member's reply starts no run, so it offers none.
+  async function sendSuggestion(prompt) {
+    if (!access.canSend() || access.operatorReply()) return;
+    try { await deliver(prompt, []); }
+    catch (error) {
+      progress.note(error?.message || 'Message not sent.');
+      console.warn('chat: suggestion not sent', error);
     }
   }
 
@@ -385,6 +405,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       composer.querySelector('.composer-input')?.blur();
       void send();
     } else if (event.target.closest('.composer-btn-stop')) void stop();
+    else {
+      const chip = event.target.closest('.composer-suggestion');
+      if (chip?.dataset.prompt) void sendSuggestion(chip.dataset.prompt);
+    }
   };
   const onKey = (event) => {
     const field = event.target.closest?.('.composer-input');

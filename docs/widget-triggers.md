@@ -126,7 +126,7 @@ open session in the browser (`webagent.site-chat.session`). The widget's `window
 or dark on its window and chat (`data-theme-mode`, which `web/shell/tokens.css` and the chat's
 `{light, dark}` config values honour), whatever the page's theme; `window.background` recolours its
 base as in the website widget; the column keeps the address bar, the chat toggle and the
-screen-wake control. Its closed launcher stands 84 px above the bottom edge (a bottom position;
+screen-wake control. Its closed launcher stands 120 px above the bottom edge (a bottom position;
 `body>.wa-chat-launcher` in `web/chat/widget/window.css`) so it never covers the chat column's
 Send and microphone buttons; a launcher the user dragged keeps its place. While a chat composer
 outside the corner chat holds a draft, the launcher is hidden, so a growing draft never runs under it. A run that ends while the window is closed rings the launcher as above.

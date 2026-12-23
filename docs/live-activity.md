@@ -94,10 +94,18 @@ while one is:
 Its visibility therefore follows its label (`.chat-progress.visible`), not `.session-live`.
 No other element reads `.chat-progress.visible` for activity.
 
-The bar is the `progress` control (`web/chat/controls/progress/`): `chat-footer.json` places it
-like any composer control (by default centred in the above band of the idle and primary stages),
-and `web/chat/session/progress.js` moves the note into that slot after each composer rebuild. A
-stage that does not place it shows no progress. While an approval card or server notice shows in
+The bar is the `progress` control (`web/chat/controls/progress/`), and `web/chat/session/progress.js`
+moves the note into its slot after each composer rebuild. `chat-footer.json` can place it like any
+composer control; by default it sits inside the **`run-activity`** control
+(`web/chat/controls/run-activity/`), centred in the above band of every stage. That control follows
+the session's last started run: its `states` setting maps `running`, `completed` and `failed`
+(which covers stopped runs) to the children shown then, `progress` and `suggestions`. Suggestions
+are up to three next prompts as chips: the ones the Run status model wrote after a completed run
+(`docs/context-assembly.md`), read as soon as the run's status is saved, or the fixed
+`failed_prompts` after a failed or stopped one. A click sends the chip's text at once and leaves
+the composer's own text and files alone; a reader who cannot send, or a joined
+staff member (whose reply starts no run), sees none. A stage that places
+neither control shows no progress. While an approval card or server notice shows in
 the composer's notices strip (`.chat-footer-notices`), the above band is hidden and the card takes
 its place; staged files sit inside the composer bar and leave the band shown.
 

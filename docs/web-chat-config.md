@@ -403,8 +403,9 @@ configurator page").
 ## Chips above the composer
 
 `chat-footer.json` owns a `chips` component (`components.chips: ["chips"]`): `chips.surface`
-paints the progress control's activity bar (`.chat-progress`, placed by the `progress` control
-in a stage's rows or bands), read from the mount's resolved footer by
+paints the progress note's activity bar (`.chat-progress`) and the suggestion chips
+(`.composer-suggestions`), placed by the `run-activity` or `progress` control in a stage's rows or
+bands (`docs/live-activity.md`), read from the mount's resolved footer by
 `web/chat/session/progress.js` and applied to buttons that arrive later too. Approval cards and
 server notices sit in the composer's notices strip (`.chat-footer-notices`, kept across composer
 rebuilds) and hide the above band while shown; staged files sit inside the composer bar. With no surface the

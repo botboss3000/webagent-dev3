@@ -257,8 +257,8 @@ pub mod controls {
     //! The loop calls gate behavior through these two integral modules.
     pub use super::closing::{
         agent_closing, closer_message, closer_prompt, closing_status, fallback_status,
-        parse_closer, read_closer, split_trailer, AgentClosing, CloserSettings, ClosingConfig,
-        FlagSource, FlagSpec, SYSTEM_FLAGS,
+        parse_closer, read_closer, read_suggestions, split_trailer, AgentClosing, CloserSettings,
+        ClosingConfig, FlagSource, FlagSpec, SYSTEM_FLAGS,
     };
     pub use super::initial::{
         agent_visibility, working_schema, working_text, AgentVisibility, PromotionMode,
@@ -515,6 +515,25 @@ mod closing {
         pub max_chars: usize,
     }
 
+    /// Next prompts the closer offers the user after a completed run: at most `max` (0 asks
+    /// for none), each about `target_words` words and cut at `max_chars`.
+    #[derive(Debug, Clone, Deserialize, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SuggestionLimits {
+        pub max: usize,
+        pub target_words: usize,
+        pub max_chars: usize,
+    }
+    impl Default for SuggestionLimits {
+        fn default() -> Self {
+            Self {
+                max: 3,
+                target_words: 4,
+                max_chars: 60,
+            }
+        }
+    }
+
     /// The closing turn: model calls allowed before the fallback status.
     #[derive(Debug, Clone, Deserialize, Serialize)]
     #[serde(deny_unknown_fields)]
@@ -538,6 +557,9 @@ mod closing {
         #[serde(default, rename = "tool_name", skip_serializing)]
         pub retired_tool_name: Option<String>,
         pub notification: NotificationLimits,
+        /// Missing in a config written before suggestions: three short ones.
+        #[serde(default)]
+        pub suggestions: SuggestionLimits,
         /// Flag shown when the closer gives no valid status within its attempts; `null`
         /// shows none.
         pub fallback_flag: Option<String>,
@@ -567,6 +589,12 @@ mod closing {
                 || !(20..=1000).contains(&self.notification.max_chars)
             {
                 bail!("closing notification limits are out of range");
+            }
+            if self.suggestions.max > 5
+                || !(1..=20).contains(&self.suggestions.target_words)
+                || !(10..=200).contains(&self.suggestions.max_chars)
+            {
+                bail!("closing suggestion limits are out of range");
             }
             if self.flags.is_empty() || self.flags.len() > 32 {
                 bail!("closing config needs 1 to 32 flags");
@@ -723,6 +751,17 @@ mod closing {
             }
             format.push("note: <the note>");
         }
+        let limits = &config.suggestions;
+        let suggest_format = format!("suggest: <a next prompt> (0 to {} lines)", limits.max);
+        if limits.max > 0 {
+            text.push_str(&format!(
+                "\n\nSuggestions: up to {} next prompts the user could send to continue, each \
+                 about {} words, written as the user would type them. Give none when there is \
+                 no clear next step.",
+                limits.max, limits.target_words
+            ));
+            format.push(&suggest_format);
+        }
         text.push_str("\n\nAnswer with exactly these lines and nothing else, and call no tool:\n");
         text.push_str(&format.join("\n"));
         if let Some(error) = error {
@@ -854,7 +893,8 @@ mod closing {
             .rfind(char::is_whitespace)
             .filter(|&at| at > 0)
             .map_or(head.as_str(), |at| &head[..at]);
-        let cut = cut.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-'));
+        let cut =
+            cut.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-'));
         format!("{cut}…")
     }
 
@@ -865,7 +905,10 @@ mod closing {
     pub fn read_closer(
         text: &str,
         config: &ClosingConfig,
-    ) -> (std::result::Result<String, String>, std::result::Result<String, String>) {
+    ) -> (
+        std::result::Result<String, String>,
+        std::result::Result<String, String>,
+    ) {
         let mark = |c: char| c.is_whitespace() || matches!(c, '*' | '`' | '"' | '-');
         let (mut flag, mut inline, mut note) = (None::<String>, None::<String>, None::<String>);
         for line in text.lines() {
@@ -904,6 +947,34 @@ mod closing {
         (flag, note)
     }
 
+    /// The closer's `suggest:` lines: distinct, non-empty, each cut by [`clip_note`] at the
+    /// configured length, at most the configured number.
+    pub fn read_suggestions(text: &str, config: &ClosingConfig) -> Vec<String> {
+        let limits = &config.suggestions;
+        let mark = |c: char| c.is_whitespace() || matches!(c, '*' | '`' | '"' | '-');
+        let mut found: Vec<String> = Vec::new();
+        for line in text.lines() {
+            let Some((key, value)) = line.trim_matches(mark).split_once(':') else {
+                continue;
+            };
+            if !matches!(
+                key.trim_matches(mark).to_ascii_lowercase().as_str(),
+                "suggest" | "suggestion"
+            ) {
+                continue;
+            }
+            let value = value.trim_matches(mark);
+            if value.is_empty() || value.chars().any(char::is_control) {
+                continue;
+            }
+            let value = clip_note(value, limits.max_chars);
+            if found.len() < limits.max && !found.contains(&value) {
+                found.push(value);
+            }
+        }
+        found
+    }
+
     /// The status recorded when the closer gives none: the configured fallback flag, only for
     /// agents that require a flag.
     pub fn fallback_status(config: &ClosingConfig, settings: &AgentClosing) -> Value {
@@ -921,6 +992,29 @@ mod closing {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn suggestions_are_asked_for_and_read_up_to_the_limit() {
+            let config = crate::gates::closing_config().unwrap();
+            let all = AgentClosing::default();
+            let message = closer_message("P", &config, &all, None);
+            assert!(message.contains("suggest: <a next prompt>"), "{message}");
+            let found = read_suggestions(
+                "flag: complete\nnote: Done\nsuggest: Run the tests\n- **suggest:** Ship it\n\
+                 suggest: Run the tests\nsuggest:   \nsuggest: Add docs\nsuggest: One more",
+                &config,
+            );
+            assert_eq!(found, ["Run the tests", "Ship it", "Add docs"]);
+            let long = format!("suggest: {}", "word ".repeat(40));
+            let cut = read_suggestions(&long, &config);
+            assert!(cut[0].chars().count() <= config.suggestions.max_chars);
+            let mut none = config.clone();
+            none.suggestions.max = 0;
+            assert!(!closer_message("P", &none, &all, None).contains("suggest:"));
+            assert!(read_suggestions("suggest: Go", &none).is_empty());
+            let mut bad = config.clone();
+            bad.suggestions.max = 9;
+            assert!(bad.validate().is_err());
+        }
         #[test]
         fn a_reply_trailer_gives_the_status_and_is_removed() {
             let config = crate::gates::closing_config().unwrap();
@@ -1098,7 +1192,11 @@ mod closing {
             assert!(combined.contains("- waiting: you are waiting on background work"));
             assert!(!combined.contains("unflagged"));
             assert!(combined.contains("Name the next step"));
-            assert!(combined.ends_with("flag: <one flag key>\nnote: <the note>"));
+            assert!(combined.contains("flag: <one flag key>\nnote: <the note>"));
+            assert!(
+                combined.ends_with("suggest: <a next prompt> (0 to 3 lines)"),
+                "{combined}"
+            );
             let retry = closer_message(&prompt, &config, &settings, Some("flag is missing"));
             assert!(retry.ends_with("Your previous answer was invalid: flag is missing."));
             assert!(AgentClosing {
@@ -1138,12 +1236,20 @@ mod closing {
         #[test]
         fn each_half_of_a_run_status_answer_is_read_on_its_own() {
             let config = crate::gates::closing_config().unwrap();
-            let (flag, note) =
-                read_closer("Here is what you wanted\nnote: Tests pass\nflag: complete", &config);
-            assert_eq!((flag.unwrap(), note.unwrap()), ("complete".into(), "Tests pass".into()));
+            let (flag, note) = read_closer(
+                "Here is what you wanted\nnote: Tests pass\nflag: complete",
+                &config,
+            );
+            assert_eq!(
+                (flag.unwrap(), note.unwrap()),
+                ("complete".into(), "Tests pass".into())
+            );
             // A flag on the note's line ends the note and counts as the flag.
             let (flag, note) = read_closer("note: All done. flag: complete", &config);
-            assert_eq!((flag.unwrap(), note.unwrap()), ("complete".into(), "All done.".into()));
+            assert_eq!(
+                (flag.unwrap(), note.unwrap()),
+                ("complete".into(), "All done.".into())
+            );
             // A bad flag keeps a good note, and a missing note keeps a good flag.
             let (flag, note) = read_closer("flag: done\nnote: Shipped", &config);
             assert!(flag.is_err());
@@ -1155,7 +1261,10 @@ mod closing {
         #[test]
         fn a_long_note_is_cut_at_a_word_with_an_ellipsis() {
             assert_eq!(clip_note("Short note", 20), "Short note");
-            assert_eq!(clip_note("Deploy finished, checks pass now", 20), "Deploy finished…");
+            assert_eq!(
+                clip_note("Deploy finished, checks pass now", 20),
+                "Deploy finished…"
+            );
             assert!(clip_note(&"word ".repeat(40), 100).chars().count() <= 100);
         }
     }

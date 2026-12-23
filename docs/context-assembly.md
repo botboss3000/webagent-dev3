@@ -150,8 +150,8 @@ not delivered to the agent as a row; the step line of the next call shows only s
 still open, and the snapshot shows the closed section after its next rebuild.
 
 **Turn-end check.** Before that, a reply that would leave a step open or in progress (or,
-after `steps_after_calls` tool calls of work, an open section with no steps) and whose run
-status names no blocker (`needs_input`, `waiting`, `failed`) does not end the turn: it stays
+after `steps_after_calls` tool calls of work, an open section with no steps) and that names no
+blocker (`docs/task-progress.md`) does not end the turn: it stays
 shown as the run's live message and the next call's per-step guidance message carries
 `turn_end_nudge` after the step line (`run["task_nudge"]`, cleared when the model answers).
 At most `turn_end_nudges` per turn (Task Progress setting, default 2); then the turn ends and
@@ -270,6 +270,15 @@ status still writes that fallback, with a `closing:` activity row naming the err
 pending-note marker always clears. Failed, stopped and cancelled runs get their flag from code
 and make no call.
 
+The same call also asks for up to `suggestions.max` (3) `suggest:` lines: short next prompts
+(about `target_words` words, at most `max_chars`) the user could send. `read_suggestions` keeps
+them (deduplicated, clipped) in `closing.suggestions`; the run view and the chat's public run
+(`public_run`) carry them, and the `run-activity` control above the composer
+(`web/chat/controls/run-activity/`, placed by `config/web/chat/chat-footer.json`) shows them as
+one-click chips after a completed run. Failed or stopped runs show its fixed `failed_prompts`
+(Retry, Continue) instead, with no model call. Suggestions exist only when
+the status call runs, so an agent with both the status flag and the note off gets none.
+
 The flag code can decide always wins (`code_flag`): an unanswered choice or form panel is
 `needs_input`, unfinished background work is `waiting`, task steps left are `incomplete`;
 the model's flag is then ignored (source `system`). Before publication the run saves
@@ -277,12 +286,12 @@ the model's flag is then ignored (source `system`). Before publication the run s
 `notification_pending: true`; the session list draws typing dots in place of the note and
 leaves the flag blank until one is set (`web/chat/controls/session-dropdown/row.js`).
 
-When the turn-end task check finds steps still open and no code signal settles it (running
-background work, task failures, an unanswered choice or form panel), it asks the status
-call before publication and its flag feeds the reminder hold (`closing_holds`); that status is
-then the run's and no second call is made. Otherwise the call runs once after publication.
-Either way `task_left_flag` turns `complete`/`unverified` into `incomplete` when task work is
-left after the last reminder.
+The status call runs once per run, after publication, for the reply that really ends it. A reply
+that leaves task steps open first goes through the turn-end check (`docs/task-progress.md`), whose
+flag check asks for a flag alone: the Decision default model answers one fixed question
+(`runtime/turn_flag.rs`), else the Run status model answers a flag-only status call. A reply that
+gets a reminder therefore has no note or suggestions of its own. `task_left_flag` turns
+`complete`/`unverified` into `incomplete` when task work is left after the last reminder.
 
 A model can still end a reply with `flag:`/`note:` lines (copied from old guidance or a test
 log). `reply_trailer` cuts such a trailing block from every final reply; it never sets the

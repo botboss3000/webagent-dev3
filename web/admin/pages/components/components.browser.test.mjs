@@ -241,14 +241,14 @@ test('the Components page opens each category as its own subpage', async () => {
       await open('chat-panels', '.gallery-panel[data-panel="mini-transcript"]');
       const panels = await page.$$eval('.spl-detail-body .gallery-panel', (nodes) => nodes.map((node) => ({
         id: node.dataset.panel,
-        drawn: !!node.querySelector('.chat-action, .chat-activity-panel, .v2-activity-group, .v2-activity-body'),
+        drawn: !!node.querySelector('.chat-action, .chat-activity-panel, .v2-activity-group, .v2-activity-body, .composer-suggestion'),
         text: node.textContent,
       })));
       assert.deepEqual(panels.map((panel) => panel.id), [
         'credential', 'credential-saved', 'access', 'access-revoke', 'access-removed', 'site',
         'tool-approval', 'messaging-approval', 'run-waiting', 'send-error',
         'choice', 'choice-answered', 'form', 'form-paged', 'form-answered', 'form-dismissed', 'status', 'todo',
-        'activity', 'activity-group', 'activity-group-open', 'mini-transcript',
+        'activity', 'run-activity', 'activity-group', 'activity-group-open', 'mini-transcript',
       ], `every panel variant is in the third subpage at ${width}px`);
       for (const panel of panels) assert.ok(panel.drawn && !/needs the running chat/.test(panel.text), `${panel.id} draws`);
       await back();

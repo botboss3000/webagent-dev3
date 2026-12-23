@@ -8,7 +8,7 @@ import {lookCard} from '../settings-look/settings-look.js';
 // System slots: role key, title, hint, the capability a model needs.
 export const SYSTEM_SLOTS = [
   ['session_naming', 'Session naming', 'Names new chats.', 'text'],
-  ['run_status', 'Run status', 'Writes the flag and note a finished run leaves.', 'text'],
+  ['run_status', 'Run status', 'Writes the flag, note and next-prompt suggestions a finished run leaves.', 'text'],
   ['decision', 'Critical tool guard', 'Checks critical tool calls before they run. With no Decision default, the System default checks them.', 'decision'],
   ['scout', 'Scout', 'Picks the parts of a large file, search or log the agent asked about. Decision models only.', 'decision'],
   ['helper', 'Helper', 'Writes short Scout summaries with line references.', 'text'],
