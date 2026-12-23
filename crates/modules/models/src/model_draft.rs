@@ -2,6 +2,7 @@
 //! concurrent managers. Runs keep reading the live roster and thresholds until Publish.
 use crate::compaction::{
     limits, AgentCompaction, AppDefaults, Limits, ModelCompaction, ModelDraft, ModelWindow,
+    Problem, ProblemKind,
 };
 use crate::model_selection::{AgentModels, Catalog, ModelRole, RoleAssignment};
 use crate::platform_catalog::{Entry, Snapshot};
@@ -68,6 +69,51 @@ pub fn catalog_source<'a>(
 ) -> Option<&'a Entry> {
     let pin = catalog.platform_sources.get(id)?;
     published?.entries.get(&pin.entry.id)
+}
+
+/// Why the catalog write would refuse the draft's new uses of models for `agent` (#435): each
+/// model it adds to the roster and each model of a changed role appointment (even one already
+/// on the published roster), through the write's own check (`grant_failure`). One problem per
+/// model, naming which check failed and nothing about other owners or connections. A model
+/// kept on the published roster in an unchanged role stays even after a grant is revoked, as
+/// the write allows.
+#[must_use]
+pub fn grant_problems(catalog: &Catalog, agent: &str, roster: &AgentModels) -> Vec<Problem> {
+    use crate::model_selection::grant_failure;
+    let published = catalog.agent_models.get(agent);
+    let mut problems = Vec::new();
+    let mut named = std::collections::BTreeSet::new();
+    for id in &roster.entry_ids {
+        if published.is_some_and(|old| old.entry_ids.contains(id)) {
+            continue;
+        }
+        if let Some(failure) = grant_failure(catalog, agent, id, None) {
+            named.insert(id.clone());
+            problems.push(Problem::new(
+                ProblemKind::NotGranted,
+                Some(id),
+                failure.problem().into(),
+            ));
+        }
+    }
+    // A changed role appointment is a new use even of a model already on the roster (the
+    // catalog write checks it the same way); one problem per model.
+    for (role, appointment) in &roster.roles {
+        if published.and_then(|old| old.roles.get(role)) == Some(appointment)
+            || named.contains(&appointment.entry_id)
+        {
+            continue;
+        }
+        if let Some(failure) = grant_failure(catalog, agent, &appointment.entry_id, Some(*role)) {
+            named.insert(appointment.entry_id.clone());
+            problems.push(Problem::new(
+                ProblemKind::NotGranted,
+                Some(&appointment.entry_id),
+                failure.problem().into(),
+            ));
+        }
+    }
+    problems
 }
 
 /// `catalog` with the draft's entry details applied (entries it does not hold are skipped),
@@ -403,6 +449,90 @@ mod tests {
             "allowed_agents":["agent"],"revision":1}),
         )
         .unwrap()
+    }
+
+    /// #435: each model the draft adds is checked like the catalog write checks it, naming
+    /// which grant is missing; a model already on the published roster is left alone.
+    #[test]
+    fn grant_problems_name_the_missing_grant() {
+        let mut catalog = Catalog::default();
+        for (id, granted) in [("ok", true), ("bare", false), ("cut", true), ("old", false)] {
+            let mut e = entry(id, &["text"]);
+            e.connection_id = id.into();
+            if !granted {
+                e.allowed_agents.clear();
+            }
+            catalog.entries.insert(id.into(), e);
+            let connection: crate::model_selection::Connection =
+                serde_json::from_value(serde_json::json!({"id":id,"owner_id":"owner",
+                "transport":"openai_subscription","credential_ref":"credential:x",
+                "allowed_agents":["agent"],"revision":1,"revoked":id == "cut"}))
+                .unwrap();
+            catalog.connections.insert(id.into(), connection);
+        }
+        let roster = |ids: &[&str]| -> AgentModels {
+            serde_json::from_value(serde_json::json!({"agent_id":"agent","owner_id":"owner",
+                "entry_ids":ids,"roles":{},"revision":1}))
+            .unwrap()
+        };
+        catalog
+            .agent_models
+            .insert("agent".into(), roster(&["old"]));
+        let found = grant_problems(
+            &catalog,
+            "agent",
+            &roster(&["old", "ok", "bare", "cut", "gone"]),
+        );
+        let named: Vec<(&str, &str)> = found
+            .iter()
+            .map(|p| (p.entry_id.as_deref().unwrap(), p.message.as_str()))
+            .collect();
+        assert_eq!(named.len(), 3, "{named:?}");
+        assert!(named[0].0 == "bare" && named[0].1.contains("not granted to this agent"));
+        assert!(named[1].0 == "cut" && named[1].1.contains("revoked"));
+        assert!(named[2].0 == "gone" && named[2].1.contains("not in the catalog"));
+        assert!(found.iter().all(|p| p.kind == ProblemKind::NotGranted));
+        assert!(
+            named[0].1.contains("My models"),
+            "a step an owner can take: {named:?}"
+        );
+        // A model already on the published roster, its connection revoked, newly appointed to
+        // a role: named once, though it was on the roster.
+        catalog
+            .entries
+            .get_mut("old")
+            .unwrap()
+            .allowed_agents
+            .insert("agent".into());
+        catalog.connections.get_mut("old").unwrap().revoked = true;
+        let mut appointed = roster(&["old"]);
+        appointed
+            .roles
+            .insert(ModelRole::Standard, RoleAssignment::new("old"));
+        appointed
+            .roles
+            .insert(ModelRole::SystemDefault, RoleAssignment::new("old"));
+        let found = grant_problems(&catalog, "agent", &appointed);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].entry_id.as_deref(), Some("old"));
+        assert!(found[0].message.contains("revoked"));
+        // An unchanged appointment is left alone, as the write leaves it.
+        catalog
+            .agent_models
+            .insert("agent".into(), appointed.clone());
+        assert!(grant_problems(&catalog, "agent", &appointed).is_empty());
+        // A connection not granted to the agent is named as such.
+        catalog
+            .connections
+            .get_mut("ok")
+            .unwrap()
+            .allowed_agents
+            .clear();
+        let found = grant_problems(&catalog, "agent", &roster(&["old", "ok"]));
+        assert!(
+            found[0].message.contains("connection is not granted"),
+            "{found:?}"
+        );
     }
 
     #[test]

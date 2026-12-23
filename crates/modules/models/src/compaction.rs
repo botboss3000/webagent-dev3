@@ -491,6 +491,9 @@ pub enum ProblemKind {
     FixedContextTooLarge,
     /// A row's trigger, ceiling and output do not fit together.
     RowLimits,
+    /// A model new to the roster is not granted to this agent, or its connection is revoked
+    /// (#435): the catalog write would refuse it.
+    NotGranted,
 }
 
 /// One reason a draft cannot be published, shown as a warning while drafting.
@@ -504,7 +507,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn new(kind: ProblemKind, entry_id: Option<&str>, message: String) -> Self {
+    pub(crate) fn new(kind: ProblemKind, entry_id: Option<&str>, message: String) -> Self {
         Self {
             kind,
             entry_id: entry_id.map(str::to_owned),

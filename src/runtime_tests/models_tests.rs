@@ -1,8 +1,8 @@
 //! Runtime acceptance tests: Model selection, catalogs, providers, failover and provider recovery.
+use super::*;
 use crate::account_catalog::AccountModelsStoreExt;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::platform_catalog::PlatformModelsStoreExt;
-use super::*;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::AccountsInit;
@@ -1682,4 +1682,160 @@ async fn my_models_are_managed_by_their_owner_only_without_an_agent() {
         assert!(!roster.entry_ids.contains(&"one".to_owned()));
         assert!(roster.roles.values().all(|r| r.entry_id != "one"));
     }
+}
+
+#[tokio::test]
+// #435: an ordinary owner adding a model to its own agent's roster without its connection's
+// grant is told which check failed, both by the draft check and by the catalog write; once
+// granted, the write goes through.
+async fn an_ordinary_owner_learns_which_grant_a_new_roster_model_lacks() {
+    use crate::agent_storage::AgentStorageStoreExt;
+    use model_selection::*;
+    use std::collections::{BTreeMap, BTreeSet};
+    use webagent_accounts_host::AccountsStore;
+    let (_root, app) = fixture().await;
+    let owner = app
+        .store
+        .create_user_account("grant_owner", concat!("fixture-only-", "pass", "word-hash"))
+        .await
+        .unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.store
+        .update_account_access(&owner, 1, crate::access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    let agent_pool = crate::agent_storage::open_agent_pool(&app.store.root, "agent-m")
+        .await
+        .unwrap();
+    let metadata = json!({"owner_id":owner,"ability_modes":{},"skill_modes":{},
+        "tool_modes":{},"ability_revision":0});
+    sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('agent-m','Agent M','','openai_subscription','fixture','active',?,1,0,0)")
+        .bind(app.store.seal(&metadata).unwrap())
+        .execute(&agent_pool)
+        .await
+        .unwrap();
+    agent_pool.close().await;
+    app.store.register_agent("agent-m", &owner).await.unwrap();
+    app.store
+        .set_agent_membership(&owner, "agent-m", crate::access::Relationship::Owner, 0)
+        .await
+        .unwrap();
+    app.store
+        .put_model_credential(
+            &owner,
+            "credential:m",
+            &json!({"access_token":"token-m","expires_at":now()+3600}),
+        )
+        .await
+        .unwrap();
+    let mut catalog = app.store.model_catalog_of(&owner).await.unwrap();
+    catalog.connections.insert(
+        "m".into(),
+        Connection {
+            id: "m".into(),
+            owner_id: owner.clone(),
+            transport: Transport::OpenaiSubscription,
+            credential_ref: "credential:m".into(),
+            allowed_agents: BTreeSet::new(),
+            revision: 1,
+            revoked: false,
+        },
+    );
+    catalog.entries.insert(
+        "m".into(),
+        ModelEntry {
+            id: "m".into(),
+            owner_id: owner.clone(),
+            connection_id: "m".into(),
+            upstream_model: "model-m".into(),
+            display_name: "model-m".into(),
+            capabilities: BTreeSet::from(["text".into()]),
+            allowed_agents: BTreeSet::from(["agent-m".into()]),
+            bridge_clients: Vec::new(),
+            bridge_route: None,
+            auto_resume_on_usage_reset: false,
+            revision: 1,
+        },
+    );
+    let roster = AgentModels {
+        retired_limits: Default::default(),
+        efforts: BTreeMap::new(),
+        agent_id: "agent-m".into(),
+        owner_id: owner.clone(),
+        entry_ids: vec!["m".into()],
+        revision: 1,
+        roles: BTreeMap::from([(ModelRole::Standard, RoleAssignment::new("m"))]),
+        mode_models: Default::default(),
+        compaction: BTreeMap::new(),
+        aliases: BTreeMap::new(),
+    };
+    // The draft check names the missing grant before any write.
+    let problems = webagent_models::model_draft::grant_problems(&catalog, "agent-m", &roster);
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].entry_id.as_deref(), Some("m"));
+    assert!(problems[0].message.contains("connection is not granted"));
+    assert!(!problems[0].message.contains(&owner));
+    catalog.agent_models.insert("agent-m".into(), roster);
+    let refused = app
+        .store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap_err();
+    let reason = webagent_models::model_selection::refusal_reason(&refused).unwrap();
+    assert!(
+        reason.ends_with("the model's connection is not granted to the agent"),
+        "{reason}"
+    );
+    catalog
+        .connections
+        .get_mut("m")
+        .unwrap()
+        .allowed_agents
+        .insert("agent-m".into());
+    let saved = app
+        .store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
+    assert!(webagent_models::model_draft::grant_problems(
+        &saved,
+        "agent-m",
+        &saved.agent_models["agent-m"]
+    )
+    .is_empty());
+    // #435 audit: the model stays on the roster after its connection is revoked (the write
+    // allows that), but appointing it to another role is a new use, refused by name.
+    let mut catalog = saved;
+    catalog.connections.get_mut("m").unwrap().revoked = true;
+    let catalog = app
+        .store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
+    let mut appointed = catalog.clone();
+    appointed
+        .agent_models
+        .get_mut("agent-m")
+        .unwrap()
+        .roles
+        .insert(ModelRole::SystemDefault, RoleAssignment::new("m"));
+    let problems = webagent_models::model_draft::grant_problems(
+        &catalog,
+        "agent-m",
+        &appointed.agent_models["agent-m"],
+    );
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].message.contains("revoked"));
+    let refused = app
+        .store
+        .save_model_catalog(&appointed, appointed.revision)
+        .await
+        .unwrap_err();
+    let reason = webagent_models::model_selection::refusal_reason(&refused).unwrap();
+    assert_eq!(
+        reason,
+        "Role appointment is not authorized: the model's connection is revoked"
+    );
 }

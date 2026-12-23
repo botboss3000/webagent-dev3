@@ -8,7 +8,8 @@
         "type": "string"
       },
       "query": {
-        "type": "string"
+        "type": "string",
+        "maxLength": 200
       },
       "find": {
         "type": "boolean"
@@ -17,7 +18,8 @@
         "type": "boolean"
       },
       "file_glob": {
-        "type": "string"
+        "type": "string",
+        "maxLength": 200
       },
       "comments_only": {
         "type": "boolean"

@@ -2534,19 +2534,35 @@ fn search(
         flag("find"),
     )
     else {
+        // #449: name each wrong option and why, so the next call is the corrected one.
+        let kind = |value: &Value| match value {
+            Value::String(_) => "text",
+            Value::Array(_) => "a list",
+            Value::Object(_) => "an object",
+            Value::Number(_) => "a number",
+            Value::Bool(_) => "true or false",
+            Value::Null => "null",
+        };
         let bad = ["query", "file_glob"]
             .into_iter()
             .filter(|key| text(key).is_none())
+            .map(|key| match args.get(key) {
+                Some(Value::String(long)) => format!(
+                    "{key} is {} characters, at most 200 (search for fewer alternatives per call)",
+                    long.chars().count()
+                ),
+                Some(other) => format!("{key} must be text, not {}", kind(other)),
+                None => format!("{key} must be text"),
+            })
             .chain(
                 ["regex", "comments_only", "names_only", "find"]
                     .into_iter()
-                    .filter(|key| flag(key).is_none()),
+                    .filter(|key| flag(key).is_none())
+                    .map(|key| format!("{key} must be true or false")),
             )
             .collect::<Vec<_>>()
-            .join(", ");
-        return Err(rejected(&format!(
-            "invalid search options: {bad} (text up to 200 characters; flags true or false)"
-        )));
+            .join("; ");
+        return Err(rejected(&format!("invalid search options: {bad}")));
     };
     // Agents write `a|b` meaning alternation and forget `regex`; a literal pipe search is rare.
     let regex = regex || query.contains('|');

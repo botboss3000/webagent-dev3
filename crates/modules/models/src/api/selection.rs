@@ -388,8 +388,15 @@ pub async fn save_catalog<C: RuntimeStorage>(
         .store
         .save_owner_catalog(&caller.user_id, &next, input.revision)
         .await
-        .map_err(|_| {
-            super::bad("Catalog update rejected: check roster, roles, grants and revisions")
+        .map_err(|error| {
+            // Name the check that failed when it is a fixed refusal (#435); anything else
+            // stays the general answer.
+            match crate::model_selection::refusal_reason(&error) {
+                Some(reason) => super::bad(&format!("Catalog update rejected: {reason}")),
+                None => {
+                    super::bad("Catalog update rejected: check roster, roles, grants and revisions")
+                }
+            }
         })?;
     Ok(saved)
 }

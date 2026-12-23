@@ -10,6 +10,8 @@
 | Every caller of a changed tool, argument or function | `query` and `regex: true` (e.g. `\b(old_name|new_name)\b`) with no `path`, then `file_glob` per area; list the files in your plan |
 | Your own broker draft | `broker_id` and `query`, optionally `path`, `regex`, `file_glob` and `full_lines` |
 
+`query` and `file_glob` are text of at most 200 characters (120 in a broker draft). For many alternatives, run several searches with a few each instead of one long `a|b|c|…`. On published source a refusal names the option and the limit; a broker draft refuses a longer query as "bounded task search required".
+
 - `find` returns the best-matching named blocks as `path:start-end  name`, each with one line from the comment above it. Read the best one or two with `file_read` offset and limit before searching again: the answer is often already in the list. `find` can miss a string inside a long block, so use a literal query for exact text.
 - A match line names its enclosing block and line range (`⟨#chat-pill-stats-strip 165-174⟩`): read that range instead of a wide page.
 - `find` scores each named block (function, type, CSS rule, heading) on its name, the comment above it and its first lines, then a model reranks the best; describe the behaviour in the comment's words. A literal or regex search matches raw text, comments included.

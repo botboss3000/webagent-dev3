@@ -7,6 +7,111 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_CANDIDATES: usize = 8;
 
+/// The start of the refusal for a model added to a roster without its grants (#435).
+pub const NOT_AUTHORIZED: &str = "New roster entry is not authorized";
+/// Start of a catalog write's refusal for a newly appointed role model (#435 audit).
+pub const ROLE_NOT_AUTHORIZED: &str = "Role appointment is not authorized";
+
+/// Why an agent may not newly use a catalog model (#435): the one check both the catalog
+/// write and the draft check make, so Publish never refuses what the draft did not name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrantFailure {
+    Missing,
+    ModelNotGranted,
+    ConnectionNotGranted,
+    ConnectionRevoked,
+    LacksCapability,
+}
+
+impl GrantFailure {
+    /// The fixed write refusal after its prefix: names the check, holds no ids or names.
+    #[must_use]
+    pub const fn refusal(self) -> &'static str {
+        match self {
+            Self::Missing => "the model is not in the catalog",
+            Self::ModelNotGranted => "the model is not granted to the agent",
+            Self::ConnectionNotGranted => "the model's connection is not granted to the agent",
+            Self::ConnectionRevoked => "the model's connection is revoked",
+            Self::LacksCapability => "the model lacks the role's capability",
+        }
+    }
+
+    /// The draft check's text, with a step an ordinary owner can take.
+    #[must_use]
+    pub const fn problem(self) -> &'static str {
+        match self {
+            Self::Missing => "This model is not in the catalog this agent can use",
+            Self::ModelNotGranted => {
+                "This model is not granted to this agent: add it from My models on this agent's \
+                 Model page"
+            }
+            Self::ConnectionNotGranted => {
+                "This model's connection is not granted to this agent: add the model from My \
+                 models on this agent's Model page"
+            }
+            Self::ConnectionRevoked => {
+                "This model's connection is revoked: choose another model or restore the connection"
+            }
+            Self::LacksCapability => "This model cannot serve this role: choose another model",
+        }
+    }
+}
+
+/// The first grant check `agent` fails for catalog model `entry_id` (and `role`'s capability,
+/// when given); `None` when it may use it.
+#[must_use]
+pub fn grant_failure(
+    catalog: &Catalog,
+    agent: &str,
+    entry_id: &str,
+    role: Option<ModelRole>,
+) -> Option<GrantFailure> {
+    let Some(entry) = catalog.entries.get(entry_id) else {
+        return Some(GrantFailure::Missing);
+    };
+    let connection = catalog.connections.get(&entry.connection_id);
+    if !entry.allowed_agents.contains(agent) {
+        Some(GrantFailure::ModelNotGranted)
+    } else if connection.is_none_or(|c| !c.allowed_agents.contains(agent)) {
+        Some(GrantFailure::ConnectionNotGranted)
+    } else if connection.is_some_and(|c| c.revoked) {
+        Some(GrantFailure::ConnectionRevoked)
+    } else if role.is_some_and(|role| !role.supported_by(entry)) {
+        Some(GrantFailure::LacksCapability)
+    } else {
+        None
+    }
+}
+
+/// The fixed refusals a catalog write gives for a request it cannot accept. They name the
+/// failed check and hold no ids, names or values, so [`refusal_reason`] may show them.
+const FIXED_REFUSALS: [&str; 9] = [
+    NOT_AUTHORIZED,
+    ROLE_NOT_AUTHORIZED,
+    // `validate`, before the grant checks: a role model off the roster or without the role's
+    // capability (#435 review).
+    "Role entry is outside roster or lacks required capability",
+    "Model catalog revision changed",
+    "Model record ownership or revision changed",
+    "New model record revision must be one",
+    "Model record revision exhausted",
+    "Model catalog revision exhausted",
+    "Guard model required",
+];
+
+/// The text of a catalog write's refusal when it is one of the fixed ones (a role's
+/// "<Role> model required" included); `None` for anything else, such as a storage error.
+#[must_use]
+pub fn refusal_reason(error: &anyhow::Error) -> Option<String> {
+    let text = error.to_string();
+    let fixed = FIXED_REFUSALS.iter().any(|start| text.starts_with(start))
+        // `resolve_role`'s "<Role label> model required": a fixed label, never a name.
+        || (text.ends_with(" model required")
+            && text.len() <= 40
+            && !text.chars().any(|c| c.is_ascii_digit()));
+    fixed.then_some(text)
+}
+
 /// One atomic catalog snapshot. Credentials are stored separately in encrypted docs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -425,18 +530,20 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             let previous_roster = previous.agent_models.get(id);
             for entry_id in &roster.entry_ids {
                 if previous_roster.is_none_or(|old| !old.entry_ids.contains(entry_id)) {
-                    let entry = &saved.entries[entry_id];
-                    let connection = &saved.connections[&entry.connection_id];
-                    if connection.revoked
-                        || !entry.allowed_agents.contains(id)
-                        || !connection.allowed_agents.contains(id)
-                    {
-                        bail!("New roster entry is not authorized");
+                    // Fixed texts naming the failed check (#435); no ids or names.
+                    if let Some(failure) = grant_failure(&saved, id, entry_id, None) {
+                        bail!("{NOT_AUTHORIZED}: {}", failure.refusal());
                     }
                 }
             }
             for (role, appointment) in &roster.roles {
                 if previous_roster.and_then(|old| old.roles.get(role)) != Some(appointment) {
+                    // A changed appointment is a new use even of a model already on the roster.
+                    if let Some(failure) =
+                        grant_failure(&saved, id, &appointment.entry_id, Some(*role))
+                    {
+                        bail!("{ROLE_NOT_AUTHORIZED}: {}", failure.refusal());
+                    }
                     saved.resolve_role(id, *role)?;
                 }
             }
@@ -1019,6 +1126,35 @@ impl FailoverState {
 
 #[cfg(test)]
 mod tests {
+    /// #435: every refusal built from a `GrantFailure` is one `refusal_reason` shows.
+    #[test]
+    fn grant_refusals_are_shown_by_name() {
+        use super::{GrantFailure::*, NOT_AUTHORIZED, ROLE_NOT_AUTHORIZED};
+        for failure in [
+            Missing,
+            ModelNotGranted,
+            ConnectionNotGranted,
+            ConnectionRevoked,
+            LacksCapability,
+        ] {
+            for prefix in [NOT_AUTHORIZED, ROLE_NOT_AUTHORIZED] {
+                let text = format!("{prefix}: {}", failure.refusal());
+                assert_eq!(
+                    super::refusal_reason(&anyhow::anyhow!(text.clone())),
+                    Some(text)
+                );
+            }
+            assert!(
+                !failure.problem().contains("Model Catalog"),
+                "an owner's own step"
+            );
+        }
+        let capability = "Role entry is outside roster or lacks required capability";
+        assert_eq!(
+            super::refusal_reason(&anyhow::anyhow!(capability)),
+            Some(capability.to_owned())
+        );
+    }
     use super::*;
     use crate::backup_policy::BackupPolicy;
     use serde_json::json;

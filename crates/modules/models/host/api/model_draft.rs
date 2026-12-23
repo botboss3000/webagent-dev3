@@ -140,12 +140,10 @@ async fn problems(
     let catalog = model_draft::with_details(&live.view, draft);
     let windows = model_draft::windows(&catalog, &draft.roster, live.published.as_ref());
     let fixed = fixed_tokens(app, identity, agent).await?;
-    Ok(compaction::publish_problems(
-        draft,
-        &windows,
-        &app_defaults(&live.defaults),
-        fixed,
-    ))
+    let mut found =
+        compaction::publish_problems(draft, &windows, &app_defaults(&live.defaults), fixed);
+    found.extend(model_draft::grant_problems(&catalog, agent, &draft.roster));
+    Ok(found)
 }
 
 /// The Model page's draft view: the stored draft, or the live setup when none is stored, with
@@ -164,7 +162,8 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
     let windows = model_draft::windows(&catalog, &draft.roster, live.published.as_ref());
     let fixed = fixed_tokens(app, identity, agent).await?;
     let defaults = app_defaults(&live.defaults);
-    let problems = compaction::publish_problems(&draft, &windows, &defaults, fixed);
+    let mut problems = compaction::publish_problems(&draft, &windows, &defaults, fixed);
+    problems.extend(model_draft::grant_problems(&catalog, agent, &draft.roster));
     let mut models = serde_json::Map::new();
     for (id, window) in &windows {
         let limits = compaction::limits(
@@ -677,6 +676,48 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// #435 audit: a model already on the published roster whose connection was revoked,
+    /// newly appointed to a role. The draft view names the revoked connection and refuses
+    /// Publish, and Publish answers 422 with the same named check (not the general text).
+    #[tokio::test]
+    async fn a_role_given_a_model_with_a_revoked_connection_is_named_before_publish() {
+        let (_root, app) = fixture().await;
+        let mut catalog = windowed(&app).await;
+        assert!(
+            catalog.agent_models[AGENT]
+                .entry_ids
+                .contains(&"one".to_owned()),
+            "\"one\" is on the published roster"
+        );
+        let connection = catalog.entries["one"].connection_id.clone();
+        catalog.connections.get_mut(&connection).unwrap().revoked = true;
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        let view = get(&app).await;
+        let mut draft = view["draft"].clone();
+        draft["roster"]["roles"]["system_default"] = json!({"entry_id":"one"});
+        draft["roster"]["roles"]["compaction"] = json!({"entry_id":"one"});
+        let saved = put(&app, 0, &draft).await.unwrap();
+        assert_eq!(saved["can_publish"], false, "{saved}");
+        let named: Vec<&Value> = saved["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["kind"] == "not_granted")
+            .collect();
+        assert_eq!(named.len(), 1, "{saved}");
+        assert_eq!(named[0]["entry_id"], "one");
+        assert!(
+            named[0]["message"].as_str().unwrap().contains("revoked"),
+            "{saved}"
+        );
+        let ApiError(status, message) = send(&app, 1, publish_action).await.unwrap_err();
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(message.contains("connection is revoked"), "{message}");
     }
 
     /// One shared draft: edits stay out of the live roster until Publish, a stale revision is

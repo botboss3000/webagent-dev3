@@ -131,6 +131,18 @@ Model page shows them as warnings while drafting:
   row's own trigger ≤ fold point;
 - per model: fixed context (instructions, skills, tool schemas, measured) + verbatim tail
   + summary allowance + summary reserve + output reservation ≤ ceiling.
+- per model the draft newly uses (`model_draft::grant_problems`, #435): each model it adds to
+  the roster, and each model of a role appointment that differs from the published one (even
+  a model already on the roster): the model is in the catalog and granted to the agent, its
+  connection is granted to the agent and is not revoked, and for a role the model has the
+  role's capability. These are the catalog write's own checks (`model_selection::grant_failure`),
+  so Publish never refuses what the draft did not name. A model kept in an unchanged role stays
+  after a grant is revoked, as the write allows. One problem per model, naming the failed check
+  and a step the owner can take (add the model from My models on the agent's Model page),
+  nothing about other owners or connections. When a catalog write still refuses, its answer
+  names the failed check if it is one of the fixed refusals (`model_selection::refusal_reason`,
+  "New roster entry is not authorized: …" or "Role appointment is not authorized: …"), else
+  the general "Catalog update rejected: check roster, roles, grants and revisions".
 
 **Units: tokens on the Model page.** Every size an agent sets is in tokens: trigger,
 ceiling, output reservation, verbatim tail (percent of the ceiling and floor),

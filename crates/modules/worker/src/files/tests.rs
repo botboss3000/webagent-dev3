@@ -977,6 +977,30 @@ fn search_treats_null_options_as_absent_and_names_a_wrong_one() {
 }
 
 #[test]
+fn a_refused_search_option_names_what_was_wrong() {
+    // #449: agents sent queries over 200 characters and got no hint which option or why.
+    let fixture = fixture();
+    std::fs::create_dir_all(&fixture.workspace).expect("workspace");
+    std::fs::write(fixture.workspace.join("a.txt"), "needle\n").expect("file");
+    let path = fixture.workspace.to_string_lossy().to_string();
+    let long = "x|".repeat(150);
+    let refused = fixture
+        .call("file_search", json!({"path":path,"query":long}))
+        .to_string();
+    assert!(
+        refused.contains("query is 300 characters, at most 200"),
+        "{refused}"
+    );
+    let listed = fixture
+        .call("file_search", json!({"path":path,"query":["a","b"]}))
+        .to_string();
+    assert!(
+        listed.contains("query must be text, not a list"),
+        "{listed}"
+    );
+}
+
+#[test]
 fn cut_short_search_names_the_rest_and_the_next_call() {
     let fixture = fixture();
     for folder in ["a", "b", "c"] {
