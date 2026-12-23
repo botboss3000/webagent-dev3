@@ -227,6 +227,18 @@ class IncidentTests(unittest.TestCase):
         self.now[0]+=86401;fresh=self.log.sync_incidents([f])
         self.assertNotEqual(fresh,opened)
         self.assertEqual(self.log.incidents()["summary"]["repeats_by_rule"],{"wait_other":1})
+    def test_a_dismissed_incident_leaves_the_open_list_until_it_ends_or_happens_again(self):
+        f={"rule":"wait_other","key":"wait_other:t1","since":900.0,"summary":"waits","task":"t1","detail":{}}
+        [one]=self.log.sync_incidents([f])
+        self.assertEqual((self.log.dismiss([one,99]),self.log.dismiss([one])),([one],[]))
+        self.now[0]=1060;self.log.sync_incidents([f])
+        card=self.log.steward_card();self.assertEqual((card["open"],card["summary"]["open"]),([],0))
+        self.log.sync_incidents([{**f,"since":1050.0}])
+        self.assertEqual([i["id"]for i in self.log.steward_card()["open"]],[one])
+        self.log.dismiss([one]);self.log.sync_incidents([])
+        self.assertEqual(self.log.incident(one)["state"],"closed")
+        self.now[0]=1200;self.log.sync_incidents([f])
+        self.assertEqual([i["id"]for i in self.log.steward_card()["open"]],[one])
     def test_the_card_counts_waits_and_user_items_and_keeps_the_stewards_action(self):
         self.log.sync_incidents([{"rule":"needs_input","key":"needs_input:t1","since":400.0,"summary":"asks","task":"t1","waiting_on_user":True,"detail":{}},
                                  {"rule":"timer_missed","key":"timer_missed:x","since":900.0,"summary":"late","timer":"x","detail":{}}])
@@ -355,7 +367,7 @@ class StewardBrokerTests(unittest.TestCase):
             _save=lambda job:None,_save_work=lambda:None,_start_next=lambda:self.kicks.append(1),steward_inputs=lambda key:self.inputs[0],
             scheduler=types.SimpleNamespace(live=lambda key:True,store=types.SimpleNamespace(get=lambda key:{"epoch":3,"generation":5}),
                                             board=types.SimpleNamespace(call=lambda r:self.board.append(r)or{"id":"n1"})))
-        for name in ("log_event","steward_job","steward_policy","steward_detect","steward_action","check_key","steward_dropped",
+        for name in ("log_event","steward_job","steward_policy","steward_detect","steward_action","steward_dismiss","check_key","steward_dropped",
                      "steward_resubmit_check","steward_kick_queue","steward_fixes","steward_request"):
             setattr(b,name,getattr(host.Broker,name).__get__(b))
         self.b=b
@@ -367,6 +379,22 @@ class StewardBrokerTests(unittest.TestCase):
                          ("queued_idle","t1","Chat","s1",300))
         self.b.jobs["j1"]["status"]="completed";self.b.steward_detect(now=1060.0)
         self.assertEqual(self.b.events.incident(opened[0])["state"],"closed")
+    def test_a_revoked_job_that_ended_stale_is_finished(self):
+        self.b.jobs["j1"]={"job_id":"j1","ownership_id":"k"*64,"status":"running","revoked":True,"operation":"check","created_at":700.0}
+        [one]=self.b.steward_detect(now=1000.0)
+        self.b.jobs["j1"]["status"]="stale";self.b.steward_detect(now=1060.0)
+        self.assertEqual(self.b.events.incident(one)["state"],"closed")
+    def test_dismiss_needs_an_administrator_is_bounded_and_refreshes_the_page(self):
+        self.b.events.sync_incidents([{"rule":"wait_other","key":"wait_other:t%d"%n,"since":900.0,"summary":"waits","task":"t1","detail":{}}for n in(1,2)])
+        send=lambda trusted,args:self.b.steward_request("steward_dismiss",trusted,"page-ws",args)
+        with self.assertRaises(PermissionError):send({},{"incident_ids":[1]})
+        for bad in ({},{"incident_ids":[]},{"incident_ids":["1"]},{"incident_ids":[True]},{"incident_ids":[0]},
+                    {"incident_ids":[1]*101},{"incident_ids":[1],"all":True}):
+            with self.subTest(bad),self.assertRaises(ValueError):send({"administrator":True},bad)
+        self.assertEqual(send({"administrator":True},{"incident_ids":[1,2]}),{"cleared":[1,2]})
+        self.assertEqual((self.b.events.incidents()["incidents"],self.b._dashboard_changes),([],1))
+        self.assertEqual(self.b.events.read(kind="steward_action")["events"][0]["detail"],{"action":"dismiss","incident_ids":[1,2]})
+        self.assertEqual((send({"administrator":True},{"incident_ids":[1]}),self.b._dashboard_changes),({"cleared":[]},1))
     def test_a_steward_action_needs_an_administrator_notes_the_owner_and_is_logged(self):
         self.b.events.sync_incidents([{"rule":"wait_other","key":"wait_other:t1","since":900.0,"summary":"waits","task":"t1","detail":{}}])
         admin={"administrator":True,"session_name":"Steward"}

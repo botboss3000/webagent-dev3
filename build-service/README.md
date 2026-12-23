@@ -3029,7 +3029,10 @@ Build-slot and compile-token waits are never flagged. Incidents live in the same
 `events.sqlite` (`incidents` table), keyed by rule plus task (or timer, or session for an
 approval without a task): a finding for an open key updates it, one for a key closed within
 `reopen_window_seconds` (86400) reopens it and counts a repeat, otherwise a new incident
-opens; an open incident with no finding closes. Closed incidents are deleted with the
+opens; an open incident with no finding closes. `steward_dismiss` (administrators only;
+`incident_ids`, 1-100) takes open incidents off the open list and the Builds page: a dismissed
+one closes when its finding ends and shows again if a later occurrence of its key begins. A job
+that ended `stale` is finished, so a revoked one is not an incident. Closed incidents are deleted with the
 events after 30 days. `max_runs` and `retry_seconds` are read by steward runs (step 3, not
 built yet); until then `runs_active` is 0.
 

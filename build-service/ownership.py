@@ -701,7 +701,7 @@ SPOOL_KINDS={"install_requested","install_refused","install_merged","install_don
 SPOOL_NAME=re.compile(r"[0-9]{1,20}-[0-9a-f]{16}\.json")
 SPOOL_BYTES=65536
 EVENT_DETAIL_BYTES=16384
-TERMINAL_JOB={"completed","failed","cancelled","uncertain","interrupted"}
+TERMINAL_JOB={"completed","failed","cancelled","uncertain","interrupted","stale"}
 
 def job_snapshot(job):
     """The parts of a job record whose changes the event log reports."""
@@ -743,13 +743,14 @@ class EventLog:
               session_name TEXT,session_id TEXT,timer TEXT,state TEXT NOT NULL,since REAL NOT NULL,opened_at REAL NOT NULL,
               updated_at REAL NOT NULL,closed_at REAL,repeats INTEGER NOT NULL DEFAULT 0,summary TEXT NOT NULL,
               waiting_on_user INTEGER NOT NULL DEFAULT 0,detail TEXT NOT NULL,action TEXT,action_at REAL,
-              action_session_id TEXT,action_event INTEGER,fix_task TEXT,fix_at REAL,lost_seconds REAL NOT NULL DEFAULT 0);
+              action_session_id TEXT,action_event INTEGER,fix_task TEXT,fix_at REAL,lost_seconds REAL NOT NULL DEFAULT 0,
+              dismissed_at REAL);
             CREATE INDEX IF NOT EXISTS incidents_key ON incidents(key,state);
             CREATE INDEX IF NOT EXISTS incidents_state ON incidents(state,updated_at);
             """)
-            # Logs created before step 4 lack the fix and time-lost columns; add them in place, keeping every row.
+            # Logs created by an earlier broker lack the later columns; add them in place, keeping every row.
             have={r[1]for r in db.execute("PRAGMA table_info(incidents)")}
-            for name,kind in (("fix_task","TEXT"),("fix_at","REAL"),("lost_seconds","REAL NOT NULL DEFAULT 0")):
+            for name,kind in (("fix_task","TEXT"),("fix_at","REAL"),("lost_seconds","REAL NOT NULL DEFAULT 0"),("dismissed_at","REAL")):
                 if name not in have:db.execute("ALTER TABLE incidents ADD COLUMN "+name+" "+kind)
     def connect(self):
         """One bounded-wait connection per call; callers on several threads never share one."""
@@ -827,6 +828,7 @@ class EventLog:
     def sync_incidents(self,found,now=None,reopen_window=86400):
         """Match detector findings to incidents by key: an open incident of the key is updated, one closed within
         reopen_window reopens and counts a repeat, otherwise a new one opens; open incidents with no finding close.
+        A dismissed incident stays out of the open list until its finding ends or a later one of the same key begins.
         Returns the ids opened or reopened."""
         now=self.clock()if now is None else now;started=[]
         with self.connect()as db:
@@ -836,6 +838,8 @@ class EventLog:
                         int(bool(f.get("waiting_on_user"))),detail_text(f.get("detail")))
                 row=current.pop(f["key"],None)
                 if row is not None:
+                    if row["dismissed_at"]is not None and isinstance(f.get("since"),(int,float))and f["since"]>row["dismissed_at"]:
+                        db.execute("UPDATE incidents SET dismissed_at=NULL,since=? WHERE id=?",(f["since"],row["id"]))
                     db.execute("UPDATE incidents SET task=?,session_name=?,session_id=?,timer=?,summary=?,waiting_on_user=?,detail=?,"
                                "updated_at=? WHERE id=?",(*values,now,row["id"]));continue
                 since=f.get("since")if isinstance(f.get("since"),(int,float))else now
@@ -844,7 +848,7 @@ class EventLog:
                 if last is not None:
                     db.execute("UPDATE incidents SET state='open',closed_at=NULL,repeats=repeats+1,since=?,task=?,session_name=?,"
                                "session_id=?,timer=?,summary=?,waiting_on_user=?,detail=?,updated_at=?,action=NULL,action_at=NULL,"
-                               "action_session_id=NULL,action_event=NULL WHERE id=?",(since,*values,now,last["id"]))
+                               "action_session_id=NULL,action_event=NULL,dismissed_at=NULL WHERE id=?",(since,*values,now,last["id"]))
                     started.append(last["id"])
                 else:
                     started.append(db.execute("INSERT INTO incidents(key,rule,task,session_name,session_id,timer,summary,waiting_on_user,"
@@ -864,6 +868,11 @@ class EventLog:
                 db.execute("UPDATE incidents SET action=?,action_at=?,action_session_id=?,action_event=? WHERE id=?",
                            (str(text)[:500],self.clock(),session_id,event_id,incident_id))
         except sqlite3.Error:pass
+    def dismiss(self,incident_ids):
+        """Take open incidents off the open list; returns the ids it took off (closed, unknown or dismissed ones are skipped)."""
+        with self.connect()as db:
+            return [i for i in incident_ids if db.execute("UPDATE incidents SET dismissed_at=? WHERE id=? AND state='open' "
+                    "AND dismissed_at IS NULL",(self.clock(),i)).rowcount]
     def link_fix(self,incident_id,task):
         """Tie an incident to the broker task (by label) that fixes its cause; a reopened repeat keeps the link."""
         with self.connect()as db:db.execute("UPDATE incidents SET fix_task=?,fix_at=? WHERE id=?",(task,self.clock(),incident_id))
@@ -878,6 +887,7 @@ class EventLog:
             if value is not None and(not isinstance(value,str)or not 1<=len(value)<=200):raise ValueError(name+" must be a string of 1 to 200 characters")
         now=self.clock();where=[];values=[]
         if state!="all":where.append("state=?");values.append(state)
+        if state=="open":where.append("dismissed_at IS NULL")
         if since is not None:where.append("updated_at>=?");values.append(float(since))
         if rule is not None:where.append("rule=?");values.append(rule)
         if task is not None:where.append("task=?");values.append(task)
@@ -885,7 +895,7 @@ class EventLog:
         order="since ASC,id"if state=="open"else"updated_at DESC,id DESC"
         with self.connect()as db:
             rows=db.execute("SELECT * FROM incidents"+clause+" ORDER BY "+order+" LIMIT ? OFFSET ?",[*values,limit+1,offset]).fetchall()
-            waiting=db.execute("SELECT since,waiting_on_user FROM incidents WHERE state='open'").fetchall()
+            waiting=db.execute("SELECT since,waiting_on_user FROM incidents WHERE state='open' AND dismissed_at IS NULL").fetchall()
             repeats={r[0]:r[1]for r in db.execute("SELECT rule,SUM(repeats)FROM incidents GROUP BY rule HAVING SUM(repeats)>0")}
             history=None if state=="open"else[{"rule":r[0],"title":RULE_TITLES.get(r[0],r[0]),"incidents":r[1],"repeats":r[2],
                 "time_lost_seconds":round(r[3]or 0),"with_fix_task":r[4]}for r in db.execute(
@@ -940,7 +950,7 @@ def incident_view(row,now):
     end=row["closed_at"]or now
     return {"id":row["id"],"key":row["key"],"rule":row["rule"],"title":RULE_TITLES.get(row["rule"],row["rule"]),"task":row["task"],
             "task_session":row["session_name"],"task_session_id":row["session_id"],"timer":row["timer"],"state":row["state"],
-            "since":row["since"],"opened_at":row["opened_at"],"updated_at":row["updated_at"],"closed_at":row["closed_at"],
+            "since":row["since"],"opened_at":row["opened_at"],"updated_at":row["updated_at"],"closed_at":row["closed_at"],"dismissed_at":row["dismissed_at"],
             "waited_seconds":round(max(0,end-row["since"])),"repeats":row["repeats"],"summary":row["summary"],"cause":row["summary"],
             "waiting_on_user":bool(row["waiting_on_user"]),"detail":load_detail(row["detail"]),"steward_action":row["action"],
             "steward_action_at":row["action_at"],"steward_session_id":row["action_session_id"],

@@ -5913,6 +5913,20 @@ class Broker:
         self.events.note_action(incident_id,"%s: %s"%(args["action"],text[:300]),workspace,event)
         return {"recorded":event is not None,"event_id":event,**({"note_id":note_id}if note_id else{}),**({"job":job}if job else{})}
 
+    def steward_dismiss(self,trusted,workspace,args):
+        """The Builds page Clear buttons: take these open incidents off the Steward lane. It changes nothing about the job or
+        task; the incident closes when its cause ends, and a new occurrence shows again. Repeating a call clears nothing more."""
+        if not self.administrator(trusted):raise PermissionError("Administrator steward dismissal required")
+        ids=args.get("incident_ids")
+        if set(args)!={"incident_ids"}or not isinstance(ids,list)or not 1<=len(ids)<=100 or any(type(i)is not int or i<1 for i in ids):
+            raise ValueError("steward_dismiss takes incident_ids: 1 to 100 incident numbers")
+        if getattr(self,"events",None)is None:raise ValueError("Steward event log unavailable")
+        cleared=self.events.dismiss(ids)
+        if cleared:
+            self.log_event("steward_action",detail={"action":"dismiss","incident_ids":cleared},session_name=session_name(trusted),session_id=workspace)
+            with self.lock:self._dashboard_changes=getattr(self,"_dashboard_changes",0)+1
+        return {"cleared":cleared}
+
     # Fills each incident's fix task state and the commit of that task's latest completed release.
     def steward_fixes(self,incidents):
         with self.lock:
@@ -5957,6 +5971,7 @@ class Broker:
             self.steward_fixes(page["incidents"])
             return page
         if name=="steward_action":return self.steward_action(trusted,workspace,args)
+        if name=="steward_dismiss":return self.steward_dismiss(trusted,workspace,args)
         if set(args)-{"kind","detail"}or args.get("kind")not in self.STEWARD_APP_KINDS:
             raise ValueError("steward_event takes kind ("+", ".join(sorted(self.STEWARD_APP_KINDS))+") and optional detail")
         detail=args.get("detail",{})
@@ -15554,7 +15569,7 @@ class Broker:
         name = request.get("name")
         if not isinstance(name,str):raise ValueError("Broker tool name required")
         # Steward requests work while drained: they neither start nor change build work.
-        if name in {"broker_events","steward_event","broker_incidents","steward_action"}:return self.steward_request(name,trusted,workspace,args)
+        if name in {"broker_events","steward_event","broker_incidents","steward_action","steward_dismiss"}:return self.steward_request(name,trusted,workspace,args)
         # Read-only, and its health probes can wait 90 s: never under the broker lock.
         if name == "v3_build_uncertain_check":return self.uncertain_check_request(args,trusted,workspace)
         if name in {"v3_production","v3_production_decide"} or (name=="build_work" and args.get("action") in production.AGENT_ACTIONS):
