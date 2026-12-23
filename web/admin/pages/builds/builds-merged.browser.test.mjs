@@ -10,12 +10,12 @@ const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 const GROUP='187b8ce2-3a03-49ea-bdcb-1e562bfd5ecb',now=()=>Date.now()/1000,began=now()-900;
 const members=[['5e5f971b-1b35-465c-9a51-f3ce1a6cb2e9','automation-overdue-wait','Night D','Overdue automations wait',['v3/docs/removable-modules.md']],
  ['65bfa514-e123-422c-ba94-d4435041603c','issue-fix-13-empty-step','Issue fix 13','A run no longer repeats an empty step',['v3/crates/modules/engine/src/runtime/batch.rs','v3/crates/modules/engine/src/runtime/recovery.rs']]];
-let noDetail=false,badFile=false,answers=true,finished=false,broken=false,asked=[];
+let noDetail=false,badFile=false,answers=true,finished=false,broken=false,split=false,partDetail=false,stuck=false,withCheck=false,asked=[];
 const group=()=>({job_id:GROUP,operation:'build_deploy',status:broken?'failed':finished?'completed':'running',reason:broken?'error[E0599]: no method named `create_guest_account`':null,phase:finished?'finished':'building_api',created_at:began-20,started_at:began,
  finished_at:finished?began+900:null,summary:'Merged build of 2 releases',phase_history:[{at:began,phase:'building_api'}]});
-const jobs=()=>[group(),...members.map(([job_id,task_id,session_name,summary])=>({job_id,task_id,session_name,operation:'build_deploy',status:broken?'failed':finished?'completed':'running',phase:'batched_waiting',
- created_at:began-600,started_at:began,finished_at:finished?began+900:null,summary:'Merged with 1 others · '+summary,progress_note:'Building inside merged build 187b8ce2'})),
- ...(finished?[]:[{job_id:'job-waits',task_id:'waiting-task',session_name:'Night W',operation:'build_deploy',status:'queued',phase:'waiting',created_at:began,summary:'Waits its turn'}])];
+const jobs=()=>[...(split?[]:[group()]),...members.map(([job_id,task_id,session_name,summary])=>({job_id,task_id,session_name,operation:'build_deploy',status:split?'queued':broken?'failed':finished?'completed':'running',phase:split?'rebuilding_after_merge':'batched_waiting',
+ created_at:began-600,started_at:finished&&!broken?began:null,finished_at:finished?began+900:null,summary:(split?'':'Merged with 1 others · ')+summary,progress_note:'Building inside merged build 187b8ce2'})),
+ ...(withCheck?[{job_id:'job-check',task_id:members[1][1],operation:'check',status:'queued',phase:'waiting',created_at:began+30,summary:'Isolated Cargo check'}]:[]),...(finished?[]:[{job_id:'job-waits',task_id:'waiting-task',session_name:'Night W',operation:'build_deploy',status:'queued',phase:'waiting',created_at:began,summary:'Waits its turn'}])];
 const steps=[{id:'1',name:'offline dependency check',normal:[8,43],seconds:24,started_at:began,state:'done',where:'server'},
  {id:'2',name:'test build',normal:[108,190],seconds:150,started_at:began+30,state:'done',where:'server'},{id:'3',name:'optimized compile',normal:[211,1335],seconds:700,started_at:began+200,state:'running',where:'server'}];
 const server=http.createServer(async(req,res)=>{
@@ -24,8 +24,11 @@ const server=http.createServer(async(req,res)=>{
  if(url.pathname==='/api/v3/auth/me'){reply({is_admin:true,csrf_token:'fixture-csrf'});return;}
  if(url.pathname==='/api/v3/admin/builds'){if(answers)reply({jobs:jobs(),parked:finished?[]:[{job_id:'job-parked',task_id:'parked-task',session:'Night P',summary:'In audit',parked_at:began+600,park_expires_at:began+3600,extendable:true}],resources:{},leftovers:[],board:{notes:[]},synchronization:null,scheduler:{tasks:[],total:0,offset:0,next_offset:null}});return;}
  if(url.pathname==='/api/v3/builds/tasks/'+GROUP){asked.push(GROUP);if(noDetail){res.statusCode=404;reply({});return;}
-  reply({now:now(),task:{task_id:GROUP,name:'Merged build of 2 releases',status:'running',jobs:[{job_id:GROUP,kind:'build',status:'running',snapshot_at:now(),snapshot:{status:'running',finished_stages:[],running_stages:[],upcoming_stages:[],class:'build_deploy',idle_seconds:2,remaining_seconds:[300,600],
+  reply({now:now(),task:{task_id:GROUP,name:'Merged build of 2 releases',status:'running',jobs:[{job_id:GROUP,kind:'build',status:'running',snapshot_at:now(),snapshot:{status:'running',finished_stages:[],running_stages:[],upcoming_stages:[],class:'build_deploy',idle_seconds:stuck?2000:2,remaining_seconds:[300,600],
    detail:{steps,merge:{group:GROUP,role:'group',members:members.map(([job_id,task_id])=>({job_id,task_id,route:'unchecked',status:'running'}))}}}}]}});return;}
+ const part=members.find(([,task])=>url.pathname==='/api/v3/builds/tasks/'+task);
+ if(part&&partDetail){reply({now:now(),task:{task_id:part[1],name:part[3],status:'running',jobs:[{job_id:part[0],kind:'build',status:'running',snapshot_at:now(),snapshot:{status:'running',merge_quiet:true,idle_seconds:0,progress_note:'Building in a merged build of 2 releases',
+  detail:{steps:[],merge:{group:GROUP,role:'member',members:members.map(([job_id,task_id])=>({job_id,task_id}))}}}}]}});return;}
  const result=/^\/api\/v3\/admin\/builds\/([^/]+)\/result$/.exec(url.pathname);
  if(result){if(badFile&&result[1]===members[0][0]){badFile=false;res.statusCode=503;reply({});return;}
   if(noDetail&&result[1]===GROUP||/^job-/.test(result[1])){res.statusCode=404;reply({});return;}
@@ -50,7 +53,7 @@ const base='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/snap/bin/chromium',headless:true,args:['--no-sandbox']});
 try{
  for(const width of[390,1280]){
-  answers=true;finished=broken=noDetail=false;badFile=true;asked=[];
+  answers=true;finished=broken=noDetail=split=partDetail=stuck=withCheck=false;badFile=true;asked=[];
   const page=await browser.newPage({viewport:{width,height:900}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.clock.install({time:Date.now()});
   const card=page.locator('.task-panel'),chip=page.locator('.qchip[data-job="'+GROUP+'"]'),text=async()=>(await card.innerText()).replace(/\s+/g,' ');
@@ -73,7 +76,29 @@ try{
   assert.equal(await card.getAttribute('data-card'),GROUP);
   assert.match(await chip.getAttribute('aria-label'),/on track$/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  // The build's chip stands left of its releases' chips, and all of them show its progress: colour, fill, time and flashing dot.
+  const lane=lane=>page.evaluate(lane=>[...document.querySelectorAll('.qstrip[data-lane="'+lane+'"] .qchip')].map(node=>({job:node.dataset.job,left:node.getBoundingClientRect().left,shows:[node.dataset.tone,node.querySelector('.qchip-time').textContent,node.querySelector('.is-fill').getAttribute('style'),node.querySelector('.tone-icon').className].join('|')})),lane);
+  const together=[GROUP,...members.map(([id])=>id)];
+  const same=chips=>{assert.deepEqual(chips.slice(0,3).map(item=>item.job),together);assert.ok(chips[0].left<chips[1].left&&chips[1].left<chips[2].left);assert.equal(new Set(chips.slice(0,3).map(item=>item.shows)).size,1,JSON.stringify(chips));return chips[0].shows;};
+  const first=same(await lane('full'));assert.match(first,/^running\|/);
+  assert.notEqual((await lane('full'))[3].shows,first);
+  await page.clock.fastForward(60000);await page.waitForTimeout(50);assert.notEqual(same(await lane('full')),first,'they move together');
   await shot('running');
+  // A release's chip still opens its own card, with the same progress on it.
+  await page.locator('.qchip[data-job="'+members[0][0]+'"]').click();await page.waitForFunction(id=>document.querySelector('.task-panel')?.dataset.card===id,members[0][0]);
+  assert.equal(await page.locator('.task-panel .bc-strip').getAttribute('data-tone'),'running');assert.match(await page.locator('.task-panel .bc-strip').innerText(),/on track/i);
+  assert.ok((await text()).includes(await page.evaluate(at=>'Started '+new Date(at*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}).replace(/ ?[AP]M/i,''),began)),'the card says when the build started');
+  await shot('member');
+  // The same with the step detail of each release read, also beside a newer check of one of them.
+  partDetail=withCheck=true;await page.clock.fastForward(11000);await page.locator('.qchip[data-job=job-check]').waitFor();await page.waitForTimeout(100);same(await lane('full'));
+  // Stuck: all of them red, and no dot flashes.
+  stuck=true;await page.clock.fastForward(11000);await page.waitForFunction(()=>document.querySelector('.task-panel .bc-strip').dataset.tone==='danger');
+  assert.match(same(await lane('full')),/^danger\|/);assert.equal(await page.locator('.task-panel .bc-strip .is-live').count(),0);
+  stuck=withCheck=false;
+  // The build failed and split: its releases wait again, each for itself.
+  split=true;await page.clock.fastForward(11000);await page.waitForFunction(id=>!document.querySelector('.qchip[data-job="'+id+'"]'),GROUP);
+  assert.deepEqual((await lane('full')).filter(item=>members.some(([id])=>id===item.job)).map(item=>item.shows.split('|')[0]),['warning','warning']);
+  split=false;await page.clock.fastForward(11000);await chip.waitFor();await chip.click();await page.waitForFunction(()=>document.querySelectorAll('.bc-inside li').length===2);
   // The broker stops answering: nothing is said or counted as if it were now.
   answers=false;
   await page.clock.fastForward(60000);
@@ -110,6 +135,7 @@ try{
   await page.waitForFunction(()=>/Live and committed/.test(document.querySelector('.task-panel').textContent));
   said=await text();assert.match(said,/Merged build \(live and committed\)/);assert.match(said,/Each release has its own commit/);assert.match(said,/Commit 5e5f971b\./);assert.match(said,/Compile 14 min/);assert.doesNotMatch(said,/Running for|Since its last output/);
   assert.doesNotMatch(said,/no session known|stages follow/);
+  assert.deepEqual((await lane('recent')).map(item=>item.job).slice(0,3),together);
   await shot('finished');
   // Failed: red, with the step that failed and the releases inside.
   broken=true;await page.goto(base+'/fixture?job_id='+GROUP+'&failed');await page.waitForFunction(()=>document.querySelectorAll('.bc-inside li').length===2&&/Release failed/.test(document.querySelector('.task-panel').textContent));

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {laneOf, laneRows, laneCard, markerOf, asideOf, withAside} from './lanes.js';
+import {laneOf, laneRows, laneCard, markerOf, asideOf, withAside, mergeLead, mergedFirst} from './lanes.js';
 
 const active = job => job.status === 'running' || job.status === 'queued';
 const names = rows => Object.fromEntries(rows.map(row => [row.lane.id, row.items.map(item => item.job.job_id)]));
@@ -60,4 +60,24 @@ test('a release to settle and one in audit stand in their own lanes, without a p
   assert.equal(markerOf(data.jobs[2]), 'waiting');
   const rows = laneRows(data.jobs.map(job => ({key: job.task_id, main: job, jobs: [job]})), () => true);
   assert.deepEqual(rows.map(row => [row.lane.id, row.items.map(item => item.index)]), [['full', [0, null]], ['ui', [null]]]);
+});
+
+test('a merged build comes right before the releases built in it, and leads them until it splits', () => {
+  const build = (job_id, started_at) => ({job_id, task_id: null, started_at, summary: 'Merged build of 2 releases'});
+  const part = (job_id, started_at, more = {}) => ({job_id, task_id: 't-' + job_id, started_at, phase: 'batched_waiting', summary: 'Merged with 1 others · x', ...more});
+  const jobs = [part('a', 5), part('b', 9), {job_id: 'own', task_id: 'own', started_at: 5, summary: 'Alone'}, part('c', 5), build('M', 5), build('N', 9), part('d', 9)];
+  const lead = job => mergeLead(job, jobs);
+  assert.deepEqual(mergedFirst(jobs, job => job, lead).map(job => job.job_id), ['M', 'a', 'c', 'N', 'b', 'd', 'own']);
+  // The build the step detail names goes before the start time; one that is not listed leads nothing.
+  assert.equal(mergeLead(part('a', 5), jobs, 'N').job_id, 'N');
+  assert.equal(mergeLead(part('z', 7), jobs), null);
+  // A running release has no start time: its build is known at once while one runs, with two only from the step detail.
+  const live = part('r', null, {status: 'running'}), one = {...build('M', 5), status: 'running'}, two = {...build('N', 9), status: 'running'};
+  assert.equal(mergeLead(live, [build('old', 1), one]).job_id, 'M');
+  assert.equal(mergeLead(live, [one, two]), null);
+  assert.equal(mergeLead(live, [one, two], 'N').job_id, 'N');
+  assert.equal(mergeLead(live, [one], 'gone'), null);
+  // Finished, a release still belongs to its build; back in line after a split it does not.
+  assert.equal(mergeLead(part('a', 5, {phase: 'finished'}), jobs).job_id, 'M');
+  assert.equal(mergeLead(part('a', 5, {phase: 'rebuilding_after_merge', summary: 'x'}), jobs), null);
 });

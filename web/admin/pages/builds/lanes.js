@@ -37,6 +37,29 @@ export function withAside(data) {
   return data;
 }
 
+// The merged build a release is built in, from the listed `jobs`; null for any other job, and again once the build failed and
+// split. `named` is that build's ID from the step detail. Without it, a finished release has its build's start time; a running
+// one has none yet, so it is known only while a single merged build runs.
+export function mergeLead(job, jobs, named = null) {
+  if (!job?.task_id || job.phase !== 'batched_waiting' && !/^Merged with \d+ others/.test(job.summary || '')) return null;
+  const builds = jobs.filter(other => !other.task_id && /^Merged build of /.test(other.summary || ''));
+  const running = job.status === 'running' ? builds.filter(other => ['queued', 'running'].includes(other.status)) : [];
+  return builds.find(other => other.job_id === named) || builds.find(other => Number.isFinite(job.started_at) && other.started_at === job.started_at)
+    || (!named && running.length === 1 ? running[0] : null);
+}
+
+// `items` with each merged build directly followed by its releases, at the place of the first of them. The rest keep their order.
+export function mergedFirst(items, jobOf, leadOf) {
+  const sets = new Map();
+  for (const item of items) {
+    const job = jobOf(item), lead = leadOf(job), key = (lead || job).job_id;
+    if (!sets.has(key)) sets.set(key, []);
+    if (lead) sets.get(key).push(item);
+    else sets.get(key).unshift(item);
+  }
+  return [...sets.values()].flat();
+}
+
 // The lanes that have running or waiting jobs, in a fixed order, each with those jobs in queue order; an inactive
 // lane is left out. `resting` are open tasks without a live job whose state keeps them in a lane ({row, lane}, release-state.js):
 // they come first. `laneFor(group, job)` may name another lane for a job. A task with a check and a

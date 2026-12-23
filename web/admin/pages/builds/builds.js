@@ -5,7 +5,7 @@ import {holdView, settleHold} from './queue-hold.js';
 import {parkedView, extendPark} from './parked.js';
 import {clearAllCard, stewardLane} from './steward.js';
 import {resourceCards} from './resources.js';
-import {laneRows, laneCard, laneOf, markerOf, asideOf, withAside} from './lanes.js';
+import {laneRows, laneCard, laneOf, markerOf, asideOf, withAside, mergeLead, mergedFirst} from './lanes.js';
 import {queueLine, queueControls, sendQueue, cardButton} from './queue-order.js';
 import {cardActions, controlsArea, jobPhases} from './card-controls.js';
 import {hostAccess} from './host-access.js';
@@ -635,9 +635,15 @@ export function mountBuilds(panel, onStatus = () => {}) {
     stripSyncs.push(sync);
     return wrap;
   }
+  const snapshotOf = job => jobProgress({main: job}, details.get(detailKey(job))).snapshot;
+  // The merged build a release is built in (lanes.js), and the job whose progress a release shows: that build while it runs.
+  const buildOf = job => mergeLead(job, [...snapshot.jobs, ...olderJobs], snapshotOf(job).detail?.merge?.group);
+  const shownBy = job => { const lead = isActive(job) ? buildOf(job) : null; return lead && (isActive(lead) || lead.status === 'completed') ? lead : job; };
   // What a job's color strip says now (card-stages.js), on its chip and on its card.
   // `asOf` is when an old copy was read: nothing is said as if it were now (`now` stands still by itself, pageClock).
   function healthOf(job, model, now, asOf = frozen() && (isActive(job) || asideOf(job)) ? copyFrom() : null) {
+    const shown = shownBy(job);
+    if (shown !== job) return healthOf(shown, modelOf(shown), now, asOf);
     const strip = stripOf({job, model, now, clock, start: job.status === 'queued' ? expectedStart(lineOf(job), now) : null});
     return asOf == null ? strip : {...strip, tone: 'idle', word: 'Last known at ' + clock(asOf), moving: false};
   }
@@ -654,13 +660,13 @@ export function mountBuilds(panel, onStatus = () => {}) {
     };
     return waitLine(job, {held: held(read(job)) || Boolean(heldWords(job)), line: queueLine(snapshot.jobs), running: snapshot.jobs.filter(other => other.status === 'running'), read});
   }
-  const modelOf = job => cardModel({main: job, snapshot: jobProgress({main: job}, details.get(detailKey(job))).snapshot, jobs: snapshot.jobs, now: pageClock() / 1000 + serverOffset(), reason: job.reason});
+  const modelOf = job => cardModel({main: job, snapshot: snapshotOf(job), jobs: snapshot.jobs, now: pageClock() / 1000 + serverOffset(), reason: job.reason});
   // One chip of a lane: status dot, task ID and time, filled like its card's strip.
   function queueChip(group, index, total) {
-    const main = group.main, progress = jobProgress(group, details.get(detailKey(main))), model = modelOf(main);
+    const main = group.main, model = modelOf(main), shown = shownBy(main);
     const aside = asideOf(main);
-    return laneChip({jobId: main.job_id, whole: false, ...chipName(group), marker: markerOf(main, progress.snapshot),
-      health: () => healthOf(main, model, pageClock() / 1000 + serverOffset())}, (aside === 'settle' ? 'To settle: ' : aside ? 'Waits for its audit: ' : 'Task ' + (index + 1) + ' of ' + total + ': ') + spoken(group));
+    return laneChip({jobId: main.job_id, whole: false, ...chipName(group), marker: markerOf(shown, snapshotOf(shown)),
+      health: () => healthOf(main, model, pageClock() / 1000 + serverOffset())}, (aside === 'settle' ? 'To settle: ' : aside ? 'Waits for its audit: ' : shown !== main ? 'In the merged build beside it: ' : 'Task ' + (index + 1) + ' of ' + total + ': ') + spoken(group));
   }
   // A task's chip shows its ID; its name is the tooltip, and a screen reader hears both.
   const chipName = group => ({name: group.task_id || groupName(group), title: groupName(group)});
@@ -904,7 +910,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
     card.dataset.taskId = group.task_id;
     card.dataset.card = id;
     if (group.jobs.some(job => job.job_id === linkedId)) card.classList.add('linked');
-    const strip = cardStrip(health, group.task_id || (inside ? 'Merged build' : ''), rest ? rest.tone === 'running' : ['building', 'checking'].includes(markerOf(main, jobSnapshot)) && model.mode !== 'stuck');
+    const shown = shownBy(main);
+    const strip = cardStrip(health, group.task_id || (inside ? 'Merged build' : ''), rest ? rest.tone === 'running' : ['building', 'checking'].includes(markerOf(shown, shown === main ? jobSnapshot : snapshotOf(shown))) && modelOf(shown).mode !== 'stuck');
     parts.push(strip);
     const close = document.createElement('button');
     close.type = 'button';
@@ -963,7 +970,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const began = document.createElement('span'), ends = document.createElement('span');
     caption.append(began, ends);
     const release = laneOf(main).id !== 'checks';
-    began.textContent = row ? (row.opened ? 'Opened ' + clock(row.opened) : '') : main.status === 'queued' ? 'In the queue since ' + clock(main.created_at) : 'Started ' + clock(main.started_at ?? main.created_at);
+    began.textContent = row ? (row.opened ? 'Opened ' + clock(row.opened) : '') : main.status === 'queued' ? 'In the queue since ' + clock(main.created_at) : 'Started ' + clock(shown.started_at ?? shown.created_at);
     const drawEnd = () => {
       const left = waiting ? waiting[waiting.length - 1].to : Array.isArray(model.totals.remaining) && !['stuck', 'waiting'].includes(model.mode)
         ? model.totals.remaining.map(value => Math.max(0, value - ageNow())) : null;
@@ -1747,8 +1754,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
       waitingUpdates ? waitingUpdates + (waitingUpdates === 1 ? ' broker update under way' : ' broker updates under way') : '', elsewhere.length ? elsewhere.length + ' open' + (elsewhere.length === 1 ? ' task' : ' tasks') : ''].filter(Boolean).join(' · ')));
     // What is open under the lanes: the chip's card, or all of a lane. A build that finishes while its card is open keeps
     // the card, with its result.
-    const rows = laneRows(now, isActive, resting, (group, job) => (updating(group.task_id) ? 'broker' : laneOf(job).id)), idle = elsewhere, all = openCard?.lane;
-    const recent = parts.recent.slice(0, recentShown);
+    const rows = laneRows(now, isActive, resting, (group, job) => (updating(group.task_id) ? 'broker' : laneOf(shownBy(job)).id)).map(row => ({...row, items: mergedFirst(row.items, item => item.job || {job_id: idleId(item.row)}, buildOf)})), idle = elsewhere, all = openCard?.lane;
+    const recent = mergedFirst(parts.recent.slice(0, recentShown), item => item.release, buildOf);
     if (all === 'recent') for (const item of recent) openCard.ids.add(item.release.job_id);
     else if (all && all !== 'idle' && all !== 'steward') for (const item of rows.find(row => row.lane.id === all)?.items || []) openCard.ids.add(item.row ? idleId(item.row) : item.job.job_id);
     if (all === 'idle') for (const row of idle) openCard.ids.add(idleId(row));
