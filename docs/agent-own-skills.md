@@ -30,13 +30,15 @@ Two routes write the same store:
 
 Rules for each saved skill:
 
-- **Name:** a `manage_agent_skills` save needs `own_` followed by 1-58 lowercase letters,
-  digits or underscores. A name over 64 characters is rejected as invalid arguments before the
-  tool runs; a name with any character other than ASCII letters, digits, `_` or `-` is refused
-  with "Invalid identifier" (the tool's own argument check); any other wrong name with "Own
-  skill names start with own_ and continue with lowercase letters, digits or underscores". The store itself, and
-  so `save_own_skill`, accepts any name of 1-64 lowercase letters, digits or underscores, with
-  or without `own_` (issue #502).
+- **Name:** a new skill needs `own_` followed by 1-58 lowercase letters, digits or
+  underscores. A name over 64 characters is rejected as invalid arguments before the tool
+  runs, and so is a `save_own_skill` name with any other character. `manage_agent_skills`
+  refuses a character other than ASCII letters, digits, `_` or `-` with "Invalid identifier"
+  (the tool's own argument check). Any other wrong name is refused with "Own skill names start
+  with own_ and continue with 1 to 58 lowercase letters, digits or underscores". The store
+  checks this (`mutate_own_skill`), so it holds on both routes. A skill saved earlier without
+  the prefix still loads and can be changed or removed; to rename it, save it under a new name
+  and remove the old one.
 - **Revision:** each own skill has its own `revision`. `save` and `remove` require
   `expected_revision`, the named skill's current revision (0 to create it). A value that
   does not match is refused with "Own-skill revision mismatch", so two writers cannot
@@ -70,8 +72,8 @@ selectable skill, and this agent's own skills, each through the normal access ga
   underscores, up to 64 characters, ...".
 
 The test `no_bundled_skill_or_tool_id_uses_the_own_prefix` fails if any bundled skill or
-tool-skill id starts with `own_`, so a skill saved through `manage_agent_skills` cannot share
-a bundled id. A skill saved through `save_own_skill` without the prefix can; `resolve_skill`
+tool-skill id starts with `own_`, so a new own skill cannot share
+a bundled id. One saved without the prefix before the store checked names can; `resolve_skill`
 then reports several matches.
 
 An own skill's text is untrusted agent-written guidance: it is returned with source kind
@@ -107,12 +109,12 @@ Agents pass no version; the server keeps it:
 - `abilities/Core/agent_management/tools/manage_agent_skills/manage_agent_skills.tool.json`: the tool's arguments
 - `abilities/Core/agent_management/plugin/lib.rs`: `skills` and `Arguments::id` (the tool's
   argument checks, "Invalid identifier")
-- `crates/modules/extensions/host/plugins.rs`: `skills` (authorization, name rule, revision)
+- `crates/modules/extensions/host/plugins.rs`: `skills` (authorization, revision)
 - `abilities/Core/self_editing/tools/save_own_skill/save_own_skill.rs`, `remove_own_skill/remove_own_skill.rs`
   and `shared/self_edit.rs`: the Self Editing route and its access checks
 - `crates/modules/access/src/authority.rs`: `tool_decision_for_abilities` (the Self Editing
   tools only for agent administrators)
-- `crates/modules/storage/host/src/own_skills.rs`: `list_own_skills`, `load_own_skill`, `mutate_own_skill`
+- `crates/modules/storage/host/src/own_skills.rs`: `list_own_skills`, `load_own_skill`, `mutate_own_skill` (name rule)
 - `crates/modules/abilities/host/base/skills_adapter.rs`: `view`, `resolve_skill`, `pick_skill`, `load_asset`, `own_asset`
 - `crates/modules/abilities/src/selection.rs`: `apply_selection`
 - `crates/modules/abilities/src/own_skill_names_tests.rs`: `no_bundled_skill_or_tool_id_uses_the_own_prefix`

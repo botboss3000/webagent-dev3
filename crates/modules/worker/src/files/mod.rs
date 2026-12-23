@@ -1738,7 +1738,14 @@ const SHORT_LINE: usize = 120;
 /// The most lines one file_read page returns; a larger limit is clamped to it.
 const READ_MAX_LINES: i64 = 200;
 
-/// Expands `{a,b}` braces in a glob into one pattern per alternative (at most 64).
+/// The most patterns the braces of one glob may name.
+const MAX_ALTERNATIVES: usize = 64;
+/// Characters one glob holds: a search filter, and a file_list pattern naming several files.
+const MAX_GLOB: usize = 200;
+const MAX_LIST_PATTERN: usize = 1000;
+
+/// Expands `{a,b}` braces in a glob into one pattern per alternative. It stops one past
+/// [`MAX_ALTERNATIVES`], which callers refuse.
 fn brace_expanded(pattern: &str) -> Vec<String> {
     let Some(open) = pattern.find('{') else {
         return vec![pattern.to_owned()];
@@ -1750,7 +1757,7 @@ fn brace_expanded(pattern: &str) -> Vec<String> {
     pattern[open + 1..close]
         .split(',')
         .flat_map(|alternative| brace_expanded(&format!("{head}{alternative}{tail}")))
-        .take(64)
+        .take(MAX_ALTERNATIVES + 1)
         .collect()
 }
 
@@ -2493,8 +2500,20 @@ fn search(
     // A null option counts as absent, so callers that forward unset fields are not refused.
     let text = |key: &str| match args.get(key) {
         None | Some(Value::Null) => Some(""),
-        Some(value) => value.as_str().filter(|text| text.chars().count() <= 200),
+        Some(value) => value.as_str().filter(|text| {
+            let most = if key == "file_glob" && args.get("names_only") == Some(&json!(true)) {
+                MAX_LIST_PATTERN
+            } else {
+                MAX_GLOB
+            };
+            text.chars().count() <= most
+        }),
     };
+    if args.get("names_only") == Some(&json!(true)) && text("file_glob").is_none() {
+        return Err(rejected(&format!(
+            "invalid file pattern: text up to {MAX_LIST_PATTERN} characters"
+        )));
+    }
     let flag = |key: &str| match args.get(key) {
         None | Some(Value::Null) => Some(false),
         Some(value) => value.as_bool(),
@@ -2545,6 +2564,11 @@ fn search(
     }
     if file_glob.contains(['\\', '\0']) {
         return Err(rejected("invalid file glob"));
+    }
+    if brace_expanded(file_glob).len() > MAX_ALTERNATIVES {
+        return Err(rejected(&format!(
+            "the braces name more than {MAX_ALTERNATIVES} patterns; nothing was listed or searched, use fewer"
+        )));
     }
     let full_lines = flag("full_lines")
         .ok_or_else(|| rejected("invalid search options: full_lines (flags true or false)"))?;

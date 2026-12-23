@@ -9,7 +9,7 @@
       },
       "pattern": {
         "type": "string",
-        "maxLength": 200
+        "maxLength": 1000
       },
       "task_id": {
         "type": "string",
@@ -53,7 +53,7 @@
   "hints": {
     "arguments": {
       "path": "Directory to list: source-relative (src/web) or an absolute container path; with root sandbox, relative to the sandbox folder.",
-      "pattern": "Published source or a broker_id draft, not with root sandbox. A glob matched against the whole file name: *.tool.json, not tool.json; no {a,b} braces, call once per pattern.",
+      "pattern": "Published source or a broker_id draft, not with root sandbox. A glob matched against the whole file name: *.tool.json, not tool.json; {a.rs,b.rs} braces list several names in one call (at most 64 patterns, 1000 characters).",
       "limit": "A whole number from 1 to 100; page further with offset set to the result's next_offset.",
       "offset": "Zero-based entry to start from; use the result's next_offset.",
       "root": "Only \"sandbox\": lists this conversation's sandbox folder by path; pattern and broker_id are refused there.",

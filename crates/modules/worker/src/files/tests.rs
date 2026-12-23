@@ -484,6 +484,18 @@ fn search_honours_globs_comments_and_regex_options() {
         names.ends_with("b.py") && !names.contains("a.rs"),
         "{names}"
     );
+    // Several names fit one pattern, past the 200 characters a search filter may hold.
+    let many = |count: usize| {
+        let rest: Vec<String> = (0..count).map(|n| format!("missing{n}.txt")).collect();
+        json!({"path":folder,"pattern":format!("{{a.rs,b.py,{}}}", rest.join(","))})
+    };
+    let names = fixture.call("file_list", many(30));
+    let names = names["output"].as_str().expect("text");
+    assert!(names.contains("a.rs") && names.contains("b.py"), "{names}");
+    let refused = |args: Value| fixture.call("file_list", args)["output"].to_string();
+    assert!(refused(many(63)).contains("more than 64 patterns"));
+    let long = json!({"path":folder,"pattern":"x".repeat(1001)});
+    assert!(refused(long).contains("up to 1000 characters"));
 }
 
 #[test]

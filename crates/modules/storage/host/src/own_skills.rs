@@ -12,6 +12,14 @@ fn valid_name(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
+/// Whether a new own skill may be called `name`: bundled ids never start with `own_`, so the
+/// two cannot meet. Skills saved before this rule keep their names.
+fn valid_new_name(name: &str) -> bool {
+    valid_name(name)
+        && name
+            .strip_prefix("own_")
+            .is_some_and(|rest| !rest.is_empty() && rest.len() <= 58)
+}
 fn key(store: &StorageStore) -> String {
     format!("agent:{}:own_skills", store.current_agent_id())
 }
@@ -184,6 +192,9 @@ impl StorageStore {
             .unwrap_or(0);
         if actual != expected_revision {
             bail!("Own-skill revision mismatch");
+        }
+        if index.is_none() && !remove && !valid_new_name(name) {
+            bail!("Own skill names start with own_ and continue with 1 to 58 lowercase letters, digits or underscores");
         }
         let result = if remove {
             if let Some(index) = index {

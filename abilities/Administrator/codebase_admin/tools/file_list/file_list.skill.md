@@ -16,7 +16,8 @@ file_list pages use offset from 0 and limit a whole number at most 100.
 `pattern` works on published source and on a broker draft (`broker_id`); it is refused with
 `"root": "sandbox"` (list that folder by `path` and page it). It is a glob matched against the
 whole file name, so tool definitions are found with `*.tool.json`, not `tool.json`; `{a,b}`
-braces are expanded, one pattern per alternative.
+braces are expanded, one pattern per alternative: name several files in one call with
+`{login.rs,session*.rs}` (at most 64 patterns and 1000 characters in all).
 
 With `pattern` (for example `*composer*` or `*.test.mjs`), file_list returns the file
 paths under `path` that match, recursively, without reading them: use it to find

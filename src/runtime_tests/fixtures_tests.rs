@@ -1565,7 +1565,7 @@ pub(crate) async fn guarded_turn(verdict: &'static str) -> (App, Value, Vec<Valu
         .save_agent_abilities(&settings, revision)
         .await
         .unwrap();
-    let args = json!({"name":"weekly_report","expected_revision":0,
+    let args = json!({"name":"own_weekly_report","expected_revision":0,
         "description":"How I write the weekly report","instructions":"Keep it short."});
     let call = json!({"type":"function_call","call_id":"skill-call",
         "name":"save_own_skill","arguments":args.to_string()});

@@ -1,6 +1,6 @@
 {
   "name": "save_own_skill",
-  "description": "Create or revise this agent's selectable reusable skill. List or load it first; use revision 0 to create.",
+  "description": "Create or revise this agent's selectable reusable skill. List or load it first; use revision 0 to create. A new skill's name starts with own_.",
   "parameters": {
     "type": "object",
     "properties": {
