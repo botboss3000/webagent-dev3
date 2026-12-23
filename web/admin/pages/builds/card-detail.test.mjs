@@ -62,7 +62,7 @@ test('a queued job names what it waits behind, with the session from the job lis
   assert.equal(model.mode, 'waiting');
   assert.match(model.waits[0].text, /Waiting behind job abcd1234/);
   assert.equal(model.waits[0].since, NOW - 1200);
-  assert.match(model.waits[1].text, /Behind Root split \(session “Root chat”\) · running · building for 10\.0 min/);
+  assert.match(model.waits[1].text, /Behind root-split \(session “Root chat”\) · running · building for 10\.0 min/);
   assert.match(model.waits[2].text, /Position 2 of 3/);
 });
 
@@ -137,7 +137,7 @@ test('verdict 1: a queued job waiting for a broker install names it, the time an
     jobs: [{task_id: 'root-split-r2c1', session_name: 'Root split 1'}]});
   const line = verdictLine(model, {now: NOW, readAt: NOW});
   assert.equal(line.tone, 'waiting');
-  assert.equal(line.text, 'Waiting, not working: a broker install by task check-deps-fetch (session “Broker speed B1”) for 25.0 min, behind Root split R2c1 (session “Root split 1”)');
+  assert.equal(line.text, 'Waiting, not working: a broker install by task check-deps-fetch (session “Broker speed B1”) for 25.0 min, behind root-split-r2c1 (session “Root split 1”)');
 });
 
 test('verdict 1: a resource lease from the broker detail names the holder', () => {

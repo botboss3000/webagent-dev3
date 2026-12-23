@@ -144,13 +144,11 @@ body.light-mode #tab-builds :is(.qchip,.bc-strip):not([data-tone=danger]){--on-t
 #tab-builds .qnote{flex:none;font-size:.74rem;color:var(--fg-3);white-space:nowrap}
 /* Keyboard focus on a chip keeps a visible accent ring. */
 #tab-builds .qchip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-/* The chip's queue number has steady digits. */
-#tab-builds .qchip-num{font-variant-numeric:tabular-nums}
-/* The chip's task name truncates rather than widening the chip. */
-#tab-builds .qchip-name{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;line-height:1.3}
+/* The chip's task ID truncates only when it is very long: many IDs differ at their end. */
+#tab-builds .qchip-name{min-width:0;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;line-height:1.3}
 /* The chip's time has steady digits. */
 #tab-builds .qchip-time{font-variant-numeric:tabular-nums;white-space:nowrap}
-@media(max-width:480px){#tab-builds .qchip-name{max-width:108px}}
+@media(max-width:480px){#tab-builds .qchip-name{max-width:200px}}
 /* The status dot is a small neutral circle by default. */
 #tab-builds .qdot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--fg-4)}
 /* A release at work flashes green, a check at work flashes yellow, and a job that waits is solid yellow. */
@@ -198,10 +196,14 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 /* The task id and owner line is muted and may wrap. */
 #tab-builds .tp-meta{margin:0;font-size:.8rem;color:var(--fg-3);overflow-wrap:anywhere}
 #tab-builds .tp-session-link{color:var(--fg-2);text-decoration:underline;text-underline-offset:2px}
-#tab-builds .tp-session-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+/* A task ID anywhere in the page's text, which opens that task's card (task-links.js). */
+#tab-builds .task-link{color:inherit;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere;-webkit-tap-highlight-color:transparent}
+#tab-builds .task-link:hover{text-decoration-thickness:2px}
+#tab-builds :is(.tp-session-link,.task-link):focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
 /* An empty stale line takes no space. */
 #tab-builds .tp-stale:empty{display:none}
-/* The strip is one line: the state and its time, and a box where builds like this one usually finish. */
+/* The strip says a task's ID and where it stands, on two lines when long; other cards say their state, its time and where they usually finish. */
+#tab-builds .bc-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-width:0;margin-right:48px;white-space:normal;overflow-wrap:anywhere;line-height:1.2}
 #tab-builds .bc-strip{position:relative;height:46px}
 #tab-builds .bc-face{position:absolute;inset:0;display:flex;align-items:center;gap:7px;padding-left:16px;font-size:.92rem;white-space:nowrap;background:color-mix(in srgb,var(--tone) 24%,var(--bg-elev));color:var(--fg-1)}
 #tab-builds .bc-face.is-fill{background:var(--tone);color:var(--on-tone)}

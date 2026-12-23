@@ -31,10 +31,19 @@ export function filled(tag, className, write) {
     each(selector, set) { for (const node of faces) for (const part of node.querySelectorAll(selector)) set(part); }};
 }
 
-// The card's strip. `read()` gives stripOf() for now; draw() follows it.
-export function cardStrip(read) {
+// Where a task stands, as the brackets after its ID: "(on track)". Its times are in the card.
+const inBrackets = word => '(' + (word === 'Expires in' ? 'waits for its audit' : word.replace(/ (in|for|after)$/, '').toLowerCase()) + ')';
+// The card's strip. `read()` gives stripOf() for now; draw() follows it. The card of a task says its ID (`task`) and where it
+// stands; any other card says its state and the time.
+export function cardStrip(read, task = '') {
   const root = el('div', 'bc-strip'), first = read();
   const strip = filled('div', 'bc-face', face => {
+    if (task) {
+      const title = el('span', 'bc-title');
+      title.append(el('strong', '', task), ' ', el('span', 'bc-word'));
+      face.append(title);
+      return;
+    }
     face.append(el('strong', 'bc-word'), el('span', 'bc-time'));
     if (first.box) face.append(el('span', 'bc-finish', first.box));
   });
@@ -43,7 +52,7 @@ export function cardStrip(read) {
     const now = read();
     root.dataset.tone = now.tone;
     root.classList.toggle('is-full', now.percent > 93);
-    strip.each('.bc-word', node => { node.textContent = now.word; });
+    strip.each('.bc-word', node => { node.textContent = task ? inBrackets(now.word) : now.word; });
     strip.each('.bc-time', node => { node.textContent = whole(now.seconds); });
     strip.fill(now.percent);
   };
@@ -168,13 +177,22 @@ function stepDetail(full) {
   }};
 }
 
+// Writes a line that is drawn every second only when its words changed: the task IDs in it have become links
+// (task-links.js), which must stay in place while they are pressed. True when it wrote.
+const written = new WeakMap();
+function write(node, text) {
+  if (written.get(node) === text) return false;
+  written.set(node, text);
+  node.textContent = text;
+  return true;
+}
 const sentence = text => (text ? text[0].toUpperCase() + text.slice(1) : '');
 
 // What a release that stands aside needs, above its stages. `read()` gives {title, text} for now.
 export function asidePart(read) {
   const root = el('div', 'bc-part bc-aside'), body = leaf('', '');
   root.append(body.root);
-  const draw = () => { const now = read(); for (const [node, text] of [[body.value, now.title], [body.text, now.text]]) if (node.textContent !== text) node.textContent = text; };
+  const draw = () => { const now = read(); write(body.value, now.title); write(body.text, now.text); };
   draw();
   return {root, draw};
 }
@@ -208,10 +226,9 @@ export function stagePart({read, model, picked, onPick, pickedStep, onStep, quie
     if (now.state === 'upcoming') lines.push(now.expected ? 'Should begin about ' + clock(now.expected) + '.' : 'Not started yet.');
     else if (now.begins != null) lines.push('Began ' + clock(now.begins) + '.');
     if (here && hold()) lines.push(hold());
-    body.text.textContent = lines.join(' ');
     bar.draw(now.parts);
     detail.draw(now.parts[shown]);
-    if (here && model.failure) {
+    if (write(body.text, lines.join(' ')) && here && model.failure) {
       if (model.failure.error) body.text.append(' ', el('strong', 'bc-error', model.failure.error));
       if (model.failure.tests.length) body.text.append(' Failing: ' + model.failure.tests.slice(0, 5).join(', ') + (model.failure.tests.length > 5 ? ' and ' + (model.failure.tests.length - 5) + ' more' : '') + '.');
       if (model.failure.retried) body.text.append(' Retried after a broker fault: ' + model.failure.retried + '.');

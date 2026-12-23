@@ -64,7 +64,7 @@ try{
   await page.goto(base+'/fixture');
   await until(page,()=>Boolean(document.querySelector('.qchip[data-job="task:task-a"]')),'the open task chip');
   await page.click('.qchip[data-job="task:task-a"]');
-  await until(page,()=>/Ready to release/.test(document.querySelector('#tab-builds').innerText),'the open card');
+  await until(page,()=>/ready to release/i.test(document.querySelector('#tab-builds').innerText),'the open card');
 
   // The next read hangs: after 15 s it gives up and says so, and the poll after it is still sent.
   mode='hang';
@@ -91,7 +91,7 @@ try{
   await waitFor(()=>reads>atOnline,'the read on coming online');
   await until(page,()=>!document.querySelector('#tab-builds .bq-stale'),'the fresh answer');
   const after=await text(page);
-  assert.equal(/Ready to release/.test(after),false,'the ended task shows no Ready to release card');
+  assert.equal(/ready to release/i.test(after),false,'the ended task shows no Ready to release card');
   assert.equal(await page.evaluate(()=>Boolean(document.querySelector('.qchip[data-job="task:task-a"]'))),false);
   await page.close();
   for(const res of hanging.splice(0))res.destroy();

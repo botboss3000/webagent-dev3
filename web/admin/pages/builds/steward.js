@@ -151,7 +151,7 @@ export function stewardLane(now) {
     close.setAttribute('aria-label', 'Close ' + view.rule);
     close.addEventListener('click', event => { requestTouchVibration(event); onClose(); });
     strip.root.append(close);
-    titles.append(el('h3', 'tp-name', view.rule), el('p', 'tp-meta', name + (view.session ? ' by ' + view.session : '')));
+    titles.append(el('h3', 'tp-name', view.rule), el('p', 'tp-meta', (name === view.task ? '' : name + ' · ') + view.task + (view.session ? ' by ' + view.session : '')));
     const caption = el('p', 'bc-row bc-caption'), did = leaf(view.action || 'Nothing yet', 'what Steward did');
     caption.append(el('span', '', 'Since ' + clock(readAt - view.seconds)));
     // The broker's own words, where they say more than the kind above.

@@ -138,7 +138,7 @@ export function cardModel({main, snapshot = {}, jobs = [], now = Date.now() / 10
     for (const other of snapshot.queued_behind || []) {
       const session = other.session || sessionOf(other.task_id);
       const live = ahead.get(String(other.job_id || '').slice(0, 8));
-      waits.push({text: 'Behind ' + (other.name || other.task_id || String(other.job_id || '').slice(0, 8))
+      waits.push({text: 'Behind ' + (other.task_id || other.name || String(other.job_id || '').slice(0, 8))
         + (session ? ' (session “' + session + '”)' : '') + ' · ' + words(other.status)
         + (other.phase && other.phase !== 'waiting' ? ' · ' + plainPhase(other.phase) : '')
         + (live?.running_seconds ? ' for ' + minutes(live.running_seconds) + ' min' : ''), seconds: null, fixed: true});
@@ -206,7 +206,7 @@ export function cardModel({main, snapshot = {}, jobs = [], now = Date.now() / 10
     const queue = snapshot.queue || {};
     const blocker = queue.blocker || {};
     const ahead = (snapshot.queued_behind || [])[0];
-    const aheadWho = ahead ? {task: ahead.name || ahead.task_id || String(ahead.job_id || '').slice(0, 8),
+    const aheadWho = ahead ? {task: ahead.task_id || ahead.name || String(ahead.job_id || '').slice(0, 8),
       session: ahead.session || sessionOf(ahead.task_id)} : null;
     if (main.status === 'needs_decision') {
       // Counted from when the job stopped for the decision (its last phase change).

@@ -81,7 +81,7 @@ try{
    const x=r.x+r.width/2,y=r.y+r.height/2;return {x,y,hit:document.elementFromPoint(x,y)===b};},selector);assert.equal(p.hit,true,selector);await page.mouse.click(p.x,p.y);};
   await press('.build-archived-row[data-archive="popovers-task-63870b478d1f"] button[data-queue="restore"]');
   const ask=await page.evaluate(()=>document.querySelector('.build-archived-row .tp-control-ask p').textContent);
-  assert.equal(ask,'Restore popovers-task? It opens again with its saved edits. To continue it, paste the copied text into a chat that can edit the app. If no chat takes it over within 7 days, it is archived again.');
+  assert.equal(ask,'Restore popovers-task (Popover fixes)? It opens again with its saved edits. To continue it, paste the copied text into a chat that can edit the app. If no chat takes it over within 7 days, it is archived again.');
   await press('.build-archived-row button[data-queue="yes"]');
   await page.evaluate(()=>document.querySelector('.build-archived-row button[data-queue="yes"]')?.click());  // a second press while busy
   await until(page,()=>/Restored as popovers-task-r1/.test(document.querySelector('.build-archived-row').innerText),'the restored name');

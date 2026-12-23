@@ -15,23 +15,11 @@ import {cardModel, stepTable, verdictLine, plainPhase, STUCK_SECONDS} from './ca
 import {stagesOf, stripOf, waitLine, expectedStart, middle, whole} from './card-stages.js';
 import {filled, cardStrip, stagePart, queuePart, timeList, clock, asidePart} from './build-card.js';
 import {splitSections, checkName, isCheck, combinedParts, age as shortAge, receiptStages, RECENT_PAGE} from './sections.js';
+import {taskLinks, provenance, sessionOf, sessionNode} from './task-links.js';
 import {newVersionNotice} from '../../../components/new-version/new-version.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import { createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
 
-// Operator tasks carry their provenance at the end of the summary:
-// "[origin=claude-code; session=<session name>; session_id=<id>]". Only the session name is shown.
-// Task IDs and session names come from task summaries; they are rendered as text only.
-export function provenance(summary) {
-  const text = String(summary || '');
-  const match = /\s*\[([^\]]*\borigin=[^\]]*)\]\s*$/.exec(text);
-  const fields = Object.fromEntries((match?.[1] || '').split(';')
-    .map(part => part.split('=')).filter(part => part.length > 1)
-    .map(([key, ...value]) => [key.trim(), value.join('=').trim()]));
-  // Session names are not stored on the server; fall back to the short session ID.
-  const session = fields.session || (fields.session_id ? fields.session_id.slice(0, 8) : '');
-  return {text: match ? text.slice(0, match.index) : text, origin: fields.origin || '', session, sessionId: fields.session_id || ''};
-}
 // The broker reports local operators as "t480" or "t480/<harness>"; local owners also show their session name.
 const owner = (origin, session) => String(origin || '').startsWith('t480')
   ? origin + (session ? ' session “' + session + '”' : '')
@@ -254,6 +242,10 @@ export function mountBuilds(panel, onStatus = () => {}) {
   // `ids` are the lane's jobs seen while it is open, so one that finishes keeps its card; `closed` the ones shut by hand.
   let openCard = null;
   let lastLink = null;
+  // What the page address's task_id asked for last, the tasks as last drawn, and what is said of a linked task that has no card.
+  let lastTask = null;
+  let drawn = {now: [], coming: [], groups: []};
+  let missing = '';
   // The cards under the lanes, whose chips are marked open.
   let openIds = new Set();
   let olderJobs = [];
@@ -646,27 +638,25 @@ export function mountBuilds(panel, onStatus = () => {}) {
     return waitLine(job, {held: held(read(job)), line: queueLine(snapshot.jobs), running: snapshot.jobs.filter(other => other.status === 'running'), read});
   }
   const modelOf = job => cardModel({main: job, snapshot: jobProgress({main: job}, details.get(job.task_id)).snapshot, jobs: snapshot.jobs, now: Date.now() / 1000 + serverOffset(), reason: job.reason});
-  // One chip of a lane: its place in the whole line, status dot, task name and time, filled like its card's strip.
+  // One chip of a lane: status dot, task ID and time, filled like its card's strip.
   function queueChip(group, index, total) {
     const main = group.main, progress = jobProgress(group, details.get(group.task_id)), model = modelOf(main);
     const aside = asideOf(main);
-    return laneChip({jobId: main.job_id, number: aside ? '' : '#' + (index + 1), whole: false, name: groupName(group), marker: markerOf(main, progress.snapshot),
-      health: () => healthOf(main, model, Date.now() / 1000 + serverOffset())}, (aside === 'settle' ? 'To settle: ' : aside ? 'Waits for its audit: ' : 'Task ' + (index + 1) + ' of ' + total + ': ') + groupName(group));
+    return laneChip({jobId: main.job_id, whole: false, ...chipName(group), marker: markerOf(main, progress.snapshot),
+      health: () => healthOf(main, model, Date.now() / 1000 + serverOffset())}, (aside === 'settle' ? 'To settle: ' : aside ? 'Waits for its audit: ' : 'Task ' + (index + 1) + ' of ' + total + ': ') + spoken(group));
   }
+  // A task's chip shows its ID; its name is the tooltip, and a screen reader hears both.
+  const chipName = group => ({name: group.task_id || groupName(group), title: groupName(group)});
+  const spoken = group => (group.task_id && group.task_id !== groupName(group) ? group.task_id + ', ' : '') + groupName(group);
   // The chip itself: `health()` gives its color strip now, `label` opens what a screen reader says.
-  function laneChip({jobId, number = '', name: text, marker, health, dim = false, whole: full = !number}, label) {
+  function laneChip({jobId, name: text, title = '', marker, health, dim = false, whole: full = true}, label) {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'qchip';
     chip.dataset.job = jobId;
+    if (title) chip.title = title;
     if (dim) chip.classList.add('is-dim');
     const strip = filled('span', 'qchip-face', face => {
-      if (number) {
-        const place = document.createElement('span');
-        place.className = 'qchip-num';
-        place.textContent = number;
-        face.append(place);
-      }
       const name = document.createElement('span');
       name.className = full ? 'qchip-name qchip-whole' : 'qchip-name';
       name.textContent = text;
@@ -877,11 +867,12 @@ export function mountBuilds(panel, onStatus = () => {}) {
     card.className = 'build-card task-panel';
     card.dataset.active = String(live || Boolean(aside));
     card.dataset.task = group.key;
+    card.dataset.taskId = group.task_id;
     card.dataset.card = main.job_id;
     if (group.jobs.some(job => job.job_id === linkedId)) card.classList.add('linked');
-    const strip = cardStrip(health);
+    const strip = cardStrip(health, group.task_id);
     const marker = markerOf(main, jobSnapshot);
-    if (marker && marker !== 'waiting' && model.mode !== 'stuck') for (const word of strip.root.querySelectorAll('.bc-word')) word.before(liveDot(marker));
+    if (marker && marker !== 'waiting' && model.mode !== 'stuck') for (const face of strip.root.querySelectorAll('.bc-face')) face.prepend(liveDot(marker));
     parts.push(strip);
     const close = document.createElement('button');
     close.type = 'button';
@@ -908,19 +899,12 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const name = document.createElement('h3');
     name.className = 'tp-name';
     name.textContent = groupName(group);
-    const sessionName = main.session_name || origin.session || '';
-    const sessionId = main.session_id || origin.sessionId || '';
+    const session = sessionOf(main), known = links.owner(group.task_id);
+    if (!session.href && (!session.name || session.name === known.name)) Object.assign(session, known);
     const kind = {full: 'Full build', ui: 'UI release', plugins: 'Plugin release', broker: 'Broker install'}[laneOf(main).id]
       || 'Check' + (model.check?.[0] && model.check[0] !== 'check' ? ' (' + model.check[0] + ')' : '');
-    const meta = line('tp-meta', kind + (sessionId || sessionName ? ' by ' : ''));
-    if (sessionId) {
-      const link = document.createElement('a');
-      link.className = 'tp-session-link';
-      link.href = '/app?session_id=' + encodeURIComponent(sessionId);
-      link.textContent = sessionName || sessionId.slice(0, 8);
-      link.title = 'Open session';
-      meta.append(link);
-    } else meta.append(sessionName);
+    const meta = line('tp-meta', kind + (session.name ? ' by ' : ''));
+    if (session.name) meta.append(sessionNode(session));
     titles.append(name, meta);
     body.append(titles);
 
@@ -1246,6 +1230,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   }
   // Opens one card, or all of a lane, and closes any other; the same chip again closes it. Focus goes back to the control used.
   function show(card) {
+    missing = '';
     const lane = card?.lane || (!card && openCard?.lane);
     openCard = card;
     controls = null;
@@ -1254,12 +1239,39 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const chip = lane ? list.querySelector('.qlane[data-all="' + lane + '"]') : card && list.querySelector('.qchip[aria-expanded=true]');
     if (chip) chip.focus({preventScroll: true});
     if (!card?.lane && card?.from !== 'lane') return;
-    // Low on the screen, the card would open out of sight: bring the lanes up so it shows under them.
+    // Low on the screen, or above it when a link further down was pressed, the card would open out of sight: bring the lanes up so it shows under them.
     const node = list.querySelector('.task-panel');
-    if (node && node.getBoundingClientRect().top > window.innerHeight - 200) {
+    const top = node?.getBoundingClientRect().top;
+    if (node && (top < 0 || top > window.innerHeight - 200)) {
       list.querySelector('.qlanes')?.scrollIntoView({block: 'start', behavior: reducedMotion.matches ? 'auto' : 'smooth'});
     }
   }
+  // Opens a task's card from its ID: its build in the line, its place among the open tasks, or its last build, which is read
+  // from the broker when the list no longer has it.
+  async function openTask(id) {
+    const live = drawn.now.find(group => group.task_id === id), row = drawn.coming.find(item => item.label === id), past = live || drawn.groups.find(group => group.task_id === id);
+    if (live || row || past) { show({jobId: live || !row ? past.main.job_id : idleId(row), from: 'lane'}); return; }
+    const say = text => { missing = text; render(); list.querySelector('.build-missing')?.scrollIntoView({block: 'center'}); };
+    let jobId = (snapshot.older || []).find(job => job.task_id === id)?.job_id;
+    if (!jobId) {
+      say('Looking for task ' + id + '…');
+      const waits = missing;
+      try {
+        const response = await fetch('/api/v3/builds/tasks/' + encodeURIComponent(id), {cache: 'no-store'});
+        if (response.ok) jobId = (await response.json())?.task?.jobs?.[0]?.job_id;
+        else if (response.status !== 404) throw Error();
+      } catch {
+        if (!stopped && missing === waits) say('The broker did not answer about task ' + id + '. Try again.');
+        return;
+      }
+      // Something else was opened meanwhile.
+      if (stopped || missing !== waits) return;
+      if (!jobId) { say('Task ' + id + ' is closed, and the broker keeps no build of it to show.'); return; }
+    }
+    show({jobId, from: 'link'});
+    list.querySelector('.bq-linked')?.scrollIntoView({block: 'start', behavior: reducedMotion.matches ? 'auto' : 'smooth'});
+  }
+  const links = taskLinks(panel, id => { void openTask(id); });
   // Server clock minus browser clock, from the list answer.
   const serverOffset = () => Number.isFinite(snapshot.now) && Number.isFinite(snapshot.readAt) ? snapshot.now - snapshot.readAt : 0;
   // The heading over the lanes, with a short count line.
@@ -1278,7 +1290,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   const idleId = row => 'task:' + row.label;
   const idleName = row => provenance(row.summary).text || row.label;
   const idleHealth = row => () => ({tone: row.state.tone, word: row.state.word, seconds: Math.max(0, Date.now() / 1000 + serverOffset() - (row.lastActive || row.opened || 0)), box: '', percent: 0});
-  const idleChip = row => laneChip({jobId: idleId(row), name: idleName(row), marker: null, whole: false, dim: row.dim && !openIds.has(idleId(row)), health: idleHealth(row)}, 'Not queued: ' + idleName(row));
+  const idleChip = row => laneChip({jobId: idleId(row), name: row.label, title: idleName(row), marker: null, whole: false, dim: row.dim && !openIds.has(idleId(row)), health: idleHealth(row)}, 'Not queued: ' + spoken({task_id: row.label, main: {summary: row.summary}}));
   // One thing the steward found stuck: its chip and its card, which leads to the build or task it is about.
   const stuckChip = view => laneChip({jobId: steward.id(view), name: view.rule, marker: view.waiting_on_user ? null : 'waiting', whole: true, health: steward.health(view)}, 'Steward: ' + view.rule);
   // Clearing takes problems off the lane, nothing else; one that happens again comes back. `clearing` is the last press.
@@ -1324,8 +1336,9 @@ export function mountBuilds(panel, onStatus = () => {}) {
     card.className = 'build-card task-panel bq-idle';
     card.dataset.active = 'true';
     card.dataset.task = card.dataset.card = owner;
+    card.dataset.taskId = row.label;
     card.dataset.tone = row.state.tone;
-    const strip = cardStrip(idleHealth(row));
+    const strip = cardStrip(idleHealth(row), row.label);
     tickers.push(strip.draw);
     const close = document.createElement('button');
     close.type = 'button';
@@ -1338,7 +1351,11 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const body = document.createElement('div'), titles = document.createElement('div'), caption = line('bc-row bc-caption', '');
     body.className = 'bc-body';
     titles.className = 'tp-titles';
-    titles.append(Object.assign(document.createElement('h3'), {className: 'tp-name', textContent: idleName(row)}), line('tp-meta', row.label + (row.session ? ' by ' + row.session : '')));
+    // A task without a name of its own has its ID in the strip already.
+    if (idleName(row) !== row.label) titles.append(Object.assign(document.createElement('h3'), {className: 'tp-name', textContent: idleName(row)}));
+    const session = links.owner(row.label), meta = line('tp-meta', 'Not queued' + (session.name ? ', by ' : ''));
+    if (session.name) meta.append(sessionNode(session));
+    titles.append(meta);
     for (const text of [row.opened ? 'Opened ' + clock(row.opened) : '', row.lastActivity ? 'Last active ' + clock(row.lastActivity) : row.lastJob ? 'Last job ' + clock(row.lastJob) : 'No job yet']) caption.append(Object.assign(document.createElement('span'), {textContent: text}));
     // The strip says where it stands; a failure adds its reason here.
     body.append(titles, caption, ...(row.state.tone === 'danger' ? [line('bc-text ha-danger', row.state.text + (/[.!?]$/.test(row.state.text) ? '' : '.'))] : []), line('bc-text', 'Changes: ' + ([...row.modules.slice(0, 4), row.modules.length > 4 ? '+' + (row.modules.length - 4) + ' more' : '']
@@ -1362,8 +1379,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
   }
   // A finished release in the Recent lane: green or red without a fill, with how long ago it ended.
   const endedAgo = (at, tone, word) => () => ({tone, word, seconds: Math.max(0, Date.now() / 1000 + serverOffset() - at), percent: 0, ago: true});
-  const recentChip = ({group, release, finished}) => laneChip({jobId: release.job_id, name: groupName({...group, main: release}), marker: null, whole: false,
-    health: endedAgo(finished, release.status === 'completed' ? 'success' : 'danger', LABELS[release.status] || release.status)}, 'Finished: ' + groupName({...group, main: release}));
+  const recentChip = ({group, release, finished}) => laneChip({jobId: release.job_id, ...chipName({...group, main: release}), marker: null, whole: false,
+    health: endedAgo(finished, release.status === 'completed' ? 'success' : 'danger', LABELS[release.status] || release.status)}, 'Finished: ' + spoken({...group, main: release}));
   // The last chip of a lane that has more to show.
   function moreChip(label, onPress) {
     const node = document.createElement('button');
@@ -1479,6 +1496,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   }
   function render() {
     redrawDue = false;
+    links.update(snapshot, details.values());
     scheduler.update(snapshot);
     steward.update(snapshot);
     resources.update(snapshot);
@@ -1542,10 +1560,13 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const groups = groupTasks(jobs);
     const nowSeconds = Date.now() / 1000 + serverOffset();
     const parts = splitSections(groups, snapshot.scheduler?.tasks, nowSeconds);
+    drawn = {now: parts.now, coming: parts.coming, groups};
     if (fillRecent(parts.recent.length)) { render(); return; }
     // The address's job_id opens its card once; opening or closing a card afterwards wins over it.
-    const link = new URL(location.href).searchParams.get('job_id');
+    const address = new URL(location.href).searchParams, link = address.get('job_id'), task = address.get('task_id');
     if (link !== lastLink) { lastLink = link; openCard = link ? {jobId: link, from: 'link'} : null; }
+    // Its task_id opens that task's card, once the broker has said which tasks there are.
+    if (task !== lastTask && !savedAt && snapshot.readAt) { lastTask = task; if (task && !link) setTimeout(() => { if (!stopped) void openTask(task); }); }
     const linkedId = openCard?.from === 'link' ? openCard.jobId : null;
     const holds = group => group.jobs.some(job => job.job_id === openCard?.jobId || openCard?.ids?.has(job.job_id));
     status.hidden = true;
@@ -1562,7 +1583,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const heldCard = held?.closest('.task-panel')?.dataset.card, within = selector => '.task-panel[data-card="' + CSS.escape(heldCard) + '"] ' + selector;
     const heldAt = !held || queueKey ? '' : held.matches('.qchip') ? '.qchip[data-job="' + CSS.escape(held.dataset.job) + '"]' : held.matches('.ha-label') ? '.ha-label' : held.dataset.all ? '.qlane[data-all="' + held.dataset.all + '"]'
       : !heldCard ? '' : held.dataset.tab ? within('.bc-tab[data-tab="' + held.dataset.tab + '"]') : held.dataset.step ? within('.bc-step[data-step="' + held.dataset.step + '"]')
-      : held.matches('.tp-advanced>summary') ? within('.tp-advanced>summary') : held.matches('.tp-close') ? within('.tp-close') : '';
+      : held.matches('.tp-advanced>summary') ? within('.tp-advanced>summary') : held.matches('.tp-close') ? within('.tp-close') : held.matches('.task-link') ? within('.task-link[data-task-id="' + CSS.escape(held.dataset.taskId) + '"]') : '';
     const laneScroll = new Map([...list.querySelectorAll('.qstrip')].map(strip => [strip.dataset.lane, strip.scrollLeft]));
     list.replaceChildren();
     tickers = [];
@@ -1589,6 +1610,13 @@ export function mountBuilds(panel, onStatus = () => {}) {
       old.textContent = 'This list is from ' + new Date(snapshot.readAt * 1000).toLocaleTimeString() +
         '; the broker has not answered since. Actions are off until it does.';
       list.append(old);
+    }
+    if (missing) {
+      const note = document.createElement('p');
+      note.className = 'build-missing';
+      note.setAttribute('role', 'status');
+      note.textContent = missing;
+      list.append(note);
     }
     // A linked job that is not in the list is fetched by its ID and shown first.
     if (linkedId && !groups.some(group => group.jobs.some(job => job.job_id === linkedId)) && !production.find(linkedId) && !host.find(linkedId)) list.append(linkedCard(linkedId));
@@ -1650,6 +1678,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
       note.textContent = controls.name + ': ' + controls.message;
       list.append(note);
     }
+    links.flush();
     if (queueKey) focusQueue(queueKey, queueOwner, false);
 
     // Step detail only for what is live, opened or linked; finished rows need no broker read.
@@ -1769,6 +1798,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   window.addEventListener('resize', onResize);
   return () => {
     stopped = true;
+    links.destroy();
     scheduler.destroy();
     host.destroy();
     production.destroy();
