@@ -154,22 +154,21 @@ fn a_changed_input_under_an_unchanged_vector_is_a_disagreement() {
 
 #[test]
 fn record_counts_each_outcome_and_keeps_a_content_free_example() {
-    let before = COUNTS[Kind::ToolCheck.index()].values();
-    record(Kind::ToolCheck, &baseline(), &vector(), &agreeing());
+    // Its own counts (#423): nothing else in the process adds to or takes from them.
+    let shadow = Shadow::new();
+    shadow.record_at(Kind::ToolCheck, &baseline(), &vector(), &agreeing(), None);
     let mut moved = vector();
     moved.agent = Some(agent(4));
-    record(Kind::ToolCheck, &baseline(), &moved, &agreeing());
+    shadow.record_at(Kind::ToolCheck, &baseline(), &moved, &agreeing(), None);
     let wrong = Observed {
         access: Some("other".into()),
         ..agreeing()
     };
-    record(Kind::ToolCheck, &baseline(), &vector(), &wrong);
-    let after = COUNTS[Kind::ToolCheck.index()].values();
-    // Other tests may count in parallel: at least these three.
-    assert!(after[0] >= before[0] + 3);
-    assert!(after[1] > before[1] && after[2] > before[2] && after[3] > before[3]);
-    assert!(after[4] > before[4]);
-    let example = PENDING_EXAMPLE.lock().unwrap()[Kind::ToolCheck.index()]
+    shadow.record_at(Kind::ToolCheck, &baseline(), &vector(), &wrong, None);
+    let after = shadow.counts[Kind::ToolCheck.index()].values();
+    // Checks, unchanged, changed, changed without effect, disagreements.
+    assert_eq!(after, [3, 1, 1, 1, 1]);
+    let example = shadow.pending_example.lock().unwrap()[Kind::ToolCheck.index()]
         .clone()
         .unwrap();
     assert_eq!(example["parts"], json!(["access"]));
@@ -183,6 +182,8 @@ fn record_counts_each_outcome_and_keeps_a_content_free_example() {
 
 #[tokio::test]
 async fn flush_adds_only_new_counts_and_reports_both_kinds() {
+    // Its own counts (#423): nothing else in the process adds to or takes from them.
+    let shadow = Shadow::new();
     let root = tempfile::tempdir().unwrap();
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
@@ -196,32 +197,26 @@ async fn flush_adds_only_new_counts_and_reports_both_kinds() {
     let empty = report(&pool).await;
     assert_eq!(empty["kinds"]["fence"]["checks"], 0);
     assert_eq!(empty["kinds"]["tool_check"]["disagreements"], 0);
-    record(Kind::Fence, &baseline(), &vector(), &agreeing());
-    write(&pool).await.unwrap();
+    shadow.record_at(Kind::Fence, &baseline(), &vector(), &agreeing(), None);
+    shadow.write(&pool).await.unwrap();
     let first = report(&pool).await["kinds"]["fence"]["checks"]
         .as_i64()
         .unwrap();
-    assert!(first >= 1);
+    assert_eq!(first, 1);
     // A second write without new checks adds nothing.
-    let counted = COUNTS[Kind::Fence.index()].values()[0] as i64;
-    write(&pool).await.unwrap();
-    assert_eq!(
-        report(&pool).await["kinds"]["fence"]["checks"]
-            .as_i64()
-            .unwrap(),
-        counted
-    );
+    shadow.write(&pool).await.unwrap();
+    assert_eq!(report(&pool).await["kinds"]["fence"]["checks"], 1);
     assert_eq!(report(&pool).await["decides"], "full recomputation");
-    // Per-part and per-caller counts (no other test records this kind or writes).
+    // Per-part and per-caller counts.
     let mut moved = vector();
     moved.platform = Some(9);
     let refused = Observed {
         model_authorized: Some(false),
         ..Observed::default()
     };
-    record(Kind::ModelReturn, &baseline(), &moved, &refused);
-    record(Kind::ModelReturn, &baseline(), &vector(), &agreeing());
-    write(&pool).await.unwrap();
+    shadow.record_at(Kind::ModelReturn, &baseline(), &moved, &refused, None);
+    shadow.record_at(Kind::ModelReturn, &baseline(), &vector(), &agreeing(), None);
+    shadow.write(&pool).await.unwrap();
     let report = report(&pool).await;
     let kind = &report["kinds"]["model_return"];
     assert_eq!(kind["checks"], 2);
@@ -422,33 +417,80 @@ async fn a_flip_in_a_process_without_a_loop_place_clears_its_flag_and_writes_not
 }
 
 /// Two flushes at once in one process add the counts once: the second waits for the first's
-/// write and finds nothing left to add. Without `WRITING` both computed the same delta (the
-/// pending example lets both past `LAST_FLUSH`) and the table got it twice.
+/// write and finds nothing left to add. Without `writing` both computed the same delta (the
+/// pending example lets both past `last_flush`) and the table got it twice.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_flushes_at_once_add_the_counts_once() {
+    // Its own counts (#423): nothing else in the process adds to or takes from them.
+    let shadow = Shadow::new();
     let app = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
         .connect("sqlite::memory:")
         .await
         .unwrap();
-    // ApprovedDispatch: no other test records or asserts it. Large enough that a double write exceeds every count this process holds, whatever
-    // other tests recorded or flushed elsewhere.
+    // A count large enough that a double write would show at once.
     let index = Kind::ApprovedDispatch.index();
-    COUNTS[index].checks.fetch_add(1_000_000, Ordering::Relaxed);
-    PENDING_EXAMPLE.lock().unwrap()[index] =
+    shadow.counts[index]
+        .checks
+        .fetch_add(1_000_000, Ordering::Relaxed);
+    shadow.pending_example.lock().unwrap()[index] =
         Some(json!({"kind": "approved_dispatch", "test": true}));
-    // A fresh database: create the tables even when another test created them elsewhere.
-    TABLE_READY.store(false, Ordering::Relaxed);
-    tokio::join!(flush(&app), flush(&app));
+    tokio::join!(shadow.flush(&app), shadow.flush(&app));
     let written: i64 = sqlx::query_scalar("SELECT checks FROM revision_shadow WHERE kind=?")
         .bind(Kind::ApprovedDispatch.name())
         .fetch_one(&app)
         .await
         .unwrap();
-    let counted = COUNTS[index].checks.load(Ordering::Relaxed);
-    assert!(written >= 1_000_000, "the counts were written: {written}");
-    assert!(
-        u64::try_from(written).unwrap() <= counted,
-        "written {written} > counted {counted}: the same counts were added twice"
+    let counted = shadow.counts[index].checks.load(Ordering::Relaxed);
+    assert_eq!(counted, 1_000_000);
+    assert_eq!(
+        written, 1_000_000,
+        "written once, not twice: the same counts must not be added twice"
     );
+}
+
+async fn file_pool(root: &tempfile::TempDir, name: &str) -> sqlx::SqlitePool {
+    sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(root.path().join(name))
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap()
+}
+
+async fn tables(pool: &sqlx::SqlitePool) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'revision_shadow%' ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn an_idle_write_runs_no_statement() {
+    // #423 audit: with nothing recorded a write creates no table (an idle flush touches nothing).
+    let shadow = Shadow::new();
+    let root = tempfile::tempdir().unwrap();
+    let pool = file_pool(&root, "app.db").await;
+    shadow.write(&pool).await.unwrap();
+    assert!(tables(&pool).await.is_empty(), "{:?}", tables(&pool).await);
+}
+
+#[tokio::test]
+async fn one_shadow_writes_to_a_second_database_too() {
+    // #423: a remembered "tables exist" flag broke the write to a second database.
+    let shadow = Shadow::new();
+    let root = tempfile::tempdir().unwrap();
+    let first = file_pool(&root, "a.db").await;
+    let second = file_pool(&root, "b.db").await;
+    shadow.record_at(Kind::Fence, &baseline(), &vector(), &agreeing(), None);
+    shadow.write(&first).await.unwrap();
+    shadow.record_at(Kind::Fence, &baseline(), &vector(), &agreeing(), None);
+    shadow.write(&second).await.unwrap();
+    assert_eq!(report(&first).await["kinds"]["fence"]["checks"], 1);
+    assert_eq!(report(&second).await["kinds"]["fence"]["checks"], 1);
 }

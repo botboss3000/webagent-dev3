@@ -30,7 +30,7 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{
-    atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
+    atomic::{AtomicI64, AtomicU64, Ordering},
     Mutex,
 };
 use webagent_access::authority::LiveAccess;
@@ -369,41 +369,33 @@ impl Counters {
     }
 }
 
-/// Counts of this process, per kind; `FLUSHED` is what was already added to the database.
-static COUNTS: [Counters; 5] = [
-    Counters::new(),
-    Counters::new(),
-    Counters::new(),
-    Counters::new(),
-    Counters::new(),
-];
-static FLUSHED: Mutex<[[u64; 5]; 5]> = Mutex::new([[0; 5]; 5]);
-/// The newest disagreement per kind not yet written.
-static PENDING_EXAMPLE: Mutex<[Option<Value>; 5]> = Mutex::new([None, None, None, None, None]);
 /// Per-part and per-caller counts not yet written, keyed by (kind, dimension, name):
 /// `[checks, changed, changed_with_effect, disagreements]`. A part row counts only the checks
 /// where that part moved (`checks` stays 0).
 type Detail = HashMap<(usize, &'static str, &'static str), [u64; 4]>;
-static DETAIL: Mutex<Option<Detail>> = Mutex::new(None);
-static LAST_FLUSH: AtomicI64 = AtomicI64::new(0);
-/// One write at a time per process: a flush that waits computes its numbers after the one
-/// before it added its own to `FLUSHED`, so the same counts are never written twice.
-static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static TABLE_READY: AtomicBool = AtomicBool::new(false);
+
+/// The counts of one process not yet written (#423). The running app has one, [`SHADOW`]; a test
+/// makes its own and passes it on, so no other code adds to or takes from the numbers it checks.
+pub(crate) struct Shadow {
+    /// Counts per kind; `flushed` is what was already added to the database.
+    counts: [Counters; 5],
+    flushed: Mutex<[[u64; 5]; 5]>,
+    /// The newest disagreement per kind not yet written.
+    pending_example: Mutex<[Option<Value>; 5]>,
+    detail: Mutex<Option<Detail>>,
+    last_flush: AtomicI64,
+    /// One write at a time: a flush that waits computes its numbers after the one before it
+    /// added its own to `flushed`, so the same counts are never written twice.
+    writing: tokio::sync::Mutex<()>,
+}
+
+/// This process's counts.
+static SHADOW: Shadow = Shadow::new();
 /// Seconds between writes of unchanged counts; a disagreement is written at its next check.
 const FLUSH_SECONDS: i64 = 10;
 
-/// Counts one check and keeps its example. Returns the outcome for tests and logs.
-pub fn record(
-    kind: Kind,
-    baseline: &Baseline,
-    now: &RevisionVector,
-    observed: &Observed,
-) -> Outcome {
-    record_at(kind, baseline, now, observed, None)
-}
-
-/// `record` with the run's current model candidate (`compare_at`).
+/// Counts one check with the run's current model candidate (`compare_at`) and keeps its
+/// example. Returns the outcome for tests and logs.
 pub fn record_at(
     kind: Kind,
     baseline: &Baseline,
@@ -411,58 +403,7 @@ pub fn record_at(
     observed: &Observed,
     candidate: Option<u64>,
 ) -> Outcome {
-    let outcome = compare_at(baseline, now, observed, candidate);
-    count_detail(kind, baseline.caller, &outcome);
-    let counts = &COUNTS[kind.index()];
-    counts.checks.fetch_add(1, Ordering::Relaxed);
-    match &outcome {
-        Outcome::Unchanged => {
-            counts.unchanged.fetch_add(1, Ordering::Relaxed);
-        }
-        Outcome::Changed { effect, .. } => {
-            counts.changed.fetch_add(1, Ordering::Relaxed);
-            if !effect {
-                counts
-                    .changed_without_effect
-                    .fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        Outcome::Disagreement { parts } => {
-            counts.disagreements.fetch_add(1, Ordering::Relaxed);
-            let example = json!({
-                "kind": kind.name(),
-                "at": now_seconds(),
-                "run_id": baseline.run_id,
-                "session_id": baseline.session_id,
-                "agent_id": baseline.agent_id,
-                "requester_id": baseline.requester,
-                "parts": parts,
-                "vector": baseline.vector.summary(),
-                "vector_now": now.summary(),
-            });
-            tracing::warn!(
-                kind = kind.name(),
-                run_id = %baseline.run_id,
-                parts = ?parts,
-                "Revision shadow disagreement"
-            );
-            if let Ok(mut pending) = PENDING_EXAMPLE.lock() {
-                pending[kind.index()] = Some(example);
-            }
-        }
-    }
-    outcome
-}
-
-fn count_detail(kind: Kind, caller: &'static str, outcome: &Outcome) {
-    if let Ok(mut detail) = DETAIL.lock() {
-        add_detail(
-            detail.get_or_insert_with(HashMap::new),
-            kind,
-            caller,
-            outcome,
-        );
-    }
+    SHADOW.record_at(kind, baseline, now, observed, candidate)
 }
 
 /// Detail index of the step tops' starting-point reads, beside the five kinds.
@@ -485,12 +426,7 @@ pub fn note_step_top(read: bool) {
 }
 
 fn note_load(index: usize, name: &'static str) {
-    if let Ok(mut detail) = DETAIL.lock() {
-        detail
-            .get_or_insert_with(HashMap::new)
-            .entry((index, "load", name))
-            .or_default()[0] += 1;
-    }
+    SHADOW.note_load(index, name);
 }
 
 fn add_detail(detail: &mut Detail, kind: Kind, caller: &'static str, outcome: &Outcome) {
@@ -523,169 +459,283 @@ fn now_seconds() -> i64 {
 /// application database: at most every `FLUSH_SECONDS`, at once when a disagreement waits.
 /// Failures are logged and retried at the next check; they never affect a run.
 pub async fn flush(app: &sqlx::SqlitePool) {
-    // A disagreement or a sampling state change is written at once.
-    let pending = PENDING_EXAMPLE
-        .lock()
-        .map(|p| p.iter().any(Option::is_some))
-        .unwrap_or(false)
-        || super::shadow_sampling::SAMPLER.flipped();
-    let now = now_seconds();
-    let last = LAST_FLUSH.load(Ordering::Relaxed);
-    if !pending && now - last < FLUSH_SECONDS {
-        return;
-    }
-    if LAST_FLUSH
-        .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
-        .is_err()
-    {
-        return;
-    }
-    let _writing = WRITING.lock().await;
-    if let Err(error) = write(app).await {
-        tracing::warn!(%error, "Revision shadow counts not saved");
-    }
+    SHADOW.flush(app).await;
 }
 
-/// Takes this loop's sampling row first, so its flags are cleared on every path; a failed
-/// write marks it for the next regular flush (at most every `FLUSH_SECONDS`), never at once.
-/// With nothing to write (an idle loop), no statement runs.
-async fn write(app: &sqlx::SqlitePool) -> anyhow::Result<()> {
-    let sampler = &super::shadow_sampling::SAMPLER;
-    let row = sampler.take_row();
-    let result = async {
-        write_counts(app).await?;
-        write_loop(app, row, crate::partition::own()).await
+impl Shadow {
+    pub(crate) const fn new() -> Self {
+        Self {
+            counts: [
+                Counters::new(),
+                Counters::new(),
+                Counters::new(),
+                Counters::new(),
+                Counters::new(),
+            ],
+            flushed: Mutex::new([[0; 5]; 5]),
+            pending_example: Mutex::new([None, None, None, None, None]),
+            detail: Mutex::new(None),
+            last_flush: AtomicI64::new(0),
+            writing: tokio::sync::Mutex::const_new(()),
+        }
     }
-    .await;
-    if result.is_err() && row.is_some() {
-        sampler.retry_row();
-    }
-    result
-}
 
-async fn write_counts(app: &sqlx::SqlitePool) -> anyhow::Result<()> {
-    if !TABLE_READY.load(Ordering::Relaxed) {
-        sqlx::query(
-            "CREATE TABLE IF NOT EXISTS revision_shadow(kind TEXT PRIMARY KEY,
-            checks INTEGER NOT NULL, unchanged INTEGER NOT NULL, changed INTEGER NOT NULL,
-            changed_without_effect INTEGER NOT NULL, disagreements INTEGER NOT NULL,
-            last_example TEXT, updated_at INTEGER NOT NULL)",
-        )
-        .execute(app)
-        .await?;
-        sqlx::query(
-            "CREATE TABLE IF NOT EXISTS revision_shadow_detail(kind TEXT NOT NULL,
-            dimension TEXT NOT NULL, name TEXT NOT NULL, checks INTEGER NOT NULL,
-            changed INTEGER NOT NULL, changed_with_effect INTEGER NOT NULL,
-            disagreements INTEGER NOT NULL, PRIMARY KEY(kind,dimension,name))",
-        )
-        .execute(app)
-        .await?;
-        TABLE_READY.store(true, Ordering::Relaxed);
-    }
-    write_detail(app).await?;
-    for kind in KINDS {
-        let index = kind.index();
-        let values = COUNTS[index].values();
-        let delta = {
-            let flushed = FLUSHED
-                .lock()
-                .map_err(|_| anyhow::anyhow!("shadow counts lock"))?;
-            let mut delta = [0u64; 5];
-            for (slot, value) in delta.iter_mut().enumerate() {
-                *value = values[slot].saturating_sub(flushed[index][slot]);
+    /// Counts one check of `kind` and keeps its example (`record_at`).
+    pub(crate) fn record_at(
+        &self,
+        kind: Kind,
+        baseline: &Baseline,
+        now: &RevisionVector,
+        observed: &Observed,
+        candidate: Option<u64>,
+    ) -> Outcome {
+        let outcome = compare_at(baseline, now, observed, candidate);
+        self.count_detail(kind, baseline.caller, &outcome);
+        let counts = &self.counts[kind.index()];
+        counts.checks.fetch_add(1, Ordering::Relaxed);
+        match &outcome {
+            Outcome::Unchanged => {
+                counts.unchanged.fetch_add(1, Ordering::Relaxed);
             }
-            delta
-        };
-        let example = PENDING_EXAMPLE
-            .lock()
-            .map_err(|_| anyhow::anyhow!("shadow example lock"))?[index]
-            .take();
-        if delta.iter().all(|value| *value == 0) && example.is_none() {
-            continue;
-        }
-        let mut tx = app.begin().await?;
-        sqlx::query(
-            "INSERT INTO revision_shadow(kind,checks,unchanged,changed,changed_without_effect,
-            disagreements,last_example,updated_at) VALUES(?,0,0,0,0,0,NULL,0)
-            ON CONFLICT(kind) DO NOTHING",
-        )
-        .bind(kind.name())
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "UPDATE revision_shadow SET checks=checks+?,unchanged=unchanged+?,changed=changed+?,
-            changed_without_effect=changed_without_effect+?,disagreements=disagreements+?,
-            last_example=COALESCE(?,last_example),updated_at=? WHERE kind=?",
-        )
-        .bind(delta[0] as i64)
-        .bind(delta[1] as i64)
-        .bind(delta[2] as i64)
-        .bind(delta[3] as i64)
-        .bind(delta[4] as i64)
-        .bind(example.as_ref().map(Value::to_string))
-        .bind(now_seconds())
-        .bind(kind.name())
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        if let Ok(mut flushed) = FLUSHED.lock() {
-            for (slot, value) in delta.iter().enumerate() {
-                flushed[index][slot] += value;
+            Outcome::Changed { effect, .. } => {
+                counts.changed.fetch_add(1, Ordering::Relaxed);
+                if !effect {
+                    counts
+                        .changed_without_effect
+                        .fetch_add(1, Ordering::Relaxed);
+                }
             }
-        }
-    }
-    Ok(())
-}
-
-/// Adds the pending per-part and per-caller counts in one transaction; on failure they are
-/// put back for the next flush.
-async fn write_detail(app: &sqlx::SqlitePool) -> anyhow::Result<()> {
-    let pending = DETAIL
-        .lock()
-        .map_err(|_| anyhow::anyhow!("shadow detail lock"))?
-        .take()
-        .unwrap_or_default();
-    if pending.is_empty() {
-        return Ok(());
-    }
-    let result = async {
-        let mut tx = app.begin().await?;
-        for ((index, dimension, name), values) in &pending {
-            sqlx::query(
-                "INSERT INTO revision_shadow_detail(kind,dimension,name,checks,changed,
-                changed_with_effect,disagreements) VALUES(?,?,?,?,?,?,?)
-                ON CONFLICT(kind,dimension,name) DO UPDATE SET checks=checks+excluded.checks,
-                changed=changed+excluded.changed,
-                changed_with_effect=changed_with_effect+excluded.changed_with_effect,
-                disagreements=disagreements+excluded.disagreements",
-            )
-            .bind(detail_kind(*index))
-            .bind(*dimension)
-            .bind(*name)
-            .bind(values[0] as i64)
-            .bind(values[1] as i64)
-            .bind(values[2] as i64)
-            .bind(values[3] as i64)
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
-        anyhow::Ok(())
-    }
-    .await;
-    if result.is_err() {
-        if let Ok(mut detail) = DETAIL.lock() {
-            let detail = detail.get_or_insert_with(HashMap::new);
-            for (key, values) in pending {
-                let row = detail.entry(key).or_default();
-                for (slot, value) in values.iter().enumerate() {
-                    row[slot] += value;
+            Outcome::Disagreement { parts } => {
+                counts.disagreements.fetch_add(1, Ordering::Relaxed);
+                let example = json!({
+                    "kind": kind.name(),
+                    "at": now_seconds(),
+                    "run_id": baseline.run_id,
+                    "session_id": baseline.session_id,
+                    "agent_id": baseline.agent_id,
+                    "requester_id": baseline.requester,
+                    "parts": parts,
+                    "vector": baseline.vector.summary(),
+                    "vector_now": now.summary(),
+                });
+                tracing::warn!(
+                    kind = kind.name(),
+                    run_id = %baseline.run_id,
+                    parts = ?parts,
+                    "Revision shadow disagreement"
+                );
+                if let Ok(mut pending) = self.pending_example.lock() {
+                    pending[kind.index()] = Some(example);
                 }
             }
         }
+        outcome
     }
-    result
+
+    fn count_detail(&self, kind: Kind, caller: &'static str, outcome: &Outcome) {
+        if let Ok(mut detail) = self.detail.lock() {
+            add_detail(
+                detail.get_or_insert_with(HashMap::new),
+                kind,
+                caller,
+                outcome,
+            );
+        }
+    }
+
+    fn note_load(&self, index: usize, name: &'static str) {
+        if let Ok(mut detail) = self.detail.lock() {
+            detail
+                .get_or_insert_with(HashMap::new)
+                .entry((index, "load", name))
+                .or_default()[0] += 1;
+        }
+    }
+
+    /// [`flush`] for these counts.
+    pub(crate) async fn flush(&self, app: &sqlx::SqlitePool) {
+        // A disagreement or a sampling state change is written at once.
+        let pending = self
+            .pending_example
+            .lock()
+            .map(|p| p.iter().any(Option::is_some))
+            .unwrap_or(false)
+            || super::shadow_sampling::SAMPLER.flipped();
+        let now = now_seconds();
+        let last = self.last_flush.load(Ordering::Relaxed);
+        if !pending && now - last < FLUSH_SECONDS {
+            return;
+        }
+        if self
+            .last_flush
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let _writing = self.writing.lock().await;
+        if let Err(error) = self.write(app).await {
+            tracing::warn!(%error, "Revision shadow counts not saved");
+        }
+    }
+
+    /// Takes this loop's sampling row first, so its flags are cleared on every path; a failed
+    /// write marks it for the next regular flush (at most every `FLUSH_SECONDS`), never at once.
+    /// With nothing to write (an idle loop), no statement runs.
+    async fn write(&self, app: &sqlx::SqlitePool) -> anyhow::Result<()> {
+        let sampler = &super::shadow_sampling::SAMPLER;
+        let row = sampler.take_row();
+        let result = async {
+            self.write_counts(app).await?;
+            write_loop(app, row, crate::partition::own()).await
+        }
+        .await;
+        if result.is_err() && row.is_some() {
+            sampler.retry_row();
+        }
+        result
+    }
+
+    async fn write_counts(&self, app: &sqlx::SqlitePool) -> anyhow::Result<()> {
+        self.write_detail(app).await?;
+        for kind in KINDS {
+            let index = kind.index();
+            let values = self.counts[index].values();
+            let delta = {
+                let flushed = self
+                    .flushed
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("shadow counts lock"))?;
+                let mut delta = [0u64; 5];
+                for (slot, value) in delta.iter_mut().enumerate() {
+                    *value = values[slot].saturating_sub(flushed[index][slot]);
+                }
+                delta
+            };
+            let has_example = self
+                .pending_example
+                .lock()
+                .map_err(|_| anyhow::anyhow!("shadow example lock"))?[index]
+                .is_some();
+            if delta.iter().all(|value| *value == 0) && !has_example {
+                continue;
+            }
+            // Only now, so an idle flush runs no statement; before the example is taken, so a
+            // failed create keeps it for the next flush.
+            ensure_tables(app).await?;
+            let example = self
+                .pending_example
+                .lock()
+                .map_err(|_| anyhow::anyhow!("shadow example lock"))?[index]
+                .take();
+            let mut tx = app.begin().await?;
+            sqlx::query(
+                "INSERT INTO revision_shadow(kind,checks,unchanged,changed,changed_without_effect,
+                disagreements,last_example,updated_at) VALUES(?,0,0,0,0,0,NULL,0)
+                ON CONFLICT(kind) DO NOTHING",
+            )
+            .bind(kind.name())
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "UPDATE revision_shadow SET checks=checks+?,unchanged=unchanged+?,changed=changed+?,
+                changed_without_effect=changed_without_effect+?,disagreements=disagreements+?,
+                last_example=COALESCE(?,last_example),updated_at=? WHERE kind=?",
+            )
+            .bind(delta[0] as i64)
+            .bind(delta[1] as i64)
+            .bind(delta[2] as i64)
+            .bind(delta[3] as i64)
+            .bind(delta[4] as i64)
+            .bind(example.as_ref().map(Value::to_string))
+            .bind(now_seconds())
+            .bind(kind.name())
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            if let Ok(mut flushed) = self.flushed.lock() {
+                for (slot, value) in delta.iter().enumerate() {
+                    flushed[index][slot] += value;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds the pending per-part and per-caller counts in one transaction; on failure they are
+    /// put back for the next flush.
+    async fn write_detail(&self, app: &sqlx::SqlitePool) -> anyhow::Result<()> {
+        let pending = self
+            .detail
+            .lock()
+            .map_err(|_| anyhow::anyhow!("shadow detail lock"))?
+            .take()
+            .unwrap_or_default();
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let result = async {
+            ensure_tables(app).await?;
+            let mut tx = app.begin().await?;
+            for ((index, dimension, name), values) in &pending {
+                sqlx::query(
+                    "INSERT INTO revision_shadow_detail(kind,dimension,name,checks,changed,
+                    changed_with_effect,disagreements) VALUES(?,?,?,?,?,?,?)
+                    ON CONFLICT(kind,dimension,name) DO UPDATE SET checks=checks+excluded.checks,
+                    changed=changed+excluded.changed,
+                    changed_with_effect=changed_with_effect+excluded.changed_with_effect,
+                    disagreements=disagreements+excluded.disagreements",
+                )
+                .bind(detail_kind(*index))
+                .bind(*dimension)
+                .bind(*name)
+                .bind(values[0] as i64)
+                .bind(values[1] as i64)
+                .bind(values[2] as i64)
+                .bind(values[3] as i64)
+                .execute(&mut *tx)
+                .await?;
+            }
+            tx.commit().await?;
+            anyhow::Ok(())
+        }
+        .await;
+        if result.is_err() {
+            if let Ok(mut detail) = self.detail.lock() {
+                let detail = detail.get_or_insert_with(HashMap::new);
+                for (key, values) in pending {
+                    let row = detail.entry(key).or_default();
+                    for (slot, value) in values.iter().enumerate() {
+                        row[slot] += value;
+                    }
+                }
+            }
+        }
+        result
+    }
+}
+
+/// Creates both tables on `app` when missing. Called only once there is something to write, on
+/// the database being written (#423: a per-process "tables exist" flag was wrong for a second
+/// database), so an idle flush runs no statement.
+async fn ensure_tables(app: &sqlx::SqlitePool) -> anyhow::Result<()> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS revision_shadow(kind TEXT PRIMARY KEY,
+            checks INTEGER NOT NULL, unchanged INTEGER NOT NULL, changed INTEGER NOT NULL,
+            changed_without_effect INTEGER NOT NULL, disagreements INTEGER NOT NULL,
+            last_example TEXT, updated_at INTEGER NOT NULL)",
+    )
+    .execute(app)
+    .await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS revision_shadow_detail(kind TEXT NOT NULL,
+            dimension TEXT NOT NULL, name TEXT NOT NULL, checks INTEGER NOT NULL,
+            changed INTEGER NOT NULL, changed_with_effect INTEGER NOT NULL,
+            disagreements INTEGER NOT NULL, PRIMARY KEY(kind,dimension,name))",
+    )
+    .execute(app)
+    .await?;
+    Ok(())
 }
 
 /// One loop's sampling state as two `revision_shadow_detail` rows, replaced (not added):
@@ -700,6 +750,7 @@ async fn write_loop(
     let (Some(row), Some(member)) = (row, member) else {
         return Ok(());
     };
+    ensure_tables(app).await?;
     let wide = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
     let name = member.index.to_string();
     let mut tx = app.begin().await?;
