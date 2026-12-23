@@ -715,6 +715,40 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         pause(POLL_SECONDS)
 
 
+def audit_exit(view):
+    """The --wait exit code of an operator audit view, or None while nobody needs to act yet."""
+    state = view.get("state")
+    if view.get("cards"):
+        return 3
+    if view.get("audit") is None or state == "complete":
+        return 0
+    if state == "stopped" or (state == "revising" and not any(
+            row.get("status") in ("pending", "launched") for row in view.get("launches") or [])):
+        return 1
+    return 4 if state == "deployed" and view.get("missing_evidence") else None
+
+
+def audit_command(args, request=call, pause=time.sleep, clock=time.time):
+    """Record requests, evidence or the user's answer on an operator task's audit, then print where it stands."""
+    if args.request:
+        request("v3_build_audit", {"action": "operator_requests", "task_id": args.task_id, "requests": args.request})
+    def read():
+        return request("v3_build_audit", {"action": "operator_view", "task_id": args.task_id})
+    for criterion, text in args.evidence or []:
+        for name in read().get("missing_evidence") or [] if criterion == "all" else [criterion]:
+            request("v3_build_work", {"action": "evidence", "task_id": args.task_id, "criterion": name, "evidence": text})
+    if args.answer:
+        request("v3_build_audit", {"action": "answer_card", "card_id": args.answer,
+                                   "answer": {"choice": args.choice, "text": args.text}})
+    view, end = read(), clock() + args.timeout
+    while args.wait and audit_exit(view) is None and clock() < end:
+        pause(10)
+        view = read()
+    print(json.dumps(view, indent=1, sort_keys=True))
+    code = audit_exit(view)
+    return (2 if code is None else code) if args.wait else 0
+
+
 def board_or_direct(through_broker, direct):
     """Board requests go through the broker, which vouches for the task and session. When the broker does
     not answer, they go straight to the board service as this local operator (the task is then unverified)."""
@@ -883,6 +917,18 @@ def main():
     begin.add_argument("task_id")
     begin.add_argument("summary")
     begin.add_argument("--shared", action="store_true", help="legacy shared checkout coordination")
+    audit = commands.add_parser("audit", help="this operator task's build audit: verdicts, questions and missing evidence")
+    audit.add_argument("task_id")
+    audit.add_argument("--request", action="append", metavar="TEXT", help="before finish: one user request, in the "
+                       "user's own words, the auditors judge the change against; repeat for more (replaces earlier ones)")
+    audit.add_argument("--evidence", nargs=2, action="append", metavar=("CRITERION", "TEXT"),
+                       help="after release: what you checked and saw for one criterion; \"all\" records it for each missing one")
+    audit.add_argument("--answer", metavar="CARD", help="send the user's own answer to an open auditor question")
+    audit.add_argument("--choice", help="with --answer: one of the question's choices")
+    audit.add_argument("--text", default="", help="with --answer: the user's free text")
+    audit.add_argument("--wait", action="store_true", help="wait for the audit: exit 0 complete, 1 revise or stopped, "
+                       "2 still undecided at the timeout, 3 a question for the user, 4 evidence is missing")
+    audit.add_argument("--timeout", type=int, default=3600, help="seconds --wait lasts")
     finish = commands.add_parser("finish")
     finish.add_argument("task_id")
     finish.add_argument("--package-memory-cap",type=int,help="Explicit enforced dedicated BuildKit ceiling in bytes")
@@ -1089,6 +1135,7 @@ def main():
     if args.command=="note":
         request={"action":"note","task_id":args.task_id,"reason":args.text,**({"target_task_id":args.target}if args.target else{})}
         print(json.dumps(board_or_direct(request,{"action":"post","to_task":args.target or args.task_id,"from_task":args.task_id,"text":args.text}),sort_keys=True));return 0
+    if args.command=="audit":return audit_command(args)
     if args.command=="note-remove":
         request={"action":"note_remove","task_id":args.task_id,"note_id":args.note_id,"kind":args.kind,**({"reason":args.reason}if args.reason else{})}
         print(json.dumps(board_or_direct(request,{"action":"remove","id":args.note_id,"kind":args.kind,**({"reason":args.reason}if args.reason else{})}),sort_keys=True));return 0

@@ -626,7 +626,7 @@ The docs reviewer (the agent in `config/system/build-audit.json` key `docs`) run
 audit state machine and never holds or blocks a build. Launches sit in their own queue,
 `docs-launches.sqlite` beside `audit.sqlite`, one row per release job or day.
 
-- **After a release:** when a deploying job completes (audited or not), the broker lists the
+- **After a release:** when a release of any kind completes (full build, UI, ability or broker; audited or not), the broker lists the
   docs pages whose `covers` front matter matches the release's changed code paths. Docs paths
   never match. With matches it queues one `release` launch whose message asks the reviewer to
   report stale or missing text and broken file and symbol pointers as one follow-up issue.
@@ -637,6 +637,8 @@ audit state machine and never holds or blocks a build. Launches sit in their own
   up to 5 minutes; only then does the unit fail. Its message asks the reviewer to fix open docs follow-up issues in a docs-only release.
 - **Delivery:** the app's audit watcher polls `docs_pending`, starts the agent's chat and
   acknowledges it with `docs_ack`. A launch that fails to start stays pending and is retried.
+  The page also lists started chats (`running`); the app reports how each run ended with
+  `docs_ended` (`finished`, or `failed` with its reason).
   No docs agent assigned means nothing is queued.
 
 ### Worker container (stream D4, off by default)
@@ -1833,13 +1835,39 @@ A release waiting on the pre-build auditor's revise verdict is refused, without 
 
 `progress_note` in `build-service/host.py` returns the status label of a finished job (completed, failed, cancelled and so on) before any stored note, so a finished job never shows a stale in-progress line such as "Promoting source...".
 
+### Audits of local operator releases
+
+Releases by local operators (Claude Code, Codex, OpenCode; `LOCAL_OPERATORS`) are audited like in-app
+ones while an auditor is assigned. They have no app chat, so `buildctl audit TASK` carries everything:
+
+- **Before finish:** `--request "TEXT"` (repeatable) records the user's own words, which become the
+  criteria. Without it the audit judges the task summary and tells the auditor it is not the user's words.
+- **A question or a failing post-build verdict** is posted once on the task's blocker board. Ask the user, then
+  send their answer: `--answer CARD --choice "..."` or `--text "..."`. Never answer for them.
+- **After release:** `--evidence CRITERION "what you checked and saw"` for each criterion (`all` for every
+  missing one) starts the post-build auditor. The completed job's `next_step` names what is missing.
+- `--wait` (run it in the background) exits 0 complete, 1 revise or stopped, 2 undecided at the timeout,
+  3 a question for the user, 4 evidence is missing. Without options the command prints state and findings.
+
+### When the audit runs
+
+`finish` starts the pre-build auditor (`_audit_begin`) for the task's own inputs digest, so it works
+while the release waits its turn. A live-asset release (`HOT_OPERATIONS`) stays queued until the
+verdict (`_audit_queue_wait`) instead of waiting under the publication lock. A `host_service_deploy`
+skips the pre-build stage, because its broker is already installed and holding it would hold the
+queue; the post-build auditor judges it. An auditor chat whose run ended without a verdict is reported
+by the app (`launch_failed`) and settled at once under the timeout policy, with the reason in the question.
+Finishing again with changed inputs ends the running auditor (`superseded`; its late verdict is refused)
+and starts another. A continued task's next release closes the earlier audit (`supersede`) and opens its
+own. `retry_verified_failed_release` keeps the failed job's audit, so a revise or stop verdict still holds.
+
 ### Parked releases
 
 A built release whose pre-build audit has not decided when it reaches deploy parks instead of
 holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `host.py`). It gets
 status `parked` and phase `parked_for_audit`, keeps its built images and its task's claims, and
-the slot serves other queued work. Merged batches and hot UI releases cannot park; they poll the
-gate every `AUDIT_HOLD_POLL_SECONDS` (10 s) for at most `park_after_minutes`.
+the slot serves other queued work. Merged batches and hot UI releases cannot park; if one starts
+undecided it polls the gate every `AUDIT_HOLD_POLL_SECONDS` (10 s) until `park_after_minutes` after its finish.
 
 The audit store (`audit.sqlite`) holds one SQLite connection that every broker thread shares,
 so `Broker.audit` returns it wrapped in `LockedAudit`: each store call runs under one lock
@@ -3216,8 +3244,9 @@ startable queued `build_deploy` in queue order heads it and releases queued at t
 group. A bumped job ("Manual queue order", `bump_hold`) joins only as head, or with the members of
 its own bumped build (a shared cohort), until it has started once as head or alone; a job moved by
 hand otherwise merges as usual. A member must be a plain isolated `build_deploy` with passing `check_evidence` (`finish
---if-checked`), no audit, retry, rebuild, resume or acknowledged-drift field
-(`MERGE_BLOCKERS`), changed paths disjoint from every other member's (`docs/index.md` aside), no
+--if-checked`), no retry, rebuild, resume or acknowledged-drift field
+(`MERGE_BLOCKERS`), a passed pre-build audit when it is audited (`audit_passed`, refreshed by
+`_audit_mark_passed` at each queue pass), changed paths disjoint from every other member's (`docs/index.md` aside), no
 synchronization decision due, the same publication policy, at most two per owning session, and
 pass its own queue, drain, lease and task-authority checks. Fewer than two members: the head
 builds alone. The merged source is each member's draft applied in queue order onto live source
@@ -3473,7 +3502,7 @@ holds. A bump that loses the race (the build failed or deployed first) is droppe
 (`_bump_dropped`); a queued job still carrying a request at admission drops it (`_bump_drop`). A
 broker stopped between the handler and `_bump_back` finishes it at startup. A release admitted from
 its own stored candidate (`sync_resume`, after a decision) gets no queued record and cannot be bumped.
-Releases with their own audit, retry, rebuild or decision path (`MERGE_BLOCKERS`) cannot be bumped;
+Releases with their own parked, retry, rebuild or decision path (`MERGE_BLOCKERS`) cannot be bumped;
 cancel them instead. In a merged build, bumping one member stops the group before any effect
 through the member-cancel path (`_merge_failed`): the member returns at its place with no cohort and
 the rest rebuild without it; bumping the group job bumps every waiting member, which return

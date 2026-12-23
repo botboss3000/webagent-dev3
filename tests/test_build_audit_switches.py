@@ -47,7 +47,7 @@ class StageReadTests(unittest.TestCase):
             path.write_text(json.dumps({"prebuild": "", "postbuild": "", "second": "", "docs": "agent-docs"}))
             config = audit.assignments(path)
             self.assertEqual(config["docs"], "agent-docs")
-            item = {"user_id": "builder"}
+            item = {"user_id": "t480"}
             fake = types.SimpleNamespace(_audit_config=lambda: config)
             self.assertFalse(host.Broker._audit_applies(fake, item))
             fake = types.SimpleNamespace(_audit_config=lambda: dict(config, postbuild="agent-post"))
@@ -85,6 +85,7 @@ class SkipTests(unittest.TestCase):
             _save=lambda _job: None, _audit_config=lambda: config,
             _audit_stages=lambda: stages, _audit_enqueue_register=never, _audit_enqueue_launch=never,
             _docs_store=never)
+        fake._audit_skip_unassigned = lambda audit_id: host.Broker._audit_skip_unassigned(fake, audit_id)
         return fake
 
     def test_a_role_with_no_auditor_launches_none(self):

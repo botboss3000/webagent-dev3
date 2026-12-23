@@ -289,6 +289,8 @@ class AuditStore:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript(SCHEMA)
+        # Which questions and verdicts were already posted on a local operator task's blocker board.
+        self.db.execute("CREATE TABLE IF NOT EXISTS operator_notices(key TEXT PRIMARY KEY, posted_at REAL NOT NULL)")
         # Added after the first release: the inputs digest the pre-build auditor was given.
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(audits)")}
         if "audited_inputs" not in columns:
@@ -357,6 +359,20 @@ class AuditStore:
                  _canonical(files), now),
             )
         return self.snapshot(audit_id)
+
+    def supersede(self, audit_id):
+        """Close an earlier release's audit because its task releases again: unfinished stages count as skipped,
+        and its open auditors and questions end. The task's next release gets an audit of its own."""
+        now = _now()
+        with self.db:
+            self.db.execute("UPDATE audits SET state='complete',postbuild_verdict=COALESCE(postbuild_verdict,'skipped'),"
+                            "updated_at=? WHERE id=?", (now, audit_id))
+            self.db.execute("UPDATE auditor_launches SET status='superseded',finished_at=? WHERE audit_id=? "
+                            "AND status IN ('pending','launched')", (now, audit_id))
+            self.db.execute(
+                "UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE audit_id=? AND status='open'",
+                (_canonical({"choice": None, "text": "closed: the task releases again and gets an audit of its own",
+                             "user_id": None, "automatic": True}), now, audit_id))
 
     def latest_for_task(self, task_id):
         """The newest audit snapshot for one broker task, or None."""
@@ -686,7 +702,16 @@ class AuditStore:
                 "UPDATE audits SET state=?,audited_inputs=?,updated_at=? WHERE id=?",
                 ("revising" if rerun and state == "prebuild_passed" else state,
                  inputs or audited, _now(), audit_id))
+        if rerun:
+            # An auditor still judging the earlier inputs may not decide these: its verdict is refused.
+            self.finish_launches(audit_id, "prebuild", "superseded")
         return rerun
+
+    def auditing(self, audit_id, inputs):
+        """Whether a pre-build auditor is already judging exactly these inputs."""
+        return self._audit(audit_id)["audited_inputs"] == inputs and self.db.execute(
+            "SELECT 1 FROM auditor_launches WHERE audit_id=? AND role='prebuild' AND kind='launch' "
+            "AND status IN ('pending','launched') LIMIT 1", (audit_id,)).fetchone() is not None
 
     def mark_deployed(self, audit_id, job_id=None):
         """Move a pre-build-passed audit to deployed, where post-build auditing applies."""
@@ -948,6 +973,41 @@ class AuditStore:
             "SELECT * FROM auditor_launches WHERE status='pending' ORDER BY created_at,id"
         )
         return [self._launch_view(row) for row in rows]
+
+    def running_launches(self):
+        """Started auditor chats that still owe a verdict, oldest first, for the app to check their runs."""
+        rows = self.db.execute(
+            "SELECT id,session_id FROM auditor_launches WHERE status='launched' AND kind='launch' ORDER BY created_at,id")
+        return [{"id": row["id"], "session_id": row["session_id"]} for row in rows]
+
+    def fail_launch(self, launch_id, reason):
+        """Settle an auditor whose run ended without a verdict now, under the timeout policy, with the reason."""
+        row = self._row("auditor_launches", "id", launch_id)
+        if row is None:
+            raise AuditError("unknown auditor launch")
+        if not isinstance(reason, str) or not reason.strip():
+            raise AuditError("a failed launch needs a reason")
+        if row["status"] != "launched" or row["kind"] != "launch":
+            return self._launch_view(row)
+        with self.db:
+            self.db.execute("UPDATE auditor_launches SET status='failed',finished_at=? WHERE id=?", (_now(), launch_id))
+        self.record_timeout(row["audit_id"], row["stage"], row["agent_id"], reason=_clip(reason, 300))
+        return self.launch_view(launch_id)
+
+    def operator_notice_posted(self, key):
+        """Whether this board notice was already posted."""
+        return self.db.execute("SELECT 1 FROM operator_notices WHERE key=?", (key,)).fetchone() is not None
+
+    def record_operator_notice(self, key):
+        """Remember that this board notice was posted."""
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO operator_notices(key,posted_at) VALUES(?,?)", (key, _now()))
+
+    def verdicts(self, audit_id):
+        """Every verdict of one audit with its findings, oldest first."""
+        rows = self.db.execute("SELECT * FROM verdicts WHERE audit_id=? ORDER BY created_at,rowid", (audit_id,))
+        return [{"id": row["id"], "stage": row["stage"], "verdict": row["verdict"], "timed_out": bool(row["timed_out"]),
+                 "findings": json.loads(row["findings"]), "created_at": row["created_at"]} for row in rows]
 
     def launch_for_session(self, session_id):
         """The newest launched auditor session with this id, or None."""
@@ -1234,14 +1294,15 @@ class AuditStore:
             )
         return self.snapshot(audit_id)
 
-    def record_timeout(self, audit_id, stage, auditor):
-        """Apply the auditor timeout policy: low tier passes, normal and high hold for the user."""
+    def record_timeout(self, audit_id, stage, auditor, reason=""):
+        """Apply the auditor timeout policy: low tier passes, normal and high hold for the user.
+        reason says why an auditor whose run failed gives no verdict; empty means it was only too slow."""
         row = self._audit(audit_id)
         criteria = self._version(audit_id)
         low = row["tier"] == "low"
         findings = [{
             "criterion": criteria[0]["id"], "verdict": "unclear",
-            "evidence": "auditor timed out; " + (
+            "evidence": ("the auditor could not run (" + reason + "); " if reason else "auditor timed out; ") + (
                 "low tier proceeds on the timeout policy" if low
                 else "normal or high tier holds the verdict"
             ),
@@ -1253,7 +1314,8 @@ class AuditStore:
         if not low:
             # Normal and high tier hold for the user: give them a card to answer.
             self.open_card(audit_id, criteria[0]["id"], "pre" if stage == "pre" else "post",
-                           "The auditor did not reply in time, so nobody has checked this change against "
+                           ("The auditor could not run (" + reason + ")" if reason else "The auditor did not reply in time")
+                           + ", so nobody has checked this change against "
                            "your request. Continue without that check, or stop this change?",
                            ["Proceed on best guess", "Stop this change"])
             result["audit"] = self.snapshot(audit_id)
@@ -2268,6 +2330,17 @@ def select_requests(raw_messages, finish_labels, task_list, since):
     return cited, labels, others, source
 
 
+def operator_requests(texts, summary):
+    """The requests a local operator's audit judges: the user's words it recorded with buildctl audit --request,
+    else the task summary without its provenance block. Same result shape as select_requests."""
+    texts = [text for text in texts or [] if isinstance(text, str) and text.strip()]
+    source = "operator" if texts else "summary"
+    if not texts:
+        texts = [re.sub(r"\s*\[[^\]]*\]\s*$", "", str(summary or "")).strip()]
+    messages = [{"role": "user", "text": text, "label": "u" + str(n)} for n, text in enumerate(texts, 1) if text]
+    return messages, [m["label"] for m in messages], [], source
+
+
 def intent_criteria(raw_messages, part=""):
     """Frozen intent criteria: one per user message, plus the task's stage part; operator steering never becomes a criterion."""
     criteria = []
@@ -2323,6 +2396,13 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     elif request_source == "newest":
         lines.append("Nothing cited a request for this change, so only the user's newest message was used; "
                      "read the other recent requests before judging intent.")
+    elif request_source == "operator":
+        lines.append("The builder works outside the app and copied these requests from its own chat with the user; "
+                     "you cannot open that chat.")
+    elif request_source == "summary":
+        lines.append("The builder works outside the app and recorded no user request, so this is its own task "
+                     "summary, not the user's words. Judge whether the change does what the summary says; do not "
+                     "fail it only for the missing request.")
     later = [m.get("text") if isinstance(m, dict) else m for m in later_messages or []]
     later = [text.strip()[:1500] for text in later if isinstance(text, str) and text.strip()][-20:]
     if later:
@@ -2694,6 +2774,8 @@ class DocsLaunchStore:
                 "session_id TEXT, model TEXT, created_at REAL NOT NULL, acknowledged_at REAL, "
                 "UNIQUE(kind, key))"
             )
+            if "reason" not in {row[1] for row in self.db.execute("PRAGMA table_info(docs_launches)")}:
+                self.db.execute("ALTER TABLE docs_launches ADD COLUMN reason TEXT")
 
     @staticmethod
     def _view(row):
@@ -2701,7 +2783,7 @@ class DocsLaunchStore:
             "id": row["id"], "kind": row["kind"], "key": row["key"], "agent_id": row["agent_id"],
             "docs": _json.loads(row["docs"]), "paths": _json.loads(row["paths"]),
             "message": row["message"], "status": row["status"], "session_id": row["session_id"],
-            "model": row["model"], "created_at": row["created_at"],
+            "model": row["model"], "created_at": row["created_at"], "reason": row["reason"],
         }
 
     def enqueue(self, kind, key, agent_id, docs, paths, message):
@@ -2728,6 +2810,23 @@ class DocsLaunchStore:
         """Docs launches the app has not delivered yet, oldest first."""
         rows = self.db.execute("SELECT * FROM docs_launches WHERE status='pending' ORDER BY created_at,id")
         return [self._view(row) for row in rows]
+
+    def running(self):
+        """Started docs reviewer chats whose run has not been reported as ended."""
+        rows = self.db.execute("SELECT id,session_id FROM docs_launches WHERE status='launched' ORDER BY created_at,id")
+        return [{"id": row["id"], "session_id": row["session_id"]} for row in rows]
+
+    def end(self, launch_id, status, reason=""):
+        """Record how a started docs reviewer run ended: finished, or failed with its reason."""
+        if status not in ("finished", "failed") or not isinstance(reason, str):
+            raise AuditError("a docs launch ends finished or failed, with a text reason")
+        with self.db:
+            self.db.execute("UPDATE docs_launches SET status=?,reason=? WHERE id=? AND status='launched'",
+                            (status, reason[:500], launch_id))
+        row = self.db.execute("SELECT * FROM docs_launches WHERE id=?", (launch_id,)).fetchone()
+        if row is None:
+            raise AuditError("unknown docs launch")
+        return self._view(row)
 
     def acknowledge(self, launch_id, session_id, model):
         """Record the chat the app started for a pending launch."""

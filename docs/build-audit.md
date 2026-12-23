@@ -49,7 +49,7 @@ The pre-build auditor's instructions (`PREBUILD_AUDITOR_INSTRUCTIONS` and the `p
 
 ## Parked releases
 
-A built release whose pre-build audit has not decided when it reaches the deploy step parks instead of holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `build-service/host.py`). It gets status `parked`, phase `parked_for_audit`, keeps its built images and its task's claims, and frees the slot for other queued work. Merged batches and hot UI releases cannot park; they wait in place, at most `park_after_minutes`.
+A built release whose pre-build audit has not decided when it reaches the deploy step parks instead of holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `build-service/host.py`). It gets status `parked`, phase `parked_for_audit`, keeps its built images and its task's claims, and frees the slot for other queued work. Merged batches and hot UI releases cannot park: a hot release stays queued until the verdict (`_audit_queue_wait`), and one that starts undecided waits in place until `park_after_minutes` after its finish. The auditor starts at finish (`_audit_begin`), so a queued release usually has its verdict before its turn, and a passed one may join a merged build.
 
 `_resume_parked`, run from `_start_next` and every `PARK_WATCH_SECONDS` (15 s) by a broker thread that `_watch_parked` starts only while a release is parked, restarts a parked release once the audit gate is no longer `hold`. `RESUME_POSITION` (`"next"` by default) puts it ahead of other queued work; `"end"` starts it only after them. A resumed release skips the build and the audit start. Before it deploys, `_rebase_resumed` compares its base with the live release: on unmoved source it deploys as built; otherwise `_rebase_after_ui` rebases it onto current source, and when that changes its inputs the pre-build auditor is launched again on them and the release parks until it decides; a rebase that would change compiled inputs drops the parked build (`rebuild_on_resume`) and the release rebuilds on current source. Parked releases survive a broker restart.
 
@@ -78,6 +78,19 @@ Which stages are off today and what was measured: `docs/switched-off-build-featu
 Each audit stage (`prebuild`, `postbuild`, `second`, `docs`; `AUDIT_STAGES` in `build-service/audit.py`) runs only while an auditor is assigned to it in the live config `config/system/build-audit.json`; choosing **None** for a role on the Builds page turns that stage off. There is no separate on/off switch (the validator in `crates/modules/configuration/src/build_audit.rs` rejects the removed `enabled` key). The broker derives the stages with `stage_switches` from `assignments` (`Broker._audit_stages` in `build-service/host.py`) at each audit step, so a change applies to the next release without a broker restart. `assignments` returns nothing only when all four roles are empty; `_audit_applies` audits a build only while at least one of pre-build, post-build or second is assigned, so a docs-only setting keeps docs reviews but audits no build.
 
 An unassigned stage launches no auditor and leaves no verdict row, job mark or worker message: `AuditStore.skip_stage` only sets `prebuild_verdict`/`postbuild_verdict` to `skipped` so the deploy gate moves on. Pre-build is passed over in `_audit_deploy_allowed` (the release deploys without waiting); post-build and second in `_audit_advance`, docs in `_docs_release_launch`. The builder is asked for verification evidence (`_audit_evidence_next`) only while a post-build auditor is assigned, and the `build_work` guidance carries no audit text. Verdicts reach the builder chat (`deliver_verdict` in `crates/modules/administration/host/api/audit_watch.rs`) only when they need action (revise, ask, stop); a pass or skipped verdict starts no worker run. A pass is posted for the user instead (`Store::post_audit_pass` in `crates/modules/chat/host/storage/session.rs`): one `notice` row with content `{kind: "audit", text}` (`pass_text`), which model chat pages exclude like every notice and the chat page draws as a "From the build auditor" card (`audit_notice` in `web/chat/messages/row-kinds.js`, `notice-rows.js`). The same transaction sets the session flag to `complete` (source system, note "Build audit passed") only when the current flag is none, complete, unverified, incomplete or unflagged; needs input, waiting, failed, error and stopped stay. The post-build auditor's skill tells it a pass summary is written for the user. Tests: `tests/test_build_audit_switches.py`, `tests/test_build_audit_wiring.py`, `audit_watch.rs` `only_a_verdict_that_needs_action_reaches_the_builder` and `a_pass_reads_as_a_finished_review_for_the_user`, `session.rs` `an_audit_pass_posts_one_notice_and_completes_only_a_settled_flag`, `web/chat/messages/row-kinds.test.mjs`, `web/admin/pages/builds/builds.browser.test.mjs`.
+
+## Local operator releases
+
+Releases by local operators (Claude Code, Codex, OpenCode, owner `t480`) are audited like in-app ones.
+They have no app chat, so the operator uses `buildctl audit TASK` instead: `--request` records the
+user's own words before finish (request source `operator`; without it the task summary is judged,
+source `summary`), questions and failing post-build verdicts are posted once on the task's blocker board
+(`_audit_note_operator`), `--answer` sends the user's answer, `--evidence` starts the post-build
+auditor and `--wait` returns when someone must act. The app is never offered an operator's cards,
+verdicts or later messages. A broker-only release skips the pre-build stage, because its broker is
+already installed. Steps and exit codes: `build-service/README.md` "Audits of local operator releases".
+
+Tests: `tests/test_build_audit_wiring.py` (`OperatorAuditTests`).
 
 ## Roles
 
@@ -585,8 +598,8 @@ evidence. The run led to these fixes:
   "Waiting for the build audit" progress note; both give up after `park_after_minutes`
   or on cancel (see Parked releases). A normal or high tier timeout opens a stage card
   with "Proceed on best guess" and "Stop this change".
-- Releases by the local operators (`LOCAL_OPERATORS`) are not audited; the pipeline
-  covers in-app builder agents.
+- Releases by the local operators (`LOCAL_OPERATORS`) were not audited then; they are now
+  (see Local operator releases).
 - A completed audited release's `next_step` names each frozen criterion still missing
   builder evidence and the `build_work action=evidence` call, since the post-build
   auditor starts only once every criterion has evidence.
@@ -670,7 +683,7 @@ Tests: `tests/test_build_audit.py` (`TrackerTests`), `performance.rs` unit tests
 ## Docs reviewer launches
 
 The docs reviewer is a separate agent (the `docs` role) that runs outside the audit state
-machine and never holds or blocks a build. After a deploying release completes, the broker finds
+machine and never holds or blocks a build. After a release of any kind completes, the broker finds
 the docs pages whose `covers` front matter matches the release's changed code paths and queues
 one launch asking the reviewer to report stale or missing text and broken file and symbol
 pointers as one follow-up issue. A daily timer queues one more launch that asks the reviewer to
@@ -698,9 +711,9 @@ Limits:
 ## Where the code is
 
 - `build-service/audit.py`: the audit store, verdict recording, deploy gate and shadow controls; `DocsLaunchStore`, `docs_covering`, `docs_review_message`
-- `build-service/host.py`: `_docs_release_launch`, `docs_daily_request`
+- `build-service/host.py`: `_audit_begin`, `_audit_queue_wait`, `_audit_operator_view`, `_docs_release_launch`, `docs_daily_request`
 - `build-service/lifecycle.py`: `install_nightly_tests` (the daily docs timer)
-- `build-service/buildctl.py`: the `docs-daily` command
+- `build-service/buildctl.py`: the `docs-daily` command; `audit_command`, `audit_exit`
 - `crates/modules/administration/host/api/audit_watch.rs`: `start_docs_launch`
 - `abilities/Administrator/prebuild_audit/runner.py`: `respond`
 - `abilities/Administrator/postbuild_audit/runner.py`: `respond`

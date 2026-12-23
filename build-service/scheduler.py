@@ -68,8 +68,8 @@ MERGE_QUIET_PHASES=frozenset({"batched_waiting","rebuilding_after_merge"})
 MERGE_MAX_ROUNDS=3
 MERGE_PER_SESSION=2
 MERGE_GROUP_OWNER="broker-merge"
-# A release carrying any of these builds alone: its own audit, retry, rebuild or decision path stays as it is.
-MERGE_BLOCKERS=("audit_id","audit_resume","packaging_resume","legacy_image_proof","retry_of","rebuild","sync_resume",
+# A release carrying any of these builds alone: its own parked, retry, rebuild or decision path stays as it is.
+MERGE_BLOCKERS=("audit_resume","packaging_resume","legacy_image_proof","retry_of","rebuild","sync_resume",
     "sync_ack_digest","prepared_publication","batch_parent","batch_members","cancel_request","revoked")
 class MergeMemberLost(PermissionError):
     """Members of a merged build whose own lease or task authority no longer holds (cancelled, revoked, expired)."""
@@ -118,7 +118,8 @@ def merge_eligible(job):
     """Whether a queued release may join a merged build, judged on its own record."""
     return(job.get("operation")=="build_deploy"and job.get("isolated")is True and job.get("status")=="queued"
         and(job.get("check_evidence")or{}).get("status")=="passed"
-        and not(job.get("merge")or{}).get("alone")and not any(job.get(key)for key in MERGE_BLOCKERS))
+        and not(job.get("merge")or{}).get("alone")and not any(job.get(key)for key in MERGE_BLOCKERS)
+        and(not job.get("audit_id")or job.get("audit_passed")is True))
 def merge_ineligible_reason(job):
     """Why merge_eligible(job) is false, in words for a receipt, or None when it is eligible."""
     if job.get("operation")!="build_deploy"or job.get("isolated")is not True:return"it is not an isolated release"
@@ -127,6 +128,7 @@ def merge_ineligible_reason(job):
         why=(job.get("evidence_choice")or{}).get("reason")
         return"it has no passed check evidence"+(": "+why if why else" (finish with if_checked after a passing check=check, check=test or full ui_test)")
     if(job.get("merge")or{}).get("alone"):return"it builds alone after a merged build failed"
+    if job.get("audit_id")and job.get("audit_passed")is not True:return"its pre-build audit has not passed yet"
     blocker=next((key for key in MERGE_BLOCKERS if job.get(key)),None)
     return"it is a "+blocker.replace("_"," ")+" release, which always builds alone"if blocker else None
 def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,light=1,shared=frozenset(),fits=lambda job,members:True):
