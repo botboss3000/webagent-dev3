@@ -717,13 +717,20 @@ impl StoreExt for Store {
     // loop execution, the live lease it read. The override below is reserved
     // for deliberate recovery or access shutdown and still checks revision.
     async fn save_run(&self, run: &mut Value, kind: &str, payload: &Value) -> Result<()> {
-        self.engine_repository().save_run(run, kind, payload).await
+        let filing = failure_to_file(run);
+        let saved = self.engine_repository().save_run(run, kind, payload).await;
+        failure_filed(run, filing, saved.is_ok());
+        saved
     }
     /// Allow deliberate terminal shutdown without planner availability while preserving revision fences and failed staging.
     async fn save_run_override(&self, run: &mut Value, kind: &str, payload: &Value) -> Result<()> {
-        self.engine_repository()
+        let filing = failure_to_file(run);
+        let saved = self
+            .engine_repository()
             .save_run_override(run, kind, payload)
-            .await
+            .await;
+        failure_filed(run, filing, saved.is_ok());
+        saved
     }
     // Take temporary ownership of queued work in one transaction. A new
     // generation, lease epoch, and revision fence out a previous loop worker.
@@ -1415,5 +1422,64 @@ impl webagent_webapp::preferences::RecordCodec for Store {
     }
     fn unseal(&self, value: &[u8]) -> Result<Value> {
         StoreCore::unseal(self, value)
+    }
+}
+
+/// Whether `run` has just ended `failed` and not yet been filed: marks it (`failure_filed`, saved
+/// with the run) and says whether to file it, which only an administrator's run is
+/// (docs/issue-reporting.md, "System failures"). A run that left `failed` loses the mark, so a
+/// later failure files again. Cancelled, stopped and paused runs are never filed.
+fn failure_to_file(run: &mut Value) -> Option<bool> {
+    if run["status"] != "failed" {
+        if let Some(fields) = run.as_object_mut() {
+            fields.remove("failure_filed");
+        }
+        return None;
+    }
+    if run["failure_filed"] == true {
+        return None;
+    }
+    run["failure_filed"] = json!(true);
+    Some(run["task_admin"] == true)
+}
+
+/// After the save: queue the failed run's filing, or take the mark back when the save failed.
+fn failure_filed(run: &mut Value, filing: Option<bool>, saved: bool) {
+    match filing {
+        Some(_) if !saved => {
+            if let Some(fields) = run.as_object_mut() {
+                fields.remove("failure_filed");
+            }
+        }
+        Some(true) => webagent_issue_reporting::system::report_failed_run(
+            run["phase"].as_str().unwrap_or(""),
+            run["error"].as_str().unwrap_or(""),
+            run["id"].as_str().unwrap_or(""),
+        ),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod failure_filing_tests {
+    use super::*;
+
+    #[test]
+    /// A failed run is filed once; leaving `failed` clears the mark; others never file.
+    fn a_failed_run_files_once_per_failure() {
+        let mut run = json!({"status":"failed","task_admin":true});
+        assert_eq!(failure_to_file(&mut run), Some(true));
+        assert_eq!(failure_to_file(&mut run), None);
+        run["status"] = json!("running");
+        assert_eq!(failure_to_file(&mut run), None);
+        assert!(run.get("failure_filed").is_none());
+        run["status"] = json!("failed");
+        assert_eq!(failure_to_file(&mut run), Some(true));
+        let mut theirs = json!({"status":"failed","task_admin":false});
+        assert_eq!(failure_to_file(&mut theirs), Some(false));
+        let mut stopped = json!({"status":"stopped","task_admin":true});
+        assert_eq!(failure_to_file(&mut stopped), None);
+        failure_filed(&mut run, Some(true), false);
+        assert!(run.get("failure_filed").is_none());
     }
 }

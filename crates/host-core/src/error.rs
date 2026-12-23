@@ -72,15 +72,39 @@ impl From<anyhow::Error> for ApiError {
                 "The server is busy; retry in a few seconds".into(),
             );
         }
-        tracing::error!(
-            cause = %storage_cause(&error),
-            "Request storage or execution operation failed"
-        );
+        let cause = storage_cause(&error);
+        // The request's 500 is filed by route with this type (file_server_errors).
+        webagent_issue_reporting::system::note_error_type(&cause);
+        tracing::error!(%cause, "Request storage or execution operation failed");
         Self(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Operation failed; check development logs".into(),
         )
     }
+}
+
+/// Middleware: a request answered 500 is filed as a detected issue by its route template and
+/// error type, never its concrete path or content (docs/issue-reporting.md, "System failures").
+pub async fn file_server_errors(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let method = request.method().to_string();
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|path| path.as_str().to_owned());
+    let (response, error_type, administrator) =
+        webagent_issue_reporting::system::with_request(next.run(request)).await;
+    if response.status() == StatusCode::INTERNAL_SERVER_ERROR {
+        webagent_issue_reporting::system::report_http_500(
+            &method,
+            route.as_deref().unwrap_or("(no matched route)"),
+            error_type.as_deref().unwrap_or("unknown"),
+            administrator,
+        );
+    }
+    response
 }
 
 /// The database or I/O cause in `error`'s chain, which names no user data. Other causes can

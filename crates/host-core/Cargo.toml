@@ -24,6 +24,7 @@ webagent-configuration = { path = "../modules/configuration" }
 webagent-models = { path = "../modules/models" }
 webagent-notifications = { path = "../modules/notifications" }
 webagent-storage = { path = "../modules/storage" }
+webagent-issue-reporting = { path = "../modules/issue_reporting" }
 
 [dev-dependencies]
 tempfile = "3"

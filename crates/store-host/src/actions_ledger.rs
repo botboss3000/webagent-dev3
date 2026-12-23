@@ -267,7 +267,7 @@ pub async fn finish_on(
         .await?
         .ok_or_else(|| anyhow!("Missing action outcome"))?;
     if changed && saved["state"] == "uncertain" {
-        notify_uncertain(&store, &saved).await?;
+        notify_uncertain(&store, &saved, run).await?;
     }
     Ok(outcome::finished(changed, &saved, settled))
 }
@@ -382,8 +382,9 @@ pub async fn recover_results_on(base: &Store, run: &mut Value) -> Result<bool> {
 }
 
 /// Tell the action's session that its outcome is uncertain, through the background notice
-/// delivery that also reports finished builds; once per action revision.
-pub async fn notify_uncertain(store: &Store, action: &Value) -> Result<()> {
+/// delivery that also reports finished builds; once per action revision. An administrator's
+/// (`run`) action is also filed as a detected issue keyed by its tool (docs/issue-reporting.md).
+pub async fn notify_uncertain(store: &Store, action: &Value, run: &Value) -> Result<()> {
     let (Some(sid), Some(id)) = (action["session_id"].as_str(), action["id"].as_str()) else {
         return Ok(());
     };
@@ -391,6 +392,12 @@ pub async fn notify_uncertain(store: &Store, action: &Value) -> Result<()> {
     let key = format!("background_notice:{sid}:{event}");
     if store.get(&key).await?.is_some() {
         return Ok(());
+    }
+    if run["task_admin"] == true {
+        webagent_issue_reporting::system::report_uncertain_action(
+            action["tool"].as_str().unwrap_or("unknown tool"),
+            id,
+        );
     }
     store
         .put(
@@ -506,7 +513,7 @@ pub async fn interrupt_run_on(base: &Store, run: &Value) -> Result<()> {
         store.action_interrupt(id).await?;
         if let Some(action) = store.action_get(id).await? {
             if action["state"] == "uncertain" {
-                notify_uncertain(&store, &action).await?;
+                notify_uncertain(&store, &action, run).await?;
             }
         }
     }

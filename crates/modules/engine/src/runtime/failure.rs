@@ -86,6 +86,25 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         .as_str()
         .unwrap_or("")
         .to_owned();
+    // An administrator's provider failures become detected issues (docs/issue-reporting.md,
+    // "System failures"): model unavailable and real protocol errors at once, temporary errors
+    // past their hourly limit; quota and the rest are not filed.
+    if run["task_admin"] == true {
+        let filed = match kind {
+            FailureKind::ModelUnavailable => Some("model_unavailable"),
+            FailureKind::Protocol if failure.is_some() => Some("protocol"),
+            FailureKind::Transient => Some("temporary"),
+            _ => None,
+        };
+        if let Some(filed) = filed {
+            webagent_issue_reporting::system::report_provider(
+                &failed_provider,
+                filed,
+                run["id"].as_str().unwrap_or(""),
+                crate::now(),
+            );
+        }
+    }
     let failed_route = plan
         .as_ref()
         .and_then(|plan| plan.candidates.get(state.candidate_index))

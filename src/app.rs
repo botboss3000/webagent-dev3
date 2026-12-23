@@ -477,7 +477,17 @@ pub(crate) async fn run_process() -> Result<()> {
     }
     // Levels per log target from config/system/logging.json (docs/logging.md).
     let (log_filter, log_problem) = crate::logging::filter()?;
-    tracing_subscriber::fmt().with_env_filter(log_filter).init();
+    // Error and warning lines are also counted into detected issues (docs/issue-reporting.md,
+    // "System failures").
+    {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        tracing_subscriber::registry()
+            .with(log_filter)
+            .with(tracing_subscriber::fmt::layer())
+            .with(webagent_issue_reporting::system::LogCounter)
+            .init();
+    }
     if let Some(problem) = log_problem {
         tracing::error!("{problem}");
     }
@@ -799,6 +809,7 @@ async fn serve_loop(app: App, lock: Option<std::fs::File>, stop: CancellationTok
     // MEMORY-BOUND M1b: this loop process's automatic release of kept free memory (off unless
     // the storage settings switch it on; one task per process).
     tokio::spawn(api::release_memory_automatically(stop.clone()));
+    webagent_issue_reporting::system::spawn(webagent_configuration::paths::state());
     // SLOT-COUNTERS: this loop's slot counters reach the Capacity answer every 10 s.
     let counters = (app.store.clone(), owner.clone(), stop.clone());
     tokio::spawn(async move {
@@ -972,6 +983,7 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
     tokio::spawn(api::audit_watch::watch(app.clone()));
     tokio::spawn(api::supply_chain::watch(app.clone()));
     tokio::spawn(api::watch_memory(app.clone()));
+    webagent_issue_reporting::system::spawn(webagent_configuration::paths::state());
     tokio::spawn(api::release_memory_automatically(app.stop.clone()));
     let shutdown = app.clone();
     serve_http(listener, router(app.clone()), async move {

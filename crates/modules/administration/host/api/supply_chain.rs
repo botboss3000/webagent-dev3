@@ -201,6 +201,8 @@ async fn check(
         }
     }
     if decision.failed {
+        // Filed whatever the alert settings say (docs/issue-reporting.md, "System failures").
+        webagent_issue_reporting::system::report_host("dependency scan failed", "");
         if let Some(mut alert) = alerts::single(&config, "supply_chain_failed") {
             alert.detail.clone_from(&decision.detail);
             raised.push(alert);
@@ -247,6 +249,8 @@ async fn check_opt_in(app: &App) -> anyhow::Result<()> {
     let decision = opt_in_tests::decide(&report, &memory);
     let stamp = i64::try_from(crate::now()).unwrap_or(i64::MAX);
     if let Some(detail) = decision.alert {
+        // Filed whatever the alert settings say (docs/issue-reporting.md, "System failures").
+        webagent_issue_reporting::system::report_host("nightly tests failed", &detail);
         if let Some(mut alert) = alerts::single(&alerts::Config::live(), "opt_in_tests_failed") {
             alert.detail = Some(detail);
             alerts::deliver(pool, &alert, stamp).await?;

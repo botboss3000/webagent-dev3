@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; the chat Issues tracker panel; the Issues admin page and its routes
+summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; system failures (failed runs, provider errors, error log lines, HTTP 500s, uncertain actions, dependency scan and nightly test failures) filed through the same intake, capped at 20 new detected entries a day; the chat Issues tracker panel; the Issues admin page and its routes
 ---
 
 # Issue Reporting
@@ -250,6 +250,48 @@ report steps enter its context, and nothing holds a turn or a task section open.
   builds that fail while Issue Reporting is off (or for a non-administrator) are dropped, not
   filed later when it is switched on. A single filing finds-or-creates its entry and records
   the occurrence in one `BEGIN IMMEDIATE` transaction, so concurrent filings share one entry.
+
+## System failures
+
+Failures nobody files by hand reach the tracker through the same `file_detected` intake
+(`crates/modules/issue_reporting/src/system.rs`). Runs, provider errors and actions are filed
+only for administrator work (`task_admin`); other accounts stay out until the user decides
+(`docs/roadmap/issue-report-consent.md`). An HTTP 500 is filed only for a request a signed-in
+administrator made (sign-in notes it); log lines are not filed at all, because whose work a line
+belongs to cannot be told reliably. One live setting, `all_accounts` in
+`config/system/issue-intake.json` (off), lets both in for every account, without content. The failing code calls
+`system::report`, which only puts the failure on a bounded in-process queue (256 distinct keys;
+a repeat only counts, new keys past it are dropped), so filing never blocks or fails what failed. One task per process (API and each loop, `system::spawn`) wakes
+every 5 minutes, groups the queue by key and files each key once, with its count as evidence
+(at most 50 keys a pass; the rest wait). Lines logged by the filing task itself are not
+counted, and a failed filing is dropped. Every key opens an entry at once; repeats count on it as above.
+
+| Source | Where it is noticed | Key | Priority |
+|---|---|---|---|
+| A run that ends `failed` | `save_run` in `crates/store-host/src/store.rs`, once per failure (`failure_filed` on the run) | `run failed: <phase>: <cause of its error>` | high |
+| Model unavailable, protocol error | `model_failure` in the engine's `failure.rs` | `model provider <id>: model_unavailable` / `protocol` | normal |
+| Temporary provider errors | same, counted per provider per clock hour in each process (each loop counts its own) | `model provider <id>: temporary errors over 20 an hour` | normal |
+| An error log line (only with `all_accounts` on) | `system::LogCounter`, beside the log output | `log ERROR at <file>:<line>` | normal |
+| A warning call site past 20 lines in a UTC day (`WARNINGS_PER_DAY`), once that day | same | `log WARN at <file>:<line>` | low |
+| An HTTP 500 answer to an administrator (any request with `all_accounts` on) | `file_server_errors` in host-core `error.rs` | `HTTP 500 <METHOD> <route template>: <error type>` | normal |
+| An action that settles uncertain | `notify_uncertain` in `crates/store-host/src/actions_ledger.rs` | `action uncertain: <tool>` | high |
+| A failed dependency scan, failed nightly tests | the supply-chain and opt-in test watches, whatever the alert settings | `dependency scan failed`, `nightly tests failed: <tests>` | normal |
+
+Cancelled, stopped and paused runs, quota errors, a check's own failing tests and compile
+errors are not filed. A run already `failed` before this intake shipped is filed if it is
+saved again. Log lines are keyed by code location only: their text can hold user
+content. The 500 log line of `error.rs` is not counted twice; its request is filed by route.
+
+**Daily cap.** At most 20 new detected entries open per UTC day (`DAILY_DETECTED`); past it,
+each new cause is counted on one entry, `intake overflow: new detected entries over the daily
+cap`, whose occurrences name the cause. High-priority causes (failed runs, uncertain actions)
+have their own cap of 20 and their own overflow entry (`HIGH_OVERFLOW_KEY`), so a serious
+failure never counts against, or folds into, the other one. Causes with an entry still count
+there.
+
+**Not filed yet.** Failed systemd units and broker service start failures: the app cannot see
+them without new host access. Releases that failed on the broker's side: the app reads broker
+jobs only on request; a watcher for them is a possible next step.
 
 ## Chat panel
 

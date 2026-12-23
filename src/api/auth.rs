@@ -73,6 +73,8 @@ pub(crate) async fn message_api_auth(
         }
     };
     request.extensions_mut().insert(caller);
+    // Only the administrator uses the messaging API.
+    webagent_issue_reporting::system::note_administrator();
     let mut response = next.run(request).await;
     response
         .headers_mut()
@@ -233,6 +235,10 @@ pub(crate) async fn auth(State(app): State<App>, mut request: Request, next: Nex
     caller.identity = Some(identity.clone());
     if let Some(refused) = crate::request_limits::signed_in(&app, &user_id, &method, &path).await {
         return refused;
+    }
+    // A failure of this request is filed only for an administrator (docs/issue-reporting.md).
+    if identity.principal.administrator() {
+        webagent_issue_reporting::system::note_administrator();
     }
     request.extensions_mut().insert(caller);
     request.extensions_mut().insert(identity);

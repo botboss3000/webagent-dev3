@@ -121,6 +121,14 @@ const FULL_OCCURRENCES: i64 = 5;
 const OCCURRENCE_INTERVAL_SECONDS: i64 = 3_600;
 /// Words one search matches at most; a longer query uses its first ones.
 const SEARCH_WORDS: usize = 32;
+/// New detected entries opened per UTC day, counted separately for high priority and the
+/// rest; past it, causes count on [`OVERFLOW_KEY`] or [`HIGH_OVERFLOW_KEY`].
+pub const DAILY_DETECTED: i64 = 20;
+/// The one entry that counts normal and low detected causes past the daily cap.
+pub const OVERFLOW_KEY: &str = "intake overflow: new detected entries over the daily cap";
+/// Its high-priority counterpart, so a serious failure is never folded into the other one.
+pub const HIGH_OVERFLOW_KEY: &str =
+    "intake overflow: new high-priority detected entries over the daily cap";
 
 /// The tables and indexes the issue database needs; applied once per opened database.
 const SCHEMA: &str = "\
@@ -2206,6 +2214,45 @@ impl Issues {
                 .execute(&mut *tx)
                 .await?;
         }
+        // At most DAILY_DETECTED new detected entries a day; past that the cause is counted on
+        // the one overflow entry, which names it, so a burst cannot flood the tracker.
+        // Separate caps: high-priority causes (failed runs, uncertain actions) never count
+        // against, or fold into, the overflow of the rest.
+        let high = found.priority == "high";
+        let overflow = if high {
+            HIGH_OVERFLOW_KEY
+        } else {
+            OVERFLOW_KEY
+        };
+        if key != OVERFLOW_KEY && key != HIGH_OVERFLOW_KEY {
+            let made: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM entries WHERE created_at>=?
+                     AND body LIKE 'Detected by the app in %'
+                     AND error_signature NOT IN (?,?) AND (priority='high')=?",
+            )
+            .bind(now - now.rem_euclid(86_400))
+            .bind(OVERFLOW_KEY)
+            .bind(HIGH_OVERFLOW_KEY)
+            .bind(high)
+            .fetch_one(&mut *tx)
+            .await?;
+            if made >= DAILY_DETECTED {
+                tx.commit().await?;
+                let note = clip(&format!("Not opened today: {key}"), NOTE_LIMIT);
+                let over = Detected {
+                    source: "the issue intake",
+                    feature: "Issue Reporting",
+                    kind: "friction",
+                    priority: found.priority,
+                    place: overflow,
+                    cause: "",
+                    evidence: &note,
+                    meta: found.meta,
+                    at_once: true,
+                };
+                return Box::pin(self.file_detected(&over, sid, user)).await;
+            }
+        }
         sqlx::query("INSERT OR IGNORE INTO features(name,created_at,updated_at) VALUES(?,?,?)")
             .bind(found.feature)
             .bind(now)
@@ -2534,10 +2581,78 @@ fn excerpt(text: &str, limit: usize) -> String {
     format!("{cut} … ({count} characters, truncated)")
 }
 
+pub mod system;
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// The 21st new detected cause of a day opens nothing of its own: it counts on the one
+    /// overflow entry, and a known cause still counts on its own entry.
+    #[tokio::test]
+    async fn new_detected_entries_stop_at_the_daily_cap() {
+        let (_root, issues) = tracker().await;
+        let none = json!({});
+        let mut first = 0;
+        for n in 0..DAILY_DETECTED {
+            let place = format!("cap {n}: failed");
+            let filed = issues
+                .file_detected(&detected(&place, "", &none), "s1", "u")
+                .await
+                .unwrap();
+            assert_eq!(filed["created"], true);
+            if n == 0 {
+                first = only_entry(&filed);
+            }
+        }
+        let over = issues
+            .file_detected(&detected("cap extra: failed", "", &none), "s1", "u")
+            .await
+            .unwrap();
+        let again = issues
+            .file_detected(&detected("cap more: failed", "", &none), "s1", "u")
+            .await
+            .unwrap();
+        assert_eq!(only_entry(&over), only_entry(&again));
+        let signature: String =
+            sqlx::query_scalar("SELECT error_signature FROM entries WHERE id=?")
+                .bind(only_entry(&over))
+                .fetch_one(&issues.pool)
+                .await
+                .unwrap();
+        assert_eq!(signature, OVERFLOW_KEY);
+        let known = issues
+            .file_detected(&detected("cap 0: failed", "", &none), "s2", "u")
+            .await
+            .unwrap();
+        assert_eq!(only_entry(&known), first);
+        // High priority has its own cap and overflow.
+        let mut serious = detected("run failed: model", "", &none);
+        serious.priority = "high";
+        let filed = issues.file_detected(&serious, "s3", "u").await.unwrap();
+        assert_eq!(filed["created"], true);
+        assert_ne!(only_entry(&filed), only_entry(&over));
+        let places: Vec<String> = (1..DAILY_DETECTED)
+            .map(|n| format!("run failed: p{n}"))
+            .collect();
+        for place in &places {
+            serious.place = place;
+            assert_eq!(
+                issues.file_detected(&serious, "s3", "u").await.unwrap()["created"],
+                true
+            );
+        }
+        serious.place = "run failed: one too many";
+        let high_over = issues.file_detected(&serious, "s3", "u").await.unwrap();
+        let signature: String =
+            sqlx::query_scalar("SELECT error_signature FROM entries WHERE id=?")
+                .bind(only_entry(&high_over))
+                .fetch_one(&issues.pool)
+                .await
+                .unwrap();
+        assert_eq!(signature, HIGH_OVERFLOW_KEY);
+    }
 
     async fn tracker() -> (tempfile::TempDir, Issues) {
         let root = tempfile::tempdir().unwrap();

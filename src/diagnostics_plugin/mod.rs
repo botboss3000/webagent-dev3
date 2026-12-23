@@ -88,7 +88,7 @@ pub(crate) async fn http_errors(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    next.run(request).await
+    webagent_host_core::file_server_errors(request, next).await
 }
 pub(crate) fn assembly(
     store: &Store,

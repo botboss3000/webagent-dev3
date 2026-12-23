@@ -3037,6 +3037,7 @@ dependencies = [
  "webagent-accounts",
  "webagent-chat",
  "webagent-configuration",
+ "webagent-issue-reporting",
  "webagent-models",
  "webagent-notifications",
  "webagent-storage",
@@ -3072,6 +3073,9 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "webagent-configuration",
  "webagent-storage",
 ]
 
@@ -3414,6 +3418,7 @@ dependencies = [
  "webagent-files-host-storage",
  "webagent-gate",
  "webagent-host-core",
+ "webagent-issue-reporting",
  "webagent-manager",
  "webagent-models",
  "webagent-native-catalog",

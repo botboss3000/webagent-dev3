@@ -36,6 +36,7 @@ webagent-files = { path = "../modules/files" }
 webagent-files-host-storage = { path = "../modules/files/host-storage" }
 webagent-gate = { path = "../gate" }
 webagent-host-core = { path = "../host-core" }
+webagent-issue-reporting = { path = "../modules/issue_reporting" }
 webagent-manager = { path = "../modules/manager" }
 webagent-models = { path = "../modules/models" }
 webagent-native-catalog = { path = "../modules/abilities/catalog" }
