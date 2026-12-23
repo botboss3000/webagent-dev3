@@ -64,6 +64,13 @@ body.v3-build-active:has(#tab-builds.active) #mobile-back-main-btn::after{conten
 #tab-builds .build-retained-notice button{font:inherit;font-size:.85rem;padding:5px 9px;border:var(--border-width) solid var(--border);border-radius:var(--r-sm);background:var(--bg-elev);color:var(--fg-1);cursor:pointer}
 #tab-builds .build-retained-notice button:hover{background:var(--accent-soft)}
 #tab-builds .build-retained-notice button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* Archived tasks (archived.js): touch-sized buttons; the hand-over sentence wraps and stays selectable. */
+#tab-builds .build-archived-row button{min-height:44px;padding:8px 14px;-webkit-tap-highlight-color:transparent}
+#tab-builds .build-archived-row button:active{background:var(--accent-soft)}
+#tab-builds .build-archived-row button:disabled{opacity:.55;cursor:default}
+#tab-builds .build-archived-name{font-weight:700;overflow-wrap:anywhere}
+#tab-builds .build-archived-hand{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#tab-builds .build-archived-sentence{flex:1 1 16em;min-width:0;padding:8px 10px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-1);overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 
 /* Source task ownership remains visible when historical job cards are dismissed. */
 #tab-builds .build-scheduler{display:grid;gap:12px;margin:16px auto;max-width:1200px}

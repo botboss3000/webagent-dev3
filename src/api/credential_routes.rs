@@ -177,6 +177,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/builds/{job_id}/queue"),
     none("/api/v3/admin/builds/{job_id}/reconcile"),
     none("/api/v3/admin/builds/{job_id}/result"),
+    none("/api/v3/admin/builds/archived/{id}/restore"),
     none("/api/v3/admin/builds/leftovers/{id}/review"),
     none("/api/v3/admin/builds/scheduler"),
     none("/api/v3/admin/builds/tasks/{task_id}/control"),

@@ -11,7 +11,7 @@ with a one-line `warning` instead of refused.
 | `review` | none: `expected_inputs_sha256`, per-file counts and a bounded diff |
 | `reservations` / `reserve` | none / `paths`, `expected_revision`, `expected_epoch` |
 | `rebase` | `expected_revision`, `expected_epoch`, `request_id`; conflicting files in `keep_draft`, `take_live` or `revert` |
-| `take_over` | `task_id`, optional `reason`: recover a stopped task with its draft and claims |
+| `take_over` | `task_id`, optional `reason`: recover a stopped task with its draft and claims; "Take over broker task X and continue it" (a task restored on the Builds page) means this with `task_id` X |
 | `recover`, `heartbeat` | `expected_revision`, `expected_epoch` (rarely needed) |
 | `suspend` | none: drops claims, keeps the draft; a refusal names the blocking job and the call that clears it |
 | `note` / `note_remove` | `target_task_id`, `reason` / `note_id`, `kind` (clear needs `reason`) |

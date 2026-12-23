@@ -9,6 +9,7 @@ import {laneRows, laneCard, laneOf, markerOf, asideOf, withAside} from './lanes.
 import {queueLine, queueControls, sendQueue, cardButton} from './queue-order.js';
 import {cardActions, controlsArea, jobPhases} from './card-controls.js';
 import {hostAccess} from './host-access.js';
+import {archivedSection} from './archived.js';
 import {productionReleases} from './production.js';
 import {cardModel, stepTable, verdictLine, plainPhase, STUCK_SECONDS} from './card-detail.js';
 import {stagesOf, stripOf, waitLine, expectedStart, middle, whole} from './card-stages.js';
@@ -332,11 +333,23 @@ export function mountBuilds(panel, onStatus = () => {}) {
   // The Host lane: the lock with its password window, waiting host actions, and production releases beside the dev builds.
   const news = {redraw: () => { if (!stopped && (snapshot.readAt || savedAt)) redraw(); }};
   const host = hostAccess(news);
+  // Archived stale tasks with Restore (#398); the broker answers a repeated press with the same task.
+  const archived = archivedSection({refresh: () => { void load(); }, restore: async id => {
+    const identity = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
+    if (!identity.ok) throw Error('Sign in required');
+    const me = await identity.json();
+    if (!me.is_admin) throw Error('Administrator access required');
+    const response = await fetch('/api/v3/admin/builds/archived/' + encodeURIComponent(id) + '/restore', {
+      method: 'POST', credentials: 'same-origin', headers: {'x-csrf-token': me.csrf_token}});
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw Error(body.error || 'Restore failed (' + response.status + '); refresh and try again.');
+    return body;
+  }});
   const production = productionReleases(news);
   // The secondary sections share one bordered list of identical disclosure rows.
   const more = document.createElement('div');
   more.className = 'bq-more';
-  more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers, ...host.more);
+  more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers, archived.root, ...host.more);
   const steward = stewardLane(() => Date.now() / 1000 + serverOffset());
   more.append(...steward.more);
   // Auditors: the four auditor assignments live in config/system/build-audit.json.
@@ -1438,6 +1451,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     resources.update(snapshot);
     // Keep the disclosure node intact so polling never resets its open state.
     leftoverList.replaceChildren();
+    archived.draw(snapshot.archived_tasks, {disabled: frozen()});
     const notices = Array.isArray(snapshot.leftovers) ? snapshot.leftovers : [];
     leftovers.hidden = !notices.length;
     leftoverCount.textContent = String(notices.length);

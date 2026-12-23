@@ -37,7 +37,11 @@ async fn broker(
     // Scheduler controls, queue moves and reconciles answer a refusal with the broker's own next step.
     if matches!(
         name,
-        "v3_build_scheduler" | "v3_build_reconcile" | "v3_build_work" | "v3_build_queue_move"
+        "v3_build_scheduler"
+            | "v3_build_reconcile"
+            | "v3_build_work"
+            | "v3_build_queue_move"
+            | "v3_build_task_restore"
     ) && response["status"] != "success"
     {
         let message = response["output"]
@@ -97,6 +101,24 @@ pub async fn queue_hold(host: &dyn AdministrationHost) -> Result<Value, ApiError
 /// The dashboard feed's `broker_failures` block for the issue intake: null from a broker without it.
 pub async fn broker_failures(host: &dyn AdministrationHost) -> Result<Value, ApiError> {
     Ok(broker(host, "v3_build_dashboard", json!({})).await?["broker_failures"].take())
+}
+
+/// Whether `id` can name an archived stale task (the broker's archive folder name).
+fn valid_archive_id(id: &str) -> bool {
+    (1..=100).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && !id.starts_with('.')
+}
+
+/// Restore one archived stale task as a new open task of the administrator (Builds page Restore). The
+/// broker answers a repeated press with the task the archive was already restored as.
+pub async fn restore_archived(host: &dyn AdministrationHost, id: &str) -> Result<Value, ApiError> {
+    if !valid_archive_id(id) {
+        return Err(bad("Invalid archive identifier"));
+    }
+    broker(host, "v3_build_task_restore", json!({"archive_id": id})).await
 }
 
 /// Mark one retained-work notice reviewed.
@@ -358,4 +380,17 @@ pub async fn production_decide(
         json!({"release_id":release_id,"decision":decision}),
     )
     .await
+}
+
+#[cfg(test)]
+mod archive_id_tests {
+    use super::valid_archive_id;
+
+    #[test]
+    fn archive_ids_are_folder_names_only() {
+        assert!(valid_archive_id("viewport-aware-popovers-63870b478d1f"));
+        for bad in ["", ".partial-x", "../x", "a/b", "a b", &"x".repeat(101)] {
+            assert!(!valid_archive_id(bad), "{bad}");
+        }
+    }
 }

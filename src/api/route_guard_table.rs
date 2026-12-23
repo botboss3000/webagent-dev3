@@ -244,6 +244,7 @@ POST /api/v3/admin/actions/{user}/{id}/resolve
 POST /api/v3/admin/alerts/read
 POST /api/v3/admin/app-defaults/drafts
 POST /api/v3/admin/app-defaults/save
+POST /api/v3/admin/builds/archived/{id}/restore
 POST /api/v3/admin/builds/leftovers/{id}/review
 POST /api/v3/admin/builds/scheduler
 POST /api/v3/admin/builds/tasks/{task_id}/control

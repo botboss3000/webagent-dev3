@@ -24,6 +24,7 @@ pub(super) fn admin_router() -> Router<App> {
         .route("/admin/builds/{job_id}/queue", post(queue_move))
         .route("/admin/builds/tasks/{task_id}/control", post(task_control))
         .route("/admin/builds/leftovers/{id}/review", post(review_leftover))
+        .route("/admin/builds/archived/{id}/restore", post(restore_archived))
         .route("/admin/production", get(production))
         .route(
             "/admin/production/{release_id}/decision",
@@ -40,6 +41,10 @@ pub(crate) async fn list(State(app): State<App>) -> Api {
 
 pub(crate) async fn review_leftover(State(app): State<App>, Path(id): Path<String>) -> Api {
     Ok(Json(dashboard::review_leftover(&Host(&app), &id).await?))
+}
+
+pub(crate) async fn restore_archived(State(app): State<App>, Path(id): Path<String>) -> Api {
+    Ok(Json(dashboard::restore_archived(&Host(&app), &id).await?))
 }
 
 pub(crate) async fn task(State(app): State<App>, Path(task_id): Path<String>) -> Api {
@@ -502,5 +507,56 @@ mod tests {
             status(send(job, true, "expected", rollback)).await,
             StatusCode::BAD_REQUEST
         );
+    }
+
+    /// Restore is an administrator route: an ordinary active account with a valid sign-in and CSRF
+    /// token is refused, and so is a request without a sign-in.
+    #[tokio::test]
+    async fn archive_restore_refuses_a_non_administrator() {
+        use axum::http::{Request, StatusCode};
+        use webagent_accounts_host::AccountsStore;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let account = app
+            .store
+            .create_user_account("member-restore", "fixture-only-password-hash")
+            .await
+            .unwrap();
+        let id = account["user_id"].as_str().unwrap().to_owned();
+        app.store
+            .update_account_access(
+                &id,
+                1,
+                crate::access::AccountStatus::Active,
+                app.store.full_user_tier().await,
+            )
+            .await
+            .unwrap();
+        let generation = app.store.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
+        let token = uuid();
+        app.store
+            .put(
+                &format!("auth:{}", digest(&json!(token))),
+                &json!({"user_id":id,"generation":generation,"csrf":"fixture-csrf",
+                    "expires":now()+3600}),
+            )
+            .await
+            .unwrap();
+        let request = |cookie: Option<String>| {
+            let mut builder = Request::builder()
+                .method("POST")
+                .uri("/api/v3/admin/builds/archived/viewport-aware-popovers-63870b478d1f/restore")
+                .header("x-csrf-token", "fixture-csrf");
+            if let Some(cookie) = cookie {
+                builder = builder.header("cookie", cookie);
+            }
+            builder.body(Body::empty()).unwrap()
+        };
+        let member = crate::router(app.clone())
+            .oneshot(request(Some(format!("v3_session={token}"))))
+            .await
+            .unwrap();
+        assert_eq!(member.status(), StatusCode::FORBIDDEN);
+        let anonymous = crate::router(app).oneshot(request(None)).await.unwrap();
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
     }
 }
