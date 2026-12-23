@@ -235,6 +235,8 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .bc-side{color:var(--fg-2);font-variant-numeric:tabular-nums}
 #tab-builds .bc-text{margin:5px 0 0;color:var(--fg-2);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 #tab-builds .bc-text:empty{display:none}
+#tab-builds .bc-inside ul{margin:4px 0 0;padding-left:18px}
+#tab-builds .bc-inside li{margin:4px 0 0;color:var(--fg-2);overflow-wrap:anywhere}
 #tab-builds .bc-error{color:var(--fg-1)}
 /* The steps inside the stage: one bar in parts, each filling as its step goes; the open one has a ring. */
 #tab-builds .bc-steps{display:flex;gap:4px;margin:8px -5px 0;padding:5px 5px 0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}

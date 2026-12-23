@@ -31,7 +31,7 @@ const phaseLabel = value => String(value || 'waiting').replaceAll('_', ' ');
 const when = value => Number.isFinite(value) ? new Date(value * 1000).toLocaleString() : '—';
 // A start and end time as a duration in minutes, or a dash when the start is unknown.
 const duration = (start, end) => Number.isFinite(start)
-  ? (Math.max(0, (Number.isFinite(end) ? end : Date.now() / 1000) - start) / 60).toFixed(1) + ' min'
+  ? (Math.max(0, (Number.isFinite(end) ? end : pageClock() / 1000) - start) / 60).toFixed(1) + ' min'
   : '—';
 const deploymentPhases = [
   'capturing_rollback', 'stopping_loop', 'stopping_api',
@@ -74,10 +74,13 @@ function minutes(seconds) {
 }
 
 // Seconds a running counter shows now: the snapshot's value plus the time since it was read.
-function liveSeconds(base, snapshotAt, serverOffset, nowMs = Date.now()) {
+function liveSeconds(base, snapshotAt, serverOffset, nowMs = pageClock()) {
   // A browser clock behind the snapshot never counts backwards.
   return (base || 0) + Math.max(0, nowMs / 1000 + serverOffset - (snapshotAt || 0));
 }
+
+// The time every count on the page runs by, in ms: the browser's clock, or when an old copy was read (mountBuilds sets it).
+let pageClock = () => Date.now();
 
 // Stage rows built from a job's build phases when the broker has no stage timings for it.
 function phaseStages(job) {
@@ -91,7 +94,7 @@ function phaseStages(job) {
   const rows = phases.map(stage);
   // The running stand-in row counts from when its phase began (phase history), never from zero.
   const began = [...(job.phase_history || [])].reverse().find(item => item.phase === job.phase)?.at ?? job.started_at;
-  if (at >= 0 && Number.isFinite(began) && works) rows[at].seconds = Math.max(0, Date.now() / 1000 - began);
+  if (at >= 0 && Number.isFinite(began) && works) rows[at].seconds = Math.max(0, pageClock() / 1000 - began);
   if (job.status === 'queued') return {finished_stages: [], upcoming_stages: rows};
   return works || job.status !== 'completed' && at >= 0
     ? {finished_stages: rows.slice(0, cut), running_stages: rows.slice(cut, cut + 1), upcoming_stages: rows.slice(cut + 1)}
@@ -141,6 +144,9 @@ function taskRank(group) {
   return status === 'running' ? 0 : status === 'queued' ? 1 : status === 'needs_decision' ? 2 : 3;
 }
 
+// What a job's step detail is read and kept under: its task, or the job itself for a merged build, which has none.
+const detailKey = job => job.task_id || job.job_id;
+
 // A task's main job, its snapshot and the time counted since that snapshot was read.
 function jobProgress(group, detail) {
   const main = group.main;
@@ -157,7 +163,7 @@ function jobProgress(group, detail) {
 function jobSeconds(job) {
   const start = job.started_at || job.created_at;
   if (!Number.isFinite(start)) return null;
-  return Math.max(0, (Number.isFinite(job.finished_at) ? job.finished_at : Date.now() / 1000) - start);
+  return Math.max(0, (Number.isFinite(job.finished_at) ? job.finished_at : pageClock() / 1000) - start);
 }
 
 // The steps a task ran before release, oldest first, then its newest release (null until finish).
@@ -235,6 +241,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
   const STALE_SECONDS = 30;
   const isStale = () => !savedAt && Number.isFinite(snapshot.readAt) && Date.now() / 1000 - snapshot.readAt > STALE_SECONDS;
   const frozen = () => Boolean(savedAt) || isStale();
+  const copyFrom = () => (savedAt ? savedAt / 1000 : snapshot.readAt);
+  pageClock = () => (frozen() ? copyFrom() * 1000 : Date.now());
   let wasStale = false;
   // The read in flight, so a return to the page or the network can drop a hung one and read again at once.
   let reading = null;
@@ -347,7 +355,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   const more = document.createElement('div');
   more.className = 'bq-more';
   more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers, archived.root, ...host.more);
-  const steward = stewardLane(() => Date.now() / 1000 + serverOffset());
+  const steward = stewardLane(() => pageClock() / 1000 + serverOffset());
   more.append(...steward.more);
   // Auditors: the four auditor assignments live in config/system/build-audit.json.
   const auditorRoles = [
@@ -563,7 +571,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   }
   // The task name: the broker task name once read, otherwise the job summary without its provenance.
   function groupName(group) {
-    const detail = details.get(group.task_id);
+    const detail = details.get(detailKey(group.main));
     const origin = provenance(group.main.summary);
     const row = (snapshot.scheduler?.tasks || []).find(task => task.label === group.task_id);
     // A check's own summary says only which check it is; the task's words come from its release or its open row.
@@ -628,8 +636,10 @@ export function mountBuilds(panel, onStatus = () => {}) {
     return wrap;
   }
   // What a job's color strip says now (card-stages.js), on its chip and on its card.
-  function healthOf(job, model, now) {
-    return stripOf({job, model, now, clock, start: job.status === 'queued' ? expectedStart(lineOf(job), now) : null});
+  // `asOf` is when an old copy was read: nothing is said as if it were now (`now` stands still by itself, pageClock).
+  function healthOf(job, model, now, asOf = frozen() && (isActive(job) || asideOf(job)) ? copyFrom() : null) {
+    const strip = stripOf({job, model, now, clock, start: job.status === 'queued' ? expectedStart(lineOf(job), now) : null});
+    return asOf == null ? strip : {...strip, tone: 'idle', word: 'Last known at ' + clock(asOf), moving: false};
   }
   // Whether something other than the line itself keeps a waiting job back.
   const held = steps => ['drain', 'uncertain_release', 'waiting_reason'].includes(steps.queue?.blocker?.kind);
@@ -638,19 +648,19 @@ export function mountBuilds(panel, onStatus = () => {}) {
   // The builds a waiting job lets through first, and itself.
   function lineOf(job) {
     const read = other => {
-      const {snapshot: steps, age} = jobProgress({main: other}, details.get(other.task_id));
+      const {snapshot: steps, age} = jobProgress({main: other}, details.get(detailKey(other)));
       // Nobody can say when a build that went silent ends.
       return {...steps, remaining_seconds: Array.isArray(steps.remaining_seconds) && !(steps.idle_seconds > STUCK_SECONDS) ? steps.remaining_seconds.map(value => Math.max(0, value - age)) : null};
     };
     return waitLine(job, {held: held(read(job)) || Boolean(heldWords(job)), line: queueLine(snapshot.jobs), running: snapshot.jobs.filter(other => other.status === 'running'), read});
   }
-  const modelOf = job => cardModel({main: job, snapshot: jobProgress({main: job}, details.get(job.task_id)).snapshot, jobs: snapshot.jobs, now: Date.now() / 1000 + serverOffset(), reason: job.reason});
+  const modelOf = job => cardModel({main: job, snapshot: jobProgress({main: job}, details.get(detailKey(job))).snapshot, jobs: snapshot.jobs, now: pageClock() / 1000 + serverOffset(), reason: job.reason});
   // One chip of a lane: status dot, task ID and time, filled like its card's strip.
   function queueChip(group, index, total) {
-    const main = group.main, progress = jobProgress(group, details.get(group.task_id)), model = modelOf(main);
+    const main = group.main, progress = jobProgress(group, details.get(detailKey(main))), model = modelOf(main);
     const aside = asideOf(main);
     return laneChip({jobId: main.job_id, whole: false, ...chipName(group), marker: markerOf(main, progress.snapshot),
-      health: () => healthOf(main, model, Date.now() / 1000 + serverOffset())}, (aside === 'settle' ? 'To settle: ' : aside ? 'Waits for its audit: ' : 'Task ' + (index + 1) + ' of ' + total + ': ') + spoken(group));
+      health: () => healthOf(main, model, pageClock() / 1000 + serverOffset())}, (aside === 'settle' ? 'To settle: ' : aside ? 'Waits for its audit: ' : 'Task ' + (index + 1) + ' of ' + total + ': ') + spoken(group));
   }
   // A task's chip shows its ID; its name is the tooltip, and a screen reader hears both.
   const chipName = group => ({name: group.task_id || groupName(group), title: groupName(group)});
@@ -847,12 +857,13 @@ export function mountBuilds(panel, onStatus = () => {}) {
   function taskPanel(group, openKeys, linkedId) {
     // An open task without a live job has its card under its own ID (`cardId`), and a stand-in job while it has none.
     const main = group.main, id = group.cardId || main.job_id, row = group.row || null, known = main.status !== 'none';
-    const detail = details.get(group.task_id);
+    const detail = details.get(detailKey(group.main));
     const progress = jobProgress(group, detail);
-    const jobSnapshot = progress.snapshot;
     const live = progress.live, aside = asideOf(main);
+    // The last read of a job from while it still ran says nothing about how it ended: its record does.
+    const jobSnapshot = !live && !aside && ['queued', 'running'].includes(progress.snapshot.status) ? {} : progress.snapshot;
     const ageNow = () => (progress.snapshotAt ? liveSeconds(0, progress.snapshotAt, progress.offset) : 0);
-    const serverNow = () => Date.now() / 1000 + progress.offset;
+    const serverNow = () => pageClock() / 1000 + progress.offset;
     const origin = provenance(main.summary);
     const ownerText = owner(main.origin || origin.origin, origin.session);
     // A finished card without a progress read (an older release) draws its steps from its receipt instead.
@@ -865,17 +876,25 @@ export function mountBuilds(panel, onStatus = () => {}) {
     // Why it was cut off stands above its stages.
     if (aside) Object.assign(model, {mode: aside === 'settle' ? 'failed' : 'done', failure: null});
     const readAt = progress.job?.snapshot && Number.isFinite(progress.snapshotAt) ? progress.snapshotAt : null;
-    const asked = detailAsked.get(group.task_id);
+    const asked = detailAsked.get(detailKey(main));
     // A read that is too old stops the counts at the moment it was read, and a line below says so.
     const verdict = () => verdictLine(model, {age: live ? ageNow() : 0, now: serverNow(), readAt, askedAt: asked == null ? null : asked + progress.offset});
     const silent = () => ['old', 'silent'].includes(verdict()?.tone);
-    const at = () => (live && readAt != null && silent() ? readAt : serverNow());
+    const old = () => live && !frozen() && readAt != null && silent();
+    const at = () => (old() ? readAt : serverNow());
     // Where it stands: for a task at rest its last part, for a live one a broker update of its own that waits or goes in.
     const task = row?.task || openTaskOf(group.task_id), receipt = !live && known ? receiptFor(main.job_id) : null;
     const update = task && installOf(host.installs(), group.task_id);
+    const inside = mergedInside(main, model);
     const rest = row ? restingState(row) : !live && !aside ? restState({jobs: [main], commit: commitOf(main), clock}) : null;
+    // Each release of a merged build has a commit of its own; the build has none.
+    if (inside?.length && rest && main.status === 'completed') {
+      const open = inside.filter(item => !item.commit).length;
+      Object.assign(rest, {word: open ? 'live' : 'live and committed', title: open ? 'Live' : 'Live and committed',
+        text: 'It went live at ' + clock(main.finished_at) + '. ' + (open ? 'The commit of ' + open + ' of its ' + inside.length + ' releases is not known here.' : 'Each release has its own commit, named below.')});
+    }
     const state = rest || (!aside && isInstalling(update) ? installState(update, {jobs: snapshot.jobs, installs: host.installs(), clock}) : null);
-    const health = () => (rest ? {...rest, seconds: 0, percent: rest.tone === 'success' ? 100 : 0} : healthOf(main, model, at()));
+    const health = () => (rest ? {...rest, seconds: 0, percent: rest.tone === 'success' ? 100 : 0} : healthOf(main, model, at(), old() ? readAt : undefined));
     const parts = [];
 
     const card = document.createElement('article');
@@ -885,7 +904,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     card.dataset.taskId = group.task_id;
     card.dataset.card = id;
     if (group.jobs.some(job => job.job_id === linkedId)) card.classList.add('linked');
-    const strip = cardStrip(health, group.task_id, rest ? rest.tone === 'running' : ['building', 'checking'].includes(markerOf(main, jobSnapshot)) && model.mode !== 'stuck');
+    const strip = cardStrip(health, group.task_id || (inside ? 'Merged build' : ''), rest ? rest.tone === 'running' : ['building', 'checking'].includes(markerOf(main, jobSnapshot)) && model.mode !== 'stuck');
     parts.push(strip);
     const close = document.createElement('button');
     close.type = 'button';
@@ -917,7 +936,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     // An open task that only ran checks has no kind of build yet: its files say which one to expect.
     const planned = plannedKind(task?.scopes), checking = !known || isCheck(main);
     const kind = !task || !checking ? kindOf(main) : (update ? 'Broker update' : planned ? planned + ' (expected)' : 'Kind of build not known yet');
-    const meta = line('tp-meta', kind + (session.name ? ' by ' : ', no session known'));
+    const meta = line('tp-meta', inside ? kind + (inside.length ? ', shared by ' + inside.length + ' releases' : '') : kind + (session.name ? ' by ' : ', no session known'));
     if (session.name) meta.append(sessionNode(session));
     if (task && isCheck(main)) meta.append((live ? '. Now: ' : '. Last job: ') + checkName(main));
     titles.append(name, meta);
@@ -984,21 +1003,22 @@ export function mountBuilds(panel, onStatus = () => {}) {
       : stagePart({read, model, picked: openTabs.get(main.job_id), onPick, pickedStep: openSteps.get(main.job_id), onStep, quiet, hold});
     if (middlePart) { parts.push(middlePart); body.append(middlePart.root); }
     if (fallback && !waiting && (live || middlePart || receipts.get(main.job_id) === null)) body.append(line('tp-pending', !live && receipts.get(main.job_id) === null ? 'Reading the step times from the job record…'
-      : group.task_id && !detailAt.has(group.task_id) && live ? 'Step timings are loading from the broker…'
+      : !detailAt.has(detailKey(main)) && live ? 'Step timings are loading from the broker…'
       : 'No step timings recorded; the stages follow the build phases.'));
     const stale = line('tp-stale', '');
     body.append(stale);
     parts.push({draw: () => {
       const said = live ? verdict() : null;
-      stale.textContent = frozen() ? 'The broker has not answered since. This is how it stood at ' + clock(savedAt ? savedAt / 1000 : snapshot.readAt) + '.' : said?.tone === 'old' ? 'The broker has not answered for ' + whole(serverNow() - readAt) + '. This is how it stood at ' + clock(readAt) + '.'
+      stale.textContent = savedAt ? 'This is how it stood at ' + clock(copyFrom()) + '. The broker is being asked for a fresh answer.' : frozen() ? 'The broker has not answered since. This is how it stood at ' + clock(copyFrom()) + '.' : said?.tone === 'old' ? 'The broker has not answered for ' + whole(serverNow() - readAt) + '. This is how it stood at ' + clock(readAt) + '.'
         : said?.tone === 'silent' ? said.text + '.' : '';
       card.classList.toggle('is-old', Boolean(stale.textContent));
     }});
     if (queue && model.mode !== 'stuck' && !needs) body.append(queue);
     const checks = newestChecks(group.jobs);
     if (task && checks.length) body.append(line('bc-text', 'Checks: ' + checks.map(({name, job}) => name + ' ' + (job.status === 'completed' ? 'passed ✓' : (LABELS[job.status] || job.status).toLowerCase()) + (job.finished_at ? ' ' + clock(job.finished_at) : '')).join(', ') + '.'));
+    if (inside) body.append(insidePart(inside));
     const paths = receipt?.changed_paths || main.changed_paths || (task?.scopes || []).filter(scope => scope.startsWith('path:')), files = fileGroups(paths);
-    body.append(line('bc-text', files.length ? 'Changes: ' + filesLine(files) + '.' : task ? 'Changes: no file claimed yet.' : !live && known && receipts.get(main.job_id) === null ? 'Reading which files it changed…' : 'Its files are not listed here.'));
+    if (!inside) body.append(line('bc-text', files.length ? 'Changes: ' + filesLine(files) + '.' : task ? 'Changes: no file claimed yet.' : !live && known && receipts.get(main.job_id) === null ? 'Reading which files it changed…' : 'Its files are not listed here.'));
 
     // The fold: every clock time, every step, the checks before release, then the job's own facts.
     const first = [];
@@ -1030,6 +1050,38 @@ export function mountBuilds(panel, onStatus = () => {}) {
     draw();
     if (live || aside || row) tickers.push(draw);
     return card;
+  }
+  // The releases a merged build carries: {jobId, task, title, session, files, reading, commit}; null for any other job. The step detail names
+  // them while it is read, the job record afterwards.
+  function mergedInside(job, model) {
+    if (job.task_id || !/^Merged build of /.test(job.summary || '')) return null;
+    const ids = model.merge?.members?.map(member => member.job_id) || receiptFor(job.job_id)?.merge_members || [];
+    return ids.map(jobId => {
+      const listed = [...snapshot.jobs, ...olderJobs].find(other => other.job_id === jobId), named = model.merge?.members?.find(member => member.job_id === jobId);
+      // Which files a release changes no longer moves once it is in a build: one read is enough.
+      const read = receipts.get(jobId);
+      if (read === undefined || read === false && Date.now() - receiptAt.get(jobId) > RECEIPT_AGAIN_MS) void readReceipt(jobId);
+      // Its commit comes after the build went live, so then the record is read again until it is there.
+      const record = job.status === 'completed' ? receiptFor(jobId) : receipts.get(jobId), text = provenance(listed?.summary).text.replace(/^Merged with \d+ others · /, '');
+      return {jobId, task: named?.task_id || listed?.task_id || record?.task_id || '', title: text === jobId ? '' : text, session: sessionOf(listed || record || {}),
+        files: fileGroups(record?.changed_paths || []), reading: receipts.get(jobId) === null, commit: job.status === 'completed' && record?.rebuild_closeout?.commit || ''};
+    });
+  }
+  function insidePart(inside) {
+    const part = document.createElement('div'), title = document.createElement('p'), rows = document.createElement('ul');
+    part.className = 'bc-inside';
+    title.className = 'bc-text';
+    title.textContent = inside.length ? 'Releases in this build:' : 'Which releases are in this build is not known yet.';
+    for (const {jobId, task, title: about, session, files, reading, commit} of inside) {
+      const row = document.createElement('li');
+      row.append(task || 'Release ' + jobId.slice(0, 8));
+      // The page adds the session to a task it knows (task-links.js); this one names it where that has none.
+      if (session.name && !links.owner(task).name) row.append(' (', sessionNode(session), ')');
+      row.append((about ? ': ' + about.replace(/\.$/, '') : '') + '. ' + (files.length ? 'Changes: ' + filesLine(files) + '.' : reading ? 'Reading which files it changes…' : 'Its files are not listed here.') + (commit ? ' Commit ' + commit.slice(0, 8) + '.' : ''));
+      rows.append(row);
+    }
+    part.append(title, rows);
+    return part;
   }
   const inCard = (id, selector) => list.querySelector('.task-panel[data-card="' + CSS.escape(id) + '"] ' + selector);
   function bringIntoView(selector) {
@@ -1372,7 +1424,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     return {key: idleId(row), cardId: idleId(row), row, task_id: row.label, jobs, main, others: jobs.slice(1), active: false};
   };
   const auditWords = audit => String(audit.state || 'unknown').replaceAll('_', ' ') + [['prebuild', 'before the build'], ['postbuild', 'after it went live']].filter(([key]) => audit[key]).map(([key, words]) => ', ' + words + ': ' + String(audit[key]).replaceAll('_', ' ')).join('') + '.';
-  const idleHealth = row => () => ({...restingState(row), seconds: Math.max(0, Date.now() / 1000 + serverOffset() - (row.lastActive || row.opened || 0)), box: '', percent: 0});
+  const idleHealth = row => () => ({...restingState(row), seconds: Math.max(0, pageClock() / 1000 + serverOffset() - (row.lastActive || row.opened || 0)), box: '', percent: 0});
   const idleChip = row => { const state = restingState(row); return laneChip({jobId: idleId(row), name: row.label, title: idleName(row), marker: state.tone === 'running' ? 'building' : null, whole: false, dim: row.dim && !state.lane && !openIds.has(idleId(row)), health: idleHealth(row)}, 'Open task: ' + spoken({task_id: row.label, jobs: [], main: {summary: row.summary, job_id: ''}})); };
   // One thing the steward found stuck: its chip and its card, which leads to the build or task it is about.
   const stuckChip = view => laneChip({jobId: steward.id(view), name: view.rule, marker: view.waiting_on_user ? null : 'waiting', whole: true, health: steward.health(view)}, 'Steward: ' + view.rule);
@@ -1414,7 +1466,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     return root;
   }
   // A finished release in the Recent lane: green or red without a fill, with how long ago it ended.
-  const endedAgo = (at, tone, word) => () => ({tone, word, seconds: Math.max(0, Date.now() / 1000 + serverOffset() - at), percent: 0, ago: true});
+  const endedAgo = (at, tone, word) => () => ({tone, word, seconds: Math.max(0, pageClock() / 1000 + serverOffset() - at), percent: 0, ago: true});
   const recentChip = ({group, release, finished}) => laneChip({jobId: release.job_id, ...chipName({...group, main: release}), marker: null, whole: false,
     health: endedAgo(finished, release.status === 'completed' ? (goesLive(release) ? 'success' : 'idle') : release.status === 'cancelled' ? 'idle' : 'danger', LABELS[release.status] || release.status)}, 'Finished: ' + spoken({...group, main: release}));
   // The last chip of a lane that has more to show.
@@ -1493,13 +1545,13 @@ export function mountBuilds(panel, onStatus = () => {}) {
   // this copy on sign-out, shell.js boot).
   function keep(data) {
     try {
-      const live = new Set(data.jobs.filter(isActive).map(job => job.task_id).filter(Boolean));
+      const live = new Set(data.jobs.filter(isActive).map(detailKey));
       const jobs = data.jobs.map(({log, log_bytes, log_truncated, ...job}) => job);
       const steps = snap => snap?.detail ? {...snap, detail: {...snap.detail, failure: undefined,
         steps: (snap.detail.steps || []).map(({last_line, ...step}) => step)}} : snap;
       const kept = [...details].filter(([id]) => live.has(id)).map(([id, item]) => [id, {...item, task: item.task
         ? {...item.task, jobs: (item.task.jobs || []).map(job => ({...job, snapshot: steps(job.snapshot)}))} : item.task}]);
-      sessionStorage.setItem(SAVED_KEY, JSON.stringify({at: Date.now(), snapshot: {...data, jobs}, details: kept}));
+      sessionStorage.setItem(SAVED_KEY, JSON.stringify({at: data.readAt * 1000, snapshot: {...data, jobs}, details: kept}));
     } catch {}
   }
   function restore() {
@@ -1513,9 +1565,11 @@ export function mountBuilds(panel, onStatus = () => {}) {
     } catch {}
   }
   // Reads each task's broker detail, keeping the last good copy for ten seconds per task.
+  // Not beside an old list: fresh steps on it would mix two times on one card.
   async function loadDetails(groups) {
+    if (frozen()) return;
     const now = Date.now();
-    const stale = groups.map(group => group.task_id).filter(id => id
+    const stale = groups.map(group => detailKey(group.main)).filter(id => id
       && (!detailAt.has(id) || now - detailAt.get(id) > DETAIL_TTL_MS) && !detailPending.has(id));
     if (!stale.length) return;
     for (const id of stale) { detailPending.add(id); if (!detailAsked.has(id)) detailAsked.set(id, Date.now() / 1000); }
@@ -1525,7 +1579,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
         const response = await fetch('/api/v3/builds/tasks/' + encodeURIComponent(id), {cache: 'no-store'});
         if (response.ok) {
           const data = await response.json();
-          if (data?.task) {
+          if (data?.task && !frozen()) {
             data.clientAt = Date.now() / 1000;
             // A job whose progress read failed this time keeps its last good snapshot (and its read time).
             const before = new Map((details.get(id)?.task?.jobs || []).map(job => [job.job_id, job]));

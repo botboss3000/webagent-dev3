@@ -214,6 +214,14 @@ fn valid_task_id(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Whether a feed row is a job of `id`: a broker task, or the job itself when it belongs to no
+/// task, as a merged build does.
+fn belongs_to(job: &Value, id: &str) -> bool {
+    job["task_id"]
+        .as_str()
+        .map_or_else(|| job["job_id"] == id, |task| task == id)
+}
+
 /// A job summary without its `[origin=...; session=...]` provenance, which names chats.
 fn public_name(summary: &str) -> &str {
     summary.split(" [origin=").next().unwrap_or(summary).trim()
@@ -222,7 +230,8 @@ fn public_name(summary: &str) -> &str {
 /// One broker task for the Builds page: its recent jobs (newest first) from the
 /// dashboard feed, each with its stage snapshot, in the shape the chat's Broker card reads.
 /// It needs an administrator sign-in and still carries only names, states and timings: no
-/// session names, failure reasons, logs or paths. `queued_behind` names the tasks ahead in the queue.
+/// session names, failure reasons, logs or paths. A merged build has no task: its job ID stands in
+/// for one. `queued_behind` names the tasks ahead in the queue.
 pub async fn task(host: &dyn AdministrationHost, task_id: &str) -> Result<Value, ApiError> {
     if !valid_task_id(task_id) {
         return Err(bad("Invalid broker task identifier"));
@@ -241,7 +250,7 @@ pub async fn task(host: &dyn AdministrationHost, task_id: &str) -> Result<Value,
     let feed_jobs = feed["jobs"].as_array().map_or(&[][..], Vec::as_slice);
     let rows: Vec<&Value> = feed_jobs
         .iter()
-        .filter(|job| job["task_id"] == task_id)
+        .filter(|job| belongs_to(job, task_id))
         .take(TASK_JOBS)
         .collect();
     let Some(newest) = rows.first() else {
@@ -479,5 +488,24 @@ mod unreachable_tests {
         // Another failure of a read (not a transport one) also keeps its error.
         let other = unavailable_read("v3_build_dashboard", &json!({}), anyhow::anyhow!("other"));
         assert_eq!(other.0, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{belongs_to, valid_task_id};
+
+    #[test]
+    fn a_merged_build_is_read_by_its_job_id() {
+        let id = "187b8ce2-3a03-49ea-bdcb-1e562bfd5ecb";
+        assert!(valid_task_id(id));
+        assert!(belongs_to(&json!({"job_id": id, "task_id": null}), id));
+        assert!(belongs_to(&json!({"job_id": id}), id));
+        // A job of a task is found by that task only.
+        let own = json!({"job_id": id, "task_id": "fix-cards"});
+        assert!(!belongs_to(&own, id));
+        assert!(belongs_to(&own, "fix-cards"));
     }
 }
