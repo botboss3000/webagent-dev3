@@ -1,9 +1,11 @@
 ---
-status: roadmap
-summary: Renewal records (administrator_host:<sid>) of open sessions stay after builds end; the lease is not idle (it keeps open broker tasks owned). Measured 0 records 2026-12-22; parked
+status: not pursued
+summary: Renewal records (administrator_host:<sid>) of open sessions; measured 0 records 2026-12-22; not pursued 2026-12-23
 ---
 
 # Remove renewal records of finished sessions
+
+**Not pursued 2026-12-23** (roadmap triage with the user). Rejected for now: measured 0 records on 12-22, so there is nothing to clean. What would bring it back: the "Take it up when" conditions at the end.
 
 A long build call writes `administrator_host:<sid>` (administration `tools.rs`
 `register_renewal`), and the renewal watcher (`watch.rs` `renew_jobs`) leases it until the record

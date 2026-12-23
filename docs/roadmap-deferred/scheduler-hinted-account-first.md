@@ -1,9 +1,11 @@
 ---
-status: roadmap
-summary: Scheduler P2 (parked 2026-12-03) - visit the just-accepted account first; touches the C5 fair-admission order
+status: deferred
+summary: Scheduler P2 (deferred 2026-12-23, replaced by run queue levels) - visit the just-accepted account first
 ---
 
 # Scheduler: visit the just-accepted account first (P2, parked 2026-12-03)
+
+**Deferred 2026-12-23** (roadmap triage with the user). Postponed and replaced: the run queue levels (`docs/roadmap/run-queue-levels.md`) change the same admission order first. What would bring it back: accepted-to-claimed above about 2 s after the queue levels ship.
 
 Spec: `work/unified-plan/claim-delay/note.md` in the control project (section 3, "P2"). The
 agent loop's pass (`crates/modules/engine/src/runtime/scheduler.rs`) walks every owned account

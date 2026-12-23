@@ -1,12 +1,11 @@
 ---
-status: current
-summary: Shipped feature (kept under roadmap/ only for its open questions) - agent-written skills (own skills) and the single skill argument for load_skill, how versioning works without a catalog version; only the Not decided items are open
+status: deferred
+summary: Agent-written skills (own skills) and the single skill argument for load_skill - shipped and described here (no other doc covers it); its Not decided questions are postponed 2026-12-23
 ---
 
 # Agent-written skills (own skills) and one skill argument
 
-Status: current. Own skills, the single `skill` argument and the `own_` prefix have shipped.
-Only the items under "Not decided" are open.
+**Deferred 2026-12-23** (roadmap triage with the user). Own skills, the single `skill` argument and the `own_` prefix have shipped, and the sections below describe them as they are. Only the "Not decided" questions are open, and they are postponed. What would bring it back: several people using one agent's own skills, or a request to share own skills between agents.
 
 ## How own skills fit the code
 

@@ -1,9 +1,11 @@
 ---
-status: roadmap
+status: planned
 summary: User consent for issue reports (parked 2026-12-19) - a panel asking a non-administrator to send an issue report, and a second asking to share the conversation data an investigation needs; occurrences hold only pointers and content-free facts until then
 ---
 
 # User consent for issue reports (2026-12-19)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). In two stages: the report panel, then the panel to share conversation data.
 
 **Review 2026-12-20 (session "Roadmapper").** Package, in two stages: `work/roadmap-prs/issue-report-consent/` in the control project.
 

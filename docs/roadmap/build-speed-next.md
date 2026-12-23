@@ -1,9 +1,14 @@
 ---
 status: planned
-summary: Build speed work left after the 2026-12-21 broker speed project, ranked by measured effect.
+summary: Build speed work left after the 2026-12-21 broker speed project, ranked by measured effect; scheduled 2026-12-23 (lock holds first)
 ---
 
 # Build speed: what is left
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). Order: the broker lock holds 6, 7 and 8 come first of
+the broker work, because they make sessions wait on each other. Then measure 1, 3, 8a, 9, 10 and 11 before changing
+them; 2 and 4 are trials (4 only as a trial; the user decides whether to use it); then the removals in 12. Items 0
+and 5 are not pursued (`docs/roadmap-deferred/build-speed-not-pursued.md`).
 
 State on 2026-12-21: a full Rust release takes 6 to 7 minutes (14.4 at the start of the day; 5.8 for a module-crate
 change). The optimized compile is 102 to 206 s, the two image builds about 70 s with the voice layer reused, container swap and health checks about 55 s. The Rust
@@ -11,13 +16,6 @@ tests run on the sidekick beside the compile and are not on the critical path.
 
 ## Releases
 
-0. **Compile ahead during a release-when-passed check (largest remaining gain).** Compile ahead was not used in any of
-   the last 11 releases (remove the feature if 10 more back-to-back releases adopt none): `_ahead_tick` only targets a queued release behind a running one. A check submitted with
-   `then_release` announces a release of known inputs 3 to 4 minutes before its optimized compile (102 to 206 s)
-   starts. Accept such a running check as the ahead target when the slot is free (base: current release; cancel
-   when the check fails or the checkout moves). About 40 to 60 lines and 2 tests. Risk: the check and the ahead
-   compile share 12 threads, so the check gets slower, and the compile is wasted when the check fails; root
-   compile peak memory 5.3 GB, two at once not measured. Setting, off by default, with a pressure trial.
 1. **Image hand-over to Docker.** In the API image's "exporting to oci image format" step, the part after
    "exporting layers" (presumed to be the `--load` hand-over) took about 84 s in 85589bd5 (voice layer rebuilt)
    and 28.6 s in a86b04eb (voice layer reused); measure what it is before changing anything.
@@ -31,8 +29,6 @@ tests run on the sidekick beside the compile and are not on the critical path.
    reorder (b1330529) before changing the limit.
 4. **Compiler parallel front end** for the top-level package (about 180 s on under 4 of 12 threads). Needs an
    unstable compiler flag: trial with a runtime speed comparison of the binary, user decision.
-5. **Top-level package shape: closed.** Emptying a whole area saved 7.6 s of 181 s; a storage boundary 8.5 s.
-   Do not reopen without a new measurement (`work/broker-monitoring/root-compile-profile.md` on the T480).
 
 ## Broker lock holds above 2 s
 
@@ -60,6 +56,7 @@ tests run on the sidekick beside the compile and are not on the critical path.
 10. **Merge wait** (`merge_wait_seconds`, 0): switch on or remove after a week of merge counts.
 11. **Live compile on the sidekick first:** wait briefly for it instead of falling back to the server.
 
-## Removals waiting on the user
+## Removals
 
-12. Observe mode, the old batching code.
+12. Remove observe mode and the old batching code (user decision 12-23). Keep the watch-only check of uncertain
+    releases.

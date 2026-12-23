@@ -1,9 +1,11 @@
 ---
-status: roadmap
+status: planned
 summary: Long runs - drop the per-save whole-run copy by using the held copy as proof (option (a), parked 2026-12-03); would change the write-counter proof (N2)
 ---
 
 # Long runs: drop the per-save whole-run copy (option (a), parked 2026-12-03)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). Only after the long-chat measurements (long-runs-incremental stage 0).
 
 Every run save builds `persisted = finished_record(run)` (`crates/modules/engine/src/repository.rs`,
 in the save, near "let mut persisted"): a copy of the whole run record, which on a long chat

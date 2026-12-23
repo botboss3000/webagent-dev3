@@ -1,15 +1,20 @@
 ---
 status: planned
-summary: Runtime limits (steps, run time, attempts, retries) set per user account tier, with administrator accounts unlimited.
+summary: Runtime limits by the agent owner's plan (scheduled 2026-12-23) - Free 100 steps / 30 min, Plus 500 / 4 h, guest-owned 40 / 10 min, administrators unlimited
 ---
-# Per-user-tier runtime limits
 
-Planned, not built.
+# Runtime limits by plan
 
-Today runtime limits are set per agent and per capability level on the agent's abilities
-page (Runtime). There are deliberately no admin-wide step, attempt or run-time limits.
+Planned, not built. Decided with the user on 2026-12-23.
 
-Direction: let the server owner set runtime limits per user account tier (for example free,
-plus), applied on top of the agent's level settings with the stricter value winning.
-Administrator accounts are unlimited by tier. Reuse `RuntimeLimits::meet` from
-`crates/modules/access/src/runtime.rs` to combine the tier with the level.
+Today runtime limits are set per agent and per capability level on the agent's abilities page (Runtime). There are
+deliberately no admin-wide step, attempt or run-time limits.
+
+Planned:
+- Limits follow the plan of the agent's **owner**, applied on top of the agent's level settings; the stricter value of
+  plan and agent wins. Combine them with `RuntimeLimits::meet` (`crates/modules/access/src/runtime.rs`).
+- Free: 100 steps and 30 minutes per run. Plus: 500 steps and 4 hours. Agents owned by a guest: 40 steps and
+  10 minutes. Administrators: unlimited.
+- A run that reaches a limit pauses with a message saying which limit and how to continue.
+- These figures are estimates: check them against real run lengths before shipping, and report any that would stop
+  ordinary runs.

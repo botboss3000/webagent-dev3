@@ -1,9 +1,11 @@
 ---
-status: roadmap
+status: planned
 summary: Core-file limit 0 set on the containers themselves (parked 2026-12-20, broker change)
 ---
 
 # Containers: core-file limit 0 at container level (parked 2026-12-20)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). Grouped with the other small broker fixes.
 
 Since broker task `memory-nodump` every role of the v3 executable sets its own core-file limit to
 0 as the first statement of `main` (soft and hard, inherited by everything it starts), and the

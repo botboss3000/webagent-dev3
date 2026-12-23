@@ -184,7 +184,7 @@ Details: `docs/build-audit.md` "Unassigned stages" and "Shadow deterministic con
 | Measured | 15 releases on 12-21 looked for a finished compile and none used one. Of 4 ahead jobs, one finished (`1da17544`, 376 s) and its result did not match; `4fedc77e` and `26dc90fc` lacked dependencies; `143e51b9` met a conflict in `Cargo.toml`. Comparisons made with `observe`: 0 |
 | Why it falls short | Usually no release was running in front. In the first ten releases: 6 had none, 2 lacked dependencies, 1 had the conflict, 1 did not match |
 | Cost while on | Sidekick time; it gives way to a release's tests |
-| Worth keeping if | Two Rust releases often queue back to back. Rule in `docs/roadmap/build-speed-next.md`: remove it if 10 more such releases use none |
+| Worth keeping if | Two Rust releases often queue back to back. Rule in `docs/roadmap-deferred/build-speed-not-pursued.md` (item 0): remove it if 10 more such releases use none |
 | Waits for a user decision | No, until that count is reached |
 
 ### Ahead-of-time check of merged releases

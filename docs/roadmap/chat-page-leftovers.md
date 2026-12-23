@@ -1,21 +1,17 @@
 ---
-status: roadmap
-summary: Chat page checks not done after the live-rows release (parked 2026-12-20) - saved-copy fix tested only by unit test; real phone, dark theme and embed widget unchecked
+status: planned
+summary: Chat page checks after the live-rows release, scheduled 2026-12-23 - saved-copy reopen in a browser, dark theme, embedded widget
 ---
 
-# Chat page: unchecked after the live-rows release (parked 2026-12-20)
+# Chat page: checks left after the live-rows release (scheduled 2026-12-23)
 
-The live-rows release (commit `731bf09c`, broker job `3b90a071`, 2026-12-03) was checked on
-desktop and a phone-width window in the light theme, on real agent runs. Left unchecked
-(`work/unified-plan/chat-scroll-check/build-report.md` in the control project):
+The live-rows release (commit `731bf09c`, broker job `3b90a071`, 2026-12-03) was checked on desktop and a phone-width
+window in the light theme, on real agent runs. Scheduled: check these in a browser and fix what shows.
 
-- **The saved-copy fix** (a newest non-notice row that is `live:` or kept is not saved, and
-  `last_seq` ends just before it, in `web/chat/core/conversation-cache.js`) is covered at the
-  merge level by a unit test only, not in a browser reopen.
-- **A real phone**, the **dark theme** and the **embedded chat widget** were not looked at.
+- **The saved-copy fix** (a newest non-notice row that is `live:` or kept is not saved, and `last_seq` ends just before
+  it, in `web/chat/core/conversation-cache.js`) is covered at the merge level by a unit test only: check it in a
+  browser reopen.
+- **The dark theme** of the chat page.
+- **The embedded chat widget** on a host page.
 
-- **Check these three in a browser and fix what shows.**
-  - Benefit: the transcript changes of that release are known to hold where users read chats,
-    not only in a desktop window at phone width.
-  - Risk that stopped it: none in the change itself; it is manual work that needs a real phone
-    and the widget on a host page, so it was not scheduled.
+A check on a real phone is postponed: `docs/roadmap-deferred/chat-page-leftovers.md`.

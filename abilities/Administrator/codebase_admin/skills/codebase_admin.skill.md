@@ -199,6 +199,7 @@ Batch independent searches and reads in one step.
 | Broker work: begin and manage / check and release / read status | tools `build_edit`, `build_release`, `build_status` |
 | The user wants UI options or variants to choose from | `ui_proposals` |
 
-Parked future work and decided design directions live in `docs/roadmap/`, one file per
-item. Read the matching file before designing in its area; an entry is not authorization to
-build it during unrelated work. New parked items get their own file there.
+Planned work and decided design directions live in `docs/roadmap/`, one file per item;
+postponed or rejected items live in `docs/roadmap-deferred/`, each saying why and what would
+bring it back. Read the matching file in both folders before designing in its area; an entry
+is not authorization to build it during unrelated work. New items get their own file there.

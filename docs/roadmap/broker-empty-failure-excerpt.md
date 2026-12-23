@@ -1,9 +1,11 @@
 ---
-status: roadmap
+status: planned
 summary: Broker failure_excerpt is empty for a filtered check that runs with --nocapture (parked 2026-12-20)
 ---
 
 # Broker: empty failure_excerpt with --nocapture (parked 2026-12-20)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). Grouped with the other small broker fixes.
 
 `test_failure_report` in `build-service/executor.py` builds `failure_excerpt` only from the
 blocks libtest prints as `---- <name> stdout ----`. With `--nocapture` libtest prints a test's

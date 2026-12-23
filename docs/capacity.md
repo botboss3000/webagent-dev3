@@ -242,7 +242,7 @@ states its range.
 | Memory API / loop / browser | 2 / 8 / 3 GiB | Defaults; about 18 GB stays for builds (the compiler takes up to 12 GiB) and the system. |
 | Loops | 2 since 2026-11-24 | User decision; the broker also builds here (`cargo_build_jobs` 10). The loop container's task limit must cover two loops' worst case (step 6: about 3,800; 4,096 on development; start-up peak 285 tasks). |
 | Worker container | on since 2026-11-24: 2 GiB, weight 50, 1024 tasks | The host has the worker network `webagent-worker` and its firewall unit (installed by the user); users' commands, terminals and previews no longer use the API's memory. |
-| Browsers at once | 5 per app, 4 per user | User decision 2026-11-24. |
+| Browsers at once | 5 per app, 4 per user | User decision 2026-11-24. The real memory one browser uses has not been measured; measure it before production. |
 | Run ceiling, reserve | 10, 1 | Defaults; raise with more loops after measuring. |
 | Open databases | 384 × 4 | Shipped `storage-settings.json` (the code falls back to 64 × 2 when the keys are absent); see step 6. |
 

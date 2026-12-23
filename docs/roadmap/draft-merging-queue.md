@@ -5,6 +5,8 @@ summary: Roadmap, nearly all shipped. Drafts instead of claim locks, docs that n
 
 # Drafts instead of claim locks (roadmap)
 
+**Scheduled 2026-12-23** (roadmap build agreed with the user). The overlap notice listing the other change's hunks is grouped with the small broker fixes.
+
 **Review 2026-12-20 (session "Roadmapper").** Package for the open item: `work/roadmap-prs/draft-overlap-notice-hunks/` in the control project.
 
 Category: broker, reliability.

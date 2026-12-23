@@ -1,9 +1,11 @@
 ---
-status: parked
+status: planned
 summary: Cheaper pickup of live ability file edits (2026-11-27) - about 10-13% of loop processor time; watcher-change gate or pickup at publish undecided
 ---
 
 # Cheaper pickup of live ability file edits (2026-11-27)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). Built after small-model guidance phase 1.
 
 **Review 2026-12-20 (session "Roadmapper").** The abilities folder watch this file treats as future work exists since 2026-11-23 (commit `654d7c53`). The review found three costs that still ignore it (skill-body hashing in `live_version`, the drift walk every 5 s, per-call copies of skill text); the 10-13 % figure has not been re-measured. Package: `work/roadmap-prs/live-ability-edit-pickup/` in the control project.
 

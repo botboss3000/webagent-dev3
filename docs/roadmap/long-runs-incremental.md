@@ -1,9 +1,11 @@
 ---
-status: open
+status: planned
 summary: Long runs read and save only the new part of a run (open 2026-12-03) - run record about 410 kB on 100-message chats; needs a design, changes the storage format
 ---
 
 # Long runs: read only the new part of a run (open, 2026-12-03)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). Stage 0 first: counters, then measure. Later stages only through their gates.
 
 **Review 2026-12-20 (session "Roadmapper").** A staged design now exists: `work/roadmap-prs/long-runs-incremental/PR.md` in the control project (per-item hashes and a chained total; stage 0 adds only counters, later stages are gated on tester levels).
 

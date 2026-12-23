@@ -209,8 +209,8 @@ adds a harmless record (`issue_write` `occurrence`; `LOW_RISK_ACTIONS` in
 `tools/retry_guard.rs`) count as low risk: a repeat naming `_repeat_of` runs without the
 user's approval, and one without it is still held. Calls that would ask wait for the
 user's approval card; after an approval the step runs again and passes every check a
-second time. Schema-aware normalization beyond these representation-independent rules is
-planned in `docs/roadmap/schema-aware-repeat-normalization.md`.
+second time. Schema-aware normalization beyond these representation-independent rules was
+not pursued (`docs/roadmap-deferred/schema-aware-repeat-normalization.md`).
 
 A native tool that refuses its arguments before changing anything says so: an error message
 starting with `invalid_arguments:` or `missing_argument:` becomes a `rejected` result with

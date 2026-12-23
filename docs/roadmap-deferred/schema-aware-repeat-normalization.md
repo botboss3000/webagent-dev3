@@ -1,9 +1,11 @@
 ---
-status: wip
-summary: Roadmap. Make the repeat guard treat calls its tool's schema sees as one call as duplicates. Step 1 (schema-free canonicalization) is built; step 2 (schema-aware) is not started.
+status: not pursued
+summary: Repeat guard: step 1 (schema-free canonicalization) built; step 2 (schema-aware) not pursued 2026-12-23
 ---
 
 # Schema-aware normalization of repeat-guard identity
+
+**Not pursued 2026-12-23** (roadmap triage with the user). Step 1 (schema-free canonicalization) is built and described in `docs/tool-policy.md`. Step 2 (schema-aware) is rejected. What would bring it back: repeat-guard misses measured on calls that differ only in ways the schema treats as equal.
 
 **Review 2026-12-20 (session "Roadmapper").** The review found no recorded case of a duplicate the guard missed, and recommends closing step 2 apart from one small rule (keep `null` where the declared type includes `null`). Evidence and the rule: `work/roadmap-prs/repeat-guard-schema-aware/` in the control project.
 

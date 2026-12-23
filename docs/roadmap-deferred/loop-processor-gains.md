@@ -5,6 +5,8 @@ summary: Loop processor small gains (2026-11-28) - measured and not pursued; inc
 
 # Loop processor: small gains not pursued (2026-11-28)
 
+**Not pursued 2026-12-23** (roadmap triage with the user). Rejected: the gains left are small; what paid off shipped 12-02. What would bring it back: a new loop processor profile showing one of these as a large share.
+
 Not built and not decided. On 11-27 and 11-28 the agent loop's processor time per run was
 measured on the test machine: 4 loops, a 10 s model, about 4.8 model calls and 4 tool calls
 per run. Copying the tool-schema list once per tool name was fixed then, and a run's loop cost

@@ -378,7 +378,7 @@ or major reorder drops them and rebuilds the snapshot. Panel edits and plan seed
 no marks.
 
 Fold by completed tasks (the Model page's Fold boundary, `fold_tasks_retained`) was removed
-on 2026-12-21; see [roadmap/task-folds.md](roadmap/task-folds.md).
+on 2026-12-21; see [roadmap-deferred/task-folds.md](roadmap-deferred/task-folds.md).
 
 **Agent fold at a task start.** The `task_list_write` that starts a
 section's first step may set `fold_earlier` (and `fold_focus`) when the agent judges the

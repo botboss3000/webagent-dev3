@@ -1,9 +1,11 @@
 ---
-status: parked
-summary: Access-check switch B5 (parked 2026-12-02) - counter comparison instead of full validation; how the shadow works
+status: deferred
+summary: Access-check switch B5 (deferred 2026-12-23) - counter comparison instead of full validation; how the shadow works
 ---
 
 # Access-check switch B5: counter comparison instead of full validation (parked 2026-12-02)
+
+**Deferred 2026-12-23** (roadmap triage with the user). Postponed: the shadow keeps running as a detector and has found no disagreement, but the evidence comes from too few real users to drop full validation. What would bring it back: real multi-user shadow data with 0 disagreements, or access checks showing up as a measured share of loop time.
 
 What it is: at each access check, compare the revision counters that cover the caller's access
 records. If none moved since the previous check, reuse the previous answer; if any moved, run

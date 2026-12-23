@@ -1,17 +1,21 @@
 ---
-status: wip
-summary: Roadmap, partly shipped - tool and guidance fixes so small models stop failing on routine build work, and automatic escalation to a stronger model after a failure streak. Shipped so far - file_edit line ranges and match fallbacks, a test that names an invalid shipped tool.json, and assertion messages kept in failure lines. Not built yet - the run-all-checks action, Part 2 and Part 3.
+status: planned
+summary: Roadmap, partly shipped - tool and guidance fixes so small models stop failing on routine build work. Shipped - file_edit line ranges and match fallbacks, a test naming an invalid shipped tool.json, assertion messages in failure lines. Scheduled 2026-12-23 - run-all-checks, skill file validation, Part 2 guidance; Part 3 replaced by Auto-plus
 ---
 
 # Small-model support and escalation (roadmap)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user): item 2 (run all checks), items 3 and 4 (skill file
+validation), then Part 2 as small-model guidance phase 1. Part 3 is replaced by Auto-plus. The later ideas are postponed
+(`docs/roadmap-deferred/small-model-support.md`).
 
 **Review 2026-12-20 (session "Roadmapper").** Packages: `work/roadmap-prs/build-run-all-checks/` in the control project (item 2), `skill-file-validation/` (items 3 and 4), `small-model-guidance/` (Part 2; the callers rule goes in the `build_edit` tool skill now that `build_work` is split), `model-escalation/` (Part 3). Item 2 as written says "apply rustfmt"; the broker never rewrites a draft, so the package reports format findings instead.
 
 Category: agent tools, model assignment.
 Related: `docs/model-assignment.md`, `docs/task-progress.md`, `docs/build-audit.md`.
 
-Shipped so far: Part 1 item 1, and items 3 and 4 in part (marked below). Not built yet: item 2,
-Part 2 and Part 3.
+Shipped so far: Part 1 item 1, and items 3 and 4 in part (marked below). Not built yet: item 2
+and Part 2.
 
 ## Symptom
 
@@ -46,26 +50,9 @@ Not built yet.
 7. Before changing a tool's arguments, search the whole published source (regex) for every
    caller and list them in the plan. (Agreed 2026-12-16; goes in the `build_work` tool skill.)
 
-Later, from the same list: pattern search in task drafts and a find-callers helper; verdict
-tools whose schema enforces their own rules; every error names the next step.
+## Part 3: escalation
 
-## Part 3: escalation after a failure streak
-
-Not built yet.
-
-- Trigger: the same step fails three times, or the same tool error repeats twice, within one
-  task.
-- Effect: the next turn runs on the mode's configured stronger model, then the session
-  returns to its own model. The chat shows a notice naming both models and the reason.
-- Limits: a per-task escalation budget set per mode; when it is spent, the agent stops and
-  reports instead of escalating again.
-- Record: each escalation is logged in the run record and shown in the Performance tracker,
-  so its cost and success rate can be judged.
-- Builds on the model-backup policy (`docs/model-assignment.md`).
-
-Next after that: let an agent hand one bounded step to a stronger sub-agent. This needs
-sub-agents to use the parent's broker task, limited to named files; today a sub-agent cannot
-see its parent's broker task.
+Replaced by Auto-plus (`docs/roadmap/auto-plus.md`), decided with the user on 2026-12-23.
 
 ## Where the code is
 

@@ -1,9 +1,11 @@
 ---
-status: roadmap
+status: planned
 summary: dedup_prepare copies the whole input once per model call (parked 2026-12-03, left as is)
 ---
 
 # Engine: dedup_prepare input clone (parked 2026-12-03)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). Only after the long-chat measurements (long-runs-incremental stage 0).
 
 `dedup_prepare` in `crates/modules/context/src/retention.rs` clones the run's input into the
 projected input it returns, on every model call. The clone is the one the model's input is built

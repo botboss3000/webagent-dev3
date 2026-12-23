@@ -1,9 +1,11 @@
 ---
 status: planned
-summary: Roadmap, not scheduled. Let an embedded chat widget act on the host site through named actions (scroll, point, fill, follow a link) declared by the site.
+summary: Scheduled 2026-12-23. Let an embedded chat widget act on the host site through named actions (scroll, point, fill, follow a link) declared by the site.
 ---
 
 # Advanced widget: acting on the host site (roadmap)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). Build the server side first, then the web side; links the owner lists are included.
 
 **Review 2026-12-20 (session "Roadmapper").** Package for a pilot (scroll, highlight, owner-listed links): `work/roadmap-prs/advanced-widget-pilot/` in the control project.
 

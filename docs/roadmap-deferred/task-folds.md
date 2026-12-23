@@ -1,9 +1,11 @@
 ---
-status: roadmap
-summary: Fold by completed tasks (maybe) - removed 2026-12; bring back only after testing, possibly without the verbatim tail
+status: deferred
+summary: Fold by completed tasks - removed 2026-12-21, deferred 2026-12-23; bring back only after testing
 ---
 
 # Fold by completed tasks (maybe, removed 2026-12-21)
+
+**Deferred 2026-12-23** (roadmap triage with the user). Postponed: folding by tasks was removed with the slider Compaction card, and nothing shows yet that it keeps context better than size folds. What would bring it back: the tests listed below on real runs showing task folds keep needed context better than size folds.
 
 Removed with the slider Compaction card: the Fold boundary setting (`fold_tasks_retained`,
 0 to 9) folded, at each task start, everything older than the current task + N finished tasks,

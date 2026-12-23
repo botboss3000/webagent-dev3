@@ -5,6 +5,8 @@ summary: Kept-copy cache size (measured 2026-12-03, no change)
 
 # Kept-copy cache size (measured 12-03, no change)
 
+**Not pursued 2026-12-23** (roadmap triage with the user). Rejected: measured, no change needed. What would bring it back: a measurement showing the cache size as a limit.
+
 The cache of decoded records has one budget per process (`kept_copies.budget_bytes`, 4 MiB).
 Measured on the tester (release `474efeab`, 20,000 long-chat runs built, levels of 200 users):
 at 4 MiB it thrashes (97-98 % of API inserts and 74-76 % of loop inserts evict another record).

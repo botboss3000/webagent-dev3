@@ -5,6 +5,8 @@ summary: Database statements per model call (2026-11-28) - reductions measured a
 
 # Database statements per model call: reductions not pursued (2026-11-28)
 
+**Not pursued 2026-12-23** (roadmap triage with the user). Rejected: the measured reductions left are too small for their risk. What would bring it back: a new measurement showing statements per model call as a limit.
+
 Measured on the test machine, one user, a statement trace of the loop process. One span is one
 model call with its tool step.
 

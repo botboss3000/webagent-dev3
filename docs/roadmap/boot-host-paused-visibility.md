@@ -1,9 +1,11 @@
 ---
-status: parked
+status: planned
 summary: Show the boot host's paused state (component_paused) on the Builds page's boot recovery card or health status, so a refused planner does not switch off recovery silently
 ---
 
 # Boot host paused state is invisible (parked 2026-12-22)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). Grouped with the other small broker fixes into few broker installs; also send a notice when the boot host pauses, with the time it paused.
 
 When the boot host cannot start its planner (`Engine.adopt` fails in
 `build-service/boot_host.py` `Host.reconcile`), it sets `component_paused` in

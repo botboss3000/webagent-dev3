@@ -1,9 +1,11 @@
 ---
-status: parked
+status: planned
 summary: "buildctl sidekick off --wait": switch the sidekick off and return only when no broker job still runs on it (parked 2026-12-21)
 ---
 
 # Sidekick off, then wait until it is empty (parked 2026-12-21)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). Grouped with the other small broker fixes.
 
 Idea: `buildctl sidekick off --wait` (and the same for `checks-off`) switches the live sidekick switch off
 and returns only when the sidekick holds no running broker job (a release's test half, a check, a merge

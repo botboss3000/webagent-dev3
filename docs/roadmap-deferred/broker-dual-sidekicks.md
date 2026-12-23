@@ -1,9 +1,11 @@
 ---
-status: parked
-summary: Broker with two sidekick machines (parked 2026-12-20) - one runs a release's tests while the other compiles the next release ahead
+status: deferred
+summary: Broker with two sidekick machines (deferred 2026-12-23) - one runs a release's tests while the other compiles the next release ahead
 ---
 
 # Two broker sidekicks (parked 2026-12-20)
+
+**Deferred 2026-12-23** (roadmap triage with the user). Postponed: one sidekick is enough until compile-ahead and tests are measured slowing each other on it. What would bring it back: the measurements under "Before building" showing more than about a minute lost per release, and the user choosing to set up a second machine.
 
 What it is: the broker uses one sidekick machine today (`scheduler.sidekick`, one host). This
 upgrade lets it use two, so that a release's tests and the compile-ahead of the next waiting

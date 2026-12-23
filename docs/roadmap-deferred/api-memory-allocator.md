@@ -1,9 +1,11 @@
 ---
 status: not pursued
-summary: API memory allocator (measured 2026-12-03, no change)
+summary: API memory allocator (measured 2026-12-03) - allocator limits not pursued; dictionary bound postponed
 ---
 
 # API memory: allocator (2026-12-03)
+
+**Not pursued 2026-12-23** (roadmap triage with the user). The automatic release of kept free memory (M1b) shipped (`auto_release`, `docs/capacity.md`). The items under "Not adopted or not pursued" are rejected. The dictionary bound (M2) is postponed. What would bring it back: for M2: dictionary memory measured above about 50 MiB, or accounts growing far past the tester's 803.
 
 The API was killed at its 2 GiB limit during a long-chat level on 12-02.
 
@@ -21,13 +23,9 @@ program memory with only about 104 MB in use; the rest was free memory the alloc
 the release action took it to 427 MB. Start-up showed the same (702 MB to 177 MB). Evidence:
 `work/unified-plan/allocator-measurement/report.md` in the control project.
 
-In progress:
+Shipped later: the automatic release of kept free memory (M1b), `auto_release` in `docs/capacity.md`.
 
-- **Automatic release of kept free memory (M1b).** The API and each loop give free memory back
-  by themselves above a threshold. Ships switched off; it needs its own tester measurement
-  (release pause, read times, memory).
-
-Still to build:
+Postponed:
 
 - **A bound for the compression dictionaries (M2).** The loaded dictionaries are never removed:
   about 251 KiB each, at most 46 MiB for the tester's 185 (803 accounts), growing with accounts.

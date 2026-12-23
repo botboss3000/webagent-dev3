@@ -1,9 +1,11 @@
 ---
-status: roadmap
+status: planned
 summary: Flaky UI test press.browser.test.mjs "a cancelled touch pulses only on down" (parked 2026-12-20) - the broker's flaky marking covers Rust tests only
 ---
 
 # Flaky UI test: "a cancelled touch pulses only on down" (parked 2026-12-20)
+
+**Scheduled 2026-12-23** (roadmap build agreed with the user). Grouped with the small broker fixes. The press test's cause was found and fixed on 2026-12-06 (commit `1719ede9`), and a release's UI stage already reruns failing fixture files once. What is built: the standalone `check ui_test` job reruns failing fixture files once too and reports a pass on rerun as flaky. The shell edge-swipe flake (fixed 2026-12-09, `e511291f`) gets a deterministic regression test in the same group.
 
 **Review 2026-12-20 (session "Roadmapper").** The press test was changed on 2026-12-06 (commit `1719ede9`) and the review found no press failure in job receipts since. A release's UI test stage already reruns failing files once (`build-service/ui_publication.py`); the gap that remains is the standalone `ui_test` check, which never reruns, and that nothing marks a UI pass-on-rerun as flaky. Package: `work/roadmap-prs/ui-test-flaky-rerun/` in the control project. The other UI test that timed out repeatedly (the phone edge-swipe test in `shell.browser.test.mjs`) was fixed in `e511291f`; a regression test is packaged in `shell-edge-swipe-flake/`.
 

@@ -1,6 +1,6 @@
 ---
-status: roadmap
-summary: Android app owns the left and right edge swipes (2026-12-03); waits on the Android app work
+status: planned
+summary: Android app (scheduled 2026-12-23) - owns the left and right edge swipes, first-start server choice, installable test file
 ---
 
 # Android app: own the edge swipes (2026-12-03)
@@ -16,4 +16,7 @@ and iOS's edge swipe can still take it first; a web page cannot override either.
   Android limits this to about 200 dp of height per edge; use it where the swipes matter (the
   middle of the screen) and keep back working everywhere else, plus the app's own back button.
 - **iOS:** no web or wrapper override is planned; Safari's edge back stays.
-- **Waits for:** the APK work.
+- **The Android app (scheduled 2026-12-23).** Decided with the user: the app owns the edge swipes as above; at first
+  start the user chooses between the server inside the phone and an existing server (`dev.webagent.live`); the work
+  ends with an installable test file, checked in an emulator and handed to the user. No signing key and no store
+  publishing.
