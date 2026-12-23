@@ -706,6 +706,19 @@ impl<
             .collect()
     }
 
+    /// The run's `run_revision` from its small run view (no full run read); `None` when the
+    /// view is missing or carries none. Every run save rewrites the view with a raised revision.
+    pub async fn run_view_revision(&self, id: &str) -> Result<Option<u64>> {
+        let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+            .bind(format!("run_view:{id}"))
+            .fetch_optional(self.pool)
+            .await?;
+        Ok(raw
+            .map(|raw| self.records.unseal(&raw))
+            .transpose()?
+            .and_then(|view| view["run_revision"].as_u64()))
+    }
+
     /// The session's newest run view, or `None` (the single run the chat controls show).
     pub async fn newest_run_view(&self, sid: &str) -> Result<Option<Value>> {
         let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.session_id=? ORDER BY r.updated_at DESC LIMIT 1")

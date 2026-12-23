@@ -807,7 +807,14 @@ impl<
                             // so an account with only approval waits rests until then.
                             let mut expires: Option<u64> = None;
                             let mut expiry_known = true;
-                            for (id, state) in runs {
+                            let paused: std::collections::HashSet<&str> = runs
+                                .iter()
+                                .filter(|(_, state)| state == "paused")
+                                .map(|(id, _)| id.as_str())
+                                .collect();
+                            super::components::not_retained::retain(&user, &paused);
+                            let restore_started = std::time::Instant::now();
+                            for (id, state) in runs.iter().cloned() {
                                 if state == "paused" {
                                     if let Err(_) =
                                         crate::send_future(user_app.component_restore(&id)).await
@@ -887,6 +894,11 @@ impl<
                                     run: run.clone(),
                                 });
                                 candidates.push((requester, (user_app.clone(), id, run)));
+                            }
+                            // Not in the dispatch pass timing above (it ended at the run scan).
+                            let restore_ms = restore_started.elapsed().as_millis();
+                            if restore_ms >= 100 {
+                                tracing::info!(account = %user, paused = paused.len(), restore_ms, "Loop paused-run pass");
                             }
                             // A failed reconciliation leaves the expiry due now: the account
                             // stays visited and the next complete pass stores the real one.

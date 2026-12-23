@@ -145,6 +145,71 @@ mod lifecycle_tests {
         restore(&app, &id).await.unwrap();
         assert_eq!(app.run(&id).await.unwrap()["status"], "stopped");
     }
+    /// A paused run whose saved record is not a component pause is read once, until a save
+    /// raises its revision; a component pause is never remembered, so it is restored once its
+    /// component is back, after staying paused while the component was off.
+    #[tokio::test]
+    async fn restore_reads_a_manual_pause_once_and_retries_a_component_pause() {
+        use webagent_engine::runtime::components::not_retained;
+        let _fence = crate::runtime_tests::COMPONENT_FAILURE_FENCE.lock().await;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let account = app.store.current_user_id().to_owned();
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let id = crate::runtime_tests::queued(&app, &sid).await;
+        let revision = || async { app.run(&id).await.unwrap()["run_revision"].as_u64() };
+        let mut run = app.run(&id).await.unwrap();
+        run["status"] = json!("paused");
+        app.save(&mut run).await.unwrap();
+        let first = revision().await;
+        assert!(first.is_some());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !available(&app.store.root) && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        restore(&app, &id).await.unwrap();
+        assert!(not_retained::known(&account, &id, first));
+        restore(&app, &id).await.unwrap();
+        assert_eq!(app.run(&id).await.unwrap()["status"], "paused");
+        assert_eq!(revision().await, first, "a skipped run is not written");
+        // A save raises the revision, so the run is read again.
+        let mut run = app.run(&id).await.unwrap();
+        app.save(&mut run).await.unwrap();
+        let second = revision().await;
+        assert_ne!(second, first);
+        assert!(!not_retained::known(&account, &id, second));
+        restore(&app, &id).await.unwrap();
+        assert!(not_retained::known(&account, &id, second));
+        // A component pause while its component is off stays paused and is not remembered.
+        let mut run = app.run(&id).await.unwrap();
+        pause(&app, &mut run).await.unwrap();
+        save_controls(
+            &app.store.root,
+            &Controls {
+                revision: 1,
+                disabled: vec![PROJECTION.into()],
+            },
+        )
+        .unwrap();
+        restore(&app, &id).await.unwrap();
+        assert_eq!(app.run(&id).await.unwrap()["status"], "paused");
+        let third = revision().await;
+        assert!(!not_retained::known(&account, &id, third));
+        // Back on: the next visit restores it.
+        save_controls(
+            &app.store.root,
+            &Controls {
+                revision: 2,
+                disabled: vec![],
+            },
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !available(&app.store.root) && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        restore(&app, &id).await.unwrap();
+        assert_eq!(app.run(&id).await.unwrap()["status"], "queued");
+    }
     /// C9: after the start-up sweep, a component pause made by this loop is restored by a sweep
     /// of the accounts it paused runs in (not of every account), as soon as the pause is seen.
     #[tokio::test]

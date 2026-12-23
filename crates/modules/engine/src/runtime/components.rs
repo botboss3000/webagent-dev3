@@ -114,8 +114,18 @@ impl<
         {
             return Ok(());
         }
+        // A paused run the saved record shows is not a component pause is read once per
+        // revision: every save raises `run_revision`, so a changed run is read again.
+        let account = crate::ports::Records::current_user_id(app.store.records()).to_owned();
+        let revision = app.store.run_view_revision(id).await.ok().flatten();
+        if revision.is_some() && not_retained::known(&account, id, revision) {
+            return Ok(());
+        }
         let mut run = app.run(id).await?;
         if !retained_pause(&run) {
+            if revision.is_some() {
+                not_retained::remember(&account, id, revision);
+            }
             return Ok(());
         }
         if !app
@@ -167,5 +177,42 @@ mod paused_account_tests {
         // An account a sweep could not finish is noted again and taken by the next sweep.
         super::note_paused(here, "b");
         assert_eq!(super::take_paused(here), ["b"]);
+    }
+}
+
+/// Paused runs whose saved record is not a component pause, per loop process, as
+/// (account, run) -> the run revision they were read at. Holds no access, permission or tool
+/// state: only the outcome of [`retained_pause`] on the saved run. Bounded; a restart loses it
+/// and costs one more read per run.
+pub mod not_retained {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    const LIMIT: usize = 10_000;
+    static KNOWN: Mutex<Option<HashMap<(String, String), Option<u64>>>> = Mutex::new(None);
+
+    pub fn known(account: &str, id: &str, revision: Option<u64>) -> bool {
+        let known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        known
+            .as_ref()
+            .and_then(|map| map.get(&(account.to_owned(), id.to_owned())))
+            == Some(&revision)
+    }
+
+    pub(crate) fn remember(account: &str, id: &str, revision: Option<u64>) {
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let map = known.get_or_insert_with(HashMap::new);
+        if map.len() >= LIMIT {
+            map.clear();
+        }
+        map.insert((account.to_owned(), id.to_owned()), revision);
+    }
+
+    /// Keep only the account's runs still listed as paused.
+    pub fn retain(account: &str, paused: &std::collections::HashSet<&str>) {
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(map) = known.as_mut() {
+            map.retain(|(owner, id), _| owner != account || paused.contains(id.as_str()));
+        }
     }
 }

@@ -74,6 +74,22 @@ permission. It says only that there is something for the scheduler's own-work st
   work. So an idle ledger is counted as `followup_idle_ledgers`, not as a miss. A ledger the
   follow-up tick found work in, with no table row, is counted as `missed.followup`.
 
+## Paused runs on a visit
+
+A visit offers every `paused` run to component restore (`runtime/components.rs`), which restores
+only a component pause (`retained_pause`). Each loop process remembers, per account and run, the
+`run_revision` at which the saved run was found not to be a component pause, read from the small
+run view, and skips the full run read until a save raises the revision (broker task
+paused-restore-skip). Runs no longer listed as paused are dropped, the set is capped at 10,000,
+and a restart costs one read per run. A component pause is never remembered: while its component
+is off the visit returns before reading, and it is restored on the first visit once the
+component is back. Only that outcome is kept, never access, permission or tool state. A visit
+whose paused-run step takes 100 ms or more logs `Loop paused-run pass` with the account,
+the paused count and `restore_ms`.
+
+Paused rows still count as scheduler work, so an account holding them is visited even when idle.
+Giving component pauses their own index status would let such accounts go idle (not planned yet).
+
 ## Next steps
 
 - **Turn the read switch on:** Planned. Set `scheduler.dispatch_work_source` to `table` once
