@@ -6605,10 +6605,12 @@ class Broker:
                 os.close(descriptor)
 
     def _stale_archives(self, now=None):
-        """Archived tasks of the last STALE_ARCHIVE_SHOWN seconds for the Builds page, newest first."""
+        """Every archived task for the Builds page (nothing deletes archives, so none is cut off), newest first; `older` marks those archived more than
+        STALE_ARCHIVE_SHOWN seconds ago, which the page lists behind "Show older"."""
         now = time.time() if now is None else now
         rows = []
         root = self.work_dir / "archived-tasks"
+        open_tasks = {item["task_id"] for item in self.work.values() if item.get("status") == "open"}
         for folder in root.iterdir() if root.is_dir() else ():
             try:
                 if folder.name.startswith(".") or not (folder / "verified.json").is_file():
@@ -6616,10 +6618,15 @@ class Broker:
                 meta = json.loads((folder / "meta.json").read_text())
             except (OSError, ValueError):
                 continue
-            if now - meta.get("archived_at", 0) <= self.STALE_ARCHIVE_SHOWN:
-                rows.append({key: meta.get(key) for key in ("id", "task", "summary", "archived_at", "restored_as", "restored_ok")}
-                            | {"files": len(meta.get("changed_paths") or []), "restore": "by hand: " + str(folder)
-                               if meta.get("restore") == "by hand" else "buildctl restore-task " + meta["id"]})
+            # The page offers the hand-over sentence only while the restored task is open; once it closed
+            # without a release, Restore is offered again.
+            restored = meta.get("restored_as")
+            open_now = bool(restored) and restored in open_tasks
+            rows.append({key: meta.get(key) for key in ("id", "task", "summary", "archived_at", "restored_as", "restored_ok")}
+                        | {"restored_open": open_now, "older": now - meta.get("archived_at", 0) > self.STALE_ARCHIVE_SHOWN}
+                        | {"files": len(meta.get("changed_paths") or []), "restore": "by hand: " + str(folder)
+                           if meta.get("restore") == "by hand" else "buildctl restore-task " + meta["id"]})
+        # The page shows the last STALE_ARCHIVE_SHOWN seconds and "Show older" for the rest.
         return sorted(rows, key=lambda row: row["archived_at"] or 0, reverse=True)
 
     def archive_task(self, args, trusted, workspace):
@@ -6666,6 +6673,14 @@ class Broker:
                         "workspace_path": current[0].get("workspace_path"),
                         **({} if applied else {"message": "The patch did not apply to current source, so that task is empty. "
                             "Abandon it and apply " + str(folder / "patch.diff") + " by hand (base: baseline.tar beside it)."})}
+        # Check the patch against the source a new task would start from before beginning one, so a misfit leaves no
+        # empty task behind: the answer names the saved patch instead (part C of brief 12).
+        fits = self._restore_fits(folder, meta)
+        if fits is not True:
+            return {"task_id": None, "status": "not_restored", "restored": False, "archive_id": meta["id"],
+                    "patch_path": str(folder / "patch.diff"),
+                    "message": "The saved edits no longer fit the current code, so no task was opened. The archive is kept: "
+                    "a chat can redo the change from " + str(folder / "patch.diff") + " (base: baseline.tar beside it). " + fits}
         # Archived labels are valid task ids (8-80 of A-Za-z0-9_-); the suffix keeps the new id within 80.
         stem = re.sub(r"[^A-Za-z0-9_-]", "-", meta["task"])[:70]
         existing = {item["task_id"] for item in self.work.values()}
@@ -6685,6 +6700,20 @@ class Broker:
                     + " by hand (base: baseline.tar beside it): " + result.stderr.decode(errors="replace")[:300]}
         return {"task_id": task_id, "status": "open", "restored": True, "archive_id": meta["id"],
                 "changed_paths": meta.get("changed_paths", [])[:50], "workspace_path": begun["workspace_path"]}
+
+    def _restore_fits(self, folder, meta):
+        """True when the archived patch applies to the files a new task would start from (the current release with live
+        files at their checkout bytes, as begin builds them); otherwise git's complaint."""
+        files = self._with_checkout_live(dict(release.entries(self._current_release_blob(), context_digest)))
+        with tempfile.TemporaryDirectory(dir=self.work_dir) as scratch:
+            for name in meta.get("changed_paths") or []:
+                if name in files and not Path(name).is_absolute() and ".." not in Path(name).parts:
+                    target = Path(scratch) / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(files[name][1])
+            result = subprocess.run(["git", "apply", "--check", "--binary", str(folder / "patch.diff")], cwd=scratch,
+                                    capture_output=True, timeout=120)
+        return True if result.returncode == 0 else result.stderr.decode(errors="replace")[:300]
 
     @timed("prune")
     def prune_check_caches(self, now=None):
@@ -16253,7 +16282,8 @@ class Broker:
             if name == "v3_build_work":
                 extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part"}
                 if args.get("action") in ("abandon", "suspend", "take_over"):
-                    extra -= {"task_key", "reason"}
+                    # The Builds page sends a request_id with every control (#402), so a double press acts once.
+                    extra -= {"task_key", "reason", "request_id"}
                 if extra:
                     raise ValueError("unsupported work argument: " + ", ".join(sorted(map(str, extra))))
                 action = args.get("action")
@@ -16769,6 +16799,10 @@ class Broker:
                     return {"task_id": task_id, "status": "open", "suspended": True,
                             "released_scopes": len(before["scopes"]), "cleared_requests": len(before["requested"])}
                 if action == "abandon":
+                    # The same request again (a double press, a retried page call) answers as the first did.
+                    if (item and item.get("status") == "abandoned" and args.get("request_id")
+                            and item.get("abandon_request_id") == args["request_id"]):
+                        return {"task_id": task_id, "status": "abandoned", "repeated": True, "open_count": len(self._open_work())}
                     # A completed release whose commit-and-release closeout failed keeps its claims; abandon retries that
                     # closeout (commit, then free the claims) instead of dropping the released task.
                     if item and self.scheduler.closeout_failed(item):
@@ -16798,6 +16832,8 @@ class Broker:
                                 "available_actions": ["cancel" if live and not effects else "reconcile" if effects else "wait"],
                                 "message": "Task cannot be abandoned until active work is settled. Cancel running/queued jobs, or reconcile uncertain live effects, then abandon."}
                     record_owner(item, "abandon", trusted, workspace, reason=reason)
+                    if args.get("request_id"):
+                        item["abandon_request_id"] = args["request_id"]
                     if reason is not None:
                         item["abandoned_by"] = {"administrator": trusted["user_id"], "reason": reason}
                     self.mark_abandoned(item)

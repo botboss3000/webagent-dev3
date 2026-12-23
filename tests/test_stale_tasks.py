@@ -108,18 +108,53 @@ class StaleTaskTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("v3_build_task_restore", {"archive_id": "../x"}, trusted=dict(self.trusted, local_caller=True))
 
-    def test_restore_that_does_not_apply_says_so_twice(self):
+    def test_restore_that_does_not_fit_opens_no_task(self):
         tree, key, item = self.begin("misfit-task")
         (tree / "README.md").write_text("draft\n")
         local = dict(self.trusted, local_caller=True)
         name = self.call("v3_build_task_archive", {"task_id": "misfit-task"}, trusted=local)["archive_id"]
         self.runner.blob = fixtures.context(extra={"v3/README.md": "moved on\n", "v3/src/a.txt": "a\n"})
-        first = self.call("v3_build_task_restore", {"archive_id": name}, trusted=local)
-        again = self.call("v3_build_task_restore", {"archive_id": name}, trusted=local)
-        self.assertEqual((first["restored"], again["restored"], again["task_id"]), (False, False, first["task_id"]))
-        self.assertIn("by hand", again["message"])
+        before = len(self.broker.work)
+        for _ in range(2):
+            answer = self.call("v3_build_task_restore", {"archive_id": name}, trusted=local)
+            self.assertEqual((answer["restored"], answer["task_id"], answer["status"]), (False, None, "not_restored"))
+            self.assertTrue(answer["patch_path"].endswith(name + "/patch.diff"))
+            self.assertIn("no task was opened", answer["message"])
+        self.assertEqual(len(self.broker.work), before)
         [row] = [r for r in self.broker._stale_archives() if r["id"] == name]
-        self.assertEqual((row["restored_as"], row["restored_ok"]), (first["task_id"], False))
+        self.assertEqual((row["restored_as"], row["restored_open"]), (None, False))
+
+    def test_restored_row_is_open_only_while_its_task_is_and_older_archives_stay_listed(self):
+        tree, key, item = self.begin("reopened-task")
+        (tree / "README.md").write_text("draft\n")
+        local = dict(self.trusted, local_caller=True)
+        name = self.call("v3_build_task_archive", {"task_id": "reopened-task"}, trusted=local)["archive_id"]
+        first = self.call("v3_build_task_restore", {"archive_id": name}, trusted=local)
+        row = lambda: [r for r in self.broker._stale_archives() if r["id"] == name][0]
+        self.assertEqual((row()["restored_as"], row()["restored_open"]), (first["task_id"], True))
+        self.call("v3_build_work", {"action": "abandon", "task_id": first["task_id"]}, trusted=local)
+        self.assertFalse(row()["restored_open"])
+        second = self.call("v3_build_task_restore", {"archive_id": name}, trusted=local)
+        self.assertEqual(second["task_id"], "reopened-task-r2")  # restore is offered again and works
+        # Archives older than the page's 14 days are still listed, marked older.
+        meta_path = self.broker.work_dir / "archived-tasks" / name / "meta.json"
+        meta = json.loads(meta_path.read_text())
+        meta["archived_at"] -= 30 * DAY
+        meta_path.write_text(json.dumps(meta))
+        self.assertTrue(row()["older"])
+
+    def test_page_abandon_with_request_id_acts_once(self):
+        tree, key, item = self.begin("page-abandon-task")
+        admin = dict(self.trusted, administrator=True)
+        args = {"action": "abandon", "task_id": "page-abandon-task", "task_key": key, "reason": "From the Builds page",
+                "request_id": "page-12345678"}
+        first = self.call("v3_build_work", args, trusted=admin)
+        again = self.call("v3_build_work", args, trusted=admin)
+        self.assertEqual((first["status"], again["status"], again.get("repeated")), ("abandoned", "abandoned", True))
+        tree2, key2, _ = self.begin("page-suspend-task")
+        suspended = self.call("v3_build_work", {"action": "suspend", "task_id": "page-suspend-task", "task_key": key2,
+                                                "reason": "From the Builds page", "request_id": "page-87654321"}, trusted=admin)
+        self.assertNotIn("unsupported", json.dumps(suspended))
 
     def test_crash_between_archive_and_close_finishes_on_next_pass(self):
         tree, key, item = self.begin("crashy-task")

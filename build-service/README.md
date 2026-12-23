@@ -2503,8 +2503,10 @@ Each pass writes `coordination/stale-task-report.json`; `buildctl leftovers` sho
 of the last 14 days (`archived_tasks`, also on the dashboard answer). `buildctl restore-task ID` opens a new task
 `<task>-rN` for the caller and applies the archived patch to it (once: while that task is open, restoring the same
 archive again returns it; it holds no claims, and a chat continues it with `build_work take_over task_id <task>-rN`;
-left alone it is judged again from the restore time, so archived 7 days later); when it no longer applies the task stays empty and the
-answer names the patch and its base (a repeat says so too; abandon that empty task to restore again).
+left alone it is judged again from the restore time, so archived 7 days later); before any task is opened the patch is checked against the source a new task would start from;
+when it no longer fits, no task is opened and the answer names the saved patch (`patch_path`) so a chat can redo the change.
+The archive list (`archived_tasks`) holds every archive, newest first, with `restored_open` (the restored task is still
+open; otherwise Restore is offered again) and `older` (archived over 14 days ago; the page shows those behind Show older).
 `buildctl archive-task TASK` makes the same verified archive of one open (or failed-release) task by hand and
 leaves the task, its claims and its working copy as they are.
 
