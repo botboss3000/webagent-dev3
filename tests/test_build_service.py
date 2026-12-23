@@ -1181,7 +1181,11 @@ class PackagingStreamTests(unittest.TestCase):
 
 class DocumentationHotRoutingTests(unittest.TestCase):
  """Exercise actual isolated finish routing with production compiler attestations."""
- setUp=fixtures.BuildTests.setUp
+ def setUp(self):
+  fixtures.BuildTests.setUp(self)
+  # Live admission enforces ownership, which runs Scheduler.components on every apply and finish (12-23: in observe
+  # these tests could not see that it read the installed manifest and refused the finish when it was unreadable).
+  self.broker.scheduler.mode="enforce"
  tearDown=fixtures.BuildTests.tearDown
  call=fixtures.BuildTests.call
  wait=fixtures.BuildTests.wait
@@ -3584,7 +3588,11 @@ class EngineModulePathTests(unittest.TestCase):
 
 class ExternalDefaultRoutingTests(unittest.TestCase):
  """Real isolated finish classification requires installed compiler evidence for external defaults."""
- setUp=fixtures.BuildTests.setUp
+ def setUp(self):
+  fixtures.BuildTests.setUp(self)
+  # Live admission enforces ownership, which runs Scheduler.components on every apply and finish (12-23: in observe
+  # these tests could not see that it read the installed manifest and refused the finish when it was unreadable).
+  self.broker.scheduler.mode="enforce"
  tearDown=fixtures.BuildTests.tearDown
  call=fixtures.BuildTests.call
  wait=fixtures.BuildTests.wait

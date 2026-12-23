@@ -259,6 +259,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    install. One `broker_install` or `supervisor_update` runs at a time: another approved one stays
    `approved` with `waiting_for` and starts when the running one ends; the helper's `cancel` op
    cancels it until then.
+   After the restart, the broker's first queue pass holds the broker lock like every other caller (#408, 12-23: it
+   ran unlocked, so a job it admitted could end and admit the same queued job again; `tests/test_startup_admission.py`).
    A release's UI check retries each served file up to `UI_VERIFY_ATTEMPTS` (6) times, 5 s apart, on a
    timeout or refused connection, so an app still starting never leaves the release uncertain. Adopting an
    uncertain release (`reconcile` adopt) waits only for another running release, never for a check. When an
@@ -469,6 +471,26 @@ beside server-side Rust checks took a median of about 458 s against 386 s alone,
 overlaps a release runs slower for those minutes; timing-sensitive check tests keep their 1000-millis
 floor.
 
+Releases also come first for build slots (`scheduler.release_slots`, default 2, 0-15; 0 turns it off, and at most
+half of `max_phases` take effect, so checks always keep the other half; read at broker start). While a release is
+due, a check does not take the last `release_slots` of the `max_phases` slots (`Broker._release_wants_slot`, tested
+in `_start_next` before `queue_eligible`, so the waiting check reserves no scope); it waits with "waits: the last 2
+build slots are kept for releases". A queued release is due when it could start but for a slot, or waits only for
+something that ends by a deadline and frees no slot: an install's hold (it lapses), the release of a live uncommitted
+install (`install_release_grace_seconds`), or its build audit (`audit_wait_until`). A release parked for its audit
+counts too (the park ends after `park_after_minutes`), and so does another task's broker install inside
+`install_release_grace_seconds`: its own release is due. Not due: a release behind a running job (its scopes, the
+Rust build token, paths) or behind an earlier queued release, because that job frees its own slot when it ends and
+the release is due again in that pass, ahead of older checks; one whose ownership needs recovery; and, because they
+wait for a person, the queue hold of an uncertain release, a drain, and `needs_decision` releases. With no release
+due, checks use every slot, as before. A running check is never stopped for a slot. While every slot is in use, a
+queued release that something else holds shows that hold (`_release_held`, `_audit_queue_wait`), and a queued check
+its install hold (`_check_held`), else "waits for a free build execution slot" (#411: an ended install's text stayed
+on checks while every slot was in use); a check the Rust check pool refuses names that (`_scope_reason`). Case (#426, 12-23): at 06:19:41 a broker install's hold ended and the held checks started at once, while the
+other releases stayed held for that install's own release; the checks filled all 8 slots (three of them only
+waiting for memory), the install's release arrived at 06:22:20 and waited 31 s for a check to end, and six
+releases queued behind checks.
+
 A release never waits for a check's memory (`preempt_checks`, 12-21 case: release a18b8e57 waited
 239 s for memory headroom, not a token, while check c2e49f62 compiled; its compile then ran 260 s).
 Memory admission (`can_admit`) needs the new phase's estimate plus the unused part of every active
@@ -517,7 +539,9 @@ The build slice and pushed-off checks (12-21, release e3e27546 waited 169 s): th
 before admission (`initialize required_bytes`) now counts measured needs like admission does, not every
 phase's 12 GiB cap; two caps alone exceeded the 23.56 GB slice although both compiles used under 9 GiB.
 When the slice still refuses a release phase, the youngest check compile is stopped and queued again,
-one per wait round. A stopped check is credited with max(its estimate, its measured use), so a check
+one per wait round; it gives its build slot and Rust check place back at that moment, so while it waits it
+counts toward neither `max_phases` nor `max_rust_checks`, and if it then ends unrun (superseded, cancelled,
+or its task changed) it leaves no place behind (#446, 12-23: three such checks filled the pool of 4 until a restart). A stopped check is credited with max(its estimate, its measured use), so a check
 holding more than it was admitted at is stopped when that covers the shortfall. And a check's compile
 phase does not start on this server while a running release (not a merged build's waiting member)
 still has its release compile ahead of it (`Broker._release_compile_pending`, waiting reason
@@ -3137,7 +3161,9 @@ a global fence. Only the shared build files in `WORKSPACE_FILES` (`build.rs`,
 `Dockerfile`, ...) and binary files reserve `module:workspace`,
 which conflicts only with other `module:workspace` claims; any other text path holds the
 advisory `module:asset:<path>` claim (see "Code claims are advisory"). Compiler attestations decide
-the release lane, not write claims. No path derives `module:engine` any more,
+the release lane, not write claims, so no claim, apply, finish or check request reads the installed
+compiler list (12-23: that unused read ran a `docker exec` inside the broker lock and refused the request
+whenever the list could not be read). No path derives `module:engine` any more,
 and a stored legacy `module:engine` claim or request is an ordinary token that
 conflicts only with itself; acquisition always derives scopes from the paths being
 edited and never replays stored requests.

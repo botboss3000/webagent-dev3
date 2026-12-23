@@ -5636,7 +5636,10 @@ class Broker:
                 if job.get("batch_members") and job["status"] not in ("queued", "running"):
                     self._mirror_batch(job)
             self.scheduler.migrate_legacy()
-            self._start_next()
+            # #408: the start-up pass holds the broker lock like every other caller. A job it admits can end and run
+            # admission from its own thread while this pass still runs, and admit the same queued job again.
+            with self.lock:
+                self._start_next()
             self._watch_parked()
 
     scheduler_entries=staticmethod(lambda blob:release.entries(blob,context_digest))
@@ -8299,6 +8302,28 @@ class Broker:
                 return "waits behind %s, first in line for %s" % (self._holder_name(other), plain(shared))
         return "waits for a free build slot (the Rust build token or the check pool is in use)"
 
+    def _release_wants_slot(self,held,owners,pending):
+        """Whether checks must leave the last scheduler.release_slots build slots now (README "Release priority", #426).
+        Yes while another task's broker install is inside install_release_grace_seconds (its own release is due), and
+        while a queued release is due: it could start but for a build slot, or it waits only for something that ends
+        by a deadline and frees no slot when it ends (an install's hold, the release of a live uncommitted install,
+        its build audit); a release parked for its audit counts too (the park ends after park_after_minutes). Not
+        due: a release behind a running job (its scopes, the Rust build token, paths) or behind an earlier queued
+        release, since that job frees its own slot when it ends and the release is due again in that pass, nor one
+        whose ownership needs recovery. No while an uncertain release holds the queue or the broker is drained, and
+        needs_decision releases never count: those wait for a person, so the slots could stay empty for hours."""
+        if held or self._maintenance().get("drained"):return False
+        grace=float(CONFIG.get("scheduler",{}).get("install_release_grace_seconds",300))
+        if any(time.time()-at<grace for _task,at in owners):return True
+        if any(j.get("status")=="parked"and j.get("operation")in RELEASE_OPERATIONS for j in self.jobs.values()):return True
+        active=[self.jobs[key]for key in self.active_jobs];reserved=set()
+        for job in pending:
+            if not(job.get("isolated")and job["status"]=="queued"and job.get("operation")in RELEASE_OPERATIONS and job["job_id"]not in self.active_jobs):continue
+            if self._release_held(job,owners)or self._audit_queue_wait(job):
+                if self.scheduler.execution_eligible(job,active):return True
+            elif self.scheduler.queue_eligible(job,active,reserved):return True
+        return False
+
     def _show_queue_hold(self):
         """Name the holding release on every queued job, and drop that reason once the hold clears."""
         hold = self._queue_hold()
@@ -9060,9 +9085,17 @@ class Broker:
         # An uncertain release holds only work with effects (releases, deploys); checks keep starting.
         held=bool(self._show_queue_hold())
         if controlled and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:
+            owners=self._install_owner_times();full="waits for a free build execution slot: all %d are in use"%CONFIG["scheduler"]["max_phases"]
             for job in self.jobs.values():
-                if job.get("isolated") and job["status"]=="queued" and job["job_id"] not in self.active_jobs and not held:
-                    self._waiting(job,"waits for a free build execution slot: all %d are in use"%CONFIG["scheduler"]["max_phases"])
+                if job["status"]!="queued" or job["job_id"] in self.active_jobs or held:continue
+                if job["operation"]=="check":
+                    # A check names its install hold, else the full slots: an ended hold's text must not stay (#411,
+                    # 12-23: 33257171 kept "held by the broker install" while every slot was in use).
+                    job["waiting_reason"]=self._check_held(job) or full
+                elif job.get("isolated"):
+                    # A release that something else holds names that hold; a full slot is its reason only when nothing
+                    # else holds it (#426: six releases said "slot" while they waited for an install's own release).
+                    self._waiting(job,self._release_held(job,owners) or self._audit_queue_wait(job) or full)
             return
         if RESUME_POSITION == "next" and not self._resume_parked(controlled):return
         # UI releases pass queued image builds, but never an active release. The release of the task whose broker
@@ -9075,6 +9108,7 @@ class Broker:
         releasing={j.get("task_id") for j in self.jobs.values() if j.get("operation")=="host_service_deploy" and j.get("status") in ("queued","running")}
         # Exclusive scopes wanted by an earlier queued job that could not start yet (queue order, refinement 7).
         reserved=set()
+        wants=None  # (running jobs, whether a release is due) for the release_slots rule below
         for job in pending:
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]not in self.check_runs and not self._restore_queued_check(job):continue
             # A restart still requeues a running check, but no new one starts while an install is pending or drains.
@@ -9087,7 +9121,17 @@ class Broker:
                 # Opt-in test groups are optional work: admitted only while no release build runs.
                 if job.get("check_task")=="test_group"and any(other.get("operation")in {"build","build_deploy"}and other.get("status")=="running"for other in self.jobs.values()):
                     job["waiting_reason"]="waits until no release build runs";continue
-                if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):continue
+                # Checks leave the last release_slots build slots while a release wants one (README "Release priority",
+                # #426). Before queue_eligible, so a check that waits here reserves no scope a release would wait for.
+                kept=min(CONFIG["scheduler"].get("release_slots",2),CONFIG["scheduler"]["max_phases"]//2)
+                if controlled and kept and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]-kept:
+                    # Worked out once per set of running jobs: a release admitted earlier in this pass changes it.
+                    if wants is None or wants[0]!=self.active_jobs:wants=(set(self.active_jobs),self._release_wants_slot(held,owners,pending))
+                    if wants[1]:
+                        job["waiting_reason"]="waits: the last %d build slots are kept for releases"%kept;continue
+                if controlled and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
+                    # Its wait has a name too, e.g. the Rust check pool (max_rust_checks) in use.
+                    job["waiting_reason"]=self._scope_reason(job,pending);continue
                 call=self.check_runs.pop(job["job_id"])
                 self.active_jobs.add(job["job_id"]);self.active=next(iter(self.active_jobs),None)
                 job.update(status="running",phase="checking_source",started_at=time.time())
@@ -14926,6 +14970,10 @@ class Broker:
                     job.setdefault("preemptions",[]).append({**by,"phase":job.get("phase")})
                     job.update(status="queued",phase="queued_check",reason="stopped for release %s (release priority); queued again"%str(by.get("by"))[:8])
                     self.job_cancellations.pop(job_id,None);self._save(job)
+                    # #446: a queued check holds no build slot and no Rust check place, so it gives its place back here,
+                    # before the next pass (which may start it again). Kept, it counted as running while it waited, and
+                    # for good once it ended unrun (superseded, cancelled, or ended by _restore_queued_check).
+                    self.active_jobs.discard(job_id);self.active=next(iter(self.active_jobs),None)
                     self._start_next()
                 return None
             status="cancelled"; log=(log+"\nPre-empted by a release, but its containers could not be removed; ended instead.")[-MAX_LOG:]

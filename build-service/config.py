@@ -227,7 +227,7 @@ def validate(value,newer_keys=()):
   raise ValueError("Invalid scheduler policy: slow_hold_report_gap_seconds")
  for key,low,high in [("failed_scratch_retention_seconds",3600,30*86400),("cargo_download_retention_seconds",86400,90*86400),("registry_retention_seconds",3600,90*86400),("registry_keep_finished",0,500),("registry_high_water",100,950)]:
   if type(policy[key])is not int or not low<=policy[key]<=high:raise ValueError("Invalid task registry trim policy: "+key)
- for key,default,low,high in [("reserve_bytes",768*1024**2,256*1024**2,16*1024**3),("reserve_percent",10,5,50),("max_phases",8,1,16),("max_rust_checks",4,1,8),("max_parked",2,0,8),("memory_pressure_percent",5,1,50),("memory_pressure_headroom_factor",0,0,8)]:
+ for key,default,low,high in [("reserve_bytes",768*1024**2,256*1024**2,16*1024**3),("reserve_percent",10,5,50),("max_phases",8,1,16),("release_slots",2,0,15),("max_rust_checks",4,1,8),("max_parked",2,0,8),("memory_pressure_percent",5,1,50),("memory_pressure_headroom_factor",0,0,8)]:
   policy.setdefault(key,default)
   if type(policy[key])is not int or not low<=policy[key]<=high:raise ValueError("Invalid scheduler resource policy: "+key)
  if type(policy.get("concurrent_ui_preparation",False))is not bool:raise ValueError("Invalid UI preparation policy")
@@ -366,6 +366,10 @@ def layout(c):
  return {"/code":str(checkout),"/state":str(c.get("app_state_root") or checkout/"data"),
   "/workspaces":str(c.get("workspace_root") or checkout/"workspaces"),
   "/runtime":str(runtime),"/runtime/gate":str(runtime.parent/"gate-runtime")}
+# Checks leave the last release_slots build slots while a release is due (README "Release priority",
+# host.py Broker._release_wants_slot, #426; at most half of max_phases take effect); 0 lets checks take every
+# slot, as before. Read at broker start.
+SCHEDULER_KEYS|=frozenset({"release_slots"})
 def load(path=None,newer_keys=True):
  """The installed settings. Starting tolerates scheduler keys of a newer release (newer_keys=True, named once);
  checking a hand edit passes newer_keys=() so an unknown key, a typo included, is refused (lifecycle.py validate)."""

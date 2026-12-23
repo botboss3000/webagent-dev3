@@ -704,10 +704,12 @@ class Scheduler:
         return value["state"]=="complete"
 
     def components(self,item):
-        """Use current compile attestations and the owned tree's declarations to derive conflicts."""
+        """Derive conflicts from the owned tree's declarations: write ownership follows edited paths only."""
         root=Path(item["workspace_path"])
-        compile_inputs=self.broker.runner.core_compile_inputs()if hasattr(self.broker.runner,"core_compile_inputs")else()
-        return ownership.Components(root,compile_inputs,self.config.get('scheduler',{}).get('ui_file_reservations',False))
+        # No installed compiler list here (12-23): Components never read it, yet fetching it ran a docker exec on the
+        # application container inside the broker lock on every apply, finish and check, and an unreadable manifest
+        # (a container mid-swap) refused the request. The release closeout's dependency check reads it where it is used.
+        return ownership.Components(root,(),self.config.get('scheduler',{}).get('ui_file_reservations',False))
     def waiter_changes(self,item):
         """Compare application source to its sealed baseline; never modify either source or inspection data."""
         tree=Path(item["workspace_path"]).parent

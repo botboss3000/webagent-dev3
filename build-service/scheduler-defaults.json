@@ -19,6 +19,7 @@
   "max_phases": 8,
   "max_rust_checks": 4,
   "max_parked": 2,
+  "release_slots": 2,
   "memory_pressure_percent": 5,
   "memory_pressure_headroom_factor": 0,
   "ui_file_reservations": false,

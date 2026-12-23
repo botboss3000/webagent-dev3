@@ -215,7 +215,9 @@ class BrokerTests(unittest.TestCase):
             self.assertIn("task fix-a", job["waiting_reason"])
             self.broker._start_next()
         self.assertEqual(job["status"], "queued")
-        self.assertNotIn("waiting_reason", job)
+        # The ended hold's text is gone; a check that still waits names its real wait instead (#411).
+        self.assertNotIn("install", job.get("waiting_reason", ""))
+        self.assertEqual("waits for a free build slot (the Rust build token or the check pool is in use)", job.get("waiting_reason"))
 
     def test_a_put_back_published_group_runs_again_on_the_current_release(self):
         # 12-22: group 61f37ca6 was pre-empted by a release and then cancelled as "task no longer open".
