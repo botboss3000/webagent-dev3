@@ -8,7 +8,8 @@ import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 // "[origin=claude-code; session=<session name>; session_id=<id>; chat=<claude.ai session>]"; the last one is optional.
 // Task IDs and session names come from task summaries; they are rendered as text only.
 export function provenance(summary) {
-  const text = String(summary || '');
+  // A check's record may keep its test numbers under this name; only words are a description.
+  const text = typeof summary === 'string' ? summary : '';
   const match = /\s*\[([^\]]*\borigin=[^\]]*)\]\s*$/.exec(text);
   const fields = Object.fromEntries((match?.[1] || '').split(';')
     .map(part => part.split('=')).filter(part => part.length > 1)

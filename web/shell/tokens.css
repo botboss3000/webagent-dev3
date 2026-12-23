@@ -87,6 +87,8 @@
   --warning-rgb: 234, 179, 8;
   --danger: #ef4444;
   --danger-rgb: 239, 68, 68;
+  --running: #60a5fa; /* at work */
+  --ready: #a78bfa; /* passed, waits for the next step */
   --success-soft: rgba(var(--success-rgb), 0.19);
   --success-mid: rgba(var(--success-rgb), 0.4);
   --warning-soft: rgba(var(--warning-rgb), 0.19);
@@ -142,6 +144,8 @@ body.light-mode,
   --warning-rgb: 202, 138, 4;
   --danger: #dc2626;
   --danger-rgb: 220, 38, 38;
+  --running: #2563eb;
+  --ready: #7c3aed;
   --success-soft: rgba(var(--success-rgb), 0.12);
   --success-mid: rgba(var(--success-rgb), 0.38);
   --warning-soft: rgba(var(--warning-rgb), 0.19);

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {provenance} from './task-links.js';
 import {restState, installState, updateOpen, heldBy, kindOf, plannedKind, fileGroups, filesLine, goesLive, ICONS} from './release-state.js';
 import {laneRows} from './lanes.js';
 
@@ -116,4 +118,14 @@ test('an uncommitted task and one whose update waits keep a place in the lane of
   const live = {task_id: 'b', main: {job_id: 'j', operation: 'check', status: 'running'}, jobs: [{job_id: 'j', operation: 'check', status: 'running'}]};
   const rows = laneRows([live], job => job.status === 'running', [{row: {label: 'a'}, lane: 'full'}, {row: {label: 'c'}, lane: 'broker'}], group => (group.task_id === 'b' ? 'broker' : 'checks'));
   assert.deepEqual(rows.map(row => [row.lane.id, row.items.map(item => item.row?.label || item.job.job_id)]), [['full', ['a']], ['broker', ['c', 'j']]]);
+});
+
+test('the app itself, not only the test pages, knows every state colour in dark and light', () => {
+  const tokens = readFileSync(new URL('../../../shell/tokens.css', import.meta.url), 'utf8');
+  for (const name of ['running', 'ready', 'success', 'warning', 'danger']) assert.equal(tokens.match(new RegExp('^\\s*--' + name + ':', 'gm'))?.length, 2, name);
+});
+
+test('test numbers of a check are never shown as its description', () => {
+  assert.equal(provenance({passed: 30, failed: 0}).text, '');
+  assert.equal(provenance('Fix cards [origin=codex; session=Night]').text, 'Fix cards');
 });
