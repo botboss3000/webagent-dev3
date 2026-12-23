@@ -258,7 +258,7 @@ class Helper:
             raise PermissionError("container is not listed in the host profile")
         return False
 
-    def preview(self, action, args):
+    def preview(self, action, args, content=None):
         """The exact effect shown on the approval card."""
         if action == "noop":
             return "Test request: changes nothing on the host."
@@ -294,7 +294,8 @@ class Helper:
             return ("Install broker tree " + args["tree_hash"][:12] + " for task " + args["task_id"]
                     + (" (stale-tree override)" if args.get("allow_stale_tree") else "")
                     + ". Drains the broker once approved, waits for running jobs, stops and restarts it, then resumes. Saves the current release "
-                    + current[:12] + " and restores it automatically if the health test fails.")
+                    + current[:12] + " and restores it automatically if the health test fails."
+                    + (" Broker files sha256 " + content[:16] + "; the install refuses other bytes." if content else ""))
         if action == "supervisor_update":
             old, new = self.helper_path(), Path(self.build_config()["service_dir"]) / "host_helper.py"
             diff = "".join(difflib.unified_diff(old.read_text().splitlines(True), new.read_text().splitlines(True),
@@ -739,13 +740,33 @@ class Helper:
         return Path(self.build_config()["state_root"]) / "coordination/trees" / tree
 
     def tree_content(self, tree):
-        """SHA-256 over the tree's broker files (relative path and bytes, in order), for telling a corrected tree from
-        a true repeat."""
+        """SHA-256 over the tree's broker files (relative path and bytes, in order): what the approver approves, what
+        a repeat matches, and what an approved install checks again before it trials and installs (12-23). A missing
+        folder or a symbolic link anywhere in it is refused, so nothing outside the folder is digested or installed."""
         root = self.tree_root(tree) / "v3/build-service"
+        if root.is_symlink() or not root.is_dir():
+            raise RuntimeError("the task tree folder " + str(root) + " is missing; nothing was installed, request the install again")
+        found = list(root.rglob("*"))
+        if links := [str(p.relative_to(root)) for p in found if p.is_symlink()]:
+            raise RuntimeError("the task tree has symbolic links (" + ", ".join(links[:3]) + "); nothing was installed")
         digest = hashlib.sha256()
-        for path in sorted(p for p in root.rglob("*") if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts):
+        # Every file counts, __pycache__ too: the install copies the whole folder and Python loads a matching .pyc
+        # even under -B (review 12-23), so bytecode planted after approval must change the digest.
+        for path in sorted(p for p in found if p.is_file()):
             digest.update(str(path.relative_to(root)).encode() + b"\0" + path.read_bytes() + b"\0")
         return digest.hexdigest()
+
+    def approved_content(self, args, request_id):
+        """Refuse an approved broker_install whose task folder no longer holds the bytes the approver saw (12-23:
+        the folder stays writable by the broker's owner after approval). Checked before the trial and again right
+        before lifecycle.py install; the seconds between that check and lifecycle.py's own copy stay open."""
+        approved = self.load(request_id).get("content")
+        if not approved:
+            raise RuntimeError("this install request has no approved content digest (made before 12-23); nothing was "
+                               "installed, request the install again")
+        if self.tree_content(args["tree_hash"]) != approved:
+            raise RuntimeError("the task's broker files changed after approval (tree " + args["tree_hash"][:12]
+                               + "); nothing was installed, request the install again")
 
     def helper_path(self):
         return Path(self.profile["helper_dir"]) / "host_helper.py"
@@ -928,6 +949,7 @@ class Helper:
     def install_broker(self, args, request_id, run):
         """Try the new broker first, then drain only once approved, so the broker keeps building while the request
         waits for a decision and while the trial runs."""
+        self.approved_content(args, request_id)
         trial = self.install_trial(args, request_id)
         # Wait for a gap without draining, so queued releases keep starting meanwhile (12-20 DRAIN IDLE: a drain that
         # only waited kept the Rust slot empty 21 min); then drain, and wait for whatever slipped in as before.
@@ -1129,6 +1151,7 @@ class Helper:
         before, checks = self.jobs(), self.unsettled_checks()
         lifecycle = Path(previous) / "lifecycle.py"
         command = ["python3", "-B", str(lifecycle), "install", "--config", str(config_path), "--install-tree", args["tree_hash"]]
+        self.approved_content(args, request_id)
         run(["systemctl", "stop", unit_name], 120)
         try:
             output = run(command + (["--allow-stale-tree"] if args.get("allow_stale_tree") else []), 900)
@@ -1537,10 +1560,11 @@ class Helper:
                             # nothing re-checks the folder's bytes at install time, so an approved request keeps the
                             # folder the approver saw.
                             earlier["args"] = {**earlier["args"], "tree_hash": args["tree_hash"]}
-                            earlier["preview"] = self.preview(action, earlier["args"])
+                            earlier["preview"] = self.preview(action, earlier["args"], content)
                             self.save(earlier)
                         return {**earlier, "repeat": True}
-        record = {"id": secrets.token_hex(16), "action": action, "args": args, "preview": self.preview(action, args),
+        content = self.tree_content(args["tree_hash"]) if action == "broker_install" else None
+        record = {"id": secrets.token_hex(16), "action": action, "args": args, "preview": self.preview(action, args, content),
                   # What the approver saw; boot_launcher_update refuses to install anything else.
                   **({"expected": {k: v for k, v in self.boot_source().items() if k in ("release_id", "sha256")}}
                      if action == "boot_launcher_update" else {}),
@@ -1548,7 +1572,7 @@ class Helper:
                   "root": bool(spec.get("root")),
                   "requester": {"channel": channel, **requester},
                   "state": "pending", "created_at": now, "expires_at": now + ttl if (ttl := self.profile["request_ttl_seconds"]) else None,
-                  **({"content": self.tree_content(args["tree_hash"])} if action == "broker_install" else {})}
+                  **({"content": content} if action == "broker_install" else {})}
         with self.lock:
             self.save(record)
             self.log({"event": "requested", "id": record["id"], "action": action, "requester": record["requester"]})

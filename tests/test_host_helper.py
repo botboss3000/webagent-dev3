@@ -724,6 +724,59 @@ class SupervisorTests(unittest.TestCase):
                                            "args": {"task_id": "t-1", "tree_hash": other}})
         self.assertNotEqual(changed["id"], first["id"])
 
+    def test_an_approved_install_refuses_bytes_other_than_the_approved_ones(self):
+        """12-23 security fix: the task folder stays writable after approval; the install checks its bytes again."""
+        request, install = self.install()
+        content = self.helper.load(request["id"])["content"]
+        self.assertIn("Broker files sha256 " + content[:16], request["preview"])
+        host = self.helper.tree_root(self.TREE) / "v3/build-service/host.py"
+        # Changed after approval: refused before the trial, nothing run.
+        host.write_text("# changed after approval\n")
+        with self.assertRaisesRegex(RuntimeError, "changed after approval.*request the install again"):
+            install()
+        self.assertEqual([c for c in self.commands if "trial" in c or "install" in c], [])
+        # Changed between the trial and the install: refused before the broker is stopped.
+        record = self.helper.load(request["id"])
+        record["content"] = self.helper.tree_content(self.TREE)
+        self.helper.save(record)
+        real = self.helper.install_trial
+        def trial_then_edit(args, request_id):
+            result = real(args, request_id)
+            host.write_text("# changed during the trial\n")
+            return result
+        self.helper.install_trial = trial_then_edit
+        with self.assertRaisesRegex(RuntimeError, "changed after approval"):
+            install()
+        self.assertEqual([c for c in self.commands if c[:2] == ["systemctl", "stop"]], [])
+        self.helper.install_trial = real
+        # Bytecode planted after approval counts too (Python loads it even under -B).
+        host.write_text("# changed during the trial\n")
+        record = self.helper.load(request["id"])
+        record["content"] = self.helper.tree_content(self.TREE)
+        self.helper.save(record)
+        cache = host.parent / "__pycache__"
+        cache.mkdir()
+        (cache / "host.cpython-313.pyc").write_bytes(b"planted")
+        with self.assertRaisesRegex(RuntimeError, "changed after approval"):
+            install()
+        shutil.rmtree(cache)
+        # A request made before this change has no digest: refused.
+        record = self.helper.load(request["id"])
+        record.pop("content")
+        self.helper.save(record)
+        with self.assertRaisesRegex(RuntimeError, "no approved content digest.*request the install again"):
+            install()
+
+    def test_a_missing_or_linked_tree_is_refused_by_name(self):
+        root = self.helper.tree_root(self.TREE) / "v3/build-service"
+        os.symlink("/etc/passwd", root / "passwd.py")
+        with self.assertRaisesRegex(RuntimeError, "symbolic links \\(passwd.py\\)"):
+            self.helper.tree_content(self.TREE)
+        (root / "passwd.py").unlink()
+        shutil.rmtree(root)
+        with self.assertRaisesRegex(RuntimeError, "tree folder .*" + self.TREE + ".* is missing"):
+            self.helper.tree_content(self.TREE)
+
     def test_the_lock_holder_reads_only_recent_receipts(self):
         """12-23: a refusal used to parse every receipt in build-jobs; old ones are now skipped by mtime alone."""
         import json
