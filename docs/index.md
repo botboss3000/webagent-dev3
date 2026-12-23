@@ -11,6 +11,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | --- | --- | --- |
 | [V3 ability migration inventory](ability-migration.md) | v2→v3 ability migration inventory | inventory |
 | [Chat style templates for new agents](agent-chat-templates.md) | Chat style templates on the Create agent page and Identity → Profile — the Chat style picker (No template, WebAgent default, saved looks), where the template files live and how a template is written into the new agent's web chat overlay | living |
+| [Agents' own skills](agent-own-skills.md) | Agents' own skills - selectable skills saved for one agent without a release - and the single skill argument of load_skill that loads them beside bundled skills. | living |
 | [Event-driven boot supervision](boot-supervisor.md) | Boot supervisor contract and sandbox | design |
 | [Broker steward](broker-steward.md) | Broker steward design. An append-only coordination event log, a detector that turns stuck states into incidents, the Builds page Steward lane, and a steward agent that clears broker-level blockers, messages owners of session-owned ones and opens fix tasks; it approves no cards. | wip |
 | [Browser Extension](browser-extension.md) | Browser Extension builds, linking and app sites, icons, renaming in one line, and submitting to the Chrome and Firefox stores | spec |
@@ -158,7 +159,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | --- | --- | --- |
 | [Access-check switch B5: counter comparison instead of full validation (parked 2026-12-02)](roadmap-deferred/access-check-b5.md) | Access-check switch B5 (deferred 2026-12-23) - counter comparison instead of full validation; how the shadow works | deferred |
 | [Remove renewal records of finished sessions](roadmap-deferred/administrator-renewal-records-cleanup.md) | Renewal records (administrator_host:<sid>) of open sessions; measured 0 records 2026-12-22; not pursued 2026-12-23 | not pursued |
-| [Agent-written skills (own skills) and one skill argument](roadmap-deferred/agent-own-skills.md) | Agent-written skills (own skills) and the single skill argument for load_skill - shipped and described here (no other doc covers it); its Not decided questions are postponed 2026-12-23 | deferred |
+| [Agents' own skills: open questions](roadmap-deferred/agent-own-skills.md) | Open questions on agents' own skills (who may read them, other modes, sharing, the stored placeholder); the feature itself is described in docs/agent-own-skills.md | deferred |
 | [API memory: allocator (2026-12-03)](roadmap-deferred/api-memory-allocator.md) | API memory allocator (measured 2026-12-03) - allocator limits not pursued; dictionary bound postponed | not pursued |
 | [Two broker sidekicks (parked 2026-12-20)](roadmap-deferred/broker-dual-sidekicks.md) | Broker with two sidekick machines (deferred 2026-12-23) - one runs a release's tests while the other compiles the next release ahead | deferred |
 | [Build speed: items not pursued](roadmap-deferred/build-speed-not-pursued.md) | Build speed items 0 (compile ahead during a release-when-passed check) and 5 (top-level package shape), not pursued 2026-12-23 | not pursued |

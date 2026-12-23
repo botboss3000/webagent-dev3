@@ -311,9 +311,12 @@ model call (else the System default, else the Modes default); only acceptance co
 See docs/manager.md for states, ownership and interruption behavior.
 
 Internal slots are omitted; locked slots and nonmanagers are reported read-only.
-The separate edit_own_prompt, save_own_skill and remove_own_skill tools now
-target that agent, require manager authority and compare-and-swap revisions,
-and save idempotency receipts. Self-authored skills remain selectable only;
+The separate edit_own_prompt, save_own_skill and remove_own_skill tools target
+the agent of the current chat. They require the caller to own the chat, the run to
+belong to it, and the caller to administer the agent (its owner or an appointed
+agent administrator); live access enforces the last rule (`tool_decision_for_abilities`
+in `crates/modules/access/src/authority.rs`). They compare-and-swap revisions, refuse
+locked prompt slots and save idempotency receipts. Self-authored skills remain selectable only;
 loading one never grants execution.
 
 Agent Management's search_sessions
