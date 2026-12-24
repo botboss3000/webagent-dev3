@@ -155,6 +155,7 @@ export function activityRows(events) {
       const label=(p.usage_reset?'Usage limit reached · resuming 60 s after it resets, in '+wait
         :p.offline?'No client for this model · waiting for a paired client to return · attempt '+p.attempt+' of '+p.of+' · retrying in '+wait
         :p.auto_resume?'Retries used up'+(reason?' ('+reason+')':'')+' · resuming automatically in '+wait
+        :p.reason==='database_busy'?'App database busy · retrying in '+wait+' · attempt '+p.attempt+' of '+p.of
         :p.backup&&p.to_model?'Switched from '+(p.from_model||'the model')+' to '+p.to_model+(reason?' ('+reason+')':'')+(p.wait_seconds?' · in '+wait:'')
         :p.backup?'Switching to the next model in '+wait
         :'Retrying connection in '+wait+' · attempt '+p.attempt+' of '+p.of)+took;

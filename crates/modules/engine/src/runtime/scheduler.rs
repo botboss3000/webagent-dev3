@@ -1177,6 +1177,14 @@ impl<
                                         crate::send_future(cloned.run(&id)).await
                                     {
                                         if note_interrupt(&mut failed, &error.to_string()) {
+                                            // The last attempt: say it was the database, if so.
+                                            if status(&failed) == "paused" {
+                                                super::failure::database_stop(
+                                                    &mut failed,
+                                                    &error,
+                                                    "paused",
+                                                );
+                                            }
                                             if let Err(error) =
                                                 crate::send_future(cloned.save(&mut failed)).await
                                             {

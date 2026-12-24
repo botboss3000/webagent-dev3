@@ -53,6 +53,10 @@ const MAX_ROUTE_MODELS: usize = 512;
 /// A waiting side re-reads documents at least this often even when the revision did not move:
 /// leases and timeouts lapse without a write.
 const REREAD_MS: u128 = 1000;
+/// How long a queued call outlasts a busy bridge database before it fails (#537).
+const BUSY_DATABASE: Duration = Duration::from_millis(if cfg!(test) { 1000 } else { 180_000 });
+/// The pause between tries at a busy bridge database.
+const BUSY_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
 
 /// Bridge records live in their own database, off app.db: the queue changes on every call and
 /// poll. One pool per state root (tests open several roots in one process).
@@ -140,6 +144,77 @@ impl Db {
         Ok(sqlx::query_scalar("SELECT n FROM call_revision WHERE id=1")
             .fetch_one(&self.pool)
             .await?)
+    }
+}
+
+/// Repeats one bridge database step of a call while the database is busy, once a second, for up
+/// to [`BUSY_DATABASE`]. Only for a read, or a write that stores the same document again: a busy
+/// database refused the step whole, so repeating it does nothing twice.
+async fn patient<T, F: std::future::Future<Output = Result<T>>>(
+    mut step: impl FnMut() -> F,
+) -> Result<T> {
+    let started = std::time::Instant::now();
+    loop {
+        match step().await {
+            Err(error)
+                if webagent_storage::fault::busy(&error) && started.elapsed() < BUSY_DATABASE =>
+            {
+                tokio::time::sleep(BUSY_PAUSE).await;
+            }
+            settled => return settled,
+        }
+    }
+}
+
+/// A bridge database shortage as one waiting call meets it, for the reads of its wait loop.
+#[derive(Default)]
+struct Shortage {
+    /// The first and the latest busy answer of the current shortage.
+    seen: Option<(std::time::Instant, std::time::Instant)>,
+}
+
+impl Shortage {
+    /// A read's answer; None while the database is busy, which says nothing about the call: the
+    /// client goes on working. Fails once a shortage has lasted [`BUSY_DATABASE`].
+    fn tolerate<T>(&mut self, read: Result<T>, grace: Duration) -> Result<Option<T>> {
+        let error = match read {
+            Ok(value) => return Ok(Some(value)),
+            Err(error) if webagent_storage::fault::busy(&error) => error,
+            Err(error) => return Err(error),
+        };
+        let now = std::time::Instant::now();
+        let first = match self.seen {
+            Some((first, _)) if self.recent(grace) => first,
+            _ => now,
+        };
+        self.seen = Some((first, now));
+        if first.elapsed() < BUSY_DATABASE {
+            Ok(None)
+        } else {
+            Err(error)
+        }
+    }
+
+    /// Whether the database was busy less than `grace` ago. The client's polls and heartbeats go
+    /// to the same database, so an old one is no sign yet that the client is gone.
+    fn recent(&self, grace: Duration) -> bool {
+        self.seen.is_some_and(|(_, last)| last.elapsed() < grace)
+    }
+}
+
+/// How long after a shortage a silent client is not judged: its next beat may still be waiting
+/// for a connection (up to 30 s) before it is late.
+fn shortage_grace(b: &Bridge) -> Duration {
+    Duration::from_secs(b.heartbeat_timeout_seconds.max(b.unclaimed_call_seconds) + 30)
+}
+
+/// Whether a call's outcome does not depend on hearing from its client: it is answered, or its
+/// whole answer time is over.
+fn settled(call: &Value, at: u64, b: &Bridge) -> bool {
+    match call["state"].as_str() {
+        Some("replied" | "failed") => true,
+        Some("claimed") => at > call["claimed"].as_u64().unwrap_or(0) + b.answer_seconds,
+        _ => false,
     }
 }
 
@@ -473,13 +548,11 @@ impl BridgeQueue for Queue {
         call: BridgeCall,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send + '_>> {
         Box::pin(async move {
-            let db = Db::open(&self.0).await?;
+            let db = patient(|| Db::open(&self.0)).await?;
             let link = link_id(&call.link);
-            let seen = db
-                .get(&format!("{SEEN}{link}"))
-                .await?
-                .unwrap_or(Value::Null);
-            let polled = last_poll(&db, &link, &call.clients).await?;
+            let seen_key = format!("{SEEN}{link}");
+            let seen = patient(|| db.get(&seen_key)).await?.unwrap_or(Value::Null);
+            let polled = patient(|| last_poll(&db, &link, &call.clients)).await?;
             if !recently_seen(polled, now(), &bridge()) {
                 return Err(offline_failure(
                     offline_failure_detail(&db, &link, &call).await,
@@ -512,48 +585,73 @@ impl BridgeQueue for Queue {
             }
             let id = Uuid::new_v4().to_string();
             let key = format!("{CALLS}{link}:{id}");
-            db.put(&body_key(&key), &json!({"body":call.body})).await?;
-            db.put(&key, &json!({"id":id,"link":link,"session":call.session,"provider":provider,
-                "route":call.route,"agent_id":call.agent_id,"fork":call.fork,
-                "owner_chat":call.owner_chat,"clients":call.clients,"state":"pending","created":now()}))
-                .await?;
             // Stop usually drops this future rather than firing `call.cancel`; the guard settles
-            // the call either way.
+            // the call either way, from its first write on.
             let mut guard = Abandoned {
                 db: db.clone(),
                 key: key.clone(),
                 armed: true,
             };
+            let (body, body_at) = (json!({"body":call.body}), body_key(&key));
+            patient(|| db.put(&body_at, &body)).await?;
+            let mut pending = json!({"id":id,"link":link,"session":call.session,"provider":provider,
+                "route":call.route,"agent_id":call.agent_id,"fork":call.fork,
+                "owner_chat":call.owner_chat,"clients":call.clients,"state":"pending","created":now()});
+            // Once stored, a client may take the call, so only a refused write is repeated.
+            patient(|| {
+                pending["created"] = json!(now());
+                let (db, key, pending) = (&db, &key, pending.clone());
+                async move { db.put(key, &pending).await }
+            })
+            .await?;
+            let calls = format!("{CALLS}{link}:");
             let mut cancelled = false;
-            let mut seen_revision = db.revision().await?;
+            let mut seen_revision = patient(|| db.revision()).await?;
             let mut read_at = std::time::Instant::now();
+            let mut shortage = Shortage::default();
             // No bridge failure reaches WebAgent with a partial response or a tool effect (the
             // harness only records tool calls), so each one is reported as not started.
             let result = async {
                 loop {
                     let b = bridge();
+                    let grace = shortage_grace(&b);
                     let changed = tokio::select! {
                         _ = call.cancel.cancelled() => {
                             cancelled = true;
                             return Err(typed_failure(FailureKind::Cancelled, false, "Provider request cancelled"));
                         }
-                        changed = tick(&db, &mut seen_revision, &mut read_at, &b) => changed?,
+                        changed = tick(&db, &mut seen_revision, &mut read_at, &b) =>
+                            shortage.tolerate(changed, grace)?.unwrap_or(false),
                     };
                     if !changed {
                         continue;
                     }
-                    let Some(doc) = db.get(&key).await? else {
+                    // A read the busy database refused is made again within REREAD_MS.
+                    let Some(doc) = shortage.tolerate(db.get(&key).await, grace)? else {
+                        continue;
+                    };
+                    let Some(doc) = doc else {
                         return Err(offline_failure(
                             offline_failure_detail(&db, &link, &call).await,
                         ));
                     };
+                    if shortage.recent(grace) && !settled(&doc, now(), &b) {
+                        continue;
+                    }
                     // A timed-out step: when it began, and the retryable failure if clients still poll.
                     let since = |field: &str| doc[field].as_u64().unwrap_or(0);
                     // Not picked up because the link is at its parallel limit: wait for a place,
                     // up to busy_wait_seconds, instead of failing as not picked up.
-                    let busy = doc["state"] == "pending"
-                        && now() > since("created") + b.unclaimed_call_seconds
-                        && at_limit(&db.list(&format!("{CALLS}{link}:")).await?, now(), &b);
+                    let unclaimed = doc["state"] == "pending"
+                        && now() > since("created") + b.unclaimed_call_seconds;
+                    let busy = if unclaimed {
+                        let Some(calls) = shortage.tolerate(db.list(&calls).await, grace)? else {
+                            continue;
+                        };
+                        at_limit(&calls, now(), &b)
+                    } else {
+                        false
+                    };
                     if busy && now() <= since("created") + b.busy_wait_seconds {
                         continue;
                     }
@@ -585,7 +683,10 @@ impl BridgeQueue for Queue {
                     };
                     // No poll since the step began: the clients are gone, so the call moves to
                     // the model's next alias at once instead of retrying into an empty queue.
-                    let seen = last_poll(&db, &link, &call.clients).await?;
+                    let polled = last_poll(&db, &link, &call.clients).await;
+                    let Some(seen) = shortage.tolerate(polled, grace)? else {
+                        continue;
+                    };
                     return Err(if polled_since(seen, lapse.0, &b) {
                         typed_failure(FailureKind::Transient, false, lapse.1)
                     } else {
@@ -1813,6 +1914,65 @@ pub async fn revoke_any(
 mod body_tests {
     use super::*;
     use webagent_models::provider::ProviderId;
+
+    /// #537: a busy database is waited out, for a bounded time; any other failure is not.
+    #[tokio::test]
+    async fn a_busy_database_does_not_end_a_waiting_call() {
+        let busy = || anyhow::Error::from(sqlx::Error::PoolTimedOut);
+        let mut tries = 0;
+        let step = patient(|| {
+            tries += 1;
+            let result = if tries < 3 { Err(busy()) } else { Ok(tries) };
+            async move { result }
+        });
+        assert_eq!(step.await.unwrap(), 3);
+
+        let started = std::time::Instant::now();
+        assert!(patient(|| async { Err::<(), _>(busy()) }).await.is_err());
+        assert!(started.elapsed() >= BUSY_DATABASE);
+
+        let mut tries = 0;
+        let broken = patient(|| {
+            tries += 1;
+            async { Err::<(), _>(anyhow::Error::from(sqlx::Error::PoolClosed)) }
+        });
+        assert!(broken.await.is_err());
+        assert_eq!(tries, 1);
+    }
+
+    /// #537: after a shortage a call whose client could not save its heartbeats is not judged
+    /// dead (that would send it twice), while an answer still ends the wait at once.
+    #[tokio::test]
+    async fn a_shortage_is_no_sign_that_the_client_is_gone() {
+        let busy = || Err::<bool, _>(anyhow::Error::from(sqlx::Error::PoolTimedOut));
+        let grace = shortage_grace(&bridge());
+        assert!(grace > Duration::from_secs(bridge().heartbeat_timeout_seconds));
+        let mut shortage = Shortage::default();
+        assert!(!shortage.recent(grace));
+        assert_eq!(shortage.tolerate(Ok(true), grace).unwrap(), Some(true));
+        assert!(!shortage.recent(grace));
+        assert_eq!(shortage.tolerate(busy(), grace).unwrap(), None);
+        assert_eq!(shortage.tolerate(Ok(true), grace).unwrap(), Some(true));
+        assert!(shortage.recent(grace));
+        tokio::time::sleep(BUSY_DATABASE).await;
+        assert!(shortage.tolerate(busy(), grace).is_err());
+        // Quiet for longer than the grace: the next one is a new shortage.
+        assert_eq!(shortage.tolerate(busy(), Duration::ZERO).unwrap(), None);
+        assert!(shortage
+            .tolerate(Err::<bool, _>(sqlx::Error::PoolClosed.into()), grace)
+            .is_err());
+
+        let b = bridge();
+        let at = 1_000_000;
+        let silent = json!({"state":"claimed","claimed":at - 100,"progress":at - 60});
+        assert!(
+            claim_stalled(&silent, at, b.heartbeat_timeout_seconds) && !settled(&silent, at, &b)
+        );
+        assert!(!settled(&json!({"state":"pending","created":0}), at, &b));
+        assert!(settled(&json!({"state":"replied"}), at, &b));
+        let late = json!({"state":"claimed","claimed":at - b.answer_seconds - 1});
+        assert!(settled(&late, at, &b));
+    }
 
     #[tokio::test]
     async fn polled_call_state_carries_no_body_and_both_documents_go_with_the_call() {

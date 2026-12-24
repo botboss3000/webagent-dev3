@@ -419,7 +419,11 @@ impl<
         self.native.selection(self.store.records()).await
     }
     pub async fn run_model_authorized(&self, run: &Value) -> bool {
-        Self::model_authorization(run, self.run_candidate(run).await)
+        let mut result = self.run_candidate(run).await;
+        if Self::read_again(&result) {
+            result = self.run_candidate(run).await;
+        }
+        Self::model_authorization(run, result)
     }
     /// `run_model_authorized` with the access the step already read (stream B4 `CallContext`)
     /// instead of a second `live_access`; the catalog, grants and roster are read as before.
@@ -429,8 +433,16 @@ impl<
         access: &webagent_access::authority::LiveAccess,
     ) -> bool {
         let session = run["session_id"].as_str().unwrap_or("");
-        let result = self.models_with(access, session).run_candidate(run).await;
+        let models = self.models_with(access, session);
+        let mut result = models.run_candidate(run).await;
+        if Self::read_again(&result) {
+            result = models.run_candidate(run).await;
+        }
         Self::model_authorization(run, result)
+    }
+    /// A busy database says nothing about access: it is read once more before refusing (#537).
+    fn read_again<T>(result: &Result<T>) -> bool {
+        matches!(result, Err(error) if webagent_storage::fault::busy(error))
     }
     fn model_authorization(
         run: &Value,

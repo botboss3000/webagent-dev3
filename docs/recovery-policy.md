@@ -87,6 +87,31 @@ installation administrators also see an "Administrator detail" line with the ful
 (the server drops it from notices for everyone else, in the chat read and the live event stream alike: both use one projection, `reader_messages` in the chat module's `sessions.rs`, which reads the reader's authority fresh each time). State inspection (the state-inspect route and the agent's `state_inspect` tool) never shows it to anyone: chat previews drop it and the runs view shows each run's public error. A settled run's note on its session (the session list and the live stream's session updates) is the same public text, never the raw error. Send refusals from the chat send
 button (agent or model unavailable, provider not authorized, run limit) follow the same split.
 
+### When the app's own database is the problem
+
+A database failure is not counted as the model's (`webagent_storage::fault`): it uses up no model
+retries, switches to no backup model and never reads "The model is unreachable".
+
+- **Before the call is sent** (`failure::retry_busy_database`): when no connection was free, or the
+  database stayed locked, nothing left the server, so the run is queued again after 5, 15 and 45 s.
+  After the third retry it stops with a Resume button.
+- **While a bridge call waits for its reply** (`models/host/harness_bridge.rs`): the client goes on
+  working, so a busy bridge database counts as "nothing new yet" for up to 3 minutes. Its
+  heartbeats go to the same database, so for a while after a shortage that the waiting call itself met, a
+  silent client is not judged gone, which would send the call twice. Queueing the call waits the same way, because a refused
+  write stored nothing.
+- **When access is checked again** before or after a call, a busy database is read once more before
+  access counts as changed.
+- **Anywhere else in a model call** the call may already have been sent, so it is not repeated: the
+  run fails (a history summary pauses it instead). A run whose steps fail on the database three times in a row pauses.
+
+The chat then reads "The app's own database was too busy to finish this step; the model is not the
+problem. Wait a minute, then try again". A database that is broken rather than busy reads "The app's
+own database failed on this step" and names the agent administrator. Agent operators also see the
+cause. Known gaps: an access check that
+meets a busy database twice still stops the run with "Access changed", and a history summary that
+meets one pauses the run without an automatic retry.
+
 ### Staying on the backup model, and switching back
 
 Applies to every provider, not only bridges. Once a backup model has answered for a chat, the chat

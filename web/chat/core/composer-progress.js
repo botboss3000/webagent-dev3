@@ -65,13 +65,13 @@ export function mountComposerProgress({host,isAdmin}) {
     // queued note; they never saw the failure either.
     const at=typeof run?.provider_retry_at==='number'?run.provider_retry_at:0;
     const phrase=last?.offline?'Waiting for a paired client'
-      :last?.retry?(last.autoResume?'Resuming run':'Retrying connection')
-      :run?.error?'Retrying':null;
+      :last?.retry?(last.autoResume?'Resuming run':/database/.test(run?.error||'')?'App database busy; retrying':'Retrying connection')
+      :run?.error?(/database/.test(run.error)?'App database busy; retrying':'Retrying'):null;
     retry=run?.status==='queued'&&phrase&&at>Math.floor(Date.now()/1000)-5
       ?{at,phrase}
       :null;
     // Everyone else has no run log: a queued run carrying an error is waiting to retry its model call.
-    const retrying=run?.status!=='queued'?'':retry?retry.phrase:last?.retry?(last.autoResume?'Recovering…':'Retrying connection…'):run.error?'The model is unreachable; retrying…':'';
+    const retrying=run?.status!=='queued'?'':retry?retry.phrase:last?.retry?(last.autoResume?'Recovering…':/database/.test(run.error||'')?'The app\'s database is busy; retrying…':'Retrying connection…'):/database/.test(run.error||'')?'The app\'s database is busy; retrying…':run.error?'The model is unreachable; retrying…':'';
     const compacting=compaction?compaction.events.length===1:run?.phase==='compacting';
     setLabel(held?.label||optimistic||(run?(retrying||run.status!=='running'?retrying||(run.status==='queued'?WAITING:PHASE[run.status]):compacting?'Compacting…':pending?'Calling '+pending.events[0].payload.tool+'…':'Working…'):''));
   }

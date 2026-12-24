@@ -55,8 +55,71 @@ pub fn system_dispatch_run(run: &Value) -> Result<Value> {
     role_dispatch_run(run, model_selection::ModelRole::Admission)
 }
 
+/// Seconds before each retry of a model call that was never sent because the app's own database
+/// was busy. With the pool's own wait before each failure this outlasts a few busy minutes.
+const DATABASE_WAITS: [u64; 3] = [5, 15, 45];
+
+/// Queue `run` again when the app's database was too busy to prepare its model call. Only for a
+/// failure before the call was sent: nothing left the server and nothing changed, so repeating
+/// it is safe. `counted` gives back the attempt the unsent call had already been charged. After
+/// the last retry the run stops, ready to resume. False (the run is untouched) for any other
+/// failure, or while an earlier tool call's outcome is uncertain.
+pub fn retry_busy_database(run: &mut Value, error: &anyhow::Error, counted: bool) -> bool {
+    if !webagent_storage::fault::busy(error) || run["uncertain"] == true {
+        return false;
+    }
+    if counted {
+        run["attempt"] = json!(run["attempt"].as_u64().unwrap_or(0).saturating_sub(1));
+    }
+    let tries = run["database_retries"].as_u64().unwrap_or(0);
+    let wait = usize::try_from(tries)
+        .ok()
+        .and_then(|tries| DATABASE_WAITS.get(tries));
+    let Some(wait) = wait else {
+        run["database_retries"] = json!(0);
+        database_stop(run, error, "stopped");
+        run["provider_recovery"] = json!({"version":1,"safe_to_resume":true});
+        return true;
+    };
+    let text = format!("{DATABASE_RETRY}; retrying in {wait} s: {error}");
+    retry_activity(
+        run,
+        json!({"type":"retry_scheduled","attempt":tries + 1,"of":DATABASE_WAITS.len(),
+            "wait_seconds":wait,"error":text,"backup":false,"auto_resume":false,
+            "offline":false,"reason":"database_busy"}),
+    );
+    run["database_retries"] = json!(tries + 1);
+    run["provider_recovery"] = Value::Null;
+    run["provider_retry_at"] = json!(now() + wait);
+    run["status"] = json!("queued");
+    run["error"] = json!(text);
+    true
+}
+
+/// End `run` with `status` when `error` came from the app's own database, naming that instead of
+/// the model; the full cause stays for operators. False (the run is untouched) otherwise.
+pub fn database_stop(run: &mut Value, error: &anyhow::Error, status: &str) -> bool {
+    if !webagent_storage::fault::database(error) {
+        return false;
+    }
+    run["status"] = json!(status);
+    run["error"] = json!(if webagent_storage::fault::busy(error) {
+        DATABASE_BUSY
+    } else {
+        DATABASE_FAILED
+    });
+    run["provider_recovery"] = Value::Null;
+    run["provider_retry_at"] = Value::Null;
+    set_operator_detail(run, Some(format!("{error:#}")));
+    true
+}
+
 pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     use model_selection::{FailoverState, FailureKind, NextAction};
+    // Not the model's failure. Whether the call had been sent is unknown here, so no retry.
+    if database_stop(run, error, "failed") {
+        return Ok(());
+    }
     let failure = error.downcast_ref::<provider::ProviderFailure>();
     let kind = failure.map(|e| e.kind).unwrap_or(FailureKind::Protocol);
     let plan: Option<SelectionPlan> = run
@@ -307,6 +370,8 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
 
 /// Start of the error a run carries while a same-model retry of its model call is queued.
 const BOUNDED_RETRY: &str = "Transient provider failure";
+/// Start of the error a run carries while a call the busy app database held up is queued again.
+const DATABASE_RETRY: &str = "App database busy";
 /// Start of the error a run carries while an automatic resume of its model call is queued.
 const AUTO_RESUME: &str = "Provider still failing";
 /// Start of the error a run carries while an offline-client resume of its model call is queued.
@@ -334,11 +399,15 @@ fn usage_fallback_wait(waits: u64) -> u64 {
 /// Clear a queued retry's error once the retried model call answers, so a run that goes on
 /// to complete does not still say it is retrying; the activity's retry row keeps the record.
 pub fn retry_answered(run: &mut Value) {
+    if let Some(fields) = run.as_object_mut() {
+        fields.remove("database_retries");
+    }
     if run["error"].as_str().is_some_and(|error| {
         error.starts_with(BOUNDED_RETRY)
             || error.starts_with(AUTO_RESUME)
             || error.starts_with(OFFLINE_RESUME)
             || error.starts_with(USAGE_RESET)
+            || error.starts_with(DATABASE_RETRY)
     }) {
         run["error"] = Value::Null;
     }
@@ -347,6 +416,13 @@ pub fn retry_answered(run: &mut Value) {
 /// The chat notice for a model that cannot be reached. It names no model, provider or
 /// recovery detail; those go to the operator row below.
 pub const MODEL_UNREACHABLE: &str = "The model is unreachable";
+
+/// The app's own database had no free connection, or stayed locked, for too long.
+pub const DATABASE_BUSY: &str = "The app's own database was too busy to finish this step; \
+     the model is not the problem. Wait a minute, then try again";
+/// The app's own database failed in a way waiting does not fix.
+pub const DATABASE_FAILED: &str = "The app's own database failed on this step; the model is \
+     not the problem";
 
 /// The provider rejected the request because it no longer fits the model's context window.
 pub const CONTEXT_LIMIT: &str = "The conversation no longer fits the model's context window";
@@ -381,8 +457,10 @@ pub fn model_unreachable_guidance(contact: Option<&str>) -> String {
 pub const NEEDS_ADMIN: &str = "This agent needs its administrator's attention";
 
 /// Run errors a chat user can act on, or that name nothing internal, shown as written.
-const USER_ERRORS: [&str; 24] = [
+const USER_ERRORS: [&str; 26] = [
     MODEL_UNREACHABLE,
+    DATABASE_BUSY,
+    DATABASE_FAILED,
     CONTEXT_LIMIT,
     SUMMARY_CONTEXT_LIMIT,
     COMPACTION_REQUIRED,
@@ -425,6 +503,9 @@ pub fn public_error(error: &str) -> &str {
     if error.starts_with(OFFLINE_RESUME) {
         return "No client for this model is connected; the run retries automatically";
     }
+    if error.starts_with(DATABASE_RETRY) {
+        return "The app's database is busy; a retry is scheduled";
+    }
     if error.starts_with(USAGE_RESET) {
         return "The model's usage limit is reached; the run resumes automatically after it resets";
     }
@@ -460,7 +541,10 @@ pub fn operator_detail<'r>(run: &'r Value, error: &str) -> Option<&'r str> {
 
 /// Whether a run error sends the chat user to the agent administrator.
 pub fn needs_admin(error: &str) -> bool {
-    matches!(error, MODEL_UNREACHABLE | PROVIDER_CREDENTIALS) || public_error(error) == NEEDS_ADMIN
+    matches!(
+        error,
+        MODEL_UNREACHABLE | PROVIDER_CREDENTIALS | DATABASE_FAILED
+    ) || public_error(error) == NEEDS_ADMIN
 }
 
 /// Whether a stopped call carries the operator-only model/provider detail row.
@@ -708,6 +792,16 @@ pub fn role_model_failure(
     error: &anyhow::Error,
 ) -> Result<()> {
     let (_, state_field) = role_fields(role)?;
+    // The role's models did nothing wrong: their cursor and retry budget stay as they are. A
+    // failed summary pauses the run, as below.
+    let ended = if role == model_selection::ModelRole::Compaction {
+        "paused"
+    } else {
+        "failed"
+    };
+    if database_stop(run, error, ended) {
+        return Ok(());
+    }
     let mut dispatch = role_dispatch_run(run, role)?;
     model_failure(&mut dispatch, error)?;
     run[state_field] = dispatch["failover_state"].clone();
@@ -825,9 +919,17 @@ pub fn trusted_model_failure<S, D: ModelDiagnostics<S>>(
         None
     };
     let before = cursor(run).as_u64().unwrap_or(0);
+    // The provider is not at fault, so it gets no failure report.
+    let database = webagent_storage::fault::database(error);
+    if database {
+        tracing::error!("Model call stopped by the app's own database: {error:#}");
+    }
     match role {
         Some(role) => role_model_failure(run, role, error)?,
         None => model_failure(run, error)?,
+    }
+    if database {
+        return Ok(());
     }
     let action = if cursor(run).as_u64().unwrap_or(0) > before {
         "backup"
@@ -888,6 +990,96 @@ mod tests {
             "Contact the administrator at ops@example.com."
         );
         assert_eq!(contact_administrator(None), "Contact the administrator.");
+    }
+
+    /// #537: a busy database before a model call is sent queues the call again with a pause, three
+    /// times at most, without using up the call's attempts or the model's own retries; then the
+    /// run stops, resumable, and never says the model is unreachable.
+    #[test]
+    fn a_busy_database_before_the_call_is_waited_out_then_named() {
+        let error = anyhow::Error::from(sqlx::Error::PoolTimedOut);
+        let mut run = json!({"id":"r","status":"running","attempt":1,"uncertain":false});
+        for (index, wait) in DATABASE_WAITS.iter().enumerate() {
+            run["attempt"] = json!(1);
+            let before = now();
+            assert!(retry_busy_database(&mut run, &error, true));
+            assert_eq!(run["status"], "queued");
+            assert_eq!(run["attempt"], 0);
+            assert!(run["provider_retry_at"].as_u64().unwrap() >= before + wait);
+            let item = &run["_activity_items"][index]["item"];
+            assert_eq!(item["type"], "retry_scheduled");
+            assert_eq!(
+                (&item["attempt"], &item["of"]),
+                (&json!(index + 1), &json!(3))
+            );
+            assert_eq!(
+                public_error(run["error"].as_str().unwrap()),
+                "The app's database is busy; a retry is scheduled"
+            );
+        }
+        assert!(run["failover_state"].is_null());
+        assert!(retry_busy_database(&mut run, &error, true));
+        assert_eq!(run["status"], "stopped");
+        assert_eq!(run["error"], DATABASE_BUSY);
+        assert_eq!(run["provider_recovery"]["safe_to_resume"], true);
+        assert!(run["provider_retry_at"].is_null());
+        assert!(operator_detail(&run, DATABASE_BUSY)
+            .unwrap()
+            .contains("pool timed out"));
+        // A resumed run has its retries back, and an answered call clears both.
+        assert!(retry_busy_database(&mut run, &error, false));
+        assert_eq!(
+            (&run["status"], &run["database_retries"]),
+            (&json!("queued"), &json!(1))
+        );
+        retry_answered(&mut run);
+        assert!(run["error"].is_null() && run.get("database_retries").is_none());
+    }
+
+    /// Only a shortage is retried, and never while a tool call's outcome is uncertain.
+    #[test]
+    fn other_failures_before_the_call_are_left_to_the_model_policy() {
+        let run = json!({"id":"r","status":"running","attempt":1});
+        for error in [
+            anyhow::Error::from(sqlx::Error::PoolClosed),
+            anyhow!("Pinned model selection mismatch"),
+        ] {
+            let mut left = run.clone();
+            assert!(!retry_busy_database(&mut left, &error, true));
+            assert_eq!(left, run);
+        }
+        let mut uncertain = json!({"id":"r","status":"running","attempt":1,"uncertain":true});
+        let busy = anyhow::Error::from(sqlx::Error::PoolTimedOut);
+        assert!(!retry_busy_database(&mut uncertain, &busy, true));
+        assert_eq!(uncertain["attempt"], 1);
+    }
+
+    /// #537: a database failure where the call may have been sent ends the run without a retry
+    /// and is named as the database's, for the chat's own model and for a role's.
+    #[test]
+    fn a_database_failure_during_a_model_call_never_blames_the_model() {
+        let busy = anyhow::Error::from(sqlx::Error::PoolTimedOut);
+        let mut run = json!({"id":"r","status":"running","attempt":1});
+        model_failure(&mut run, &busy).unwrap();
+        assert_eq!(
+            (&run["status"], &run["error"]),
+            (&json!("failed"), &json!(DATABASE_BUSY))
+        );
+        assert!(run["_activity_items"].is_null() && run["last_model_error"].is_null());
+        assert_eq!(public_error(DATABASE_BUSY), DATABASE_BUSY);
+        assert!(!needs_admin(DATABASE_BUSY));
+        let mut broken = json!({"id":"r","status":"running","attempt":1});
+        model_failure(&mut broken, &sqlx::Error::PoolClosed.into()).unwrap();
+        assert_eq!(broken["error"], DATABASE_FAILED);
+        assert!(needs_admin(DATABASE_FAILED));
+        let mut fold = compaction_run();
+        let cursor = fold["compaction_failover_state"].clone();
+        role_model_failure(&mut fold, model_selection::ModelRole::Compaction, &busy).unwrap();
+        assert_eq!(
+            (&fold["status"], &fold["error"]),
+            (&json!("paused"), &json!(DATABASE_BUSY))
+        );
+        assert_eq!(fold["compaction_failover_state"], cursor);
     }
 
     /// A run with a Compaction plan of two models, pinned as admission pins it.

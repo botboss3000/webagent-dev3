@@ -14,6 +14,7 @@ pub mod compression;
 pub mod dictionary;
 pub mod dispatch_work;
 pub mod docs;
+pub mod fault;
 pub mod held_writes;
 pub mod migration;
 pub mod pool;

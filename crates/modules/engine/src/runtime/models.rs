@@ -19,7 +19,10 @@ pub trait ModelRecords: Records + AgentMetadata + RuntimeStorage {
 }
 /// Original Modules admission binding, rechecked at the same call points as root orchestration.
 pub trait ModuleAuthority: Sync {
-    fn binding_valid<'a>(&'a self, run: &'a Value) -> impl Future<Output = bool> + Send + 'a;
+    fn binding_valid<'a>(
+        &'a self,
+        run: &'a Value,
+    ) -> impl Future<Output = Result<bool>> + Send + 'a;
 }
 pub struct ModelServices<'a, S: ModelRecords, M, Q> {
     store: &'a S,
@@ -91,7 +94,7 @@ impl<'a, S: ModelRecords, M: ModuleAuthority, Q: SessionAuthority> ModelServices
             .await
     }
     pub async fn run_candidate(&self, run: &Value) -> Result<Option<Candidate>> {
-        if !self.modules.binding_valid(run).await {
+        if !self.modules.binding_valid(run).await? {
             return Err(anyhow!("Module admission revoked"));
         }
         self.models_runtime()
@@ -99,7 +102,7 @@ impl<'a, S: ModelRecords, M: ModuleAuthority, Q: SessionAuthority> ModelServices
             .await
     }
     pub async fn tokens_for(&self, selection: &ProviderSelection, run: &Value) -> Result<Value> {
-        if !self.modules.binding_valid(run).await {
+        if !self.modules.binding_valid(run).await? {
             return Err(anyhow!("Module admission revoked"));
         }
         self.models_runtime()
@@ -114,7 +117,10 @@ impl<'a, S: ModelRecords, M: ModuleAuthority, Q: SessionAuthority> ModelServices
 /// Short-lived adapters bind each existing authority call to the Runtime's current Store scope.
 pub struct ModuleView<'a, M, S>(pub &'a M, pub &'a S);
 impl<S: Sync, M: super::ports::ModuleBindings<S>> ModuleAuthority for ModuleView<'_, M, S> {
-    fn binding_valid<'a>(&'a self, run: &'a Value) -> impl Future<Output = bool> + Send + 'a {
+    fn binding_valid<'a>(
+        &'a self,
+        run: &'a Value,
+    ) -> impl Future<Output = Result<bool>> + Send + 'a {
         self.0.binding_valid(self.1, run)
     }
 }

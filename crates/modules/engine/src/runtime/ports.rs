@@ -180,11 +180,12 @@ pub trait NativePolicy: Clone + Send + Sync + 'static {}
 
 /// Modules retains its current admission and package lease authority.
 pub trait ModuleBindings<S>: Clone + Send + Sync + 'static {
+    /// An error is a failed read, never a revoked binding.
     fn binding_valid<'a>(
         &'a self,
         store: &'a S,
         run: &'a Value,
-    ) -> impl Future<Output = bool> + Send + 'a;
+    ) -> impl Future<Output = Result<bool>> + Send + 'a;
     fn binding_lease<'a>(
         &'a self,
         store: &'a S,

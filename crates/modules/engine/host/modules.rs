@@ -7,8 +7,8 @@ impl webagent_engine::runtime::ports::ModuleBindings<crate::store::Store> for Mo
         &'a self,
         store: &'a crate::store::Store,
         run: &'a Value,
-    ) -> impl std::future::Future<Output = bool> + Send + 'a {
-        crate::modules::binding_valid_store(store, run)
+    ) -> impl std::future::Future<Output = anyhow::Result<bool>> + Send + 'a {
+        webagent_app_models::binding_checked(store, run)
     }
     fn binding_lease<'a>(
         &'a self,

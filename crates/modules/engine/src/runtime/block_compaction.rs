@@ -39,6 +39,8 @@ pub(super) struct BlockAttempt {
     pub input_bytes: usize,
     pub response: Result<Value, String>,
     pub summary: Option<String>,
+    /// Set when the app's own database failed the call: no model is to blame.
+    pub database: Option<anyhow::Error>,
 }
 
 /// What the fold needs to size and render its blocks.
@@ -323,7 +325,13 @@ impl<
                 .ok()
                 .and_then(background_compaction::summary_text)
                 .filter(|text| !text.trim().is_empty());
+            let mut database = None;
             let response = match (response, &summary) {
+                (Err(error), _) if webagent_storage::fault::database(&error) => {
+                    let text = error.to_string();
+                    database = Some(error);
+                    Err(text)
+                }
                 (Ok(value), Some(_)) => Ok(value),
                 (Ok(_), None) => Err("The summary was empty or called a tool".to_owned()),
                 (Err(error), _) => Err(error.to_string()),
@@ -339,8 +347,10 @@ impl<
                 input_bytes: prompt.len(),
                 response,
                 summary: summary.clone(),
+                database,
             });
-            if summary.is_some() {
+            // Another model would meet the same database.
+            if summary.is_some() || attempts.last().is_some_and(|a| a.database.is_some()) {
                 return (attempts, summary);
             }
         }

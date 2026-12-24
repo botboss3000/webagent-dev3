@@ -65,7 +65,11 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             .ok_or_else(|| anyhow!("Connect your ChatGPT subscription first"))?;
         if tokens["expires_at"].as_f64().unwrap_or(0.) < now() as f64 + 60. {
             tokens = self.provider.refresh(&tokens).await?;
-            db.put(reference, &tokens).await?;
+            // Told apart from a failed read (see `tokens_for`): the provider already replaced the
+            // old sign-in, so this must not be repeated.
+            db.put(reference, &tokens)
+                .await
+                .map_err(|error| anyhow!("The refreshed sign-in was not saved: {error}"))?;
         }
         Ok(tokens)
     }
@@ -115,7 +119,11 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             .map(|c| c.credential_ref.as_str())
             .unwrap_or("provider_tokens");
         if selection.provider == provider::ProviderId::OpenaiSubscription {
-            self.tokens_at(&owner, reference).await.map_err(|_| {
+            self.tokens_at(&owner, reference).await.map_err(|error| {
+                // The app could not read the stored sign-in; the sign-in itself may be fine.
+                if error.chain().any(|cause| cause.is::<sqlx::Error>()) {
+                    return error;
+                }
                 provider::typed_failure(
                     model_selection::FailureKind::InvalidCredentials,
                     false,

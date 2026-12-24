@@ -566,6 +566,7 @@ mod compaction_usage_tests {
                 input_bytes: 0,
                 response,
                 summary: None,
+                database: None,
             };
         let usage = summed_usage(&[
             attempt(Ok(
@@ -5199,13 +5200,18 @@ impl<
                             app.save(&mut run).await?;
                             return Ok(());
                         }
-                        let (attempts, summary) = match outcome {
+                        let mut database = None;
+                        let (mut attempts, summary) = match outcome {
                             Ok(value) => value,
                             Err(error) => (Vec::new(), {
                                 run["error"] = json!(error.to_string());
+                                database = Some(error);
                                 None
                             }),
                         };
+                        if let Some(error) = attempts.iter_mut().find_map(|a| a.database.take()) {
+                            database = Some(error);
+                        }
                         // One call and one result row per block call, with its position.
                         for (index, attempt) in attempts.iter().enumerate() {
                             let step = format!("{compaction_step}-{}", index + 1);
@@ -5252,6 +5258,10 @@ impl<
                                  try again",
                                 super::failure::COMPACTION_FAILED
                             ));
+                            // The app's own database is named instead of the models.
+                            if let Some(error) = &database {
+                                super::failure::database_stop(&mut run, error, "paused");
+                            }
                             app.save(&mut run).await?;
                             return Ok(());
                         }
@@ -5392,11 +5402,14 @@ impl<
                                     &compaction_step,
                                     json!({"error": error.to_string()}),
                                 );
-                                app.trusted_model_failure(
-                                    &mut run,
-                                    &error,
-                                    Some(ModelRole::Compaction),
-                                )?;
+                                // Nothing was sent yet, so a busy database is waited out.
+                                if !super::failure::retry_busy_database(&mut run, &error, false) {
+                                    app.trusted_model_failure(
+                                        &mut run,
+                                        &error,
+                                        Some(ModelRole::Compaction),
+                                    )?;
+                                }
                                 app.save(&mut run).await?;
                             }
                             return Ok(());
@@ -6176,7 +6189,10 @@ impl<
                         let _guard = app.step_hold(&id).await;
                         let mut run = app.run(&id).await?;
                         if run["generation"] == generation && status(&run) == "running" {
-                            app.trusted_model_failure(&mut run, &error, None)?;
+                            // Nothing was sent yet, so a busy database is waited out.
+                            if !super::failure::retry_busy_database(&mut run, &error, true) {
+                                app.trusted_model_failure(&mut run, &error, None)?;
+                            }
                             app.save(&mut run).await?;
                         }
                         drop(_guard);

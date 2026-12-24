@@ -120,58 +120,57 @@ pub fn binding_valid_store<'a>(
     store: &'a Store,
     run: &'a Value,
 ) -> impl Future<Output = bool> + Send + 'a {
+    webagent_boundary::future(async move { binding_valid_body(store, run).await.unwrap_or(false) })
+}
+/// [`binding_valid_store`], keeping a failed read apart from a revoked binding.
+pub fn binding_checked<'a>(
+    store: &'a Store,
+    run: &'a Value,
+) -> impl Future<Output = Result<bool>> + Send + 'a {
     webagent_boundary::future(binding_valid_body(store, run))
 }
-async fn binding_valid_body(store: &Store, run: &Value) -> bool {
+async fn binding_valid_body(store: &Store, run: &Value) -> Result<bool> {
     let binding = &run["module_binding"];
     if binding.is_null() {
-        return true;
+        return Ok(true);
     }
     if binding["id"] == "automation" {
         let aid = binding["automation_id"].as_str().unwrap_or("");
         if aid.starts_with("main-notes-review-") || aid.starts_with("main-notes-action-") {
             let Some(agent) = run["agent_id"].as_str() else {
-                return false;
+                return Ok(false);
             };
-            let Ok(store) = store.for_agent(agent).await else {
-                return false;
-            };
-            let Ok(notes) = store.main_chat_state().await else {
-                return false;
-            };
+            let store = store.for_agent(agent).await?;
+            let notes = store.main_chat_state().await?;
             if notes["session_id"] != run["session_id"] {
-                return false;
+                return Ok(false);
             }
             if notes["settings"]["enabled"] != true {
-                return false;
+                return Ok(false);
             }
             if aid.starts_with("main-notes-action-") {
-                let definition = store
-                    .module_state("automation")
-                    .await
-                    .ok()
-                    .map(|s| s["state"]["definitions"][aid].clone())
-                    .unwrap_or(Value::Null);
+                let definition =
+                    store.module_state("automation").await?["state"]["definitions"][aid].clone();
                 let current =
                     webagent_chat::main_chat::scheduled_entry_current(&notes, aid, &definition);
                 // A completed action may publish its final model reply. A further
                 // tool dispatch has a pending call and still fails this live fence.
                 if !current && !(run["phase"] == "model" && run["pending"].is_null()) {
-                    return false;
+                    return Ok(false);
                 }
             }
         }
     }
     let Some(id) = binding["id"].as_str() else {
-        return false;
+        return Ok(false);
     };
-    webagent_extensions_registry::generation(id).is_ok_and(|g| binding["generation"] == g)
-        && store
-            .get(&format!("module_install:{id}"))
-            .await
-            .ok()
-            .flatten()
-            .is_some_and(|v| v["enabled"] == true && v["generation"] == binding["generation"])
+    Ok(
+        webagent_extensions_registry::generation(id).is_ok_and(|g| binding["generation"] == g)
+            && store
+                .get(&format!("module_install:{id}"))
+                .await?
+                .is_some_and(|v| v["enabled"] == true && v["generation"] == binding["generation"]),
+    )
 }
 
 /// Model methods of `App`.
@@ -279,7 +278,7 @@ async fn run_model_authorized(app: &App, run: &Value) -> bool {
     }
 }
 async fn run_candidate(app: &App, run: &Value) -> Result<Option<Candidate>> {
-    if !binding_valid_body(&app.store, run).await {
+    if !binding_valid_body(&app.store, run).await? {
         return Err(anyhow!("Module admission revoked"));
     }
     app.models_runtime()
@@ -287,7 +286,7 @@ async fn run_candidate(app: &App, run: &Value) -> Result<Option<Candidate>> {
         .await
 }
 async fn tokens_for(app: &App, selection: &ProviderSelection, run: &Value) -> Result<Value> {
-    if !binding_valid_body(&app.store, run).await {
+    if !binding_valid_body(&app.store, run).await? {
         return Err(anyhow!("Module admission revoked"));
     }
     app.models_runtime()

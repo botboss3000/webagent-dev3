@@ -39,10 +39,16 @@ test('a non-administrator sees a retrying run as an unreachable model, a plain q
     const text = () => document.querySelector('.chat-activity-text').textContent;
     progress.update([{ id: 'r1', session_id: 's1', status: 'queued', error: 'The model is unreachable' }]);
     const retrying = text();
+    progress.update([{ id: 'r3', session_id: 's1', status: 'queued', error: "The app's database is busy; a retry is scheduled" }]);
+    const database = text();
+    progress.update([{ id: 'r4', session_id: 's1', status: 'queued', error: "The app's database is busy; a retry is scheduled", provider_retry_at: Math.floor(Date.now() / 1000) + 65 }]);
+    const countdown = text();
     progress.update([{ id: 'r2', session_id: 's1', status: 'queued', error: null }]);
-    return { retrying, queued: text() };
+    return { retrying, database, countdown, queued: text() };
   });
   assert.equal(label.retrying, 'The model is unreachable; retrying…');
+  assert.match(label.countdown, /^App database busy; retrying in 1:0\d$/);
+  assert.equal(label.database, "The app's database is busy; retrying…");
   assert.equal(label.queued, 'Waiting for the agent - your reply will start soon');
   await page.close();
 });
