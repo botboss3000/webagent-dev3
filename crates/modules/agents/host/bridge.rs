@@ -185,8 +185,20 @@ impl webagent_agents::service::Effects for Bridge<'_> {
         }
         Ok(found)
     }
-    /// Each step is idempotent, so a failed erase leaves an archived agent that can be retried.
-    async fn erase(&self, agent: &str, chats: &[AccountChats]) -> Result<()> {
+    async fn begin_deletion(&self, agent: &str) -> Result<()> {
+        crate::agent_storage::mark_deletion(&self.app.store.root, agent)
+    }
+    fn deletion_begun(&self, agent: &str) -> bool {
+        crate::agent_storage::deletion_marked(&self.app.store.root, agent)
+    }
+    async fn remove_files(&self, agent: &str) {
+        if let Err(error) = self.app.store.remove_agent_files(agent).await {
+            tracing::warn!(%error, "Files of a deleted agent left for the next start");
+        }
+    }
+    /// Each chat is erased in one transaction, so a failure leaves an archived agent whose
+    /// deletion can be retried.
+    async fn erase_chats(&self, agent: &str, chats: &[AccountChats]) -> Result<()> {
         let store = &self.app.store;
         for account in chats {
             let Some(caller) = existing_account(store, &account.user).await? else {
@@ -201,6 +213,11 @@ impl webagent_agents::service::Effects for Bridge<'_> {
         let owner = self.identity["_user_id"].as_str().unwrap_or("");
         let owned = store.for_user(owner).await?;
         owned.remove_agent_guest_archives(agent).await?;
+        Ok(())
+    }
+    /// Each step is idempotent, so a failed erase leaves an archived agent that can be retried.
+    async fn erase(&self, agent: &str) -> Result<()> {
+        let store = &self.app.store;
         store.shared_schema().await?;
         // Read-then-write: take the write lock first, so a concurrent writer makes this wait
         // (busy_timeout) instead of failing with 'database is locked'.

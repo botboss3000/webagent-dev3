@@ -19,8 +19,6 @@ pub use webagent_chat::session::{
 };
 
 /// Which sessions a permanent deletion accepts.
-/// Deleted sessions purged at most per deletion request.
-const PURGE_BATCH: usize = 20;
 
 /// Per-session documents keyed `{prefix}:{sid}` that go with their session.
 const SESSION_OWNED_PREFIXES: [&str; 15] = [
@@ -507,8 +505,9 @@ impl ChatSessionStoreExt for Store {
     /// Purge what is left of sessions deleted at least `retention_days` ago (their tombstone,
     /// delete receipts, Main Notes and any per-session record the erase left), at most
     /// `limit` sessions per call. Deleted sessions can never be opened or restored ("Delete
-    /// permanently"); archived and active ones are never touched. Driven by the account's own
-    /// session lifecycle requests, not by a timer. Returns how many sessions were purged.
+    /// permanently"); archived and active ones are never touched. Nothing
+    /// calls it at present: it never ran on a real account before 2026-12-24 (#599), so
+    /// starting it needs a decision about the records it would remove. Returns how many sessions were purged.
     async fn purge_deleted_sessions(&self, retention_days: u64, limit: usize) -> Result<usize> {
         let Some(facts) = self.session_facts().await else {
             return Ok(0);
@@ -1035,7 +1034,7 @@ impl ChatSessionStoreExt for Store {
         if let Err(message) = validation.validate() {
             return Ok(SessionPatchOutcome::Invalid(message));
         }
-        let _guard = self.context_gate.write().await;
+        let guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
         let key = format!("session:{sid}");
         let receipt_key = format!("receipt:session:delete:{sid}:{}", body.client_request_id);
@@ -1305,31 +1304,18 @@ impl ChatSessionStoreExt for Store {
         )
         .await?;
         tx.commit().await?;
+        self.context_cache
+            .lock()
+            .unwrap()
+            .invalidate(&self.context_cache_key(sid));
+        // The gate is not re-entrant: nothing below may run under it (#599).
+        drop(guard);
         // Its runs' slots go back now; with their records gone, only the left-behind release
         // (after its wait) could find them, and until then they hold places in every line.
         if let Err(error) = self.release_session_slots(sid).await {
             tracing::warn!(%error, "Run slots of a deleted chat not given back");
         }
         self.remove_blobs(removed.iter().filter_map(|k| k.strip_prefix("attachment:")));
-        removed.push(key);
-        // The account's own deletion is the moment to purge sessions deleted long ago
-        // (no timer visits accounts for it). A failure leaves them for the next deletion.
-        let retention =
-            webagent_storage::settings::read_settings(&self.root).and_then(|settings| {
-                webagent_storage::settings::deleted_session_retention_days(&settings)
-            });
-        match retention {
-            Ok(days) => {
-                if let Err(error) = self.purge_deleted_sessions(days, PURGE_BATCH).await {
-                    tracing::warn!(%error, "Purge of deleted sessions deferred");
-                }
-            }
-            Err(error) => tracing::warn!(%error, "Deleted-session retention unreadable; no purge"),
-        }
-        self.context_cache
-            .lock()
-            .unwrap()
-            .invalidate(&self.context_cache_key(sid));
         Ok(SessionPatchOutcome::Saved(result))
     }
     /// Read one session's public metadata.

@@ -4,10 +4,10 @@
 //! agent is reused (T1); a whole document is read with one statement (T2). Each test has the
 //! refused or changed side next to the allowed side, and "another process" is a second
 //! `Store` over the same files, whose kept copies are its own.
-use crate::agent_storage::AgentStorageStoreExt;
-use crate::store::session::ChatSessionStoreExt;
 use super::session::SessionLifecycle;
 use super::*;
+use crate::agent_storage::AgentStorageStoreExt;
+use crate::store::session::ChatSessionStoreExt;
 use webagent_storage::revisions::document_counter;
 
 async fn fixture() -> (tempfile::TempDir, Store, Store) {
@@ -327,6 +327,7 @@ async fn a_store_scoped_to_an_agent_is_reused_only_for_that_agent() {
         .await
         .unwrap();
     store.unregister_agent(id).await.unwrap();
+    store.remove_agent_files(id).await.unwrap();
     assert!(scoped.for_agent(id).await.is_err(), "deleted agent refused");
 }
 

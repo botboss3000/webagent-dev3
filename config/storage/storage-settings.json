@@ -12,7 +12,7 @@
     "connect_wait_ms": 5000
   },
   "deleted_sessions": {
-    "_instructions": "retention_days: how long the records a permanently deleted chat leaves behind (its deletion marker, delete receipts and Main Notes) are kept before they are purged (at least 1). A deleted chat can never be opened or restored; the wait only keeps a repeated delete request answering as before. The purge runs when the same account deletes another chat. Read on each deletion.",
+    "_instructions": "retention_days: how long the records a permanently deleted chat leaves behind (its deletion marker, delete receipts and Main Notes) are kept before they are purged (at least 1). A deleted chat can never be opened or restored; the wait only keeps a repeated delete request answering as before. The purge is off at present: it never ran on a real account before 2026-12-24 (issue #599), and starting it would remove the records kept until then, so this value has no effect.",
     "retention_days": 30
   },
   "kept_copies": {

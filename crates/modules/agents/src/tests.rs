@@ -28,6 +28,8 @@ struct Fixture {
     fail_receipt: AtomicBool,
     pool_reads: AtomicUsize,
     stopped_runs: AtomicUsize,
+    erase_hangs: AtomicBool,
+    deleting: AtomicBool,
     events: Mutex<Vec<Value>>,
     gate: webagent_gate::Gate,
 }
@@ -166,7 +168,25 @@ impl Effects for Fixture {
     async fn stop_chats(&self, _agent: &str) -> Result<Vec<AccountChats>> {
         Ok(Vec::new())
     }
-    async fn erase(&self, _agent: &str, _chats: &[AccountChats]) -> Result<()> {
+    async fn begin_deletion(&self, _agent: &str) -> Result<()> {
+        self.deleting.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+    fn deletion_begun(&self, _agent: &str) -> bool {
+        self.deleting.load(Ordering::SeqCst)
+    }
+    async fn remove_files(&self, _agent: &str) {
+        drop(self.gate.lock().await);
+    }
+    async fn erase_chats(&self, _agent: &str, _chats: &[AccountChats]) -> Result<()> {
+        // Waits for ever when the caller holds the gate.
+        drop(self.gate.lock().await);
+        Ok(())
+    }
+    async fn erase(&self, _agent: &str) -> Result<()> {
+        if self.erase_hangs.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         Ok(())
     }
     fn remove_folders(&self, _chats: Vec<AccountChats>) {}
@@ -211,6 +231,8 @@ impl Fixture {
             fail_receipt: AtomicBool::new(false),
             pool_reads: AtomicUsize::new(0),
             stopped_runs: AtomicUsize::new(0),
+            erase_hangs: AtomicBool::new(false),
+            deleting: AtomicBool::new(false),
             events: Mutex::new(Vec::new()),
             gate: webagent_gate::Gate::new(),
         };
@@ -541,6 +563,43 @@ async fn archive_status(f: &Fixture, id: &str) -> Value {
         .status()
         .await
         .unwrap()
+}
+/// #599: the chats are erased without the gate, and an erase that hangs gives the gate back and
+/// leaves the archived agent for another try.
+#[tokio::test]
+async fn deleting_an_agent_holds_the_gate_only_briefly() {
+    let wait = std::time::Duration::from_secs(20);
+    let f = Fixture::new().await;
+    let id = f.service().create(&request(), 2).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let revision = archive_status(&f, &id).await["revision"].as_u64().unwrap();
+    f.service().set_archived(&id, revision, true).await.unwrap();
+    f.erase_hangs.store(true, Ordering::SeqCst);
+    let service = f.service();
+    let error = tokio::time::timeout(wait, service.delete(&id, revision + 1))
+        .await
+        .expect("the deletion gives up")
+        .unwrap_err();
+    assert!(error.to_string().contains("try again"), "{error}");
+    drop(
+        tokio::time::timeout(wait, f.gate.lock())
+            .await
+            .expect("the gate is free again"),
+    );
+    // Its chats are gone, so it cannot come back to life; only the deletion goes on.
+    let refused = service
+        .set_archived(&id, revision + 1, false)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.to_string(), crate::service::DELETION_BEGUN);
+    f.erase_hangs.store(false, Ordering::SeqCst);
+    let deleted = tokio::time::timeout(wait, service.delete(&id, revision + 1))
+        .await
+        .expect("the retry ends")
+        .unwrap();
+    assert_eq!(deleted["deleted"], true);
 }
 #[tokio::test]
 async fn archive_hides_stops_runs_unarchives_and_never_lifts_a_disable() {

@@ -3,10 +3,10 @@ use crate::{
     repository::{RecordCodec, Repository},
     IdentityUpdate, NewAgent,
 };
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
-use std::future::Future;
+use std::{future::Future, time::Duration};
 use webagent_access::{Principal, Relationship, Role};
 
 /// Account reload, authorization and membership remain Access-owned operations.
@@ -75,17 +75,38 @@ pub trait Effects: Sync {
         &'a self,
         agent: &'a str,
     ) -> impl Future<Output = Result<Vec<AccountChats>>> + Send + 'a;
-    /// Erase the chats [`Effects::stop_chats`] found, and every catalog reference, registration
-    /// and file of the agent.
-    fn erase<'a>(
+    /// Record that the agent's deletion has begun. The record outlives a restart: from then on
+    /// the agent can only be deleted, so its chats are never erased under a live agent.
+    fn begin_deletion<'a>(&'a self, agent: &'a str)
+        -> impl Future<Output = Result<()>> + Send + 'a;
+    /// Whether [`Effects::begin_deletion`] was recorded for the agent.
+    fn deletion_begun(&self, agent: &str) -> bool;
+    /// Erase the chats [`Effects::stop_chats`] found and the owner's guest archive for the
+    /// agent. Called without the gate: each chat waits for its account's own locks.
+    fn erase_chats<'a>(
         &'a self,
         agent: &'a str,
         chats: &'a [AccountChats],
     ) -> impl Future<Output = Result<()>> + Send + 'a;
+    /// Erase every catalog reference and, last, the registration of the agent. Called under
+    /// the gate; dropping it part-way must leave an agent whose deletion can be retried.
+    fn erase<'a>(&'a self, agent: &'a str) -> impl Future<Output = Result<()>> + Send + 'a;
+    /// Remove the files of an agent whose registration is gone. Called without the gate; what a
+    /// failure leaves, a start of the app removes.
+    fn remove_files<'a>(&'a self, agent: &'a str) -> impl Future<Output = ()> + Send + 'a;
     /// Remove the workspaces and browser folders of erased chats in the background; a start of
     /// the app removes what is left.
     fn remove_folders(&self, chats: Vec<AccountChats>);
 }
+
+/// Refusal of any other change once an agent's deletion has begun.
+pub const DELETION_BEGUN: &str =
+    "The deletion of this agent has begun; delete it again to finish it";
+
+const ERASE_TIMEOUT: &str = "Deleting the agent took too long; try again";
+
+/// The longest one step of an agent's deletion may hold the application gate.
+const ERASE_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 20 });
 
 /// One account that has chats with an agent, and those chats.
 pub struct AccountChats {
@@ -202,6 +223,7 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
         let _guard = self.gate.lock().await;
         self.authorize(agent, true).await?;
         self.access.status_authority(agent).await?;
+        self.not_deleting(agent)?;
         let pool = self.storage.agent_pool(agent).await?;
         let value = Repository::new(&pool, agent, self.storage)?
             .set_status(expected, status)
@@ -239,6 +261,7 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
         if rights["owner_id"] != self.principal().await?.user_id.as_str() {
             bail!("Only the agent owner can archive it");
         }
+        self.not_deleting(agent)?;
         let pool = self.storage.agent_pool(agent).await?;
         let mut value = Repository::new(&pool, agent, self.storage)?
             .set_archived(expected, archived)
@@ -266,14 +289,39 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
         // An archived agent starts no work and gets no new chat, so what is found and stopped
         // here is complete while its revision stands (checked again under the gate).
         let chats = self.effects.stop_chats(agent).await?;
-        let _guard = self.gate.lock().await;
-        self.deletable(agent, expected).await?;
-        self.effects.erase(agent, &chats).await?;
+        {
+            let _guard = self.gate.lock().await;
+            // The whole application waits for this gate, so each step may hold it only briefly.
+            tokio::time::timeout(ERASE_LIMIT, async {
+                self.deletable(agent, expected).await?;
+                self.effects.begin_deletion(agent).await
+            })
+            .await
+            .map_err(|_| anyhow!(ERASE_TIMEOUT))??;
+        }
+        self.effects.erase_chats(agent, &chats).await?;
+        {
+            let _guard = self.gate.lock().await;
+            tokio::time::timeout(ERASE_LIMIT, async {
+                self.deletable(agent, expected).await?;
+                self.effects.erase(agent).await
+            })
+            .await
+            .map_err(|_| anyhow!(ERASE_TIMEOUT))??;
+        }
+        self.effects.remove_files(agent).await;
         self.effects.remove_folders(chats);
         let deleted =
             json!({"agent_id":agent,"status":"deleted","revision":expected.saturating_add(1)});
         self.effects.status_event(&deleted).await?;
         Ok(json!({"agent_id":agent,"deleted":true}))
+    }
+    /// The agent's deletion has not begun (called under the gate).
+    fn not_deleting(&self, agent: &str) -> Result<()> {
+        if self.effects.deletion_begun(agent) {
+            bail!("{DELETION_BEGUN}");
+        }
+        Ok(())
     }
     /// The caller owns `agent`, and it is archived at revision `expected`.
     async fn deletable(&self, agent: &str, expected: u64) -> Result<()> {

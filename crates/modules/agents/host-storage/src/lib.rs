@@ -343,6 +343,68 @@ mod notes_key_tests {
     }
 }
 
+/// File in an agent's folder that says its deletion has begun.
+const DELETING: &str = ".deleting";
+
+/// Record durably that the deletion of agent `id` has begun.
+pub fn mark_deletion(root: &Path, id: &str) -> Result<()> {
+    if id == "shared_default" || !access::valid_agent_id(id) {
+        bail!("Invalid agent identity");
+    }
+    std::fs::File::create(root.join("agent_data").join(id).join(DELETING))?.sync_all()?;
+    Ok(())
+}
+/// Whether [`mark_deletion`] was recorded for agent `id`.
+pub fn deletion_marked(root: &Path, id: &str) -> bool {
+    access::valid_agent_id(id) && root.join("agent_data").join(id).join(DELETING).is_file()
+}
+/// Remove an agent's folder, its mark last, so a cut-off removal is finished at a later start.
+fn remove_marked_folder(folder: &Path) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name() == DELETING {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    std::fs::remove_dir_all(folder)
+}
+
+/// Remove the folders of agents whose deletion was cut off after their registration went:
+/// marked and no longer registered. Any other folder is left alone.
+async fn finish_agent_deletions(app_pool: &SqlitePool, root: &Path) -> Result<()> {
+    let Ok(entries) = std::fs::read_dir(root.join("agent_data")) else {
+        return Ok(());
+    };
+    for folder in entries.flatten().map(|entry| entry.path()) {
+        let Some(id) = folder.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if id == "shared_default" || !access::valid_agent_id(id) || !folder.join(DELETING).is_file()
+        {
+            continue;
+        }
+        let registered: Option<String> =
+            sqlx::query_scalar("SELECT id FROM agent_directory WHERE id=?")
+                .bind(id)
+                .fetch_optional(app_pool)
+                .await?;
+        if registered.is_none() {
+            // Best effort: a failure leaves the folder for the next start.
+            let _ = remove_marked_folder(&folder);
+        }
+    }
+    Ok(())
+}
+
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
 #[allow(async_fn_in_trait)]
@@ -350,9 +412,12 @@ pub trait AgentStorageStoreExt {
     async fn migrate_agent_storage(&self, root: &Path) -> Result<()>;
     async fn register_agent(&self, id: &str, owner: &str) -> Result<()>;
     async fn unregister_agent(&self, id: &str) -> Result<()>;
+    /// Remove the files of an agent [`Self::unregister_agent`] took out of the directory.
+    async fn remove_agent_files(&self, id: &str) -> Result<()>;
 }
 impl AgentStorageStoreExt for Store {
     async fn migrate_agent_storage(&self, root: &Path) -> Result<()> {
+        finish_agent_deletions(&self.app_pool, root).await?;
         self.ensure_default_agent_directory().await?;
         let rows = sqlx::query("SELECT id FROM agents WHERE id<>'shared_default' ORDER BY id")
             .fetch_all(&self.agent_pool)
@@ -507,18 +572,25 @@ impl AgentStorageStoreExt for Store {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        Ok(())
+    }
+    async fn remove_agent_files(&self, id: &str) -> Result<()> {
+        if id == "shared_default" || !access::valid_agent_id(id) {
+            bail!("Invalid agent identity");
+        }
         let pool = self.agent_states.write().await.remove(id);
         if let Some(pool) = pool {
-            pool.close().await;
+            // A handle still in use elsewhere must not stall the deletion; an open file
+            // outlives its removed name.
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), pool.close()).await;
         }
         self.agent_keys
             .write()
             .map_err(|_| anyhow!("Agent key registry unavailable"))?
             .remove(id);
-        match std::fs::remove_dir_all(self.root.join("agent_data").join(id)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
-        }
+        Ok(remove_marked_folder(
+            &self.root.join("agent_data").join(id),
+        )?)
     }
 }
 
@@ -526,6 +598,51 @@ impl AgentStorageStoreExt for Store {
 mod tests {
     use super::*;
     use webagent_store_host::session::MainNotesStoreExt;
+    /// #599: a deletion cut off after the registration went is finished at the next start; a
+    /// registered agent with a mark and an unmarked folder stay.
+    #[tokio::test]
+    async fn a_start_finishes_a_cut_off_agent_deletion() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        let folder = |id: &str| dir.path().join("agent_data").join(id);
+        for id in ["agent_cut", "agent_kept", "agent_unmarked"] {
+            std::fs::create_dir_all(folder(id)).unwrap();
+        }
+        for id in ["agent_cut", "agent_kept"] {
+            std::fs::write(folder(id).join(DELETING), b"").unwrap();
+        }
+        sqlx::query("INSERT INTO agent_directory(id,owner_id) VALUES('agent_kept','admin')")
+            .execute(&store.app_pool)
+            .await
+            .unwrap();
+        finish_agent_deletions(&store.app_pool, dir.path())
+            .await
+            .unwrap();
+        assert!(!folder("agent_cut").exists());
+        assert!(folder("agent_kept").exists());
+        assert!(folder("agent_unmarked").exists());
+    }
+    /// #599: a connection of the agent still in use does not stall its deletion.
+    #[tokio::test]
+    async fn removing_files_does_not_wait_for_a_connection_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        let pool = open_agent_pool(dir.path(), "agent_busy").await.unwrap();
+        let _busy = pool.acquire().await.unwrap();
+        store
+            .agent_states
+            .write()
+            .await
+            .insert("agent_busy".into(), pool.clone());
+        tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            store.remove_agent_files("agent_busy"),
+        )
+        .await
+        .expect("the deletion ends")
+        .unwrap();
+        assert!(!dir.path().join("agent_data/agent_busy").exists());
+    }
     #[tokio::test]
     async fn split_preserves_source_and_reopens_with_matching_records() {
         let dir = tempfile::tempdir().unwrap();

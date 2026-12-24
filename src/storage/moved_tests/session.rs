@@ -254,6 +254,48 @@ mod tests {
         assert_eq!(store.get("session:z").await.unwrap().unwrap()["id"], "z");
     }
 
+    /// #599: deleting a chat of an account that has a chat deleted longer ago than the
+    /// retention time ends (it used to wait for the lock it held itself), and that older
+    /// chat's leftovers stay.
+    #[tokio::test]
+    async fn deleting_a_chat_ends_when_an_old_deleted_chat_is_past_its_retention() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        for sid in ["old", "new"] {
+            store
+                .put(&format!("session:{sid}"), &json!({"id":sid,"title":"t"}))
+                .await
+                .unwrap();
+        }
+        delete_through_lifecycle(&store, "old").await;
+        // Record its facts, then date the deletion far past any retention time.
+        store.session_facts().await.unwrap();
+        let dated =
+            sqlx::query("UPDATE session_index SET deleted_since=1 WHERE deleted_since IS NOT NULL")
+                .execute(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(dated.rows_affected(), 1);
+        tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            delete_through_lifecycle(&store, "new"),
+        )
+        .await
+        .expect("the deletion ends");
+        assert_eq!(
+            store.get("session:old").await.unwrap().unwrap()["status"],
+            "deleted"
+        );
+        // The account's lock is free again.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            store.put("session:next", &json!({"id":"next","title":"t"})),
+        )
+        .await
+        .expect("the account can write")
+        .unwrap();
+    }
+
     /// B6: the purge removes only what deleted sessions left, and only after the retention
     /// period; active, archived and recently deleted sessions keep every record.
     #[tokio::test]

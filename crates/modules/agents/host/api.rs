@@ -691,6 +691,8 @@ async fn change_agent_status(
                 crate::bad(&message)
             } else if message == "Agent revision changed" {
                 crate::conflict("Agent status changed; reload before saving")
+            } else if message == webagent_agents::service::DELETION_BEGUN {
+                crate::conflict(&message)
             } else if message == "Agent administration unavailable"
                 || message == "Administrator access required"
             {
@@ -789,7 +791,8 @@ async fn change(app: &App, identity: &Value, id: &str, expected: u64, change: Ch
             "Agent revision changed" => crate::conflict("Agent changed; reload and try again"),
             "Agent is already archived"
             | "Agent is not archived"
-            | "Archive the agent before deleting it" => crate::conflict(&message),
+            | "Archive the agent before deleting it"
+            | webagent_agents::service::DELETION_BEGUN => crate::conflict(&message),
             "The default agent cannot be archived"
             | "The default agent cannot be removed"
             | "The default agent cannot be deleted"
