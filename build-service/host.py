@@ -35,6 +35,7 @@ import subprocess
 import tarfile
 import threading
 import copy
+import collections
 import time
 import types
 import uuid
@@ -3886,7 +3887,8 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def engine_hot_swappable(self):
         """Linked, missing or unknown modes require a coordinated core release, never service substitution."""
         try:return all(mode=="live"for mode in self.engine_execution_modes(self.current_asset_id()).values())
-        except (OSError,ValueError,RuntimeError,KeyError):return False
+        except (OSError,ValueError,RuntimeError,KeyError):
+            plan_fallback("engine_modes");return False
 
     def verify_plugin_adoption(self,job_id):
         # A healthy shared server may queue readiness behind catalog work. Keep
@@ -4054,6 +4056,13 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         value = json.loads(self.command(["docker", "inspect", name], timeout=30, private_raw=True))[0]
         self.secrets.extend(secret_env_values(value.get("Config", {}).get("Env") or []))
         return value
+
+    def live_identities(self):
+        """Id and start time of the API and loop containers, in one short read that carries no environment values."""
+        rows = self.command(["docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", *TARGETS[:2]], timeout=5).splitlines()
+        if len(rows) != 2 or not all(re.fullmatch(r"[a-f0-9]{64} \S+", row) for row in rows):
+            raise ValueError("Container identities unavailable")
+        return tuple(rows)
 
     def inspect_recovery(self,name):
         """Discover only fixed release names; a Docker error never means absent."""
@@ -4612,6 +4621,50 @@ def perf_mark(part):
     if time.monotonic() - started >= PERF_FLOOR_SECONDS.get(name, 0):
         _record_step(name + "." + part, started, read, written)
     _PERF_LOCAL.active = (name, time.monotonic(), *_process_io())
+
+
+class ResultCache:
+    """Bounded in-memory results keyed by everything they depend on (12-23: preflight computes its release plan
+    before the broker lock; the locked part finds it by the same key). Entries expire after `seconds`; get and put
+    deep-copy, so no caller can change a stored result. Only small results are stored, never archives."""
+    def __init__(self, entries, seconds):
+        self.entries, self.seconds = entries, seconds
+        self._items, self._lock = collections.OrderedDict(), threading.Lock()
+
+    def get(self, key):
+        with self._lock:
+            found = self._items.get(key)
+            if found is None:
+                return None
+            if time.monotonic() - found[0] > self.seconds:
+                del self._items[key]
+                return None
+            self._items.move_to_end(key)
+            return copy.deepcopy(found[1])
+
+    def put(self, key, value):
+        with self._lock:
+            self._items[key] = (time.monotonic(), copy.deepcopy(value))
+            self._items.move_to_end(key)
+            while len(self._items) > self.entries:
+                self._items.popitem(last=False)
+
+
+# Release plans of recent preflights and finishes: 32 small dicts per broker (Broker.plan_results; the archives
+# themselves are never kept), so a new broker (an install restarts it) starts empty.
+PLAN_RESULT_ENTRIES, PLAN_RESULT_SECONDS = 32, 600
+# Set while a release plan is computed: a read that silently fell back, or one _plan_context() does not cover, marks it,
+# and such a plan is never stored.
+_PLAN_FALLBACK = threading.local()
+
+
+def plan_fallback(what):
+    if getattr(_PLAN_FALLBACK, "marks", None) is not None:
+        _PLAN_FALLBACK.marks.append(what)
+
+
+def blob_key(blob):
+    return hashlib.sha256(blob).hexdigest()
 
 
 # A step of these names shorter than this is not recorded: the watcher ticks every 30 s, and its idle ticks alone would
@@ -15282,9 +15335,9 @@ class Broker:
             try:
                 core_inputs=self.runner.core_compile_inputs()
                 docs_attested=isinstance(core_inputs,set)and "v3/src/main.rs"in core_inputs
-                if not isinstance(core_inputs,set):core_inputs=set()
+                if not isinstance(core_inputs,set):core_inputs=set();plan_fallback("core_inputs")
             except (AttributeError,OSError,RuntimeError,ValueError,TimeoutError):
-                core_inputs=set()
+                core_inputs=set();plan_fallback("core_inputs")
         # Ordinary notes are assets only when installed compiler evidence excludes them.
         ui_only = all((hot_source_path(path) or path in live_changed or (
             docs_attested and path.startswith("v3/docs/")and path.endswith(".md")) or (
@@ -15293,7 +15346,9 @@ class Broker:
         if (package_changed or docs_changed or external_defaults_changed or live_changed)and not docs_attested:ui_only=False
         if CONFIG.get("scheduler",{}).get("concurrent_ui_preparation",False)and any(path.startswith(UI_SOURCE_PREFIXES)for path in changed)and not docs_attested:ui_only=False
         engine_changed=any(engine_component_source_path(path)for path in changed)
-        if engine_changed and not self.runner.engine_hot_swappable():ui_only=False
+        if engine_changed:
+            plan_fallback("boot")  # the boot supervisor can pause without a release, which _plan_context() does not see
+            if not self.runner.engine_hot_swappable():ui_only=False
         plugin_only=ui_only and not monitoring_component.only_paths(changed) and any(path.startswith(ABILITY_ROOTS) or packaged(path) or path.startswith("v3/config/") or path in live_changed or path=="v3/src/engine/tools/administrator-schemas.json" for path in changed)
         host_only = self.host_source_only(current_changed,candidate,trusted)
         operation="host_service_deploy" if host_only else "plugin_deploy" if plugin_only else "ui_deploy" if ui_only else "build_deploy"
@@ -15416,6 +15471,7 @@ class Broker:
         """A stacked install (lifecycle.stack) merged other open tasks' uncommitted bytes into an installed file, so it
         differs from this candidate. It still carries the candidate's change when applying that change (published ->
         candidate) to the installed bytes changes nothing: publishing it then adds no code the broker does not run."""
+        plan_fallback("stacked_carries")  # reads the checkout, which _plan_context() does not cover: never stored
         scratch=None
         try:
             published=(Path(CONFIG["checkout_root"])/"build-service"/name).read_bytes()
@@ -17536,6 +17592,45 @@ class Broker:
         except Exception as error:
             return {"error": scrub(str(error), self.runner.secrets)[:200]}
 
+    @property
+    def plan_results(self):
+        if "_plan_results" not in self.__dict__:
+            self._plan_results = ResultCache(PLAN_RESULT_ENTRIES, PLAN_RESULT_SECONDS)
+        return self._plan_results
+
+    def _plan_context(self):
+        """What a release plan reads besides its archives and paths, as cheap identities read under the lock: the
+        published release, the API and loop containers' id and start time (their compiler inputs and engine adoption
+        receipts change only with a release, a container replacement or an adoption, which republishes), the installed
+        broker release and a digest of the broker config. No docker exec. None when any read fails: such a plan is
+        computed but never stored."""
+        try:
+            asset = self.runner.current_asset_id()
+            containers = self.runner.live_identities()
+        except Exception:  # noqa: BLE001 - any failure only means "do not store"
+            return None
+        return (asset, containers, Path(CONFIG["service_dir"]).name,
+                hashlib.sha256(json.dumps(CONFIG, sort_keys=True, default=str).encode()).hexdigest())
+
+    def _cached_release_plan(self, changed, current_changed, candidate, base_blob, trusted):
+        """_release_plan keyed by its archives, both path lists, the caller's rights and _plan_context(). Stored only
+        when the context read the same before and after and no read inside the plan fell back (plan_fallback)."""
+        context = self._plan_context()
+        key = ("plan", blob_key(candidate), blob_key(base_blob), tuple(changed), tuple(current_changed),
+               self.administrator(trusted), bool(trusted.get("local_caller")), context)
+        found = self.plan_results.get(key) if context is not None else None
+        if found is not None:
+            return found
+        _PLAN_FALLBACK.marks = []
+        try:
+            found = self._release_plan(changed, current_changed, candidate, base_blob, trusted)
+            fell_back = bool(_PLAN_FALLBACK.marks)
+        finally:
+            _PLAN_FALLBACK.marks = None
+        if context is not None and not fell_back and self._plan_context() == context:
+            self.plan_results.put(key, found)
+        return found
+
     def _preflight_prewarm(self, request):
         """Before the broker lock: parse the archives a preflight reads (its job's or tree's base and task, the live
         release), so the locked preflight finds them in the entries and digest caches, which are keyed by the bytes'
@@ -17565,6 +17660,13 @@ class Broker:
             candidate = self._docs_index_candidate(*release.candidate(blobs[0], blobs[1], blobs[2], context_digest, allow_empty=True))[0]
             for blob in (blobs[0], candidate):
                 release.entries(blob, context_digest)
+            # 12-23: the release plan itself, stored by content (Broker.plan_results) with its slow reads (docker exec for
+            # compiler inputs and engine modes) done here, before the lock; the locked preflight reuses it unless its
+            # archives, paths, rights or _plan_context() changed meanwhile.
+            if not job and isinstance(request.get("trusted"), dict):
+                own_blob, edited = release.candidate(blobs[0], blobs[1], blobs[0], context_digest, allow_empty=True)
+                _, own_changed = self._docs_index_candidate(own_blob, edited)
+                self._cached_release_plan(own_changed, edited, candidate, blobs[0], request["trusted"])
         except Exception:  # noqa: BLE001 - a warm-up only; the locked preflight computes everything itself
             return
 
@@ -18655,7 +18757,7 @@ class Broker:
                         else:
                             own_blob, own_changed = release.candidate(base, task, base, context_digest, allow_empty=True)
                             _, own_changed = self._docs_index_candidate(own_blob, own_changed)
-                            plan = self._release_plan(own_changed, edited_changed, candidate, base, trusted)
+                            plan = self._cached_release_plan(own_changed, edited_changed, candidate, base, trusted)
                         perf_mark("release_plan")
                         mine = {p.removeprefix("v3/") for p in plan["changed_paths"]}
                         # Waiting tasks whose queued patch touches files this release changes: their
@@ -19297,7 +19399,7 @@ class Broker:
                         early_changed = changed
                     early, indexed_changed = self._docs_index_candidate(early, early_changed)
                     perf_mark("early_candidate")
-                    self._require_expected_plan(args, self._release_plan(indexed_changed, early_changed, early, base_blob, trusted))
+                    self._require_expected_plan(args, self._cached_release_plan(indexed_changed, early_changed, early, base_blob, trusted))
                     perf_mark("early_plan")
                     self.scheduler.submit(item,trusted,workspace,changed,current)
                     live = self._current_release_blob()
@@ -19346,7 +19448,7 @@ class Broker:
                     cap=executor_module.compiler_cap(args.get("compiler_memory_cap"),CONFIG.get("scheduler",{}))
                     if cap is None and self.resources.enabled:cap=CONFIG.get("scheduler",{}).get("compiler_memory_default_bytes",12*1024**3)
                     if args.get("compiler_memory_cap")is not None and (trusted.get("local_caller")is not True or not self.resources.enabled):raise PermissionError("Enforced compiler cap requires local operator")
-                    plan=self._release_plan(indexed_current,current_changed,candidate,base_blob,trusted)
+                    plan=self._cached_release_plan(indexed_current,current_changed,candidate,base_blob,trusted)
                     perf_mark("plan")
                     if item.get("release_mode")=="stable":
                         # A stable release links ability crates into the binary: always a full build.

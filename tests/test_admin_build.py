@@ -90,6 +90,9 @@ class FakeRunner:
     def snapshot(self, inspection=False):
         return getattr(self, "inspection_blob", self.blob) if inspection else self.blob
 
+    def live_identities(self):
+        return tuple(self.containers[name]["Id"] for name in host.TARGETS[:2])
+
     def inspect(self, name):
         self.calls.append(("inspect", name))
         return copy.deepcopy(self.containers[name])
@@ -438,6 +441,28 @@ class BuildTests(unittest.TestCase):
         for part in ("snapshot", "evidence", "early_candidate", "early_plan", "candidate_sync", "plan", "records"):
             self.assertIn("finish." + part, steps)
         self.assertIsNone(getattr(host._PERF_LOCAL, "active", None))  # the span ends with its request
+
+    def test_preflight_reuses_the_plan_computed_before_the_lock_and_an_apply_computes_it_again(self):
+        """12-23: the release plan is computed before the broker lock and reused under it; changed task bytes miss."""
+        self.runner.blob = context(extra={"v3/README.md":"released"})
+        self.plan_fixture()
+        self.broker.plan_results._items.clear()
+        held = []
+        real = self.broker._release_plan
+        def counted(*args):
+            held.append(self.broker.lock.holder_ident is not None)
+            return real(*args)
+        with patch.object(self.broker, "_release_plan", side_effect=counted):
+            first = self.call("v3_build_work", {"action":"preflight", "task_id":"plan-task"})["release_plan"]
+            self.assertEqual(held, [False])  # computed once, before the lock; the locked part reused it
+            item = next(i for i in self.broker.work.values() if i["task_id"] == "plan-task")
+            (self.broker.work_dir / "trees" / item["key"] / "v3/README.md").write_text("edited again")
+            second = self.call("v3_build_work", {"action":"preflight", "task_id":"plan-task"})["release_plan"]
+            self.assertEqual(held, [False, False])  # new bytes: computed again (before the lock)
+            with patch.object(self.broker, "_start_next"):
+                self.call("v3_build_work", {"action":"finish", "task_id":"plan-task", "expected_inputs_sha256":second["inputs_sha256"]})
+            self.assertEqual(held, [False, False])  # both of finish's plans came from the preflight
+        self.assertNotEqual(first["inputs_sha256"], second["inputs_sha256"])
 
     def test_finish_refuses_a_mismatched_plan_before_any_job(self):
         self.runner.blob = context(extra={"v3/README.md":"released"})

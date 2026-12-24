@@ -2437,6 +2437,18 @@ bytes' hash (4 archives of ~35 MB, 32 digests), so the locked preflight reuses t
 changed meanwhile is parsed again under the lock (12-21: `release.entries` under the lock held it 2-10 s). The regenerated
 `docs/index.md` candidate is cached the same way (`_docs_index_candidate`, per candidate bytes and changed list,
 4 kept), so start passes and preflights of a queued release rebuild it once (group L: 6-11 s finish holds).
+Since 12-23 the warm-up also computes the release plan, with its slow reads (docker exec for compiler inputs and
+engine modes) outside the lock, and preflight and finish read it from `Broker.plan_results` (in memory, per broker, 32 small plan
+dicts, 10 minutes, deep copies in and out; archives are never stored there) under the lock. A plan
+(`_cached_release_plan`) is keyed by the sha256 of the candidate and base archives, both changed-path lists, the
+caller's administrator and local-caller rights, and `_plan_context()`: the published release id, the API and loop
+containers' ids and start times, the installed broker release and a digest of the broker config (docker inspect
+only, no exec). Anything changed meanwhile misses and is computed under the lock as before, once, never a retry. A
+plan is stored only when that context read without error and was the same before and after, and no read inside the
+plan silently fell back (`plan_fallback`: compiler inputs or engine modes unavailable), so a transient docker
+failure never pins the slower lane. A plan that compared a stacked install with the checkout, or that
+changes an engine (it asks the boot supervisor), is not stored either: that context covers neither. The candidates themselves and the checkout-reading steps (synchronization
+report, checkout drift, base-behind) are still computed under the lock.
 
 Task trees are read before the broker lock too (#474). A request whose locked step reads a whole task tree reads it
 first (`Broker._tree_prewarm` in `handle`, then `_tree_read_ahead`), for the caller's own task only: the release
