@@ -314,6 +314,26 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.begin("trim-after")
         with patch.object(scheduler.store,"clock",return_value=time.time()+scheduler.registry_retention+7200):
             self.assertEqual(scheduler.trim_registry(),[])
+    def test_registry_trim_reads_the_jobs_once_and_finds_each_tasks_own(self):
+        """#563 (12-24): every finished task scanned all 7,800 jobs twice, and the hourly pass held the broker lock 20.5 s."""
+        scheduler=self.broker.scheduler;scheduler.registry_keep=0
+        keys=[self.finished("trim-jobs-"+str(n))for n in range(4)]
+        items=[self.broker.work[key]for key in keys]
+        base={"user_id":items[0]["user_id"],"workspace":items[0]["workspace"],"status":"completed"}
+        jobs={"by-owner":{**base,"ownership_id":keys[0],"task_id":"renamed"},"by-name":{**base,"task_id":items[1]["task_id"]},
+              "both":{**base,"ownership_id":keys[1],"task_id":items[1]["task_id"]},"running":{**base,"task_id":items[2]["task_id"],"status":"running"},
+              "other-user":{**base,"user_id":"someone","task_id":items[3]["task_id"],"status":"running"}}
+        passes=[]
+        class Jobs(dict):
+            def values(self):passes.append(1);return super().values()
+        with patch.object(self.broker,"jobs",Jobs({k:{"job_id":k,**v}for k,v in jobs.items()})):
+            of=scheduler.jobs_by_task()
+            for item in items:self.assertEqual(of(item),scheduler.task_jobs(item))
+            (self.broker.state/"by-owner").mkdir()  # artifacts left: that task stays
+            passes.clear()
+            with patch.object(scheduler.store,"clock",return_value=time.time()+scheduler.registry_retention+60):
+                removed=scheduler.trim_registry()
+        self.assertEqual((set(removed),len(passes)),({keys[1],keys[3]},1))
     def test_registry_trim_waits_for_age_until_high_water(self):
         """Recent finished tasks stay below the high-water mark and go once the registry fills."""
         scheduler=self.broker.scheduler;scheduler.registry_keep=0

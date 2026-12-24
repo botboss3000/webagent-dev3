@@ -358,6 +358,37 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(12*G,trigger["need_bytes"])
             self.assertEqual([{"job_id":"check-0","phase":"compile_test","need_bytes":10*G,"used_bytes":0}],trigger["running"])
 
+    def stopping(self,ends_after,reads_after=.3):
+        """A release waits beside two checks, one of them enough; a stopped check ends after a while and its memory is read
+        later still. Returns who was stopped, in order."""
+        import threading
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(20,[9,9]);s=self.scheduler;asked=[]
+            for row in s.rows.values():row["metrics"]={"memory":4*G}
+            s.host={**s.host,"available":int(s.reserve()+13*G)};before=s.host["available"]
+            def end(job_id):
+                with s.condition:
+                    for row in s.rows.values():
+                        if row["job_id"]==job_id:row["state"]="finished"
+                    s.freed_at=time.monotonic();s.condition.notify_all()
+                def read():
+                    with s.condition:s.host={**s.host,"available":s.host["available"]+4*G};s.freed_at=None;s.condition.notify_all()
+                threading.Timer(reads_after,read).start()
+            def stop(job_ids,job,trigger=None,recheck=None):
+                asked.append(list(job_ids))
+                if ends_after is not None:
+                    for job_id in job_ids:threading.Timer(ends_after,end,[job_id]).start()
+            s.preempt_checks=stop
+            try:s.enter("rel",release,"compile_release","engine-release-x","engine",timeout=4,hard_cap=12*G)
+            except TimeoutError:pass
+            return asked
+    def test_no_second_check_is_stopped_while_the_first_still_ends(self):
+        """12-24 14:23:32: release 516e379f stopped 0906c12f, and cb365f98 0.6 s later though the first was enough."""
+        self.assertEqual([["check-1"]],self.stopping(1.2))
+    def test_another_check_is_stopped_when_the_first_does_not_end(self):
+        from unittest.mock import patch
+        with patch.object(m,"STOP_SECONDS",1):self.assertEqual([["check-1"],["check-0"]],self.stopping(None))
     def test_a_release_starts_beside_a_check_when_memory_admits_both(self):
         from unittest.mock import patch
         with patch.object(m.os,"cpu_count",return_value=11):
@@ -383,6 +414,146 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(cap,self.scheduler.compiler_estimate("engine:rust1.90:release",cap))
         self.scheduler.release_priority=lambda:dict(m.PRIORITY_OFF)
         self.assertEqual(cap,self.scheduler.compiler_estimate("engine:rust1.90:release",cap))
+
+    def line_scene(self,available,running):
+        """`available` GiB above the reserve, checks of these estimates running; returns start(name, GiB, ...) for waiting phases."""
+        import threading
+        self.memory_scene(available,running);s=self.scheduler
+        s.reserve=lambda:0;s.release_priority=lambda:dict(m.PRIORITY_OFF);s.enabled=True;s.initialized=True
+        s.estimate=lambda profile,kind:int(float(profile)*G);s.persist=lambda:None
+        jobs,threads={},[]
+        def stop():
+            for job in jobs.values():job["revoked"]=True
+            for thread in threads:thread.join(5)
+        self.addCleanup(stop)
+        def start(name,size,operation="check",**job):
+            jobs[name]={"job_id":name,"task_id":"task-"+name,"operation":operation,"lease_until":time.time()+60,"artifact_component":name,**job}
+            def run():
+                try:s.enter(name,jobs[name],"test" if operation=="check" else "package",str(size),"other",timeout=30)
+                except Exception as error:jobs[name]["error"]=error
+            thread=threading.Thread(target=run,daemon=True);threads.append(thread);thread.start()
+            self.until(lambda:name in s.waiters or name in s.rows or"error"in jobs[name]);return jobs[name]
+        return start
+    def until(self,test):
+        end=time.monotonic()+5
+        while not test():
+            self.assertLess(time.monotonic(),end);time.sleep(.01)
+    def end(self,row):
+        """A running phase ends and free memory was read since; what it had booked is free again (its use was 0)."""
+        with self.scheduler.condition:self.scheduler.rows[row]["state"]="finished";self.scheduler.condition.notify_all()
+    def in_line(self,job):self.until(lambda:(job.get("resource_waiting")or{}).get("reason")=="waiting_in_line")
+
+    def test_nobody_passes_between_the_end_of_a_phase_and_the_next_memory_reading(self):
+        """Its memory was in no reading for up to half a second: the large waiter seemed to fit never, a small one passed."""
+        start=self.line_scene(3,[]);s=self.scheduler;rows=s.rows                 # 12 GiB in all, 9 used by the running one
+        rows["runs"]={"job_id":"runs","phase":"test","profile":"9","state":"running","estimate":9*G,"metrics":{"memory":9*G,"peak_memory":9*G},"started":1,"check":True,"component":"x"}
+        start("large",11);small=start("small",2);self.in_line(small)
+        s.finish("runs",True);time.sleep(.7)
+        self.assertEqual(set(),{"large","small"}&set(rows))
+        with s.condition:s.host={**s.host,"available":12*G};s.freed_at=None;s.condition.notify_all()
+        self.until(lambda:"large"in rows);self.assertNotIn("small",rows)
+
+    def test_a_memory_reading_counts_only_if_it_began_after_the_phase_ended(self):
+        s=self.scheduler;real=s.sampler
+        s.freed_at=time.monotonic();s.tick();self.assertIsNone(s.freed_at)
+        def late():
+            value=real();s.freed_at=time.monotonic();return value
+        s.sampler=late;s.tick();self.assertIsNotNone(s.freed_at)
+
+    def test_a_release_keeps_its_priority_while_another_phase_of_it_runs(self):
+        start=self.line_scene(12,[]);rows=self.scheduler.rows
+        rows["own"]={"job_id":"release","phase":"compile_release","state":"running","estimate":8*G,"metrics":{},"started":1,"check":False,"component":"engine"}
+        start("release",9,operation="build_deploy",artifact_component="engine")
+        self.assertTrue(self.scheduler.waiters["release"]["for_memory"])
+        check=start("check",4);self.in_line(check);self.assertEqual("release",check["resource_waiting"]["owners"][0]["first_because"])
+
+    def test_a_phase_of_the_same_component_does_not_pass(self):
+        start=self.line_scene(12,[8]);start("first",8,artifact_component="ui-browser")
+        second=start("second",3,artifact_component="ui-browser");self.in_line(second)
+
+    def test_memory_does_not_stay_idle_behind_a_waiter_that_is_itself_held(self):
+        start=self.line_scene(12,[8]);start("a",11);b=start("b",3.5);self.in_line(b)
+        start("c",1);self.until(lambda:"c"in self.scheduler.rows);self.assertNotIn("b",self.scheduler.rows)
+
+    def test_a_check_whose_wait_timed_out_keeps_its_place(self):
+        start=self.line_scene(12,[10]);s=self.scheduler
+        first={"job_id":"first","operation":"check","lease_until":time.time()+60,"artifact_component":"first"}
+        with self.assertRaises(m.AdmissionTimeout):s.enter("first",first,"test","9","other",timeout=.2)
+        self.assertEqual({},{k:v for k,v in s.waiters.items()});since=first["line_since"]["9"]
+        second=start("second",9)
+        again=start("first",9,line_since=first["line_since"]);self.assertEqual(since,s.waiters["first"]["since"])
+        self.until(lambda:[w["job_id"]for w in(second["resource_waiting"].get("ahead")or[])]==["first"])
+        self.end("check0");self.until(lambda:"first"in s.rows);self.assertNotIn("second",s.rows);self.assertNotIn("line_since",again)
+
+    def test_the_check_that_waited_longest_goes_first(self):
+        """12-24: check c133a4e4 waited 1,329 s for memory while three checks that began waiting later got in."""
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=33):
+            start=self.line_scene(12,[10]);rows=self.scheduler.rows
+            first=start("first",9);second=start("second",9);third=start("third",9)
+            self.until(lambda:len((third.get("resource_waiting")or{}).get("ahead",[]))==2)
+            self.assertEqual("headroom",first["resource_waiting"]["reason"])
+            for ends,goes,waits in (("check0","first",{"second","third"}),("first","second",{"third"}),("second","third",set())):
+                self.end(ends);self.until(lambda:goes in rows);self.assertEqual(set(),waits&set(rows))
+            self.assertEqual(["first","second"],[w["job_id"]for w in third["last_resource_wait"]["ahead"]])
+            self.assertEqual({"job_id":"first","task_id":"task-first","phase":"test","state":"waiting"},
+                             {k:v for k,v in third["last_resource_wait"]["ahead"][0].items()if k not in("since","first_because")})
+
+    def test_a_smaller_phase_passes_only_if_the_larger_one_starts_no_later(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=33):
+            start=self.line_scene(20,[8,8]);rows=self.scheduler.rows           # 4 GiB free; 12 when either ends
+            start("large",11)
+            start("small",1);self.until(lambda:"small"in rows)                  # beside it 11 fit all the same
+            medium=start("medium",2)                                             # 1 more would leave only 9 of the 11
+            self.until(lambda:(medium.get("resource_waiting")or{}).get("reason")=="waiting_in_line")
+            self.assertEqual(["large"],[w["job_id"]for w in medium["resource_waiting"]["owners"]])
+            self.end("check0");self.until(lambda:"large"in rows)
+            self.assertNotIn("medium",rows)
+            self.end("check1");self.until(lambda:"medium"in rows)
+
+    def test_a_waiter_that_can_never_fit_beside_what_runs_leaves_memory_to_others(self):
+        start=self.line_scene(20,[8]);start("huge",30)
+        start("small",5);self.until(lambda:"small"in self.scheduler.rows)
+
+    def test_a_place_counts_like_memory(self):
+        start=self.line_scene(40,[8,8]);self.scheduler.policy["max_phases"]=2
+        start("first",9);second=start("second",1)
+        self.until(lambda:(second.get("resource_waiting")or{}).get("ahead"))
+        self.end("check0");self.until(lambda:"first"in self.scheduler.rows);self.assertNotIn("second",self.scheduler.rows)
+        self.end("check1");self.until(lambda:"second"in self.scheduler.rows)
+
+    def test_a_waiter_that_is_cancelled_or_gone_gives_up_its_place(self):
+        start=self.line_scene(12,[10]);s=self.scheduler
+        first=start("first",12);second=start("second",2)
+        self.until(lambda:(second.get("resource_waiting")or{}).get("reason")in("waiting_in_line",)or"second"in s.rows)
+        self.assertNotIn("second",s.rows)
+        first["revoked"]=True
+        self.until(lambda:"second"in s.rows);self.assertNotIn("first",s.waiters);self.assertIsInstance(first["error"],PermissionError)
+        s.waiters["ghost"]={"job_id":"ghost","task_id":None,"phase":"test","component":"g","estimate":10*G,"since":0,"for_memory":True,
+                            "slice_refused":False,"check":True,"release":False,"seen":time.monotonic()}
+        self.assertEqual(1,len(s.waiting_ahead(second,time.time())))
+        s.waiters["ghost"]["seen"]-=m.WAITER_LOST_SECONDS+1
+        self.assertEqual([],s.waiting_ahead(second,time.time()));del s.waiters["ghost"]
+
+    def test_a_release_waits_for_no_check_and_goes_before_every_check(self):
+        start=self.line_scene(12,[10]);rows=self.scheduler.rows
+        old=start("old-check",9);release=start("release",9,operation="build_deploy")
+        self.until(lambda:[w["job_id"]for w in(old.get("resource_waiting")or{}).get("ahead",[])]==["release"])
+        self.assertNotIn("ahead",release["resource_waiting"])
+        self.end("check0");self.until(lambda:"release"in rows);self.assertNotIn("old-check",rows)
+        for job in ({"operation":"ui_deploy"},{"operation":"check","check_task":"early_release"}):
+            self.assertTrue(self.scheduler.for_release(job))
+
+    def test_who_waits_for_something_else_or_belongs_to_the_same_job_holds_nobody_up(self):
+        start=self.line_scene(12,[10]);s=self.scheduler
+        waiter={"job_id":"other","task_id":None,"phase":"test","component":"o","estimate":12*G,"since":0,"for_memory":True,"slice_refused":False,
+                "check":True,"release":False,"seen":time.monotonic()+600}
+        ahead=lambda **change:s.waiters.__setitem__("w",{**waiter,**change})or len(s.waiting_ahead({"job_id":"me"},time.time()))
+        self.assertEqual((1,0,0,0),(ahead(),ahead(for_memory=False),ahead(job_id="me"),ahead(since=time.time()+9)))
+        # The build slice refused it: how much it lacks is unknown, so nothing new gets in until something ends.
+        self.assertTrue(s.delays({"estimate":G,"component":"m"},{**waiter,"estimate":G,"slice_refused":True}))
+        self.end("check0");self.assertFalse(s.delays({"estimate":G,"component":"m"},{**waiter,"estimate":G,"slice_refused":True}));s.waiters.clear()
 
     def test_admission_and_the_slice_check_use_the_measured_estimate(self):
         from unittest.mock import patch

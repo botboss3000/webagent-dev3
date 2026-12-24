@@ -18,7 +18,7 @@
   "reserve_bytes": 805306368,
   "reserve_percent": 10,
   "max_phases": 8,
-  "max_rust_checks": 4,
+  "max_rust_checks": 2,
   "max_parked": 2,
   "release_slots": 2,
   "memory_pressure_percent": 5,

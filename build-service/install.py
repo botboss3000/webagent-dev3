@@ -8,6 +8,7 @@ import importlib.util
 import ast
 import io
 import ctypes
+import fcntl
 import hashlib
 import json
 import os
@@ -215,6 +216,22 @@ def install(tree=None, merged=None):
             os.close(service)
 
 
+# The disk pace of an archive copy, as executor.py's warm_copy: the apps' databases share the disk, and 2 GB written at
+# full speed with one flush at the end held their commits past the 5 seconds they wait (#582).
+COPY_CHUNK = 4 * 1024 * 1024
+COPY_BYTES_PER_SECOND = 60 * 1024 * 1024
+
+
+def flush_range(fd, offset, size):
+    """Write one just-copied range to the disk now, without a journal commit (sync_file_range: wait, write, wait)."""
+    call = ctypes.CDLL(None, use_errno=True).sync_file_range
+    call.argtypes = [ctypes.c_int, ctypes.c_int64, ctypes.c_int64, ctypes.c_uint]
+    call.restype = ctypes.c_int
+    if call(fd, offset, size, 7) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
 def copy_artifact(source, destination, name, limit):
     before_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=source)
     temporary = ".archive-" + uuid.uuid4().hex
@@ -237,10 +254,12 @@ def copy_artifact(source, destination, name, limit):
         elif name != "rollback-images.tar":
             raise ValueError("artifact not allowlisted")
         output = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=destination)
+        fcntl.flock(output, fcntl.LOCK_EX)  # held while written: remove_unfinished_copies leaves it alone
         PRIVILEGES.chown(output, 0, 0)
         digest = hashlib.sha256()
         total = 0
-        while data := os.read(before_fd, 1024 * 1024):
+        began = time.monotonic()
+        while data := os.read(before_fd, COPY_CHUNK):
             if _COPY_STOP.is_set():
                 raise InterruptedError("rollback copy interrupted; retained originals remain")
             total += len(data)
@@ -252,6 +271,12 @@ def copy_artifact(source, destination, name, limit):
             view = memoryview(data)
             while view:
                 view = view[os.write(output, view):]
+            flush_range(output, total - len(data), len(data))
+            # Rest until this piece's share of the pace has passed, and at least as long as it took. Not _COPY_STOP.wait:
+            # the signal handler sets that event in this same thread and could block on its lock for good.
+            took = time.monotonic() - began
+            time.sleep(max(len(data) / COPY_BYTES_PER_SECOND - took, took))
+            began = time.monotonic()
         after = os.fstat(before_fd)
         if total != before.st_size or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
             raise ValueError("rollback artifact changed during copy")
@@ -276,6 +301,38 @@ def copy_artifact(source, destination, name, limit):
             os.unlink(temporary, dir_fd=destination)
         except FileNotFoundError:
             pass
+
+
+def remove_unfinished_copies(archives):
+    """Delete the temporary files copy_artifact left behind when it was killed or the power failed: up to 2 GB each, and
+    the Docker guard keeps any archive folder holding one. A file still being written is locked and stays."""
+    for name in os.listdir(archives):
+        folder = None
+        try:
+            if str(uuid.UUID(name)) != name:
+                continue
+            folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=archives)
+            if PRIVILEGES.owner(os.fstat(folder)) != 0:
+                continue
+            for left in os.listdir(folder):
+                if not re.fullmatch(r"\.archive-[0-9a-f]{32}", left):
+                    continue
+                fd = None
+                try:
+                    fd = os.open(left, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+                    if stat.S_ISREG(os.fstat(fd).st_mode):
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        os.unlink(left, dir_fd=folder)
+                except OSError:  # locked, a link or already gone
+                    continue
+                finally:
+                    if fd is not None:
+                        os.close(fd)
+        except (ValueError, OSError):  # not a job's folder; never ends the supervisor
+            continue
+        finally:
+            if folder is not None:
+                os.close(folder)
 
 
 def held_export_time(archives, name):
@@ -308,6 +365,7 @@ def archive_rollbacks():
     archives = protected_directory(rollback, "administrator", 0o700)
     copied = failed = 0
     try:
+        remove_unfinished_copies(archives)
         # Only canonical job directories and two exact artifact names. Every job counts: the first 1000 of 8500 sorted
         # names once hid the newest exports (#652).
         exports, held = {}, {}

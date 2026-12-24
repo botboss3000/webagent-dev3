@@ -5250,6 +5250,10 @@ def job_progress(job, baselines, now):
                    + (f" and {len(owners) - 1} more" if len(owners) > 1 else "") + f", {round(lease.get('elapsed_seconds') or 0)} s so far")
     if lease.get("resource") == "sidekick" and owners:
         blocker = f" behind job {str(owners[0].get('job_id'))[:8]} (a check), {round(lease.get('elapsed_seconds') or 0)} s so far"
+    if lease.get("reason") == "waiting_in_line" and owners:
+        blocker = (f", in line behind job {str(owners[0].get('job_id'))[:8]} ({owners[0].get('task_id') or 'no task'}), "
+                   + ("a release" if owners[0].get("first_because") == "release" else "which has waited longer")
+                   + (f", and {len(owners) - 1} more" if len(owners) > 1 else ""))
     verdict = (("waiting for compile slot" + blocker) if lease.get("state") == "waiting" and slot
                else f"waiting for {'the sidekick' if lease.get('resource') == 'sidekick' else lease.get('resource') or 'a shared resource'}{blocker}" if lease.get("state") == "waiting"
                else "no baseline" if stat is None else "on track" if elapsed <= stat["p50"]
@@ -13520,6 +13524,12 @@ class Broker:
                                       keep_deletes=True)
         return merged, dropped
 
+    def _rebase_refused(self, item, args):
+        """Whether the locked step will refuse this rebase or reopen anyway; a guess that only saves work before the lock."""
+        return (args.get("expected_revision") != self.scheduler.store.get(item["key"])["revision"]
+                or args["action"] == "rebase" and item.get("status") != "open"
+                or any(j.get("status") in {"queued", "running", "needs_decision", "parked"} for j in self.scheduler.task_jobs(item)))
+
     def _rebase_ahead(self, request, ahead):
         """Before the lock (#563): work out a rebase or reopen of the caller's own draft and build the new draft folder
         beside it (about 10 of a 12 s hold, 12-24). ahead: the draft as _tree_prewarm read it. Under the lock _rebase_ready
@@ -13532,18 +13542,26 @@ class Broker:
         started, read, written = time.monotonic(), *_process_io()
         try:
             item = next(i for i in list(self.work.values()) if i.get("key") == tree.name)
-            if (args.get("expected_revision") != self.scheduler.store.get(tree.name)["revision"]
-                    or args["action"] == "rebase" and item.get("status") != "open"
-                    or any(j.get("status") in {"queued", "running", "needs_decision", "parked"} for j in self.scheduler.task_jobs(item))):
-                return None  # it will be refused: nothing to build
+            if self._rebase_refused(item, args):
+                return None  # nothing to build
             named = [frozenset("v3/" + p.removeprefix("v3/").lstrip("/") for p in args.get(group) or ())
                      for group in ("keep_draft", "take_live", "revert")]
             base, live, checkout = (tree / "baseline.tar").read_bytes(), self._current_release_blob(), self.runner.snapshot()
-            planned = self._rebase_plan(lambda: draft, base, live, checkout, *named)
-            found = {"tree": tree, "fingerprint": fingerprint, "inputs": self._start_inputs(base, live, checkout), "named": named,
-                     "planned": planned, "staged": None if isinstance(planned, dict) else staged}
-            if found["staged"]:
-                self._stage_draft_base(tree, planned[0], live, checkout, staged)
+            for last in (False, True):
+                planned, inputs = self._rebase_plan(lambda: draft, base, live, checkout, *named), self._start_inputs(base, live, checkout)
+                found = {"tree": tree, "fingerprint": fingerprint, "inputs": inputs, "named": named,
+                         "planned": planned, "staged": None if isinstance(planned, dict) else staged}
+                if found["staged"]:
+                    self._stage_draft_base(tree, planned[0], live, checkout, staged)
+                if last:
+                    break
+                try:
+                    live, checkout = self._current_release_blob(), self.runner.snapshot()
+                except (OSError, ValueError):
+                    break  # the locked step compares them itself
+                if self._start_inputs(base, live, checkout) == inputs:
+                    break
+                shutil.rmtree(staged, ignore_errors=True)  # a release went live meanwhile: once more, onto that one
         except Exception:  # noqa: BLE001 - a conflict too: the locked rebase reports it
             shutil.rmtree(staged, ignore_errors=True)
             return None
@@ -18083,9 +18101,20 @@ class Broker:
             slots = _PREFLIGHT_TREE_SLOTS if args["action"] == "preflight" else _TREE_AHEAD_SLOTS
             if not slots.acquire(blocking=False):
                 return None
-            found = self._tree_read_ahead(self.work_dir / "trees" / item["key"])
+            tree = self.work_dir / "trees" / item["key"]
+            found = self._tree_read_ahead(tree)
             if found is None:
                 slots.release()
+                if args["action"] not in {"rebase", "reopen"} or not tree.is_dir() or self._rebase_refused(item, args):
+                    return None
+                # Written to just now: wait that out here, without a slot; under the lock the whole rebase took 15.6 s
+                # (#563, 12-24).
+                time.sleep(max(0, TREE_SETTLE_SECONDS))
+                if not slots.acquire(blocking=False):
+                    return None
+                found = self._tree_read_ahead(tree)
+                if found is None:
+                    slots.release()
             _TREE_AHEAD.slots = slots  # handle gives it back
             return found
         except Exception:  # noqa: BLE001 - a head start only; the locked step reads the tree itself

@@ -19,6 +19,12 @@ PARKABLE={"compile_test","compile_release","compile_linked","plugin_compile"}
 # How long a waiting release phase spares a check it stopped before (#422), then stops it again: it never waits out
 # such a check (packaging gives up after 600 s; a phase with a short timeout spares it for a quarter of that).
 SPARE_SECONDS=120
+# A waiting phase looks again every half second. One not seen for this long (its thread is gone or stuck) holds no place.
+WAITER_LOST_SECONDS=60
+# Free memory is read twice a second. After a phase ends, no check passes an earlier waiter until it was read again, or for this long.
+FRESH_ROOM_SECONDS=5
+# A release that stopped checks picks no others while those still end, for this long at most (a stop takes about a second).
+STOP_SECONDS=20
 ESTIMATES={"ui_test":1024**3,"index":1024**3,"engine":4*1024**3,"plugin":2*1024**3,"test":512*1024**2,"package":512*1024**2,"dependency":512*1024**2}
 def host_sample():
     """Observe host headroom and pressure without reading any application state."""
@@ -160,7 +166,7 @@ class Resources:
         """Restore measured history and fence unfinished phases for explicit recovery."""
         self.runner=runner;self.policy=policy or{};self.enabled=self.policy.get("mode")=="enforce"
         self.clock=clock;self.sampler=sampler;self.lock=threading.RLock();self.condition=threading.Condition(self.lock)
-        self.stop=threading.Event();self.rows={};self.profiles={};self.controls={};self.profile_migrations={};self.host=sampler()
+        self.stop=threading.Event();self.waiters={};self.freed_at=None;self.rows={};self.profiles={};self.controls={};self.profile_migrations={};self.host=sampler()
         self.folder=Path(state)/"scheduler";self.folder.mkdir(mode=0o700,exist_ok=True)
         self.path=self.folder/"resources.json"
         if self.path.is_symlink():raise PermissionError("Resource metadata symlink")
@@ -342,6 +348,14 @@ class Resources:
             if freed>=deficit and fits_after(chosen):return chosen
         return[]
 
+    def stop_under_way(self,asked,asked_at):
+        """Whether checks this wait asked to stop still run, or their memory is in no reading yet: until then the need looks
+        unmet, and a second check was stopped for nothing (12-24: 516e379f stopped 0906c12f and 0.6 s later cb365f98)."""
+        now=time.monotonic()
+        if asked_at is None or now-asked_at>=STOP_SECONDS:return False
+        return(any(r["job_id"]in asked and r["state"]in {"admitted","running","parked"}for r in self.rows.values())
+               or self.freed_at is not None and now-self.freed_at<FRESH_ROOM_SECONDS)
+
     def stopped_before(self,job):
         """Checks whose latest stop was for this release (a live reader set by the broker); none without a reader."""
         reader=getattr(self,"stopped_checks",None)
@@ -401,7 +415,48 @@ class Resources:
                         time.sleep(.2);continue
                     raise
 
+    @staticmethod
+    def for_release(job):
+        """A release's own phase, or the early check job its running release waits for."""
+        return job.get("operation")in RELEASE_OPERATIONS|OTHER_RELEASE_OPERATIONS or job.get("check_task")=="early_release"
+    def delays(self,phase,waiter,held=False):
+        """Whether a phase (its estimate and component), admitted now, could make the waiter start later. Its room comes
+        from the phases that run now, ending in an order nobody knows: for every set of them whose end lets the waiter
+        in, it must still get in beside the new phase. held: the waiter itself lets an earlier one go first, so as long
+        as nothing ends it does not start anyway."""
+        if phase["component"]not in SHARED_COMPONENTS and phase["component"]==waiter["component"]:return True
+        active=[r for r in self.rows.values()if r["state"]in {"admitted","running","parked"}]
+        if waiter["slice_refused"]:return bool(active)  # how much the build slice lacks is unknown: it waits for an end
+        # An ended phase's memory is in no reading yet: what the waiter can get is unknown for that moment.
+        if self.freed_at is not None and time.monotonic()-self.freed_at<FRESH_ROOM_SECONDS:return True
+        places=self.policy.get("max_phases",4)-len(active)
+        room=self.host["available"]-self.reserve()-sum(max(0,r["estimate"]-r.get("metrics",{}).get("memory",0))for r in active)
+        ends={(0,0)}
+        for row in active:
+            memory=max(row["estimate"],row.get("metrics",{}).get("memory",0))
+            ends|={(freed+memory,ended+1)for freed,ended in ends}
+        return any(room+freed>=waiter["estimate"]and places+ended>=1 and not(held and not ended)and
+                   (room+freed-phase["estimate"]<waiter["estimate"]or places+ended<2)for freed,ended in ends)
+    def waiting_ahead(self,job,since):
+        """The phases that wait for memory and go before a check that waits since then: a release's first, then
+        longest-waiting first. Not its own job's; not one that waits for something else, or whose thread is gone."""
+        now=time.monotonic()
+        return sorted((w for w in self.waiters.values()if w["job_id"]!=job["job_id"]and w["for_memory"]
+                       and now-w["seen"]<WAITER_LOST_SECONDS and(w["release"]or w["check"]and w["since"]<since)),
+                      key=lambda w:(not w["release"],w["since"]))
+    def let_first(self,job,phase,since):
+        """Those of waiting_ahead that this check phase would delay, so it lets them go first."""
+        ahead=self.waiting_ahead(job,since);held=[]
+        for n,waiter in enumerate(ahead):
+            held.append(not waiter["release"]and any(self.delays(waiter,earlier,held[k])for k,earlier in enumerate(ahead[:n])))
+        return[w for w,behind in zip(ahead,held)if self.delays(phase,w,behind)]
     def enter(self,name,job,phase,profile,kind,timeout=None,hard_cap=None,early=False):
+        """_enter, with the phase's place in the line of waiters given up however the wait ends."""
+        try:return self._enter(name,job,phase,profile,kind,timeout,hard_cap,early)
+        finally:
+            with self.condition:
+                if self.waiters.pop(name,None)is not None:self.condition.notify_all()
+    def _enter(self,name,job,phase,profile,kind,timeout,hard_cap,early):
         """Wait for measured admission outside the broker lock; revocation still interrupts waiting."""
         ram_packaging=phase=="package"and kind=="package"and profile.endswith(":ram-v1")and bool(self.policy.get("package_tmpfs_bytes",0))
         cache_preparation=phase=="package"and kind=="package"and profile.startswith("buildkit:v0.25.1:runtime-base-v1:")
@@ -419,7 +474,11 @@ class Resources:
         if(compiler or cache_packaging)and hard_cap is not None:estimate=self.compiler_estimate(profile,hard_cap)
         deadline_at=time.time()+timeout if timeout is not None else None
         progress=getattr(self.runner,"resource_progress",lambda _:None)
-        disk_wait=None;cpu_wait=False;wait_started=time.monotonic();wait_since=time.time();asked=set();slice_refused=False;release_ahead=False
+        disk_wait=None;cpu_wait=False;wait_started=time.monotonic();wait_since=time.time();asked=set();asked_at=None;slice_refused=False;release_ahead=False
+        # A check keeps to the line of phases waiting for memory (README "Release priority"): the longest-waiting first.
+        # A check queued again after a wait that timed out keeps the time it first waited since (line_since).
+        in_line=job.get("operation")=="check"and not self.for_release(job);line=[];ahead={};other_wait=False
+        line_since=min(wait_since,(job.get("line_since")or{}).get(profile,wait_since))if in_line else wait_since
         cancel_event=getattr(getattr(self.runner,"job_context",None),"event",None)
         def cancelled():return self.stop.is_set()or(cancel_event is not None and cancel_event.is_set())or job.get("revoked")or job.get("lease_until",float("inf"))<=time.time()
         with self.condition:
@@ -440,8 +499,8 @@ class Resources:
                 conflict=component not in SHARED_COMPONENTS and any(r.get("component")==component and r["job_id"]!=job["job_id"]and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}for r in self.rows.values())
                 task_id=job.get("task_id")
                 task_conflict=any(r.get("task_id")==task_id and task_id is not None and(ram_packaging or r.get("ram_packaging"))and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}for r in self.rows.values())
-                nonlocal disk_wait,cpu_wait,slice_refused,release_ahead
-                slice_refused=False
+                nonlocal disk_wait,cpu_wait,slice_refused,release_ahead,line,other_wait
+                slice_refused=False;line=[];other_wait=bool(conflict or task_conflict)
                 # A check compile does not take the server while a running release still has its compile ahead
                 # of it (README "Release priority"): it waits for that compile to be admitted (or for the sidekick).
                 # Not an early release job: the running release is waiting for exactly that compile.
@@ -451,6 +510,9 @@ class Resources:
                 if cpu_wait:disk_wait=None;return False
                 measured=not early and self.release_room(job,self.measured_need(profile,estimate))
                 if conflict or task_conflict or not(measured or self.can_admit(estimate)):disk_wait=None;return False
+                if in_line:
+                    line=self.let_first(job,{"estimate":estimate,"component":component},line_since)
+                    if line:disk_wait=None;return False
                 if not self.initialized or hard_cap is not None:
                     # The protected ancestor must fit the complete admitted ceilings too.
                     # Measured needs, not caps (12-21: a check compile and a release compile at 12 GiB caps each
@@ -477,6 +539,7 @@ class Resources:
                 if deadline is not None and time.monotonic()>=deadline:
                     value=job.pop("resource_waiting",None)
                     if value:job["last_resource_wait"]={**value,"state":"timed_out","elapsed_seconds":round(time.monotonic()-wait_started,3)}
+                    if in_line:job["line_since"]={**(job.get("line_since")or{}),profile:line_since}
                     report();raise AdmissionTimeout("Resource admission timed out: "+str((value or{}).get("reason","headroom")))
                 keep_lease()
                 if cancelled():
@@ -495,10 +558,23 @@ class Resources:
                 # A release never waits for a check's memory (README "Release priority"): stop the checks that
                 # make room and queue them again behind it, each check once per wait.
                 if release_ahead:waiting.update(resource="release_compile",reason="release_compile_ahead")
-                victims=[] if blockers or cpu_wait or stuck or disk_wait else self.preempt_victims(job,estimate,asked,slice_refused,profile,time.monotonic()-wait_started,timeout)
+                for_memory=not(other_wait or stuck or cpu_wait or release_ahead or(disk_wait and not disk_wait.get("admitted")))
+                self.waiters[name]={"job_id":job["job_id"],"task_id":job.get("task_id"),"phase":phase,"estimate":estimate,"component":component,
+                                    "since":line_since,"seen":time.monotonic(),"for_memory":for_memory,"slice_refused":slice_refused,
+                                    "check":in_line,"release":self.for_release(job)}
+                if in_line and for_memory:
+                    # Who waits before it, for the receipt, the monitor and the Builds page; `owners` name who it lets pass.
+                    # `ahead` keeps everyone who was before it during this wait, also once admitted.
+                    who=lambda w:{"job_id":w["job_id"],"task_id":w["task_id"],"phase":w["phase"],"state":"waiting","since":w["since"],
+                                   "first_because":"release"if w["release"]else"waited longer"}
+                    if line:waiting.update(reason="waiting_in_line",owners=[who(w)for w in line[:16]])
+                    for w in self.waiting_ahead(job,line_since):
+                        if len(ahead)<16:ahead.setdefault((w["job_id"],w["phase"]),who(w))
+                    if ahead:waiting["ahead"]=list(ahead.values())
+                victims=[] if self.stop_under_way(asked,asked_at)or blockers or cpu_wait or stuck or disk_wait else self.preempt_victims(job,estimate,asked,slice_refused,profile,time.monotonic()-wait_started,timeout)
                 hook=getattr(self,"preempt_checks",None)
                 if victims and callable(hook):
-                    asked.update(victims);waiting.update(reason="preempting_checks",preempted=sorted(victims))
+                    asked.update(victims);asked_at=time.monotonic();waiting.update(reason="preempting_checks",preempted=sorted(victims))
                     # Why, on the stopped check's receipt and in broker-error.log (README "Release priority").
                     trigger={"rule":"slice_refused"if slice_refused else"admission_headroom","phase":phase,"estimate_bytes":estimate,
                              "available_bytes":self.host["available"],"reserve_bytes":self.reserve(),"sampled_at":time.time(),
@@ -519,6 +595,10 @@ class Resources:
             value=job.pop("resource_waiting",None)
             if value:job["last_resource_wait"]={**value,"state":"admitted","elapsed_seconds":round(time.monotonic()-wait_started,3)}
             if kind=="ui_test":job["phase"]="frontend_tests"
+            if in_line and profile in(job.get("line_since")or{}):
+                job["line_since"].pop(profile)
+                if not job["line_since"]:job.pop("line_since")
+            self.waiters.pop(name,None)  # from here on it counts as running
             now=self.clock()
             self.rows[name]={"job_id":job["job_id"],"task_id":job.get("task_id"),"ram_packaging":ram_packaging,"phase":phase,"profile":profile,"kind":kind,"component":component,"estimate":estimate,"hard_cap":hard_cap,"priority":job.get("priority",0)-(1 if early else 0),"early":early,"release":job.get("operation")in RELEASE_OPERATIONS,"other_release":job.get("operation")in OTHER_RELEASE_OPERATIONS,"check":job.get("operation")=="check","state":"admitted","revision":0,"started_at":time.time(),"started":now,"paused_seconds":0.,"paused_at":None,"metrics":{},"container_id":None}
             if kind=="index"and job.get("internal_index"):
@@ -556,7 +636,7 @@ class Resources:
             if row.get("paused_at")is not None:row["paused_seconds"]+=self.clock()-row["paused_at"];row["paused_at"]=None
             if row.get("memory_change",{}).get("state")in {"intent","uncertain"}:
                 success=False
-            row["state"]="finished"if success else"failed";row["finished"]=self.clock()
+            row["state"]="finished"if success else"failed";row["finished"]=self.clock();self.freed_at=time.monotonic()
             peak=row.get("metrics",{}).get("peak_memory",0)
             row["diagnostic_complete"]=diagnostic_complete
             if peak>0 and (success or diagnostic_complete):self.profiles[row["profile"]]=(self.profiles.get(row["profile"],[])+[peak])[-20:]
@@ -598,7 +678,7 @@ class Resources:
             except Exception:continue
             with self.condition:
                 row=self.rows[name]
-                row.update(state="failed",reason="Automatic orphan cleanup after the job stopped",finished=self.clock(),paused_at=None,revision=row.get("revision",0)+1)
+                self.freed_at=time.monotonic();row.update(state="failed",reason="Automatic orphan cleanup after the job stopped",finished=self.clock(),paused_at=None,revision=row.get("revision",0)+1)
                 self.persist();self.condition.notify_all()
             cleaned.append(name)
         return cleaned
@@ -615,7 +695,7 @@ class Resources:
                     try:finish(name)
                     except Exception:pass
                 row=self.rows[name]
-                row.update(state="failed",reason=reason,finished=self.clock(),paused_at=None,revision=row.get("revision",0)+1)
+                self.freed_at=time.monotonic();row.update(state="failed",reason=reason,finished=self.clock(),paused_at=None,revision=row.get("revision",0)+1)
             if names:self.persist();self.condition.notify_all()
         return names
     def control(self,job,args):
@@ -646,7 +726,7 @@ class Resources:
                 self.runner.cleanup_phase(name)
                 finish=getattr(self.runner,"disk_finish",None)
                 if callable(finish):finish(name)
-                row.update(state="failed",reason="Explicit orphan phase cleanup; no automatic restart",finished=self.clock(),paused_at=None)
+                self.freed_at=time.monotonic();row.update(state="failed",reason="Explicit orphan phase cleanup; no automatic restart",finished=self.clock(),paused_at=None)
             else:
                 if job["status"]!="running"or job.get("revoked")or job.get("lease_until",0)<=time.time():raise PermissionError("Live executing owner authority required")
                 if action=="pause":
@@ -818,7 +898,7 @@ class Resources:
 
     def tick(self):
         """Sample real containers, reduce contention, and park/resume with hysteresis."""
-        sample=self.sampler();sampled_at=time.time()
+        reading=time.monotonic();sample=self.sampler();sampled_at=time.time()
         status=getattr(self.runner,"cleanup_status",None)
         if callable(status)and self.clock()-getattr(self,"last_disk_sample",-10)>=10:
             try:self.disk_status=status()
@@ -826,7 +906,9 @@ class Resources:
             self.last_disk_sample=self.clock()
         if getattr(self,"disk_status",None)is not None:sample["disk"]=self.disk_status
         self.history.record(sample);sample["cpu_percent"]=self.history.cpu_percent
-        with self.condition:self.host=sample;names=[n for n,r in self.rows.items()if r["state"]in {"running","parked","waiting_intervention"}]
+        with self.condition:
+            self.host=sample;names=[n for n,r in self.rows.items()if r["state"]in {"running","parked","waiting_intervention"}]
+            if self.freed_at is not None and self.freed_at<=reading:self.freed_at=None
         for name in names:
             try:
                 result=self.runner.resource_request({"operation":"stats","container":name})

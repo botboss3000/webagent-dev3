@@ -597,9 +597,19 @@ class Scheduler:
     def settled(self,item):
         """No job of the task can still run, and none left an unreconciled deployment effect."""
         return not self.unsettled(item)
-    def unsettled(self,item):
-        """The task's jobs that can still run or left an unreconciled deployment effect."""
-        return[j for j in self.task_jobs(item)
+    def jobs_by_task(self):
+        """task_jobs for many tasks from one pass over all jobs; each scan of its own held the lock 20.5 s (#563, 12-24)."""
+        owned,named={},{}
+        for place,j in enumerate(list(self.broker.jobs.values())):
+            owned.setdefault(j.get("ownership_id"),[]).append((place,j))
+            named.setdefault((j.get("task_id"),j.get("user_id"),j.get("workspace")),[]).append((place,j))
+        def jobs(item):
+            found=dict(owned.get(item["key"],()));found.update(named.get((item["task_id"],item.get("user_id"),item.get("workspace")),()))
+            return[found[place]for place in sorted(found)]
+        return jobs
+    def unsettled(self,item,jobs=None):
+        """The task's jobs that can still run or left an unreconciled deployment effect; jobs are the task's when known."""
+        return[j for j in(self.task_jobs(item)if jobs is None else jobs)
                if not(j.get("status")in {"failed","cancelled","stale","completed"}or unstarted_interruption(j)or j.get("operator_adopted_at"))
                or live_effect(j)]
     def failed_release(self,item):
@@ -719,7 +729,7 @@ class Scheduler:
         now=self.store.clock()
         if not full and now-self.last_trim<3600:return []
         self.last_trim=now;idle=self.store.idle();state=self.broker.state
-        finished=[]
+        finished=[];jobs_of=self.jobs_by_task()
         for key,value in rows.items():
             if value["state"]in {"owned","validating"}or value["scopes"]or value["requested"]:continue
             item=self.broker.work.get(key)
@@ -727,9 +737,11 @@ class Scheduler:
                 # Records of an unknown task are leftovers unless they finished normally.
                 if value["state"]not in {"complete","abandoned","waiting","orphaned"}:continue
             else:
-                if value["state"]not in {"complete","abandoned"}or item.get("status")not in {"closed","abandoned"}or not self.settled(item):continue
+                if value["state"]not in {"complete","abandoned"}or item.get("status")not in {"closed","abandoned"}:continue
+                jobs=jobs_of(item)
+                if self.unsettled(item,jobs):continue
                 if item.get("job_id")==PINNED_JOB or(self.broker.work_dir/"trees"/key).exists():continue
-                if any((state/j["job_id"]).exists()for j in self.task_jobs(item)if j.get("job_id")):continue
+                if any((state/j["job_id"]).exists()for j in jobs if j.get("job_id")):continue
             finished.append(key)
         finished.sort(key=lambda k:idle.get(k,0),reverse=True)
         chosen=[k for k in finished[self.registry_keep:]if full or now-idle.get(k,now)>=self.registry_retention][:200]

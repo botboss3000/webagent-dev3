@@ -484,7 +484,8 @@ class PendingRecordTests(unittest.TestCase):
             raise RuntimeError("killed")
         with patch.object(type(self.broker),"_stage_draft_base",side_effect=stage):
             with self.assertRaises(RuntimeError):self.rebase(draft,"leftover-2")
-        self.assertEqual(seen[0][0],False);self.assertTrue(seen[0][1].startswith("interrupted"),seen)
+        # The last call is the one under the lock; the one before the lock runs while no rebase is recorded yet (#563).
+        self.assertEqual(seen[-1][0],False);self.assertTrue(seen[-1][1].startswith("interrupted"),seen)
     def test_a_leftover_of_a_finished_rebase_goes_even_after_a_remerge_moved_the_base(self):
         """Review 12-23: a clean re-merge resets base_inputs_sha256, so a leftover its own cleanup could not remove no
         longer matched rebased_onto and every later rebase was refused; with nothing unsettled (no marker, no other

@@ -1,6 +1,6 @@
 """#563: a rebase is worked out, and its new draft folder built, before the broker lock; under it the broker only checks
 that the draft, its base, live source, the checkout and the named files are the same, and otherwise does it as before."""
-import sys, unittest
+import sys, time, unittest
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parent))
@@ -71,6 +71,41 @@ class RebaseAheadTests(unittest.TestCase):
         self.tree = tree
         self.assertEqual(ahead, (digest(), (tree / "baseline.tar").read_bytes()))
         self.assertEqual([False, True], self.built)
+
+    def test_a_draft_written_to_just_now_is_waited_for_before_the_lock(self):
+        held = []
+        with patch.object(host, "TREE_SETTLE_SECONDS", 0.3), \
+                patch.object(host.time, "sleep", side_effect=lambda s, real=time.sleep: (held.append(self.broker.lock.held_here()), real(s + 0.05))):
+            (self.tree / "v3/README.md").write_text("mine\n")
+            self.assertEqual("rebased", self.action("rebase-ahead-task", "rebase")[0]["status"])
+        self.assertEqual(([False], [False]), (held, self.built))
+
+    def test_a_rebase_that_will_be_refused_does_not_wait(self):
+        waits = []
+        with patch.object(host, "TREE_SETTLE_SECONDS", 2.0), patch.object(host.time, "sleep", side_effect=waits.append):
+            (self.tree / "v3/README.md").write_text("mine\n")
+            with self.assertRaises(ValueError):
+                self.action("rebase-ahead-task", "rebase", expected_revision=99)
+            with patch.object(self.broker, "_rebase_refused", side_effect=OSError("store")):
+                self.action("rebase-ahead-task", "rebase")
+        self.assertEqual([], waits)
+        taken = [host._TREE_AHEAD_SLOTS.acquire(blocking=False) for _ in range(4)]
+        for each in taken:
+            if each: host._TREE_AHEAD_SLOTS.release()
+        self.assertEqual([True] * 4, taken)  # every slot is back, also after that error
+
+    def test_a_release_that_goes_live_during_the_build_is_built_onto_before_the_lock(self):
+        real, builds = host.Broker._stage_draft_base, []
+        def stage(broker, *args, **kwargs):
+            builds.append(1)
+            if len(builds) == 1:
+                self.live({"v3/docs/a.md":b"moved again\n"})
+            return real(broker, *args, **kwargs)
+        with patch.object(host.Broker, "_stage_draft_base", stage):
+            self.assertEqual("rebased", self.action("rebase-ahead-task", "rebase")[0]["status"])
+        self.assertEqual([False, False], self.built)
+        self.assertEqual("moved again\n", self.files()["v3/docs/a.md"])
+        self.assertEqual([], self.left())
 
     def test_an_edit_meanwhile_is_kept(self):
         self.meanwhile(lambda: (self.tree / "v3/README.md").write_text("mine, edited again\n"))

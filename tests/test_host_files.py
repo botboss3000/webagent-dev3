@@ -4,6 +4,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -406,7 +408,28 @@ class SwapTests(FilesBase):
         self.assertIn("File changed", json.dumps(stale), stale)
         self.assertNotIn("sudo", json.dumps(stale))
 
+    def leaks_in_own_process(self, forget=False):
+        """leaks() in a process of its own: background threads of other tests open files too, and a count of the whole
+        test process then changed for no fault of these calls (12-24)."""
+        code = ("import json, test_host_files as t\n"
+                "case = t.SwapTests('test_no_handle_stays_open_after_any_call')\n"
+                "case.setUp()\n"
+                "print(json.dumps(case.leaks(%r)))\n"
+                "case.tearDown(); case.doCleanups()\n") % forget
+        done = subprocess.run([sys.executable, "-B", "-c", code], cwd=Path(__file__).parent, capture_output=True, text=True, timeout=50)
+        self.assertEqual(0, done.returncode, done.stderr)
+        return json.loads(done.stdout.splitlines()[-1])
+
     def test_no_handle_stays_open_after_any_call(self):
+        self.assertEqual([], self.leaks_in_own_process())
+
+    def test_a_call_that_forgets_to_close_a_file_is_found(self):
+        self.assertIn(["save stale", True], [leak[:2] for leak in self.leaks_in_own_process(forget=True)])
+
+    def leaks(self, forget):
+        """The calls that left a file open, as [label, elevated, output]. forget: the elevated stale save (it runs
+        in this process) skips one close."""
+        from unittest import mock
         self.fresh()
         handles = lambda: len(os.listdir("/proc/self/fd"))
         rows = self.cases() + [
@@ -422,14 +445,16 @@ class SwapTests(FilesBase):
             ("delete missing", "delete", dict(path=str(self.work / "nope"))),
             ("through a link", "read", dict(path=str(self.home / "projects" / "linked" / "notes.txt")))]
         os.symlink(self.work, self.home / "projects" / "linked")
-        leaks = {}
+        leaks, close = [], os.close
         for elevated in (False, True):
             for label, op, args in rows:
+                skip = [1] if forget and elevated and label == "save stale" else []
                 before = handles()
-                reply = self.run_op(op, elevated, **args)
+                with mock.patch.object(files_module.os, "close", lambda handle: skip.pop() if skip else close(handle)):
+                    reply = self.run_op(op, elevated, **args)
                 if handles() != before:
-                    leaks[(label, elevated)] = reply.get("output")
-        self.assertEqual({}, leaks)
+                    leaks.append([label, elevated, reply.get("output")])
+        return leaks
 
     def test_deleting_a_folder_that_became_a_link_after_the_check_removes_nothing_outside(self):
         from unittest import mock

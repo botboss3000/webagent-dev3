@@ -1,5 +1,6 @@
 import hashlib
 import sqlite3
+import fcntl
 import importlib.util
 import json
 import os
@@ -8,6 +9,7 @@ import tempfile
 import socket
 import struct
 import threading
+import time
 import types
 import unittest
 from unittest.mock import Mock, patch
@@ -233,6 +235,71 @@ class InstallTests(unittest.TestCase):
         # A manifest of the wrong shape counts as a failed copy; it never ends the service.
         (archives / good.name / "manifest.json").write_text('{"rollback-images.tar":3}')
         self.assertEqual({"copied": 0, "failed": 1}, installer.archive_rollbacks())
+
+    def test_archive_copy_holds_its_pace_flushes_each_piece_and_a_cut_off_one_never_counts(self):
+        """#582: 2 GB with one flush at the end held the apps' database commits longer than they wait."""
+        job = self.artifact_fixture()
+        body = os.urandom(45000)
+        (job / "rollback-images.tar").write_bytes(body)
+        protected = self.v3 / "rollback/administrator" / job.name
+        flushed, real = [], installer.flush_range
+        def flush(fd, offset, size):
+            flushed.append((offset, size)); real(fd, offset, size)
+        stopped = threading.Event()
+        def cut(fd, offset, size):
+            flushed.append((offset, size)); stopped.set()  # a broker stop in the middle of the copy
+        pace = patch.multiple(installer, COPY_CHUNK=10000, COPY_BYTES_PER_SECOND=100000)
+        pace.start(); self.addCleanup(pace.stop)
+        with patch.multiple(installer, _COPY_STOP=stopped, flush_range=cut):
+            self.assertEqual({"copied": 0, "failed": 1}, installer.archive_rollbacks())
+            self.assertEqual([(0, 10000)], flushed)  # stops at the next piece
+            self.assertEqual([], list(protected.iterdir()))
+        flushed.clear()
+        with patch.object(installer, "flush_range", flush):
+            started = time.monotonic()
+            self.assertEqual({"copied": 2, "failed": 0}, installer.archive_rollbacks())
+            self.assertGreaterEqual(time.monotonic() - started, 0.44)
+        self.assertEqual([(0, 10000), (10000, 10000), (20000, 10000), (30000, 10000), (40000, 5000)], flushed[:5])
+        self.assertEqual(body, (protected / "rollback-images.tar").read_bytes())
+
+    def test_files_of_a_killed_copy_are_removed_but_never_one_being_written_or_another_name(self):
+        job = self.artifact_fixture()
+        installer.archive_rollbacks()
+        archives = self.v3 / "rollback/administrator"
+        protected = archives / job.name
+        complete = {p.name for p in protected.iterdir()}
+        # A folder whose copy was killed before its manifest, and whose job is gone.
+        lost = archives / str(uuid.uuid4())
+        lost.mkdir()
+        self.fake.owners[lost.stat().st_ino] = 0
+        left = ".archive-" + "a" * 32
+        writing = ".archive-" + "b" * 32
+        others = {".archive-" + "a" * 31, ".archive-" + "A" * 32, ".archive-" + "a" * 32 + ".tar", ".archive-" + "c" * 32}
+        for folder, name in ((lost, left), (protected, left), (protected, writing), *((protected, o) for o in others)):
+            if name.endswith("c" * 32):
+                (folder / name).symlink_to(protected / "manifest.json")
+            else:
+                (folder / name).write_bytes(b"half")
+        with open(protected / writing, "ab") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual({"copied": 0, "failed": 0}, installer.archive_rollbacks())
+            self.assertEqual(complete | others | {writing}, {p.name for p in protected.iterdir()})
+            self.assertEqual([], list(lost.iterdir()))
+        installer.archive_rollbacks()
+        self.assertEqual(complete | others, {p.name for p in protected.iterdir()})
+
+    def test_the_cleanup_leaves_the_file_a_running_copy_writes(self):
+        job = self.artifact_fixture()
+        archives = self.v3 / "rollback/administrator"
+        seen = []
+        def flush(fd, offset, size):
+            folder = installer.directory(archives)
+            try: installer.remove_unfinished_copies(folder)
+            finally: os.close(folder)
+            seen.append([p.name for p in (archives / job.name).iterdir() if p.name.startswith(".archive-")])
+        with patch.object(installer, "flush_range", flush):
+            self.assertEqual({"copied": 2, "failed": 0}, installer.archive_rollbacks())
+        self.assertEqual([1, 1], [len(names) for names in seen])
 
     def test_archive_rejects_symlink_hardlink_database_and_disk_exhaustion(self):
         job = self.artifact_fixture()

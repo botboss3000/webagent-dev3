@@ -516,7 +516,8 @@ CPU-floor, disk or recovery wait), `Resources.preempt_victims` picks running che
 first, until their needs cover the shortfall (none when stopping every check would still not make
 room, never a release or another kind of job, and for the first 120 s of the wait, `SPARE_SECONDS`, or a quarter of a shorter phase timeout, never a check this
 same release stopped before; the pressure controller still may, when memory really runs low), and `Broker._preempt_checks` marks each check
-`preempt_requeue` and sets its stop event. Every stop records why (12-21: 9d24ed16 was stopped with no
+`preempt_requeue` and sets its stop event. While those checks end and until free memory was read again (`Resources.stop_under_way`,
+`STOP_SECONDS`, 20, at most) the release picks no others. Every stop records why (12-21: 9d24ed16 was stopped with no
 reason on record): `preemptions[].trigger` on the check's receipt and the `pre-empted` line in
 `broker-error.log` give the rule (`admission_headroom`, `slice_refused` or `pressure_controller` with
 cause `available_below_reserve` or `memory_pressure`), free memory, the reserve, the phase with its
@@ -554,6 +555,19 @@ before (free memory below the reserve, or memory pressure for 5 s), but while a 
 check row exists it only ever takes a check: with `preempt_checks` it stops that check and queues it
 again (a frozen check keeps its memory unless swap takes it), otherwise it freezes the check; the
 release rows are exempt. Without a check beside it, parking is as before (largest memory first).
+
+Waiting for memory has an order (12-24: check c133a4e4 waited 1,329 s while three checks that began waiting later got in;
+whoever looked first after memory came free took it). A check phase lets go first every phase of another job that waits
+for memory and is a release's, or a check's that has waited longer (`Resources.waiting_ahead`). It passes one only when
+that cannot start later for it (`Resources.delays`): for every set of the phases running now whose end would let the
+earlier one in, it must still get in, with a free place, beside the newcomer. So a small check uses memory a large one
+cannot use yet, and nobody starves. After a phase ends, none passes until free memory was read again
+(`FRESH_ROOM_SECONDS`, 5, at most): its memory is in no reading for that moment. A check whose wait timed out keeps its
+place when it is queued again (`line_since`); one stopped for a release starts a new wait. A wait that ends in any way, a cancellation or a stop too, gives up its place, and
+one not seen for `WAITER_LOST_SECONDS` (60) counts no more; a phase that waits for something else (a component, a CPU
+floor, disk, a release's compile) holds nobody up. Releases keep to no line and wait for no check. The receipt's
+`resource_waiting` and `last_resource_wait` say `waiting_in_line` with the jobs it lets go first (`owners`), and `ahead`
+lists everyone who was before it during the wait; the Builds page and the monitor name the first.
 
 The build slice and pushed-off checks (12-21, release e3e27546 waited 169 s): the protected slice check
 before admission (`initialize required_bytes`) now counts measured needs like admission does, not every
@@ -2765,7 +2779,7 @@ Ownership rows with no work item that never claimed anything go the same way.
 The newest `scheduler.registry_keep_finished` finished tasks (default 200) stay
 for history, and below the high-water mark a task must also be idle for
 `scheduler.registry_retention_seconds` (default 604800, 7 days). Job receipts
-in `build-jobs/*.json` are never removed by this trim.
+in `build-jobs/*.json` are never removed by this trim. It reads the job records once per pass (`jobs_by_task`).
 
 ## Stale tasks (#398)
 
@@ -3227,7 +3241,10 @@ rollback; an archive only covers loss of Docker's image store. The guard keeps t
 containers of the newest rollback_keep_releases jobs (by finish time; a job without a
 receipt counts as newest) and the newest rollback_keep_archives archives by the time of
 their image export, the rule the build service copies them by (#652: two different rules
-made it copy and delete the same old 2 GB archive every 15 minutes),
+made it copy and delete the same old 2 GB archive every 15 minutes; the copy keeps to
+60 MB/s and writes each 4 MB to the disk before the next, about 35 seconds for 2 GB, in
+the supervisor process, where no release waits for it, #582; before each pass it deletes
+the `.archive-<32 hex digits>` files a killed copy or a power cut left behind),
 and removes the rest once their job is completed, cancelled or failed and past the
 grace period, up to 24 jobs of each a pass. It then removes each removed
 container's image if the image carries only canonical V3 job tags, no container
@@ -3417,7 +3434,7 @@ own output folder (resource component `engine-check`, which phases of different 
 `Resources.SHARED_COMPONENTS`, 12-21, after a 9 s dependency step waited 521 s behind another task's
 check compile). Rust checks (`check`, `test`,
 lint and crate checks, opt-in test groups) share a counted pool of
-`scheduler.max_rust_checks` slots (default 4) beside the release, and Python and UI
+`scheduler.max_rust_checks` slots (default 2 since 12-24: a third compile side by side added about 3 % finished compile work and slowed every one) beside the release, and Python and UI
 checks take no slot, so a short Python check never waits behind Rust checks. All of
 them stay under `scheduler.max_phases` (default 8) and normal memory and CPU
 admission. No execution limit blocks source edits.
@@ -3527,8 +3544,9 @@ Rebase and preflight before the lock (12-24, #563): a rebase or reopen of the ca
 the new draft folder (`<tree>.ahead-<id>`) before the broker lock (`_rebase_ahead`, step `rebase_ahead`). Under the lock
 it reads the live release, the checkout and the draft's base again, takes the draft's fingerprint, and swaps the folder
 in only if all of them and the named files are the ones it was built from; otherwise it does the whole rebase there as
-before. A preflight takes the draft through the same read-ahead (#474), with slots of its own; a draft written less than
-`TREE_SETTLE_SECONDS` (2) ago is still read under the lock. A request that will be refused builds nothing. Folders left by a stop are removed at start-up.
+before. For a draft written less than `TREE_SETTLE_SECONDS` (2) ago a rebase first waits that time, and when a release
+goes live while the folder is built it is built once more, both without the lock. A preflight takes the draft through the
+same read-ahead (#474), with slots of its own; a draft written that recently is still read under the lock. A request that will be refused builds nothing. Folders left by a stop are removed at start-up.
 
 Auditor views before the lock (12-24, #563): `task_view` works out a task's file list or one file's diff before the
 broker lock (`_audit_view_ahead`, step `audit_view_ahead`), at most two at once. The lock is taken only to find the

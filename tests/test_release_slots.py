@@ -205,12 +205,12 @@ class ReleaseSlotTests(unittest.TestCase):
         self.assertEqual("waits for a free build execution slot: all 8 are in use", check["waiting_reason"])
 
     def test_a_rust_check_the_check_pool_refuses_names_the_pool(self):
-        # Review F-RS-2: a check past every wait whose Rust check pool (max_rust_checks, 4) is full says so.
-        checks = self.checks(5, task="test")
+        # Review F-RS-2: a check past every wait whose Rust check pool (max_rust_checks, 2) is full says so.
+        checks = self.checks(3, task="test")
         self.start()
-        self.assertEqual(4, self.running(checks))
+        self.assertEqual(2, self.running(checks))
         self.assertEqual("waits for a free build slot (the Rust build token or the check pool is in use)",
-                         checks[4]["waiting_reason"])
+                         checks[2]["waiting_reason"])
 
     def test_while_every_slot_is_in_use_a_held_release_names_its_hold(self):
         self.checks(8)

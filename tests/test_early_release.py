@@ -512,7 +512,9 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual("the sidekick is off or paused", self.started("early-two")[1]["early_release"]["reason"])
         self.broker.runner.executor.sidekick = lambda job: {"host": "h"}
         self.broker.runner.executor.early_target_state = lambda job=None: ("slot", "the backup copy is not ready")
-        self.assertEqual("the backup copy is not ready", self.started("early-three")[1]["early_release"]["reason"])
+        # The two checks above still run: a third needs a third place (max_rust_checks).
+        with patch.dict(self.broker.scheduler.config.setdefault("scheduler", {}), {"max_rust_checks": 3}):
+            self.assertEqual("the backup copy is not ready", self.started("early-three")[1]["early_release"]["reason"])
 
     def test_a_release_that_compiles_nothing_gets_no_early_job(self):
         self.operation = "plugin_deploy"
