@@ -705,7 +705,7 @@ fn supervised(spec: &str) -> std::io::Result<i32> {
         }
         libc::close(slave);
         let master = OwnedFd::from_raw_fd(master);
-        let status = relay(master.as_raw_fd(), child, &limits);
+        let status = relay(master.as_raw_fd(), child, &limits, || {});
         Ok(status.clamp(0, 255))
     }
 }
@@ -720,8 +720,13 @@ fn nonblocking(fd: i32) {
 
 /// The supervisor's relay loop, then the cleanup of every descendant; returns the
 /// command's exit code (minus the signal when one ended it). A tree past `limits` is killed
-/// and its output ends with the reason.
-fn relay(master: i32, child: i32, limits: &crate::limits::CommandLimits) -> i32 {
+/// and its output ends with the reason. `polled` runs after each poll (a test's hook).
+fn relay(
+    master: i32,
+    child: i32,
+    limits: &crate::limits::CommandLimits,
+    mut polled: impl FnMut(),
+) -> i32 {
     nonblocking(master);
     nonblocking(1);
     let started = Instant::now();
@@ -742,6 +747,9 @@ fn relay(master: i32, child: i32, limits: &crate::limits::CommandLimits) -> i32 
         }
     };
     while !STOPPING.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(3600) {
+        // A command that exits after this poll may have printed since: only a poll begun after
+        // its exit that finds the terminal empty says that all its output has arrived.
+        let exited = child.is_none();
         let mut fds = Vec::new();
         let watch_master = !eof && pending_output.len() < 65536;
         let master_events = if watch_master { libc::POLLIN } else { 0 }
@@ -773,6 +781,7 @@ fn relay(master: i32, child: i32, limits: &crate::limits::CommandLimits) -> i32 
         unsafe {
             libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 100);
         }
+        polled();
         let ready = |index: usize, mask: libc::c_short| {
             fds[index].fd >= 0 && fds[index].revents & mask != 0
         };
@@ -843,7 +852,7 @@ fn relay(master: i32, child: i32, limits: &crate::limits::CommandLimits) -> i32 
                 child = None;
             }
         }
-        if pending_output.is_empty() && (eof || child.is_none() && !master_ready) {
+        if pending_output.is_empty() && (eof || exited && watch_master && !master_ready) {
             break;
         }
     }
@@ -879,4 +888,90 @@ fn relay(master: i32, child: i32, limits: &crate::limits::CommandLimits) -> i32 
         std::thread::sleep(Duration::from_millis(10));
     }
     status
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCENARIO: &str = "WEBAGENT_TEST_RELAY";
+
+    /// The command prints its last line and exits between the relay's poll and its check for the
+    /// exit. The relay kills every descendant of its process and uses descriptors 0 and 1, so
+    /// the scenario runs in a process of its own: this same test, started again.
+    #[test]
+    fn output_printed_right_before_the_exit_arrives() {
+        if std::env::var_os(SCENARIO).is_some() {
+            relay_late_output();
+            return;
+        }
+        let test = "terminal::tests::output_printed_right_before_the_exit_arrives";
+        let mut relay = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", test, "--nocapture"])
+            .env(SCENARIO, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("scenario");
+        // An open control pipe: the terminal ends by its command alone.
+        let control = relay.stdin.take();
+        let output = relay.wait_with_output().expect("scenario output");
+        drop(control);
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{text}");
+        assert!(text.contains("LAST LINE"), "{text}");
+    }
+
+    fn relay_late_output() {
+        let (mut master, mut slave) = (0, 0);
+        let mut gate = [0; 2];
+        // SAFETY: plain system calls on buffers that outlive them; the forked child only makes
+        // async-signal-safe calls.
+        let child = unsafe {
+            assert_eq!(libc::pipe(gate.as_mut_ptr()), 0);
+            assert_eq!(
+                libc::openpty(
+                    &mut master,
+                    &mut slave,
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                ),
+                0
+            );
+            let child = libc::fork();
+            assert!(child >= 0);
+            if child == 0 {
+                let mut go = 0u8;
+                libc::read(gate[0], (&raw mut go).cast(), 1);
+                let line = b"LAST LINE\n";
+                libc::write(slave, line.as_ptr().cast(), line.len());
+                libc::_exit(0);
+            }
+            libc::close(slave);
+            child
+        };
+        let mut waiting = true;
+        let status = relay(
+            master,
+            child,
+            &crate::limits::CommandLimits::from_env(None),
+            || {
+                if std::mem::take(&mut waiting) {
+                    // SAFETY: as above; WNOWAIT leaves the exit for the relay to collect.
+                    unsafe {
+                        assert_eq!(libc::write(gate[1], [1u8].as_ptr().cast(), 1), 1);
+                        let mut info: libc::siginfo_t = std::mem::zeroed();
+                        let options = libc::WEXITED | libc::WNOWAIT;
+                        assert_eq!(
+                            libc::waitid(libc::P_PID, child as libc::id_t, &mut info, options),
+                            0
+                        );
+                    }
+                }
+            },
+        );
+        assert_eq!(status, 0);
+    }
 }

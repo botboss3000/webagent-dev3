@@ -40,6 +40,8 @@ pub const TOOLS: [&str; 7] = [
 /// Reported in every result, replacing the Python runner's 1.1.0.
 pub(crate) const IMPLEMENTATION_VERSION: &str = "2.0.0";
 const LIMIT: usize = 1024 * 1024;
+/// Largest part of one file `file_search` reads, as in a broker draft search.
+const SEARCH_FILE_LIMIT: usize = 4 * LIMIT;
 /// Matches the broker read bound so one file_read cannot flood the model context.
 const READ_LIMIT: usize = 16000;
 /// Largest file whose whole text a `focus` read hands the engine's Scout step.
@@ -1722,8 +1724,8 @@ struct Search<'a> {
     /// Collect named blocks for a plain-language lookup instead of matching lines.
     find: bool,
     blocks: Vec<find::Candidate>,
-    /// Inside a folder search, files over [`LIMIT`] or holding a NUL byte (binaries, databases)
-    /// are skipped and named here instead of cutting the search short.
+    /// Inside a folder search, files over [`SEARCH_FILE_LIMIT`] or holding a NUL byte (binaries,
+    /// databases) are skipped and named here instead of cutting the search short.
     skip_large: bool,
     skipped: Vec<String>,
     /// Why the scan stopped early, and the file (with its line, 0 when not started) it stopped in.
@@ -2246,23 +2248,27 @@ impl Search<'_> {
             return Ok(());
         }
         let mut reader = File::from(file.try_clone()?);
-        let want = (LIMIT + 1).min(self.bytes_left as usize);
-        let mut data = read_up_to(&mut reader, want)?;
+        let want = (SEARCH_FILE_LIMIT + 1).min(self.bytes_left as usize);
+        // The first page tells a binary, which is then not read on.
+        let mut data = read_up_to(&mut reader, want.min(8192))?;
+        let binary = data.contains(&0);
+        if !(self.skip_large && binary) {
+            data.extend(read_up_to(&mut reader, want - data.len())?);
+        }
         self.bytes_left -= data.len() as i64;
-        if self.skip_large && (data.len() > LIMIT || data.iter().take(8192).any(|byte| *byte == 0))
-        {
+        if self.skip_large && (binary || data.len() > SEARCH_FILE_LIMIT) {
             // Not text worth searching: it costs only what was read and never ends the search.
             self.bytes_left += data.len() as i64;
             self.skipped.push(label.to_owned());
             return Ok(());
         }
-        let cut = data.len() > LIMIT;
-        data.truncate(LIMIT);
+        let cut = data.len() > SEARCH_FILE_LIMIT;
+        data.truncate(SEARCH_FILE_LIMIT);
         let text = String::from_utf8_lossy(&data);
         if cut {
-            // Only the first 1 MiB is searched; the reader continues from the next line.
+            // Only the first 4 MiB are searched; the reader continues from the next line.
             let next = split_lines(&text).len() + 1;
-            self.halt("1 MiB per-file budget", label, next);
+            self.halt("4 MiB per-file budget", label, next);
         }
         if self.find {
             let named = outline::blocks(label, &text);
@@ -2650,7 +2656,7 @@ fn search(
     let skipped = match search.skipped.len() {
         0 => String::new(),
         count => format!(
-            "\nNot searched ({count} binary or over 1 MiB): {}{}",
+            "\nNot searched ({count} binary or over 4 MiB): {}{}",
             search.skipped[..count.min(5)].join(", "),
             if count > 5 { ", ..." } else { "" }
         ),

@@ -923,7 +923,7 @@ fn search_treats_a_pipe_as_alternation() {
 fn folder_search_skips_large_and_binary_files_without_stopping() {
     let fixture = fixture();
     std::fs::create_dir_all(&fixture.workspace).expect("workspace");
-    std::fs::write(fixture.workspace.join("big.db"), vec![b'x'; LIMIT + 10]).expect("big");
+    std::fs::write(fixture.workspace.join("big.db"), vec![b'x'; 4 * LIMIT + 10]).expect("big");
     std::fs::write(fixture.workspace.join("tool.bin"), b"needle\0binary").expect("binary");
     std::fs::write(fixture.workspace.join("notes.md"), "a needle here\n").expect("text");
     let found = fixture.call(
@@ -934,10 +934,38 @@ fn folder_search_skips_large_and_binary_files_without_stopping() {
     assert_eq!(found["truncated"], false, "{found}");
     assert!(text.contains("notes.md"), "{found}");
     assert!(
-        text.contains("Not searched (2 binary or over 1 MiB)"),
+        text.contains("Not searched (2 binary or over 4 MiB)"),
         "{found}"
     );
     assert!(!text.contains("Search incomplete"), "{found}");
+}
+
+#[test]
+fn searches_find_code_in_and_after_a_source_file_over_1_mib() {
+    let fixture = fixture();
+    std::fs::create_dir_all(&fixture.workspace).expect("workspace");
+    let filler = "# nothing to see on this line\n".repeat(LIMIT / 30 + 100);
+    std::fs::write(
+        fixture.workspace.join("a_host.py"),
+        format!("{filler}def release_wants_slot():\n    return True\n"),
+    )
+    .expect("big source");
+    std::fs::write(
+        fixture.workspace.join("b_small.py"),
+        "def second_wants_slot():\n    return True\n",
+    )
+    .expect("small source");
+    let path = fixture.workspace.to_string_lossy();
+    for arguments in [
+        json!({"path":path,"query":"wants_slot"}),
+        json!({"path":path,"query":"wants slot","find":true}),
+    ] {
+        let found = fixture.call("file_search", arguments);
+        let text = found["output"].as_str().expect("text");
+        assert_eq!(found["truncated"], false, "{found}");
+        assert!(text.contains("release_wants_slot"), "{found}");
+        assert!(text.contains("second_wants_slot"), "{found}");
+    }
 }
 
 #[test]
