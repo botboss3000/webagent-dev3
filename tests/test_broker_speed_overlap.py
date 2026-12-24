@@ -103,6 +103,8 @@ class EarlyPackagingTests(unittest.TestCase):
             except BaseException as error:seen["error"]=str(error)
         seen.update(job=job,root=root,kept=kept,verified=(root/"verified.json").exists(),copies_removed=not(root/"linked-source").exists()and not(root/"output/cargo-release").exists())
         return seen
+    def test_a_rebuild_that_compiles_forgets_an_earlier_reused_compile(self):
+        self.assertNotIn("compile_reused",self.engine(extra={"compile_reused":"older-job"})["job"])
     def test_artifacts_finish_beside_the_suite_and_are_recorded_only_after_it(self):
         seen=self.engine()
         # engine() returned (so packaging can start) while the suite still ran, with nothing recorded yet.

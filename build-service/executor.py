@@ -4862,6 +4862,7 @@ exit 0
             if self.artifact_hashes(output/"artifacts")!=receipt["artifacts"]:raise ValueError("Retained artifact changed")
             if receipt.get("test_proof")!=self.test_proof(blob):raise ValueError("Retained verification recipe/environment changed; reconcile through a successor")
             return output/"artifacts",(Executor.finished(receipt["log"])if defer_tests else receipt["log"])
+        job.pop("compile_reused",None)  # from an earlier run of this job; this one may compile (#567)
         job["compiler_recipe"]=self.compiler_recipe()
         blob=self.runner.execution_application_blob(blob)
         root.mkdir(parents=True,exist_ok=True);extract(source,blob);application=source/"v3";output.mkdir(exist_ok=True)

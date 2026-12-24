@@ -313,7 +313,7 @@ REPORT_WAIT_SECONDS=2*3600
 # No draft file larger than this is read for an auditor.
 AUDIT_FILE_LIMIT=4*1024*1024
 # What buildctl audit sends. Verdicts, launches and deliveries stay with the app: an operator never judges its own release.
-OPERATOR_AUDIT_ACTIONS=("operator_view","operator_requests","operator_rerun","answer_card","install_gate")
+OPERATOR_AUDIT_ACTIONS=("operator_view","operator_requests","operator_rerun","answer_card","install_gate","report_view")
 # An in-app agent may not pass the same job of another session more than this many times (README "Manual queue order").
 QUEUE_PASS_LIMIT=3
 # Limit no-compile publication to UI assets and ability metadata paths.

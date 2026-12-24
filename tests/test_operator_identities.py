@@ -104,6 +104,9 @@ class BrokerIdentityTests(unittest.IsolatedAsyncioTestCase):
         audit = lambda **arguments: {"name": "v3_build_audit", "arguments": arguments}
         response, _ = await self.request(audit(action="operator_view", task_id="none"))
         self.assertIn("no local operator task has that task_id", json.dumps(response))
+        response, _ = await self.request(audit(action="report_view", since=0))
+        self.assertEqual("success", response["status"], response)
+        self.assertIn("audits", response["output"])
         for action in ("verdict", "launch_failed", "ack", "pending"):
             response, _ = await self.request(audit(action=action))
             self.assertIn("local callers use only these audit actions", json.dumps(response), action)
