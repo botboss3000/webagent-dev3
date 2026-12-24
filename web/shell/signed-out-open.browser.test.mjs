@@ -119,8 +119,8 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.equal(await page.locator('#sidebar-nav').getByText('All sessions').count(), 1, 'All sessions shows with no sessions');
     assert.equal(await page.locator('#sidebar-nav').getByText('Administrator', { exact: true }).count(), 0, 'no Administrator group for visitors');
     assert.equal(await page.locator('#account-panel').isVisible(), true, 'the account section starts open');
-    // At phone width the sidebar is a drawer: the visitor opens it to reach the sign-in form.
-    if (viewport.name === 'phone') await page.click('#sidebar-button');
+    // At phone width the sidebar is a drawer, which starts open so the sign-in form is in view.
+    assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), viewport.name === 'phone', 'the phone drawer starts open');
     // The sign-in form is the shared config form: stacked rows directly on the account panel, no list frame, no row hover and no unsaved-changes note.
     const form = page.locator('#account-panel .account-sign-in');
     assert.equal(await form.locator('.cfr-stage').count(), 1, 'the rows sit directly on the sign-in stage');
@@ -136,7 +136,9 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
         };
       });
     });
-    assert.deepEqual(buttons.map((button) => button.text), ['Sign in', 'Create account'], 'the two buttons sit below the fields');
+    assert.deepEqual(buttons.map((button) => button.text), ['Create account', 'Sign in'], 'the two buttons sit below the fields');
+    const oneRow = () => form.locator('.cfr-form-bar button').evaluateAll((all) => { const [a, b] = all.map((node) => node.getBoundingClientRect()); return Math.abs(a.top - b.top) < 1 && Math.abs(a.height - b.height) < 1 && a.right < b.left; });
+    assert.equal(await oneRow(), true, 'Create account and Sign in share one row');
     assert.equal(await form.getByRole('textbox', { name: 'Login', exact: true }).count(), 1, 'the name field is labelled Login');
     assert.equal(buttons.every((button) => button.inside), true, 'both buttons fit the sidebar width');
     assert.deepEqual(buttons.map((button) => button.padding), ['8px', '8px'], 'the buttons use the reduced inner padding');
@@ -201,6 +203,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     // Create account shares the same plain form and rows.
     await form.locator('.account-sign-in-toggle').click();
     assert.equal(await form.locator('.cfr-stage').getAttribute('aria-label'), 'Create account');
+    assert.equal(await oneRow(), true, 'Back and Create account share one row');
     assert.equal(await form.locator('.account-panel-label').count(), 0, 'no Create account heading above the fields');
     assert.equal(await form.locator('.cfr-stage').count(), 1, 'Create account keeps the plain stage');
     assert.equal(await form.locator('.ac-list').count(), 0, 'Create account has no bordered list');
@@ -299,6 +302,11 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-busy`);
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
     await page.evaluate(() => window.addEventListener('v3-guest-cap', () => { window.__guestCap = true; }));
+    // The phone drawer starts open over the chat; a tap beside it closes it.
+    if (viewport.name === 'phone') {
+      await page.mouse.click(viewport.width - 20, 400);
+      await page.waitForFunction(() => !document.body.classList.contains('menu-open'));
+    }
     const field = page.locator('.composer-input:visible').first();
     await field.fill('Hello');
     await page.locator('.composer-btn-send:visible').first().click();

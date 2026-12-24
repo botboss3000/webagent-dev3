@@ -132,7 +132,8 @@ function sidebarSignIn() {
   });
   const toggle = element('button', 'btn account-sign-in-toggle', 'Create account');
   toggle.type = 'button';
-  box.append(toggle);
+  // On the submit button's row, at its other end.
+  save.before(toggle);
   // Someone with a passkey signs in without the password (also after being signed out for too
   // many wrong passwords). Hidden where the browser has no passkeys.
   const passkey = element('button', 'btn account-sign-in-passkey', 'Sign in with a passkey');
@@ -149,14 +150,12 @@ function sidebarSignIn() {
   try {
     said.textContent = sessionStorage.getItem('v3-signed-out-message') || '';
     sessionStorage.removeItem('v3-signed-out-message');
-    // The shell opens the phone drawer so the reason is seen.
-    if (said.textContent) window.__webagentSignedOutReason = true;
   } catch {}
   toggle.addEventListener('click', () => {
     register = !register;
     list.setAttribute('aria-label', register ? 'Create account' : 'Sign in');
     save.textContent = register ? 'Create account' : 'Sign in';
-    toggle.textContent = register ? 'Back to sign in' : 'Create account';
+    toggle.textContent = register ? 'Back' : 'Create account';
     name.row.hidden = !register;
     password.control.autocomplete = register ? 'new-password' : 'current-password';
   });

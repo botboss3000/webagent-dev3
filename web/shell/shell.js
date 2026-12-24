@@ -1091,11 +1091,6 @@ async function boot() {
 
   // A signed-out visitor starts with the account section open, where signing in is offered.
   if (signedOut) accountPanel?.open();
-  // Signed out for too many wrong tries: on a phone the reason sits in the closed drawer, so open it.
-  if (signedOut && window.__webagentSignedOutReason && !window.matchMedia('(min-width: 901px)').matches
-    && !document.body.classList.contains('menu-open')) {
-    document.dispatchEvent(new CustomEvent('shell:sidebar'));
-  }
   renderNav();
   // A visitor's first send made a guest account: reread the account and agents and redraw the sidebar.
   window.addEventListener('v3-guest-signed-in', async () => {
@@ -1132,6 +1127,11 @@ async function boot() {
 
   await renderRoute();
   await chatColumn;
+  // On a phone the sign-in form sits in the sidebar drawer, so a signed-out visitor starts
+  // with it open. Drawing the first page closes the drawer, so this comes after it.
+  if (signedOut && !window.matchMedia('(min-width: 901px)').matches && !document.body.classList.contains('menu-open')) {
+    document.dispatchEvent(new CustomEvent('shell:sidebar'));
+  }
   // The first page has drawn: lift the boot curtain (web/boot/boot.js).
   window.__boot?.reveal();
 }

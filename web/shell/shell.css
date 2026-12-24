@@ -1021,8 +1021,20 @@ body.page-full-bleed .content-body {
   padding-inline: 0;
 }
 
+/* Create account and Sign in share a row, one at each end; an error takes its own row above. */
 .account-sign-in .cfr-form-bar {
-  padding: 6px 0 0;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: space-between;
+  padding: 6px 0 8px;
+}
+
+.account-sign-in .cfr-form-state {
+  flex: 1 0 100%;
+}
+
+.account-sign-in .cfr-form-state:empty {
+  display: none;
 }
 
 /* Smaller inner padding lets the sign-in and create-account buttons fit the sidebar's width. */
