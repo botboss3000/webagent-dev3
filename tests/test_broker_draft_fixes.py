@@ -90,9 +90,9 @@ class DraftFileTests(unittest.TestCase):
     def test_a_refused_search_names_the_argument_and_its_limit(self):
         """#449: one opaque "bounded task search required" for every wrong argument; the draft limit was 120, the app's 200."""
         task = "named-search-task"
-        self.assertEqual(self.search(task, "n" * 200)["matches"], [])  # 200 is allowed, as on published source
-        with self.assertRaisesRegex(ValueError, "query is 201 characters, 1 to 200 allowed"):
-            self.search(task, "n" * 201)
+        self.assertEqual(self.search(task, "n" * 500)["matches"], [])  # 500 is allowed (#583)
+        with self.assertRaisesRegex(ValueError, "query is 501 characters, 1 to 500 allowed"):
+            self.search(task, "n" * 501)
         with self.assertRaisesRegex(ValueError, "query must be one line"):
             self.search(task, "a\nb")
         with self.assertRaisesRegex(ValueError, "limit must be a whole number from 1 to 50"):

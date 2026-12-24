@@ -162,6 +162,28 @@ class QueueAndSessionTests(unittest.TestCase):
         self.assertIn('h.get("status") in ("open","releasing")', trial)
         self.assertEqual(lifecycle.TRIAL_WAIT, 75)
 
+    def test_an_install_that_waits_for_a_holder_is_not_recorded_as_refused(self):
+        """#611: the event ended the task's release-when-live order although the install went live later."""
+        tree = "a" * 64
+        args = types.SimpleNamespace(install_tree=tree, config="/config", allow_stale_tree=False)
+        value = {"state_root": "/state", "service_dir": "/installed", "checkout_root": "/checkout", "install_root": "/install"}
+        for status, waits in (("open", True), ("abandoned", False)):
+            holder = {"file": "host.py", "tree": "b" * 64, "task_id": "task-b", "status": status, "session": "B"}
+            events = []
+            with patch.object(lifecycle.os, "geteuid", return_value=0), patch.object(lifecycle.cfg, "load", return_value=value), \
+                    patch.object(lifecycle, "task_states", return_value={}), \
+                    patch.object(lifecycle, "audit_gate", return_value={"decision": "allow", "reason": ""}), \
+                    patch.object(lifecycle, "install_conflict", return_value={"stale": [holder], "replaced": []}), \
+                    patch.object(lifecycle, "merge_holders", return_value=[holder]), patch.object(lifecycle, "secure_dirs"), \
+                    patch.object(lifecycle.os, "chmod"), patch.object(lifecycle, "install_turn", return_value=[]), \
+                    patch.object(lifecycle, "steward_spool", lambda root, kind, detail: events.append((kind, detail["tree"]))):
+                if waits:
+                    self.assertIn("task task-b", lifecycle.trial(args)["waiting"])
+                else:
+                    with self.assertRaises(lifecycle.StackConflict):
+                        lifecycle.trial(args)
+            self.assertEqual(events, [] if waits else [("install_refused", tree)])
+
 
 class DecisionParkTests(unittest.TestCase):
     """Item 5: a release paused on a UI-test decision gives up its place after decision_hold_seconds."""
@@ -341,6 +363,9 @@ class StackingTests(unittest.TestCase):
         self.assertNotIn("foreign_refusal", source)
         self.assertIn("merged=stack(value,tree_dir,installed,conflict[\"stale\"])", source)
         self.assertIn("ensure_trial(value,reviewed,tree_dir", source)
+        # #611: during the install itself the same conflict is final, so there it is recorded as refused.
+        after = source[source.index("merged=stack(value,tree_dir,installed,conflict[\"stale\"])"):]
+        self.assertLess(after.index("conflict_refused(value,args.install_tree,error.holders)"), after.index("blocked=True);raise"))
 
 
 def release_job(task, operation="build_deploy", status="failed", phase="frontend_tests", at=1000.0, reason="", history=("frontend_tests",)):

@@ -670,7 +670,8 @@ audit state machine and never holds or blocks a build. Launches sit in their own
 - **After a release:** when a release of any kind completes (full build, UI, ability or broker; audited or not), the broker lists the
   docs pages whose `covers` front matter matches the release's changed code paths. Docs paths
   never match. With matches it queues one `release` launch whose message asks the reviewer to
-  report stale or missing text and broken file and symbol pointers as one follow-up issue.
+  file one follow-up issue with the faults it confirmed in the code (stale or missing text, broken file and symbol
+  pointers) that no open issue reports yet, and nothing when there are none.
 - **Daily:** `webagent-<instance>-docs-review.timer` (about 05:20, written by the installer
   beside the opt-in test timer, so it appears from the second install) runs `buildctl docs-daily`.
   That asks the broker (`build_work` `docs_daily`, local operator only) for one `daily` launch per
@@ -3648,6 +3649,8 @@ neither, and so does a setup or infrastructure failure that named no failing tes
 authority with `failing_tests` empty), older or newer than the pass. `contract` (the catch-all, where a clippy or
 unmarked compile error lands) and `dependency` (a change's own new crate can cause it) stay red. `evidence_choice`
 names the check relied on (`job_id`) and any older red checks it outweighed (`outweighed_failed`).
+A passed `python_test` check counts only when the release is nothing but installed broker files (`host_service_deploy`)
+and the check ran every file of the broker test gate on these exact inputs (#618).
 
 ### Release when live
 
@@ -3675,7 +3678,8 @@ no health test and refuse `--release-when-live`.
   the owner (request id `install-release-<tree>`); every finish gate applies. The finish job carries
   `release_order`. A job: `state: done`, `release_job`.
 - The order ends (draft unfrozen, `install_release_ended` with the outcome, exactly one board line with the true
-  reason) when the install is refused (an `install_refused` event for the tree), restored or reverted (a revert
+  reason) when the install is refused for good (an `install_refused` event for the tree; an install that only waits
+  behind another task's same lines writes none), restored or reverted (a revert
   request or answer for its release asked after the order, or its entry left the running chain), the finish is
   refused (never retried), the task was finished by hand (closed by a job without this order's `release_order`), the
   tree changed, the task was taken over, suspended or abandoned, or the deadline passed. The deadline counts from the
@@ -3871,12 +3875,13 @@ released source into every open isolated draft that changed a released file, usi
 `baseline.tar` to the new source silently (built beside the tree and swapped in by rename;
 inspection snapshots are kept). A same-line conflict leaves the draft untouched and posts one
 board notice to that task naming each path and its base line ranges. A draft whose own release
-is queued or running is not rewritten; it merges again at its own turn. A closeout that runs
+is queued or running is not rewritten; it merges again at its own turn. Nor is a draft with a pending
+release-when-live order (#611): it is frozen, and its finish merges it. A closeout that runs
 inside the publication lock (`_closeout_in_publication`) commits and frees its claims there and
 leaves the re-merge to `_after_publication_work`, called once the lock is released (12-20: the
 re-merge held the slot about 129 s of a 192 s wait). The snapshots, merges and the merged tree
 (`_stage_draft_base`, built beside the draft) all run outside the broker lock; each draft is then
-re-checked and swapped in one short broker-lock hold (`_remerge_still_open`: still open, no queued
+re-checked and swapped in one short broker-lock hold (`_remerge_still_open`: still open, no order, no queued
 or running release, still the bytes merged; then two renames). A finish, which snapshots and seals
 under that lock, so either seals the swapped tree or makes the swap skip, and a sealed draft never
 differs from its `task.tar` at closeout (12-20: "Source generation changed after submission").

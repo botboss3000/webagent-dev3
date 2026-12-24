@@ -685,8 +685,9 @@ Tests: `tests/test_build_audit.py` (`TrackerTests`), `performance.rs` unit tests
 The docs reviewer is a separate agent (the `docs` role) that runs outside the audit state
 machine and never holds or blocks a build. After a release of any kind completes, the broker finds
 the docs pages whose `covers` front matter matches the release's changed code paths and queues
-one launch asking the reviewer to report stale or missing text and broken file and symbol
-pointers as one follow-up issue. A daily timer queues one more launch that asks the reviewer to
+one launch asking the reviewer to file one follow-up issue with the faults it confirmed in the code
+(stale or missing text, broken file and symbol pointers) that no open issue reports yet, and nothing
+when there are none. A daily timer queues one more launch that asks the reviewer to
 fix open docs follow-up issues in a docs-only release; its request is retried for up to 5 minutes
 while the broker is restarting. Launches use their own queue, not the
 audit tables, so an audit never waits on them; with no docs agent assigned nothing is queued.

@@ -2090,7 +2090,8 @@ class AuditStore:
         def rows(sql):
             return self.db.execute(sql.replace("{ids}", marks), ids).fetchall() if ids else []
 
-        verdicts = rows("SELECT * FROM verdicts WHERE audit_id IN ({ids}) ORDER BY created_at")
+        # Stages skipped before 12-18 left a "skipped" row from no auditor (#602); skip_stage writes none now.
+        verdicts = rows("SELECT * FROM verdicts WHERE audit_id IN ({ids}) AND verdict<>'skipped' ORDER BY created_at")
         launches = rows("SELECT * FROM auditor_launches WHERE audit_id IN ({ids}) AND kind='launch'")
         cards = rows("SELECT * FROM cards WHERE audit_id IN ({ids})")
         accuracy = rows("SELECT * FROM accuracy WHERE audit_id IN ({ids})")
@@ -3009,8 +3010,11 @@ def docs_review_message(kind, docs, paths, key):
         "are relative to the published source; read them with the Codebase Admin file_read tool, never "
         "a file reader of your own (it cannot see the repository). You never "
         "hold or block a build and you edit nothing in this chat. For each doc, read it and the changed "
-        "code, then call docs_audit_verdict. File one follow-up issue (feature docs) listing stale or "
-        "missing text and every file and symbol pointer in 'Where the code is' that no longer exists."
+        "code, then call docs_audit_verdict. Report only faults you confirmed in the code: text the code "
+        "contradicts, a file or symbol pointer in 'Where the code is' that no longer exists, or behaviour this "
+        "release changed that the doc describes and now leaves out. Search the open issues of the docs feature "
+        "first, then file one follow-up issue (feature docs) listing the faults not reported there. With none, "
+        "file nothing; name what you could not check in the verdict's reason."
     )
 
 

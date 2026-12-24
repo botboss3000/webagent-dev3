@@ -389,13 +389,16 @@ def stack(value,tree_dir,installed,stale):
  merged=Path(value["install_root"])/"merged"/Path(tree_dir).name
  failed=merge_holders(tree_dir,installed,stale,merged)
  if failed:
-  steward_spool(value["state_root"],"install_refused",{"tree":Path(tree_dir).name,"reason":"another task's uncommitted install changes the same lines","holders":failed})
   raise StackConflict(stale_refusal(Path(installed).name,failed),failed)
  # The installer and the trial read task code as the service account's files; give the merged copy the same owner.
  svc=pwd.getpwnam(value["service_account"]);os.chown(merged,svc.pw_uid,svc.pw_gid);os.chmod(merged,0o755)
  for p in merged.iterdir():
   if p.is_file() and not p.is_symlink():os.chown(p,svc.pw_uid,svc.pw_gid)
  return merged
+def conflict_refused(value,tree,holders):
+ """Record a same-lines conflict that ends the install. One that only waits is no refusal: the event would end the
+ task's release-when-live order although the install still goes live (#611)."""
+ steward_spool(value["state_root"],"install_refused",{"tree":tree,"reason":"another task's uncommitted install changes the same lines","holders":holders})
 class StackConflict(RuntimeError):
  """A holder changed the same lines as the installing tree; .holders names each one."""
  def __init__(self,text,holders):super().__init__(text);self.holders=holders
@@ -679,7 +682,8 @@ def trial(args):
    try:code=stack(value,tree_dir,installed,conflict["stale"])
    except StackConflict as error:
     # Only open holders clear by themselves (their release commits or they are abandoned); anything else needs a rebase.
-    if not all(h.get("status") in ("open","releasing") for h in error.holders):raise
+    if not all(h.get("status") in ("open","releasing") for h in error.holders):
+     conflict_refused(value,args.install_tree,error.holders);raise
     ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True)
     return {"waiting":"behind "+", ".join("task %s (session %s)"%(h["task_id"],h.get("session") or "unknown") for h in error.holders)
             +": it changes the same lines and has not committed; this install starts by itself once it commits or is abandoned",
@@ -846,7 +850,8 @@ def install(args):
    if conflict["stale"] and not args.allow_stale_tree:
     # Stacking: another open task's uncommitted install is merged into a copy instead of refusing; only a text conflict refuses.
     try:merged=stack(value,tree_dir,installed,conflict["stale"])
-    except StackConflict:
+    except StackConflict as error:
+     conflict_refused(value,args.install_tree,error.holders)
      install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True);raise
     reviewed=merged;replaced=replaced+[dict(h,merged=True) for h in conflict["stale"]]
     stacked=stacked_trees(conflict["stale"],read_lineage(value["install_root"]))

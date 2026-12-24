@@ -8588,7 +8588,8 @@ class Broker:
                   or item.get("ownership_epoch") != order.get("ownership_epoch")):
                 reason = "the task changed owner (taken over or suspended)"
             elif current != order["inputs_sha256"]:
-                reason = "the task's tree changed after the order"
+                reason = ("the task's tree changed after the order. The install may still go live: if it does, send finish by "
+                          "hand with the new digest, or the unreleased-limit revert undoes it")
             else:
                 live, why = self._install_release_live(order, now)
                 if why:
@@ -13113,8 +13114,11 @@ class Broker:
     def _remerge_still_open(self, other, tree, fingerprint):
         """Whether a re-merge may still rewrite this draft: the task is open, no release of it is queued or running (a
         sealed release is not rewritten; it merges again at its own turn), and the draft is unchanged since its
-        fingerprint was taken before the snapshot that was merged."""
+        fingerprint was taken before the snapshot that was merged. A draft with a release-when-live order is frozen: a
+        re-merge would change its digest and end the order (#611); its finish merges onto the live source itself."""
         if other.get("status") != "open":
+            return False
+        if (other.get("install_release") or {}).get("state") in ("pending", "submitting"):
             return False
         if self.jobs.get(other.get("job_id") or "", {}).get("status") in {"queued", "running"}:
             return False
@@ -17790,13 +17794,13 @@ class Broker:
                 width = DRAFT_SEARCH_FULL_LINE if full_lines else DRAFT_SEARCH_LINE
                 task_id, query = args["task_id"], args["query"]
                 limit, scope = args.get("limit", 30), args.get("path", "")
-                # #449: each refusal names the argument and what is allowed; query has the app's 200-character limit.
+                # #449: each refusal names the argument and what is allowed; query has the limit of published source (#583).
                 if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
                     raise ValueError("invalid search options: task_id must be the task label (8-80 letters, digits, _ or -)")
                 if not isinstance(query, str):
                     raise ValueError("invalid search options: query must be text")
-                if not 1 <= len(query) <= 200:
-                    raise ValueError("invalid search options: query is %d characters, 1 to 200 allowed "
+                if not 1 <= len(query) <= 500:
+                    raise ValueError("invalid search options: query is %d characters, 1 to 500 allowed "
                                      "(search for fewer alternatives per call)" % len(query))
                 if any(ord(char) < 32 for char in query):
                     raise ValueError("invalid search options: query must be one line without control characters")
@@ -18849,6 +18853,20 @@ class Broker:
                     soft = "if_checked" not in args and not trusted.get("local_caller")
                     def refused(detail, next_step):
                         raise ValueError("finish --if-checked refused: " + detail + " Next: " + next_step)
+                    broker_only = []  # [whether this release is only installed broker files], worked out once when asked
+                    def only_installed_broker_files():
+                        """Judged on the draft merged onto the live source, as the release plan does: an ordered draft keeps its
+                        old base (#611), so beside another task's release since then the raw draft looks like it undoes it."""
+                        if not broker_only:
+                            try:
+                                merged, merged_changed = release.candidate((folder / "baseline.tar").read_bytes(), task_blob,
+                                                                           self._current_release_blob(), context_digest, allow_empty=True)
+                                broker_only.append(self.host_source_only(merged_changed, merged, trusted))
+                            except release.SourceConflict:
+                                broker_only.append(True)  # finish reports this conflict itself, before any job exists
+                            except ValueError:
+                                broker_only.append(self.host_source_only(planned, task_blob, trusted))
+                        return broker_only[0]
                     def qualify(check_job):
                         """Raise ValueError when check_job is not valid release evidence for these inputs."""
                         if check_job.get("status") != "completed":
@@ -18894,6 +18912,15 @@ class Broker:
                                 refused("a partial or probe ui_test check is not release evidence.", "Run a full check=ui_test on these inputs.")
                             if ui.get("status") not in {"passed", "passed_with_waivers"}:
                                 refused("check=ui_test " + str(check_job.get("job_id"))[:8] + " did not pass.", "Fix the UI failures, rerun check=ui_test, then finish --if-checked.")
+                        elif task_kind == "python_test":
+                            # #618: a release of only installed broker files compiles nothing; its own gate is these tests.
+                            if not only_installed_broker_files():
+                                refused("a python_test check is release evidence only for a release of nothing but installed broker files.",
+                                        "Run check=test, a full check=ui_test or check=check, then finish --if-checked.")
+                            gate, why = self._gate_check({"task_id": task_id, "inputs_sha256": current},
+                                                         broker_gate_tests(folder, planned), [check_job])
+                            if gate is None:
+                                refused(why + ".", "Run check=python_test with python_test gate on these inputs, then finish --if-checked.")
                         else:
                             refused(str(task_kind or "this") + " check is not release evidence.", "Run check=test, a full check=ui_test or check=check, then finish --if-checked.")
                     # The strongest valid check on these inputs (12-22: a small check after a full one no longer throws the
@@ -19090,6 +19117,11 @@ class Broker:
                     if item.get("release_mode")=="stable":
                         # A stable release links ability crates into the binary: always a full build.
                         plan={**plan,"operation":"build_deploy","ui_only":False,"plugin_only":False,"index_only":False,"host_only":False}
+                    if (check_evidence or {}).get("check_task")=="python_test" and not plan["host_only"]:
+                        # The broker tests prove nothing about a build that compiles the app (#618).
+                        why="the release is now a "+plan["operation"]+"; a python_test check does not cover it."
+                        if strict:raise ValueError("finish --if-checked refused: "+why+" Next: run check=test on these inputs.")
+                        check_evidence,evidence_choice=None,{"source":"none","reason":why}
                     # Recheck after reservation so a racing publication cannot change the stated plan.
                     self._require_expected_plan(args,plan)
                     ui_only,plugin_only,index_only,host_only=plan["ui_only"],plan["plugin_only"],plan["index_only"],plan["host_only"]
@@ -19516,13 +19548,14 @@ class Broker:
         except (OSError, ValueError, KeyError):
             return []
 
-    def _gate_check(self, job, targets):
+    def _gate_check(self, job, targets, checks=None):
         """A passed python_test check that lets this release skip its broker test gate: same task, byte-identical
-        inputs, and it ran every gate file (README "Broker test gate"). Returns (check job or None, reason)."""
+        inputs, and it ran every gate file (README "Broker test gate"); `checks` limits which jobs may count. Returns
+        (check job or None, reason)."""
         if not targets:
             return None, "no gate files"
         best, reason = None, "no passed python_test check of this task"
-        for other in self.jobs.values():
+        for other in self.jobs.values() if checks is None else checks:
             if other.get("check_task") != "python_test" or other.get("task_id") != job.get("task_id"):
                 continue
             if other.get("status") != "completed" or (other.get("python_test_result") or {}).get("status") != "passed":

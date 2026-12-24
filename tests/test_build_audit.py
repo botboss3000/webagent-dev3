@@ -98,6 +98,13 @@ class TrackerTests(unittest.TestCase):
         with self.assertRaisesRegex(audit.AuditError, "window_days"):
             self.store.metrics(3)
 
+    def test_an_old_skipped_row_is_no_auditor_verdict(self):
+        """#602: one stored skipped verdict made the Performance page answer 503 for every window."""
+        self.store.record_verdict(self.aid, "pre", "switched off", "pass", [{"criterion": "fix", "verdict": "met", "evidence": "ok"}])
+        with self.store.db:
+            self.store.db.execute("UPDATE verdicts SET verdict='skipped'")
+        self.assertEqual(self.store.metrics(30)["auditors"], [])
+
     def test_weak_tests_must_name_cases(self):
         with self.assertRaisesRegex(audit.AuditError, "missing_cases"):
             self.store.record_verdict(self.aid, "pre", "agent-pre", "pass", [{

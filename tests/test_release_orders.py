@@ -221,6 +221,74 @@ class InstallReleaseOrderTests(_Base):
         self.broker._install_release_pass()
         self.ended(item, "install queue")
 
+    def gated(self, label):
+        """An ordered, installed task whose only check is a passed python_test gate."""
+        item = self.ordered(label)
+        check = self.broker.jobs[item["last_check_job_id"]]
+        del check["rust_tests"]
+        check.update(check_task="python_test", python_test_result={"status": "passed"}, python_gate_files=["test_a", "test_b"])
+        self.installed(item)
+        self.broker._install_release_pass()
+        item["install_release"]["live_seen_at"] -= host.INSTALL_RELEASE_SETTLE_SECONDS + 1
+        return item
+
+    def test_a_passed_broker_gate_releases_a_broker_only_task(self):
+        """#618: the order was accepted, the install went live, and only then the finish was refused."""
+        item = self.gated("order-gate")
+        plan = self.broker._release_plan
+        def host_plan(*args):
+            return {**plan(*args), "operation": "host_service_deploy", "host_only": True, "ui_only": False,
+                    "plugin_only": False, "index_only": False, "refusal": None}
+        with patch.object(self.broker, "host_source_only", return_value=True), patch.object(self.broker, "_release_plan", host_plan), \
+                patch.object(host, "broker_gate_tests", return_value=["test_a", "test_b"]):
+            self.broker._install_release_pass()
+        jobs = self.releases(item)
+        self.assertEqual(1, len(jobs), item.get("install_release_ended"))
+        self.assertEqual("python_test", jobs[0]["check_evidence"]["check_task"])
+
+    def test_a_release_since_the_order_is_merged_in_before_the_broker_files_are_judged(self):
+        """The ordered draft keeps its old base, so judged alone it would seem to undo the other release."""
+        item = self.gated("order-gate-moved")
+        live = host.release.entries(self.broker._current_release_blob(), host.context_digest)
+        name = next(n for n in sorted(live) if n.startswith("v3/") and not n.endswith("README.md"))
+        live[name] = (live[name][0], b"released by another task\n")
+        blob, seen = host.release.archive(live, host.context_digest), []
+        def judge(changed, candidate, trusted):
+            seen.append((list(changed), host.release.entries(candidate, host.context_digest)[name][1]))
+            return False
+        with patch.object(self.broker, "_current_release_blob", return_value=blob), \
+                patch.object(self.broker, "host_source_only", side_effect=judge), \
+                patch.object(host, "broker_gate_tests", return_value=["test_a"]):
+            self.broker._install_release_pass()
+        self.assertEqual(b"released by another task\n", seen[0][1])
+        self.assertNotIn(name, seen[0][0])
+
+    def test_a_broker_gate_is_no_evidence_for_anything_else(self):
+        for label, host_only, gate, why in (("order-gate-app", False, ["test_a"], "only for a release of nothing but"),
+                                            ("order-gate-part", True, ["test_a", "test_c"], "did not run 1 gate file"),
+                                            ("order-gate-plan", True, ["test_a"], "does not cover it")):
+            with self.subTest(label):
+                item = self.gated(label)
+                with patch.object(self.broker, "host_source_only", return_value=host_only), \
+                        patch.object(host, "broker_gate_tests", return_value=gate):
+                    if label == "order-gate-plan":  # installed files at the check, an app build by the time it is planned
+                        plan = self.broker._release_plan
+                        patcher = patch.object(self.broker, "_release_plan", lambda *a: {**plan(*a), "operation": "build_deploy",
+                                                                                         "host_only": False, "refusal": None})
+                        patcher.start(); self.addCleanup(patcher.stop)
+                    self.broker._install_release_pass()
+                self.assertEqual([], self.releases(item))
+                self.assertIn(why, item["install_release_ended"]["outcome"])
+
+    def test_another_release_does_not_rewrite_an_ordered_draft(self):
+        """#611: a re-merge changed the frozen draft's digest, which ended its order."""
+        item = self.ordered("order-remerge")
+        tree = Path(item["workspace_path"]).parent
+        fingerprint = self.broker._draft_fingerprint(tree)
+        self.assertFalse(self.broker._remerge_still_open(item, tree, fingerprint))
+        item.pop("install_release")
+        self.assertTrue(self.broker._remerge_still_open(item, tree, fingerprint))
+
     def test_the_users_words_go_to_the_audit_with_the_order(self):
         item = self.ordered("order-words", request_texts=["ship the order"])
         self.assertEqual(["ship the order"], item["user_requests"])

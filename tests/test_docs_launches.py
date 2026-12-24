@@ -88,6 +88,8 @@ class DocsLaunchStoreTests(unittest.TestCase):
 class DocsMessageTests(unittest.TestCase):
     def test_release_message_names_the_docs_and_forbids_blocking(self):
         text = AUDIT.docs_review_message("release", ["docs/audit.md"], ["a.py"], "job-1")
+        self.assertIn("Report only faults you confirmed in the code", text)
+        self.assertIn("With none, file nothing", text)
         self.assertIn("docs/audit.md", text)
         self.assertIn("never hold or block a build", text)
 
