@@ -11951,8 +11951,31 @@ class Broker:
             if self._closes_itself(member):
                 self._rebuild_closeout(member)
 
+    def _merge_clear(self):
+        """Queued releases of a failed merged build that are not to blame may merge with anyone again (12-23: two of six
+        waiting releases built alone for failures that were not theirs): once another member of that build has failed or
+        was withdrawn since, or when the build only failed because live source changed under it (input-drift). A
+        release at the round limit keeps building alone. Caller holds self.lock."""
+        held = [job for job in self.jobs.values() if job.get("status") == "queued" and isinstance(job.get("merge"), dict)
+                and (job["merge"].get("alone") or job["merge"].get("cohort"))
+                and job["merge"].get("round", 0) < scheduler_module.MERGE_MAX_ROUNDS]
+        if not held:
+            return
+        groups = [group for group in self.jobs.values() if group.get("merge_members") and group.get("status") == "failed"]
+        for job in held:
+            mine = [group for group in groups if job["job_id"] in group["merge_members"]]
+            group = max(mine, key=lambda value: value.get("finished_at") or 0, default=None)
+            if group is None:
+                continue
+            others = [self.jobs.get(key) or {} for key in group["merge_members"] if key != job["job_id"]]
+            if group.get("failure_kind") == "input-drift" or any(other.get("status") in ("failed", "cancelled") for other in others):
+                job["merge"] = {key: value for key, value in job["merge"].items() if key not in ("alone", "cohort")}
+                self._save(job)
+                broker_log("merge: " + str(job.get("task_id")) + " may merge again (merged build " + group["job_id"][:8] + ")")
+
     def _merge_sweep(self):
         """Settle members of merged builds that ended outside _run (broker restart, reconciliation)."""
+        self._merge_clear()
         closing = []
         for group in list(self.jobs.values()):
             if group.get("merge_members") and not group.get("merge_settled") and group["status"] not in ("queued", "running"):

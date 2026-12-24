@@ -61,6 +61,36 @@ class BlameTests(unittest.TestCase):
         self.assertEqual([jobs[1]["job_id"], late["job_id"]], self.pool.calls[-1][1][0]["merge_members"])
 
 
+class ClearedTests(unittest.TestCase):
+    """12-23: steward-run-launch and stored-note-mask built alone for failures that were not theirs."""
+    setUp = qm.QueueMergeTests.setUp
+    tearDown = qm.QueueMergeTests.tearDown
+    queued = qm.QueueMergeTests.queued
+
+    def after(self, kind, other, round_=1, **merge):
+        mine = self.queued({LIB % "a": "a1"}, session="m", merge={"round": round_, **merge})
+        culprit = self.queued({LIB % "c": "c1"}, session="c")
+        culprit["status"] = other
+        self.broker.jobs["g"] = {"job_id": "g", "status": "failed", "failure_kind": kind, "finished_at": 5,
+                                 "merge_members": [mine["job_id"], culprit["job_id"]]}
+        with self.broker.lock:
+            self.broker._merge_clear()
+        return mine["merge"]
+
+    def test_a_known_or_withdrawn_culprit_clears_the_others(self):
+        for other in ("failed", "cancelled"):
+            self.assertEqual({"round": 1}, self.after("test", other, alone=True, cohort="g:b"))
+
+    def test_live_source_that_changed_is_nobodys_fault(self):
+        self.assertEqual({"round": 1}, self.after("input-drift", "queued", alone=True, cohort=None))
+
+    def test_an_open_suspicion_and_the_round_limit_stay(self):
+        kept = {"round": 1, "alone": True, "cohort": "g:b"}
+        self.assertEqual(kept, self.after("test", "queued", alone=True, cohort="g:b"))
+        self.assertEqual(kept, self.after("test", "completed", alone=True, cohort="g:b"))   # the other half passed: this one is suspect
+        self.assertEqual({"round": 3, "alone": True}, self.after("test", "failed", round_=3, alone=True))
+
+
 class PretestHereTests(unittest.TestCase):
     for _name in ("setUp", "tearDown", "queued", "start", "group_of", "building", "land", "tick", "checks"):
         locals()[_name] = getattr(pre.PrecheckTests, _name)

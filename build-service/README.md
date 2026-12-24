@@ -3383,6 +3383,10 @@ resubmitted fix joins the queue like any release. Failure after effects began: e
 shares the release outcome; an uncertain group holds the queue once and members refuse their
 own reconcile (reconcile the group; members follow it).
 
+Cleared again (`_merge_clear`, at each start decision, 12-23): a waiting release held to its half or to building alone
+merges with anyone once another member of that failed build has failed or was withdrawn, or when the build failed only
+because live source changed under it (`input-drift`); at the round limit it stays alone.
+
 Cancel: a member's cancel before effects stops the group and the others rebuild without it;
 after effects it is refused. Broker restart: a group that had not started effects is marked
 `interrupted` and its members return to the queue from their own stored drafts; one that had
