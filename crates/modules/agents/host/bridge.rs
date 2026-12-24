@@ -11,6 +11,7 @@ use sqlx::SqlitePool;
 use webagent_access::{Principal, Relationship};
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
+use webagent_agents::service::AccountChats;
 use webagent_chat_host_storage::SharedChatStore;
 
 pub(super) struct Bridge<'a> {
@@ -163,34 +164,43 @@ impl webagent_agents::service::Effects for Bridge<'_> {
         .await
         .map_err(|e| anyhow!(e.1))
     }
-    /// Each step is idempotent, so a failed erase leaves an archived agent that can be retried.
-    async fn erase(&self, agent: &str) -> Result<()> {
+    async fn stop_chats(&self, agent: &str) -> Result<Vec<AccountChats>> {
         let store = &self.app.store;
+        let mut found = Vec::new();
         for user in store.all_user_ids().await? {
+            let Some(account) = existing_account(store, &user).await? else {
+                continue;
+            };
             let mut caller = self.app.clone();
-            caller.store = store.for_user(&user).await?;
-            for session in caller.store.list("session:").await? {
-                let Some(sid) = session["id"].as_str() else {
-                    continue;
-                };
-                if session["agent_id"] != agent || session["status"] == "deleted" {
-                    continue;
-                }
-                // Stop its runs, sub agents, background work and automations first.
-                let _ = crate::api::session_stop::stop_session_work(
-                    &caller,
-                    sid,
-                    "agent-delete",
-                    false,
-                )
-                .await;
-                crate::api::drop_dictation(&caller, sid).await;
-                caller.store.delete_agent_session(sid).await?;
-                crate::phase3_api::purge_browser_folder(&caller, sid).await;
+            caller.store = account;
+            let sessions = agent_chats(&caller, agent).await?;
+            // One after another: pausing automations takes the account's module lock at once
+            // or fails.
+            for sid in &sessions {
+                stop_chat(&caller, sid).await;
             }
-            // Its guests' archived chats, kept in its owner's store (`docs/guest-accounts.md`).
-            caller.store.remove_agent_guest_archives(agent).await?;
+            if !sessions.is_empty() {
+                found.push(AccountChats { user, sessions });
+            }
         }
+        Ok(found)
+    }
+    /// Each step is idempotent, so a failed erase leaves an archived agent that can be retried.
+    async fn erase(&self, agent: &str, chats: &[AccountChats]) -> Result<()> {
+        let store = &self.app.store;
+        for account in chats {
+            let Some(caller) = existing_account(store, &account.user).await? else {
+                continue;
+            };
+            for sid in &account.sessions {
+                caller.delete_agent_session(sid).await?;
+            }
+        }
+        // Its guests' archived chats are in the store of its owner, who alone can delete it
+        // (`docs/guest-accounts.md`).
+        let owner = self.identity["_user_id"].as_str().unwrap_or("");
+        let owned = store.for_user(owner).await?;
+        owned.remove_agent_guest_archives(agent).await?;
         store.shared_schema().await?;
         // Read-then-write: take the write lock first, so a concurrent writer makes this wait
         // (busy_timeout) instead of failing with 'database is locked'.
@@ -215,4 +225,55 @@ impl webagent_agents::service::Effects for Bridge<'_> {
         store.remove_agent_from_catalog(agent).await?;
         store.unregister_agent(agent).await
     }
+    fn remove_folders(&self, chats: Vec<AccountChats>) {
+        let app = self.app.clone();
+        webagent_boundary::spawn(async move {
+            for sid in chats.iter().flat_map(|account| &account.sessions) {
+                crate::phase3_api::purge_browser_folder(&app, sid).await;
+            }
+        });
+    }
+}
+
+/// The store of `user`; `None` when the account was deleted since it was listed.
+async fn existing_account(
+    store: &crate::store::Store,
+    user: &str,
+) -> Result<Option<crate::store::Store>> {
+    match store.for_user(user).await {
+        Ok(account) => Ok(Some(account)),
+        Err(_) if !store.accounts_repository().account_exists(user).await? => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The ids of `caller`'s chats with `agent` that are not deleted, from the plain session facts;
+/// the records are read only when the facts cannot be.
+async fn agent_chats(caller: &App, agent: &str) -> Result<Vec<String>> {
+    if let Some(facts) = caller.store.session_facts().await {
+        return Ok(facts
+            .into_iter()
+            .filter(|s| s.agent_id.as_deref() == Some(agent))
+            .filter(|s| s.status.as_deref() != Some("deleted"))
+            .map(|s| s.id)
+            .collect());
+    }
+    Ok(caller
+        .store
+        .list("session:")
+        .await?
+        .iter()
+        .filter(|s| s["agent_id"] == agent && s["status"] != "deleted")
+        .filter_map(|s| s["id"].as_str().map(str::to_owned))
+        .collect())
+}
+
+/// Stop a chat's runs, sub agents, background work and automations before it is erased.
+async fn stop_chat(caller: &App, sid: &str) {
+    if let Err(error) =
+        crate::api::session_stop::stop_session_work(caller, sid, "agent-delete", false).await
+    {
+        tracing::warn!(error = %error.1, "Some work of a deleted agent's chat was not stopped");
+    }
+    crate::api::drop_dictation(caller, sid).await;
 }

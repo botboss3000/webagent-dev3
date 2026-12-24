@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     repository::{RecordCodec, Repository},
-    service::{Access, Effects, Service, Storage},
+    service::{Access, AccountChats, Effects, Service, Storage},
 };
 use anyhow::{anyhow, bail};
 use sqlx::{
@@ -163,9 +163,13 @@ impl Effects for Fixture {
         self.stopped_runs.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
-    async fn erase(&self, _agent: &str) -> Result<()> {
+    async fn stop_chats(&self, _agent: &str) -> Result<Vec<AccountChats>> {
+        Ok(Vec::new())
+    }
+    async fn erase(&self, _agent: &str, _chats: &[AccountChats]) -> Result<()> {
         Ok(())
     }
+    fn remove_folders(&self, _chats: Vec<AccountChats>) {}
 }
 fn request() -> NewAgent {
     NewAgent {

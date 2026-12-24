@@ -834,7 +834,12 @@ async fn delete_agent(
     Path(id): Path<String>,
     Json(body): Json<ArchiveChange>,
 ) -> Api {
-    change(&app, &identity, &id, body.expected_revision, Change::Delete).await
+    // Runs to its end when the browser or a proxy gives up waiting (#599).
+    webagent_boundary::spawn(async move {
+        change(&app, &identity, &id, body.expected_revision, Change::Delete).await
+    })
+    .await
+    .map_err(|error| ApiError::from(anyhow::Error::from(error)))?
 }
 
 pub fn router() -> Router<App> {
@@ -1152,6 +1157,83 @@ mod tests {
             remove(owner.clone(), revision + 3).await.unwrap_err().0,
             StatusCode::FORBIDDEN,
             "a deleted agent is no longer administrable"
+        );
+    }
+    /// #599: work still running in a chat of the agent (here a sub-agent run of another agent)
+    /// is stopped, which takes the gate; and the deletion ends although its request is dropped.
+    #[tokio::test]
+    async fn deleting_an_agent_stops_its_work_and_outlives_its_request() {
+        let (_root, app) = fixture().await;
+        let owner = json!({"_user_id":app.store.current_user_id()});
+        let Json(created) = create_agent(
+            State(app.clone()),
+            Extension(owner.clone()),
+            Json(NewAgent {
+                client_request_id: "outlive-agent".into(),
+                name: "Outlive agent".into(),
+                description: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let id = created["id"].as_str().unwrap().to_owned();
+        let child = crate::runtime_tests::conversation(&app).await;
+        let run = crate::runtime_tests::queued(&app, &child).await;
+        let sid = uuid::Uuid::new_v4().to_string();
+        app.store
+            .put(
+                &format!("session:{sid}"),
+                &json!({"id":sid,"agent_id":id,"status":"archived","metadata_revision":1}),
+            )
+            .await
+            .unwrap();
+        app.store
+            .put(
+                &format!("receipt:agent_message:{sid}:child"),
+                &json!({"result":{"session_created":true,"session_id":child}}),
+            )
+            .await
+            .unwrap();
+        let view = app.store.for_agent(&id).await.unwrap();
+        let revision = status_value(&view, &id).await.unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let _ = remove_agent(
+            State(app.clone()),
+            Extension(owner.clone()),
+            Path(id.clone()),
+            Json(ArchiveChange {
+                expected_revision: revision,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(app.run(&run).await.unwrap()["status"], "queued");
+        let request = delete_agent(
+            State(app.clone()),
+            Extension(owner),
+            Path(id.clone()),
+            Json(ArchiveChange {
+                expected_revision: revision + 1,
+            }),
+        );
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(1), request).await;
+        let folder = app.store.root.join("agent_data").join(&id);
+        for _ in 0..200 {
+            if !folder.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(!folder.exists(), "the deletion ran to its end");
+        assert_eq!(app.run(&run).await.unwrap()["status"], "cancelled");
+        assert_eq!(
+            app.store
+                .get(&format!("session:{sid}"))
+                .await
+                .unwrap()
+                .unwrap()["status"],
+            "deleted"
         );
     }
     #[tokio::test]

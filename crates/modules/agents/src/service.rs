@@ -69,8 +69,28 @@ pub trait Effects: Sync {
         status: &'a Value,
     ) -> impl Future<Output = Result<()>> + Send + 'a;
     fn stop_runs<'a>(&'a self, agent: &'a str) -> impl Future<Output = Result<()>> + Send + 'a;
-    /// Erase every session, catalog reference, registration and file of a stopped agent.
-    fn erase<'a>(&'a self, agent: &'a str) -> impl Future<Output = Result<()>> + Send + 'a;
+    /// Find every chat of an archived agent and stop its work. Called without the gate: stopping
+    /// a run takes it, and closing a chat's resources can wait for the tool worker.
+    fn stop_chats<'a>(
+        &'a self,
+        agent: &'a str,
+    ) -> impl Future<Output = Result<Vec<AccountChats>>> + Send + 'a;
+    /// Erase the chats [`Effects::stop_chats`] found, and every catalog reference, registration
+    /// and file of the agent.
+    fn erase<'a>(
+        &'a self,
+        agent: &'a str,
+        chats: &'a [AccountChats],
+    ) -> impl Future<Output = Result<()>> + Send + 'a;
+    /// Remove the workspaces and browser folders of erased chats in the background; a start of
+    /// the app removes what is left.
+    fn remove_folders(&self, chats: Vec<AccountChats>);
+}
+
+/// One account that has chats with an agent, and those chats.
+pub struct AccountChats {
+    pub user: String,
+    pub sessions: Vec<String>,
 }
 
 pub struct Service<'a, S: Storage, A: Access, E: Effects> {
@@ -242,7 +262,21 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
         if agent == "shared_default" {
             bail!("The default agent cannot be deleted");
         }
+        self.deletable(agent, expected).await?;
+        // An archived agent starts no work and gets no new chat, so what is found and stopped
+        // here is complete while its revision stands (checked again under the gate).
+        let chats = self.effects.stop_chats(agent).await?;
         let _guard = self.gate.lock().await;
+        self.deletable(agent, expected).await?;
+        self.effects.erase(agent, &chats).await?;
+        self.effects.remove_folders(chats);
+        let deleted =
+            json!({"agent_id":agent,"status":"deleted","revision":expected.saturating_add(1)});
+        self.effects.status_event(&deleted).await?;
+        Ok(json!({"agent_id":agent,"deleted":true}))
+    }
+    /// The caller owns `agent`, and it is archived at revision `expected`.
+    async fn deletable(&self, agent: &str, expected: u64) -> Result<()> {
         let rights = self.authorize(agent, true).await?;
         if rights["owner_id"] != self.principal().await?.user_id.as_str() {
             bail!("Only the agent owner can delete it permanently");
@@ -257,11 +291,6 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
         if !crate::archived(&status) {
             bail!("Archive the agent before deleting it");
         }
-        self.effects.stop_runs(agent).await?;
-        self.effects.erase(agent).await?;
-        let deleted =
-            json!({"agent_id":agent,"status":"deleted","revision":expected.saturating_add(1)});
-        self.effects.status_event(&deleted).await?;
-        Ok(json!({"agent_id":agent,"deleted":true}))
+        Ok(())
     }
 }
