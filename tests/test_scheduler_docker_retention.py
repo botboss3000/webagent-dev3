@@ -337,6 +337,9 @@ class RollbackTests(unittest.TestCase):
         if args[:2]==("ps","-aq")and"--filter"in args:
             image=args[-1].split("=",1)[1];return "\n".join(i for i,v in self.containers.items()if v["Image"]==image)
         return CleanupTests.docker(self,*args)
+    def exported(self,key,at):
+        """The archive's manifest says its image export was made at `at` seconds."""
+        (self.root/"rollback/administrator"/key/"manifest.json").write_text(json.dumps({"rollback-images.tar":{"signature":[1,2,3,at*10**9,4]}}))
     def release(self,n,status="completed",archive=True):
         key=str(uuid.UUID(int=n));image="sha256:"+format(n,"064x");self.receipt(key,status,finished_at=1000+n)
         self.images[image]={"Id":image,"RepoTags":["webagent-v3-api-"+key+":latest"]}
@@ -347,6 +350,7 @@ class RollbackTests(unittest.TestCase):
         if archive:
             folder=self.root/"rollback/administrator"/key;folder.mkdir(parents=True)
             for name in ("container-config.json","manifest.json","rollback-images.tar"):(folder/name).write_text("x")
+            self.exported(key,900+n)
         return key,image
     def names(self):return {v["Name"]for v in self.containers.values()}
     def test_keeps_newest_releases_and_removes_older(self):
@@ -359,6 +363,21 @@ class RollbackTests(unittest.TestCase):
             self.assertTrue(any(key in n for n in self.names()));self.assertIn(image,self.images)
         archives=self.root/"rollback/administrator"
         self.assertEqual(sorted(p.name for p in archives.iterdir()),sorted(k for k,_ in made[5:]))
+    def test_archives_are_kept_by_export_time_the_rule_they_are_copied_by(self):
+        """#652: ordered by finish time here and by export time in install.archive_rollbacks, the same archive was
+        deleted and copied again on every run."""
+        made=[self.release(n)[0]for n in range(1,5)];self.now+=7201
+        self.exported(made[0],5000)  # finished first, exported last
+        self.assertEqual(self.guard.cleanup(True)["rollbacks"]["removed_archives"],2)
+        archives=self.root/"rollback/administrator"
+        self.assertEqual({p.name for p in archives.iterdir()},{made[0],made[3]})
+        self.assertEqual(self.guard.cleanup(True)["rollbacks"]["removed_archives"],0)
+        # The job's own export decides while it exists; an unreadable manifest falls back to the folder's time.
+        folder=archives/made[3];source=Path(self.guard.config["state_root"])/made[3];source.mkdir(parents=True)
+        for name in ("container-config.json","rollback-images.tar"):(source/name).write_text("x")
+        os.utime(source/"rollback-images.tar",ns=(7,7));self.assertEqual(self.guard.archive_time(folder),7)
+        (source/"container-config.json").unlink();self.assertEqual(self.guard.archive_time(folder),904*10**9)
+        (folder/"manifest.json").write_text("x");os.utime(folder,ns=(8,8));self.assertEqual(self.guard.archive_time(folder),8)
     def test_unfinished_or_recent_jobs_keep_rollbacks(self):
         old=self.release(1,"uncertain");self.release(2);[self.release(n)for n in range(3,8)];self.now=2000
         r=self.guard.cleanup(True)["rollbacks"]

@@ -263,6 +263,19 @@ class Retention:
                     d[kind+"s"].pop(identity);d.pop("intent",None);self.save(d);report["removed"].append({"kind":kind,"id":identity})
             usage=self.usage()
             if target and 100*(usage.total-usage.free)//usage.total<70:break
+    def archive_time(self,folder):
+        """When an archive's image export was made (ns), by the same rule as install.archive_rollbacks, which would copy
+        again whatever this keeps differently (#652): the job's export, else the copy's manifest, else its folder's time.
+        0 for a copy without a manifest (never completed) and for a time in the future."""
+        at=self.export_time(folder);return at if at<=int(self.clock()*10**9)else 0
+    def export_time(self,folder):
+        source=Path(self.config["state_root"])/folder.name
+        try:
+            (source/"container-config.json").lstat();return (source/"rollback-images.tar").lstat().st_mtime_ns
+        except OSError:pass
+        try:return int(json.loads((folder/"manifest.json").read_text())["rollback-images.tar"]["signature"][3])
+        except FileNotFoundError:return 0
+        except (OSError,ValueError,TypeError,KeyError,IndexError,OverflowError):return folder.lstat().st_mtime_ns
     def rollbacks(self,apply=False):
         """Keep rollback containers of the newest releases and image archives of fewer; remove older finished ones."""
         policy=self.config["scheduler"];grace=policy.get("disk_grace_seconds",7200)
@@ -283,7 +296,8 @@ class Retention:
         order=sorted(groups,key=lambda k:(finished(k),k),reverse=True)
         def expired(keys):return [k for k in keys if jobs.get(k,{}).get("status")in TERMINAL and self.clock()-finished(k)>=grace]
         stale=expired(k for k in order[keep:]if groups[k]["containers"])
-        stale_archives=expired([k for k in order if groups[k]["archive"]is not None][keep_archives:])
+        archived=sorted((k for k in groups if groups[k]["archive"]is not None),key=lambda k:(self.archive_time(groups[k]["archive"]),k),reverse=True)
+        stale_archives=expired(archived[keep_archives:])
         building=self.building(jobs)
         report["pending_releases"]=max(0,len(stale)-24)+max(0,len(stale_archives)-24)
         for key in stale[:24]:

@@ -278,6 +278,21 @@ def copy_artifact(source, destination, name, limit):
             pass
 
 
+def held_export_time(archives, name):
+    """When a protected copy's image export was made (its manifest), its folder's time when that is unreadable, or 0
+    without one: a copy that never completed must not take a kept place."""
+    folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=archives)
+    try:
+        try:
+            return int(json.loads(read_regular(folder, "manifest.json", 4096, owner=0))["rollback-images.tar"]["signature"][3])
+        except FileNotFoundError:
+            return 0
+        except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError):
+            return os.fstat(folder).st_mtime_ns
+    finally:
+        os.close(folder)
+
+
 def archive_rollbacks():
     root_only()
     try:
@@ -293,19 +308,35 @@ def archive_rollbacks():
     archives = protected_directory(rollback, "administrator", 0o700)
     copied = failed = 0
     try:
-        # Enumerate only canonical job directories and two exact artifact names.
-        exports = []
-        for name in sorted(os.listdir(jobs))[:1000]:
+        # Only canonical job directories and two exact artifact names. Every job counts: the first 1000 of 8500 sorted
+        # names once hid the newest exports (#652).
+        exports, held = {}, {}
+        for name in os.listdir(jobs):
+            if len(name) != 36:  # most names are <job>.json receipts
+                continue
             try:
                 if str(uuid.UUID(name)) != name:
                     continue
-                exports.append((os.stat(name + "/rollback-images.tar", dir_fd=jobs, follow_symlinks=False).st_mtime_ns, name))
+                os.stat(name + "/container-config.json", dir_fd=jobs, follow_symlinks=False)
+                exports[name] = os.stat(name + "/rollback-images.tar", dir_fd=jobs, follow_symlinks=False).st_mtime_ns
             except (ValueError, OSError):
                 continue
-        # Copy only the newest exports the Docker guard keeps (rollback_keep_archives).
-        # Older copies are its to delete; recopying them re-read ~2 GB each every guard run.
+        for name in os.listdir(archives):
+            try:
+                if name not in exports and str(uuid.UUID(name)) == name:
+                    held[name] = held_export_time(archives, name)
+            except (ValueError, OSError):
+                continue
+        # Copy only what the Docker guard keeps: the newest rollback_keep_archives by export time, by the same rule as
+        # its archive_time. Copies already held count too: a pruned job folder must not let an older export back in,
+        # which the guard would delete and this would copy again (~2 GB) every guard run.
         keep = CONFIG["scheduler"].get("rollback_keep_archives", 2)
-        for _, name in sorted(exports, reverse=True)[:keep]:
+        # A time in the future (a clock jump) ranks last, or it would keep its place for good.
+        now = time.time_ns()
+        ranked = sorted(((at if at <= now else 0, name) for name, at in {**held, **exports}.items()), reverse=True)[:keep]
+        for _, name in ranked:
+            if name not in exports:
+                continue
             source = destination = None
             try:
                 source = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=jobs)
@@ -332,7 +363,7 @@ def archive_rollbacks():
                 publish(destination, "manifest.json", json.dumps(manifest, sort_keys=True).encode())
             except FileNotFoundError:
                 pass
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError, AttributeError, RecursionError):  # never ends the supervisor
                 failed += 1
             finally:
                 if source is not None:

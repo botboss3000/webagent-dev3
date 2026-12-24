@@ -163,6 +163,77 @@ class InstallTests(unittest.TestCase):
             self.assertEqual({newest.name}, {p.name for p in archives.iterdir()})
             self.assertEqual({"copied": 0, "failed": 0}, installer.archive_rollbacks())
 
+    def test_the_newest_exports_are_found_among_thousands_of_names_and_an_old_one_never_returns(self):
+        """#652: only the first 1000 sorted names were read, so an old failed job's archive was copied every 15 minutes
+        and the newest releases had none; a pruned job folder let old exports back in the same way."""
+        import shutil
+        first = self.artifact_fixture()
+        jobs = self.v3 / "build-jobs"
+        bodies = {a: (first / a).read_bytes() for a in ("rollback-images.tar", "container-config.json")}
+        def export(name, age):
+            (jobs / name).mkdir(mode=0o700)
+            for artifact, body in bodies.items():
+                (jobs / name / artifact).write_bytes(body)
+                os.chmod(jobs / name / artifact, 0o600)
+            os.utime(jobs / name / "rollback-images.tar", ns=(age * 10**9, age * 10**9))
+        old, second, newest = ("%s%s" % (c * 8, "-0000-4000-8000-000000000000") for c in "0ef")
+        export(old, 1); export(second, 2); export(newest, 3)
+        shutil.rmtree(first)
+        for n in range(1100):
+            (jobs / ("1%07x-0000-4000-8000-000000000000.json" % n)).write_text("{}")
+        archives = self.v3 / "rollback/administrator"
+        held = lambda: {p.name for p in archives.iterdir()}
+        scheduler = {**installer.CONFIG["scheduler"], "rollback_keep_archives": 2}
+        with patch.dict(installer.CONFIG, {"scheduler": scheduler}):
+            self.assertEqual({"copied": 4, "failed": 0}, installer.archive_rollbacks())
+            self.assertEqual({second, newest}, held())
+            self.assertEqual({"copied": 0, "failed": 0}, installer.archive_rollbacks())
+            # The newest jobs' folders are pruned; their copies stay the newest, so the old export stays out.
+            shutil.rmtree(jobs / newest); shutil.rmtree(jobs / second)
+            self.assertEqual({"copied": 0, "failed": 0}, installer.archive_rollbacks())
+            self.assertEqual({second, newest}, held())
+            # An export without its container configuration takes no place.
+            export("a" * 8 + "-0000-4000-8000-000000000000", 9)
+            (jobs / ("a" * 8 + "-0000-4000-8000-000000000000") / "container-config.json").unlink()
+            self.assertEqual({"copied": 0, "failed": 0}, installer.archive_rollbacks())
+
+    def test_the_guard_ranks_held_copies_as_the_copier_does_and_damaged_ones_take_no_place(self):
+        """Two different rules made one side delete what the other copied (#652)."""
+        import shutil, time
+        path = Path(__file__).resolve().parents[1] / "build-service/docker_retention.py"
+        spec = importlib.util.spec_from_file_location("guard_rule", path)
+        retention = importlib.util.module_from_spec(spec); spec.loader.exec_module(retention)
+        guard = types.SimpleNamespace(config={"state_root": str(self.v3 / "build-jobs")}, clock=time.time)
+        guard.export_time = lambda folder: retention.Retention.export_time(guard, folder)
+        good = self.artifact_fixture()
+        os.utime(good / "rollback-images.tar", ns=(5 * 10**9, 5 * 10**9))
+        self.assertEqual({"copied": 2, "failed": 0}, installer.archive_rollbacks())
+        archives = self.v3 / "rollback/administrator"
+        times = {"missing": None, "damaged": "x", "infinite": '{"rollback-images.tar":{"signature":[0,0,0,1e999]}}',
+                 "future": '{"rollback-images.tar":{"signature":[0,0,0,%d]}}' % (2 * time.time_ns()),
+                 "past": '{"rollback-images.tar":{"signature":[0,0,0,7]}}'}
+        fd = installer.directory(archives)
+        try:
+            for label, manifest in times.items():
+                folder = archives / str(uuid.uuid4()); folder.mkdir(mode=0o700)
+                if manifest is not None:
+                    (folder / "manifest.json").write_text(manifest); os.chmod(folder / "manifest.json", 0o600)
+                    self.fake.owners[(folder / "manifest.json").stat().st_ino] = 0
+                held = installer.held_export_time(fd, folder.name)
+                self.assertEqual(held if held <= time.time_ns() else 0, retention.Retention.archive_time(guard, folder), label)
+                if label in ("missing", "future"):
+                    # Its job is gone and its time is worthless: the real export keeps the only place.
+                    self.assertEqual(0, retention.Retention.archive_time(guard, folder))
+                    shutil.rmtree(archives / good.name)
+                    with patch.dict(installer.CONFIG, {"scheduler": {**installer.CONFIG["scheduler"], "rollback_keep_archives": 1}}):
+                        self.assertEqual({"copied": 2, "failed": 0}, installer.archive_rollbacks(), label)
+                shutil.rmtree(folder)
+        finally:
+            os.close(fd)
+        # A manifest of the wrong shape counts as a failed copy; it never ends the service.
+        (archives / good.name / "manifest.json").write_text('{"rollback-images.tar":3}')
+        self.assertEqual({"copied": 0, "failed": 1}, installer.archive_rollbacks())
+
     def test_archive_rejects_symlink_hardlink_database_and_disk_exhaustion(self):
         job = self.artifact_fixture()
         source_fd = installer.directory(job)

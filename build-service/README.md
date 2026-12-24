@@ -3151,8 +3151,10 @@ Rollback retention runs on every guard pass, whatever the disk usage. Each
 deploy leaves stopped `-pre-build-`/`-failed-build-` containers and a
 `rollback/administrator/<job>/` image archive. The stopped containers are the
 rollback; an archive only covers loss of Docker's image store. The guard keeps the
-containers of the newest rollback_keep_releases jobs and the archives of the newest
-rollback_keep_archives (by finish time; a job without a receipt counts as newest),
+containers of the newest rollback_keep_releases jobs (by finish time; a job without a
+receipt counts as newest) and the newest rollback_keep_archives archives by the time of
+their image export, the rule the build service copies them by (#652: two different rules
+made it copy and delete the same old 2 GB archive every 15 minutes),
 and removes the rest once their job is completed, cancelled or failed and past the
 grace period, up to 24 jobs of each a pass. It then removes each removed
 container's image if the image carries only canonical V3 job tags, no container
