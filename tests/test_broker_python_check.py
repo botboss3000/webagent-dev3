@@ -135,6 +135,23 @@ class ReleaseGateTests(unittest.TestCase):
     def test_every_module_of_an_import_line_is_a_reference(self):
         self.assertEqual(host.test_file_refs("import a, b as c,d.e\nfrom f import g\nx = load('h.py')\n"), {"a", "b", "d", "f", "h"})
 
+    def test_a_module_loaded_by_a_name_built_in_code_is_a_reference(self):
+        """#675: load("ownership") with name+".py" was no reference, so the gate left those test files out."""
+        loader = "def load(name): return spec_from_file_location('x_'+name, SERVICE/(name+\".py\"))\n"
+        self.assertEqual(host.test_file_refs(loader + "a=load(\"ownership\");b=load('config').c\n"), {"ownership", "config"})
+        # Without such a loader a quoted word names no module.
+        self.assertEqual(host.test_file_refs("job.get('host')\n"), set())
+        # The real test files: with every broker module changed, none that loads them this way is left out.
+        source = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, "v3").symlink_to(source)
+            changed = ["v3/build-service/" + path.name for path in (source / "build-service").glob("*.py")]
+            gate = host.broker_gate_tests(Path(temp), changed)
+        built = [path.stem for path in (source / "tests").glob("test_*.py") for text in [path.read_text(errors="replace")]
+                 if "build-service" in text and "spec_from_file_location" in text and '(name+".py")' in text.replace(" ", "")]
+        self.assertIn("test_scheduler_resources", built)
+        self.assertEqual(sorted(set(built) - set(gate)), [])
+
     def test_the_boot_read_wait_is_a_scheduler_setting(self):
         with patch.dict(host.CONFIG["scheduler"], {"boot_read_seconds": 45}):
             self.assertEqual(host.boot_read_seconds(), 45)

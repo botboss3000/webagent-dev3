@@ -2500,11 +2500,13 @@ def broker_change(job):
         job.get("release_root") and broker_test_files(job["release_root"], job.get("changed_paths") or ()))
 
 def test_file_refs(text):
-    """Module names a test file imports or loads by file name (`load('host.py')`)."""
+    """Module names a test file imports or loads by file name (`load('host.py')`, or `load('host')` with `name+'.py'`)."""
     # Every module of `import a, b as c` (12-23: only the first was seen), and `from a import ...`.
     imported={part.split()[0].split(".")[0]for line in re.findall(r"^\s*import\s+([\w., ]+)",text,re.M)
               for part in line.split(",")if part.strip()}
-    return imported|set(re.findall(r"^\s*from\s+(\w+)",text,re.M))|set(re.findall(r"[\"'/](\w+)\.py[\"']",text))
+    # A file that builds file names in code (name+".py") names its modules only in calls such as load("host") (#675).
+    built=set(re.findall(r"\w\(\s*[\"'](\w+)[\"']\s*\)",text))if re.search(r"(?:\+\s*[\"']|\}|%s)\.py[\"']",text)else set()
+    return imported|built|set(re.findall(r"^\s*from\s+(\w+)",text,re.M))|set(re.findall(r"[\"'/](\w+)\.py[\"']",text))
 
 def broker_test_files(root,changed,base=None):
     """Changed tests/*.py files that start the broker gate (12-22: a release changing only broker tests ran no
@@ -2626,7 +2628,7 @@ GATE_LEFT_OUT=("v3/src/","v3/crates/","v3/web/","v3/ui/","v3/docs/","v3/plugins/
 GATE_KEPT=("v3/config/system/","v3/config/engine/loop-runtime.json")
 # These test files compare the broker with the app's own files: they run on the whole tree, again in every release.
 # A gate test that fails only without those files fails the gate until its file is listed here.
-GATE_WHOLE_TREE=("test_ability_files","test_background_engine","test_build_audit","test_build_audit_demo","test_build_audit_wiring",
+GATE_WHOLE_TREE=("test_ability_files","test_background_engine","test_broker_events","test_build_audit","test_build_audit_demo","test_build_audit_wiring",
                  "test_builds_page_contract","test_check_parts_schema","test_context_component_builds")
 
 def gate_tree(files):

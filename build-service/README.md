@@ -146,7 +146,9 @@ the live checkout or containers by hand. All commands below run **on the server*
    or `plugin_deploy` chosen for its `web/` or ability files and a `build_deploy` with Rust files too; 12-22: ui_deploy
    2fb78177 released `boot_host.py` untested) runs the same check before it switches or publishes (`broker_gate_tests`:
    every top-level `tests/test_*.py` that imports or names a changed `build-service/*.py`
-   module, directly or through another test module; a changed broker test file, one that imports or loads a
+   module, directly or through another test module (`test_file_refs`; in a file that builds file names in code, as
+   `name+".py"`, the one quoted word of a call such as `load("ownership")` names a module, #675); a changed broker
+   test file, one that imports or loads a
    `build-service/*.py` module, also starts the gate on its own, with itself and its importers, 12-22, also inside a
    merged build; so does a deleted broker test file (judged by its checkout copy) and a changed or deleted shared
    helper `tests/x.py` that a broker test file imports, which then runs those importers, 12-23; other `tests/`
