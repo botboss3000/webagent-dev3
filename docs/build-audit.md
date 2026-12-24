@@ -29,7 +29,7 @@ When a pre-build auditor answers revise, the broker stores the inputs digest tha
 
 The revise gate's reason (`AuditStore.deploy_gate`, copied onto the failed job by `_audit_deploy_allowed`) lists the latest revise verdict's unmet findings and required changes (`AuditStore.revise_findings`), so the builder's failure notice says what to fix.
 
-When an auditor's run fails or is cancelled, the app reports it within seconds (`report_failed_auditor` in `audit_watch.rs`, broker action `launch_failed`) and files an issue. The broker starts that auditor again, up to `AUDITOR_RETRIES` (2) times in a row, and then applies the time-limit policy: the release goes on marked "not audited" with the reason, except a high-tier one, which asks the user. `buildctl audit TASK --rerun` starts it once more. A run that completes without a verdict is left to the normal time limit.
+When an auditor's run fails or is cancelled, the app reports it within seconds (`report_failed_auditor` in `audit_watch.rs`, broker action `launch_failed`) and files an issue. The broker starts that auditor again, up to `AUDITOR_RETRIES` (2) times in a row, and then applies the time-limit policy: the release goes on marked "not audited" with the reason, except a high-tier one, which asks the user. `buildctl audit TASK --rerun` starts it once more, at most 2 times per stage of a release and never after a verdict (planned, #555: a button for builders in the app). A run that completes without a verdict is left to the normal time limit.
 
 A `revise` needs a finding that is not met, partly met or unclear, with a required change (both auditor runners check it). In a pre-build verdict each required change also names its `harm`: `broken behaviour`, `security`, `data loss`, `failed build` or `none`. With a harm it names its `confidence`, `proven` or `suspected`. When no change has a proven harm, `AuditStore.record_verdict` records a pass and the changes are follow-ups, shown in the gate's reason and once on an operator's board after the release (`AuditStore.pass_note`). A change without `harm` or `confidence` counts as proven harm. A fault that no request covers is a finding under the criterion `other` (`OTHER_FAULT`): it holds a release by the same rule, never carries a question for the user and does not count as a fix round.
 
@@ -687,7 +687,8 @@ machine and never holds or blocks a build. After a release of any kind completes
 the docs pages whose `covers` front matter matches the release's changed code paths and queues
 one launch asking the reviewer to file one follow-up issue with the faults it confirmed in the code
 (stale or missing text, broken file and symbol pointers) that no open issue reports yet, and nothing
-when there are none. A daily timer queues one more launch that asks the reviewer to
+when there are none. The daily run is switched off (`scheduler.docs_daily`, default false; the timer's request then
+answers `skipped`). When it is on, a daily timer queues one more launch that asks the reviewer to
 fix open docs follow-up issues in a docs-only release; its request is retried for up to 5 minutes
 while the broker is restarting. Launches use their own queue, not the
 audit tables, so an audit never waits on them; with no docs agent assigned nothing is queued.

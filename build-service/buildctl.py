@@ -96,6 +96,7 @@ def nightly_tests(request=None,now=time.time,sleep=time.sleep,root=None,groups=N
                     names.update(run.get("tests",{}))
                     failed.update(n for n,v in run.get("tests",{}).items()if v=="failed")
                     if run.get("status")=="timed_out":failed.add("timed_out")
+                    if run.get("names_missing"):failed.add("name_not_readable")
                 row["tests"]=len(names);row["failed_tests"]=sorted(failed)[:50]
                 # A check the broker cancelled itself (a broker restart before it ran, 12-22 job 61f37ca6) ran no
                 # test: skipped, not a failure.

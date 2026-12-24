@@ -32,10 +32,13 @@ class PreparedStartTests(unittest.TestCase):
         self.settle();self.broker.shutdown();self.temporary.cleanup()
 
     def settle(self):
-        """Wait until no preparation is left."""
+        """Wait until no preparation is left, its thread's clean-up included."""
         for _ in range(1000):
             record = self.broker.__dict__.get("_start_ahead")
-            if record is None: return
+            if record is None:
+                for thread in threading.enumerate():
+                    if thread.name == "start-prepare": thread.join(20)
+                return
             record["thread"].join(0.01)
         self.fail("preparation did not end")
 

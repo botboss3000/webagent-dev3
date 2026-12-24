@@ -108,6 +108,9 @@ SECOND_AUDITOR_INSTRUCTIONS = (
 # How often in a row an auditor whose run failed starts again before the user is asked (12-23: the app briefly had no
 # free database connection, and three audits became questions although the model was fine).
 AUDITOR_RETRIES = 2
+AUDIT_RERUNS = 2  # a stage may run again while its auditor gave no verdict at most this often
+# How the question of a stage without a verdict begins (record_timeout); only such a question may a repeat close.
+NO_VERDICT_QUESTIONS = ("The auditor could not run (", "The auditor did not reply in time")
 # What a required change is about. Only a finding that names real harm (or, from an older auditor, names nothing) sends
 # a release back; "none" makes it a follow-up (12-23: a third of the change requests were wording or tests only).
 HARMS = ("none", "broken behaviour", "security", "data loss", "failed build")
@@ -1079,10 +1082,13 @@ class AuditStore:
         row = self._audit(audit_id)
         last = (self.verdicts(audit_id) or [None])[-1]
         cards = self.cards(audit_id, "open")
-        if row["state"] != "awaiting_user" or last is None or not last["timed_out"] or any(
-                card["batch"] != "stage" for card in cards):
+        if row["state"] != "awaiting_user" or last is None or not last["timed_out"] or not cards or any(
+                card["batch"] != "stage" or not card["question"].startswith(NO_VERDICT_QUESTIONS) for card in cards):
             raise AuditError("only an audit whose auditor failed or was too slow can run again; this one is in state "
                              + row["state"] + (" with a question for the user" if cards else ""))
+        if sum(v["stage"] == last["stage"] and bool(v["timed_out"]) for v in self.verdicts(audit_id)) > AUDIT_RERUNS:
+            raise AuditError("this stage's auditor gave no verdict more than " + str(AUDIT_RERUNS) + " times, so it cannot "
+                             "run again; its open question is the user's to answer")
         state, role = {"pre": ("building", "prebuild"), "post": ("postbuilding", "postbuild"),
                        "second": ("second_review", "second")}[last["stage"]]
         now = _now()
@@ -1422,7 +1428,7 @@ class AuditStore:
         if high:
             # Held for the user: give them a card to answer.
             self.open_card(audit_id, criteria[0]["id"], "pre" if stage == "pre" else "post",
-                           ("The auditor could not run (" + reason + ")" if reason else "The auditor did not reply in time")
+                           ("The auditor could not run (" + _clip(reason, 60) + ")" if reason else "The auditor did not reply in time")
                            + ", so nobody has checked this change against "
                            "your request. Continue without that check, or stop this change?",
                            ["Proceed on best guess", "Stop this change"])

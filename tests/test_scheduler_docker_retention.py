@@ -1,5 +1,5 @@
 """Safety contracts for the prepared V3 retention implementation."""
-import concurrent.futures,contextlib,re,importlib.util,json,os,sqlite3,tempfile,threading,time,unittest,uuid
+import concurrent.futures,contextlib,re,importlib.util,json,os,sqlite3,tempfile,threading,time,unittest,unittest.mock,uuid
 from pathlib import Path
 from collections import namedtuple
 spec=importlib.util.spec_from_file_location("retention",os.environ.get("WEBAGENT_RETENTION_TEST_MODULE",str(Path(__file__).resolve().parents[1]/"build-service/docker_retention.py")))
@@ -105,6 +105,37 @@ class CleanupTests(unittest.TestCase):
         self.pin_old();self.receipt(self.job,finished_at=self.now);self.assertEqual(self.guard.cleanup(True)["removed"],[])
     def test_new_registration_has_grace(self):
         self.guard.pin(self.image,self.job);self.assertEqual(self.guard.cleanup(True)["removed"],[])
+    def next_run(self):
+        """A new guard process: nothing remembered but the files; returns it and the job records it parses."""
+        guard=m.Retention(self.config,lambda:self.now,self.docker,lambda:Usage(100*G,100*G-self.free,self.free));parsed=[];read=guard.read
+        def counted(path,limit):
+            if Path(path).parent.name=="jobs":parsed.append(Path(path).stem)
+            return read(path,limit)
+        guard.read=counted
+        return guard,parsed
+    def test_finished_job_records_are_not_read_again_by_the_next_run(self):
+        running,failed=str(uuid.uuid4()),str(uuid.uuid4());self.receipt(running,"running");self.receipt(failed,"failed",images={"api":self.image})
+        guard,parsed=self.next_run();first=guard.jobs();self.assertEqual(sorted(parsed),sorted([self.job,running,failed]))
+        self.assertEqual((guard.folder/"receipts.json").stat().st_mode&0o777,0o600)
+        guard,parsed=self.next_run();self.assertEqual(guard.jobs(),first);self.assertEqual(parsed,[running])
+        self.assertEqual(guard.jobs()[failed]["_hashes"],{self.image})
+    def test_a_remembered_record_that_changes_is_read_again(self):
+        self.next_run()[0].jobs();path=self.root/"jobs"/(self.job+".json");before=path.stat()
+        # Same size, inode and modification time: only the change time differs.
+        path.write_text(path.read_text().replace('"finished_at": 1000','"finished_at": 2000'));os.utime(path,ns=(before.st_atime_ns,before.st_mtime_ns))
+        guard,parsed=self.next_run();self.assertEqual(guard.jobs()[self.job]["finished_at"],2000);self.assertEqual(parsed,[self.job])
+        path.unlink();guard,_=self.next_run();self.assertEqual(guard.jobs(),{});self.assertNotIn(self.job,(guard.folder/"receipts.json").read_text())
+    def test_a_missing_damaged_or_other_versions_memory_reads_every_record(self):
+        self.next_run()[0].jobs();memory=self.guard.folder/"receipts.json";good=json.loads(memory.read_text())
+        for body in ["{","[]",json.dumps({**good,"code":"0"*64}),json.dumps({**good,"jobs":{self.job:1}}),None]:
+            with self.subTest(str(body)[:30]):
+                if body is None:memory.unlink()
+                else:memory.write_text(body)
+                guard,parsed=self.next_run();self.assertEqual(guard.jobs()[self.job]["status"],"completed");self.assertEqual(parsed,[self.job])
+    def test_a_memory_that_cannot_be_written_does_not_stop_the_guard(self):
+        self.pin_old()
+        with unittest.mock.patch.object(m.tempfile,"mkstemp",side_effect=OSError("no space")):
+            self.assertEqual(self.next_run()[0].cleanup(True)["removed"],[{"kind":"image","id":self.image}])
     def test_missing_job_metadata_preserves_image(self):
         self.pin_old();(self.root/"jobs"/(self.job+".json")).unlink();self.assertEqual(self.guard.cleanup(True)["removed"],[])
     def test_corrupt_receipt_stops_deletion(self):

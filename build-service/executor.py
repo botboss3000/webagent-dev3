@@ -495,17 +495,25 @@ def test_run_report(output):
     """Each test's outcome in one libtest run, and the failure text to keep (bounded, panic kept)."""
     names={"ok":"passed","FAILED":"failed","ignored":"ignored"}
     tests={m.group(1):names[m.group(2)]for m in re.finditer(r"^test (\S+) \.\.\. (ok|FAILED|ignored)",output,re.M)}
+    # #616: other output can land inside a result line, which then names no outcome; libtest lists every failed test
+    # again under "failures:" and prints its captured output under its name. Only names the nightly report can show
+    # (host.opt_in_tests_view) count: that list can be broken the same way.
+    tests.update({name:"failed"for name in test_failure_report(output).get("failed_tests",())if re.fullmatch(r"[A-Za-z0-9_:]{1,160}",name)})
+    counts=re.findall(r"^test result: FAILED\. \d+ passed; (\d+) failed",output,re.M)
+    unnamed=sum(int(n)for n in counts)>sum(v=="failed"for v in tests.values())
     start=output.find("\nfailures:\n")
     text=output[start+1:]if start>=0 else output
     data=text.encode("utf-8","replace")
     if len(data)>FAILURE_HEAD_BYTES+FAILURE_TAIL_BYTES:
         text=data[:FAILURE_HEAD_BYTES].decode("utf-8","ignore")+"\n[... "+str(len(data)-FAILURE_HEAD_BYTES-FAILURE_TAIL_BYTES)+" bytes cut ...]\n"+data[-FAILURE_TAIL_BYTES:].decode("utf-8","ignore")
-    return {"tests":tests,"failure_output":text}
+    return {"tests":tests,"failure_output":text,"names_missing":unnamed}
 def test_group_summary(result,inputs):
     lines=["Opt-in test group "+result["group"]+": "+str(result["passed_runs"])+" of "+str(len(result["runs"]))+" repetitions passed (source "+inputs[:12]+")."]
     for row in result["runs"]:
         failed=[n for n,v in sorted(row["tests"].items())if v=="failed"]
-        lines.append("repetition "+str(row["repetition"])+": "+row["status"]+" in "+str(round(row["seconds"]))+" s"+(("; failed: "+", ".join(failed))if failed else""))
+        lines.append("repetition "+str(row["repetition"])+": "+row["status"]+" in "+str(round(row["seconds"]))+" s"
+                     +(("; failed: "+", ".join(failed))if failed else"")
+                     +("; the name of a failed test could not be read from the output"if row.get("names_missing")else""))
     return "\n".join(lines)+"\n"
 
 # Protected registrations; source paths select fixed assertions, never shell text.
@@ -2948,7 +2956,10 @@ class Executor:
             # A run that reports no test, or any failed test, proves nothing passed.
             if status=="passed"and(not report["tests"]or "failed"in report["tests"].values()):status="failed"
             row={"repetition":number,"status":status,"seconds":round(time.monotonic()-started,3),"tests":report["tests"]}
-            if status!="passed":row["failure_output"]=report["failure_output"]
+            if status!="passed":
+                row["failure_output"]=report["failure_output"]
+                # A failed run always names its test or says it cannot (no result line at all: a crash or a cut output).
+                if report["names_missing"]or status=="failed"and "failed"not in report["tests"].values():row["names_missing"]=True
             with self.job_lock():
                 result["runs"].append(row);result["passed_runs" if status=="passed"else"failed_runs"]+=1
             getattr(self.runner,"resource_progress",lambda _:None)(job)

@@ -82,6 +82,27 @@ class ReportTests(unittest.TestCase):
         self.assertLessEqual(len(report["failure_output"].encode()),
                              executor.FAILURE_HEAD_BYTES + executor.FAILURE_TAIL_BYTES + 64)
 
+    def test_a_failed_test_whose_result_line_is_broken_is_still_named(self):
+        """#616, job ec6b4a9d: a child loop's output landed inside the result line and no failed test was listed."""
+        output = libtest([("multi_loop_tests::a", "ok"), ("multi_loop_tests::killed_loop", "FAILED")], PANIC)
+        broken = output.replace("killed_loop ... FAILED", "killed_loop ... loop 0 serves\nFAILED")
+        self.assertNotIn("... FAILED", broken)
+        report = executor.test_run_report(broken)
+        self.assertEqual(report["tests"], {"multi_loop_tests::a": "passed", "multi_loop_tests::killed_loop": "failed"})
+        self.assertFalse(report["names_missing"])
+        # The list broken too: the damaged name is not shown, and the gap is said.
+        damaged = broken.replace("    multi_loop_tests::killed_loop", '    multi_loop_tests::kil{"level":"info"}').replace("---- multi_loop_tests::killed_loop stdout ----", "")
+        report = executor.test_run_report(damaged)
+        self.assertEqual((report["tests"], report["names_missing"]), ({"multi_loop_tests::a": "passed"}, True))
+
+    def test_a_failed_test_that_is_named_nowhere_is_said_openly(self):
+        output = "test multi_loop_tests::a ... ok\ntest result: FAILED. 1 passed; 1 failed; 0 ignored\n"
+        report = executor.test_run_report(output)
+        self.assertTrue(report["names_missing"])
+        result = {"group": "multi_loop", "passed_runs": 0, "runs": [
+            {"repetition": 1, "status": "failed", "seconds": 3, "tests": report["tests"], "names_missing": True}]}
+        self.assertIn("name of a failed test could not be read", executor.test_group_summary(result, "a" * 64))
+
     def test_a_run_without_failures_section_keeps_its_tail(self):
         report = executor.test_run_report("running 5 tests\ntest multi_loop_tests::a ... ok\n" + PANIC)
         self.assertIn("run claimed twice", report["failure_output"])

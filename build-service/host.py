@@ -4742,6 +4742,8 @@ _TREE_AHEAD = threading.local()
 _TREE_AHEAD_SLOTS = threading.BoundedSemaphore(4)
 # The checkout as this thread's preflight read it before the lock, for its advisory reports (Broker._preflight_checkout).
 _PREFLIGHT_LOCAL = threading.local()
+_REBASE_AHEAD = threading.local()  # this thread's rebase as worked out before the lock (Broker._rebase_ahead)
+_PREFLIGHT_TREE_SLOTS = threading.BoundedSemaphore(2)  # a preflight's draft read-ahead; the four above stay for the rest
 _PREFLIGHT_SLOTS = threading.BoundedSemaphore(2)  # its own, so waiting preflights never take a closeout's read-ahead
 
 
@@ -9886,6 +9888,8 @@ class Broker:
         for job_id in self.jobs:
             for left in (self.state / job_id).glob("prepared-*"):
                 shutil.rmtree(left, ignore_errors=True)
+        for left in (self.work_dir / "trees").glob("*.ahead-*"):
+            shutil.rmtree(left, ignore_errors=True)
 
     @staticmethod
     def _start_inputs(*blobs):
@@ -13428,9 +13432,9 @@ class Broker:
         except OSError as error:
             broker_log("rebase: old draft tree not removed (" + type(error).__name__ + "): " + str(previous))
 
-    def _stage_draft_base(self, tree, merged, live, checkout=None):
+    def _stage_draft_base(self, tree, merged, live, checkout=None, temporary=None):
         """The merged draft and its new baseline, built beside the tree (the slow part; no lock needed)."""
-        temporary = tree.parent / (tree.name + ".remerge")
+        temporary = temporary or tree.parent / (tree.name + ".remerge")
         if temporary.exists():
             shutil.rmtree(temporary)
         release.extract(temporary, self.scheduler_preserve_inspection(merged, tree), context_digest)
@@ -13448,6 +13452,91 @@ class Broker:
         staged.rename(tree)
         return previous
 
+    def _rebase_plan(self, read_draft, base, live, checkout, keep_draft, take_live, revert):
+        """What a rebase of these bytes gives: a reply that changes nothing, or (merged draft, deletes kept). Raises
+        SourceConflict. Only computes, so it also runs before the lock (_rebase_ahead)."""
+        plain = lambda blob: {k: v for k, v in release.entries(blob, context_digest).items() if not release.inspection_path(k)}
+        if keep_draft or take_live or revert:
+            olds, drafts, lives = (release.entries(blob, context_digest) for blob in
+                                   (base, read_draft(), live))
+            unknown = sorted(p.removeprefix("v3/") for p in keep_draft | take_live | revert
+                             if p not in olds and p not in drafts and p not in lives)
+            if unknown:
+                return {"status": "refused", "message": "Not a source file of this task or live source: " + ", ".join(unknown[:10])}
+            for path in revert:
+                if path in olds:
+                    drafts[path] = olds[path]
+                else:
+                    drafts.pop(path, None)
+            for path in take_live:
+                if path in lives:
+                    drafts[path] = lives[path]
+                else:
+                    drafts.pop(path, None)
+            for path in keep_draft:
+                if path in lives:
+                    olds[path] = lives[path]
+                else:
+                    olds.pop(path, None)
+            base, draft = release.archive(olds, context_digest), release.archive(drafts, context_digest)
+            merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=checkout,
+                                          keep_deletes=True)
+            return merged, []
+        # The base holds the checkout's bytes for live files (rebased_base), so compare it with
+        # what a rebase would write; comparing with the release snapshot alone rebased every
+        # take_over and reopen when a live config file differed, moving the inputs digest.
+        if plain(base) in (plain(live), plain(release.rebased_base(live, checkout, context_digest))):
+            return {"status": "current"}
+        draft = read_draft()
+        # A delete of a file live source changed since base cannot be line-merged; reopen keeps the
+        # delete and names the files, so the caller can restore one whose live edit should stay.
+        olds, drafts, lives = (plain(blob) for blob in (base, draft, live))
+        dropped = sorted(name.removeprefix("v3/") for name in olds
+                         if name not in drafts and name in lives and lives[name] != olds[name])
+        merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=checkout,
+                                      keep_deletes=True)
+        return merged, dropped
+
+    def _rebase_ahead(self, request, ahead):
+        """Before the lock (#563): work out a rebase or reopen of the caller's own draft and build the new draft folder
+        beside it (about 10 of a 12 s hold, 12-24). ahead: the draft as _tree_prewarm read it. Under the lock _rebase_ready
+        accepts it only for the same draft, base, live release, checkout and named files. Any error: None, done there."""
+        args = request.get("arguments") if isinstance(request, dict) else None
+        if ahead is None or not isinstance(args, dict) or args.get("action") not in {"rebase", "reopen"}:
+            return None
+        tree, fingerprint, draft, _ = ahead
+        staged = tree.parent / (tree.name + ".ahead-" + uuid.uuid4().hex)
+        started, read, written = time.monotonic(), *_process_io()
+        try:
+            item = next(i for i in list(self.work.values()) if i.get("key") == tree.name)
+            if (args.get("expected_revision") != self.scheduler.store.get(tree.name)["revision"]
+                    or args["action"] == "rebase" and item.get("status") != "open"
+                    or any(j.get("status") in {"queued", "running", "needs_decision", "parked"} for j in self.scheduler.task_jobs(item))):
+                return None  # it will be refused: nothing to build
+            named = [frozenset("v3/" + p.removeprefix("v3/").lstrip("/") for p in args.get(group) or ())
+                     for group in ("keep_draft", "take_live", "revert")]
+            base, live, checkout = (tree / "baseline.tar").read_bytes(), self._current_release_blob(), self.runner.snapshot()
+            planned = self._rebase_plan(lambda: draft, base, live, checkout, *named)
+            found = {"tree": tree, "fingerprint": fingerprint, "inputs": self._start_inputs(base, live, checkout), "named": named,
+                     "planned": planned, "staged": None if isinstance(planned, dict) else staged}
+            if found["staged"]:
+                self._stage_draft_base(tree, planned[0], live, checkout, staged)
+        except Exception:  # noqa: BLE001 - a conflict too: the locked rebase reports it
+            shutil.rmtree(staged, ignore_errors=True)
+            return None
+        _record_step("rebase_ahead", started, read, written)
+        return found
+
+    def _rebase_ready(self, tree, base, live, checkout, named):
+        """This request's _rebase_ahead result when everything it was made from is unchanged, else None. Holds the lock."""
+        found = getattr(_REBASE_AHEAD, "value", None)
+        if (found is None or checkout is None or found["tree"] != tree or found["named"] != [frozenset(n) for n in named]
+                or found["inputs"] != self._start_inputs(base, live, checkout)
+                or self._draft_fingerprint(tree, time.time() - TREE_SETTLE_SECONDS) != found["fingerprint"]):
+            return None
+        _TREE_AHEAD.used = True
+        return found
+
     # Rebase an open draft onto current source (take_over, reopen); a misfit names its files and leaves the draft unchanged.
     # keep_draft/take_live/revert (the rebase action) settle named files first: keep_draft takes the draft's file as already
     # holding the live text plus its change, take_live restarts the file from live source, revert drops the draft's change.
@@ -13463,47 +13552,13 @@ class Broker:
         try:
             live = self._current_release_blob()
             base = (tree / "baseline.tar").read_bytes()
-            plain = lambda blob: {k: v for k, v in release.entries(blob, context_digest).items() if not release.inspection_path(k)}
             checkout = self._checkout_live()
-            if keep_draft or take_live or revert:
-                olds, drafts, lives = (release.entries(blob, context_digest) for blob in
-                                       (base, self._tree_snapshot(tree), live))
-                unknown = sorted(p.removeprefix("v3/") for p in keep_draft | take_live | revert
-                                 if p not in olds and p not in drafts and p not in lives)
-                if unknown:
-                    return {"status": "refused", "message": "Not a source file of this task or live source: " + ", ".join(unknown[:10])}
-                for path in revert:
-                    if path in olds:
-                        drafts[path] = olds[path]
-                    else:
-                        drafts.pop(path, None)
-                for path in take_live:
-                    if path in lives:
-                        drafts[path] = lives[path]
-                    else:
-                        drafts.pop(path, None)
-                for path in keep_draft:
-                    if path in lives:
-                        olds[path] = lives[path]
-                    else:
-                        olds.pop(path, None)
-                base, draft = release.archive(olds, context_digest), release.archive(drafts, context_digest)
-                merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=checkout,
-                                              keep_deletes=True)
-                return self._rebased(item, tree, merged, live, checkout, [])
-            # The base holds the checkout's bytes for live files (rebased_base), so compare it with
-            # what a rebase would write; comparing with the release snapshot alone rebased every
-            # take_over and reopen when a live config file differed, moving the inputs digest.
-            if plain(base) in (plain(live), plain(release.rebased_base(live, checkout, context_digest))):
-                return {"status": "current"}
-            draft = self._tree_snapshot(tree)
-            # A delete of a file live source changed since base cannot be line-merged; reopen keeps the
-            # delete and names the files, so the caller can restore one whose live edit should stay.
-            olds, drafts, lives = (plain(blob) for blob in (base, draft, live))
-            dropped = sorted(name.removeprefix("v3/") for name in olds
-                             if name not in drafts and name in lives and lives[name] != olds[name])
-            merged, _ = release.candidate(base, draft, live, context_digest, allow_empty=True, checkout=checkout,
-                                          keep_deletes=True)
+            ready = self._rebase_ready(tree, base, live, checkout, (keep_draft, take_live, revert))
+            planned = ready["planned"] if ready else self._rebase_plan(lambda: self._tree_snapshot(tree), base, live, checkout,
+                                                                       keep_draft, take_live, revert)
+            if isinstance(planned, dict):
+                return planned
+            merged, dropped = planned
         except release.SourceConflict as conflict:
             files = sorted({row["path"].removeprefix("v3/") for row in conflict.conflicts})
             return {"status": "conflict", "files": files[:20],
@@ -13513,9 +13568,9 @@ class Broker:
                                "edit) or revert (drop your change to it)."}
         except Exception as error:  # noqa: BLE001 - reported; the draft stays as it was
             return {"status": "unknown", "message": (type(error).__name__ + ": " + str(error))[:300]}
-        return self._rebased(item, tree, merged, live, checkout, dropped)
+        return self._rebased(item, tree, merged, live, checkout, dropped, ready and ready["staged"])
 
-    def _rebased(self, item, tree, merged, live, checkout, dropped):
+    def _rebased(self, item, tree, merged, live, checkout, dropped, ready=None):
         onto = context_digest(live)[0]
         # A .premerge left by a failed cleanup would make an interrupted staging read as swapped (settle_pending).
         leftover = tree.parent / (tree.name + ".premerge")
@@ -13546,7 +13601,13 @@ class Broker:
         item["rebase_pending"] = {"onto": onto, "request_id": item.pop("rebase_request", None)}
         self._save_work()
         try:
-            staged = self._stage_draft_base(tree, merged, live, checkout)
+            if ready is not None:  # built before the lock; from here on it is named as the reconcile after a restart expects
+                staged = tree.parent / (tree.name + ".remerge")
+                if staged.exists():
+                    shutil.rmtree(staged)
+                ready.rename(staged)
+            else:
+                staged = self._stage_draft_base(tree, merged, live, checkout)
         except BaseException:  # nothing swapped yet: the draft is untouched
             item.pop("rebase_pending", None)
             self._save_work()
@@ -13650,15 +13711,45 @@ class Broker:
         merged = release.merge3(base[1], head, mine[1])
         return merged == actual and release.merge3(base[1], actual, mine[1]) == actual
 
+    def _closed_by_hand(self, job, item):
+        """The commit a task's own release_claims already recorded for exactly this release, or None (#559)."""
+        row = self.scheduler.store.get(item["key"])
+        evidence = row["evidence"]
+        if row["state"] != "complete" or row["scopes"] or evidence.get("post_deployment_release") != job["job_id"]:
+            return None
+        return (evidence.get("deployment") or {}).get("commit") or None
+
+    def _record_closeout(self, job, item, commit, claims):
+        """Put a release's commit and claim state on its receipt, its task and the owner history."""
+        job["rebuild_closeout"] = {"status": "complete" if claims == "complete" else "partial",
+                                   "commit": commit, "claims": claims}
+        # The task keeps its release commit for status, and the release joins its owner history.
+        item["release_commit"] = commit
+        record_owner(item, "release", {"user_id": item.get("user_id"), "session_name": task_session(item)},
+                     (item.get("provenance") or {}).get("session_id"),
+                     reason="Release " + job["job_id"][:8] + " committed as " + commit[:7])
+
     def _rebuild_closeout(self, job):
         """Commit a completed release's released checkout paths, then release its claims with that commit.
 
         Inside the publication lock (_closeout_in_publication): the re-merge of every open draft onto this release
         snapshots the checkout and each open task tree and touches nothing live, so it runs after the lock is released
         (_after_publication_work). Held inside the lock it kept the next release waiting about 129 s (12-20, ui_deploy
-        0f1437df held the slot 185 s for 56 s of publication; release 7d7b1e05 waited 192 s)."""
+        0f1437df held the slot 185 s for 56 s of publication; release 7d7b1e05 waited 192 s).
+
+        A task whose session committed and closed it first (a merged build closes its members one after another) has no
+        claims left to release: the commit it was closed with is recorded, and nothing is committed again (#559)."""
         try:
             item = next(i for i in self.work.values() if i.get("job_id") == job["job_id"])
+            candidate = self.state / job["job_id"] / "candidate.tar"
+            commit = self._closed_by_hand(job, item)
+            if commit:
+                self._record_closeout(job, item, commit, "complete")
+                if candidate.exists():
+                    self._remerge_after_closeout(job, item, candidate.read_bytes())
+                with self.lock:
+                    self._save(job)
+                return
             paths = sorted(p.removeprefix("v3/") for p in job.get("changed_paths", []) if p.startswith("v3/"))
             if job.get("rebuild"):
                 message = ("Rebuild current checkout (" + job.get("release_mode", "dev") + ") requested by "
@@ -13674,7 +13765,6 @@ class Broker:
             # Nothing is committed for a release that is unhealthy or whose checkout no longer holds its bytes.
             if not self.runner.release_healthy():
                 raise ValueError("Deployment not healthy; release left uncommitted")
-            candidate = self.state / job["job_id"] / "candidate.tar"
             if not candidate.exists():
                 raise ValueError("Release files were pruned, so the closeout cannot verify them; an administrator abandon"
                                  " with a reason naming the commit that holds them frees the claims")
@@ -13708,24 +13798,28 @@ class Broker:
                                                         "request_id": "rebuild-close-" + job["job_id"] + "-r" + str(run) + ("-" + str(attempt) if attempt else ""),
                                                         "expected_revision": row["revision"], "expected_epoch": row["epoch"], "commit": commit}})
                 except ValueError as error:
+                    closed = self._closed_by_hand(job, item)
+                    if closed:  # its session closed it since the check above
+                        commit, result = closed, {"state": "complete"}
+                        break
                     if "Stale ownership revision" not in str(error) or attempt == 4:
                         raise
                     continue
                 if result.get("state") == "complete":
                     break
-            job["rebuild_closeout"] = {"status": "complete" if result.get("state") == "complete" else "partial",
-                                       "commit": commit, "claims": result.get("state")}
-            # The task keeps its release commit for status, and the release joins its owner history.
-            item["release_commit"] = commit
-            record_owner(item, "release", {"user_id": item.get("user_id"), "session_name": task_session(item)},
-                         (item.get("provenance") or {}).get("session_id"),
-                         reason="Release " + job["job_id"][:8] + " committed as " + commit[:7])
-            if self.__dict__.get("_defer_remerge_for") == job["job_id"]:self.__dict__.setdefault("_after_publication", {})[job["job_id"]] = (job, item, candidate.read_bytes())
-            else:self._remerge_open_drafts(job, item, candidate.read_bytes())
+            self._record_closeout(job, item, commit, result.get("state"))
+            self._remerge_after_closeout(job, item, candidate.read_bytes())
         except Exception as error:
             job["rebuild_closeout"] = {"status": "failed", "reason": scrub(str(error), self.runner.secrets)[:300]}
         with self.lock:
             self._save(job)
+
+    def _remerge_after_closeout(self, job, item, live):
+        """Re-merge the open drafts onto a closed release: now, or after the publication lock when it is held."""
+        if self.__dict__.get("_defer_remerge_for") == job["job_id"]:
+            self.__dict__.setdefault("_after_publication", {})[job["job_id"]] = (job, item, live)
+        else:
+            self._remerge_open_drafts(job, item, live)
 
     def _after_publication_work(self, job):
         """A closeout's deferred draft re-merge, run once the publication lock is free (from _run: once the job
@@ -17077,6 +17171,9 @@ class Broker:
         key = args.get("request_id")
         if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", key):
             raise ValueError("Stable docs_daily request ID required")
+        if CONFIG.get("scheduler", {}).get("docs_daily", False) is not True:
+            return {"status": "skipped", "reason": "the daily docs run is switched off (scheduler.docs_daily); "
+                                                   "the look at the docs after each release stays on"}
         agent = (self._audit_config() or {}).get("docs")
         if not agent:
             return {"status": "skipped", "reason": "no docs auditor is assigned"}
@@ -17119,7 +17216,9 @@ class Broker:
                 return
         else:
             raise ValueError("build audit holds this job in state " + state
-                             + ("; answer its open question first" if state == "awaiting_user" else ""))
+                             + ("; answer its open question first, or, only if its auditor gave no verdict, a local session "
+                                "runs it again with buildctl audit TASK --rerun"
+                                if state == "awaiting_user" else ""))
         if skip:
             if self.audit.snapshot(audit_id)["state"] != "prebuild_passed":
                 self.audit.skip_stage(audit_id, "pre")
@@ -17352,6 +17451,16 @@ class Broker:
             except Exception as error:
                 broker_log("parked release check failed: " + type(error).__name__)
 
+    def _audit_rerun(self, item):
+        """Run a task's auditor again after it gave no verdict (too slow, crashed); a verdict is never asked for again."""
+        if not item.get("audit_id"):
+            raise ValueError("this task has no audit")
+        snap = self.audit.snapshot(item["audit_id"])
+        stage = (self.audit.verdicts(snap["id"]) or [{}])[-1].get("stage")
+        if stage and not self._audit_stages()[{"pre": "prebuild", "post": "postbuild", "second": "second"}[stage]]:
+            raise ValueError("no auditor is assigned to that stage, so it cannot run again")
+        self._audit_enqueue_launch(snap["id"], self.audit.reopen_unanswered(snap["id"]))
+
     def audit_request(self, request, args, trusted, workspace):
         """Answer the app's audit watcher: pending launches, acknowledgements, verdicts and snapshots."""
         action = args.get("action")
@@ -17410,6 +17519,16 @@ class Broker:
             return {"assigned": bool(self._report_agent()), **self.report_audit.report(args.get("since", 0))}
         if action == "install_gate":
             return self._audit_install_gate(args, trusted)
+        if action == "rerun":
+            # An app builder's own task (#555); the limits are the operator's (reopen_unanswered).
+            if set(args) != {"action", "task_id"} or not isinstance(args.get("task_id"), str):
+                raise ValueError("rerun takes task_id")
+            item = next((i for i in self.work.values() if i.get("task_id") == args["task_id"]
+                         and i.get("user_id") == trusted.get("user_id") and i.get("workspace") == workspace), None)
+            if item is None:
+                raise ValueError("this chat has no task with that task_id")
+            self._audit_rerun(item)
+            return {"task_id": item["task_id"], "state": self.audit.snapshot(item["audit_id"])["state"]}
         if action in ("operator_view", "operator_requests", "operator_rerun"):
             allowed = {"action", "task_id"} | ({"requests"} if action == "operator_requests" else set())
             if set(args) != allowed or not isinstance(args.get("task_id"), str):
@@ -17423,13 +17542,7 @@ class Broker:
             if action == "operator_view":
                 return self._audit_operator_view(item)
             if action == "operator_rerun":
-                if not item.get("audit_id"):
-                    raise ValueError("this task has no audit")
-                snap = self.audit.snapshot(item["audit_id"])
-                stage = (self.audit.verdicts(snap["id"]) or [{}])[-1].get("stage")
-                if stage and not self._audit_stages()[{"pre": "prebuild", "post": "postbuild", "second": "second"}[stage]]:
-                    raise ValueError("no auditor is assigned to that stage, so it cannot run again")
-                self._audit_enqueue_launch(snap["id"], self.audit.reopen_unanswered(snap["id"]))
+                self._audit_rerun(item)
                 return self._audit_operator_view(item)
             requests = args["requests"]
             if (not isinstance(requests, list) or not 1 <= len(requests) <= 12 or not all(
@@ -17640,14 +17753,19 @@ class Broker:
             if set(args) - {"action", "backlog"}:
                 raise ValueError("pending_requests takes only backlog")
             return {"pending": self.scheduler.reconcile_pending(dry_run=True, backlog=True)}
-        self._preflight_prewarm(request)
-        checkout = self._preflight_checkout(request)
         outer = getattr(_PERF_LOCAL, "active", None)
         staged = self._begin_stage(request)
         ahead = getattr(_TREE_AHEAD, "value", None)
         if ahead is None:
             _TREE_AHEAD.used = False
             _TREE_AHEAD.value = self._tree_prewarm(request)
+        self._preflight_prewarm(request)
+        checkout = self._preflight_checkout(request)
+        rebase = self._rebase_ahead(request, _TREE_AHEAD.value) if ahead is None else None
+        if rebase is not None:
+            _REBASE_AHEAD.value = rebase
+        if ahead is None:
+            _TREE_AHEAD.used = False  # only the locked step's use counts
         try:
             result = self._handle(request)
         finally:
@@ -17656,8 +17774,12 @@ class Broker:
                 # Read for nothing (a rebase of a draft that is current, say): its cost shows in performance.json.
                 _record_cost("tree_snapshot.prewarm_unused", *_TREE_AHEAD.value[3])
             if ahead is None and _TREE_AHEAD.value is not None:
-                _TREE_AHEAD_SLOTS.release()  # taken in _tree_prewarm
+                _TREE_AHEAD.slots.release()  # taken in _tree_prewarm
             _TREE_AHEAD.value = ahead  # the read-ahead lasts one request; a nested one keeps its caller's
+            if rebase is not None:
+                _REBASE_AHEAD.value = None
+                if rebase["staged"]:
+                    shutil.rmtree(rebase["staged"], ignore_errors=True)  # renamed away when it was used
             if checkout:
                 _PREFLIGHT_LOCAL.checkout = None
                 _PREFLIGHT_SLOTS.release()
@@ -17760,7 +17882,7 @@ class Broker:
             if job:
                 blobs = [(self.state / job["job_id"] / n).read_bytes() for n in ("base.tar", "task.tar")]
             elif item.get("status") == "open" and folder is not None:
-                blobs = [(folder / "baseline.tar").read_bytes(), release.snapshot(folder, TASK_CONTEXT, context_digest)]
+                blobs = [(folder / "baseline.tar").read_bytes(), self._tree_snapshot(folder)]
             else:
                 return
             blobs.append(self._current_release_blob())
@@ -17813,14 +17935,15 @@ class Broker:
         """Before the broker lock (#474): read the task tree a request reads under it, so the locked step only takes its
         fingerprint (_tree_snapshot). For a release_claims that verifies a completed release (the closeout:
         scheduler.verified read the whole tree under the lock, held 70.8 s on 12-23, every session stalled) and for
-        rebase and reopen (rebase_draft read it up to three times, holds of 10-16 s), of the caller's own task only, so
+        rebase and reopen (rebase_draft read it up to three times, holds of 10-16 s) and a preflight (11 s once on 12-24,
+        right after an apply), of the caller's own task only, so
         no request reads another owner's tree; a take_over (another owner's task, rare) reads under the lock as before.
         Best effort and read-only; None when the request reads no task tree of the caller's, this thread holds the broker
         lock already, _TREE_AHEAD_SLOTS is full, or anything fails. A read-ahead no locked step used is counted (handle,
         prewarm_unused), and handle gives its slot back when the request ends."""
         args = request.get("arguments") if isinstance(request, dict) else None
         if (not isinstance(args, dict) or request.get("name") not in {"build_work", "v3_build_work"}
-                or args.get("action") not in {"release_claims", "rebase", "reopen"}
+                or args.get("action") not in {"release_claims", "rebase", "reopen", "preflight"}
                 or getattr(self.lock, "holder_ident", None) == threading.get_ident()):
             return None
         try:
@@ -17828,14 +17951,17 @@ class Broker:
             item = next((i for i in list(self.work.values()) if i.get("task_id") == args.get("task_id")
                          and i.get("user_id") == trusted.get("user_id") and i.get("workspace") == request.get("workspace")
                          and i.get("mode") == "isolated" and i.get("key") and i.get("workspace_path")), None)
-            if item is None or (args["action"] == "release_claims" and not (
+            if item is None or (args["action"] == "preflight" and self.jobs.get(item.get("job_id") or "")) or (
+                    args["action"] == "release_claims" and not (
                     args.get("commit") and self.jobs.get(item.get("job_id") or "", {}).get("status") == "completed")):
                 return None
-            if not _TREE_AHEAD_SLOTS.acquire(blocking=False):
+            slots = _PREFLIGHT_TREE_SLOTS if args["action"] == "preflight" else _TREE_AHEAD_SLOTS
+            if not slots.acquire(blocking=False):
                 return None
             found = self._tree_read_ahead(self.work_dir / "trees" / item["key"])
             if found is None:
-                _TREE_AHEAD_SLOTS.release()
+                slots.release()
+            _TREE_AHEAD.slots = slots  # handle gives it back
             return found
         except Exception:  # noqa: BLE001 - a head start only; the locked step reads the tree itself
             return None
@@ -18856,7 +18982,7 @@ class Broker:
                         task = (self.state / job["job_id"] / "task.tar").read_bytes()
                     elif item["status"] == "open":
                         base = (folder / "baseline.tar").read_bytes()
-                        task = release.snapshot(folder, TASK_CONTEXT, context_digest)
+                        task = self._tree_snapshot(folder)
                     else:
                         raise ValueError("Task cannot be checked or decided")
                     perf_mark("snapshot")

@@ -201,16 +201,16 @@ class TreeReadAheadTests(unittest.TestCase):
         self.assertEqual(("x\n", "A\nb\nc\nd\ne\n"), ((workspace / "docs/other.md").read_text(), (workspace / "docs/r.md").read_text()))
 
     def test_a_read_ahead_no_locked_step_used_is_counted_with_its_cost(self):
-        # Review desk: a rebase of a draft that is already current reads nothing under the lock, so its read-ahead
+        # Review desk: a rebase refused for a stale revision reads nothing under the lock, so its read-ahead
         # was for nothing; performance.json shows that read as tree_snapshot.prewarm_unused.
         draft = self.begin("ahead-current")
         self.write(draft, "docs/r.md", "A\nb\nc\nd\ne\n")
         self.settle()
         current = self.broker.scheduler.store.get(self.stored(draft)["key"])
         with patch.object(self.broker, "_current_release_blob", return_value=self.runner.blob):
-            result = self.call("build_work", {"action": "rebase", "task_id": "ahead-current", "request_id": "ahead-current-1",
-                                              "expected_revision": current["revision"], "expected_epoch": current["epoch"]})
-        self.assertEqual("current", result["status"])
+            with self.assertRaisesRegex(ValueError, "Stale ownership"):
+                self.call("build_work", {"action": "rebase", "task_id": "ahead-current", "request_id": "ahead-current-1",
+                                         "expected_revision": current["revision"] + 5, "expected_epoch": current["epoch"]})
         ahead, unused = (next(step for step in reversed(host._PERF["steps"]) if step["step"] == name)
                          for name in ("tree_read_ahead", "tree_snapshot.prewarm_unused"))
         self.assertEqual("tree_snapshot.prewarm_unused", self.last_step())

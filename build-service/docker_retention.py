@@ -1,6 +1,6 @@
 """Protected, task-aware V3 Docker cleanup. Unknown images and shared caches are preserved."""
 import io,tarfile,tempfile
-import argparse,contextlib,fcntl,importlib.util,json,os,re,shutil,sqlite3,stat,subprocess,time,uuid
+import argparse,contextlib,fcntl,hashlib,importlib.util,json,os,re,shutil,sqlite3,stat,subprocess,time,uuid
 from pathlib import Path
 IMAGE=r"sha256:[a-f0-9]{64}"
 UUID=r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"
@@ -20,7 +20,7 @@ class Retention:
         self.folder=Path(config["install_root"]).parent/"docker-retention";self.folder.mkdir(mode=0o700,exist_ok=True)
         s=self.folder.lstat()
         if not stat.S_ISDIR(s.st_mode)or s.st_uid!=os.geteuid()or s.st_mode&0o077:raise PermissionError("Protected retention directory required")
-        self.path=self.folder/"registry.json";self.receipts={}
+        self.path=self.folder/"registry.json";self.receipts=None
     @staticmethod
     def command(*args):
         """Keep Docker inspect bodies private and bound engine calls."""
@@ -68,15 +68,40 @@ class Retention:
         os.replace(tmp,self.path);fd=os.open(self.folder,os.O_RDONLY|os.O_DIRECTORY)
         try:os.fsync(fd)
         finally:os.close(fd)
+    def saved_receipts(self):
+        """Finished job records read by an earlier run (#656: every run read about 1.8 GB again). Only a cache in the
+        root-only folder: a missing, damaged or other version's file (keyed by this code's hash) reads every record."""
+        try:
+            saved=self.read(self.folder/"receipts.json",64*1024*1024)
+            if saved["code"]!=self.code():return {}
+            return {stem:(tuple(key),{**j,**({"_hashes":set(j["_hashes"])}if "_hashes"in j else{})})for stem,(key,j)in saved["jobs"].items()}
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):return {}
+    @staticmethod
+    def code():return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    def save_receipts(self,rows):
+        """Best effort and replaced in one step; the job records stay the only truth."""
+        try:
+            fd,name=tempfile.mkstemp(prefix="receipts-",dir=self.folder)
+            try:
+                with os.fdopen(fd,"w")as stream:
+                    json.dump({"code":self.code(),"jobs":rows},stream,separators=(",",":"),default=sorted)
+                os.replace(name,self.folder/"receipts.json")
+            except BaseException:
+                with contextlib.suppress(OSError):os.unlink(name)
+                raise
+        except OSError:pass
     def jobs(self):
         """Reconcile bounded durable job receipts; inconsistency prevents all deletion."""
         paths=[p for p in Path(self.config["state_root"]).glob("*.json")if re.fullmatch(UUID,p.stem)]
         if len(paths)>65536:raise ValueError("Job reconciliation bound exceeded")
         # Receipts total hundreds of MiB, so keep only the fields retention reads and
-        # re-parse a receipt only when it changes; later calls under the lock stay short.
+        # re-parse a receipt only when it changes; later calls under the lock stay short. Finished ones are
+        # remembered between runs too; the change time is part of the key, as no writer can set it back.
+        first=self.receipts is None
+        if first:self.receipts=self.saved_receipts()
         result={};seen={}
         for p in paths:
-            s=p.lstat();key=(s.st_mtime_ns,s.st_size,s.st_ino)
+            s=p.lstat();key=(s.st_mtime_ns,s.st_size,s.st_ino,s.st_ctime_ns)
             cached=self.receipts.get(p.stem)
             if cached and cached[0]==key:j=cached[1]
             else:
@@ -85,7 +110,9 @@ class Retention:
                 j={k:full[k]for k in("job_id","status","operation","finished_at","ownership_id")if k in full}
                 if full["status"]not in DONE:j["_hashes"]=self.hashes(full)
             seen[p.stem]=(key,j);result[p.stem]=dict(j)
-        self.receipts=seen
+        def finished_rows(rows):return {stem:row for stem,row in rows.items()if row[1]["status"]in TERMINAL}
+        changed=finished_rows(seen)!=finished_rows(self.receipts);self.receipts=seen
+        if changed:self.save_receipts(finished_rows(seen))
         ownership=Path(self.config["state_root"])/"coordination/ownership.sqlite"
         if ownership.is_symlink():raise PermissionError("Ownership database symlink")
         states={}

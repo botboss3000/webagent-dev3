@@ -462,6 +462,33 @@ class SchedulerBrokerTests(unittest.TestCase):
         """A completed rebuild commits exactly its released bytes; the broker's verification then frees the task."""
         subject=self.closeout("rebuild-closeout-task",rebuild={"request_id":"rebuild-closeout","mode":"dev","requested_by":"local-operator"})
         self.assertTrue(subject.startswith("Rebuild current checkout (dev)"),subject)
+    def test_a_task_closed_by_hand_first_records_the_commit_it_has(self):
+        """#559: a merged build closes its members one after another; a session that committed and closed its own task
+        first left "Explicit held scopes required" on the release, so its card never learned the commit."""
+        self.closeout("hand-closed-task");store=self.broker.scheduler.store
+        item=next(i for i in self.broker.work.values()if i["task_id"]=="hand-closed-task");job=self.broker.jobs[item["job_id"]]
+        commit=job["rebuild_closeout"]["commit"];closed=store.get(item["key"])
+        def again(**patches):
+            job.pop("rebuild_closeout",None);item.pop("release_commit",None)
+            with patch.object(self.broker,"_start_next"),patch.object(self.broker,"_remerge_open_drafts")as merged:
+                self.broker._rebuild_closeout(job)
+            return job["rebuild_closeout"],merged.call_count
+        self.runner.commit_release=lambda paths,message:self.fail("closed by hand: nothing to commit")
+        # Even after a later release changed the same file.
+        (self.root/"live/README.md").write_text("a later release\n")
+        self.assertEqual(again(),({"status":"complete","commit":commit,"claims":"complete"},1))
+        self.assertEqual(item["release_commit"],commit);self.assertEqual(store.get(item["key"]),closed)
+        # Closed for another release, or never closed for a deployment: not this release's commit.
+        for evidence in ({**closed["evidence"],"post_deployment_release":"another"},{}):
+            with patch.object(store,"get",return_value={**closed,"evidence":evidence}):
+                self.assertEqual(again()[0]["status"],"failed")
+    def test_a_task_closed_by_hand_while_the_broker_commits_records_that_commit(self):
+        self.closeout("hand-race-task")
+        item=next(i for i in self.broker.work.values()if i["task_id"]=="hand-race-task");job=self.broker.jobs[item["job_id"]]
+        commit=job["rebuild_closeout"]["commit"]
+        with patch.object(self.broker,"_closed_by_hand",side_effect=[None,commit]),patch.object(self.broker,"_start_next"):
+            self.broker._rebuild_closeout(job)
+        self.assertEqual(job["rebuild_closeout"],{"status":"complete","commit":commit,"claims":"complete"})
     def test_a_closeout_inside_the_publication_lock_re_merges_drafts_after_it(self):
         """12-20: the draft re-merge (a snapshot of every open task tree) held the publication slot ~129 s."""
         merged=[]

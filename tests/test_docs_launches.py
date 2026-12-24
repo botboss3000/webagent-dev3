@@ -103,6 +103,43 @@ class DocsMessageTests(unittest.TestCase):
         self.assertIn("docs-only", AUDIT.docs_review_message("daily", [], [], "docs-daily-20260101"))
 
 
+class DocsDailySwitchTests(unittest.TestCase):
+    """#625: only the daily run is switched off; the look after each release stays on."""
+
+    def broker(self, scheduler):
+        import test_admin_build as fixtures
+        host = fixtures.host
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        broker = host.Broker(Path(folder.name) / "jobs", fixtures.FakeRunner())
+        for change in (mock.patch.dict(host.CONFIG, {"scheduler": scheduler}),
+                       mock.patch.object(broker, "_audit_config", return_value={"docs": "docs-agent"})):
+            change.start()
+            self.addCleanup(change.stop)
+        return host, broker
+
+    def daily(self, broker):
+        return broker.docs_daily_request({"action": "docs_daily", "request_id": "docs-daily-20261225"}, {"local_caller": True})
+
+    def test_the_daily_run_is_skipped_unless_switched_on(self):
+        for scheduler in ({}, {"docs_daily": False}):
+            _, broker = self.broker(scheduler)
+            reply = self.daily(broker)
+            self.assertEqual(reply["status"], "skipped")
+            self.assertIn("scheduler.docs_daily", reply["reason"])
+            self.assertEqual(broker._docs_store().pending(), [])
+
+    def test_the_daily_run_is_queued_when_switched_on(self):
+        _, broker = self.broker({"docs_daily": True})
+        self.assertEqual(self.daily(broker)["status"], "queued")
+
+    def test_a_release_still_gets_its_docs_review_with_the_daily_run_off(self):
+        host, broker = self.broker({"docs_daily": False})
+        with mock.patch.object(host.audit_sibling(), "docs_covering", return_value=["docs/a.md"]):
+            broker._docs_release_launch({"job_id": "job-1", "changed_paths": ["v3/build-service/audit.py"]})
+        self.assertEqual([row["kind"] for row in broker._docs_store().pending()], ["release"])
+
+
 class DocsTimerTests(unittest.TestCase):
     def test_install_writes_and_enables_the_daily_docs_timer(self):
         lifecycle = _load("lifecycle")

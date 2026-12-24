@@ -385,6 +385,9 @@ class FakeBroker:
     def _report_pending(self):
         return [], []
 
+    def _audit_rerun(self, *args):
+        return host.Broker._audit_rerun(self, *args)
+
     def _audit_begin(self, *args):
         return host.Broker._audit_begin(self, *args)
 
@@ -1429,6 +1432,54 @@ class OperatorAuditTests(HostAuditRequestTests):
         with self.assertRaisesRegex(ValueError, "only an audit whose auditor failed"):
             self.call(rerun, self.LOCAL)
         self.assertEqual(len(started), 1)
+
+    def test_an_app_builder_repeats_its_own_unanswered_audit_a_few_times_and_never_a_verdict(self):
+        self.store.start_build(self.aid)
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET tier='high' WHERE id=?", (self.aid,))
+        self.broker.work["k"] = {"task_id": "task-1", "audit_id": self.aid, "user_id": "builder", "workspace": "ws",
+                                 "status": "open"}
+        self.broker._audit_enqueue_launch = lambda aid, role: started.append(role)
+        started, rerun = [], {"action": "rerun", "task_id": "task-1"}
+        builder = {"user_id": "builder"}
+        for _ in range(audit.AUDIT_RERUNS):
+            self.store.record_timeout(self.aid, "pre", "auditor", reason="no connection")
+            with self.assertRaisesRegex(ValueError, "this chat has no task"):
+                self.call(rerun, {"user_id": "someone-else"})
+            self.assertEqual(self.call(rerun, builder), {"task_id": "task-1", "state": "building"})
+        self.store.record_timeout(self.aid, "pre", "auditor", reason="no connection")
+        with self.assertRaisesRegex(ValueError, "no verdict more than 2 times"):
+            self.call(rerun, builder)
+        self.assertEqual(started, ["prebuild"] * audit.AUDIT_RERUNS)
+        self.assertEqual(len(self.store.cards(self.aid, "open")), 1)  # still the user's to answer
+
+    def test_a_long_failure_reason_still_asks_the_user_and_can_be_repeated(self):
+        self.store.start_build(self.aid)
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET tier='high' WHERE id=?", (self.aid,))
+        self.store.record_timeout(self.aid, "pre", "auditor", reason="x" * 300)
+        self.assertLessEqual(len(self.store.cards(self.aid, "open")[0]["question"]), 200)
+        self.assertEqual(self.store.reopen_unanswered(self.aid), "prebuild")
+
+    def test_a_repeat_never_closes_another_open_question(self):
+        self.store.start_build(self.aid)
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET tier='high' WHERE id=?", (self.aid,))
+        self.store.record_timeout(self.aid, "pre", "auditor", reason="no connection")
+        with self.store.db:
+            self.store.db.execute("UPDATE cards SET status='answered' WHERE audit_id=?", (self.aid,))
+        self.assertRaisesRegex(ValueError, "only an audit whose auditor failed", self.store.reopen_unanswered, self.aid)
+        self.store.open_card(self.aid, "guide", "pre", "Tried 3 times: continue or stop?", ["Continue", "Stop"])
+        self.assertRaisesRegex(ValueError, "only an audit whose auditor failed", self.store.reopen_unanswered, self.aid)
+        self.assertEqual(len(self.store.cards(self.aid, "open")), 1)
+
+    def test_a_revise_verdict_cannot_be_repeated(self):
+        self.store.start_build(self.aid)
+        self.store.record_verdict(self.aid, "pre", "auditor", "revise", [finding("guide", "not met")])
+        self.broker.work["k"] = {"task_id": "task-1", "audit_id": self.aid, "user_id": "builder", "workspace": "ws",
+                                 "status": "open"}
+        with self.assertRaisesRegex(ValueError, "only an audit whose auditor failed"):
+            self.call({"action": "rerun", "task_id": "task-1"}, {"user_id": "builder"})
 
     def test_the_command_waits_until_someone_must_act(self):
         views = [{"audit": "a", "state": "building", "cards": []},

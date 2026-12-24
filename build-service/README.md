@@ -14,7 +14,8 @@ top-level `ui/` prefix are retired inputs (`release.retired`); the UI is `v3/web
 
 A completed release that an in-app agent finished closes itself: the broker commits
 exactly the released paths under the task summary and releases the task's claims
-with that commit, recording the outcome as `rebuild_closeout` in the job (also shown
+with that commit, recording the outcome as `rebuild_closeout` in the job (a task its session already closed by hand keeps the
+commit it was closed with, #559; also shown
 by `v3_worker_job`). Reading a job's receipt or progress renews its task's heartbeat.
 Any `build_work` call naming the task renews it too, so `heartbeat` may omit
 `expected_revision`/`expected_epoch` (they default to the task's current values; a
@@ -651,7 +652,9 @@ buildctl job JOB_ID     # test_group_result: each repetition, each test, failure
   `test_group_result.runs[]` lists each repetition's status (`passed`, `failed`,
   `timed_out`), seconds, every test's outcome and, for a failed one, `failure_output`: the start
   of libtest's failures section and its last 28 KiB (where the panic is). Any failed repetition
-  fails the job.
+  fails the job. A failed test whose result line was broken by other output is read from libtest's `failures:`
+  list; when a name still cannot be read, the repetition has `names_missing`, the summary says so and the nightly
+  report lists `name_not_readable` (#616).
 - **Nightly:** the broker install writes `webagent-dev-opt-in-tests.timer` (about 02:40, as the
   checkout owner, `Nice=19`). It runs `buildctl nightly-tests`: every listed group once on the
   published source. A run still queued behind release builds after 3 h is cancelled and recorded
@@ -673,7 +676,9 @@ audit state machine and never holds or blocks a build. Launches sit in their own
   never match. With matches it queues one `release` launch whose message asks the reviewer to
   file one follow-up issue with the faults it confirmed in the code (stale or missing text, broken file and symbol
   pointers) that no open issue reports yet, and nothing when there are none.
-- **Daily:** `webagent-<instance>-docs-review.timer` (about 05:20, written by the installer
+- **Daily, off by default:** with `scheduler.docs_daily` false (default) the request below answers `skipped` with the
+  reason and queues nothing; the look after each release does not depend on it (#625: the reviewer has no tools to
+  edit or release docs). When true, `webagent-<instance>-docs-review.timer` (about 05:20, written by the installer
   beside the opt-in test timer, so it appears from the second install) runs `buildctl docs-daily`.
   That asks the broker (`build_work` `docs_daily`, local operator only) for one `daily` launch per
   day. A broker that cannot be reached (an install restarts it) is asked again every 10 seconds for
@@ -1990,8 +1995,10 @@ line on the board, or no install could repair that broker. Reverts and `MANUAL_I
 `host_service_deploy` afterwards is never held, because its broker is already live. An auditor chat whose run ended without a verdict is reported
 by the app (`launch_failed`) and starts again, up to `AUDITOR_RETRIES` times in a row; then it is settled under the
 timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
-deletion, tool permission or broker authority; `HIGH_RULES`), which waits for the user. `buildctl.py audit TASK --rerun` starts it once more, with its own
-retries, without answering that question; a question the auditor asked itself stays the user's.
+deletion, tool permission or broker authority; `HIGH_RULES`), which waits for the user. `buildctl.py audit TASK --rerun` starts it once more,
+with its own retries, without answering that question; no longer once that stage went without a verdict more than
+`AUDIT_RERUNS` (2) times. The broker takes the same from a builder in the app (`v3_build_audit` action `rerun`, own chat's
+task only); the app's button for it is planned (#555). A verdict (pass, revise, stopped) is never asked for again, and a question the auditor asked itself stays the user's.
 An auditor's first `pass` is not recorded: the broker names cited files that are not in the task's source and asks
 it to check its evidence, then takes the second one (`_audit_confirm_pass`; a pass once came in the same step as
 the reads, before any result). A broker restart in between only makes it ask once more. Until the release is live
@@ -3179,6 +3186,11 @@ work. Completed/cancelled jobs retain a minimum two-hour grace period. An image 
 stays while its job's task is not complete. The broker forgets settled tasks after
 registry_retention_seconds, so a task missing from the registry counts as complete.
 
+The guard remembers the few fields it needs of finished job records in `docker-retention/receipts.json` (root only)
+and reads a record again when its size, times or inode change; queued and running records are read in every run. The
+file is only a cache: when it is missing, damaged or written by another version of the guard, every record is read
+(#656: each run read about 1.8 GB).
+
 A guard pass below 80 percent also removes images of finished tasks older than
 disk_image_max_age_seconds (default 86400, one day; 0 turns it off), up to
 disk_cleanup_batch a pass, with the same checks. It also runs during builds: a build
@@ -3488,6 +3500,13 @@ release of a live uncommitted broker install first, then queue place: hot releas
 oldest first, unless moved by hand, see "Manual queue order"). A queued job that cannot start reserves its scopes
 (`Scheduler.queue_eligible`), so no later job takes them first and no wait cycle can form.
 `wait_cycles` is a diagnostic only; nothing breaks cycles.
+
+Rebase and preflight before the lock (12-24, #563): a rebase or reopen of the caller's own draft merges it and builds
+the new draft folder (`<tree>.ahead-<id>`) before the broker lock (`_rebase_ahead`, step `rebase_ahead`). Under the lock
+it reads the live release, the checkout and the draft's base again, takes the draft's fingerprint, and swaps the folder
+in only if all of them and the named files are the ones it was built from; otherwise it does the whole rebase there as
+before. A preflight takes the draft through the same read-ahead (#474), with slots of its own; a draft written less than
+`TREE_SETTLE_SECONDS` (2) ago is still read under the lock. A request that will be refused builds nothing. Folders left by a stop are removed at start-up.
 
 Prepared starts (12-24, #468): starting one release alone (its candidate, drift report and about 3,000 unpacked, synced
 files) took 6-9 s under the broker lock, inside whichever call ran the queue (a finish or a closeout, up to 15.6 s). The

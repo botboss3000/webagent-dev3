@@ -61,6 +61,7 @@
   "warm_check_targets": 0,
   "release_cpu_shares": 2,
   "early_confined": false,
+  "docs_daily": false,
   "early_confined_jobs": 4,
   "phase_pids_limit": 1024,
   "cpu_floor_millis": {
