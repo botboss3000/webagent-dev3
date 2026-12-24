@@ -1645,8 +1645,195 @@
       "bounds": "validator"
     },
     {
+      "id": "web.widget.layout",
+      "description": "Whether the website chat opens as a floating window or as a side panel at the edge of the page.",
+      "type": "enum",
+      "pointer": "/components/widget.layout/{layer}/layout",
+      "overlay_pointer": "/widget.layout/{layer}/layout",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "show the website chat as a side panel",
+        "dock the embedded chat beside my website",
+        "website chat as a floating window"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "enum": [
+        "floating",
+        "panel"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.panel_side",
+      "description": "Edge of the website where its chat side panel sits.",
+      "type": "enum",
+      "pointer": "/components/widget.layout/{layer}/panel/side",
+      "overlay_pointer": "/widget.layout/{layer}/panel/side",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "put the website side panel on the left",
+        "website chat panel on the right edge"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "enum": [
+        "left",
+        "right"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.panel_width",
+      "description": "Starting width of the website chat side panel, in pixels or, when its unit is %, as a share of the browser window.",
+      "type": "integer",
+      "pointer": "/components/widget.layout/{layer}/panel/width",
+      "overlay_pointer": "/widget.layout/{layer}/panel/width",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "wider website side panel",
+        "website chat panel 450 px"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "min": 10,
+      "max": 2000,
+      "unit": "px",
+      "bounds": "proposed"
+    },
+    {
+      "id": "web.widget.panel_width_unit",
+      "description": "Whether the website chat side panel's width is in pixels or a share of the browser window.",
+      "type": "enum",
+      "pointer": "/components/widget.layout/{layer}/panel/width_unit",
+      "overlay_pointer": "/widget.layout/{layer}/panel/width_unit",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "website side panel width in percent"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "enum": [
+        "px",
+        "%"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.panel_make_room",
+      "description": "Whether the website chat side panel pushes the page over or covers part of it.",
+      "type": "enum",
+      "pointer": "/components/widget.layout/{layer}/panel/make_room",
+      "overlay_pointer": "/widget.layout/{layer}/panel/make_room",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "the website chat panel should push the page over",
+        "let the side panel slide over my website"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "enum": [
+        "push",
+        "over"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.panel_start_open",
+      "description": "Whether the website chat side panel is already open on a visitor's first page.",
+      "type": "boolean",
+      "pointer": "/components/widget.layout/{layer}/panel/start_open",
+      "overlay_pointer": "/widget.layout/{layer}/panel/start_open",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "open the website side panel by itself",
+        "keep the website chat panel closed until clicked"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "bounds": "validator"
+    },
+    {
       "id": "web.widget.window_width",
-      "description": "Width of the embedded website chat window in pixels.",
+      "description": "Width of the floating website chat window, in pixels or, when its unit is %, as a share of the browser window.",
       "type": "integer",
       "pointer": "/components/widget.window/{layer}/window/width",
       "overlay_pointer": "/widget.window/{layer}/window/width",
@@ -1670,14 +1857,14 @@
         "appearance",
         "widget"
       ],
-      "min": 200,
+      "min": 10,
       "max": 2000,
       "unit": "px",
       "bounds": "proposed"
     },
     {
       "id": "web.widget.window_height",
-      "description": "Height of the embedded website chat window in pixels.",
+      "description": "Height of the floating website chat window, in pixels or, when its unit is %, as a share of the browser window.",
       "type": "integer",
       "pointer": "/components/widget.window/{layer}/window/height",
       "overlay_pointer": "/widget.window/{layer}/window/height",
@@ -1701,10 +1888,72 @@
         "appearance",
         "widget"
       ],
-      "min": 200,
+      "min": 10,
       "max": 2000,
       "unit": "px",
       "bounds": "proposed"
+    },
+    {
+      "id": "web.widget.window_width_unit",
+      "description": "Whether the floating website chat window's width is in pixels or a share of the browser window.",
+      "type": "enum",
+      "pointer": "/components/widget.window/{layer}/window/width_unit",
+      "overlay_pointer": "/widget.window/{layer}/window/width_unit",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "embed window width in percent"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "enum": [
+        "px",
+        "%"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.window_height_unit",
+      "description": "Whether the floating website chat window's height is in pixels or a share of the browser window.",
+      "type": "enum",
+      "pointer": "/components/widget.window/{layer}/window/height_unit",
+      "overlay_pointer": "/widget.window/{layer}/window/height_unit",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "embed window height in percent"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "enum": [
+        "px",
+        "%"
+      ],
+      "bounds": "validator"
     },
     {
       "id": "web.widget.window_radius",

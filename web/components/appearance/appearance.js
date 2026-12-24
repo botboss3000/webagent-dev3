@@ -387,7 +387,7 @@ function setCardInset(card) {
 /* A chat in a floating window (chat/widget/window.js, directly or through a website's loader):
    the window takes the card's corners and outer shadows, so its clip matches the card and the
    shadow falls outside the window instead of being cut off. Elsewhere nothing listens. */
-function announceLook(host) {
+export function announceLook(host) {
   const card = host.querySelector(':scope > .chat-surface');
   if (!card || !host.isConnected) return;
   const style = getComputedStyle(card);

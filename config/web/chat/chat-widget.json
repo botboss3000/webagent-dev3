@@ -1,11 +1,23 @@
 {
-  "_instructions": "The website embed widget: the floating window around the chat and the launcher button that opens it. window.width/height/min_width/min_height are the window's size in px (the visitor can drag-resize it unless resizable is false, and move it unless movable is false); radius is its corner radius in px (null keeps the stylesheet's 16px, 12px on a phone); background recolours the panel (null keeps the theme's own; give a {light, dark} pair or a tone name, never a single literal, when an agent overrides it); theme forces light or dark for the embedded chat (null follows the visitor). launcher.mode is button (a round button that opens the chat) or pill (a button with a draft field); shape is circle, rounded-square or pill; position is left or right (bottom corners) or top-left / top-right; icon is bot, message-circle or none (no icon, for an image that is the whole button); accent is the glow colour; image is a picture behind the icon {src, fit, position, tile_px} (src: a /chat-images/ link of the agent, or a {light, dark} pair); label is the pill text and button tooltip; aria_label names the closed launcher for screen readers; placeholder is the pill's draft hint; draggable false pins the launcher. corner_buttons are the four hover actions on the launcher (type: sessions, new_session, open_all, element_pickup or close_all): enabled turns one or all off, hover_delay_ms is how long a hover waits before they appear, icon is a Lucide icon name and tooltip its hover text. A widget agent may override only window and launcher, listed under components.",
+  "_instructions": "The website embed widget: the chat's floating window or side panel, and the launcher button that opens it. layout is floating (a window over the page) or panel (full height at the edge of the page; phones keep the floating window); a website's script tag can choose for itself with data-layout and data-side. panel.side is left or right; panel.width is its starting width, in px or, with width_unit %, a share of the browser window, never under min_width px; make_room is push (the page narrows beside it) or over (it covers the page), and it also covers the page wherever pushing would leave the page under page_min_width px; start_open opens it on a visitor's first page where it covers nothing. window.width/height are the floating window's size in px, or a share of the browser window with width_unit/height_unit %, never under min_width/min_height px; the visitor can drag-resize the window or panel unless resizable is false, and move the window unless movable is false; radius is its corner radius in px (null keeps the stylesheet's 16px, 12px on a phone); background recolours the panel (null keeps the theme's own; give a {light, dark} pair or a tone name, never a single literal, when an agent overrides it); theme forces light or dark for the embedded chat (null follows the visitor). launcher.mode is button (a round button that opens the chat) or pill (a button with a draft field); shape is circle, rounded-square or pill; position is left or right (bottom corners) or top-left / top-right; icon is bot, message-circle or none (no icon, for an image that is the whole button); accent is the glow colour; image is a picture behind the icon {src, fit, position, tile_px} (src: a /chat-images/ link of the agent, or a {light, dark} pair); label is the pill text and button tooltip; aria_label names the closed launcher for screen readers; placeholder is the pill's draft hint; draggable false pins the launcher. corner_buttons are the four hover actions on the launcher (type: sessions, new_session, open_all, element_pickup or close_all): enabled turns one or all off, hover_delay_ms is how long a hover waits before they appear, icon is a Lucide icon name and tooltip its hover text. A widget agent may override only layout, panel, window and launcher, listed under components; Identity > Website chat widget edits the layout and the sizes.",
   "version": 1,
-  "components": { "widget.window": ["window"], "widget.launcher": ["launcher"] },
+  "components": { "widget.layout": ["layout", "panel"], "widget.window": ["window"], "widget.launcher": ["launcher"] },
   "common": {
+    "layout": "floating",
+    "panel": {
+      "side": "right",
+      "width": 400,
+      "width_unit": "px",
+      "min_width": 300,
+      "make_room": "push",
+      "page_min_width": 700,
+      "start_open": false
+    },
     "window": {
       "width": 440,
+      "width_unit": "px",
       "height": 620,
+      "height_unit": "px",
       "min_width": 300,
       "min_height": 320,
       "resizable": true,

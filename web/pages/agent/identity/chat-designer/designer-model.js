@@ -148,6 +148,8 @@ export function componentOptions(component, inherited, extras = []) {
   for (const prefix of ALWAYS_SURFACE[component] || []) ensure(prefix, {surface: {}});
   const out = [];
   const add = (path, spec, sample) => out.push({id: component + ':' + path.join('.'), component, path, spec,
+    // Set on Identity → Website chat widget; here only the window's edges change it.
+    elsewhere: component === 'widget.window' && ['width', 'width_unit', 'height', 'height_unit', 'resizable'].includes(path.at(-1)),
     title: (path.at(-2) === 'image' && IMAGE_TITLES[path.at(-1)]) || titleOf(path.at(-1)), group: path.slice(0, -1), sample,
     commonOnly: component === 'appearance' && !path.includes('shape'),
     noneAllowed: path.includes('surface') || sample === null});
@@ -179,7 +181,7 @@ export function componentOptions(component, inherited, extras = []) {
 export const PARTS = {
   frame: {title: 'Chat card', hint: 'The panel the chat sits in and the page around it.',
     take: [['frame', []], ['appearance', ['appearance', 'misc', 'shape']]]},
-  window: {title: 'Widget window', hint: 'The floating window of the website widget.', take: [['widget.window', []]]},
+  window: {title: 'Widget window', hint: 'The floating window of the website widget. Its layout and size are on Identity → Website chat widget.', take: [['widget.window', []]]},
   launcher: {title: 'Widget launcher', hint: 'The button that opens the website widget.', take: [['widget.launcher', []]]},
   header: {title: 'Header', hint: 'The bar along the top: band, divider, title and its buttons.',
     take: [['header', ['band']], ['header', ['divider']], ['header', ['title']], ['header', ['buttons']], ['header', ['rows']],

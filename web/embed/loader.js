@@ -1,4 +1,4 @@
-// Creates the floating embed host and launcher from the descriptor profile, then exposes the authenticated iframe bridge and bounded parent command API.
+// Creates the floating window or side panel and its launcher from the descriptor profile, then exposes the authenticated iframe bridge and bounded parent command API.
 (() => {
  'use strict';
  const script=document.currentScript;
@@ -15,12 +15,31 @@
  const host=document.createElement('div');host.setAttribute('data-webagent-widget','');document.body.append(host);
  const shadow=host.attachShadow({mode:'open'});
  const style=document.createElement('link');style.rel='stylesheet';style.href=origin+'/web/chat/widget/window.css';shadow.append(style);
- const iframe=document.createElement('iframe');iframe.hidden=true;iframe.title='WebAgent chat';iframe.referrerPolicy='origin';const hostTheme=['light','dark','auto'].includes(script.dataset.theme)?script.dataset.theme:'auto';iframe.src=origin+'/embed/'+encodeURIComponent(agent)+'?origin='+encodeURIComponent(location.origin)+'&theme='+hostTheme;iframe.style.colorScheme='normal';
+ const iframe=document.createElement('iframe');iframe.hidden=true;iframe.title='WebAgent chat';iframe.referrerPolicy='origin';const hostTheme=['light','dark','auto'].includes(script.dataset.theme)?script.dataset.theme:'auto';
+ // This website's own layout (data-layout: floating or panel, data-side: left or right) wins over the agent owner's.
+ const ownLayout=['floating','panel'].includes(script.dataset.layout)?script.dataset.layout:'',ownSide=['left','right'].includes(script.dataset.side)?script.dataset.side:'';
+ iframe.src=origin+'/embed/'+encodeURIComponent(agent)+'?origin='+encodeURIComponent(location.origin)+'&theme='+hostTheme+(ownLayout&&'&layout='+ownLayout)+(ownSide&&'&side='+ownSide);iframe.style.colorScheme='normal';
  // Allow the first-party authentication popup without sharing its credential with the embedding page.
  iframe.setAttribute('allow','clipboard-write; microphone; autoplay');
  let channel=null,shell=null,launcher=null,failed=null,destroyed=false,vibrationConfig=null,onTheme=null;
  // Window events (the chat card's look) that arrive before the window exists, applied once it does.
  let earlyWindow=[];
+ // A side panel stays as the visitor left it while they move through the website: {open, room} for this visit (tab).
+ const VISIT_KEY='webagent.widget.'+origin+'.'+agent+'.visit';
+ let visit={},settled=false,panelSide='';
+ try{visit=JSON.parse(sessionStorage.getItem(VISIT_KEY)||'{}')||{}}catch{}
+ const windowModule=import(origin+'/web/chat/widget/window.js');
+ // An open panel's room is made at once, so the page does not shift when the panel follows.
+ windowModule.then(module=>{if(!settled&&!destroyed&&visit.open&&visit.room&&module.fitsPanel())module.makeRoom(visit.room)}).catch(()=>{});
+ // The shell reports where it stands (window.js onLayout): the page makes room, the chat squares its corners, and the visit remembers it.
+ function onLayout(state,makeRoom){
+  const room=state.open&&state.panel&&state.pushes?{side:state.side,width:state.width}:null;
+  if(settled)makeRoom(room);
+  if(settled&&!destroyed&&state.panel){visit={open:state.open,room};try{sessionStorage.setItem(VISIT_KEY,JSON.stringify(visit))}catch{}}
+  const side=state.panel?state.side:'';
+  if(side!==panelSide){panelSide=side;if(channel)command('layout',{panel:side}).catch(()=>{})}
+  notify('layout',{layout:state.panel?'panel':'floating',open:state.open,...(state.panel?{side:state.side,width:state.width,pushes:state.pushes}:{})});
+ }
  const requests=new Map(),listeners=new Map();
  let resolveReady,rejectReady;
  const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject});
@@ -37,7 +56,7 @@
    vibrationConfig=null;
    if(typeof message.channel!=='string'||message.channel.length<16)return;
    if(channel&&channel!==message.channel){for(const request of requests.values()){clearTimeout(request.timer);request.reject(new Error('Chat reloaded. Retry the action.'))}requests.clear()}
-   channel=message.channel;clearTimeout(timer);resolveReady();command('visibility',{visible:shell?.isOpen()||false}).catch(()=>{});notify('ready',{});return;
+   channel=message.channel;clearTimeout(timer);resolveReady();if(shell)command('layout',{panel:panelSide}).catch(()=>{});command('visibility',{visible:shell?.isOpen()||false}).catch(()=>{});notify('ready',{});return;
   }
   if(!channel||message.channel!==channel)return;
   if(message.type==='result'){
@@ -53,7 +72,8 @@
  async function setFrameGrown(grow){
   const box=iframe.parentElement?.getBoundingClientRect();
   if(grow&&!grown&&box&&shell?.isOpen()&&innerWidth>=600){
-   const x=FRAME_MARGIN,y=FRAME_MARGIN,w=innerWidth-2*FRAME_MARGIN,h=innerHeight-2*FRAME_MARGIN;
+   // A side panel already touches the screen's edges, so its frame grows without a margin.
+   const x=shell.isPanel()?0:FRAME_MARGIN,y=x,w=innerWidth-2*x,h=innerHeight-2*y;
    if(w<=box.width+32&&h<=box.height+32)return;
    const radius=parseFloat(getComputedStyle(iframe.closest('.wa-chat-window')||iframe).borderBottomLeftRadius)||0;
    grown=true;
@@ -87,9 +107,11 @@
    iframe.contentWindow.postMessage({namespace,version,type:'command',channel,id,command:name,args},origin);
   });
  }
+ // Opens the shell and tells the chat it can be seen; a panel that opens by itself leaves the page's focus alone.
+ async function show(options){shell.open(options);launcher.hide();attention=null;bubbles?.clearAttention();await command('visibility',{visible:true});notify('open',{})}
  // API methods expose the supported chat commands and UI events; destroy rejects pending work and removes host-owned UI/listeners.
  const api={
-  async open(){await initialized;shell.open();launcher.hide();attention=null;bubbles?.clearAttention();await command('visibility',{visible:true});notify('open',{})},
+  async open(){await initialized;await show()},
   async minimize(){await initialized;shell.minimize()},
   async close(){await initialized;shell.close()},
   setTheme:theme=>command('setTheme',{theme}),
@@ -117,17 +139,17 @@
   // 503: the owner's widgets are paused; show the server's polite message.
   if(!response.ok)throw new Error(response.status===503&&(await response.json().catch(()=>({}))).error||'Chat embedding is unavailable for this website.');
   const descriptor=await response.json();
-  const {createFloatingChat,createChatLauncher,createLauncherBubbles,createTouchVibration,themedProfile,watchPage}=await import(origin+'/web/chat/widget/window.js');
+  const {createFloatingChat,createChatLauncher,createLauncherBubbles,createTouchVibration,makeRoom,themedProfile,watchPage}=await windowModule;
   if(destroyed)throw new Error('Widget destroyed.');
   // Host chrome uses local user activation and the iframe-loaded central UI configuration.
   const feedback=createTouchVibration(()=>vibrationConfig);
   // The descriptor carries chat-widget.json already resolved for this agent (no merging here). A { light, dark }
   // pair (window.background, launcher.accent) takes the visitor's theme, which the iframe reports; a null is unset.
-  const resolved=descriptor.widget||{};
+  const resolved={...descriptor.widget,panel:{...descriptor.widget?.panel,...(ownSide?{side:ownSide}:{})}};
   let light=host.dataset.theme?host.dataset.theme==='light':hostTheme!=='auto'?hostTheme==='light':resolved.window?.theme==='light'||(resolved.window?.theme!=='dark'&&matchMedia('(prefers-color-scheme: light)').matches);
   const profile=themedProfile(resolved,light);
   shell=createFloatingChat({
-   panel:iframe,profile,feedback,container:shadow,embedded:true,storageKey:'webagent.widget.'+origin+'.'+agent+'.geometry',
+   panel:iframe,profile,feedback,container:shadow,embedded:true,sidePanel:(ownLayout||resolved.layout)==='panel',onLayout:state=>onLayout(state,makeRoom),storageKey:'webagent.widget.'+origin+'.'+agent+'.geometry',
    onMinimize(){launcher.show('minimized');command('visibility',{visible:false}).catch(()=>{});notify('minimize',{})},
    onClose(){launcher.show('closed');command('visibility',{visible:false}).catch(()=>{});notify('close',{})}
   });
@@ -144,9 +166,12 @@
   page=watchPage({rules:descriptor.triggers?.rules,exclude:host,onEvent:(event,data)=>{api.trigger(event,data).catch(()=>{})}});
   // The visitor's theme can change while the page is open: pairs resolve again, nothing is refetched.
   onTheme=next=>{light=next==='light';const fresh=themedProfile(resolved,light);shell.setProfile(fresh);launcher.setProfile(fresh)};
+  // A side panel opens by itself when the visitor left it open, or on their first page when the owner chose that and it hides nothing.
+  settled=true;
+  if(shell.isPanel()&&(visit.open??(profile.panel.start_open===true&&shell.pushes())))show({focus:false}).catch(()=>{});else makeRoom(null);
   return descriptor;
  })();
- initialized.catch(error=>{if(destroyed)return;failed=error;rejectReady(error);clearTimeout(timer);const status=document.createElement('div');status.className='wa-chat-launcher';status.setAttribute('role','status');status.textContent=error.message;shadow.append(status);notify('error',{message:error.message})});
+ initialized.catch(error=>{if(destroyed)return;windowModule.then(module=>module.makeRoom(null)).catch(()=>{});failed=error;rejectReady(error);clearTimeout(timer);const status=document.createElement('div');status.className='wa-chat-launcher';status.setAttribute('role','status');status.textContent=error.message;shadow.append(status);notify('error',{message:error.message})});
  // One loader owns one widget; keep the host API deliberately free of authentication material.
  window.WebAgentWidget=api;
  }

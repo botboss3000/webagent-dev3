@@ -1,6 +1,29 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const tick=()=>new Promise(setImmediate);
 async function moduleAt(file,globals={}){const context=vm.createContext({...globals});const module=new vm.SourceTextModule(fs.readFileSync(path.join(__dirname,file),'utf8'),{context});await module.link(()=>{throw Error('Unexpected dependency')});await module.evaluate();return module.namespace;}
+test('a side panel keeps the owner width, leaves the page its room or covers it, and holds a dragged width to both',async()=>{
+ const {panelBox}=await moduleAt('window.js');const at=(panel,own,width)=>{const {side,width:w,pushes}=panelBox({panel},own,width);return [side,w,pushes]};
+ const base={side:'right',width:400,width_unit:'px',min_width:300,make_room:'push',page_min_width:700};
+ assert.deepEqual(at(base,null,1440),['right',400,true]);
+ assert.deepEqual(at({...base,side:'left',width:30,width_unit:'%'},null,1500),['left',450,true]);
+ assert.deepEqual(at(base,null,1099),['right',400,false],'one pixel short of the page minimum');
+ assert.deepEqual(at({...base,make_room:'over'},null,1440),['right',400,false]);
+ assert.deepEqual(at(base,5000,1440),['right',740,true],'a drag stops where the page keeps 700');
+ assert.deepEqual(at(base,10,1440),['right',300,true]);
+ assert.deepEqual(at(base,5000,1000),['right',952,false],'covering, a strip of the page stays in view');
+ assert.deepEqual(at(undefined,null,1440),['right',400,true],'an older descriptor without panel settings');
+});
+test('a side panel always has a close button; a header with its own keeps it',async()=>{
+ const {withPanelClose}=await moduleAt('window.js');const rows=files=>JSON.parse(JSON.stringify(withPanelClose(files)['chat-header.json'].rows));
+ assert.deepEqual(rows({'chat-header.json':{rows:[{left:[],center:[],right:['session-title']},{left:['mode']}]}}),[{left:[],center:[],right:['session-title','window-close']},{left:['mode']}]);
+ assert.deepEqual(rows({'chat-header.json':{rows:[]}}),[{right:['window-close']}]);
+ const own={'chat-header.json':{rows:[{left:['window-close']}]}};assert.equal(withPanelClose(own),own);
+ const none={};assert.equal(withPanelClose(none),none);
+});
+test('a window size may be a share of the viewport',async()=>{
+ const {clampGeometry}=await moduleAt('window.js');const r=clampGeometry({},{window:{width:50,width_unit:'%',height:70,height_unit:'%'}},{width:1200,height:1000});assert.equal(r.width,600);assert.equal(r.height,700);
+ assert.equal(clampGeometry({},{window:{width:10,width_unit:'%'}},{width:1200,height:1000}).width,300,'never under the minimum');
+});
 test('restored and resized widget stays within viewport',async()=>{const {clampGeometry}=await moduleAt('window.js');const r=clampGeometry({x:-900,y:9000,width:9999,height:9999},{},{width:1024,height:768});assert.equal(r.x,8);assert.equal(r.y,8);assert.equal(r.width,1008);assert.equal(r.height,752);});
 test('narrow widget uses available width; profile enforces minimums',async()=>{const {clampGeometry}=await moduleAt('window.js');const narrow=clampGeometry({width:440},{},{width:360,height:640});assert.equal(narrow.width,328);assert.equal(narrow.x,16);assert.equal(clampGeometry({height:9999},{},{width:375,height:812}).height,650);const r=clampGeometry({width:10,height:10},{window:{min_width:350,min_height:400}},{width:1000,height:800});assert.equal(r.width,350);assert.equal(r.height,400);});
 test('unset (null) window values keep the defaults: the server sends null for radius, background and sizes it does not set',async()=>{

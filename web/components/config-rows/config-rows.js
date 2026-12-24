@@ -164,16 +164,20 @@ export function createTextRow(list, {title, hint, tip, value = '', placeholder =
 
 /** A number row drawn as the shared stepper (arrows inside the field, clamped to min/max);
  *  unit (or a currency's prefix), when given, is drawn inside the field. With units (for
- *  example ['px', '%']) a unit dropdown sits beside the stepper and the value is {width, unit}. */
-export function createNumberRow(list, {title, hint, tip, hover = true, value = 0, min, max, step = 1, unit = '', prefix = '', units = null,
+ *  example ['px', '%']) a unit dropdown sits beside the stepper and the value is {width, unit};
+ *  ranges ({px: {min, max, start}, …}) gives each unit its own limits, and choosing a unit then
+ *  starts from its `start`. */
+export function createNumberRow(list, {title, hint, tip, hover = true, value = 0, min, max, step = 1, unit = '', prefix = '', units = null, ranges = null,
   disabled = false, key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip, hover});
   const commit = saver({key, form, onSave, control, error, draft});
   const read = next => units ? {width: Number(next?.width ?? 0), unit: units.includes(next?.unit) ? next.unit : units[0]}
     : Number(next);
   let saved = read(value);
-  const show = next => { stepper.setValue(units ? next.width : next); select?.setValue(next.unit); saved = next; };
+  const limit = () => { const range = ranges?.[select?.getValue()]; if (range) stepper.setRange(range.min, range.max); return range; };
+  const show = next => { select?.setValue(next.unit); limit(); stepper.setValue(units ? next.width : next); saved = next; };
   const changed = () => {
+    if (select && select.getValue() !== saved.unit) { const range = limit(); if (range) stepper.setValue(range.start); }
     const next = units ? {width: stepper.getValue(), unit: select.getValue()} : stepper.getValue();
     if (JSON.stringify(next) === JSON.stringify(saved) && !form) return;
     const previous = saved;
@@ -186,6 +190,7 @@ export function createNumberRow(list, {title, hint, tip, hover = true, value = 0
     onChange: changed});
   const select = units ? createSelect({label: title + ' unit', options: units.map(choice => [choice, choice]),
     value: saved.unit, disabled, onChange: changed}) : null;
+  limit();
   if (select) {
     const pair = node('span', 'cfr-length');
     pair.append(stepper.element, select.element);
@@ -285,7 +290,7 @@ export function createConfigForm(host, {onSave, onReset, saveLabel = 'Save', res
   save.type = 'button';
   save.disabled = true;
   bar.append(state, ...(reset ? [reset] : []), save);
-  const dirty = () => [...values].some(([key, value]) => savedValues.get(key) !== value);
+  const dirty = () => [...values].some(([key, value]) => JSON.stringify(savedValues.get(key)) !== JSON.stringify(value));
   const paint = (text, kind = '') => {
     const isDirty = dirty();
     if (text === undefined) {

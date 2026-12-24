@@ -342,7 +342,7 @@ component names it owns and which of its keys an agent may override:
 | `chat-sessions.json` | `sessions` (`menu`, `swipe`) |
 | `chat-header.json` | `header` (`controls`, `rows`, `band`, `divider`, `title`, `buttons`) |
 | `chat-shell.json` | `frame` (`surface`, `surround`), `theme` (`theme`), `appearance` (`appearance`) |
-| `chat-widget.json` | `widget.window` (`window`), `widget.launcher` (`launcher`) |
+| `chat-widget.json` | `widget.layout` (`layout`, `panel`), `widget.window` (`window`), `widget.launcher` (`launcher`) |
 | `chat-scroll.json`, `chat-session.json`, `screen-wake.json` | none: behaviour is not agent-overridable |
 
 Bubble sides (`user`, `agent`) also take `tail_corner_px` (the sender's corner, bottom or with `tail_at: top` the top), `tail` (a drawn pointed tail at that corner), `accent_line` `{width_px, colour, gap_px}` (a line on the outer side) and `text` `{font, size_px, line_height}`; `font` must be a key from `config/web/fonts.json` and `colour` follows the colour rules below. The top-level `gap_px` spaces the messages.
@@ -614,7 +614,12 @@ rows (`web/components/config-rows/`):
 - the **look rows** from the descriptors in `config/web/chat-ui.settings.json`, by area (theme,
   whole-chat appearance, message box, message field, messages, header, chat frame, website widget):
   each shows the draft's value at its `overlay_pointer`, else the effective value at its `pointer`,
-  and **Use app value** deletes the agent's own value; a colour's "none" is stored as `{"$none": true}`;
+  and **Use app value** deletes the agent's own value; a colour's "none" is stored as `{"$none": true}`.
+  The website chat's layout and size are not here: the website widget rows end with a link to Identity →
+  Website chat widget, whose **Layout and size** rows (`widget-layout.js`) save them on their own into the
+  same overlay (`widget.layout`, and `widget.window`'s size, units and `resizable`, widget layer). They
+  are not part of a look: a whole look, a chat style or going back to the app's look leaves them as they
+  are, and a draft open here or in the Chat designer moves onto the saved values;
 - the **behaviour rows** (owner `config/chat/chat-preferences.json`) for the surface, editing the
   agent's `chat` overlay (`…/chat-config/chat`) at the key their id names;
 - **Styles of your own** (border, backdrop blur, corner radius per style), **Advanced: every
@@ -653,7 +658,7 @@ rows (`web/components/config-rows/`):
   panel back on the conversation it showed before. Returning to the configurator's own address
   (a phone's Back to settings) keeps the preview.
 - **Open widget** (`web/chat/preview/widget-preview.js`) shows the website widget's own launcher
-  and floating window (`web/chat/widget/window.js`, as `embed/loader.js` builds them) over the page,
+  and floating window or side panel (`web/chat/widget/window.js`, as `embed/loader.js` builds them) over the page,
   with the sample chat inside, all painted from the draft (chat-widget.json's window and launcher,
   and the widget profile's chat files). No iframe and no embed descriptor: nothing leaves the page.
   Every edit redraws it; **Close widget preview** or leaving the page removes it.
@@ -781,8 +786,8 @@ Every change redraws the sample at once, before Save.
   Content mode. Dragging one moves that edge alone: its side of `margin_px`, the edge following the
   pointer; with Alt held, the part's `padding_px` instead (vertical or horizontal, half the move on
   each side, since padding is even). On the widget window the side edges set `window.width` (the
-  window stands centred, so it grows both ways) and the lower edge `window.height`; the sample's
-  window takes its width and height from `chat-widget.json`. A tip shows the value, Escape
+  window stands centred, so it grows both ways) and the lower edge `window.height`, written in the unit the size is set in; these two have no
+  rows in the window's options. The sample's window takes its width and height from `chat-widget.json`. A tip shows the value, Escape
   cancels, and letting go writes the row the shown layout follows. Clicking an edge without moving
   it opens the option it sets in the part's options, scrolled into view and lit for a moment.
 - **Layout columns**: each option starts as one row for **C**ommon. Ticking **D**esktop,

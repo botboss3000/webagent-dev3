@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {accepts, keepArrangement, levelHas, lookOnly, move, places, removable, setLevel, step, warehouse, withArrange} from './arrangement.js';
+import {accepts, dropArrangement, keepArrangement, levelHas, lookOnly, move, places, removable, setLevel, step, warehouse, withArrange, withWidgetLayout} from './arrangement.js';
 import {draftEffective, getAt} from '../../../../components/appearance-rows/appearance-model.js';
 import {layOver} from '../../../../components/appearance-rows/appearance-model.js';
 
@@ -69,6 +69,17 @@ test('the launcher corners hold one control each', () => {
   assert.deepEqual(where(draft, 'launcher', 'open_all', 'widget'), []);
   assert.equal(move(draft, state(draft), spot, 'sessions', 'launcher', 'launcher/bottom_right'), true);
   assert.deepEqual(where(draft, 'launcher', 'sessions', 'widget'), ['launcher/bottom_right']);
+});
+
+test('a chat style and the app’s look leave the website chat’s layout and size alone', () => {
+  const own = {'widget.layout': {widget: {layout: 'panel', panel: {width: 35, width_unit: '%'}}},
+    'widget.window': {widget: {window: {height: 700, height_unit: 'px', radius: 4}}}, sessions: {common: {menu: {order: ['pin']}}}};
+  const size = {'widget.layout': own['widget.layout'], 'widget.window': {widget: {window: {height: 700, height_unit: 'px'}}}};
+  assert.deepEqual(lookOnly(own), {'widget.window': {widget: {window: {radius: 4}}}});
+  assert.deepEqual(withWidgetLayout({}, own), size);
+  assert.deepEqual(withWidgetLayout(own), {'widget.window': {widget: {window: {radius: 4}}}, sessions: own.sessions});
+  assert.deepEqual(keepArrangement({header: {common: {band: {gap_px: 9}}}}, own), {header: {common: {band: {gap_px: 9}}}, ...size, sessions: own.sessions});
+  assert.deepEqual(dropArrangement(own), {'widget.layout': own['widget.layout'], 'widget.window': own['widget.window']});
 });
 
 test('a style keeps the arrangement and an arrangement keeps the style', () => {

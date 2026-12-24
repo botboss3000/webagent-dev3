@@ -149,21 +149,32 @@ export function step(draft, state, at, id, group, delta) {
 
 const ARRANGEMENT = [['header', ['rows']], ...STAGE_IDS.map(stage => ['composer', [stage]]), ['controls', ['controls', 'chat-options', 'items']],
   ['gutters', ['gutters']], ['sessions', ['menu']], ['sessions', ['swipe']], ['widget.launcher', ['launcher', 'corner_buttons']]];
-/** The overlay without where its controls sit: what a chat style changes. */
-export function lookOnly(overlay) {
-  const look = structuredClone(overlay || {});
-  for (const [component, path] of ARRANGEMENT) for (const layer of ['common', ...PROFILES]) setAt(look, [component, layer, ...path], undefined);
-  return look;
-}
-/** `overlay`'s look with the arrangement `from` holds. */
-export function keepArrangement(overlay, from) {
-  const next = lookOnly(overlay);
-  for (const [component, path] of ARRANGEMENT) for (const layer of ['common', ...PROFILES]) {
+// What Identity → Website chat widget sets (widget-layout.js): the website chat's layout and size. A chat style, or going
+// back to the app's look, leaves it alone, like the arrangement.
+const WIDGET_LAYOUT = [['widget.layout', ['layout']], ['widget.layout', ['panel']],
+  ...['width', 'width_unit', 'height', 'height_unit', 'resizable'].map(key => ['widget.window', ['window', key]])];
+const without = (overlay, places) => {
+  const next = structuredClone(overlay || {});
+  for (const [component, path] of places) for (const layer of ['common', ...PROFILES]) setAt(next, [component, layer, ...path], undefined);
+  return next;
+};
+/** `overlay` with the values `from` holds at `places`, and none of its own there. */
+const withPlaces = (overlay, from, places) => {
+  const next = without(overlay, places);
+  for (const [component, path] of places) for (const layer of ['common', ...PROFILES]) {
     const own = getAt(from, [component, layer, ...path]);
     if (own !== undefined) setAt(next, [component, layer, ...path], own);
   }
   return next;
-}
+};
+/** `overlay` with the website chat's layout and size as `from` has them (none when `from` is empty). */
+export const withWidgetLayout = (overlay, from = {}) => withPlaces(overlay, from, WIDGET_LAYOUT);
+/** The overlay without where its controls sit and without the website chat's layout and size: what a chat style changes. */
+export const lookOnly = overlay => without(overlay, [...ARRANGEMENT, ...WIDGET_LAYOUT]);
+/** The overlay with the controls back where the app puts them, and everything else as it is. */
+export const dropArrangement = overlay => without(overlay, ARRANGEMENT);
+/** `overlay`'s look with the arrangement, layout and size `from` holds. */
+export const keepArrangement = (overlay, from) => withPlaces(overlay, from, [...ARRANGEMENT, ...WIDGET_LAYOUT]);
 
 // ---------------------------------------------------------------- levels
 

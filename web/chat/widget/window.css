@@ -66,3 +66,14 @@ body.light-mode .wa-launcher-main,:host([data-theme=light]) .wa-launcher-main{co
 @keyframes wa-bubble-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.wa-suggest-bubble{animation:none}}
 /* The chat card draws the look (window.js action look): the window only clips and casts the shadow. */
 .wa-chat-window[data-look=true]{border:0;background:transparent}
+/* The side panel layout (window.js drawPanel): full height at the edge of the page, square, with one thin line to
+   the page and only that edge to resize by. Covering the page instead of pushing it, it casts a shadow. */
+.wa-chat-window[data-panel]{border:0;border-radius:0;background:var(--bg-1,#181a20);box-shadow:none}
+.wa-chat-window[data-panel=right]{border-left:1px solid var(--border,#555)}.wa-chat-window[data-panel=left]{border-right:1px solid var(--border,#555)}
+.wa-chat-window[data-room=over]{box-shadow:0 0 40px #0006!important}
+.wa-chat-window[data-panel] .wa-chat-resize:not([role=separator]){display:none}
+.wa-chat-window[data-panel] .wa-chat-resize{top:0;bottom:0;width:8px}.wa-chat-window[data-panel] .wa-chat-resize:is(:hover,:active,:focus-visible){background:color-mix(in srgb,var(--fg-1,#8caaff) 25%,transparent);outline:none}
+@media(pointer:coarse){.wa-chat-window[data-panel] .wa-chat-resize{width:14px}}
+/* The same for a chat mounted straight in the shell (the configurator's preview); a website's framed chat has these in embed.css. */
+.wa-chat-window[data-panel] .chat-surface{margin:0!important;border:0!important;border-radius:0!important;box-shadow:none!important}
+.wa-chat-window[data-panel] :is(.chat-window-grip,.chat-window-minimize){display:none}

@@ -1,9 +1,9 @@
 // The chat configurator's widget preview: the website widget's own launcher and floating window
 // (chat/widget/window.js, as embed/loader.js builds them) over the configurator page, with the
 // chat inside mounted on the sample conversation (preview.js) and everything painted from the
-// draft: chat-widget.json's window and launcher, and the widget profile's chat files. No iframe and
-// no embed descriptor: nothing leaves the page. The launcher's Close, the page's Close widget
-// button, or leaving the configurator page removes it.
+// draft: chat-widget.json's window (or side panel, when the agent uses that layout) and launcher, and
+// the widget profile's chat files. No iframe and no embed descriptor: nothing leaves the page. The
+// launcher's Close, the page's Close widget button, or leaving the configurator page removes it.
 
 import { mountSample } from './preview.js';
 
@@ -27,16 +27,18 @@ window.addEventListener('hashchange', () => setTimeout(() => {
 
 /** Shows (or redraws with a new draft) the widget launcher and window over the page. */
 export async function openWidgetPreview({ agentId, meta = null, docs }) {
-  const { createFloatingChat, createChatLauncher, themedProfile } = await import('../widget/window.js');
+  const { createFloatingChat, createChatLauncher, makeRoom, themedProfile, withPanelClose } = await import('../widget/window.js');
   if (!document.querySelector(`link[href="${WINDOW_CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: WINDOW_CSS }));
   const wasOpen = current?.open === true;
   closeWidgetPreview();
   const light = document.body.classList.contains('light-mode');
   const profile = themedProfile(docs('widget')['chat-widget.json'] || {}, light);
+  const sidePanel = profile.layout === 'panel';
   const panel = Object.assign(document.createElement('div'), { className: 'chat-preview-widget' });
   document.body.append(panel);
   const shell = createFloatingChat({
-    panel, profile, embedded: true, storageKey: 'webagent.widget.preview.geometry',
+    panel, profile, embedded: true, storageKey: 'webagent.widget.preview.geometry', sidePanel,
+    onLayout: (state) => makeRoom(state.open && state.panel && state.pushes ? state : null),
     onMinimize: () => { current.open = false; launcher.show('minimized'); },
     onClose: () => { current.open = false; launcher.show('closed'); },
   });
@@ -55,7 +57,7 @@ export async function openWidgetPreview({ agentId, meta = null, docs }) {
   bar.addEventListener('click', closeWidgetPreview);
   document.body.append(bar);
   current = { launcher, shell, panel, bar, light, open: false };
-  await mountSample(panel, 'widget', { agentId, meta, docs });
+  await mountSample(panel, 'widget', { agentId, meta, docs: (name) => (sidePanel && name === 'widget' ? withPanelClose(docs(name)) : docs(name)) });
   if (wasOpen) show();
   return true;
 }

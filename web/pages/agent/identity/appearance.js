@@ -15,11 +15,13 @@
 // redraws it; "Open widget" does the same for the website widget. The plain-words box applies its
 // changes at once (through the catalog), then the page rereads both documents and keeps the draft.
 import { createSubpage } from '../../../components/subpage-list/subpage-list.js';
-import { createConfigList, createNumberRow, createSelectRow, createTextRow } from '../../../components/config-rows/config-rows.js';
+import { createActionRow, createConfigList, createNumberRow, createSelectRow, createTextRow } from '../../../components/config-rows/config-rows.js';
 import { SURFACES, createComposerBox, createRawRows, createSettingRow, highlight, settingKey, settingTitle,
   webSettingTitle } from '../../../components/config-rows/settings-page.js';
-import { diffPaths, draftEffective, draftPatch, getAt, setAt, styleNameProblem } from '../../../components/appearance-rows/appearance-model.js';
+import { diffPaths, draftEffective, draftPatch, getAt, redraft, setAt, styleNameProblem } from '../../../components/appearance-rows/appearance-model.js';
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
+import { withWidgetLayout } from './chat-designer/arrangement.js';
+import { LAYOUT_SAVED } from './widget-layout.js';
 import { AGENT_FILES, loadChatConfig } from '../../../components/chat-config/chat-config.js';
 import { startAgentChat } from '../../../components/agent-chat/agent-chat.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
@@ -46,7 +48,9 @@ const WEB = 'agent_web_overlay';
 // The chat file that owns each component (docs/web-chat-config.md).
 const FILE_OF = {composer: 'chat-footer.json', controls: 'chat-footer.json', chips: 'chat-footer.json', header: 'chat-header.json',
   'bubble.user': 'chat-messages.json', 'bubble.agent': 'chat-messages.json', gutters: 'chat-messages.json', sessions: 'chat-sessions.json', frame: 'chat-shell.json', theme: 'chat-shell.json',
-  appearance: 'chat-shell.json', 'widget.window': 'chat-widget.json', 'widget.launcher': 'chat-widget.json'};
+  appearance: 'chat-shell.json', 'widget.layout': 'chat-widget.json', 'widget.window': 'chat-widget.json', 'widget.launcher': 'chat-widget.json'};
+// The website chat's layout and size have their rows on the Website chat widget page (widget-layout.js).
+const LAYOUT_SETTING = /^web\.widget\.(layout|panel_\w+|window_(width|height)(_unit)?|window_resizable)$/;
 // Look rows by the part of the chat they paint, in page order.
 const LOOK_AREAS = ['theme', 'appearance', 'composer', 'controls', 'bubble', 'header', 'frame', 'widget'];
 const LOOK_TITLES = {theme: 'Theme', appearance: 'Whole-chat appearance', composer: 'Message box', controls: 'Message field',
@@ -135,6 +139,7 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
   if (!document.querySelector(`link[href="${SHELF_CSS}"]`)) document.head.append(Object.assign(node('link'), {rel: 'stylesheet', href: SHELF_CSS}));
   const webPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/web';
   const chatPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/chat';
+  const openWidgetPage = () => stage.__settingsRegister?.open('website-chat-widget');
   const status = node('p', 'ac-hint');
   status.setAttribute('role', 'status');
   const banner = node('div', 'apr-banner');
@@ -251,7 +256,7 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
     lists.replaceChildren();
     // The whole look applies to every surface: a preset merged into the draft, or default for none.
     const lookList = createConfigList(lists, {label: 'Whole look'});
-    const current = lookOf(draft, looks);
+    const current = lookOf(withWidgetLayout(draft), looks);
     const options = [['default', 'Default (the app’s look)'], ...looks.map(look => [look.id, look.label || capital(words(look.id))])];
     if (current === 'custom') options.unshift(['custom', 'Custom']);
     createSelectRow(lookList, {title: 'Whole look', value: current, options,
@@ -259,17 +264,19 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
       onSave: async next => {
         if (next === 'custom') return;
         const look = looks.find(item => item.id === next);
-        draft = next === 'default' ? {} : setAtMerged(structuredClone(draft), look.patch);
+        draft = next === 'default' ? withWidgetLayout({}, draft) : setAtMerged(structuredClone(draft), look.patch);
         changed();
       }});
     const layerOf = setting => setting.params?.layer || 'common';
     for (const area of LOOK_AREAS) {
       const list = settings.filter(setting => setting.owner === WEB && setting.id !== 'web.look' && !setting.unavailable
-        && setting.id.split('.')[1] === area && layerOf(setting) === surface);
+        && !LAYOUT_SETTING.test(setting.id) && setting.id.split('.')[1] === area && layerOf(setting) === surface);
       if (!list.length) continue;
       lists.append(node('div', 'ac-label stp-area', LOOK_TITLES[area]));
       const frame = createConfigList(lists, {label: LOOK_TITLES[area]});
       for (const setting of list) lookRow(frame, setting);
+      if (area === 'widget') createActionRow(frame, {title: 'Layout and size', hint: 'Floating window or side panel, and how big each is.',
+        actions: [{label: 'Website chat widget', onClick: openWidgetPage}]});
     }
     const areas = new Map();
     for (const setting of settings.filter(s => s.owner === CHAT && !s.unavailable && chatSurfaceOf(s) === surface)) {
@@ -382,6 +389,7 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
   createComposerBox(composerHost, {request, page: 'agent:' + agentId,
     placeholder: 'e.g. "bigger message text and hide the header on phones"',
     onOpen: (id, params = {}) => {
+      if (LAYOUT_SETTING.test(id)) { openWidgetPage(); return; }
       const chosen = params.layer || params.surface;
       if (chosen && chosen !== surface) { surface = chosen; surfaceRow.setValue(chosen); draw(); }
       const row = rows.get(settingKey({id, params})) || rows.get(id);
@@ -455,7 +463,7 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
   // ---- back to the app's values, as drafts the shelf can still undo
   actions.append(
     button('Use the app’s look for everything', () => {
-      draft = {};
+      draft = withWidgetLayout({}, draft);
       changed();
       status.textContent = 'Every look change is back to the app’s value in the draft. Save to apply it.';
     }, 'ac-btn'),
@@ -532,6 +540,13 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
       try { await load(); } catch (failure) { status.textContent = 'Reload failed: ' + failure.message; } finally { element.disabled = false; }
     }));
 
+  // The Website chat widget page saved a layout or size: the draft moves onto it, so saving the draft does not undo it.
+  stage.addEventListener(LAYOUT_SAVED, event => {
+    if (!web) return;
+    draft = redraft(web.overlay, draft, event.detail.overlay);
+    web = event.detail;
+    changed();
+  });
   void load().catch(failure => {
     status.textContent = failure.status === 404 ? 'You cannot change this agent’s chats.' : 'Chat settings unavailable: ' + failure.message;
     lists.hidden = surfaceHost.hidden = actions.hidden = opens.hidden = composerHost.hidden = true;

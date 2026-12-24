@@ -1254,6 +1254,10 @@ fn check_text(path: &str, key: &str, text: &str) -> Check<()> {
             "bottom-left",
             "bottom-right",
         ],
+        "layout" => &["floating", "panel"],
+        "side" => &["left", "right"],
+        "make_room" => &["push", "over"],
+        "width_unit" | "height_unit" => &["px", "%"],
         _ => &[],
     };
     if !words.is_empty() && !words.contains(&text) {
@@ -2092,6 +2096,10 @@ pub const LOOKS_FILE: &str = "config/web/looks.json";
 pub const DEFAULT_LOOK: &str = "default";
 pub const CUSTOM_LOOK: &str = "custom";
 
+/// The component holding the website chat's layout (floating window or side panel). It is where the
+/// chat sits on the owner's website, not how it looks, so going back to the default look keeps it.
+pub const LAYOUT_COMPONENT: &str = "widget.layout";
+
 /// One whole-look preset: what it is called and the overlay-shaped patch it applies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {
@@ -2180,12 +2188,13 @@ pub fn contains(overlay: &Value, patch: &Value) -> bool {
 }
 
 /// The preset whose whole patch the overlay holds, else `custom` when the overlay overrides
-/// anything, else `default`.
+/// anything but the website chat's layout, else `default`.
 pub fn look_of<'a>(looks: &'a [Look], overlay: &Value) -> &'a str {
     if let Some(found) = looks.iter().find(|look| contains(overlay, &look.patch)) {
         return &found.id;
     }
-    match overlay.as_object().is_some_and(|map| !map.is_empty()) {
+    let own = |map: &Map<String, Value>| map.keys().any(|key| key != LAYOUT_COMPONENT);
+    match overlay.as_object().is_some_and(own) {
         true => CUSTOM_LOOK,
         false => DEFAULT_LOOK,
     }

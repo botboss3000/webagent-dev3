@@ -364,4 +364,7 @@ export function draftPatch(saved, draft) {
   return patch;
 }
 
+/** A draft moved onto a newer saved document: the draft's own edits stay, everything else is as saved now. */
+export const redraft = (before, draft, saved) => mergePatch(structuredClone(saved), draftPatch(before, draft));
+
 export {same, isPlain};

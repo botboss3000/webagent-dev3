@@ -11,6 +11,8 @@ import { openSignInPanel } from '../chat/core/sign-in-panel.js';
 import { guestNoticeText, widgetShowsGuestNotice } from '../chat/core/guest-notice.js';
 import { createFetchStream } from '../chat/core/fetch-stream.js';
 import { createWikiReader } from './wiki-reader.js';
+import { withPanelClose } from '../chat/widget/window.js';
+import { announceLook } from '../components/appearance/appearance.js';
 import { vibrationConfigReady, getVibrationConfig } from '../components/vibrate/vibrate.js';
 import { createSuggestionStore } from './triggers.js';
 import { PAGE_EVENT } from '../chat/messages/row-kinds.js';
@@ -164,12 +166,28 @@ async function request(path, method = 'GET', body) {
 const descriptor = await publicRequest('/embed/' + encodeURIComponent(agentId) + '/descriptor?origin=' + encodeURIComponent(hostOrigin));
 const access = await publicRequest('/auth/access-mode').catch(() => ({ guest_access: false }));
 
+// A website that shows the chat as a side panel (its own data-layout, else the agent owner's choice): the header
+// always has a Close button, and the loader's `layout` command says whether the chat is drawn as one now, since a
+// phone gets the floating window (embed.css [data-embed-panel]).
+const sidePanel = (params.get('layout') || descriptor.widget?.layout) === 'panel';
+function setPanel(side) {
+  if (side) document.documentElement.dataset.embedPanel = side;
+  else delete document.documentElement.dataset.embedPanel;
+}
+if (sidePanel) setPanel(params.get('side') || descriptor.widget?.panel?.side || 'right');
+/** The widget's chat files as this website draws them: a side panel's header gains Close when it has none. */
+function chatFiles(files) {
+  const drawn = sidePanel ? withPanelClose(files) : files;
+  if (drawn !== files) document.documentElement.dataset.panelClose = 'added';
+  return drawn;
+}
+
 // The descriptor carries chat-widget.json and the chat's files already resolved for this agent and
 // the widget profile (the cookie-less iframe cannot ask the signed-in route): the chat reads them
 // from memory. window.theme (light/dark) overrides the visitor's stored theme; window.background
 // recolours the panel from its base token. A null is unset; a { light, dark } pair or a tone name
 // follows the theme.
-seedChatConfig({ agent: agentId, profile: 'widget', docs: descriptor.web_chat });
+seedChatConfig({ agent: agentId, profile: 'widget', docs: chatFiles(descriptor.web_chat) });
 const windowStyle = descriptor.widget?.window || {};
 // The host website drives light or dark: the loader's data-theme (light, dark or auto) arrives as
 // ?theme= and later as the setTheme command. auto, or nothing from the site, follows the agent's
@@ -356,6 +374,13 @@ if (starters.length) {
 // A returning visitor reconnects at once; a first visit still creates nothing until they type.
 void refresh();
 
+// The conversation on screen, for this visit only (this tab): the website's next page opens the same one.
+const VISIT_KEY = 'webagent.widget.session:' + agentId + ':' + hostOrigin;
+root.addEventListener('chat:session', (event) => {
+  try { sessionStorage.setItem(VISIT_KEY, event.detail?.session?.id || ''); } catch { /* storage blocked */ }
+});
+const visitedSession = () => { try { return sessionStorage.getItem(VISIT_KEY) || ''; } catch { return ''; } };
+
 /** Switches the chat to a credential: the requested or first session, or the agent's Main Chat. */
 function adopt(value) {
   if (value.resume_token) keepResume(value.resume_token, value.user?.is_guest === true);
@@ -373,7 +398,7 @@ async function drawForLevel(files) {
   if (key === drawnFor) return;
   drawnFor = key;
   const typed = root.querySelector('.composer-input')?.value || '';
-  seedChatConfig({ agent: agentId, profile: 'widget', docs: files || descriptor.web_chat });
+  seedChatConfig({ agent: agentId, profile: 'widget', docs: chatFiles(files || descriptor.web_chat) });
   root.dataset.chatMount = '';
   await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
   root.querySelector('#composer')?.prepend(strip);
@@ -392,7 +417,8 @@ async function connected(value) {
   const items = (Array.isArray(listing) ? listing : listing.sessions || []).filter((item) => item.agent_id === agentId);
   const wanted = params.get('session_id');
   // A new guest has no session yet; connecting follows engagement, so one is started for them.
-  const chosen = items.find((item) => item.id === wanted) || items.find((item) => item.id === mainChatId)
+  const last = visitedSession();
+  const chosen = items.find((item) => item.id === wanted) || items.find((item) => item.id === last) || items.find((item) => item.id === mainChatId)
     || items.find((item) => item.main_chat) || items[0]
     || await request('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true });
   await root.attachChat(chosen);
@@ -517,6 +543,13 @@ async function action(command, args) {
     applyTheme();
     emit('theme', { theme });
     return { theme };
+  }
+  if (command === 'layout') {
+    if (!['', 'left', 'right'].includes(args.panel)) throw Error('Panel side must be left, right or empty');
+    setPanel(args.panel);
+    // The card has its own corners and shadow again in a floating window, which takes them over.
+    announceLook(root);
+    return { panel: args.panel };
   }
   if (command === 'frame') {
     // The host grew (rect given: where the chat sits inside the larger frame) or restored the frame.

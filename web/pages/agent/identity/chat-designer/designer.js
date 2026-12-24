@@ -19,7 +19,7 @@
 
 import {confirmDialog} from '../../../../components/confirm-dialog/confirm-dialog.js';
 import {createSubpage} from '../../../../components/subpage-list/subpage-list.js';
-import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, pickerHex, setAt} from '../../../../components/appearance-rows/appearance-model.js';
+import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, pickerHex, redraft, setAt} from '../../../../components/appearance-rows/appearance-model.js';
 import {mountSaveShelf} from '../../../../components/save-shelf/save-shelf.js';
 import {createShelf} from '../../../../components/shelf/shelf.js';
 import {AGENT_FILES, loadChatConfig} from '../../../../components/chat-config/chat-config.js';
@@ -31,7 +31,8 @@ import {COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, 
   clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
   placeControl, removeControl, shiftControl, writeLayout, zoneSettingPath} from './designer-model.js';
 import {createContentBoard} from './content-board.js';
-import {keepArrangement, lookOnly, whoHas, withArrange} from './arrangement.js';
+import {dropArrangement, keepArrangement, lookOnly, whoHas, withArrange, withWidgetLayout} from './arrangement.js';
+import {LAYOUT_SAVED} from '../widget-layout.js';
 
 const CSS = new URL('./designer.css', import.meta.url).href;
 const SHELF_CSS = '/web/components/save-shelf/save-shelf.css';
@@ -889,9 +890,16 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     const style = getComputedStyle(element);
     return ['Top', 'Right', 'Bottom', 'Left'].map(side => Math.max(0, Math.round(parseFloat(style['margin' + side]) || 0)));
   }
+  // The widget window's size is drawn in px; one set as a share of the browser window is shown, and written back, as that
+  // share of this window.
+  function pxPer(option) {
+    const key = option.path.at(-1);
+    const unit = option.component === 'widget.window' ? getAt(effective?.components, ['widget.window', view, 'window', key + '_unit']) : '';
+    return unit === '%' ? (key === 'height' ? window.innerHeight : window.innerWidth) / 100 : 1;
+  }
   function sizeOf(option, element) {
     const value = rowNow(option)?.value;
-    if (typeof value === 'number') return value;
+    if (typeof value === 'number') return Math.round(value * pxPer(option));
     const key = option.path.at(-1);
     if (key === 'width') return element.offsetWidth;
     if (key === 'height' || key === 'height_px') return element.offsetHeight;
@@ -975,7 +983,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     if (commit && done.kind === 'pinch' && done.values && !same(done.values, done.bases)) {
       done.size.forEach((option, index) => {
         const row = rowNow(option);
-        if (row) { setRowValue(option, row, done.values[index], draft); wrote = true; }
+        if (row) { setRowValue(option, row, Math.round(done.values[index] / pxPer(option)), draft); wrote = true; }
       });
     }
     if (wrote) {
@@ -1135,8 +1143,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     return alt && target.padding ? target.padding : target.margin;
   }
   function edgeTitle(target, side, alt) {
-    if (target.part === 'window') return side === 'bottom' ? 'Drag to set the window’s height; click for its option.'
-      : 'Drag to set the window’s width; click for its option.';
+    if (target.part === 'window') return side === 'bottom' ? 'Drag to set the window’s height.' : 'Drag to set the window’s width.';
     return 'Drag to set the ' + side + ' margin' + (target.padding ? ' (hold Alt for padding)' : '') + '; click for its option.';
   }
   // Keeps the handles on the picked part's edges, cut to the room where the part shows.
@@ -1242,6 +1249,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     if (row) {
       let value = done.value;
       if (Array.isArray(value) && value.every(item => item === value[0])) value = value[0];
+      if (done.kind === 'size') value = Math.round(value / pxPer(done.option));
       setRowValue(done.option, row, value, draft);
       held = done.element;
       changed();
@@ -1309,8 +1317,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
   let windowShown = {};
   function sizeWindow() {
     const look = view === 'widget' ? windowShown : {};
-    for (const [key, name] of [['width', '--cd-window-w'], ['height', '--cd-window-h']]) {
-      if (typeof look[key] === 'number') device.style.setProperty(name, look[key] + 'px');
+    for (const [key, name, whole] of [['width', '--cd-window-w', window.innerWidth], ['height', '--cd-window-h', window.innerHeight]]) {
+      if (typeof look[key] === 'number') device.style.setProperty(name, (look[key + '_unit'] === '%' ? Math.round(look[key] * whole / 100) : look[key]) + 'px');
       else device.style.removeProperty(name);
     }
   }
@@ -1440,12 +1448,12 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     const list = node('div', 'cd-chat-template-list');
     list.setAttribute('role', 'radiogroup');
     list.setAttribute('aria-label', 'Controls setup');
-    const own = Object.keys(rightsDraft.who || {}).length || JSON.stringify(lookOnly(draft)) !== JSON.stringify(draft);
+    const own = Object.keys(rightsDraft.who || {}).length || JSON.stringify(dropArrangement(draft)) !== JSON.stringify(draft);
     for (const [id, setup] of Object.entries(catalogue.setups)) {
       const tile = button('', async () => {
         if (own && !await confirmDialog({title: 'Use “' + setup.title + '”?', text: 'It replaces where this agent’s controls sit and who sees them. The style stays.', approveLabel: 'Use setup'})) return;
         rightsDraft = {setup: id};
-        draft = lookOnly(draft);
+        draft = dropArrangement(draft);
         memory.clear();
         changed();
       }, 'cd-recipe cd-chat-template');
@@ -1495,11 +1503,13 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     chips.setAttribute('role', 'radiogroup');
     chips.setAttribute('aria-label', 'Templates for ' + title);
     const templates = partTemplates(part, asPartSources(chatTemplates, looks), sub);
-    const current = templateOf(draft, part, templates, sub);
+    const current = templateOf(withWidgetLayout(draft), part, templates, sub);
     const choices = [{id: 'default', label: 'App look', description: 'Build it from scratch: none of this agent’s own values for this part.'}, ...templates];
     for (const template of choices) {
       const chip = button(template.label, () => {
+        const before = structuredClone(draft);
         if (template.id === 'default') clearPart(draft, part, sub); else applyTemplate(draft, part, template, sub);
+        draft = withWidgetLayout(draft, before);
         memory.clear();
         changed();
       }, 'cd-template');
@@ -1625,6 +1635,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         }
         let groups = partOptions(part, web.inherited, sub, extras());
         if (part === 'frame' && view === 'widget') groups = [...partOptions('window', web.inherited, '', extras()), ...groups];
+        groups = groups.map(group => ({...group, options: group.options.filter(option => !option.elsewhere)})).filter(group => group.options.length);
         // What sits where is the Content mode's grid, so the Design mode leaves the row lists out.
         if (LAYOUT_PARTS.has(part)) groups = groups.map(group => ({...group, options: group.options.filter(option => option.spec.kind !== 'slots')}))
           .filter(group => group.options.length);
@@ -2139,6 +2150,15 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       status.textContent = 'This agent’s chat look could not load: ' + failure.message;
     }
   }
+  // The Website chat widget page saved a layout or size: the draft moves onto it, so saving the draft does not undo it.
+  stage.addEventListener(LAYOUT_SAVED, event => {
+    if (!web) return;
+    const overlay = event.detail.overlay || {};
+    draft = redraft(web.overlay, draft, overlay);
+    web = {...event.detail, app: event.detail.inherited, overlay};
+    memory.clear();
+    changed();
+  });
   load();
   return {body};
 }

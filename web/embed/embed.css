@@ -5,6 +5,12 @@ body { background: var(--bg-0); color: var(--fg-1); font-family: var(--font-sans
 .wa-embed-root #chat-panel > .chat-surface { flex: 1; min-height: 0; }
 .wa-embed-root .chat-panel-head .sidebar-button { display: none; }
 
+/* Drawn as a side panel (the host's `layout` command): the card runs edge to edge, and of the window
+   buttons only Close is left. The Close button embed-app.js adds for a panel stays out of a floating window. */
+html[data-embed-panel] #chat-panel > .chat-surface { margin: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
+html[data-embed-panel] .chat-panel-head :is(.chat-window-grip, .chat-window-minimize) { display: none; }
+html[data-panel-close]:not([data-embed-panel]) .chat-panel-head .chat-window-close { display: none; }
+
 /* Grown frame: the host loader enlarged the iframe so panels can draw past the chat's edge. The
    chat keeps its own rectangle (--wa-frame-*); everything outside it is transparent. Panels are
    position:fixed, so they use the whole enlarged frame. */

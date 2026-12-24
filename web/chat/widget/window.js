@@ -4,13 +4,52 @@
 /** How long a first open waits for the chat's look before showing anyway. */
 export const LOOK_WAIT_MS=4000;
 const finite=(v,d)=>v===null||v===undefined||v===''||typeof v==='boolean'?d:Number.isFinite(Number(v))?Number(v):d;
+/** A configured size in px: `cfg[key]` itself, or that share (5 to 100) of `whole` when `cfg[key+'_unit']` is '%'. */
+const sizeOf=(cfg,key,whole,fallback)=>{const value=finite(cfg[key],null);return value===null?fallback:cfg[key+'_unit']==='%'?Math.round(whole*Math.min(100,Math.max(5,value))/100):value};
 /** Clamps widget dimensions and position to the viewport using profile min/default sizes; narrow viewports use the full width inside a wider margin and at most 80% of the height, so the page stays visible around it. */
 export function clampGeometry(value,profile={},viewport={width:innerWidth,height:innerHeight}){
  const narrow=viewport.width<480;
  const cfg=profile.window||{}, margin=narrow?16:8, maxW=Math.max(1,viewport.width-margin*2),maxH=Math.max(1,narrow?Math.round(viewport.height*0.8):viewport.height-margin*2);
- const width=narrow?maxW:Math.min(maxW,Math.max(Math.min(maxW,finite(cfg.min_width,300)),finite(value.width,finite(cfg.width,440))));
- const height=Math.min(maxH,Math.max(Math.min(maxH,finite(cfg.min_height,320)),finite(value.height,finite(cfg.height,620))));
+ const width=narrow?maxW:Math.min(maxW,Math.max(Math.min(maxW,finite(cfg.min_width,300)),finite(value.width,sizeOf(cfg,'width',viewport.width,440))));
+ const height=Math.min(maxH,Math.max(Math.min(maxH,finite(cfg.min_height,320)),finite(value.height,sizeOf(cfg,'height',viewport.height,620))));
  return {width,height,x:narrow?margin:Math.max(margin,Math.min(viewport.width-width-margin,finite(value.x,viewport.width-width-20))),y:Math.max(margin,Math.min(viewport.height-height-margin,finite(value.y,viewport.height-height-20)))};
+}
+// Room of the page a covering side panel always leaves in view.
+const PANEL_EDGE=48;
+/** Whether the screen has room for a side panel; a phone (either way up) keeps the floating window. */
+export const fitsPanel=()=>innerWidth>=600&&!(innerHeight<480&&matchMedia('(pointer: coarse)').matches);
+/** Where a side panel sits: its side, its width (`own`, the one the visitor dragged, else the owner's) and whether it pushes the page over. It covers the page instead when the owner chose that, or when the owner's width would leave the page under panel.page_min_width px. */
+export function panelBox(profile={},own=null,viewportWidth=innerWidth){
+ const cfg=profile.panel||{},pageMin=finite(cfg.page_min_width,700),widest=Math.max(1,viewportWidth-PANEL_EDGE),min=Math.min(widest,finite(cfg.min_width,300));
+ const set=Math.max(min,Math.min(widest,sizeOf(cfg,'width',viewportWidth,400))),pushes=cfg.make_room!=='over'&&viewportWidth-set>=pageMin;
+ return {side:cfg.side==='left'?'left':'right',width:Math.round(Math.max(min,Math.min(pushes?viewportWidth-pageMin:widest,finite(own,set)))),pushes};
+}
+const ROOM_STYLES=['box-sizing','width','min-width','margin-left','margin-right'];
+let pageBefore=null,roomNow='',roomTimer=0;
+/** Narrows the whole page beside an open side panel (`room`: {side, width}); null puts it back as it was. The page's own styles can follow with `--webagent-panel-width` and `[data-webagent-panel]` on <html>, for what a narrower page does not move by itself (menus fixed to the screen edge, full-width banners). */
+export function makeRoom(room){
+ const page=document.documentElement,key=room?room.side+room.width:'';
+ if(key===roomNow)return;
+ roomNow=key;
+ if(room){
+  pageBefore??=ROOM_STYLES.map(name=>[name,page.style.getPropertyValue(name),page.style.getPropertyPriority(name)]);
+  const set=(name,value)=>page.style.setProperty(name,value,'important'),px=room.width+'px';
+  set('box-sizing','border-box');set('width',`calc(100% - ${px})`);set('min-width','0');
+  set('margin-left',room.side==='left'?px:'0');set('margin-right',room.side==='left'?'0':px);
+  page.style.setProperty('--webagent-panel-width',px);page.dataset.webagentPanel=room.side;
+ }else{
+  for(const [name,value,priority] of pageBefore||[])value?page.style.setProperty(name,value,priority):page.style.removeProperty(name);
+  pageBefore=null;page.style.removeProperty('--webagent-panel-width');delete page.dataset.webagentPanel;
+ }
+ // Sliders, maps and charts measure themselves on a window resize, which a narrower page does not cause.
+ clearTimeout(roomTimer);roomTimer=setTimeout(()=>window.dispatchEvent(new Event('resize')),150);
+}
+/** The chat's files with a close button at the end of the header's first row, unless its header has one: a side panel always shows one. */
+export function withPanelClose(files){
+ const header=files?.['chat-header.json'],rows=header?.rows;
+ if(!Array.isArray(rows)||rows.some(row=>['left','center','right'].some(cell=>row?.[cell]?.includes('window-close'))))return files;
+ const [first={},...rest]=rows;
+ return {...files,'chat-header.json':{...header,rows:[{...first,right:[...(first.right||[]),'window-close']},...rest]}};
 }
 /** Applies window.radius (px) and window.background (CSS colour) to the shell; invalid or unset values keep the stylesheet defaults. */
 export function applyWindowStyle(shell,profile={}){
@@ -20,8 +59,8 @@ export function applyWindowStyle(shell,profile={}){
  const colour=background&&globalThis.CSS?.supports?.('color',background)?background:'';
  for(const token of ['--bg-1','--bg-elev'])colour?shell.style.setProperty(token,colour):shell.style.removeProperty(token);
 }
-/** Wraps the chat panel in a movable, resizable window with open/minimize/close/dock states. Geometry is restored and saved under storageKey, viewport changes reclamp it, and destroy removes listeners and shell nodes. The optional synchronous feedback callback is registered on the shell; destroy releases that registration. */
-export function createFloatingChat({panel,profile={},storageKey='webagent.widget.geometry',onMinimize=()=>{},onClose=()=>{},onDock=()=>{},embedded=false,container=document.body,feedback}){
+/** Wraps the chat panel in a movable, resizable window with open/minimize/close/dock states. The visitor's own geometry is restored and saved under storageKey, viewport changes reclamp it, and destroy removes listeners and shell nodes. With sidePanel the same shell is drawn as a full-height panel at the edge of the page wherever the screen has room (fitsPanel, panelBox); onLayout hears {open, panel, side, width, pushes} on each change, so the caller can make room on the page. The optional synchronous feedback callback is registered on the shell; destroy releases that registration. */
+export function createFloatingChat({panel,profile={},storageKey='webagent.widget.geometry',onMinimize=()=>{},onClose=()=>{},onDock=()=>{},onLayout=()=>{},sidePanel=false,embedded=false,container=document.body,feedback}){
  const anchor=document.createComment('chat dock position');panel.before(anchor);
  const shell=document.createElement('section');shell.className='wa-chat-window';shell.hidden=true;shell.setAttribute('aria-label','Chat window');
  // No bar of its own: the chat header carries move, minimize and close (its window buttons, or its
@@ -31,15 +70,18 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  // Reparenting a live iframe reloads its document and loses in-memory authentication.
  if(embedded)content.append(panel);
  let mode='closed',geometry={},savedFocus=null,disposed=false,extra=0;
+ // `sized` and `panelWidth` are set only by the visitor's own resizing, so the owner's sizes apply until then.
+ let sized=false,panelWidth=null,look=null,reported='';
+ const handles={},asPanel=()=>sidePanel&&fitsPanel();
  // The first open stays invisible until the chat reports its card look (corners, shadow), so the
  // window never shows the default design first; LOOK_WAIT_MS bounds the wait if no look comes.
  let looked=false,lookTimer=0;
  const reveal=()=>{looked=true;clearTimeout(lookTimer);shell.style.visibility=''};
- try{const saved=JSON.parse(localStorage.getItem(storageKey)||'{}');if(saved&&typeof saved==='object')geometry=saved}catch{}
+ try{const saved=JSON.parse(localStorage.getItem(storageKey)||'{}');if(saved&&typeof saved==='object'){sized=saved.sized===true;panelWidth=finite(saved.panel_width,null);geometry={x:saved.x,y:saved.y,...(sized?{width:saved.width,height:saved.height}:{})}}}catch{}
  if(!Number.isFinite(geometry.x)&&profile.launcher?.position?.endsWith('left'))geometry.x=20;
  if(!Number.isFinite(geometry.y)&&profile.launcher?.position?.startsWith('top'))geometry.y=20;
  // Purpose: Store current window geometry while ignoring unavailable browser storage.
- const save=()=>{try{localStorage.setItem(storageKey,JSON.stringify(geometry))}catch{}};
+ const save=()=>{try{localStorage.setItem(storageKey,JSON.stringify({...geometry,...(sized?{sized}:{}),...(panelWidth===null?{}:{panel_width:panelWidth})}))}catch{}};
  // Purpose: Clamp to profile and viewport bounds before applying and persisting geometry.
  // A reader pane widens the window leftward while it is open, when the viewport has room; the saved geometry keeps the chat's own size.
  // Only the person's own moves and resizes commit a size; a viewport change (a phone keyboard
@@ -48,17 +90,41 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  // The visible area is the visual viewport: an iPhone keyboard shrinks only that, and scrolls it
  // (offsetTop) under the fixed window. A pinch-zoom (scale not 1) keeps the layout viewport.
  const visible=()=>{const v=globalThis.visualViewport;return v&&Math.abs(v.scale-1)<0.01?{width:innerWidth,height:Math.min(innerHeight,v.height),top:v.offsetTop}:{width:innerWidth,height:innerHeight,top:0}};
- const layout=(commit=true)=>{const view=visible(),fitted=clampGeometry(geometry,profile,view);if(commit){geometry=fitted;save()}const roomy=fitted.width+extra<=innerWidth-16,shown=extra&&roomy?clampGeometry({...fitted,width:fitted.width+extra,x:fitted.x-extra},profile,view):fitted;Object.assign(shell.style,{left:shown.x+'px',top:shown.y+view.top+'px',width:shown.width+'px',height:shown.height+'px'})};
+ const layout=(commit=true)=>{const view=visible(),box=asPanel()?panelBox(profile,panelWidth):null;
+  drawPanel(box,view);
+  if(box){if(commit){if(panelWidth!==null)panelWidth=box.width;save()}report(box);return}
+  const fitted=clampGeometry(geometry,profile,view);if(commit){geometry=sized?fitted:{x:fitted.x,y:fitted.y};save()}const roomy=fitted.width+extra<=innerWidth-16,shown=extra&&roomy?clampGeometry({...fitted,width:fitted.width+extra,x:fitted.x-extra},profile,view):fitted;Object.assign(shell.style,{left:shown.x+'px',right:'auto',top:shown.y+view.top+'px',width:shown.width+'px',height:shown.height+'px'});report(null)};
  const fit=()=>layout(false);
+ // Draws the shell as a side panel (box) or marks it a floating window again (null). The panel's inner edge is its divider: the mouse, a finger or the arrow keys move it.
+ function drawPanel(box,view){
+  const was=shell.dataset.panel;
+  if(box){shell.dataset.panel=box.side;shell.dataset.room=box.pushes?'push':'over';Object.assign(shell.style,{left:box.side==='left'?'0':'auto',right:box.side==='left'?'auto':'0',top:view.top+'px',width:box.width+'px',height:view.height+'px'})}
+  else if(was){delete shell.dataset.panel;delete shell.dataset.room}
+  if(!box&&!was)return;
+  paintLook();
+  for(const edge of ['e','w']){const h=handles[edge],on=box&&edge===(box.side==='left'?'e':'w');
+   if(!h)continue;
+   if(on)for(const [name,value] of [['role','separator'],['tabindex','0'],['aria-orientation','vertical'],['aria-label','Resize chat panel'],['aria-valuenow',box.width]])h.setAttribute(name,value);
+   else for(const name of ['role','tabindex','aria-orientation','aria-label','aria-valuenow'])h.removeAttribute(name);
+   if(on)h.removeAttribute('aria-hidden');else h.setAttribute('aria-hidden','true')}
+ }
+ const report=box=>{const state={open:mode==='open',panel:Boolean(box),...box},key=JSON.stringify(state);if(key!==reported){reported=key;onLayout(state)}};
+ // The chat card's corners and outer shadow, or without a usable look the profile's; a side panel is square and flat.
+ function paintLook(){
+  const inPanel=Boolean(shell.dataset.panel),ok=!inPanel&&look?.ok===true;
+  if(look)shell.dataset.look=String(ok);
+  if(ok){shell.style.borderRadius=look.radius;shell.style.boxShadow=look.shadow;return}
+  applyWindowStyle(shell,profile);shell.style.boxShadow='';if(inPanel)shell.style.borderRadius='';
+ }
  // Window lifecycle API preserves focus and restores the panel at its dock anchor.
- /** Methods: open displays and focuses the window; minimize/close hide it and restore prior focus; dock restores the panel; setProfile reclamps; setExtraWidth widens it for a side pane (0 restores); isOpen/state expose mode; destroy removes the window. */
- const api={open(){if(disposed)return;if(mode!=='open')savedFocus=document.activeElement;if(panel.parentNode!==content)content.append(panel);shell.hidden=false;mode='open';layout();if(!looked){shell.style.visibility='hidden';clearTimeout(lookTimer);lookTimer=setTimeout(reveal,LOOK_WAIT_MS)}shell.focus({preventScroll:true})},
- minimize(){shell.hidden=true;mode='minimized';onMinimize();savedFocus?.focus?.({preventScroll:true})},
- close(){shell.hidden=true;mode='closed';onClose();savedFocus?.focus?.({preventScroll:true})},
- dock(){anchor.parentNode?.insertBefore(panel,anchor.nextSibling);shell.hidden=true;mode='docked';onDock()},
+ /** Methods: open displays and focuses the window; minimize/close hide it and restore prior focus; dock restores the panel; setProfile reclamps; setExtraWidth widens it for a side pane (0 restores; a side panel never widens); isOpen/isPanel/pushes/state expose how it stands; destroy removes the window. */
+ const api={open({focus=true}={}){if(disposed)return;if(mode!=='open')savedFocus=document.activeElement;if(panel.parentNode!==content)content.append(panel);shell.hidden=false;mode='open';fit();if(!looked&&!asPanel()){shell.style.visibility='hidden';clearTimeout(lookTimer);lookTimer=setTimeout(reveal,LOOK_WAIT_MS)}if(focus)shell.focus({preventScroll:true})},
+ minimize(){if(asPanel())return api.close();shell.hidden=true;mode='minimized';fit();onMinimize();savedFocus?.focus?.({preventScroll:true})},
+ close(){shell.hidden=true;mode='closed';fit();onClose();savedFocus?.focus?.({preventScroll:true})},
+ dock(){anchor.parentNode?.insertBefore(panel,anchor.nextSibling);shell.hidden=true;mode='docked';fit();onDock()},
  setProfile(next){profile=next||{};shell.dataset.resizable=String(profile.window?.resizable!==false);applyWindowStyle(shell,profile);fit()},
  setExtraWidth(px){extra=Math.max(0,Math.min(640,Math.round(Number(px))||0));fit()},
- isOpen(){return mode==='open'},get state(){return mode},
+ isOpen(){return mode==='open'},isPanel(){return asPanel()},pushes(){return asPanel()&&panelBox(profile,panelWidth).pushes},get state(){return mode},
  destroy(){if(disposed)return;disposeFeedback();api.dock();disposed=true;window.removeEventListener('resize',fit);globalThis.visualViewport?.removeEventListener('resize',fit);globalThis.visualViewport?.removeEventListener('scroll',fit);shell.remove();anchor.remove()}};
  // The chat header's window buttons and menu rows (chat/controls/window) arrive as chat:window
  // events, from the panel here or forwarded by a website's loader.
@@ -66,14 +132,14 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  api.handle=(detail={})=>{const action=detail.action;
   // The chat card's corners and outer shadow (appearance.js announceLook): the window clips to the
   // card's corners and casts its shadow; without a usable look the stylesheet defaults stay.
-  if(action==='look'){const radius=String(detail.radius||''),shadow=String(detail.shadow||''),ok=/^\d+(\.\d+)?px$/.test(radius);shell.dataset.look=String(ok);if(!ok){applyWindowStyle(shell,profile);shell.style.boxShadow=''}else{shell.style.borderRadius=radius;shell.style.boxShadow=shadow&&globalThis.CSS?.supports?.('box-shadow',shadow)?shadow:''}
+  if(action==='look'){const radius=String(detail.radius||''),shadow=String(detail.shadow||'');look={ok:/^\d+(\.\d+)?px$/.test(radius),radius,shadow:shadow&&globalThis.CSS?.supports?.('box-shadow',shadow)?shadow:''};paintLook();
    // Shown on the next frame, once the card and the window have both painted their look.
    if(!looked)requestAnimationFrame(()=>requestAnimationFrame(reveal));return}
   if(action==='zones'){setZones(detail.rects);return}
-  if(action==='move-mode'){if(profile.window?.movable!==false)moveMode();return}
+  if(action==='move-mode'){if(profile.window?.movable!==false&&!asPanel())moveMode();return}
   if(action==='minimize')api.minimize();else if(action==='close')api.close();else if(action==='dock'&&!embedded)api.dock();
-  else if(action==='move'&&profile.window?.movable!==false){
-   if(detail.phase==='start')moveStart={...geometry};
+  else if(action==='move'&&profile.window?.movable!==false&&!asPanel()){
+   if(detail.phase==='start')moveStart=clampGeometry(geometry,profile,visible());
    else if(detail.phase==='move'&&moveStart){const dx=Number(detail.dx)||0,dy=Number(detail.dy)||0;geometry={...moveStart,x:moveStart.x+dx,y:moveStart.y+dy};layout()}
    else moveStart=null}};
  content.addEventListener('chat:window',e=>{e.stopPropagation();api.handle(e.detail)});
@@ -83,7 +149,7 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  function moveMode(){
   const sheet=document.createElement('div');sheet.className='wa-chat-move-sheet';sheet.tabIndex=-1;sheet.setAttribute('aria-label','Moving chat window: arrow keys move it, Enter or Escape places it');
   container.append(sheet);sheet.focus({preventScroll:true});
-  const start={...geometry};let origin=null,frame=0,kx=0,ky=0;
+  const start=clampGeometry(geometry,profile,visible());geometry={...start};let origin=null,frame=0,kx=0,ky=0;
   const draw=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;fit()})};
   sheet.addEventListener('pointermove',e=>{origin??={x:e.clientX,y:e.clientY};geometry={...start,x:start.x+kx+e.clientX-origin.x,y:start.y+ky+e.clientY-origin.y};draw()});
   const done=()=>{cancelAnimationFrame(frame);layout();sheet.remove()};
@@ -104,22 +170,28 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  // edge null moves the window (a drag area); an edge resizes it.
  function gesture(el,edge){el.addEventListener('pointerdown',e=>{
   if(e.button!==0)return;
-  if(edge?profile.window?.resizable===false:profile.window?.movable===false)return;
-  e.preventDefault();el.setPointerCapture(e.pointerId);const start={...geometry},x=e.clientX,y=e.clientY;
+  const box=asPanel()?panelBox(profile,panelWidth):null;
+  if(edge?profile.window?.resizable===false:box||profile.window?.movable===false)return;
+  e.preventDefault();el.setPointerCapture(e.pointerId);const start=clampGeometry(geometry,profile,visible()),x=e.clientX,y=e.clientY;
    // Purpose: Update geometry from pointer movement or resize delta while preserving the drag start.
-  const move=ev=>{const dx=ev.clientX-x,dy=ev.clientY-y;geometry={...start};
-   if(!edge){geometry.x+=dx;geometry.y+=dy}else{
-    if(edge.includes('e'))geometry.width+=dx;if(edge.includes('s'))geometry.height+=dy;
-    if(edge.includes('w')){geometry.width-=dx;geometry.x+=dx}if(edge.includes('n')){geometry.height-=dy;geometry.y+=dy}}
+  const move=ev=>{const dx=ev.clientX-x,dy=ev.clientY-y;
+   if(box)panelWidth=box.width+(box.side==='left'?dx:-dx);
+   else{geometry={...start};
+    if(!edge){geometry.x+=dx;geometry.y+=dy}else{sized=true;
+     if(edge.includes('e'))geometry.width+=dx;if(edge.includes('s'))geometry.height+=dy;
+     if(edge.includes('w')){geometry.width-=dx;geometry.x+=dx}if(edge.includes('n')){geometry.height-=dy;geometry.y+=dy}}}
    // One draw per frame, and the size is saved once at the end: drawing and saving on every
    // pointer event left the window trailing a fast mouse.
    if(!frame)frame=requestAnimationFrame(()=>{frame=0;fit()})};
   // Purpose: Detach gesture listeners after pointer release or cancellation.
   let frame=0;
-  const end=()=>{cancelAnimationFrame(frame);frame=0;layout();el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',end);el.removeEventListener('pointercancel',end)};
+  // A framed chat would take the pointer once a drag moves inward over it.
+  panel.style.pointerEvents='none';
+  const end=()=>{cancelAnimationFrame(frame);frame=0;panel.style.pointerEvents='';layout();el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',end);el.removeEventListener('pointercancel',end)};
   el.addEventListener('pointermove',move);el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);
  })}
- for(const edge of ['n','s','e','w','ne','nw','se','sw']){const h=document.createElement('div');h.className='wa-chat-resize wa-chat-resize-'+edge;h.setAttribute('aria-hidden','true');shell.append(h);gesture(h,edge)}
+ for(const edge of ['n','s','e','w','ne','nw','se','sw']){const h=document.createElement('div');h.className='wa-chat-resize wa-chat-resize-'+edge;h.setAttribute('aria-hidden','true');shell.append(h);gesture(h,edge);handles[edge]=h;
+  h.addEventListener('keydown',e=>{const box=asPanel()?panelBox(profile,panelWidth):null,step={ArrowLeft:-16,ArrowRight:16}[e.key];if(!box||!step)return;e.preventDefault();panelWidth=box.width+(box.side==='left'?step:-step);layout()})}
  window.addEventListener('resize',fit);globalThis.visualViewport?.addEventListener('resize',fit);globalThis.visualViewport?.addEventListener('scroll',fit);api.setProfile(profile);return api;
 }
 // Page triggers (docs/widget-triggers.md), used by the website loader (embed/loader.js); the app's
@@ -248,13 +320,13 @@ export function createChatLauncher({profile={},onOpen=()=>{},onSend=async()=>{},
  button.addEventListener('click',e=>{if(!features.beforeOpen(e))return;if(state!=='minimized'&&profile.launcher?.mode==='pill'){form.hidden=!form.hidden;if(!form.hidden)input.focus()}else onOpen()});
  form.addEventListener('submit',async e=>{e.preventDefault();if(busy||!input.value.trim())return;busy=true;send.disabled=true;error.textContent='';
  try{await onSend(input.value);input.value='';try{localStorage.removeItem(storageKey)}catch{};onOpen()}catch(e){error.textContent=e.message||'Unable to send. Please try again.'}finally{busy=false;send.disabled=false}});
- /** Methods: show renders open/minimized state, hide closes visibility, setProfile rebuilds configured launcher UI, and destroy removes its feature listeners and element. */
+ /** Methods: show renders open/minimized state, hide closes visibility, setProfile rebuilds configured launcher UI (hidden stays hidden), and destroy removes its feature listeners and element. */
  const api={element,show(next='closed'){state=next;element.dataset.state=state;element.hidden=false;button.replaceChildren();
  if(state==='minimized')button.textContent='Restore chat';else{
   const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('width','27');icon.setAttribute('height','27');icon.setAttribute('fill','none');icon.setAttribute('stroke','currentColor');icon.setAttribute('stroke-width','2');icon.setAttribute('aria-hidden','true');
   icon.innerHTML=profile.launcher?.icon==='message-circle'?'<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/>':'<g class="wla-antenna" style="transform-origin:12px 8px"><path d="M12 8V4H8"/></g><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2"/><g class="wla-eye-blink" style="transform-origin:9px 14px"><path d="M9 13v2"/></g><g class="wla-eye-blink" style="transform-origin:15px 14px"><path d="M15 13v2"/></g>';icon.classList.add('wla-bot-svg');if(profile.launcher?.icon!=='none')button.append(icon);
   if(profile.launcher?.mode==='pill'||profile.launcher?.shape==='pill'){const label=document.createElement('span');label.textContent=profile.launcher?.label||'Chat';button.append(label);}
- }button.setAttribute('aria-label',state==='minimized'?'Restore chat':profile.launcher?.aria_label||'Open chat');button.title=profile.launcher?.label||'Chat';features?.decorate();},hide(){element.hidden=true;features.dismiss()},setProfile(next){profile=next||{};element.dataset.shape=profile.launcher?.shape||'circle';element.dataset.position=({left:'bottom-left',right:'bottom-right'})[profile.launcher?.position]||profile.launcher?.position||'bottom-right';element.style.setProperty('--launcher-accent',profile.launcher?.accent||'var(--brand,#a78bfa)');paintLauncherImage(button,profile.launcher?.image);features?.rebuild(profile);input.placeholder=profile.launcher?.placeholder||'Type a message';api.show(state)},destroy(){disposeFeedback();features.destroy();element.remove()}};
+ }button.setAttribute('aria-label',state==='minimized'?'Restore chat':profile.launcher?.aria_label||'Open chat');button.title=profile.launcher?.label||'Chat';features?.decorate();},hide(){element.hidden=true;features.dismiss()},setProfile(next){profile=next||{};element.dataset.shape=profile.launcher?.shape||'circle';element.dataset.position=({left:'bottom-left',right:'bottom-right'})[profile.launcher?.position]||profile.launcher?.position||'bottom-right';element.style.setProperty('--launcher-accent',profile.launcher?.accent||'var(--brand,#a78bfa)');paintLauncherImage(button,profile.launcher?.image);features?.rebuild(profile);input.placeholder=profile.launcher?.placeholder||'Type a message';const hidden=element.hidden;api.show(state);element.hidden=hidden},destroy(){disposeFeedback();features.destroy();element.remove()}};
  features=wireLauncherFeatures({element,button,profile,onAction,onPickup,error,storageKey});api.setProfile(profile);return api;
 }
 

@@ -22,7 +22,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Build protocol: what any new work must agree to (2026-12-01)](build-protocol.md) | Unified plan gates every new build is checked against | living |
 | [Capacity: how the server's processors, memory and run limits are shared](capacity.md) | Server capacity limits and how to choose values | living (maintained by codebase_admin skill) |
 | [Chat transcript scrolling](chat-scrolling.md) | Chat transcript scrolling: where a sent message lands, the send animation, following and snapping, the drawn window, the saved place per session, the scroll debug trace | living |
-| [V3 chat widget](chat-widget.md) | Website chat widget config, loader, returning visitors (resume tokens follow guest retention; one guest per website across its agents) and guest caps (shared with app guests) | spec |
+| [V3 chat widget](chat-widget.md) | Website chat widget config, floating window or side panel layout, loader, returning visitors (resume tokens follow guest retention; one guest per website across its agents) and guest caps (shared with app guests) | spec |
 | [A plain-language tour of WebAgent v3](code-tour.md) | Plain-language architecture tour | living |
 | [Compaction and model limits](compaction.md) | Model limits (agent-wide ceiling), folds, merges, block compaction, summary retries, major reorders, summarizer, task folds, keep-alive | living |
 | [Live model-call context](context-assembly.md) | What goes into each model call: placement, per-step guidance (with the requester's local time), task list in context, provider projection, dedup | living |

@@ -270,6 +270,7 @@ export function createStepper({label = '', value = 0, min, max, step = 1, unit =
   paint();
   return {element, input, getValue: () => Number(input.value),
     setValue: next => { input.value = String(next); paint(); },
+    setRange: (low, high) => { min = low; max = high; input.min = String(low); input.max = String(high); paint(); },
     setDisabled: off => { disabled = !!off; input.disabled = disabled; paint(); }};
 }
 

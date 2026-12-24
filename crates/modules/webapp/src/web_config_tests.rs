@@ -51,6 +51,7 @@ fn components_lists_name_only_keys_the_file_has() {
         "bubble.agent",
         "header",
         "frame",
+        "widget.layout",
         "widget.window",
         "widget.launcher",
     ] {
@@ -160,6 +161,10 @@ fn valid_overlays_pass() {
             "widget": {"surround": {"background": "tint"}}}}),
         json!({"widget.window": {"common": {"window": {"background": {"light": "#fff", "dark": "#101828"},
             "radius": 16, "theme": "dark", "width": 480}}}}),
+        json!({"widget.layout": {"widget": {"layout": "panel", "panel": {"side": "left", "width": 30,
+            "width_unit": "%", "make_room": "over", "start_open": true}}},
+            "widget.window": {"widget": {"window": {"width": 40, "width_unit": "%", "height": 700,
+            "height_unit": "px", "resizable": false}}}}),
         json!({"widget.launcher": {"common": {"launcher": {"accent": "accent", "mode": "pill", "label": "Ask us",
             "position": "top-left", "corner_buttons": {"enabled": false}}}}}),
         json!({"composer": {"common": {"motion": {"easing": "cubic-bezier(0.2, 0, 0, 1)", "duration_ms": 200}}}}),
@@ -424,6 +429,26 @@ fn invalid_overlays_are_refused_with_a_reason() {
             "cannot be none",
         ),
         (
+            json!({"widget.window": {"widget": {"window": {"height_unit": "em"}}}}),
+            "one of px, %",
+        ),
+        (
+            json!({"widget.layout": {"widget": {"layout": "sidebar"}}}),
+            "one of floating, panel",
+        ),
+        (
+            json!({"widget.layout": {"widget": {"panel": {"side": "top"}}}}),
+            "one of left, right",
+        ),
+        (
+            json!({"widget.layout": {"widget": {"panel": {"make_room": "hide"}}}}),
+            "one of push, over",
+        ),
+        (
+            json!({"widget.layout": {"widget": {"panel": {"colour_of_page": "red"}}}}),
+            "not a setting",
+        ),
+        (
             json!({"widget.launcher": {"common": {"launcher": {"position": "middle"}}}}),
             "one of left",
         ),
@@ -666,6 +691,8 @@ fn widget_files_resolve_with_their_defaults() {
         .unwrap()
         .unwrap();
     assert_eq!(widget.document["window"]["width"], 440);
+    assert_eq!(widget.document["layout"], "floating");
+    assert_eq!(widget.document["panel"]["width"], 400);
     assert_eq!(widget.document["launcher"]["accent"], "#4f46e5");
     assert_eq!(
         widget.document["launcher"]["corner_buttons"]["top_left"]["type"],
@@ -807,6 +834,9 @@ fn a_look_file_refuses_reserved_and_malformed_entries() {
 fn look_of_names_the_contained_look_custom_and_default() {
     let looks = looks();
     assert_eq!(look_of(&looks, &json!({})), "default");
+    // Where the website chat sits is not part of its look.
+    let docked = json!({"widget.layout": {"widget": {"layout": "panel"}}});
+    assert_eq!(look_of(&looks, &docked), "default");
     let glass = look(&looks, "glass").expect("glass").patch.clone();
     assert_eq!(look_of(&looks, &glass), "glass");
     // Extra agent keys the look does not name keep it recognisable.

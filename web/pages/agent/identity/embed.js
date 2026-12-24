@@ -1,6 +1,7 @@
 import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
 import {createConfigForm,createConfigList,createToggleRow} from '../../../components/config-rows/config-rows.js';
-/** Loads and saves per-agent embed enablement, guest access, and exact allowed origins; appearance stays in the chat UI profile. */
+import {renderWidgetLayout} from './widget-layout.js';
+/** Loads and saves per-agent embed enablement, guest access, and exact allowed origins; the layout and size rows are in widget-layout.js, colours and the chat button in the Chat configurator. */
 export async function renderEmbedSettings(host,request,{agentId}){
  const row=createSubpage(host,{id:'website-chat-widget',title:'Website chat widget',toggleLabel:'Enable website embedding'});
  const section=row.body;row.toggle.disabled=true;
@@ -24,10 +25,12 @@ export async function renderEmbedSettings(host,request,{agentId}){
  const cap=document.createElement('input');cap.type='number';cap.min='1';cap.max='100000';cap.className='ac-input';cap.placeholder='App limit';cap.value=current.config.new_guests_per_day??'';cap.setAttribute('aria-label','New guests per day');
  const capLabel=document.createElement('label');capLabel.className='ac-hint';capLabel.textContent='New guests per day (empty: the app limit)';capLabel.append(cap);
  form.register('new_guests_per_day');form.set('new_guests_per_day',cap.value,true);cap.addEventListener('input',()=>form.set('new_guests_per_day',cap.value));
- const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Allow exact website origins. Agent, account and tool policies govern chat actions. Appearance and launcher choices use chat.json → chat_widget.';
+ const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Allow exact website origins. Agent, account and tool policies govern chat actions. Colours, corners and the chat button are in the Chat configurator.';
  section.append(origins,capLabel,hint);form.attach();
- const snippet=document.createElement('pre');snippet.style.whiteSpace='pre-wrap';snippet.textContent='<script src="'+location.origin+'/web/embed/loader.js" data-agent="'+agentId+'" async></script>';
- section.append(snippet);
+ const snippet=document.createElement('pre');snippet.style.whiteSpace='pre-wrap';snippet.style.overflowWrap='anywhere';snippet.textContent='<script src="'+location.origin+'/web/embed/loader.js" data-agent="'+agentId+'" async></script>';
+ const own=document.createElement('p');own.className='ac-hint';own.textContent='To give one website a layout of its own, add data-layout="panel" or data-layout="floating" to this tag, and data-side="left" or data-side="right" for the panel’s side.';
+ section.append(snippet,own);
+ await renderWidgetLayout(section,request,{agentId,stage:host});
  await renderTriggerRules(section,request,agentId);
 }
 // Page triggers (docs/widget-triggers.md): the rules that turn the website's events into

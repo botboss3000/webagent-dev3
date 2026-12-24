@@ -955,13 +955,15 @@ pub(crate) async fn apply(
         "agent" if now.target == OVERLAY && descriptor["whole_document"] == true => {
             let default = value.as_str() == Some(webagent_webapp::web_config::DEFAULT_LOOK);
             let patch = if reset || default {
-                // Every key the overlay holds is removed, so the app's values apply again.
+                // Every key the overlay holds is removed, so the app's values apply again; only
+                // the website chat's layout stays, which is not part of the look.
                 let overlay = web
                     .as_ref()
                     .and_then(|record| record["overlay"].as_object());
                 let clear: Map<String, Value> = overlay
                     .into_iter()
                     .flat_map(|overlay| overlay.keys())
+                    .filter(|key| *key != webagent_webapp::web_config::LAYOUT_COMPONENT)
                     .map(|key| (key.clone(), Value::Null))
                     .collect();
                 Value::Object(clear)
