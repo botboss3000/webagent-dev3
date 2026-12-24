@@ -49,7 +49,8 @@ only through `window.webagent`, which the app adds:
   proposals skill) in a new tab, after a click in the element and the user's press of the Open
   button the app shows below it. The preview runs at a separate address with sample data. A card
   whose `params` name `preview_session` (one of this chat's sub-agent sessions) opens that
-  session's variants instead. The user ends a preview by closing its tab: `webagent.preview.off()`
+  session's variants instead. When the app refuses a preview, the call is rejected with the reason as its
+  message; show it, the app does not. The user ends a preview by closing its tab: `webagent.preview.off()`
   only says so, and `webagent.preview.status()` always answers `{variant: null}`.
 - `webagent.prompt(text)`: sends `text` as the user's next message after a short countdown
   the user can cancel. Call it only from a click in the element.

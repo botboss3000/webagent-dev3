@@ -166,7 +166,8 @@ export function elementFrame(row, sid, send) {
         if (data.variant == null) { say('Close the preview’s tab to end it.'); return reply(id, true, {variant: null}); }
         const variant = String(data.variant);
         if (!/^[a-z0-9_-]{1,32}$/.test(variant)) return reply(id, false, null, 'Invalid variant');
-        // The link comes first, so that a refusal is told without opening a tab.
+        // The link comes first, so that a refusal is told without opening a tab. The element shows
+        // the reason itself, at the switch the user pressed.
         const turn = ++latest;
         pending?.cancel();
         say('Preparing the preview…');
@@ -174,8 +175,8 @@ export function elementFrame(row, sid, send) {
         try { link = await previewLink(sid, variant, previewSession); }
         catch (error) { refusal = error.message; }
         if (turn !== latest || !box.isConnected) return reply(id, false, null, 'Cancelled');
-        if (refusal) { say(refusal); return reply(id, false, null, 'Refused'); }
         status.hidden = true;
+        if (refusal) return reply(id, false, null, refusal);
         const opened = await confirmPreview(variant, link);
         if (opened === false) return reply(id, false, null, 'Cancelled');
         if (opened === null) { say('The browser blocked the new tab. Allow pop-ups for this site, then try again.'); return reply(id, false, null, 'Blocked by the browser'); }

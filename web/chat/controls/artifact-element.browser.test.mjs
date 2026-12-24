@@ -15,12 +15,14 @@ const NOT_SET_UP = "Page previews aren't set up yet. An administrator needs to c
 const SECOND = 6;
 const SID = '00000000-0000-4000-8000-000000000001';
 const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<link rel="stylesheet" href="/web/chat/controls/artifacts-chip.css"><body>
+<link rel="stylesheet" href="/web/chat/controls/artifacts-chip.css">
+<link rel="stylesheet" href="/web/components/expand-list/expand-list.css"><style>:root { --accent: red }</style><body><div class="expand-list"></div>
 <script type="module">
 import { elementFrame } from '/web/chat/controls/artifact-element.js';
-document.body.append(elementFrame({ id: 'card', title: 'A', element: { scope: 'shared', name: 'toggle' }, params: {} }, '${SID}', () => {}));
+document.querySelector('.expand-list').append(elementFrame({ id: 'card', title: 'A', element: { scope: 'shared', name: 'toggle' }, params: {} }, '${SID}', () => {}));
 </script>`;
-const ELEMENT = `<!doctype html><button style="width:200px;height:60px">Switch</button><script>
+const ELEMENT = `<!doctype html><button style="width:200px;height:60px">Switch</button><p></p><script>
+addEventListener('message', event => { document.querySelector('p').textContent = event.data.error || ''; });
 let presses = 0;
 document.querySelector('button').onclick = () => { presses += 1; parent.postMessage({ webagent: 1, id: presses, type: 'preview.set', variant: presses === ${SECOND} ? 'option-b' : 'option-a' }, '*'); };
 </script>`;
@@ -86,13 +88,23 @@ test('a preview opens in its own tab at the preview address after Open', async (
       await tab.close();
       // A refusal is told in plain words, with no Open button and no tab.
       refuse = true;
-      await press();
-      await page.getByText(NOT_SET_UP, { exact: true }).waitFor();
+      // By keyboard here: the switch shows its own focus ring.
+      await page.locator('.artifact-element').focus();
+      await page.keyboard.press('Tab');
+      const toggle = page.frameLocator('iframe').getByRole('button');
+      assert.equal(await toggle.evaluate((node) => node.matches(':focus-visible')), true);
+      await page.keyboard.press('Enter');
+      const reason = page.frameLocator('iframe').locator('p');
+      await reason.getByText(NOT_SET_UP, { exact: true }).waitFor();
+      // Only the element tells it, and nothing draws a focus ring around the whole card.
+      assert.equal(await page.locator('.artifact-element-status').isVisible(), false);
+      const focused = await page.evaluate(() => [document.activeElement.className, getComputedStyle(document.activeElement).outlineStyle]);
+      assert.deepEqual(focused, ['artifact-element', 'none']);
       assert.equal(await strip.isVisible(), false);
       // Nor is a link to the app's own address ever offered.
       refuse = false; own = true;
       await press();
-      await page.getByText('The preview has a wrong address.').waitFor();
+      await reason.getByText('The preview has a wrong address.').waitFor();
       assert.equal(await strip.isVisible(), false);
       assert.equal(context.pages().length, 1);
       // Two presses in a row leave one Open button, also when the first answer comes last.
