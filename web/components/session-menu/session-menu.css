@@ -1,5 +1,6 @@
-/* Session menu: the session options list inside a popover. */
-.session-menu { display: flex; flex-direction: column; gap: 2px; min-width: 200px; }
+/* Session menu: the session options list inside a popover. Its text never selects: the long press
+   that opens it often still rests on it. */
+.session-menu { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; display: flex; flex-direction: column; gap: 2px; min-width: 200px; }
 .session-menu-item { appearance: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 8px 12px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; font-size: var(--font-body); text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .session-menu-item:hover:not(:disabled), .session-menu-item:focus-visible { background: var(--bg-tint); outline: none; }
 .session-menu-item:disabled { opacity: 0.5; cursor: not-allowed; }

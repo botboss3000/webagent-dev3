@@ -7,9 +7,10 @@
 //   openPopover({ point: { x, y }, content })      // a context menu at the pointer
 //
 // placement: 'above' (default) or 'below' the anchor; with a point it opens at the pointer.
-// width: px cap, or null to size to the content. Returns { element, close }.
+// width: px cap, or null to size to the content. Returns { element, place, close };
+// call place() after changing the content's size.
 
-import './popover-style.js';
+import { popoverStyle } from './popover-style.js';
 
 let current = null;
 
@@ -57,7 +58,16 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
   }
   };
   place();
+  // Unseen until its own stylesheet applies (normally long before the first panel opens).
+  const style = popoverStyle();
+  if (!style.ready) {
+    element.style.visibility = 'hidden';
+    style.done.then(() => { element.style.visibility = ''; replace(); }, () => popover.close());
+  }
   if (mode !== 'point') anchor.setAttribute('aria-expanded', 'true');
+
+  // Positions the open panel again, unless its anchor has left the page.
+  const replace = () => { if (mode === 'point' || anchor.isConnected) place(); };
 
   // An outside press only closes the panel: it does not also focus, press or click what is under
   // it. Cancelling the press stops a mouse's focus and buttons; the click a touch still ends in is
@@ -84,8 +94,7 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
     // An embedded widget growing its frame for this panel (web/embed/embed-app.js) keeps it open.
     if (window.innerWidth !== openWidth && !document.body.dataset.frameResizing) { openWidth = window.innerWidth; popover.close(); return; }
     openWidth = window.innerWidth;
-    if (mode !== 'point' && !anchor.isConnected) return;
-    place();
+    replace();
   };
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', keys, true);
@@ -94,6 +103,7 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
 
   const popover = {
     element,
+    place: replace,
     close() {
       if (current !== popover) return;
       current = null;

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-// The module adds its stylesheet when it loads; the rule under test needs no page.
-globalThis.document = { querySelector: () => ({}), addEventListener() {}, head: { append() {} } };
+// The module requests its stylesheets when it loads; the rule under test needs no page.
+globalThis.document = { querySelector: () => ({ sheet: {} }), addEventListener() {}, head: { append() {} } };
 const { rowActions } = await import('./session-menu.js');
 
 const order = ['archive', 'pin', 'refresh'];

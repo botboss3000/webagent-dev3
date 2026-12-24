@@ -12,10 +12,14 @@
 // with no id (no session open yet) then shows only those.
 
 import { openPopover } from '../popover/popover.js';
+import { loadStyle, popoverStyle } from '../popover/popover-style.js';
 import { flagToggle } from '../../chat/controls/session-dropdown/row.js';
 import { isAdministrator } from '../../chat/core/administrator.js';
 
 const CSS = new URL('./session-menu.css', import.meta.url).href;
+// Requested with the module, so the menu's look is normally there before the first press.
+loadStyle(CSS);
+if (!document.querySelector('link[href*="components/skeleton/skeleton.css"]')) loadStyle(new URL('../skeleton/skeleton.css', import.meta.url).href);
 const HOLD_MS = 500;
 const SLOP_PX = 8;
 
@@ -114,13 +118,30 @@ export function renameInline(label, item, save) {
   input.addEventListener('blur', () => finish(true));
 }
 
+/** Shimmering bars in place of `count` menu rows; sized inline because the menu's stylesheet is what is missing. */
+function placeholder(count) {
+  const box = document.createElement('div');
+  box.className = 'session-menu-loading';
+  box.setAttribute('role', 'status');
+  box.setAttribute('aria-label', 'Loading session actions');
+  // The shared shimmer is painted in the panel's own colour, so the bars get visible tints here.
+  box.style.cssText = 'display:grid;gap:2px;width:200px;--bg-elev:color-mix(in oklab, var(--fg-1) 9%, transparent);--bg-elev-2:color-mix(in oklab, var(--fg-1) 20%, transparent)';
+  for (let index = 0; index < count; index += 1) {
+    const bar = document.createElement('div');
+    bar.className = 'sk-shimmer';
+    bar.style.cssText = 'height:16px;margin:12px;border-radius:6px';
+    box.append(bar);
+  }
+  return box;
+}
+
 /** Opens the menu for `item` at `point` (a pointer position) or under `anchor`. */
 export function openSessionMenu({ item, anchor = null, point = null, actions, order = null, lead = null, onError = () => {} }) {
-  if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
   const list = document.createElement('div');
   list.className = 'session-menu';
   list.setAttribute('role', 'menu');
   let popover = null;
+  let closed = false;
   const run = async (fn) => {
     popover?.close();
     try { await fn(); } catch (error) { onError(error); }
@@ -185,9 +206,30 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, or
   }
   // Nothing to offer here: no empty box.
   if (!list.childElementCount) return null;
-  popover = openPopover({ anchor, point, content: list, label: 'Session actions', role: 'menu', placement: 'below', align: 'end', width: null, data: { source: 'session-menu' } });
-  window.lucide?.createIcons?.();
-  list.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+  // Never show the rows without their stylesheets: a glimmer holds their place until both apply.
+  const styles = [popoverStyle(), loadStyle(CSS)];
+  const styled = styles.every((style) => style.ready);
+  const content = [...list.childNodes];
+  if (!styled) list.replaceChildren(placeholder(list.querySelectorAll('button').length));
+  popover = openPopover({ anchor, point, content: list, label: 'Session actions', role: 'menu', placement: 'below', align: 'end', width: null, data: { source: 'session-menu' }, onClose: () => { closed = true; } });
+  // The long press that opened the menu can end on it: no text selection or system menu there.
+  popover.element.addEventListener('contextmenu', (event) => event.preventDefault());
+  const show = () => {
+    window.lucide?.createIcons?.();
+    list.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+  };
+  if (styled) show();
+  else {
+    Promise.all(styles.map((style) => style.done)).then(() => {
+      if (closed) return;
+      list.replaceChildren(...content);
+      show();
+      popover.place();
+    }, (error) => {
+      if (!closed) popover.close();
+      onError(error);
+    });
+  }
   return popover;
 }
 
