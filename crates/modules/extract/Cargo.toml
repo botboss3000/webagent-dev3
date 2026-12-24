@@ -1,0 +1,22 @@
+[package]
+name = "webagent-extract"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+calamine = { version = "0.31", default-features = false }
+lopdf = { version = "0.38", default-features = false }
+quick-xml = "0.38"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+flate2 = "1"
+libc = "0.2"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
+[[test]]
+name = "child"
+harness = false

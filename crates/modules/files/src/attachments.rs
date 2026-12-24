@@ -37,6 +37,8 @@ impl Prepared {
             .is_some_and(|m| m.starts_with("image/"))
         {
             "Image description is not available; do not infer image contents from its filename. If the image matters, tell the user to choose an image-capable model for this chat."
+        } else if let Some(code) = record["extraction"].as_str() {
+            crate::uploads::extraction_line(code)
         } else {
             "This attachment provides file metadata; content extraction is not available for this media type."
         };

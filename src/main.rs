@@ -310,6 +310,15 @@ static ALLOCATOR: webagent_system::wipe::WipeOnFree<std::alloc::System> =
     webagent_system::wipe::WipeOnFree(std::alloc::System);
 
 fn main() -> Result<()> {
+    // The isolated document reader: before any app start-up (no settings, keys or database);
+    // its parent cleared the environment and descriptors and set the limits
+    // (crates/modules/extract).
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|mode| mode == "--extract")
+    {
+        std::process::exit(webagent_extract::child::run(std::env::args().nth(2)));
+    }
     // MEMORY-SECRECY: before anything reads a key or a message, keep this process's memory out
     // of crash dumps: no core file for any role or anything it starts. The roles started
     // without a mode argument (API, loop, the loop supervisor and its loops, health, desktop)

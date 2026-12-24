@@ -240,6 +240,30 @@ pub(crate) async fn upload(
         .ok_or_else(|| conflict("Attachment byte count exceeds machine accounting range"))?;
     let mut new = new;
     new.record["agent_id"] = json!(agent);
+    // Office and PDF text, read once in the isolated reader (docs/attachment-extraction.md).
+    // Whatever it returns, the upload is kept and the original stays downloadable.
+    if let Some(kind) = files::extract_kind(&media).and_then(webagent_extract::Kind::from_arg) {
+        let content = new.content.clone();
+        let read =
+            tokio::task::spawn_blocking(move || webagent_extract::isolated::run(kind, &content))
+                .await
+                .unwrap_or(Err(webagent_extract::Failure::Damaged));
+        match read {
+            Ok(text) => {
+                new.record["text"] = json!(text);
+                new.record["extracted_by"] = json!("document_reader");
+            }
+            Err(failure) => {
+                new.record["extraction"] = json!(match failure {
+                    webagent_extract::Failure::NoText => "no_text",
+                    webagent_extract::Failure::Encrypted => "encrypted",
+                    webagent_extract::Failure::TooLarge => "too_large",
+                    webagent_extract::Failure::Damaged => "damaged",
+                    webagent_extract::Failure::Busy => "busy",
+                })
+            }
+        }
+    }
     let info = metadata(&new.record);
     app.store.write_blob(aid, &media, &new.content).await?;
     app.store

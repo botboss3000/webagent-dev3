@@ -28,10 +28,20 @@ fn attachment_page(record: Value, args: &AttachmentArgs) -> Result<Value> {
     if !textual
         && record["text"].as_str().is_some_and(|text| !text.is_empty())
         && record["described_by"].as_str().is_none()
+        && record["extracted_by"] != "document_reader"
     {
         bail!("Binary content lacks native extraction provenance");
     }
-    let text=record["text"].as_str().filter(|s|!s.is_empty()).unwrap_or("File metadata only; content extraction is unavailable for this media type. Do not guess its contents.");
+    // A document the isolated reader could not read says why (docs/attachment-extraction.md).
+    let unreadable = match record["extraction"].as_str() {
+        Some("no_text") => Some("I cannot read this file: it has no text layer (probably a scan or only pictures). Do not guess its contents."),
+        Some("encrypted") => Some("I cannot read this file: it is password-protected or encrypted. Do not guess its contents."),
+        Some("too_large") => Some("I cannot read this file: it is too large or too complex to read safely. Do not guess its contents."),
+        Some("busy") => Some("I could not read this file yet: too many documents were being read at once; ask the person to attach it again. Do not guess its contents."),
+        Some(_) => Some("I cannot read this file: it is damaged or not the type its name says. Do not guess its contents."),
+        None => None,
+    };
+    let text=record["text"].as_str().filter(|s|!s.is_empty()).or(unreadable).unwrap_or("File metadata only; content extraction is unavailable for this media type. Do not guess its contents.");
     let total = text.chars().count();
     if args.offset_chars > total {
         bail!("Attachment cursor exceeds text length");
