@@ -574,6 +574,18 @@ class FolderTests(warm.WarmTargetTests):
         self.assertEqual("used_backup", third["warm_target"]["decision"])
         self.assertEqual(b"second release", (output / "target/release/deps/webagent_v3-aa").read_bytes())
 
+    def test_a_fresh_copy_it_replaces_is_set_aside_not_deleted_under_the_lock(self):
+        self.aged()
+        job, _, output = self.stacked_job()
+        self.worker.warm_backup_start(self.slot(), {})  # the front release's own copy, finished before this job ends
+        self.join_backup()
+        self.compile(output, body=b"second release")
+        self.worker.warm_backup_start = lambda slot, record: None
+        self.worker.warm_target_return(job, None)
+        self.assertEqual("adopted", job["warm_target"]["returned"])
+        self.assertEqual(1, len(list(self.slot().glob("backup.old-*/target"))))
+        self.assertTrue((self.slot() / "backup/target").is_dir())
+
     def test_a_newer_warm_folder_is_never_replaced(self):
         self.aged()
         job, _, output = self.stacked_job()

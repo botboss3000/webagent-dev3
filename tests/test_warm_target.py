@@ -20,7 +20,7 @@ class WarmTargetTests(unittest.TestCase):
         # folder while it still writes failed now and then with "Directory not empty" (12-21). Stop and wait first.
         for handle in list(self.worker.__dict__.get("warm_backups",{}).values()):
             handle["cancel"].set()
-            if handle.get("thread") is not None:handle["thread"].join(60)
+        self.join_backup()
         self.temp.cleanup()
     def job(self,mode="dev"):
         """A job folder with its extracted source, as engine() has it before seeding."""
@@ -48,7 +48,8 @@ class WarmTargetTests(unittest.TestCase):
         return job,source,output,taken
     def join_backup(self):
         """Wait for the background backup copy a return started (tests only)."""
-        for handle in list(self.worker.__dict__.get("warm_backups",{}).values()):handle["thread"].join(60)
+        for thread in threading.enumerate():
+            if thread.name=="warm-target-backup":thread.join(60)  # also one that only deletes old copies now
     def slot(self,mode="dev"):return self.worker.warm_slot({"release_mode":mode})
 
     def test_off_by_default_touches_nothing(self):
@@ -275,6 +276,43 @@ class WarmTargetTests(unittest.TestCase):
         for name in ("backup.new-dead","backup.old-dead"):(slot/name/"target").mkdir(parents=True);(slot/name/"target/x").write_text("x")
         self.cycle()
         self.assertEqual([],[p.name for p in slot.iterdir()if p.name.startswith("backup.")]);self.assertTrue((slot/"backup/target").is_dir())
+    def test_an_old_copy_is_deleted_slowly_without_holding_a_release_or_the_next_copy(self):
+        self.cycle();slot=self.slot();deleting=threading.Event();go=threading.Event();real=module.Executor.warm_delete
+        lock=threading.Lock();self.worker.runner.plugin_build_lock=lambda key:lock;free=[]
+        def held(worker,folders):free.append(not lock.locked());deleting.set();go.wait(30);real(worker,folders)
+        with unittest.mock.patch.multiple(module.Executor,warm_delete=held,warm_space_short=lambda worker,folder:False):
+            job,source,output=self.job();self.worker.warm_target_take(job,output)
+            self.worker.warm_target_prepare(job,self.blob,source,output,True);self.compile(output);self.worker.warm_target_return(job,None)
+            self.assertTrue(deleting.wait(10))
+            self.assertEqual("made",job["warm_target"]["backup"]);self.assertEqual(1,len(list(slot.glob("backup.old-*"))))
+            self.assertIsNone(self.worker.warm_backups.get(slot.name))   # a new copy may start
+            self.assertEqual([True],free)                               # deleted outside the broker's lock
+            nxt,_,nxt_output=self.job();self.assertTrue(self.worker.warm_target_take(nxt,nxt_output))
+            go.set();self.join_backup()
+        self.assertEqual([],list(slot.glob("backup.*")));self.assertTrue((slot/"backup/target").is_dir())
+    def test_leftovers_go_before_the_copy_only_when_space_is_short(self):
+        self.cycle();slot=self.slot()
+        for short in (True,False):
+            (slot/"backup.old-dead/target").mkdir(parents=True);seen=[];real=module.Executor.warm_copy
+            def copy(worker,source,target,cancel):seen.append((slot/"backup.old-dead").exists());return real(worker,source,target,cancel)
+            with unittest.mock.patch.multiple(module.Executor,warm_copy=copy,warm_space_short=lambda worker,folder:short):self.cycle()
+            self.assertEqual([not short],seen);self.assertEqual([],list(slot.glob("backup.*")))
+    def test_old_copies_are_deleted_at_the_pace_and_at_full_speed_when_space_is_short(self):
+        def copy(name):
+            folder=self.root/name/"target/deps";folder.mkdir(parents=True)
+            for n in range(4):(folder/str(n)).write_bytes(b"x"*10000)
+            return self.root/name
+        outside=self.root/"outside";outside.mkdir();(outside/"keep").write_text("x");link=self.root/"backup.old-link";link.symlink_to(outside)
+        with unittest.mock.patch.multiple(module.Executor,WARM_COPY_CHUNK=10000,WARM_COPY_BYTES_PER_SECOND=100000):
+            with unittest.mock.patch.object(module.Executor,"warm_space_short",lambda worker,folder:False):
+                slow=copy("backup.old-slow");started=time.monotonic();self.worker.warm_delete([slow,link,self.root/"absent"])
+                self.assertGreaterEqual(time.monotonic()-started,0.38);self.assertFalse(slow.exists());self.assertTrue((outside/"keep").exists())
+            checks=[]
+            with unittest.mock.patch.multiple(module.Executor,WARM_COPY_BYTES_PER_SECOND=100,warm_space_short=lambda worker,folder:checks.append(folder)or len(checks)>1):
+                fast=copy("backup.old-fast");started=time.monotonic();self.worker.warm_delete([fast])  # short in mid delete
+                self.assertLess(time.monotonic()-started,5);self.assertFalse(fast.exists())
+        with unittest.mock.patch.object(module.shutil,"disk_usage",lambda folder:types.SimpleNamespace(free=self.worker.WARM_DELETE_HURRY_BYTES)):
+            self.assertTrue(self.worker.warm_space_short(self.root))
     def test_the_backup_copy_keeps_what_cp_a_keeps(self):
         source=self.root/"copy-source";(source/"deps/empty").mkdir(parents=True)
         big=source/"deps/lib.rlib";big.write_bytes(os.urandom(self.worker.WARM_COPY_CHUNK+5));os.link(big,source/"lib.rlib")

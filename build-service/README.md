@@ -1464,8 +1464,12 @@ binaries are built exactly as before.
   cancels it and the previous complete backup stays. An old backup costs only
   compile time: sources are compared by content, so all that changed since is
   compiled again, and past `warm_target_cold_rebuild_days` it is dropped. A
-  cancelled copy deletes its partial folder; one cut off by a broker restart is
-  deleted when the next copy starts. `ionice` has no effect here:
+  cancelled copy deletes its partial folder. Old and partial copies are deleted
+  at the copy's pace too, about 7 minutes for 26 GB (`warm_delete`, #582), outside
+  every lock and under names no build reads (`backup.old-*`, `backup.new-*`), so
+  one or more extra folders may exist for a while. With less than 100 GiB free above
+  `disk_min_free_bytes` they are deleted at full speed, and before a new copy
+  starts. What a broker restart cuts off, the end of the next copy deletes. `ionice` has no effect here:
   the disk has no I/O scheduler.
 - **Return**: after the tests settle (or the job fails), the target goes back to
   the slot (`returned: adopted`) only after success, failed tests, or a Rust code

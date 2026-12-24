@@ -3548,6 +3548,9 @@ class Executor:
     WARM_COPY_FILES_PER_SECOND=1000
     # A smaller last piece is left to the kernel: together they are too little to hold anyone up.
     WARM_COPY_FLUSH_MIN=64*1024
+    # Below this much free disk (above disk_min_free_bytes) old copies are deleted at full speed: space comes first.
+    WARM_DELETE_HURRY_BYTES=100*1024**3
+    WARM_DELETE_LOCK=threading.Lock()  # one paced delete at a time
     @staticmethod
     def warm_flush(fd,offset,size):
         """Write one just-copied range to the disk now, without a journal commit (sync_file_range: wait before, write,
@@ -3597,19 +3600,46 @@ class Executor:
         for folder,copy in reversed(folders):
             info=os.lstat(folder);os.chown(copy,info.st_uid,info.st_gid);shutil.copystat(folder,copy)
         return True
+    def warm_space_short(self,folder):
+        """Whether a build could soon want the space old copies hold."""
+        return shutil.disk_usage(folder).free<int(self.tuning("disk_min_free_bytes",5*1024**3))+self.WARM_DELETE_HURRY_BYTES
+    def warm_delete(self,folders):
+        """Delete old or unfinished backup copies at the copy's disk pace: each deleted file is work for the journal the
+        apps' databases commit through (#582). At full speed while the disk is short of space, looked at every second.
+        Only under names no build reads (backup.old-*, backup.new-*); what a stop leaves, the next copy's end deletes."""
+        def pace(began,cost):
+            took=time.monotonic()-began;until=time.monotonic()+max(cost-took,took)
+            while(left:=until-time.monotonic())>0 and not self.warm_space_short(parent):time.sleep(min(left,1))
+        with self.WARM_DELETE_LOCK:
+            for top in folders:
+                if top.is_symlink()or not top.is_dir():continue
+                parent=top.parent;began=time.monotonic();count=size=0
+                for folder,_,names in os.walk(top):
+                    for name in names:
+                        path=os.path.join(folder,name)
+                        try:
+                            info=os.lstat(path);os.unlink(path)
+                        except OSError:continue
+                        count+=1
+                        if info.st_nlink==1:size+=info.st_size
+                        if count==100 or size>=self.WARM_COPY_CHUNK:
+                            pace(began,max(count/self.WARM_COPY_FILES_PER_SECOND,size/self.WARM_COPY_BYTES_PER_SECOND))
+                            began=time.monotonic();count=size=0
+                shutil.rmtree(top,ignore_errors=True)  # the empty folders
     def warm_backup_start(self,slot,record):
         """Copy the slot's target to slot/backup in the background, at a limited disk pace, never on a release's
         critical path: the copy runs after the target was handed back and the next take cancels it (warm_backup_cancel),
         keeping the previous complete backup. Written aside (backup.new-*), checked against the target's inventory,
-        then renamed in with the slot's state, sources and inventory."""
+        then renamed in with the slot's state, sources and inventory. Old copies are deleted last, slowly (warm_delete):
+        by then this copy no longer counts as running, so a new one may start."""
         cancel=threading.Event();handle={"cancel":cancel}
         self.__dict__.setdefault("warm_backups",{})[slot.name]=handle
         def work():
-            started=time.monotonic();temporary=slot/("backup.new-"+uuid.uuid4().hex[:8])
+            started=time.monotonic();temporary=slot/("backup.new-"+uuid.uuid4().hex[:8]);left=[]
             try:
                 with self.target_lock():
-                    # Left by a broker that stopped in mid copy: every live use of these names is under this lock or
-                    # belongs to an ended copy that is deleting it.
+                    # Left by a broker that stopped in mid copy or by early_target_return: every live use of these names
+                    # is under this lock or belongs to an ended copy that is deleting it.
                     left=[*slot.glob("backup.new-*"),*slot.glob("backup.old-*")]
                     if cancel.is_set()or not(slot/"target").is_dir():return
                     files=self.warm_read(slot/"inventory.json").get("files");state=self.warm_read(slot/"state.json")
@@ -3617,7 +3647,7 @@ class Executor:
                     temporary.mkdir(mode=0o700)
                 # On Linux this sets the priority of this thread alone.
                 os.setpriority(os.PRIO_PROCESS,threading.get_native_id(),19)
-                for folder in left:shutil.rmtree(folder,ignore_errors=True)
+                if self.warm_space_short(slot):self.warm_delete(left)
                 try:copied=self.warm_copy(slot/"target",temporary/"target",cancel)
                 except (OSError,ValueError):
                     # A take renames the target away mid-copy: that is the cancel, not a fault.
@@ -3630,14 +3660,13 @@ class Executor:
                         self.warm_write(temporary/name,value)
                     old=slot/("backup.old-"+uuid.uuid4().hex[:8])
                     if(slot/"backup").exists():os.rename(slot/"backup",old)
-                    os.rename(temporary,slot/"backup");self.warm_sync_folder(slot)
+                    os.rename(temporary,slot/"backup");left.append(old);self.warm_sync_folder(slot)
                     record.update(backup="made",backup_seconds=round(time.monotonic()-started,3))
-                shutil.rmtree(old,ignore_errors=True)  # after the lock: a release must not wait for it
             except (OSError,ValueError)as error:
                 record["backup"]="failed: "+type(error).__name__
             finally:
-                shutil.rmtree(temporary,ignore_errors=True)
                 if self.warm_backups.get(slot.name)is handle:self.warm_backups.pop(slot.name,None)
+                self.warm_delete([temporary,*left])  # after the lock: a release must not wait for it
         handle["thread"]=threading.Thread(target=work,name="warm-target-backup",daemon=True);handle["thread"].start()
     def warm_backup_cancel(self,slot):
         """Stop a backup copy still running for this slot (caller holds the execution-targets lock): its partial
@@ -3947,7 +3976,8 @@ class Executor:
                     self.warm_write(marker,{"job_id":job["job_id"],"taken_at":time.time()})
                     previous=slot/("backup.new-"+uuid.uuid4().hex[:8]);previous.mkdir(mode=0o700)
                     for name in ("target","state.json","sources.json","inventory.json"):os.rename(slot/name,previous/name)
-                    if (slot/"backup").exists():shutil.rmtree(slot/"backup")
+                    # Set aside, not deleted under this lock: the copy started below deletes it slowly at its end.
+                    if (slot/"backup").exists():os.rename(slot/"backup",slot/("backup.old-"+uuid.uuid4().hex[:8]))
                     os.rename(previous,slot/"backup")
                     self.warm_write(slot/"sources.json",own["sources"])
                     self.warm_write(slot/"state.json",{"recipe":self.compiler_recipe(),"mode":job.get("release_mode","dev"),
