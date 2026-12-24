@@ -42,3 +42,11 @@
   margin-bottom: 0;
   border-bottom: none;
 }
+/* An agent stopped by the safety check: the reason and the way back, in place of its pages. */
+.agent-stopped { max-width: 640px; color: var(--fg-2); }
+.agent-stopped h2 { margin: 0 0 8px; font-size: 16px; color: var(--fg-1); }
+.agent-stopped p { margin: 0 0 12px; }
+.agent-stopped dl { margin: 0 0 12px; }
+.agent-stopped dt { font-size: 12px; color: var(--fg-3); }
+.agent-stopped dd { margin: 0 0 8px; overflow-wrap: anywhere; color: var(--fg-1); }
+.agent-stopped [role='status'] { margin-top: 12px; overflow-wrap: anywhere; }

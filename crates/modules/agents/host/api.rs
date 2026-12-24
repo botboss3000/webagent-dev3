@@ -15,6 +15,7 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::CapabilityStore;
 use webagent_accounts_host::AccountsStore;
+use webagent_agents_host_storage::{AgentStorageStoreExt, Recheck};
 use webagent_app_models::ModelsAppExt;
 #[path = "bridge.rs"]
 mod super_bridge;
@@ -102,6 +103,45 @@ struct RosterQuery {
     /// Archived agents the caller owns, instead of the usable roster.
     archived: bool,
 }
+/// What `caller` may know of an agent the safety check stopped, or None when it is open or not
+/// theirs to know: the reason is for its owner and administrators. Nothing is read from the
+/// agent's own database, so its name is not known here.
+async fn stopped_agent(
+    app: &App,
+    caller: &Principal,
+    agent: &str,
+) -> Result<Option<Value>, ApiError> {
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+            .bind(agent)
+            .fetch_optional(&app.store.app_pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+    let is_owner = owner.as_deref() == Some(caller.user_id.as_str());
+    if !is_owner && !caller.administrator() {
+        return Ok(None);
+    }
+    // A mark that can't be read counts as set.
+    let (reason, stopped_at) = match app.store.agent_stop(agent).await {
+        Ok(None) => return Ok(None),
+        Ok(Some(stop)) => (stop.reason, json!(stop.stopped_at)),
+        Err(error) => {
+            tracing::warn!(%error, agent, "The stop mark of an agent could not be read");
+            ("Its stop mark could not be read".to_owned(), Value::Null)
+        }
+    };
+    let folder = app.store.root.join("agent_data").join(agent);
+    let folder_created = tokio::fs::metadata(folder)
+        .await
+        .and_then(|found| found.created())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_secs());
+    Ok(Some(
+        json!({"id":agent,"is_owner":is_owner,"reason":reason,"stopped_at":stopped_at,
+        "folder_created_at":folder_created,"can_check":caller.administrator()}),
+    ))
+}
 // AGENT-DISCOVERY: list only agents the caller can use or explicitly administer.
 async fn agents(
     State(app): State<App>,
@@ -109,12 +149,27 @@ async fn agents(
     Query(query): Query<RosterQuery>,
 ) -> Api {
     let caller = principal(&app, &identity).await?;
+    // Widgets and agent browsers learn nothing about stopped agents.
+    let restricted = webagent_access::identity::CredentialKind::restricted_document(&identity);
     let mut values = Vec::new();
+    let mut stopped = Vec::new();
     for id in app.store.agent_ids().await? {
         let Ok(rights) = authority(&app, &identity, &id, false).await else {
+            // A stopped agent answers no question about access.
+            if !restricted {
+                stopped.extend(stopped_agent(&app, &caller, &id).await?);
+            }
             continue;
         };
-        let view = app.store.for_agent(&id).await?;
+        let view = match app.store.for_agent(&id).await {
+            Err(error) if webagent_storage::agent_stop::is_stopped(&error) => {
+                if !restricted {
+                    stopped.extend(stopped_agent(&app, &caller, &id).await?);
+                }
+                continue;
+            }
+            view => view?,
+        };
         let mut value =
             webagent_agents::repository::Repository::new(&view.agent_pool, &id, (&view))?
                 .summary()
@@ -131,7 +186,7 @@ async fn agents(
     }
     // Even a caller with no memberships can create their first owned agent.
     Ok(Json(
-        json!({"agents":values,"caller_id":caller.user_id,"can_create_agent":caller.role != crate::access::Role::Guest}),
+        json!({"agents":values,"stopped":stopped,"caller_id":caller.user_id,"can_create_agent":caller.role != crate::access::Role::Guest}),
     ))
 }
 
@@ -660,6 +715,27 @@ async fn agent_status(
     let store = app.store.for_agent(&id).await?;
     Ok(Json(status_value(&store, &id).await?))
 }
+/// Run the full safety check on a stopped agent again. It returns only when it passes; nothing
+/// here can start it anyway.
+async fn check_stopped_agent(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+) -> Api {
+    crate::phase3_api::administrator(&app, &identity).await?;
+    if !app.store.agent_ids().await?.contains(&id) {
+        return Err(ApiError(StatusCode::NOT_FOUND, "Agent not found".into()));
+    }
+    // Runs to its end when the browser stops waiting.
+    let checked =
+        webagent_boundary::spawn(async move { app.store.recheck_stopped_agent(&id).await })
+            .await
+            .map_err(anyhow::Error::from)??;
+    Ok(Json(match checked {
+        Recheck::Open => json!({"open":true}),
+        Recheck::Refused(reason) => json!({"open":false,"reason":reason}),
+    }))
+}
 async fn change_agent_status(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
@@ -866,10 +942,12 @@ pub fn router() -> Router<App> {
 
 /// Nested under the authenticated administrator router at its existing URL.
 pub fn admin_router() -> Router<App> {
-    Router::new().route(
-        "/agents/{id}/status",
-        get(agent_status).put(change_agent_status),
-    )
+    Router::new()
+        .route(
+            "/agents/{id}/status",
+            get(agent_status).put(change_agent_status),
+        )
+        .route("/agents/{id}/safety-check", post(check_stopped_agent))
 }
 #[cfg(test)]
 mod tests {
@@ -893,6 +971,85 @@ mod tests {
             .await
             .unwrap();
         id.to_owned()
+    }
+    /// #519 step 3: a stopped agent is listed apart, with its reason, for its owner and
+    /// administrators only; just an administrator can have it checked again, and it returns
+    /// only when it passes.
+    #[tokio::test]
+    async fn a_stopped_agent_is_shown_with_its_reason_and_returns_after_a_passed_check() {
+        let (_root, app) = fixture().await;
+        let owner = tenant_user(&app, "stop-owner").await;
+        let outsider = tenant_user(&app, "stop-outsider").await;
+        let agent = ensure_test_agent(&app, &owner).await.unwrap();
+        let list = |user: &str| {
+            let caller = json!({"_user_id":user});
+            agents(
+                State(app.clone()),
+                Extension(caller),
+                Query(RosterQuery::default()),
+            )
+        };
+        let check = |user: &str| {
+            let caller = json!({"_user_id":user});
+            check_stopped_agent(State(app.clone()), Extension(caller), Path(agent.clone()))
+        };
+        let listed = |answer: &Value| {
+            let rows = answer["agents"].as_array().unwrap();
+            rows.iter().any(|row| row["id"] == agent.as_str())
+        };
+        let before = list(&owner).await.unwrap().0;
+        assert!(listed(&before));
+        assert_eq!(before["stopped"], json!([]));
+
+        app.store.stop_agent(&agent, "Foreign rows").await.unwrap();
+        for (user, is_owner, can_check) in [(owner.as_str(), true, false), ("admin", false, true)] {
+            let answer = list(user).await.unwrap().0;
+            assert!(!listed(&answer), "{answer}");
+            let row = &answer["stopped"][0];
+            assert_eq!(row["id"], agent.as_str());
+            assert_eq!(row["reason"], "Foreign rows");
+            assert!(row["stopped_at"].is_i64() || row["stopped_at"].is_u64());
+            assert_eq!(row["is_owner"], is_owner);
+            assert_eq!(row["can_check"], can_check);
+        }
+        let other = list(&outsider).await.unwrap().0;
+        assert!(!listed(&other));
+        assert_eq!(other["stopped"], json!([]));
+
+        let browser = json!({"_user_id":"admin","_credential":"agent_browser"});
+        let seen = agents(
+            State(app.clone()),
+            Extension(browser),
+            Query(RosterQuery::default()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(seen["stopped"], json!([]));
+
+        for user in [&owner, &outsider] {
+            assert_eq!(check(user).await.unwrap_err().0, StatusCode::FORBIDDEN);
+        }
+        // Without its database it stays stopped, and none is made.
+        let database = app
+            .store
+            .root
+            .join("agent_data")
+            .join(&agent)
+            .join(format!("{agent}.db"));
+        let aside = database.with_extension("aside");
+        std::fs::rename(&database, &aside).unwrap();
+        let refused = check("admin").await.unwrap().0;
+        assert_eq!(refused["open"], false);
+        assert!(refused["reason"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()));
+        assert!(!database.exists());
+        std::fs::rename(&aside, &database).unwrap();
+        assert_eq!(check("admin").await.unwrap().0, json!({"open":true}));
+        let after = list(&owner).await.unwrap().0;
+        assert!(listed(&after));
+        assert_eq!(after["stopped"], json!([]));
     }
     #[tokio::test]
     async fn agent_status_api_disables_calls_and_rejects_stale_revision() {

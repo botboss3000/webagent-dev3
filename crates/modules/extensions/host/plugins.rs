@@ -352,6 +352,10 @@ impl Host<'_> {
     async fn agents_in_reach(&self, mut list: Value) -> Result<Value> {
         let host = tools::native_host::Host(self.call.app);
         let sid = self.call.sid;
+        // Why an agent was stopped is for people on its page, never for another agent.
+        if let Some(answer) = list.as_object_mut() {
+            answer.remove("stopped");
+        }
         let reach = orchestration::reach(&host, sid).await?;
         if reach.all() {
             return Ok(list);
@@ -824,6 +828,15 @@ mod tests {
             .unwrap();
         assert_eq!(read["session"]["id"], sid);
         assert!(read["messages"].is_null(), "the session row only");
+        let listed = host
+            .answer(request("agents.list", Value::Null))
+            .await
+            .unwrap();
+        assert!(listed["agents"].is_array(), "{listed}");
+        assert!(
+            listed.get("stopped").is_none(),
+            "reasons are for people only"
+        );
         let undeclared = host
             .answer(request("sessions.list", Value::Null))
             .await

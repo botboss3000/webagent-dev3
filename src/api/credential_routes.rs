@@ -170,6 +170,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/access/accounts/{id}/sessions/{session_id}"),
     none("/api/v3/admin/access/guest-creations"),
     none("/api/v3/admin/access/agents/{id}/ability-permissions"),
+    none("/api/v3/admin/access/agents/{id}/safety-check"),
     none("/api/v3/admin/access/agents/{id}/status"),
     none("/api/v3/admin/access/agents/{id}/tool-callers"),
     none("/api/v3/admin/access/agents/{id}/tool-permissions"),

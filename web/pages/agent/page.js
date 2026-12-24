@@ -17,6 +17,7 @@ import { renderArtifacts } from './artifacts/page.js';
 import { renderPermissionsActions } from './permissions-actions/page.js';
 import { renderGuestArchive } from './guest-archive/page.js';
 import { renderAgentDirectory } from './config/page.js';
+import { findMissing, renderStopped } from './stopped/page.js';
 
 export const meta = { title: 'Agent' };
 
@@ -91,6 +92,18 @@ async function show(host, ctx) {
   detail.id = 'agents-detail-panel';
   host.append(frame);
   await mountPageAssets(frame, import.meta.url, { css: CSS });
+  // Not in the loaded roster: archived, stopped by the safety check, or not the caller's.
+  if (!agent && ctx.me?.user_id) {
+    const { stopped, unavailable } = await findMissing(api, agentId).catch(() => ({}));
+    if (stopped) { renderStopped(frame, api, stopped, () => window.location.reload()); return; }
+    if (unavailable && !ctx.me.is_admin) {
+      const note = document.createElement('p');
+      note.className = 'card-note';
+      note.textContent = 'This agent is unavailable.';
+      frame.append(note);
+      return;
+    }
+  }
   const catalog = await loadAgentPages();
   const pages = catalog.filter(allowed);
   const directory = catalog.find((page) => page.type === 'directory');

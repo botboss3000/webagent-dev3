@@ -8,6 +8,8 @@ import { wireAgentMenu } from './agent-menu.js';
 
 let sidebar = { order: [], starred: [], mine: [], hide_unstarred: false, revision: 0, loaded: false };
 let archived = [];
+// Agents the safety check stopped, for their owner and administrators; their names are closed too.
+let stopped = [];
 let roster = new Map();
 let saving = Promise.resolve();
 // Editing shows every agent with its handle and star; otherwise only starred agents show.
@@ -25,6 +27,7 @@ export async function loadAgentSidebar(agents, colorOf) {
   sidebar = { ...arrange(agents, saved || {}), mine, revision: saved?.revision ?? 0, loaded: Boolean(saved) };
   const active = new Set(agents.map((agent) => agent.id));
   const list = Array.isArray(rest) ? rest : rest?.agents || [];
+  stopped = (rest?.stopped || []).map((agent) => ({ id: String(agent.id), name: `${agent.name || agent.id} (stopped)` }));
   archived = list
     .filter((agent) => agent.status && agent.status !== 'active' && !active.has(String(agent.id)))
     .map((agent) => ({ id: String(agent.id), name: String(agent.name ?? 'Agent'), avatarColor: colorOf(agent.avatar_color), owned: agent.is_owner === true }));
@@ -45,7 +48,8 @@ function control(className, iconName, label) {
   return button;
 }
 
-// The agent rows in sidebar order (only starred ones unless editing), then the archived rows.
+// The agent rows in sidebar order (only starred ones unless editing), then the stopped
+// and the archived rows.
 export function agentRows(agents, link) {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
   roster = byId;
@@ -67,14 +71,14 @@ export function agentRows(agents, link) {
     return row;
   });
   const mine = sidebar.mine.map((id) => byId.get(id)).filter(Boolean);
-  const old = [...mine, ...archived].map((agent) => {
+  const plain = (agent) => {
     const row = document.createElement('div');
     row.className = 'nav-agent-row is-archived';
     row.dataset.agentId = agent.id;
     row.append(link(agent));
     return row;
-  });
-  return { active, archived: old };
+  };
+  return { active, stopped: stopped.map(plain), archived: [...mine, ...archived].map(plain) };
 }
 
 // The button beside the Agent Management heading that turns editing (all agents, handles and stars) on or off.

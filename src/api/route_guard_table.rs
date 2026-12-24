@@ -248,6 +248,7 @@ POST /api/v3/admin/ability-drift/dismiss
 POST /api/v3/admin/ability-drift/rebuild
 POST /api/v3/admin/access/accounts
 POST /api/v3/admin/access/accounts/{id}/password-reset
+POST /api/v3/admin/access/agents/{id}/safety-check
 POST /api/v3/admin/actions/{user}/{id}/resolve
 POST /api/v3/admin/alerts/read
 POST /api/v3/admin/app-defaults/drafts

@@ -253,7 +253,11 @@ may have been replaced. A queued run ends stopped, and a stopped agent cannot be
 elements are refused as well. Work over all agents skips it; memberships of accounts deleted meanwhile are recorded
 in `agent_stop_removals` and removed before the agent returns. A restart keeps the mark. Only
 `recheck_stopped_agent` removes it, after the full check passed; it never creates a missing database. The default
-agent is never marked. Nothing sets the mark yet: a failed check at start still stops the start.
+agent is never marked. Its owner and administrators get it from `GET /api/v3/models/agents` under `stopped`, apart
+from `agents`, with the reason, the time and when its folder was made; its page shows these in place of the agent's
+pages. Only administrators can have it checked again
+(`POST /api/v3/admin/access/agents/{id}/safety-check`), and there is no way to start it without a passed check.
+Everyone else reads that the agent is unavailable. Nothing sets the mark yet: a failed check at start still stops the start.
 
 ## Acceptance evidence
 

@@ -376,6 +376,7 @@ function renderNav() {
   const rows = agentRows(state.agents, link);
   const agentItems = rows.active.map(asItem);
   if (!rows.active.length) agentItems.push({ node: agentsNote(), href: '' });
+  agentItems.push(...rows.stopped.map(asItem));
   agentItems.push({ iconName: 'plus', label: 'New agent', href: '#/agents/new' });
   host.append(navGroup('Agent Management', agentItems, { action: filterButton() }));
   if (rows.archived.length) {
