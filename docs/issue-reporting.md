@@ -176,6 +176,18 @@ module still answers without other entries' words: a second guard.
 and `evidence`, an `improvement` needs `proposed_change` and `benefit`, a `friction` needs
 `awkward` and `cost`. The body and detail columns store the kind's two fields in order.
 
+## Report an issue button
+
+**Report an issue** in a message's More menu files that message's run in one press
+(`POST /api/v3/sessions/{sid}/runs/{rid}/report`, `report_run` in
+`crates/modules/issue_reporting/host/api.rs`). It needs no consent card: the person files it
+themselves, and it holds only ids, the run's status and its public error text, never message text.
+- App administrators always have it; others need the agent's report control, which starts at Operator
+  (`docs/web-chat-config.md`, "Controls per member level"). Guests are refused, and the route is not
+  open to a website chat's sign-in.
+- The same error adds to its existing entry. The answer is `{entry, created}`; a second press on the
+  same run answers `already_sent`. It counts toward the daily limit above.
+
 ## Intake and relations
 
 `submit` searches every entry in the same feature for the same `error_signature` (exact,
