@@ -21,8 +21,9 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
 pub use webagent_app_runs::{
-    administrator, purge_browser_folder, stop_agent_runs, stop_session_resources,
-    stop_session_runs, stop_tier_runs, stop_user_runs, sweep_browser_folders,
+    administrator, purge_browser_folder, stop_agent_runs, stop_agent_runs_of,
+    stop_session_resources, stop_session_runs, stop_tier_runs, stop_user_runs,
+    sweep_browser_folders,
 };
 use webagent_notifications_host_storage::UserNotices;
 

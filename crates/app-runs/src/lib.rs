@@ -265,6 +265,9 @@ pub async fn stop_user_runs(
     stop_runs_now(app, user_id, agent_filter, cause, false).await
 }
 
+/// Every status of a run that still has work.
+const IN_FLIGHT: &[&str] = &["queued", "running", "waiting_approval", "waiting_external"];
+
 /// Stop `user_id`'s work on the agent(s) and close their session resources. With
 /// `in_flight` (a connection or credential change, whose call may be using it) running work
 /// stops too; without it (an access change) a running run finishes the call it is in and its
@@ -279,11 +282,52 @@ pub async fn stop_runs_now(
     let mut caller = app.clone();
     caller.store = app.store.for_user(user_id).await?;
     let statuses: &[&str] = if in_flight {
-        &["queued", "running", "waiting_approval", "waiting_external"]
+        IN_FLIGHT
     } else {
         &["queued", "waiting_approval", "waiting_external"]
     };
     stop_runs(&caller, agent_filter, statuses, cause).await?;
+    close_sessions(&caller, agent_filter, || std::future::ready(false)).await
+}
+
+/// Stop `user_id`'s work on `agent_id`, in flight too, for a caller that does NOT hold App.gate:
+/// the gate is taken only while the runs are marked, never while a chat's resources close, which
+/// can wait seconds for the host or the tool worker (#644). `allowed_again` is asked before the
+/// runs and before each chat, so work started after the agent was switched on again goes on.
+pub async fn stop_agent_runs_of<F, Fut>(
+    app: &App,
+    user_id: &str,
+    agent_id: &str,
+    cause: &str,
+    allowed_again: F,
+) -> Result<(), ApiError>
+where
+    F: Fn() -> Fut + Send + Sync,
+    Fut: std::future::Future<Output = bool> + Send,
+{
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(user_id).await?;
+    {
+        let _guard = app.gate.lock().await;
+        if allowed_again().await {
+            return Ok(());
+        }
+        stop_runs(&caller, Some(agent_id), IN_FLIGHT, cause).await?;
+    }
+    close_sessions(&caller, Some(agent_id), allowed_again).await
+}
+
+/// Close the resources of `caller`'s sessions (of `agent_filter` only, when given), until
+/// `allowed_again` says that their work may go on.
+async fn close_sessions<F, Fut>(
+    caller: &App,
+    agent_filter: Option<&str>,
+    allowed_again: F,
+) -> Result<(), ApiError>
+where
+    F: Fn() -> Fut + Send + Sync,
+    Fut: std::future::Future<Output = bool> + Send,
+{
     let mut closure_error = None;
     for session in caller.store.list("session:").await? {
         let agent = session["agent_id"].as_str().unwrap_or("shared_default");
@@ -294,7 +338,10 @@ pub async fn stop_runs_now(
             .as_str()
             .filter(|sid| uuid::Uuid::parse_str(sid).is_ok())
         {
-            if let Err(error) = stop_session_runs(&caller, sid).await {
+            if allowed_again().await {
+                break;
+            }
+            if let Err(error) = stop_session_runs(caller, sid).await {
                 closure_error = Some(error);
             }
         }
@@ -305,6 +352,7 @@ pub async fn stop_runs_now(
     Ok(())
 }
 
+/// Called while holding App.gate after a change of the agent's connections.
 pub async fn stop_agent_runs(app: &App, agent_id: &str, cause: &str) -> Result<(), ApiError> {
     let mut closure_error = None;
     for user_id in app.store.all_user_ids().await? {

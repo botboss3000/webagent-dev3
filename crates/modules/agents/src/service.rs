@@ -68,6 +68,9 @@ pub trait Effects: Sync {
         &'a self,
         status: &'a Value,
     ) -> impl Future<Output = Result<()>> + Send + 'a;
+    /// Stop the agent's runs and close its chats' resources, unless it is active (again).
+    /// Called without the gate, which it takes only while it marks one account's runs: closing
+    /// a chat can wait for the tool worker.
     fn stop_runs<'a>(&'a self, agent: &'a str) -> impl Future<Output = Result<()>> + Send + 'a;
     /// Find every chat of an archived agent and stop its work. Called without the gate: stopping
     /// a run takes it, and closing a chat's resources can wait for the tool worker.
@@ -220,7 +223,7 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
     }
     pub async fn set_status(&self, agent: &str, expected: u64, status: &str) -> Result<Value> {
         crate::validate_status(expected, status)?;
-        let _guard = self.gate.lock().await;
+        let guard = self.gate.lock().await;
         self.authorize(agent, true).await?;
         self.access.status_authority(agent).await?;
         self.not_deleting(agent)?;
@@ -229,6 +232,7 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
             .set_status(expected, status)
             .await?;
         self.effects.status_event(&value).await?;
+        drop(guard);
         self.effects.stop_runs(agent).await?;
         Ok(value)
     }
@@ -256,7 +260,7 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
         if expected >= i64::MAX as u64 {
             bail!("Invalid agent status");
         }
-        let _guard = self.gate.lock().await;
+        let guard = self.gate.lock().await;
         let rights = self.authorize(agent, true).await?;
         if rights["owner_id"] != self.principal().await?.user_id.as_str() {
             bail!("Only the agent owner can archive it");
@@ -267,12 +271,13 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
             .set_archived(expected, archived)
             .await?;
         // The archive state is committed; a failed follow-up is reported, never as a failed change.
+        let event = self.effects.status_event(&value).await;
+        drop(guard);
         let follow_up = async {
-            self.effects.status_event(&value).await?;
             if archived {
                 self.effects.stop_runs(agent).await?;
             }
-            anyhow::Ok(())
+            event
         }
         .await;
         if let Err(error) = follow_up {

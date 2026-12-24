@@ -671,38 +671,43 @@ async fn change_agent_status(
     if !matches!(body.status.as_str(), "active" | "disabled") {
         return Err(crate::bad("Agent status must be active or disabled"));
     }
-    let bridge = super_bridge::Bridge {
-        app: &app,
-        identity: &identity,
-    };
-    let service = webagent_agents::service::Service {
-        storage: &super_bridge::AgentsPort(&app.store),
-        access: &bridge,
-        effects: &bridge,
-        gate: app.gate.as_ref(),
-    };
-    service
-        .set_status(&id, body.expected_revision, &body.status)
-        .await
-        .map(Json)
-        .map_err(|error| {
-            let message = error.to_string();
-            if message == "Invalid agent status" {
-                crate::bad(&message)
-            } else if message == "Agent revision changed" {
-                crate::conflict("Agent status changed; reload before saving")
-            } else if message == webagent_agents::service::DELETION_BEGUN {
-                crate::conflict(&message)
-            } else if message == "Agent administration unavailable"
-                || message == "Administrator access required"
-            {
-                denied()
-            } else if message == "Agent not found" {
-                ApiError(StatusCode::NOT_FOUND, message)
-            } else {
-                error.into()
-            }
-        })
+    // Runs to its end when the browser or a proxy gives up waiting, so no chat keeps working.
+    webagent_boundary::spawn(async move {
+        let bridge = super_bridge::Bridge {
+            app: &app,
+            identity: &identity,
+        };
+        let service = webagent_agents::service::Service {
+            storage: &super_bridge::AgentsPort(&app.store),
+            access: &bridge,
+            effects: &bridge,
+            gate: app.gate.as_ref(),
+        };
+        service
+            .set_status(&id, body.expected_revision, &body.status)
+            .await
+            .map(Json)
+            .map_err(|error| {
+                let message = error.to_string();
+                if message == "Invalid agent status" {
+                    crate::bad(&message)
+                } else if message == "Agent revision changed" {
+                    crate::conflict("Agent status changed; reload before saving")
+                } else if message == webagent_agents::service::DELETION_BEGUN {
+                    crate::conflict(&message)
+                } else if message == "Agent administration unavailable"
+                    || message == "Administrator access required"
+                {
+                    denied()
+                } else if message == "Agent not found" {
+                    ApiError(StatusCode::NOT_FOUND, message)
+                } else {
+                    error.into()
+                }
+            })
+    })
+    .await
+    .map_err(|error| ApiError::from(anyhow::Error::from(error)))?
 }
 pub(crate) use webagent_agents::NewAgent;
 pub(crate) async fn create_agent(
@@ -813,7 +818,12 @@ async fn remove_agent(
     Path(id): Path<String>,
     Json(body): Json<ArchiveChange>,
 ) -> Api {
-    change(&app, &identity, &id, body.expected_revision, Change::Remove).await
+    // Runs to its end when the browser or a proxy gives up waiting, so no chat keeps working.
+    webagent_boundary::spawn(async move {
+        change(&app, &identity, &id, body.expected_revision, Change::Remove).await
+    })
+    .await
+    .map_err(|error| ApiError::from(anyhow::Error::from(error)))?
 }
 async fn unarchive_agent(
     State(app): State<App>,
@@ -1160,6 +1170,99 @@ mod tests {
             remove(owner.clone(), revision + 3).await.unwrap_err().0,
             StatusCode::FORBIDDEN,
             "a deleted agent is no longer administrable"
+        );
+    }
+    /// #644: while a stuck tool worker keeps archiving waiting, the gate is free for every other
+    /// write, and the archive ends with its runs stopped.
+    #[tokio::test]
+    async fn archiving_an_agent_leaves_the_gate_free_while_a_worker_is_stuck() {
+        let wait = std::time::Duration::from_secs;
+        let (_root, app) = fixture().await;
+        let owner = json!({"_user_id":app.store.current_user_id()});
+        let Json(created) = create_agent(
+            State(app.clone()),
+            Extension(owner.clone()),
+            Json(NewAgent {
+                client_request_id: "stuck-agent".into(),
+                name: "Stuck agent".into(),
+                description: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let id = created["id"].as_str().unwrap().to_owned();
+        let sid = uuid::Uuid::new_v4().to_string();
+        app.store
+            .put(
+                &format!("session:{sid}"),
+                &json!({"id":sid,"agent_id":id,"status":"active","metadata_revision":1}),
+            )
+            .await
+            .unwrap();
+        // The new agent has no model, so its run is queued on the default agent and moved.
+        let carrier = crate::runtime_tests::conversation(&app).await;
+        let run = crate::runtime_tests::queued(&app, &carrier).await;
+        crate::runtime_tests::running(&app, &run, "stuck-worker").await;
+        let mut moved = app.run(&run).await.unwrap();
+        moved["agent_id"] = json!(id);
+        moved["session_id"] = json!(sid);
+        app.save(&mut moved).await.unwrap();
+        // A second chat, whose resources must stay once the agent is switched on again.
+        let other = uuid::Uuid::new_v4().to_string();
+        app.store
+            .put(
+                &format!("session:{other}"),
+                &json!({"id":other,"agent_id":id,"status":"active","metadata_revision":1}),
+            )
+            .await
+            .unwrap();
+        let view = app.store.for_agent(&id).await.unwrap();
+        let revision = status_value(&view, &id).await.unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        // Takes the call and never answers it.
+        let worker = tokio::net::UnixListener::bind(&app.tool_socket).unwrap();
+        let archive = tokio::spawn(remove_agent(
+            State(app.clone()),
+            Extension(owner.clone()),
+            Path(id.clone()),
+            Json(ArchiveChange {
+                expected_revision: revision,
+            }),
+        ));
+        let _held = tokio::time::timeout(wait(30), worker.accept())
+            .await
+            .expect("the chat's resources are being closed")
+            .unwrap();
+        drop(
+            tokio::time::timeout(wait(3), app.gate.lock())
+                .await
+                .expect("other writes go on"),
+        );
+        assert_eq!(app.run(&run).await.unwrap()["status"], "stopped");
+        // Switched on again while the first chat still closes: the other chat is left alone.
+        let _ = unarchive_agent(
+            State(app.clone()),
+            Extension(owner.clone()),
+            Path(id.clone()),
+            Json(ArchiveChange {
+                expected_revision: revision + 1,
+            }),
+        )
+        .await
+        .unwrap();
+        let Json(archived) = tokio::time::timeout(wait(60), archive)
+            .await
+            .expect("archiving ends")
+            .unwrap()
+            .unwrap();
+        assert_eq!(archived["status"], "archived");
+        assert!(archived["follow_up_error"].is_string(), "{archived}");
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(500), worker.accept())
+                .await
+                .is_err(),
+            "no other chat was closed after the agent was switched on again"
         );
     }
     /// #599: work still running in a chat of the agent (here a sub-agent run of another agent)

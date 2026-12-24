@@ -156,13 +156,21 @@ impl webagent_agents::service::Effects for Bridge<'_> {
         Ok(())
     }
     async fn stop_runs(&self, agent: &str) -> Result<()> {
-        crate::phase3_api::stop_agent_runs(
-            self.app,
-            agent,
-            "this agent was disabled, archived or deleted",
-        )
-        .await
-        .map_err(|e| anyhow!(e.1))
+        let mut failed = None;
+        for user in self.app.store.all_user_ids().await? {
+            if let Err(error) = crate::phase3_api::stop_agent_runs_of(
+                self.app,
+                &user,
+                agent,
+                "this agent was disabled, archived or deleted",
+                || switched_on(&self.app.store, agent),
+            )
+            .await
+            {
+                failed = Some(anyhow!(error.1));
+            }
+        }
+        failed.map_or(Ok(()), Err)
     }
     async fn stop_chats(&self, agent: &str) -> Result<Vec<AccountChats>> {
         let store = &self.app.store;
@@ -250,6 +258,16 @@ impl webagent_agents::service::Effects for Bridge<'_> {
             }
         });
     }
+}
+
+/// Whether `agent` is active; a status that cannot be read (a deleted agent) is not.
+async fn switched_on(store: &crate::store::Store, agent: &str) -> bool {
+    let Ok(view) = store.for_agent(agent).await else {
+        return false;
+    };
+    super::status_value(&view, agent)
+        .await
+        .is_ok_and(|status| status["status"] == "active")
 }
 
 /// The store of `user`; `None` when the account was deleted since it was listed.

@@ -162,6 +162,8 @@ impl Effects for Fixture {
         Ok(())
     }
     async fn stop_runs(&self, _agent: &str) -> Result<()> {
+        // Waits for ever when the caller holds the gate.
+        drop(self.gate.lock().await);
         self.stopped_runs.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
