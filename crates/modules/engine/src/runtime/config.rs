@@ -73,6 +73,10 @@ pub struct Scheduler {
     /// admission-lock R5), read live before each wait.
     #[serde(default = "default_slot_reconcile_seconds")]
     pub slot_reconcile_seconds: u64,
+    /// How long a queued run may stay refused without a break for a reason that can pass
+    /// (a pending account, a policy or page setting) before it ends stopped (#440).
+    #[serde(default = "default_refused_run_expiry_seconds")]
+    pub refused_run_expiry_seconds: u64,
     /// P1 fallback: an account the scheduler's plain read finds idle still gets a full visit
     /// once its last full visit in this process is this many seconds old (0 = never; at most
     /// 3,600), read live on every pass.
@@ -110,6 +114,9 @@ fn default_idle_full_visit_seconds() -> u64 {
 pub const DEFAULT_SLOT_RECONCILE_SECONDS: u64 = 30;
 fn default_slot_reconcile_seconds() -> u64 {
     DEFAULT_SLOT_RECONCILE_SECONDS
+}
+fn default_refused_run_expiry_seconds() -> u64 {
+    86_400
 }
 fn default_writer_queue() -> usize {
     crate::usage_writer::DEFAULT_QUEUE
@@ -416,6 +423,7 @@ impl<C: SchemaCatalog> Default for Config<C> {
                 writer_interval_ms: default_writer_interval_ms(),
                 writer_batch: default_writer_batch(),
                 slot_reconcile_seconds: default_slot_reconcile_seconds(),
+                refused_run_expiry_seconds: default_refused_run_expiry_seconds(),
                 idle_full_visit_seconds: default_idle_full_visit_seconds(),
                 dispatch_work_compare: default_dispatch_work_compare(),
                 dispatch_work_source: DispatchWorkSource::PlainRead,
@@ -522,6 +530,7 @@ impl<C: SchemaCatalog> Config<C> {
             || !(1..=1_000).contains(&self.scheduler.writer_interval_ms)
             || !(1..=5_000).contains(&self.scheduler.writer_batch)
             || !(5..=3_600).contains(&self.scheduler.slot_reconcile_seconds)
+            || !(60..=2_592_000).contains(&self.scheduler.refused_run_expiry_seconds)
             || self.scheduler.idle_full_visit_seconds > 3_600
             || self.cache.document_budget_bytes > 268435456
             || self.cache.context_budget_bytes > 67108864

@@ -1100,9 +1100,53 @@ impl<
                         ))
                         .await
                         {
-                            Ok(access) => cloned.chat_access = Some(access),
+                            Ok(access) => {
+                                // Served again: a count of earlier refusals starts over.
+                                if let Some(fields) = run.as_object_mut() {
+                                    fields.remove("refused_since");
+                                }
+                                cloned.chat_access = Some(access)
+                            }
                             Err(_) => {
-                                // Not started: recovery takes the run back; its place is free.
+                                // #440: a refusal that lasts ends the run; one that can pass ends
+                                // it after the configured time refused without a break. An error
+                                // reading the access keeps the old path (tried again later).
+                                let refusal = crate::send_future(cloned.chat.live_access(
+                                    cloned.store.records(),
+                                    &requester,
+                                    run["session_id"].as_str().unwrap_or(""),
+                                    run["agent_id"].as_str().unwrap_or("shared_default"),
+                                ))
+                                .await
+                                .ok()
+                                .and_then(|access| access.refusal);
+                                if let Some(refusal) = refusal {
+                                    let expiry = crate::send_future(app.runtime.read())
+                                        .await
+                                        .scheduler
+                                        .refused_run_expiry_seconds;
+                                    match super::failure::refused_run(
+                                        refusal,
+                                        run["refused_since"].as_u64(),
+                                        crate::now(),
+                                        expiry,
+                                    ) {
+                                        super::failure::RefusedRun::Stop(text) => {
+                                            run["status"] = json!("stopped");
+                                            run["error"] = json!(text);
+                                        }
+                                        super::failure::RefusedRun::Wait { since } => {
+                                            run["refused_since"] = json!(since);
+                                        }
+                                    }
+                                    if let Err(error) =
+                                        crate::send_future(user_app.save(&mut run)).await
+                                    {
+                                        tracing::warn!(run_id = %id, %error, "Refused run not saved");
+                                    }
+                                }
+                                // Not started: its place is free (recovery takes back a run that
+                                // was not stopped above).
                                 let _ =
                                     crate::send_future(user_app.store.release_run_place(&id)).await;
                                 {

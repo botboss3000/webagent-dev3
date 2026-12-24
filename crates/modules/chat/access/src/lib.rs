@@ -1,9 +1,5 @@
 //! Shared conversation access keeps actor and storage-owner identities separate (root split T3.1:
 //! moved out of the root package; the root names it `shared_chat`).
-use webagent_store_host::participation::ParticipationStoreExt;
-use webagent_app_state::App;
-use webagent_host_core::key;
-use webagent_store_host::Store;
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use std::time::Duration;
@@ -11,10 +7,14 @@ use tokio_util::sync::CancellationToken;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
+use webagent_app_state::App;
 /// Resolved conversation binding (with its Engine `SessionBinding` impl) in the app-state crate.
 pub use webagent_app_state::SessionAccess;
 pub use webagent_chat::shared::{AccessKind, SessionAuthorityDenied, SharedChatPolicy};
 use webagent_chat_host_storage::SharedChatStore;
+use webagent_host_core::key;
+use webagent_store_host::participation::ParticipationStoreExt;
+use webagent_store_host::Store;
 /// The agent a session belongs to: the Engine's `session_agent_id`, read through the chat port
 /// without building the engine.
 pub async fn session_agent_id(app: &App, sid: &str) -> Result<String> {
@@ -86,6 +86,10 @@ pub async fn live_access(
             bail!("Session agent conflict");
         }
         access.relationship = webagent_access::Relationship::Caller;
+        // A participant let in this way is not refused (#440): drop the refusal read before.
+        if access.admitted() {
+            access.refusal = None;
+        }
     }
     Ok(access)
 }

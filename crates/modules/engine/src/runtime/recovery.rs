@@ -1293,6 +1293,49 @@ impl<
                         {
                             run["error"] = Value::Null;
                         }
+                        // #440: a run whose person is refused does not end here just because its
+                        // lease lapsed: the same rule as the scheduler decides. A passing refusal
+                        // keeps it queued until it has lasted the configured time; a lasting one
+                        // stops it with its plain text. An error reading the access, or a model
+                        // that is not allowed for another reason, keeps the stop above.
+                        if resume && !allowed && !app.shutoff().await? {
+                            let refusal = user_app
+                                .chat
+                                .live_access(
+                                    user_app.store.records(),
+                                    run["requester_user_id"]
+                                        .as_str()
+                                        .unwrap_or(user_app.store.current_user_id()),
+                                    run["session_id"].as_str().unwrap_or(""),
+                                    run["agent_id"].as_str().unwrap_or("shared_default"),
+                                )
+                                .await
+                                .ok()
+                                .and_then(|access| access.refusal);
+                            if let Some(refusal) = refusal {
+                                let expiry = app
+                                    .runtime
+                                    .read()
+                                    .await
+                                    .scheduler
+                                    .refused_run_expiry_seconds;
+                                match super::failure::refused_run(
+                                    refusal,
+                                    run["refused_since"].as_u64(),
+                                    crate::now(),
+                                    expiry,
+                                ) {
+                                    super::failure::RefusedRun::Stop(text) => {
+                                        run["status"] = json!("stopped");
+                                        run["error"] = json!(text);
+                                    }
+                                    super::failure::RefusedRun::Wait { since } => {
+                                        run["status"] = json!("queued");
+                                        run["refused_since"] = json!(since);
+                                    }
+                                }
+                            }
+                        }
                     }
                     user_app.save_override(&mut run).await?;
                 }

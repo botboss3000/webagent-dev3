@@ -275,6 +275,22 @@ Risk levels (exempt, none, low, high; high by default) and duplicate-protection 
 each tool's `tool.json`. Code: `crates/modules/engine/src/tools/retry_guard.rs`,
 `crates/modules/engine/src/runtime/batch.rs`, `crates/modules/actions/`.
 
+### Queued runs whose person lost access
+
+When the loop picks up a queued run and its person's access is refused (#440), the run does not
+wait forever. The access check says why (`LiveAccess::refusal`, from records it already reads):
+- the account is suspended or disabled, or the membership was left, blocked or removed: the run
+  ends `stopped` with "You no longer have access to this agent, so this run was stopped.";
+- the agent is archived: it ends `stopped` with "This agent is no longer available, so this run
+  was stopped.";
+- anything that can pass (a pending account, an agent policy that does not admit them now, a
+  page setting): the run keeps waiting, counting from its first refusal (`refused_since` on the
+  run), and ends `stopped` like the first case once it has been refused without a break for
+  `scheduler.refused_run_expiry_seconds` (`config/engine/loop-runtime.json`, default 24 hours, 60 seconds to 30 days).
+  Served again in between, the count starts over.
+The same rule decides when recovery takes back a run whose lease lapsed (`recovery.rs`), so a run waiting on a passing refusal stays queued there too instead of being stopped. An error reading the access keeps the old path: the run is taken back and tried later. A run cut off in the middle of a tool call is not part of this rule: when recovery finds it refused, it still ends `stopped`, the safe direction while the tool's effect is uncertain. A stopped
+run is not a failure and files no issue.
+
 ## 5. When the app restarts
 
 The app runs as an API process and a separate agent-loop process (`webagent-dev-v3` and

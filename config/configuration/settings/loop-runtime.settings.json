@@ -330,6 +330,28 @@
       "bounds": "validator"
     },
     {
+      "id": "loop.scheduler.refused_run_expiry_seconds",
+      "description": "Seconds a queued run may stay refused without a break for a reason that can pass (a pending account, an agent policy or page setting that does not admit the person now) before it ends stopped with \"You no longer have access to this agent, so this run was stopped.\"",
+      "type": "integer",
+      "pointer": "/scheduler/refused_run_expiry_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "end refused queued runs after a day",
+        "give refused runs a week before they stop",
+        "how long a refused run waits"
+      ],
+      "areas": [
+        "server",
+        "runs"
+      ],
+      "unit": "seconds",
+      "min": 60,
+      "max": 2592000,
+      "bounds": "validator"
+    },
+    {
       "id": "loop.scheduler.slot_reconcile_seconds",
       "description": "Seconds between the server's periodic recount of run slots, which gives back the places of finished runs and counts runs left without one.",
       "type": "integer",

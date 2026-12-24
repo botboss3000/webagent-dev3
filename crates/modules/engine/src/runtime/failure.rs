@@ -456,8 +456,44 @@ pub fn model_unreachable_guidance(contact: Option<&str>) -> String {
 /// Chat text for a run stopped on a setup or internal error only an administrator can fix.
 pub const NEEDS_ADMIN: &str = "This agent needs its administrator's attention";
 
+/// A queued run ended because its person lost access for good (#440); it never says why.
+pub const ACCESS_LOST: &str = "You no longer have access to this agent, so this run was stopped.";
+/// A queued run ended because its agent is archived (#440).
+pub const AGENT_GONE: &str = "This agent is no longer available, so this run was stopped.";
+
+/// What a refused queued run does next (#440): stop with a text, or wait and keep (or start)
+/// counting from `since`, the time of its first refusal without a break.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RefusedRun {
+    Stop(&'static str),
+    Wait { since: u64 },
+}
+
+/// The decision for a queued run refused with `refusal` at `now`, refused since
+/// `refused_since`; a passing refusal ends it after `expiry` seconds without a break.
+pub fn refused_run(
+    refusal: webagent_access::authority::Refusal,
+    refused_since: Option<u64>,
+    now: u64,
+    expiry: u64,
+) -> RefusedRun {
+    use webagent_access::authority::Refusal;
+    match refusal {
+        Refusal::AccessLost => RefusedRun::Stop(ACCESS_LOST),
+        Refusal::AgentGone => RefusedRun::Stop(AGENT_GONE),
+        Refusal::Passing => {
+            let since = refused_since.unwrap_or(now);
+            if now.saturating_sub(since) >= expiry {
+                RefusedRun::Stop(ACCESS_LOST)
+            } else {
+                RefusedRun::Wait { since }
+            }
+        }
+    }
+}
+
 /// Run errors a chat user can act on, or that name nothing internal, shown as written.
-const USER_ERRORS: [&str; 26] = [
+const USER_ERRORS: [&str; 28] = [
     MODEL_UNREACHABLE,
     DATABASE_BUSY,
     DATABASE_FAILED,
@@ -476,6 +512,8 @@ const USER_ERRORS: [&str; 26] = [
     "This run reached its limit",
     "The model used all",
     "Access changed",
+    ACCESS_LOST,
+    AGENT_GONE,
     "Paused for app update",
     "Recovered after interruption",
     "Storage is full",
@@ -1001,8 +1039,43 @@ mod public_note_tests {
 mod tests {
     use super::*;
 
-    /// Chat users read the action they can take; setup and internal causes stay with operators.
     #[test]
+    /// Lasting refusals stop at once; a passing one waits, counting from its first refusal,
+    /// and stops after the expiry; access restored in between clears the count (the caller
+    /// drops `refused_since` when the run starts).
+    fn a_refused_queued_run_stops_or_waits() {
+        use webagent_access::authority::Refusal;
+        assert_eq!(
+            refused_run(Refusal::AccessLost, None, 100, 86_400),
+            RefusedRun::Stop(ACCESS_LOST)
+        );
+        assert_eq!(
+            refused_run(Refusal::AgentGone, None, 100, 86_400),
+            RefusedRun::Stop(AGENT_GONE)
+        );
+        assert_eq!(
+            refused_run(Refusal::Passing, None, 1_000, 86_400),
+            RefusedRun::Wait { since: 1_000 }
+        );
+        assert_eq!(
+            refused_run(Refusal::Passing, Some(1_000), 1_000 + 86_399, 86_400),
+            RefusedRun::Wait { since: 1_000 }
+        );
+        assert_eq!(
+            refused_run(Refusal::Passing, Some(1_000), 1_000 + 86_400, 86_400),
+            RefusedRun::Stop(ACCESS_LOST)
+        );
+        // Restored in between: the count starts again from the next refusal.
+        assert_eq!(
+            refused_run(Refusal::Passing, None, 1_000 + 90_000, 86_400),
+            RefusedRun::Wait {
+                since: 1_000 + 90_000
+            }
+        );
+    }
+
+    #[test]
+    /// Chat users read the action they can take; setup and internal causes stay with operators.
     fn public_error_hides_internal_causes() {
         assert_eq!(
             public_error("Invalid workflow policy; administrator review required"),

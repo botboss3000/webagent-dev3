@@ -93,6 +93,19 @@ pub struct AgentLimits {
     pub runs_at_once: Option<u32>,
 }
 
+/// Why an access that is not admitted is refused, as far as a waiting run is concerned (#440).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Refusal {
+    /// The person lost access for good: their account is suspended or disabled, or their
+    /// membership was left, blocked or removed.
+    AccessLost,
+    /// The agent is archived: it serves nobody until its owner brings it back.
+    AgentGone,
+    /// Anything that can be over again soon: a pending account, an agent policy that does not
+    /// admit them now, or a page setting.
+    Passing,
+}
+
 #[derive(Clone, Debug)]
 pub struct LiveAccess {
     pub principal: Principal,
@@ -127,6 +140,8 @@ pub struct LiveAccess {
     pub saved_approvals: crate::saved_approvals::Settings,
     /// The agent's limits on people and runs for this caller.
     pub agent_limits: AgentLimits,
+    /// Why this access is refused (`None` while admitted), from records already read here.
+    pub refusal: Option<Refusal>,
     tool_permissions: Value,
     ability_permissions: Value,
     tool_callers: Value,
@@ -658,6 +673,14 @@ impl<C: RecordCodec> Repository<'_, C> {
         let membership_origin = membership
             .as_ref()
             .map(|value| value["origin"].as_str().unwrap_or("explicit").to_owned());
+        // #440: whether a refusal lasts, from the records read above (no new read).
+        let membership_gone = raw.as_ref().is_some_and(|value| {
+            matches!(
+                value["origin"].as_str(),
+                Some("left" | "blocked" | "removed")
+            )
+        });
+        let agent_archived = agent.get::<String, _>("status").starts_with("archived");
         let agent = Some(agent);
         let (
             agent_enabled,
@@ -756,6 +779,17 @@ impl<C: RecordCodec> Repository<'_, C> {
         };
         let agent_enabled = agent_enabled
             && crate::configuration::page_allowed(&policy, "main", "chat", &principal);
+        let admitted = principal.status == AccountStatus::Active
+            && relationship != Relationship::Revoked
+            && agent_enabled;
+        let refusal = (!admitted).then(|| {
+            refusal_of(
+                principal.status,
+                relationship,
+                membership_gone,
+                agent_archived,
+            )
+        });
         Ok(LiveAccess {
             principal,
             tier,
@@ -774,10 +808,69 @@ impl<C: RecordCodec> Repository<'_, C> {
             run_limits,
             saved_approvals,
             agent_limits,
+            refusal,
             tool_permissions,
             ability_permissions,
             tool_callers,
         })
+    }
+}
+
+/// The kind of a refusal (#440): lasting for a suspended or disabled account and a left,
+/// blocked or removed membership, the agent gone when it is archived, otherwise passing.
+fn refusal_of(
+    status: AccountStatus,
+    relationship: Relationship,
+    membership_gone: bool,
+    agent_archived: bool,
+) -> Refusal {
+    if matches!(status, AccountStatus::Suspended | AccountStatus::Disabled)
+        || (relationship == Relationship::Revoked && membership_gone)
+    {
+        Refusal::AccessLost
+    } else if agent_archived {
+        Refusal::AgentGone
+    } else {
+        Refusal::Passing
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    /// Lasting refusals end a waiting run; passing ones only after the expiry.
+    fn refusals_are_sorted_by_whether_they_last() {
+        let active = AccountStatus::Active;
+        assert_eq!(
+            refusal_of(AccountStatus::Suspended, Relationship::Member, false, false),
+            Refusal::AccessLost
+        );
+        assert_eq!(
+            refusal_of(AccountStatus::Disabled, Relationship::Member, false, false),
+            Refusal::AccessLost
+        );
+        assert_eq!(
+            refusal_of(active, Relationship::Revoked, true, false),
+            Refusal::AccessLost
+        );
+        assert_eq!(
+            refusal_of(active, Relationship::Member, false, true),
+            Refusal::AgentGone
+        );
+        assert_eq!(
+            refusal_of(AccountStatus::Pending, Relationship::Member, false, false),
+            Refusal::Passing
+        );
+        assert_eq!(
+            refusal_of(active, Relationship::Revoked, false, false),
+            Refusal::Passing
+        );
+        assert_eq!(
+            refusal_of(active, Relationship::Member, false, false),
+            Refusal::Passing
+        );
     }
 }
 

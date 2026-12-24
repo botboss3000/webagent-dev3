@@ -2241,3 +2241,110 @@ async fn a_claim_wait_sends_the_refused_edit_and_reports_its_receipt() {
         }
     }
 }
+
+/// #440: recovery taking back a member's run whose person is refused for a passing reason
+/// (the member's account is Pending) keeps it queued and starts counting `refused_since`; once
+/// the refusal has lasted past `refused_run_expiry_seconds`, recovery stops it with the plain
+/// access-lost text; and a refused run whose access comes back is queued again with no stop.
+#[tokio::test]
+async fn recovery_keeps_a_passing_refused_run_queued_until_the_expiry() {
+    use webagent_access_host_storage::AccessRepositoryStore;
+    use webagent_accounts_host::AccountsStore;
+    let (_root, app) = fixture().await;
+    let account = |name: &'static str| {
+        let app = app.clone();
+        async move {
+            let id = app
+                .store
+                .create_user_account(name, "fixture-only-password-hash")
+                .await
+                .unwrap()["user_id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            app.store
+                .update_account_access(&id, 1, crate::access::AccountStatus::Active, "free")
+                .await
+                .unwrap();
+            id
+        }
+    };
+    // The fixture's default agent has a model, so the run is authorized once access is back.
+    let member = account("refused_member").await;
+    let agent = "shared_default".to_owned();
+    // Added the way other tests add a person who can use the default agent (an appointed
+    // member), so their message is admitted while the account is active.
+    app.store
+        .assign_agent_membership(
+            "admin",
+            &member,
+            &agent,
+            crate::access::Relationship::Member,
+            true,
+            0,
+        )
+        .await
+        .unwrap();
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(&member).await.unwrap();
+    let set_member = |status: crate::access::AccountStatus| {
+        let (app, member) = (app.clone(), member.clone());
+        async move {
+            let revision = app.store.account_by_id(&member).await.unwrap().unwrap()
+                ["access_revision"]
+                .as_u64()
+                .unwrap();
+            app.store
+                .update_account_access(&member, revision, status, "free")
+                .await
+                .unwrap();
+        }
+    };
+    let Json(session) = create_session(
+        State(caller.clone()),
+        Json(json!({"client_request_id":uuid(),"agent_id":agent})),
+    )
+    .await
+    .unwrap();
+    let sid = session["id"].as_str().unwrap().to_owned();
+
+    // (1) A running run; the member's account turns Pending (a passing refusal); start-up
+    // recovery takes the run back: queued, with the refusal's start recorded.
+    let id = queued(&caller, &sid).await;
+    running(&caller, &id, "refused-one").await;
+    set_member(crate::access::AccountStatus::Pending).await;
+    recover(&app, true).await.unwrap();
+    let waiting = caller.run(&id).await.unwrap();
+    assert_eq!(waiting["status"], "queued", "{waiting}");
+    assert!(waiting["refused_since"].as_u64().is_some(), "{waiting}");
+
+    // (2) The refusal began longer ago than the expiry (default one day): the next take-back
+    // stops the run with the access-lost text.
+    let mut old = caller.run(&id).await.unwrap();
+    old["refused_since"] = json!(crate::now().saturating_sub(2 * 86_400));
+    caller.save(&mut old).await.unwrap();
+    running(&caller, &id, "refused-two").await;
+    recover(&app, true).await.unwrap();
+    let stopped = caller.run(&id).await.unwrap();
+    assert_eq!(stopped["status"], "stopped", "{stopped}");
+    assert_eq!(
+        stopped["error"],
+        "You no longer have access to this agent, so this run was stopped."
+    );
+
+    // (3) A fresh refused run waits; access comes back; the next take-back queues it with no
+    // stop text.
+    // The member is active while sending (a pending account cannot send), then turns Pending.
+    set_member(crate::access::AccountStatus::Active).await;
+    let fresh = queued(&caller, &sid).await;
+    running(&caller, &fresh, "refused-three").await;
+    set_member(crate::access::AccountStatus::Pending).await;
+    recover(&app, true).await.unwrap();
+    assert_eq!(caller.run(&fresh).await.unwrap()["status"], "queued");
+    set_member(crate::access::AccountStatus::Active).await;
+    running(&caller, &fresh, "refused-four").await;
+    recover(&app, true).await.unwrap();
+    let resumed = caller.run(&fresh).await.unwrap();
+    assert_eq!(resumed["status"], "queued", "{resumed}");
+    assert!(resumed["error"].is_null(), "{resumed}");
+}

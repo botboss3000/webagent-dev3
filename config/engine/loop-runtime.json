@@ -32,6 +32,7 @@
     "message_detach_grace_ms": 0,
     "poll_interval_ms": 300,
     "recovery_interval_ms": 10000,
+    "refused_run_expiry_seconds": 86400,
     "slot_reconcile_seconds": 30,
     "step_parallelism": 1,
     "writer_batch": 500,
