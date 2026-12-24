@@ -18,12 +18,44 @@ function row(label, value = '', onPress = null) {
 
 const runUrl = (message, run, tail) => `/sessions/${encodeURIComponent(message.session_id || run.session_id)}/runs/${encodeURIComponent(run.id)}/${tail}`;
 
+// The optional note on a report just filed: the person's own words, sent only on Add note.
+function noteForm(message, run, ctx) {
+  const form = make('form', 'bubble-more-note', '');
+  const field = make('textarea', 'bubble-more-note-field', '');
+  Object.assign(field, { rows: 2, maxLength: 1000, placeholder: 'Add a note (optional)' });
+  field.setAttribute('aria-label', 'Note for this report');
+  // The panel keeps presses from moving focus; this field needs it.
+  field.addEventListener('mousedown', (event) => event.stopPropagation());
+  const send = make('button', 'bubble-more-note-send', 'Add note');
+  send.type = 'submit';
+  send.disabled = true;
+  const status = make('span', 'bubble-more-value', '');
+  status.setAttribute('role', 'status');
+  field.addEventListener('input', () => { send.disabled = !field.value.trim(); });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    send.disabled = field.disabled = true;
+    status.textContent = '';
+    try {
+      await ctx.request(runUrl(message, run, 'report'), 'POST', { note: field.value.trim() });
+      form.replaceChildren(status);
+      status.textContent = 'Note added';
+    } catch (error) {
+      send.disabled = field.disabled = false;
+      status.textContent = error.message || 'The note was not added. Try again.';
+    }
+  });
+  form.append(field, send, status);
+  return form;
+}
+
 async function report(button, label, message, run, ctx) {
   button.disabled = true;
   label.textContent = 'Reporting…';
   try {
     const filed = await ctx.request(runUrl(message, run, 'report'), 'POST', {});
     label.textContent = filed.already_sent ? 'Already reported' : `Reported as #${filed.entry}`;
+    button.after(noteForm(message, run, ctx));
   } catch (error) {
     button.disabled = false;
     label.textContent = 'Report failed: press to retry';

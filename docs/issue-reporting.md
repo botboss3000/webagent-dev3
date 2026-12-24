@@ -183,10 +183,12 @@ and `evidence`, an `improvement` needs `proposed_change` and `benefit`, a `frict
 `crates/modules/issue_reporting/host/api.rs`). It needs no consent card: the person files it
 themselves, and it holds only ids, the run's status and its public error text, never message text.
 - App administrators always have it; others need the agent's report control, which starts at Operator
-  (`docs/web-chat-config.md`, "Controls per member level"). Guests are refused, and the route is not
-  open to a website chat's sign-in.
+  (`docs/web-chat-config.md`, "Controls per member level"). Guests are refused. A website
+  chat's sign-in may use it when the person's level has the control, as in the app.
 - The same error adds to its existing entry. The answer is `{entry, created}`; a second press on the
   same run answers `already_sent`. It counts toward the daily limit above.
+- The row then offers an optional note (up to 1,000 characters). The same route with `{note}` adds it
+  as a comment to the report that person filed for the run, and counts as one more write.
 
 ## Intake and relations
 

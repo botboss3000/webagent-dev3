@@ -37,3 +37,8 @@
 /* An administrator's debugging rows: long, so the menu scrolls. */
 .bubble-more-popover { max-height: min(70vh, 520px); overflow-y: auto; }
 .bubble-more-diagnostics { max-height: 240px; margin: 4px 8px; padding: 8px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The optional note under a report just filed. 16px keeps a phone from zooming into the field. */
+.bubble-more-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 10px 8px; }
+.bubble-more-note-field { flex: 1 1 100%; box-sizing: border-box; min-height: 56px; padding: 8px; resize: vertical; border: 1px solid var(--border); border-radius: var(--ap-radius-inner, 8px); background: transparent; color: var(--fg-1); font: inherit; font-size: 16px; }
+.bubble-more-note-send { min-height: 36px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-tint); color: var(--fg-1); font: inherit; font-size: 13px; cursor: pointer; }
+.bubble-more-note-send:disabled { opacity: .5; cursor: default; }

@@ -435,11 +435,11 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         .iter()
         .filter(|route| !route.widget.is_empty())
         .collect();
-    // 41: the chat actions a level may hold (user decision 2026-12-23), checked per level in
+    // 42: Report an issue follows the member level too (the same decision). Before it 41: the chat actions a level may hold (user decision 2026-12-23), checked per level in
     // embed::website_action. Before that 34: a person answers their own "Send this issue report?" card in the widget too.
     assert_eq!(
         allowed.len(),
-        41,
+        42,
         "a change to the widget allowlist needs a decision"
     );
     for route in allowed {

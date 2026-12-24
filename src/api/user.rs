@@ -524,17 +524,20 @@ async fn issue_report_answer(
         Err(error) => error.into_response(),
     }
 }
-/// "Report an issue" on a message: files its run in one press.
+/// "Report an issue" on a message: files its run in one press; `{note}` adds the person's words to
+/// the report they filed.
 async fn run_report(
     Extension(app): Extension<App>,
     Extension(identity): Extension<Value>,
     Path((sid, rid)): Path<(String, String)>,
+    Json(body): Json<Value>,
 ) -> Response {
     let result: Result<Value, crate::ApiError> = async {
         let app = session_app(app, &sid).await?;
         guard_access(&app, false, false)?;
         crate::chat_config::require(&app, Action::Report).await?;
-        crate::api::issues_admin::report_run(&app, &identity, &sid, &rid).await
+        let note = body["note"].as_str();
+        crate::api::issues_admin::report_run(&app, &identity, &sid, &rid, note).await
     }
     .await;
     match result {

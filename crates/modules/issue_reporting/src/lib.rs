@@ -125,6 +125,8 @@ pub const FEATURE_LIMIT: usize = 120;
 pub const SIGNATURE_LIMIT: usize = 200;
 /// Longest accepted comment, in bytes.
 pub const COMMENT_LIMIT: usize = 8 * 1024;
+/// Longest note a person adds to a report they filed with one press, in characters.
+pub const REPORT_NOTE_LIMIT: usize = 1000;
 /// Longest stored copy of a revised field's previous text, so a revision trail with several
 /// large fields still fits the one comment that keeps it.
 const REVISE_EXCERPT_LIMIT: usize = 3_600;
@@ -1201,6 +1203,35 @@ impl Issues {
             return Ok(Some(json!({"created": false, "already_sent": true})));
         }
         self.submit_with(args, sid, user, meta).await
+    }
+
+    /// Adds `note` to the entry `user` filed as `item`, as a comment; the same note twice is kept
+    /// once. `false` when they filed no such report.
+    pub async fn note_sent(&self, item: &str, note: &str, user: &str) -> Result<bool> {
+        let Some(entry) = sqlx::query_scalar::<_, i64>(
+            "SELECT entry_id FROM occurrences WHERE json_extract(meta,'$.consent_item')=? AND created_by=? LIMIT 1",
+        )
+        .bind(item)
+        .bind(user)
+        .fetch_optional(&self.pool)
+        .await?
+        else {
+            return Ok(false);
+        };
+        // The label keeps a note from reading as one of the app's own, which the daily limit skips.
+        let note = format!("Reporter's note: {}", note.trim());
+        let kept = sqlx::query_scalar::<_, i64>(
+            "SELECT 1 FROM comments WHERE entry_id=? AND created_by=? AND body=? LIMIT 1",
+        )
+        .bind(entry)
+        .bind(user)
+        .bind(&note)
+        .fetch_optional(&self.pool)
+        .await?;
+        if kept.is_none() {
+            self.comment(entry, &note, user).await?;
+        }
+        Ok(true)
     }
 
     /// Whether waiting report `item` was already filed.
@@ -3187,6 +3218,36 @@ mod tests {
 
     fn only_entry(value: &Value) -> i64 {
         value["entry"].as_i64().unwrap()
+    }
+
+    #[tokio::test]
+    /// A note joins only the report its writer filed, once, and counts toward their day.
+    async fn a_note_joins_its_own_report_once() {
+        let (_root, issues) = tracker().await;
+        let args = submission("bug", "Reported run (failed) r1", "Chat");
+        let meta = json!({"written_at": 1_000, "run_id": "r1", "consent_item": "report:r1:mia"});
+        assert!(!issues
+            .note_sent("report:r1:mia", "early", "mia")
+            .await
+            .unwrap());
+        issues.submit_sent(&args, "s1", "mia", &meta).await.unwrap();
+        for _ in 0..2 {
+            let words = "Came back. It was empty";
+            assert!(issues
+                .note_sent("report:r1:mia", words, "mia")
+                .await
+                .unwrap());
+        }
+        assert!(!issues
+            .note_sent("report:r1:mia", "not mine", "leo")
+            .await
+            .unwrap());
+        let notes: Vec<String> = sqlx::query_scalar("SELECT body FROM comments")
+            .fetch_all(&issues.pool)
+            .await
+            .unwrap();
+        assert_eq!(notes, ["Reporter's note: Came back. It was empty"]);
+        assert_eq!(issues.writes_since("mia", 0).await.unwrap(), 2);
     }
 
     #[tokio::test]

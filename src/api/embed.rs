@@ -1404,6 +1404,7 @@ async fn website_action(
         ("POST", ["fork"]) => vec![Action::Fork],
         ("POST", ["compact"]) => vec![Action::Context],
         ("POST", ["actions", _, "resolve"]) => vec![Action::Actions],
+        ("POST", ["runs", _, "report"]) => vec![Action::Report],
         ("GET", ["tree"]) => vec![Action::SubAgents],
         ("PATCH", []) => {
             let bytes = axum::body::to_bytes(std::mem::take(request.body_mut()), 64 * 1024)
@@ -3653,6 +3654,7 @@ mod shared_scope_tests {
             ("POST", "/fork", json!({})),
             ("GET", "/tree", json!({})),
             ("POST", "/compact", json!({"client_request_id":"three"})),
+            ("POST", "/runs/any/report", json!({})),
             ("DELETE", "", json!({})),
         ] {
             let (status, body) = call(&first, method, format!("{path}{tail}"), body).await;
@@ -3755,10 +3757,10 @@ mod shared_scope_tests {
                     .map(move |method| (method.to_owned(), concrete(route.path)))
             })
             .collect();
-        // 46: the chat actions a member level may hold (user decision 2026-12-23), checked per
+        // 47: Report an issue follows the level too. Before it 46: the chat actions a member level may hold (user decision 2026-12-23), checked per
         // level in `website_action`. Before them 38: a signed-in person answers their own issue
         // report card in the widget; the handler refuses guests.
-        assert_eq!(listed.len(), 46);
+        assert_eq!(listed.len(), 47);
         // The widget opens its visitor's Main Chat with its own agent only.
         assert_eq!(
             call("POST", "/api/v3/models/agents/other-agent/main-chat/open")

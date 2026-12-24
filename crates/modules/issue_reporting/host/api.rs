@@ -119,12 +119,14 @@ async fn answer_allowed(app: &App, actor: &str, sid: &str) -> bool {
 
 /// Files one run as a bug from the chat's "Report an issue" button (docs/issue-reporting.md): its
 /// ids, status and public error text, never message text. The same error adds to its entry.
-/// Answers `{entry, created}`; a second press on the same run answers `already_sent`.
+/// Answers `{entry, created}`; a second press on the same run answers `already_sent`. With `note`
+/// it adds those words to the report this person already filed for the run, and answers `{noted}`.
 pub(crate) async fn report_run(
     app: &App,
     identity: &Value,
     sid: &str,
     rid: &str,
+    note: Option<&str>,
 ) -> Result<Value, ApiError> {
     use issues::consent;
     let actor = crate::shared_chat::actor(app).to_owned();
@@ -160,6 +162,32 @@ pub(crate) async fn report_run(
             consent::limit_sentence(limit, now),
         ));
     }
+    let item = format!("report:{rid}:{actor}");
+    if let Some(note) = note {
+        let mut words = webagent_issue_reporting::WriteArgs {
+            note: Some(note.to_owned()),
+            ..Default::default()
+        };
+        webagent_issue_reporting::strip_invisible(&mut words);
+        let note = words.note.unwrap_or_default();
+        let length = note.trim().chars().count();
+        if length == 0 || length > webagent_issue_reporting::REPORT_NOTE_LIMIT {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Write a note of up to {} characters.",
+                    webagent_issue_reporting::REPORT_NOTE_LIMIT
+                ),
+            ));
+        }
+        if !tracker.note_sent(&item, &note, &actor).await? {
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                "Report the message first, then add a note.".into(),
+            ));
+        }
+        return Ok(serde_json::json!({"noted": true}));
+    }
     let status = run["status"].as_str().unwrap_or("unknown");
     let error = run["error"]
         .as_str()
@@ -187,7 +215,6 @@ pub(crate) async fn report_run(
         error_signature: Some(error.map_or_else(|| format!("reported run {rid}"), Into::into)),
         ..Default::default()
     };
-    let item = format!("report:{rid}:{actor}");
     let filed = tracker
         .submit_sent(
             &args,
