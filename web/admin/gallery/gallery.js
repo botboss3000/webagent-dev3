@@ -285,14 +285,14 @@ const SPECIMENS = {
     const heading = document.createElement('p');
     heading.className = 'card-note';
     heading.textContent = 'createConfigForm: one form whose options are live below.';
-    const options = { showDirty: true, hover: true, plain: false };
+    const options = { showDirty: true, showSaved: true, hover: true, plain: false };
     const switches = document.createElement('div');
     switches.className = 'g-row g-config-options';
     const demo = document.createElement('div');
     demo.className = 'g-config-demo';
     const drawForm = () => {
       demo.replaceChildren();
-      const form = rows.createConfigForm(demo, { onSave: saved, onReset: saved, resetLabel: 'Reset', showDirty: options.showDirty });
+      const form = rows.createConfigForm(demo, { onSave: saved, onReset: saved, resetLabel: 'Reset', showDirty: options.showDirty, showSaved: options.showSaved });
       const formList = rows.createConfigList(demo, { label: 'Rows in a form', plain: options.plain });
       rows.createTextRow(formList, { title: 'Display name', value: 'WebAgent', key: 'name', form, hover: options.hover });
       rows.createToggleRow(formList, { title: 'Show tool calls', value: false, key: 'tools', form, hover: options.hover });
@@ -306,6 +306,7 @@ const SPECIMENS = {
       switches.append(control.element);
     };
     optionSwitch('showDirty', 'Show “Unsaved changes”', () => options.showDirty, value => { options.showDirty = value; });
+    optionSwitch('showSaved', 'Show “Saving…” and “Saved”', () => options.showSaved, value => { options.showSaved = value; });
     optionSwitch('hover', 'Highlight rows on hover', () => options.hover, value => { options.hover = value; });
     optionSwitch('bordered', 'Bordered list', () => !options.plain, value => { options.plain = !value; });
     drawForm();

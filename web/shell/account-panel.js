@@ -115,7 +115,7 @@ function sidebarSignIn() {
   const list = createConfigList(box, { label: 'Sign in', plain: true });
   let register = false;
   // The shared config form: its one button signs in (or creates the account) with the rows' values.
-  const form = createConfigForm(box, { saveLabel: 'Sign in', showDirty: false, onSave: submit });
+  const form = createConfigForm(box, { saveLabel: 'Sign in', showDirty: false, showSaved: false, onSave: submit });
   const username = createTextRow(list, { title: 'Username', stacked: true, hover: false, key: 'username', form });
   const name = createTextRow(list, { title: 'Display name', stacked: true, hover: false, key: 'display_name', form });
   const password = createTextRow(list, { title: 'Password', stacked: true, hover: false, key: 'password', form });
@@ -201,7 +201,9 @@ function sidebarSignIn() {
       }
       if (result.second_factor) {
         const { secondStep } = await import('./sign-in/email-link.js');
-        if (await secondStep(result.step, result.methods)) window.location.reload();
+        // An error keeps the button ready, so Back from the second step can be tried again.
+        if (!(await secondStep(result.step, result.methods))) throw Error('Sign-in was not finished. Please try again.');
+        window.location.reload();
         return;
       }
       if (result.pending_approval) {

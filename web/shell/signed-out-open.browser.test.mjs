@@ -271,6 +271,11 @@ test('a password sign-in finishes with a passkey as the second step', LIMIT, asy
   await inputs.nth(0).fill('passkey-owner');
   await inputs.nth(1).fill('fixture-words');
   await form.locator('.cfr-form-bar .ac-btn-primary').click();
+  // Back from the second step: the form never says Saved, and Sign in can be pressed again.
+  await page.getByRole('button', { name: 'Back' }).click();
+  await form.getByText('Sign-in was not finished. Please try again.').waitFor();
+  assert.equal(await form.getByText(/Saved|Saving/).count(), 0, 'no saved text on a sign-in');
+  await form.locator('.cfr-form-bar .ac-btn-primary').click();
   await page.getByRole('button', { name: 'Use your passkey' }).click();
   await new Promise((resolve) => { const started = Date.now(); const poll = () => (secondSteps.length || Date.now() - started > 8000 ? resolve() : setTimeout(poll, 50)); poll(); });
   assert.equal(secondSteps.length, 1, 'the passkey answered the second step');

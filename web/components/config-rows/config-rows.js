@@ -271,8 +271,9 @@ export function createActionRow(list, {title, hint, tip, hover = true, actions =
 
 /** A form: rows that save together with one Save button, plus Reset and an optional unsaved-changes note.
  *  onSave(values) and onReset() return promises; values maps each row key to its draft.
- *  showDirty=false hides only the neutral note; Saving, Saved and errors still show. */
-export function createConfigForm(host, {onSave, onReset, saveLabel = 'Save', resetLabel = '', showDirty = true} = {}) {
+ *  showDirty=false hides only the neutral note; Saving, Saved and errors still show.
+ *  showSaved=false hides Saving and Saved, for a form that does not save (sign-in); errors still show. */
+export function createConfigForm(host, {onSave, onReset, saveLabel = 'Save', resetLabel = '', showDirty = true, showSaved = true} = {}) {
   const values = new Map();
   const savedValues = new Map();
   const bar = node('div', 'cfr-form-bar');
@@ -308,12 +309,13 @@ export function createConfigForm(host, {onSave, onReset, saveLabel = 'Save', res
   };
   save.addEventListener('click', async event => {
     requestTouchVibration(event);
+    paint(showSaved ? 'Saving…' : '');
+    // After paint, which enables the button for unsaved values: one press sends once.
     save.disabled = true;
-    paint('Saving…', '');
     try {
       await onSave?.(form.values());
       for (const [key, value] of values) savedValues.set(key, value);
-      paint('Saved', '');
+      paint(showSaved ? 'Saved' : '');
     } catch (failure) {
       paint(failure?.message || 'Not saved', 'error');
       save.disabled = false;

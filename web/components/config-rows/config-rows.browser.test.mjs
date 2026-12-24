@@ -114,6 +114,26 @@ try{
   assert.deepEqual(await page.evaluate(()=>formSaves.at(-1)),{flag:true,label:'y'});
   assert.equal(await page.locator('.cfr-form-state').textContent(),'Saved');
 
+  // showSaved:false: one press sends once and shows no Saving or Saved text; an error still shows.
+  await page.evaluate(async()=>{
+   const rows=await import('/web/components/config-rows/config-rows.js');
+   const host=document.getElementById('host');host.replaceChildren();
+   window.quietSaves=0;window.quietFail=false;window.quietStates=[];
+   const list=rows.createConfigList(host,{label:'Quiet form'});
+   const form=rows.createConfigForm(host,{showDirty:false,showSaved:false,onSave:async()=>{
+     quietSaves++;await new Promise(r=>setTimeout(r,80));if(quietFail)throw Error('Refused');}});
+   rows.createTextRow(list,{title:'Quiet field',value:'',key:'quiet',form});form.attach();
+   const state=host.querySelector('.cfr-form-state');
+   new MutationObserver(records=>{for(const record of records)for(const added of record.addedNodes)quietStates.push(added.textContent);}).observe(state,{childList:true});
+  });
+  await page.fill('input[aria-label="Quiet field"]','a');
+  await page.evaluate(()=>{const save=document.querySelector('#host .cfr-form-bar .ac-btn-primary');save.click();save.click();});
+  await page.waitForTimeout(200);
+  assert.deepEqual(await page.evaluate(()=>[quietSaves,quietStates.filter(Boolean)]),[1,[]],'one save, no saved text');
+  await page.evaluate(()=>{quietFail=true;});
+  await page.fill('input[aria-label="Quiet field"]','b');
+  await page.click('#host .cfr-form-bar .ac-btn-primary');
+  await page.waitForFunction(()=>document.querySelector('#host .cfr-form-state').textContent==='Refused');
   // Form options: hide the dirty note while keeping Saving, Saved and errors; plain rows with no list frame; optional row hover.
   await page.evaluate(async()=>{
    const rows=await import('/web/components/config-rows/config-rows.js');

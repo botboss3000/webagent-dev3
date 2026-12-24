@@ -94,8 +94,8 @@ test('the gallery lists exactly the component folders on disk', async () => {
       // The config-rows specimen shows one live form whose options are toggled by the switches above it.
       const configCard = page.locator('.gallery-card[data-component="config-rows"]');
       await configCard.locator('.g-config-demo .ac-list').waitFor();
-      assert.equal(await configCard.locator('.g-config-option').count(), 3, `three form option switches at ${width}px`);
-      for (const key of ['showDirty', 'hover', 'bordered']) {
+      assert.equal(await configCard.locator('.g-config-option').count(), 4, `four form option switches at ${width}px`);
+      for (const key of ['showDirty', 'showSaved', 'hover', 'bordered']) {
         assert.equal(await configCard.locator(`.g-config-option[data-option="${key}"] input`).isChecked(), true, `${key} starts on`);
       }
       assert.equal(await configCard.locator('.g-config-demo .ac-list').count(), 1, 'the demo form starts as a bordered list');
@@ -109,6 +109,12 @@ test('the gallery lists exactly the component folders on disk', async () => {
       await demoInput.fill('Changed again');
       assert.equal(await configCard.locator('.g-config-demo .cfr-form-state').textContent(), '', 'the dirty note can be hidden');
       assert.equal(await configCard.locator('.g-config-demo .cfr-form-bar .ac-btn-primary').isDisabled(), false, 'Save stays ready with the dirty note hidden');
+      await configCard.locator('.g-config-option[data-option="showSaved"]').click();
+      await demoInput.fill('Changed once more');
+      const demoSave = configCard.locator('.g-config-demo .cfr-form-bar .ac-btn-primary');
+      await demoSave.click();
+      await page.waitForFunction((button) => button.disabled, await demoSave.elementHandle());
+      assert.equal(await configCard.locator('.g-config-demo .cfr-form-state').textContent(), '', 'the saved text can be hidden');
       await configCard.locator('.g-config-option[data-option="bordered"]').click();
       assert.equal(await configCard.locator('.g-config-demo .cfr-stage').count(), 1, 'the form rows move onto a plain stage');
       assert.equal(await configCard.locator('.g-config-demo .ac-list').count(), 0, 'the bordered list is gone');
