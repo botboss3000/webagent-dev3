@@ -1153,7 +1153,7 @@ async fn change_session_mode_authorized(
     tool: Option<ModeCall<'_>>,
     human_confirmed: bool,
 ) -> Api {
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     if app.store.get(&key("session", &id)).await?.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
     }
@@ -1299,6 +1299,8 @@ async fn change_session_mode_authorized(
     app.store
         .atomic_docs_event(docs, &id, "session_mode_changed", &next)
         .await?;
+    // Closing the chat's resources can wait for the tool worker (#644).
+    drop(guard);
     // A mode change keeps admitted builds: the lease watcher revokes one only if its
     // build permission or deploy gate actually changed.
     phase3_api::stop_session_resources(&app, &id, true).await?;
@@ -1388,7 +1390,6 @@ pub(crate) async fn delete_session_api(
 }
 async fn delete_one(app: App, id: String, body: crate::store::session::SessionLifecycle) -> Api {
     use crate::store::session::SessionPatchOutcome;
-    let _guard = app.gate.lock().await;
     let validation = crate::store::session::SessionPatch {
         client_request_id: body.client_request_id.clone(),
         expected_revision: body.expected_revision,
@@ -1410,7 +1411,13 @@ async fn delete_one(app: App, id: String, body: crate::store::session::SessionLi
         crate::api::voice::drop_dictation(&app, &id).await;
         crate::phase3_api::stop_session_runs(&app, &id).await?;
     }
-    match app.store.delete_session(&id, &body).await? {
+    // The gate is held only for the deletion, which checks again that the chat is archived and
+    // unchanged: what surrounds it can wait seconds for the tool worker (#644).
+    let deleted = {
+        let _guard = app.gate.lock().await;
+        app.store.delete_session(&id, &body).await?
+    };
+    match deleted {
         SessionPatchOutcome::Saved(value) => {
             crate::phase3_api::purge_browser_folder(&app, &id).await;
             Ok(Json(value))
@@ -1465,6 +1472,48 @@ async fn lifecycle_session_api(
 #[cfg(test)]
 mod session_list_page_tests {
     use super::*;
+    /// #644: deleting a chat whose resources a stuck tool worker keeps open leaves the app-wide
+    /// gate free for every other write.
+    #[tokio::test]
+    async fn deleting_a_chat_frees_the_gate_while_a_worker_is_stuck() {
+        let wait = std::time::Duration::from_secs;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::uuid();
+        app.store
+            .put(
+                &key("session", &sid),
+                &json!({"id":sid,"agent_id":"shared_default","status":"archived","metadata_revision":1}),
+            )
+            .await
+            .unwrap();
+        // Takes the call and never answers it.
+        let worker = tokio::net::UnixListener::bind(&app.tool_socket).unwrap();
+        let deleting = tokio::spawn(delete_one(
+            app.clone(),
+            sid.clone(),
+            crate::store::session::SessionLifecycle {
+                client_request_id: "stuck-delete".into(),
+                expected_revision: 1,
+            },
+        ));
+        let _held = tokio::time::timeout(wait(30), worker.accept())
+            .await
+            .expect("the chat's resources are being closed")
+            .unwrap();
+        drop(
+            tokio::time::timeout(wait(3), app.gate.lock())
+                .await
+                .expect("other writes go on"),
+        );
+        // The worker did not confirm, so the archived chat stays for another try.
+        assert!(tokio::time::timeout(wait(60), deleting)
+            .await
+            .expect("the deletion ends")
+            .unwrap()
+            .is_err());
+        let kept = app.store.get(&key("session", &sid)).await.unwrap().unwrap();
+        assert_eq!(kept["status"], "archived");
+    }
     // Pages follow Main Chat, then pins, then the newest activity; the agent filter and run
     // status come from the batched reads.
     #[tokio::test]

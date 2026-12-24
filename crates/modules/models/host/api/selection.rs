@@ -218,7 +218,7 @@ async fn member_set(
     Path(id): Path<String>,
     Json(body): Json<MemberUpdate>,
 ) -> Api {
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     authority(&app, &identity, &id, true).await?;
     let result = app
         .store
@@ -234,6 +234,7 @@ async fn member_set(
         .map_err(|_| {
             crate::conflict("Membership update rejected: check authority, account and revision")
         })?;
+    drop(guard);
     // MEMBERSHIP-REVOCATION: stop queued and waiting work now; a running call finishes and the
     // next model call or tool call is refused by its live access check.
     crate::phase3_api::stop_user_runs(

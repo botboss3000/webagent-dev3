@@ -1947,7 +1947,6 @@ async fn ability_revocation_keeps_parallel_write_outcomes_uncertain() {
     run["batch"] = json!([{"state":"executing","pending":{"name":"file_write","call_id":"write"}},
         {"state":"executing","pending":{"name":"file_read","call_id":"read"}}]);
     app.save(&mut run).await.unwrap();
-    let _guard = app.gate.lock().await;
     phase3_api::stop_agent_runs(&app, "shared_default", "test change")
         .await
         .unwrap();

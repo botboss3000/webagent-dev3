@@ -21,9 +21,8 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
 pub use webagent_app_runs::{
-    administrator, purge_browser_folder, stop_agent_runs, stop_agent_runs_of,
-    stop_session_resources, stop_session_runs, stop_tier_runs, stop_user_runs,
-    sweep_browser_folders,
+    administrator, purge_browser_folder, stop_agent_runs, stop_runs_now, stop_session_resources,
+    stop_session_runs, stop_tier_runs, stop_user_runs, stop_users_runs, sweep_browser_folders,
 };
 use webagent_notifications_host_storage::UserNotices;
 
@@ -78,7 +77,7 @@ pub async fn change_account(
         )
         .map_err(|error| invalid(&error.to_string()))?;
     }
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     let before = app
         .store
         .account_by_id(&id)
@@ -103,6 +102,7 @@ pub async fn change_account(
         principal.tier_id == crate::access::ADMINISTRATOR_TIER
             && body.tier_id != crate::access::ADMINISTRATOR_TIER
     });
+    drop(guard);
     if body.status != crate::access::AccountStatus::Active || removes_administrator {
         stop_user_runs(
             &app,
@@ -296,7 +296,7 @@ async fn tier_order(
     Json(body): Json<TierOrder>,
 ) -> Api {
     administrator(&app, &identity).await?;
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     {
         let _lock = app.store.access_repository().policy_lock()?;
         let mut policy = app.store.read_access_policy()?;
@@ -327,9 +327,9 @@ async fn tier_order(
             .ok_or_else(|| invalid("Policy revision overflow"))?);
         app.store.access_repository().write_access_policy(&policy)?;
     }
-    for user in app.store.all_user_ids().await? {
-        stop_user_runs(&app, &user, None, "the account tier order changed").await?;
-    }
+    drop(guard);
+    let users = app.store.all_user_ids().await?;
+    stop_users_runs(&app, &users, "the account tier order changed").await?;
     Ok(Json(json!({"saved":true})))
 }
 async fn change_tier(
@@ -342,12 +342,13 @@ async fn change_tier(
     if id != body.tier.id {
         return Err(invalid("Tier ID does not match route"));
     }
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     let tier = app
         .store
         .save_entitlement_tier(body.tier, body.expected_revision)
         .await
         .map_err(|_| stale("Tier update rejected; reload the tier and grants"))?;
+    drop(guard);
     stop_tier_runs(&app, &id).await?;
     Ok(Json(json!({"tier":tier})))
 }
@@ -381,7 +382,7 @@ async fn change_membership(
 ) -> Api {
     administrator(&app, &identity).await?;
     agent_operator(&app, &identity, &agent_id).await?;
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     // LEGACY-MEMBERSHIP: installation oversight uses the same owner and revision checks as tenant APIs.
     let value = app
         .store
@@ -395,6 +396,7 @@ async fn change_membership(
         )
         .await
         .map_err(|_| stale("Membership update rejected; reload the account and agent"))?;
+    drop(guard);
     stop_user_runs(
         &app,
         &user_id,
@@ -560,14 +562,14 @@ async fn change_page_policy(
     administrator(&app, &identity).await?;
     crate::registration::validate_pages(&body.pages)
         .map_err(|_| invalid("Invalid page audience policy"))?;
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     let policy = app
         .store
         .save_page_policy(body.pages, body.expected_revision)
         .map_err(|_| stale("Policy changed; reload before saving"))?;
-    for id in app.store.all_user_ids().await? {
-        stop_user_runs(&app, &id, None, "the page access policy changed").await?;
-    }
+    drop(guard);
+    let users = app.store.all_user_ids().await?;
+    stop_users_runs(&app, &users, "the page access policy changed").await?;
     app.store
         .event(
             "",

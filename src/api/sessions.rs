@@ -375,7 +375,7 @@ pub(crate) async fn session_ability_set(
     if !matches!(body.state.as_str(), "active" | "suppressed" | "default") {
         return Err(bad("Invalid session ability state"));
     }
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     if app.store.get(&key("session", &id)).await?.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
     }
@@ -414,6 +414,7 @@ pub(crate) async fn session_ability_set(
     };
     if unchanged {
         if desired == "suppressed" {
+            drop(guard);
             phase3_api::stop_session_runs(&app, &id).await?;
         }
         return Ok(Json(state));

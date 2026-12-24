@@ -152,6 +152,11 @@ impl Access for Fixture {
     async fn leave(&self, _agent: &str) -> Result<()> {
         Ok(())
     }
+    async fn stop_own_runs(&self, _agent: &str) -> Result<()> {
+        // Waits for ever when the caller holds the gate.
+        drop(self.gate.lock().await);
+        Ok(())
+    }
 }
 impl Effects for Fixture {
     async fn seed_model(&self, _owner: &str, _agent: &str) -> Result<bool> {

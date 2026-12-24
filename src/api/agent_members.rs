@@ -124,7 +124,7 @@ async fn update(
     Path(id): Path<String>,
     Json(body): Json<MemberUpdate>,
 ) -> Api {
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     let store = operator(&app, &identity, &id).await?;
     let member = store
         .access_repository()
@@ -144,6 +144,7 @@ async fn update(
         let approved = !body.blocked && body.level_id.is_some();
         notify_access_decision(&app, &id, &body.user_id, approved).await?;
     }
+    drop(guard);
     crate::phase3_api::stop_user_runs(
         &app,
         &body.user_id,
@@ -860,6 +861,144 @@ mod reassignment_tests {
         record_turn(&app, agent, "replayed").await.unwrap();
         let admin = app.store.for_user("admin").await.unwrap();
         assert_eq!(turns_since(&admin, agent, 0).await.unwrap(), 1);
+    }
+    /// #644: a change for many accounts stops what they started before it, not what a still
+    /// allowed account starts while the others' chats are being closed.
+    #[tokio::test]
+    async fn work_started_after_a_change_goes_on() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let mut runs = Vec::new();
+        for age in [60, 0] {
+            let sid = crate::runtime_tests::conversation(&app).await;
+            let id = crate::runtime_tests::queued(&app, &sid).await;
+            let mut run = app.run(&id).await.unwrap();
+            run["created_at"] = json!(crate::now() - age);
+            app.save(&mut run).await.unwrap();
+            runs.push(id);
+        }
+        let never = || std::future::ready(false);
+        let changed_at = crate::now() - 30;
+        crate::phase3_api::stop_runs_now(&app, "admin", None, "test", true, changed_at, never)
+            .await
+            .unwrap();
+        assert_eq!(app.run(&runs[0]).await.unwrap()["status"], "stopped");
+        assert_eq!(app.run(&runs[1]).await.unwrap()["status"], "queued");
+    }
+    /// #644: a message sent right after rights were withdrawn does not keep the chat's older
+    /// browser sign-in, host job or terminals open.
+    #[tokio::test]
+    async fn newer_work_does_not_keep_old_chat_resources_open() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let run = crate::runtime_tests::queued(&app, &sid).await;
+        let browser = format!("administrator_browser:{sid}");
+        app.store.put(&browser, &json!({})).await.unwrap();
+        let worker = tokio::net::UnixListener::bind(&app.tool_socket).unwrap();
+        // The change is older than the chat's only run.
+        let changed_at = crate::now() - 30;
+        let stopping = tokio::spawn({
+            let app = app.clone();
+            async move {
+                let never = || std::future::ready(false);
+                crate::phase3_api::stop_runs_now(
+                    &app, "admin", None, "test", false, changed_at, never,
+                )
+                .await
+            }
+        });
+        let asked = tokio::time::timeout(std::time::Duration::from_secs(30), worker.accept())
+            .await
+            .expect("the tool worker is asked to close the chat's terminals")
+            .unwrap();
+        assert!(app.store.get(&browser).await.unwrap().is_none());
+        drop((asked, worker));
+        // Nobody confirmed the shutdown, and that is reported.
+        assert!(stopping.await.unwrap().is_err());
+        assert_eq!(app.run(&run).await.unwrap()["status"], "queued");
+    }
+    /// #644: access is withdrawn first and the app-wide gate is free while a stuck tool worker
+    /// keeps a chat of the member from closing: other writes go on, and nothing of the member
+    /// starts again in that gap.
+    #[tokio::test]
+    async fn blocking_a_member_withdraws_access_first_and_frees_the_gate() {
+        let wait = std::time::Duration::from_secs;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let agent = "shared_default";
+        let account = app
+            .store
+            .create_user_account("blocked-member", "fixture-password-hash")
+            .await
+            .unwrap();
+        let user = account["user_id"].as_str().unwrap().to_owned();
+        app.store
+            .update_account_access(
+                &user,
+                1,
+                crate::access::AccountStatus::Active,
+                app.store.full_user_tier().await,
+            )
+            .await
+            .unwrap();
+        let member = app
+            .store
+            .assign_agent_membership(
+                "admin",
+                &user,
+                agent,
+                crate::access::Relationship::Member,
+                false,
+                0,
+            )
+            .await
+            .unwrap();
+        let mut caller = app.clone();
+        caller.store = app.store.for_user(&user).await.unwrap();
+        let sid = crate::runtime_tests::conversation(&caller).await;
+        let run = crate::runtime_tests::queued(&caller, &sid).await;
+        // Takes the call and never answers it.
+        let worker = tokio::net::UnixListener::bind(&app.tool_socket).unwrap();
+        let blocking = tokio::spawn(update(
+            State(app.clone()),
+            Extension(json!({"_user_id":"admin"})),
+            Path(agent.into()),
+            Json(MemberUpdate {
+                user_id: user.clone(),
+                level_id: None,
+                blocked: true,
+                expected_revision: member["revision"].as_u64().unwrap(),
+            }),
+        ));
+        let _held = tokio::time::timeout(wait(30), worker.accept())
+            .await
+            .expect("the member's chat is being closed")
+            .unwrap();
+        drop(
+            tokio::time::timeout(wait(3), app.gate.lock())
+                .await
+                .expect("other writes go on"),
+        );
+        assert_eq!(caller.run(&run).await.unwrap()["status"], "stopped");
+        let refused = tokio::time::timeout(
+            wait(5),
+            crate::api::message_admission::send(
+                State(caller.clone()),
+                Path(sid.clone()),
+                Json(json!({"client_message_id":crate::uuid(),"text":"again"})),
+            ),
+        )
+        .await
+        .expect("the refusal does not wait for the stuck worker");
+        assert!(refused.is_err(), "the blocked member starts nothing new");
+        assert!(caller
+            .store
+            .runs_with_status(&["queued", "running"])
+            .await
+            .unwrap()
+            .is_empty());
+        let _ = tokio::time::timeout(wait(60), blocking)
+            .await
+            .expect("blocking ends")
+            .unwrap();
     }
     #[tokio::test]
     async fn access_requests_are_recorded_listed_and_resolved_by_an_operator_decision() {

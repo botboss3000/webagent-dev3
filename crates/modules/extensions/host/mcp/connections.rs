@@ -344,7 +344,7 @@ async fn save(
         return Err(crate::bad("MCP connection update cancelled"));
     }
     let _lease = resource_lease(app, agent, true, &cancel).await?;
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     authority(app, identity, agent, true).await?;
     let store = app.store.for_agent(agent).await?;
     let old: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
@@ -405,6 +405,7 @@ async fn save(
         }
         return Err(error);
     }
+    drop(guard);
     if previous.is_some() {
         crate::phase3_api::stop_agent_runs(app, agent, "this agent's MCP connection changed")
             .await?;
@@ -505,7 +506,7 @@ pub(crate) async fn remove(
 ) -> Api {
     authority(&app, &identity, &agent, true).await?;
     let _lease = resource_lease(&app, &agent, true, &CancellationToken::new()).await?;
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     let caller = authority(&app, &identity, &agent, true).await?;
     let store = app.store.for_agent(&agent).await?;
     let old: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
@@ -536,6 +537,7 @@ pub(crate) async fn remove(
     let reference = record.credential_ref.clone();
     next.connections.remove(&id);
     persist(&store, &agent, &id, &caller, &mut next, old).await?;
+    drop(guard);
     crate::phase3_api::stop_agent_runs(&app, &agent, "this agent's MCP connection was removed")
         .await?;
     if !reference.is_empty() {

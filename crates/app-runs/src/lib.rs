@@ -200,12 +200,14 @@ pub async fn sweep_browser_folders(app: App) {
 /// Stop `caller`'s active runs in `statuses` (for `agent_filter` only, when given). An
 /// in-flight or uncertain write goes to recovery instead, so its effect can be reconciled.
 /// `cause` names the change in the run's message, for example "this agent's tool permissions
-/// changed"; a stop that only withdraws approvals says so instead of blaming access.
+/// changed"; a stop that only withdraws approvals says so instead of blaming access. A run
+/// started after `changed_at` was admitted under the change and goes on.
 pub async fn stop_runs(
     caller: &App,
     agent_filter: Option<&str>,
     statuses: &[&str],
     cause: &str,
+    changed_at: u64,
 ) -> Result<(), ApiError> {
     let approvals_only = statuses == ["waiting_approval"];
     // No window: old stopped or paused runs cannot hide a live run from an access change.
@@ -216,7 +218,9 @@ pub async fn stop_runs(
         if agent_filter.is_some_and(|filter| filter != agent_id) {
             continue;
         }
-        if !statuses.contains(&run["status"].as_str().unwrap_or("failed")) {
+        if !statuses.contains(&run["status"].as_str().unwrap_or("failed"))
+            || started_after(&run, changed_at)
+        {
             continue;
         }
         if let Some(token) = caller.active.lock().await.get(id) {
@@ -255,14 +259,36 @@ pub async fn stop_runs(
     Ok(())
 }
 
-/// Called while holding App.gate after an access mutation.
+/// Withdraw `user_id`'s work after an access change. The caller has saved that change and no
+/// longer holds App.gate (#644): from the save on, only what the change still allows is admitted.
 pub async fn stop_user_runs(
     app: &App,
     user_id: &str,
     agent_filter: Option<&str>,
     cause: &str,
 ) -> Result<(), ApiError> {
-    stop_runs_now(app, user_id, agent_filter, cause, false).await
+    let (now, never) = (webagent_host_core::now(), || std::future::ready(false));
+    stop_runs_now(app, user_id, agent_filter, cause, false, now, never).await
+}
+
+/// [`stop_user_runs`] for every account in `users`; one failure does not spare the others.
+/// Work an account starts meanwhile was admitted under the saved change and goes on.
+pub async fn stop_users_runs(app: &App, users: &[String], cause: &str) -> Result<(), ApiError> {
+    let changed_at = webagent_host_core::now();
+    let mut result = Ok(());
+    for user in users {
+        let never = || std::future::ready(false);
+        if let Err(error) = stop_runs_now(app, user, None, cause, false, changed_at, never).await {
+            result = Err(error);
+        }
+    }
+    result
+}
+
+/// Whether the run was created after `changed_at` (whole seconds; a tie counts as before, so
+/// work from before a withdrawal is never spared).
+fn started_after(run: &Value, changed_at: u64) -> bool {
+    run["created_at"].as_u64().is_some_and(|at| at > changed_at)
 }
 
 /// Every status of a run that still has work.
@@ -272,33 +298,18 @@ const IN_FLIGHT: &[&str] = &["queued", "running", "waiting_approval", "waiting_e
 /// `in_flight` (a connection or credential change, whose call may be using it) running work
 /// stops too; without it (an access change) a running run finishes the call it is in and its
 /// next model call or tool call re-reads the access and is refused.
-pub async fn stop_runs_now(
+///
+/// Takes App.gate itself, only while the runs are marked and never while a chat's resources
+/// close, which can wait seconds for the host or the tool worker: the caller must not hold it.
+/// `allowed_again` is asked before the runs and before each chat, so work started after the
+/// change was taken back goes on; so does work started after `changed_at`, the time of the save.
+pub async fn stop_runs_now<F, Fut>(
     app: &App,
     user_id: &str,
     agent_filter: Option<&str>,
     cause: &str,
     in_flight: bool,
-) -> Result<(), ApiError> {
-    let mut caller = app.clone();
-    caller.store = app.store.for_user(user_id).await?;
-    let statuses: &[&str] = if in_flight {
-        IN_FLIGHT
-    } else {
-        &["queued", "waiting_approval", "waiting_external"]
-    };
-    stop_runs(&caller, agent_filter, statuses, cause).await?;
-    close_sessions(&caller, agent_filter, || std::future::ready(false)).await
-}
-
-/// Stop `user_id`'s work on `agent_id`, in flight too, for a caller that does NOT hold App.gate:
-/// the gate is taken only while the runs are marked, never while a chat's resources close, which
-/// can wait seconds for the host or the tool worker (#644). `allowed_again` is asked before the
-/// runs and before each chat, so work started after the agent was switched on again goes on.
-pub async fn stop_agent_runs_of<F, Fut>(
-    app: &App,
-    user_id: &str,
-    agent_id: &str,
-    cause: &str,
+    changed_at: u64,
     allowed_again: F,
 ) -> Result<(), ApiError>
 where
@@ -307,18 +318,26 @@ where
 {
     let mut caller = app.clone();
     caller.store = app.store.for_user(user_id).await?;
-    {
+    let statuses: &[&str] = if in_flight {
+        IN_FLIGHT
+    } else {
+        &["queued", "waiting_approval", "waiting_external"]
+    };
+    let marked = {
         let _guard = app.gate.lock().await;
         if allowed_again().await {
             return Ok(());
         }
-        stop_runs(&caller, Some(agent_id), IN_FLIGHT, cause).await?;
-    }
-    close_sessions(&caller, Some(agent_id), allowed_again).await
+        stop_runs(&caller, agent_filter, statuses, cause, changed_at).await
+    };
+    // A run that could not be marked does not keep the chats' resources open.
+    let closed = close_sessions(&caller, agent_filter, allowed_again).await;
+    marked.and(closed)
 }
 
 /// Close the resources of `caller`'s sessions (of `agent_filter` only, when given), until
-/// `allowed_again` says that their work may go on.
+/// `allowed_again` says that their work may go on. Terminals, sign-ins and host
+/// jobs may date from before the change, so they close even in a chat with newer work.
 async fn close_sessions<F, Fut>(
     caller: &App,
     agent_filter: Option<&str>,
@@ -352,11 +371,24 @@ where
     Ok(())
 }
 
-/// Called while holding App.gate after a change of the agent's connections.
+/// Stop everyone's work on the agent after a saved change of its connections; the caller no
+/// longer holds App.gate (see [`stop_runs_now`]).
 pub async fn stop_agent_runs(app: &App, agent_id: &str, cause: &str) -> Result<(), ApiError> {
+    let changed_at = webagent_host_core::now();
     let mut closure_error = None;
     for user_id in app.store.all_user_ids().await? {
-        if let Err(error) = stop_runs_now(app, &user_id, Some(agent_id), cause, true).await {
+        let never = || std::future::ready(false);
+        if let Err(error) = stop_runs_now(
+            app,
+            &user_id,
+            Some(agent_id),
+            cause,
+            true,
+            changed_at,
+            never,
+        )
+        .await
+        {
             closure_error = Some(error);
         }
     }
@@ -366,6 +398,8 @@ pub async fn stop_agent_runs(app: &App, agent_id: &str, cause: &str) -> Result<(
     Ok(())
 }
 
+/// Stop the work of the accounts on this tier or a higher one after a saved change of it; the
+/// caller no longer holds App.gate.
 pub async fn stop_tier_runs(app: &App, tier_id: &str) -> Result<(), ApiError> {
     let cause = format!("account tier \"{tier_id}\" changed");
     let policy = app.store.read_access_policy()?;
@@ -374,16 +408,9 @@ pub async fn stop_tier_runs(app: &App, tier_id: &str) -> Result<(), ApiError> {
         .iter()
         .position(|id| id == tier_id)
         .ok_or_else(|| invalid("Tier not found"))?;
-    let mut error = None;
+    let mut users = Vec::new();
     for tier in &order[index..] {
-        for user in app.store.access_repository().tier_user_ids(tier).await? {
-            if let Err(failure) = stop_user_runs(app, &user, None, &cause).await {
-                error = Some(failure);
-            }
-        }
+        users.extend(app.store.access_repository().tier_user_ids(tier).await?);
     }
-    if let Some(error) = error {
-        return Err(error);
-    }
-    Ok(())
+    stop_users_runs(app, &users, &cause).await
 }

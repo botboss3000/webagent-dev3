@@ -128,6 +128,10 @@ impl webagent_agents::service::Access for Bridge<'_> {
     async fn leave(&self, agent: &str) -> Result<()> {
         let user = self.identity["_user_id"].as_str().unwrap_or("");
         self.app.store.leave_agent(user, agent).await?;
+        Ok(())
+    }
+    async fn stop_own_runs(&self, agent: &str) -> Result<()> {
+        let user = self.identity["_user_id"].as_str().unwrap_or("");
         crate::phase3_api::stop_user_runs(
             self.app,
             user,
@@ -156,13 +160,16 @@ impl webagent_agents::service::Effects for Bridge<'_> {
         Ok(())
     }
     async fn stop_runs(&self, agent: &str) -> Result<()> {
+        let changed_at = crate::now();
         let mut failed = None;
         for user in self.app.store.all_user_ids().await? {
-            if let Err(error) = crate::phase3_api::stop_agent_runs_of(
+            if let Err(error) = crate::phase3_api::stop_runs_now(
                 self.app,
                 &user,
-                agent,
+                Some(agent),
                 "this agent was disabled, archived or deleted",
+                true,
+                changed_at,
                 || switched_on(&self.app.store, agent),
             )
             .await

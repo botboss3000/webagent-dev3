@@ -145,7 +145,7 @@ pub(crate) async fn put(
     Path((agent, id)): Path<(String, String)>,
     Json(body): Json<Body>,
 ) -> Api {
-    let _guard = app.gate.lock().await;
+    let guard = app.gate.lock().await;
     let caller = authority(&app, &identity, &agent, true).await?;
     if id.is_empty()
         || id.len() > 80
@@ -273,6 +273,7 @@ pub(crate) async fn put(
         .bind(store.seal(&json!({"actor_id":caller,"connection_id":id,"revision":next.revision,"revoked":body.revoked}))?)
         .execute(&mut *tx).await.map_err(anyhow::Error::from)?;
     tx.commit().await.map_err(anyhow::Error::from)?;
+    drop(guard);
     crate::phase3_api::stop_agent_runs(&app, &agent, "this agent's repository connections changed")
         .await?;
     Ok(Json(projection(&app, &agent, &next, &caller).await?))

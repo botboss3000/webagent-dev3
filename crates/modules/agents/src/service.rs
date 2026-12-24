@@ -27,8 +27,11 @@ pub trait Access: Sync {
         &'a self,
         agent: &'a str,
     ) -> impl Future<Output = Result<()>> + Send + 'a;
-    /// Revoke the caller's own membership and stop the caller's work with the agent.
+    /// Revoke the caller's own membership. Called under the gate.
     fn leave<'a>(&'a self, agent: &'a str) -> impl Future<Output = Result<()>> + Send + 'a;
+    /// Stop the caller's work with an agent the caller left. Called without the gate, after
+    /// [`Access::leave`] was saved.
+    fn stop_own_runs<'a>(&'a self, agent: &'a str) -> impl Future<Output = Result<()>> + Send + 'a;
 }
 /// Storage owns routing, pool lifecycle, registration, receipts and codec implementation.
 pub trait Storage: RecordCodec {
@@ -248,8 +251,11 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
         if self.access.authority(agent, false).await?["owner_id"] == caller.user_id.as_str() {
             return self.set_archived(agent, expected, true).await;
         }
-        let _guard = self.gate.lock().await;
-        self.access.leave(agent).await?;
+        {
+            let _guard = self.gate.lock().await;
+            self.access.leave(agent).await?;
+        }
+        self.access.stop_own_runs(agent).await?;
         Ok(json!({"agent_id":agent,"removed":true}))
     }
     /// Owners archive and unarchive their agents; the default agent stays.
