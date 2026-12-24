@@ -5,6 +5,9 @@ use serde_json::Value;
 /// The auditor roles; each holds an agent id or an empty string when unassigned.
 pub const ROLES: [&str; 4] = ["prebuild", "postbuild", "second", "docs"];
 
+/// The agent the app starts for Broker Steward runs; optional, and empty or absent starts none.
+pub const STEWARD_ROLE: &str = "steward";
+
 /// The model a newly created docs auditor agent starts on, and its reasoning effort.
 pub const DOCS_AUDITOR_MODEL: (&str, &str) = ("Haiku 5.5", "low");
 
@@ -14,7 +17,7 @@ pub fn validate(value: &Value) -> Result<()> {
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("Configuration must be an object"))?;
     for key in object.keys() {
-        if key != "_instructions" && !ROLES.contains(&key.as_str()) {
+        if key != "_instructions" && key != STEWARD_ROLE && !ROLES.contains(&key.as_str()) {
             bail!("Unknown build-audit setting {key}");
         }
     }
@@ -26,6 +29,14 @@ pub fn validate(value: &Value) -> Result<()> {
         ensure!(
             id.is_empty() || valid_agent_id(id),
             "{role} is not a valid agent id"
+        );
+    }
+    if let Some(steward) = object.get(STEWARD_ROLE) {
+        ensure!(
+            steward
+                .as_str()
+                .is_some_and(|id| id.is_empty() || valid_agent_id(id)),
+            "{STEWARD_ROLE} is not a valid agent id"
         );
     }
     Ok(())
@@ -59,9 +70,25 @@ mod tests {
     }
 
     #[test]
+    fn the_steward_role_is_optional_and_must_name_an_agent() {
+        let with = |steward: Value| {
+            validate(
+                &json!({"prebuild": "", "postbuild": "", "second": "", "docs": "", "steward": steward}),
+            )
+        };
+        with(json!("")).unwrap();
+        with(json!("agent-5641eb")).unwrap();
+        assert!(with(json!("Broker Steward")).is_err());
+        assert!(with(json!(null)).is_err());
+    }
+
+    #[test]
     fn rejects_the_removed_stage_switches() {
         let on = json!({"prebuild": true, "postbuild": true, "second": true, "docs": true});
-        assert!(validate(&json!({"prebuild": "", "postbuild": "", "second": "", "docs": "", "enabled": on})).is_err());
+        assert!(validate(
+            &json!({"prebuild": "", "postbuild": "", "second": "", "docs": "", "enabled": on})
+        )
+        .is_err());
     }
 
     #[test]
@@ -77,10 +104,9 @@ mod tests {
             &json!({"prebuild": "", "postbuild": "", "second": "", "docs": "", "third": ""})
         )
         .is_err());
-        assert!(validate(
-            &json!({"prebuild": 7, "postbuild": "", "second": "", "docs": ""})
-        )
-        .is_err());
+        assert!(
+            validate(&json!({"prebuild": 7, "postbuild": "", "second": "", "docs": ""})).is_err()
+        );
         assert!(validate(
             &json!({"prebuild": "Reviewer One", "postbuild": "", "second": "", "docs": ""})
         )

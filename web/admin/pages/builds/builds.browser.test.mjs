@@ -139,24 +139,26 @@ try{
     colorScheme:light?'light':'dark'});
    const page=await context.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
    await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
-   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===4);
+   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===5);
    if(light)await page.evaluate(()=>document.body.classList.add('light-mode'));
    // The Auditors section starts collapsed; its heading counts the saved auditors.
    const heading=()=>page.evaluate(()=>{const d=document.querySelector('#tab-builds .build-auditors');
     return {open:d.open,text:d.querySelector('.build-auditors-summary').textContent,unsaved:!d.querySelector('.build-auditors-unsaved').hidden};});
    let head=await heading();
    assert.equal(head.open,false);
-   assert.match(head.text,/Auditors.*3\/4 enabled/);
+   assert.match(head.text,/Auditors.*3\/5 enabled/);
    assert.equal(head.unsaved,false);
    await page.locator('#tab-builds .build-auditors-summary').click();
    assert.equal((await heading()).open,true);
-   // The three dropdowns start at the saved roles; every one lists None and the user's agents.
+   // The dropdowns start at the saved roles; every one lists None and the user's agents.
    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditors select')].map(s=>s.value)),
-    ['aud-a','aud-b','aud-c','']);
-   // The docs auditor is the fourth role on the page.
+    ['aud-a','aud-b','aud-c','','']);
+   // The docs auditor and the Broker Steward are the last roles on the page.
+   assert.match(await page.locator('#tab-builds .build-auditors').innerText(),/Broker Steward/);
    assert.match(await page.locator('#tab-builds .build-auditors').innerText(),/Docs auditor/);
    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditors select')].map(s=>[...s.options].map(o=>o.textContent))),
     [['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer'],
+     ['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer'],
      ['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer'],
      ['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer'],
      ['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer']]);
@@ -219,7 +221,7 @@ try{
    // An unsaved choice shows the note; the count stays at the saved value.
    head=await heading();
    assert.equal(head.unsaved,true);
-   assert.match(head.text,/3\/4 enabled/);
+   assert.match(head.text,/3\/5 enabled/);
    assert.equal((await warnings(page))[2],'');
    await choose(page,0,'aud-a');
    await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditor-warning')[0].hidden);
@@ -230,7 +232,7 @@ try{
    if(mobile)await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click());
    else await page.mouse.click(savePoint.x,savePoint.y);
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
-   assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-e',docs:''}},csrf:'fixture-csrf'}]);
+   assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'aud-b',second:'aud-e',docs:'',steward:''}},csrf:'fixture-csrf'}]);
    assert.equal((await heading()).unsaved,false);
    assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').isDisabled(),true);
    // The next save uses the digest the first save returned.
@@ -240,9 +242,9 @@ try{
    await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click();
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
    assert.equal(puts.length,2);
-   assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',postbuild:'aud-b',second:'aud-e',docs:''}});
+   assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',postbuild:'aud-b',second:'aud-e',docs:'',steward:''}});
    head=await heading();
-   assert.match(head.text,/2\/4 enabled/);
+   assert.match(head.text,/2\/5 enabled/);
    assert.equal(head.unsaved,false);
    assert.equal(errors.length,0);
    await context.close();

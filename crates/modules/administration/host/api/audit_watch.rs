@@ -11,6 +11,7 @@ use crate::{App, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
+use std::future::Future;
 use std::time::Duration;
 use webagent_accounts_host::AccountsStore;
 use webagent_administration::dashboard::DASHBOARD_SESSION;
@@ -142,6 +143,23 @@ async fn tick(app: &App) -> anyhow::Result<()> {
             }
         }
         Err(error) => tracing::error!(error = %error.1, "Docs review launch poll failed"),
+    }
+    // Broker Steward runs: problems the broker could not clear itself (docs/broker-steward.md).
+    match webagent_administration_host::dashboard::audit(
+        &Host(&caller),
+        json!({"action": "steward_pending"}),
+    )
+    .await
+    {
+        Ok(steward) => {
+            for launch in steward["launches"].as_array().cloned().unwrap_or_default() {
+                if let Err(error) = start_steward_launch(&caller, &launch).await {
+                    // The run stays pending; the next poll retries it and never starts a second chat.
+                    tracing::error!(%error, "Broker Steward launch deferred");
+                }
+            }
+        }
+        Err(error) => tracing::error!(error = %error.1, "Broker Steward launch poll failed"),
     }
     Ok(())
 }
@@ -289,44 +307,150 @@ fn later_messages_request(audit_id: &str, rows: &[Value]) -> Value {
     json!({"action": "later_messages", "audit_id": audit_id, "messages": newest})
 }
 
-/// The chat title and first message for one docs review launch, or none without an id or message.
-fn docs_chat(launch: &Value) -> Option<(String, String)> {
+/// The chat title (`label` and the launch id) and first message for one launch, or none without an id or message.
+fn launch_chat(label: &str, launch: &Value) -> Option<(String, String)> {
     let id = launch["id"].as_str().filter(|id| component_id(id))?;
     let text = launch["message"]
         .as_str()
         .map(str::trim)
         .filter(|text| !text.is_empty())?;
-    Some((format!("Docs review {id}"), text.to_owned()))
+    Some((format!("{label} {id}"), text.to_owned()))
 }
 
-/// Starts the docs reviewer's chat for one launch, then acknowledges it with the agent's model.
-async fn start_docs_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
-    let (title, text) = docs_chat(launch)
-        .ok_or_else(|| anyhow::anyhow!("Docs launch is missing its id or message"))?;
+/// Creates the launch's chat with its assigned agent; `kind` keys the receipt, so a retry finds
+/// the same chat. Returns the chat id and the first message, which the caller sends.
+async fn open_launch_chat(
+    app: &App,
+    kind: &str,
+    label: &str,
+    launch: &Value,
+) -> anyhow::Result<(String, String)> {
+    let (title, text) = launch_chat(label, launch)
+        .ok_or_else(|| anyhow::anyhow!("{label} launch is missing its id or message"))?;
     let id = launch["id"].as_str().unwrap_or_default();
-    let agent_id = launch["agent_id"].as_str().unwrap_or_default().to_owned();
     let created = crate::api::chat_sessions::create_session(
         State(app.clone()),
         Json(json!({
-            "client_request_id": format!("docs-launch-{id}"),
+            "client_request_id": format!("{kind}-launch-{id}"),
             "title": title,
-            "agent_id": agent_id,
+            "agent_id": launch["agent_id"].as_str().unwrap_or_default(),
         })),
     )
     .await
     .map_err(|error| anyhow::anyhow!(error.1))?;
     let sid = created.0["id"]
         .as_str()
-        .ok_or_else(|| anyhow::anyhow!("Docs review session creation returned no id"))?
+        .ok_or_else(|| anyhow::anyhow!("{label} session creation returned no id"))?
         .to_owned();
+    Ok((sid, text))
+}
+
+/// Sends a launch's first message once: a retry with the same launch adds no second message.
+async fn send_launch_message(
+    app: &App,
+    kind: &str,
+    launch: &Value,
+    sid: &str,
+    text: &str,
+) -> anyhow::Result<()> {
+    let id = launch["id"].as_str().unwrap_or_default();
     let _ = crate::api::message_admission::send_message(
         app.clone(),
-        sid.clone(),
-        json!({"text": text, "client_message_id": format!("docs-message-{id}")}),
+        sid.to_owned(),
+        json!({"text": text, "client_message_id": format!("{kind}-message-{id}")}),
     )
     .await
     .map_err(|error| anyhow::anyhow!(error.1))?;
-    let model = auditor_model(app, &agent_id, Some(&sid)).await?;
+    Ok(())
+}
+
+/// Starts one Broker Steward run. The broker learns the chat before its first message, because
+/// from then on it refuses that chat every release and install; if it does not answer, no
+/// message is sent and the run stays pending. Only then does the chat enter Auto mode (user
+/// decision 12-23): nobody is there to answer an approval card, while a chat a person opens
+/// with this agent keeps asking.
+///
+/// The broker's limits belong to this one chat, so an agent with a tool that reaches past it
+/// (another chat, the host, live settings) gets no run: its incident says why instead.
+async fn start_steward_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
+    let agent = launch["agent_id"].as_str().unwrap_or_default();
+    let usable = crate::api::ability_admin::read(
+        State(app.clone()),
+        axum::Extension(json!({"_user_id": app.store.current_user_id()})),
+        axum::extract::Path(agent.to_owned()),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    let beyond = webagent_administration::steward::tools_beyond_a_run(&usable.0["abilities"]);
+    if !beyond.is_empty() {
+        let _ = webagent_administration_host::dashboard::steward_record(
+            &Host(app),
+            &launch["incident_id"],
+            &webagent_administration::steward::refused_run(&beyond),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!(error.1))?;
+        return Ok(());
+    }
+    let (sid, text) = open_launch_chat(app, "steward", "Broker Steward", launch).await?;
+    limited_start(
+        acknowledge_steward(app, launch, &sid, false),
+        skip_approvals(app, &sid),
+        send_launch_message(app, "steward", launch, &sid, &text),
+        acknowledge_steward(app, launch, &sid, true),
+    )
+    .await
+}
+
+/// The only safe order for a run's start: the broker limits the chat, then approvals are
+/// skipped, then it gets its message, then the run counts as started. A step that fails stops
+/// the ones after it.
+async fn limited_start(
+    limit: impl Future<Output = anyhow::Result<()>>,
+    skip_approvals: impl Future<Output = anyhow::Result<()>>,
+    send: impl Future<Output = anyhow::Result<()>>,
+    started: impl Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<()> {
+    limit.await?;
+    skip_approvals.await?;
+    send.await?;
+    started.await
+}
+
+/// Puts a run's chat in Auto mode; a retry of a chat already in it changes nothing.
+async fn skip_approvals(app: &App, sid: &str) -> anyhow::Result<()> {
+    let mode = app.engine().session_mode(sid).await?;
+    if mode["execution_mode"] != "auto" {
+        let _ = crate::api::change_session_mode(app, sid, "auto", mode["revision"].as_u64(), None)
+            .await
+            .map_err(|error| anyhow::anyhow!(error.1))?;
+    }
+    Ok(())
+}
+
+/// Tells the broker which chat a Steward run has, and with `sent` that its first message is in.
+async fn acknowledge_steward(
+    app: &App,
+    launch: &Value,
+    sid: &str,
+    sent: bool,
+) -> anyhow::Result<()> {
+    webagent_administration_host::dashboard::audit(
+        &Host(app),
+        json!({"action": "steward_ack", "launch_id": launch["id"], "session_id": sid, "sent": sent}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+/// Starts the docs reviewer's chat for one launch, then acknowledges it with the agent's model.
+async fn start_docs_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
+    let (sid, text) = open_launch_chat(app, "docs", "Docs review", launch).await?;
+    send_launch_message(app, "docs", launch, &sid, &text).await?;
+    let id = launch["id"].as_str().unwrap_or_default();
+    let agent_id = launch["agent_id"].as_str().unwrap_or_default();
+    let model = auditor_model(app, agent_id, Some(&sid)).await?;
     webagent_administration_host::dashboard::audit(
         &Host(app),
         json!({"action": "docs_ack", "launch_id": id, "session_id": sid, "model": model}),
@@ -1106,24 +1230,52 @@ mod tests {
 
 #[cfg(test)]
 mod docs_launch_tests {
-    use super::docs_chat;
+    use super::{launch_chat, limited_start};
     use serde_json::json;
+    use std::cell::RefCell;
+
+    /// Runs a start whose step `fails` (1 to 4, or 0 for none) errors; returns the steps that ran.
+    async fn steps_run(fails: usize) -> Vec<usize> {
+        let ran = RefCell::new(Vec::new());
+        let step = |number: usize| {
+            let ran = &ran;
+            async move {
+                ran.borrow_mut().push(number);
+                anyhow::ensure!(number != fails, "step {number} failed");
+                Ok(())
+            }
+        };
+        let result = limited_start(step(1), step(2), step(3), step(4)).await;
+        assert_eq!(result.is_ok(), fails == 0);
+        ran.into_inner()
+    }
+
+    #[tokio::test]
+    async fn a_run_skips_approvals_and_gets_its_message_only_once_the_broker_limits_its_chat() {
+        assert_eq!(steps_run(0).await, [1, 2, 3, 4]);
+        assert_eq!(steps_run(1).await, [1]);
+        assert_eq!(steps_run(2).await, [1, 2]);
+        assert_eq!(steps_run(3).await, [1, 2, 3]);
+    }
 
     #[test]
     fn docs_launch_chat_needs_an_id_and_a_message() {
         let launch = json!({"id": "docs-1a2b", "message": "  Review these docs.  "});
         assert_eq!(
-            docs_chat(&launch),
+            launch_chat("Docs review", &launch),
             Some((
                 "Docs review docs-1a2b".to_owned(),
                 "Review these docs.".to_owned()
             ))
         );
         assert_eq!(
-            docs_chat(&json!({"id": "docs-1a2b", "message": "  "})),
+            launch_chat("Docs review", &json!({"id": "docs-1a2b", "message": "  "})),
             None
         );
-        assert_eq!(docs_chat(&json!({"id": "bad id!", "message": "x"})), None);
-        assert_eq!(docs_chat(&json!({"message": "x"})), None);
+        assert_eq!(
+            launch_chat("Docs review", &json!({"id": "bad id!", "message": "x"})),
+            None
+        );
+        assert_eq!(launch_chat("Docs review", &json!({"message": "x"})), None);
     }
 }

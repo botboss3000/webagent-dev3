@@ -1,5 +1,5 @@
 ---
-status: wip
+status: current
 summary: Broker steward design. An append-only coordination event log, a detector that turns stuck states into incidents, the Builds page Steward lane, and a steward agent that clears broker-level blockers, messages owners of session-owned ones and opens fix tasks; it approves no cards.
 ---
 
@@ -148,15 +148,15 @@ the open list: the job, task and claim stay as they are. A dismissed incident cl
 cause ends, and shows again if a later occurrence begins.
 
 The dashboard has carried the
-`steward` key since the detector release (commit `5a82edff`); `runs_active` reads 0 until
-steward runs exist (section 4).
+`steward` key since the detector release (commit `5a82edff`); `runs_active` counts the
+steward runs that are not over (section 4).
 
 ## 4. The steward agent
 
-Current, except the app side of steward run launch (below). The `broker_steward` ability is ready and
+Current. The `broker_steward` ability is ready and
 owns the tools `broker_events`, `broker_incidents` and `steward_action`, which are current
 (broker task `steward-app-tools-and-writers`, release job `14cce4c6`); the Steward agent is
-created by an administrator on the Agents page and started by hand in a chat. The unblock
+created by an administrator on the Agents page, and started by the app or by hand in a chat. The unblock
 actions `resubmit_check` and `kick_queue` and the `check_dropped` rule are current (broker
 task `broker-steward-unblock-actions`, commit `22189abd`); `link_fix` and incident history are
 current in the broker (broker task `broker-steward-fix-history`, commit `500b46e6`).
@@ -168,8 +168,8 @@ no cards and releases nothing.
 
 ### Steward run launch and concurrency
 
-The broker side is current with broker task `steward-acts-itself`. The app side (starting the chat, and choosing the agent
-on the Builds page) is In progress (broker task `steward-run-launch`); until it is released no run starts.
+The broker decides when a run is due and what it may do (`EventLog.queue_run`, `Broker.steward_run_refusal`); the app starts
+the chat (`start_steward_launch` in `crates/modules/administration/host/api/audit_watch.rs`).
 
 - **Trigger.** After each detector pass `EventLog.queue_run` queues a run for the longest-waiting open incident the broker
   could not clear itself. `STEWARD_RUN_AFTER` in `build-service/ownership.py` lists the rules that may start one and how long
@@ -178,10 +178,16 @@ on the Builds page) is In progress (broker task `steward-run-launch`); until it 
   `provider_error`, `uncertain_hold`, `helper_outdated` and `install_uncommitted` never start one.
 - **Limits.** `steward.max_runs` at once (default 1; 0 turns runs off), one run per occurrence of an incident, and
   `STEWARD_RUNS_PER_DAY` (6) in any 24 hours.
-- **Agent.** The `steward` role in the live setting `config/system/build-audit.json`. With no agent assigned no run is queued.
+- **Agent.** The `steward` role in the live setting `config/system/build-audit.json`, chosen under Auditors on the Builds page and
+  nowhere else (the settings assistant does not offer it). The entry is missing until an agent is chosen.
+  With no agent assigned no run is queued. Tools that reach another chat (starting, messaging or managing sessions, sub agents,
+  delegation), `shell` and `host_admin` stay off for that agent: the limits below belong to the run's own chat only. Before each
+  run the app checks every tool the agent can use against `RUN_TOOLS` (`crates/modules/administration/src/steward.rs`); with any
+  other tool on, no run starts and the incident says which. A tool turned on while a run is going is not caught until the next.
 - **Session.** The app polls `steward_pending`, opens a new chat of that agent, and `steward_ack` stores the chat id on the
-  run and on the incident, so the card links to it. Only then does the app send the first message, and a second `steward_ack`
-  with `sent` ends the pending state; a failure in between is retried in the same chat. The limits below therefore hold from
+  run and on the incident, so the card links to it. Only then does the app put the chat in Auto mode (user
+  decision 2026-12-23: nobody is there to answer an approval card; a chat a person opens with this agent keeps asking) and
+  send the first message. A second `steward_ack` with `sent` ends the pending state; a failure in between is retried in the same chat. The limits below therefore hold from
   the chat's first tool call, and stay on that chat after the run is over.
 - **End.** A run is over when its agent (or anyone else) records an action on the incident, the incident closes or is cleared,
   or two hours pass. `runs_active` counts the runs that are not over.
@@ -199,7 +205,7 @@ agent to fix it.
 | --- | --- |
 | Maintenance left drained with no install running (`drain_left`) | `build_work` `maintenance` `resume`, in a chat an administrator opened; a started run records that it is needed |
 | A check dropped by a broker restart (`check_dropped`) | `steward_action` `resubmit_check`: queues a fresh copy of the check (new job id, `resubmitted_from` naming the old one) only while the task's draft still has the check's inputs and nothing else is pending for it, then posts a board note to the task's owner. A changed draft is refused; the steward uses `note_owner` so the owner runs the check again |
-| A stopped cleanup timer (`timer_missed`) | Host Admin `unit_restart` for the timer's unit; the broker cannot restart root units |
+| A stopped cleanup timer (`timer_missed`) | Host Admin `unit_restart` for the timer's unit, requested by an administrator; a started run records that it is needed |
 | A job queued while the broker is idle (`queued_idle`) | `steward_action` `kick_queue`: runs the broker's queue once and reports where the job stands (`status`, and `waiting_reason` when a hold keeps it queued) |
 
 `resubmit_check` and `kick_queue` act only on an open incident of their own rule, and each

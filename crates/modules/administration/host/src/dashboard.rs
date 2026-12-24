@@ -74,6 +74,7 @@ async fn broker(
             | "v3_build_queue_move"
             | "v3_build_task_restore"
             | "steward_dismiss"
+            | "steward_action"
     ) && response["status"] != "success"
     {
         let message = response["output"]
@@ -162,6 +163,16 @@ pub async fn steward_dismiss(
         return Err(bad("Name 1 to 100 steward problems"));
     };
     broker(host, "steward_dismiss", arguments).await
+}
+
+/// Write on a steward incident what the app decided about it, which also ends a run queued for it.
+pub async fn steward_record(
+    host: &dyn AdministrationHost,
+    incident_id: &Value,
+    reason: &str,
+) -> Result<Value, ApiError> {
+    let arguments = json!({"incident_id": incident_id, "action": "record", "reason": reason});
+    broker(host, "steward_action", arguments).await
 }
 
 /// Mark one retained-work notice reviewed.
