@@ -588,6 +588,14 @@ body.sidebar-collapsed #sidebar-toggle {
   body:has(#chat-panel .chat-session-title[aria-expanded="true"]) > .wa-chat-launcher {
     visibility: hidden;
   }
+
+  /* So does an open sheet (the shared shelf: Chat options, the chat designer's lists) or a dialog
+     drawn in the page, whose rows the floating launcher would cover. A native <dialog> and the
+     popovers already lie above it. */
+  body:has(.shelf.is-open) > .wa-chat-launcher,
+  body:has([aria-modal="true"]) > .wa-chat-launcher {
+    visibility: hidden;
+  }
   #sidebar-toggle {
     display: none;
   }
