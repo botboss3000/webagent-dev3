@@ -86,12 +86,12 @@ export async function start(mount) {
     const fingerprint = JSON.stringify(args);
     if (!gapIntent || gapIntent.fingerprint !== fingerprint) gapIntent = { fingerprint, args, requestId: crypto.randomUUID() };
     gap.append(el('p', 'Events after cursor ' + cursor + ' through ' + data.pruned_through + ' have expired. Pending delivery envelopes are retained.'));
+    const intended = gapIntent; // A refresh behind the open question must not change what it approves.
     const acknowledge = el('button', 'Acknowledge expired events and resume at ' + data.resume_since);
     acknowledge.onclick = async () => {
       if (!await confirmDialog({ title: 'Resume from cursor ' + data.resume_since + '?', text: 'The expired source events cannot be delivered.', approveLabel: 'Acknowledge and resume' })) return;
       acknowledge.disabled = true;
       try {
-        const intended = gapIntent;
         await perform('acknowledge_gap', intended.args, intended.requestId);
         gapIntent = null; await load(); notice.textContent = 'Event gap acknowledged explicitly.';
       } catch (e) { notice.textContent = e.message; } finally { acknowledge.disabled = false; }
