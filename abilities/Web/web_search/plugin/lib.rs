@@ -994,7 +994,9 @@ mod tests {
         // A packaged plugin build carries only the plugin's source, not the ability's tools/
         // folder; the check runs wherever the tool definitions sit next to the plugin.
         if !ability_folder().join("tools").is_dir() {
-            eprintln!("tool definitions are not next to this build; drift check skipped");
+            use std::io::Write as _;
+            // Straight to stderr: the test harness hides a passing test's `eprintln!`.
+            let _ = writeln!(std::io::stderr(), "skipped: tools_accept_exactly_their_declared_arguments: the tool definitions are not next to this build");
             return;
         }
         for tool in TOOLS {

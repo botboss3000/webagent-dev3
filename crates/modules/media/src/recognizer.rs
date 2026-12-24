@@ -757,6 +757,9 @@ mod tests {
     #[test]
     fn a_soft_first_word_is_kept_when_installed() {
         let Ok(root) = std::env::var("WEBAGENT_INFERENCE_ROOT") else {
+            use std::io::Write as _;
+            // Straight to stderr: the test harness hides a passing test's `eprintln!`.
+            let _ = writeln!(std::io::stderr(), "skipped: a_soft_first_word_is_kept_when_installed: WEBAGENT_INFERENCE_ROOT is not set");
             return;
         };
         let wav = std::fs::read(Path::new(&root).join("models/parakeet/test_wavs/en.wav")).unwrap();
@@ -845,6 +848,9 @@ mod tests {
     #[test]
     fn parakeet_transcribes_recordings_when_installed() {
         let Ok(root) = std::env::var("WEBAGENT_INFERENCE_ROOT") else {
+            use std::io::Write as _;
+            // Straight to stderr: the test harness hides a passing test's `eprintln!`.
+            let _ = writeln!(std::io::stderr(), "skipped: parakeet_transcribes_recordings_when_installed: WEBAGENT_INFERENCE_ROOT is not set");
             return;
         };
         let defaults = crate::settings::VoiceSettings::default();

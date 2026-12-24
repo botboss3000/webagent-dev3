@@ -554,33 +554,22 @@ mod compaction_usage_tests {
         assert_eq!(run["compaction_usage"]["legacy-model"]["calls"], 1);
     }
 
-    /// A chunked summary's usage adds up its successful calls; failed calls add nothing.
+    /// A summary written in several calls adds up their usage.
     #[test]
     fn chunked_usage_adds_up_successful_calls() {
-        let attempt =
-            |response: Result<Value, String>| super::super::block_compaction::BlockAttempt {
-                model: "m".into(),
-                entry_id: "e".into(),
-                connection_owner_id: String::new(),
-                label: Value::Null,
-                input_bytes: 0,
-                response,
-                summary: None,
-                database: None,
-            };
-        let usage = summed_usage(&[
-            attempt(Ok(
-                json!({"usage":{"input_tokens":100,"output_tokens":10,"cost_usd":0.25}}),
-            )),
-            attempt(Err("failed".into())),
-            attempt(Ok(
-                json!({"usage":{"input_tokens":50,"cost_usd":0.5,"model":"x"}}),
-            )),
-        ]);
+        let responses = [
+            json!({"usage":{"input_tokens":100,"output_tokens":10,"cost_usd":0.25}}),
+            json!({"usage":{"input_tokens":50,"cost_usd":0.5,"model":"x",
+                "input_tokens_details":{"cached_tokens":30}}}),
+            json!({"usage":{"input_tokens_details":{"cached_tokens":12},"limits":{"updated":5}}}),
+        ];
+        let usage = summed_usage(responses.iter());
         assert_eq!(usage["input_tokens"], 150);
         assert_eq!(usage["output_tokens"], 10);
         assert_eq!(usage["cost_usd"], 0.75);
+        assert_eq!(usage["input_tokens_details"]["cached_tokens"], 42);
         assert!(usage.get("model").is_none());
+        assert!(usage.get("limits").is_none());
     }
 }
 
@@ -1866,25 +1855,42 @@ impl<
         let done = background_compaction::register(&sid);
         let app = app.clone();
         let cancel = cancel.child_token();
+        // A fork leaves the chat's harness session as it is.
+        let (session, history) = if bridge_fork {
+            (sid.clone(), Value::Null)
+        } else {
+            (
+                super::block_compaction::summary_session(&sid, &selection, 0),
+                super::block_compaction::summary_history(),
+            )
+        };
+        let config = config.clone();
+        let max_context_bytes = workflow_policy.max_context_bytes;
         let summary_output = (config.max_summary_bytes / 4).clamp(1_024, 65_536);
         let summary_cap = output_allowance(
             &selection,
-            tokens_for(request.envelope_bytes, config),
+            tokens_for(request.envelope_bytes, &config),
             summary_output,
         );
         let time_limit = config.summary_timeout_seconds;
         tokio::spawn(async move {
             let response = tokio::time::timeout(Duration::from_secs(time_limit), async {
-                let prepared =
-                    crate::provider::CallDraft::new(&selection, input, tools, &sid, &instructions)
-                        .with_reasoning_effort(effort.as_deref())
-                        .with_output_cap(Some(summary_cap))
-                        .with_bridge_fork(bridge_fork)
-                        .prepare(
-                            crate::ports::AgentMetadata::root(app.store.records()),
-                            &cancel,
-                        )
-                        .await?;
+                let prepared = crate::provider::CallDraft::new(
+                    &selection,
+                    input,
+                    tools,
+                    &session,
+                    &instructions,
+                )
+                .with_history(None, history)
+                .with_reasoning_effort(effort.as_deref())
+                .with_output_cap(Some(summary_cap))
+                .with_bridge_fork(bridge_fork)
+                .prepare(
+                    crate::ports::AgentMetadata::root(app.store.records()),
+                    &cancel,
+                )
+                .await?;
                 let tokens = app.tokens_for(&selection, &token_run).await?;
                 let ready = prepared
                     .bind_credentials(&tokens, &cancel)?
@@ -1900,11 +1906,63 @@ impl<
             match &response {
                 Ok(value) => match background_compaction::summary_text(value) {
                     Some(summary) => {
-                        job["state"] = json!("done");
-                        job["summary"] = json!(summary);
-                        job["usage"] = value["usage"].clone();
                         job["cached_input_tokens"] =
                             json!(background_compaction::cached_tokens(value));
+                        // Too long to apply: the model that wrote it shortens it.
+                        let (attempts, summary) = if summary.trim().len() <= plan.summary_limit() {
+                            (Vec::new(), Ok(Some(summary)))
+                        } else {
+                            match config::Config::<C>::read(&app.runtime_path) {
+                                Ok(settings) => {
+                                    let model = super::block_compaction::BlockModel {
+                                        run: token_run,
+                                        selection,
+                                        entry_id,
+                                        effort,
+                                    };
+                                    let fold = super::block_compaction::BlockFold {
+                                        plan: &plan,
+                                        items: &[],
+                                        config: &config,
+                                        context: &settings.context,
+                                        max_context_bytes,
+                                        instructions: &instructions,
+                                        sid: &sid,
+                                        retained: &[],
+                                        focus: focus.as_deref(),
+                                    };
+                                    let (attempts, summary) = Self::merge_or_shorten(
+                                        &app,
+                                        &fold,
+                                        &[&model],
+                                        vec![summary],
+                                        &cancel,
+                                    )
+                                    .await;
+                                    (attempts, Ok(summary))
+                                }
+                                Err(error) => (Vec::new(), Err(error)),
+                            }
+                        };
+                        // One call's usage keeps its details; several are added up.
+                        job["usage"] = if attempts.is_empty() {
+                            value["usage"].clone()
+                        } else {
+                            summed_usage(
+                                std::iter::once(value).chain(
+                                    attempts
+                                        .iter()
+                                        .filter_map(|attempt| attempt.response.as_ref().ok()),
+                                ),
+                            )
+                        };
+                        match summary {
+                            Ok(summary) => finish_summary_job(&mut job, &plan, summary),
+                            Err(error) => {
+                                job["state"] = json!("failed");
+                                job["error"] = json!(error.to_string());
+                            }
+                        }
                     }
                     None => {
                         job["state"] = json!("failed");
@@ -2011,11 +2069,21 @@ impl<
             .await;
             match outcome {
                 Ok((attempts, Some(summary))) => {
-                    job["state"] = json!("done");
-                    job["summary"] = json!(summary);
-                    job["usage"] = summed_usage(&attempts);
+                    job["usage"] = summed_usage(
+                        attempts
+                            .iter()
+                            .filter_map(|attempt| attempt.response.as_ref().ok()),
+                    );
+                    finish_summary_job(&mut job, &plan, Some(summary));
                 }
-                Ok((_, None)) => {
+                Ok((attempts, None)) => {
+                    if attempts.iter().any(|attempt| attempt.response.is_ok()) {
+                        job["usage"] = summed_usage(
+                            attempts
+                                .iter()
+                                .filter_map(|attempt| attempt.response.as_ref().ok()),
+                        );
+                    }
                     job["state"] = json!("failed");
                     job["error"] = json!("every chunk summary failed");
                 }
@@ -4891,6 +4959,17 @@ impl<
                     // keeps the count as it was.
                     let failures =
                         job["fork_failures"].as_u64().unwrap_or(0) + u64::from(job["fork"] == true);
+                    // A summary refused for its length was paid for.
+                    if job["usage"].is_object() {
+                        X::record_usage(&mut run, &json!({"usage": job["usage"]}));
+                        record_compaction_usage(
+                            &mut run,
+                            job["entry_id"].as_str().unwrap_or_default(),
+                            job["model"].as_str().unwrap_or_default(),
+                            job["connection_owner_id"].as_str().unwrap_or_default(),
+                        );
+                        Self::ledger_turn(&app, &access, &run).await;
+                    }
                     job = json!({"state":"idle","compaction_next":same_model,
                         "fork_failures":failures});
                     app.store.put(&job_key, &job).await?;
@@ -4957,6 +5036,10 @@ impl<
                             let mut outcome = outcome;
                             outcome["error"] = json!(format!("Summary no longer applies: {error}"));
                             compaction_result(&mut run, &step, outcome);
+                            run["compaction_only_note"] = json!(
+                                "Compaction failed (the summary no longer applies); the \
+                                 conversation is unchanged."
+                            );
                         }
                     }
                 }
@@ -5424,13 +5507,16 @@ impl<
                         tokens_for(summary_prompt_bytes, &compaction_config),
                         summary_output,
                     );
+                    let summary_session =
+                        super::block_compaction::summary_session(&sid, &selection, 0);
                     let prepared_summary = match crate::provider::CallDraft::new(
                         &selection,
                         summary_input,
                         Vec::new(),
-                        &sid,
+                        &summary_session,
                         &summary_instructions,
                     )
+                    .with_history(None, super::block_compaction::summary_history())
                     .with_reasoning_effort(compaction_effort.as_deref())
                     .with_output_cap(Some(summary_cap))
                     .prepare(
@@ -6132,10 +6218,15 @@ impl<
                         context_accounting.reset();
                         continue;
                     }
-                    let text = run["compaction_only_note"]
-                        .as_str()
-                        .unwrap_or("Earlier context is compacted into a summary block.")
-                        .to_owned();
+                    // An applied summary counts more than the note of one that failed before it.
+                    let text = if run["compactions"].as_u64().unwrap_or(0) > 0 {
+                        "Earlier context is compacted into a summary block."
+                    } else {
+                        run["compaction_only_note"]
+                            .as_str()
+                            .unwrap_or("No summary was made; the conversation is unchanged.")
+                    }
+                    .to_owned();
                     match publication::terminal(&app.store, &mut run, &[], &text, &workflow_policy)
                         .await
                     {
@@ -7349,26 +7440,49 @@ fn summary_retry_input(run: &Value, plan: &context_compaction::Plan, prompt: Str
 }
 
 /// The usage of every successful call of a chunked summary, added up field by field.
-fn summed_usage(attempts: &[super::block_compaction::BlockAttempt]) -> Value {
-    let mut total = serde_json::Map::new();
-    for usage in attempts
-        .iter()
-        .filter_map(|attempt| attempt.response.as_ref().ok())
-        .filter_map(|response| response["usage"].as_object())
-    {
-        for (key, value) in usage {
-            let sum = match (total.get(key), value) {
-                (Some(Value::Number(a)), Value::Number(b)) => match (a.as_u64(), b.as_u64()) {
-                    (Some(a), Some(b)) => json!(a.saturating_add(b)),
-                    _ => json!(a.as_f64().unwrap_or(0.0) + b.as_f64().unwrap_or(0.0)),
-                },
-                (None, Value::Number(_)) => value.clone(),
-                _ => continue,
+fn summed_usage<'a>(responses: impl Iterator<Item = &'a Value>) -> Value {
+    let mut total = json!({});
+    for response in responses {
+        add_usage(&mut total, &response["usage"]);
+    }
+    total
+}
+
+/// Adds the numbers of `usage` to `total`, also inside a `_details` object. A bridge's account
+/// `limits` are no amounts to add.
+fn add_usage(total: &mut Value, usage: &Value) {
+    for (key, value) in usage.as_object().into_iter().flatten() {
+        if value.is_object() && key.ends_with("_details") {
+            if total[key].is_null() {
+                total[key] = json!({});
+            }
+            add_usage(&mut total[key], value);
+        } else if value.is_number() {
+            total[key] = match (total[key].as_u64(), value.as_u64()) {
+                (Some(a), Some(b)) => json!(a.saturating_add(b)),
+                _ if total[key].is_null() => value.clone(),
+                _ => json!(total[key].as_f64().unwrap_or(0.0) + value.as_f64().unwrap_or(0.0)),
             };
-            total.insert(key.clone(), sum);
         }
     }
-    Value::Object(total)
+}
+
+/// Ends a background summary's job: `done` with a summary its plan accepts, else `failed`.
+fn finish_summary_job(job: &mut Value, plan: &context_compaction::Plan, summary: Option<String>) {
+    match summary {
+        Some(summary) if summary.trim().len() <= plan.summary_limit() => {
+            job["state"] = json!("done");
+            job["summary"] = json!(summary);
+        }
+        summary => {
+            job["state"] = json!("failed");
+            job["error"] = json!(if summary.is_some() {
+                "The summary was too long"
+            } else {
+                "The summary was too long and shortening it failed"
+            });
+        }
+    }
 }
 
 /// One background summary to start: its plan, the private message a same-model fork adds,

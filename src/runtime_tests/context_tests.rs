@@ -2139,6 +2139,187 @@ async fn same_model_fold_retried_with_system(finish_in_gap: bool) {
     assert!(!note.contains("Compaction failed"), "{note}");
 }
 
+/// Compact now with a background summary over the length its plan accepts: the model shortens it,
+/// and when it stays too long the closing reply says the conversation is unchanged.
+#[tokio::test]
+async fn an_oversize_background_summary_is_shortened_or_reported() {
+    use axum::routing::post;
+    for (shortens, calls, compactions) in [(true, 2, 1), (false, 4, 0)] {
+        let (_root, mut app) = fixture().await;
+        let config_path = app.compaction_config_path.clone();
+        let mut config = context_compaction::Config::read(&config_path).unwrap();
+        config.tail_tokens = 1; // The last turn alone is the tail.
+        config.summary_tokens = 100;
+        config.min_fold_tokens = 100;
+        config.persist(&config_path).unwrap();
+        let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let captured = requests.clone();
+        let mock = Router::new().route("/responses", post(move |Json(body): Json<Value>| {
+            let captured = captured.clone();
+            async move {
+                let mut seen = captured.lock().await;
+                seen.push(body);
+                let text = if shortens && seen.len() > 1 {
+                    "Short summary".to_owned()
+                } else {
+                    "long ".repeat(20_000)
+                };
+                let event = json!({"type":"response.completed","response":{"status":"completed",
+                    "usage":{"input_tokens":700,"output_tokens":7},
+                    "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}});
+                ([("content-type","text/event-stream")], format!("data: {event}\n\n"))
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, mock).await.unwrap();
+        });
+        app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+        let sid = conversation(&app).await;
+        let id = queued(&app, &sid).await;
+        let mut run = app.run(&id).await.unwrap();
+        run["compaction_only"] = json!(true);
+        run["input"] = json!([{"role":"user","content":"old ".repeat(2_000)},
+            {"role":"assistant","content":"done"},{"role":"user","content":"/compact"}]);
+        app.save(&mut run).await.unwrap();
+        app.store
+            .put(
+                &format!("compaction_request:{sid}"),
+                &json!({"state":"pending","source":"command","focus":""}),
+            )
+            .await
+            .unwrap();
+        if shortens {
+            // An earlier run was stopped while its summary was being written.
+            app.store
+                .put(
+                    &format!("context_compaction_job:{sid}"),
+                    &json!({"state":"failed","error":"stopped","summarizer":"compaction"}),
+                )
+                .await
+                .unwrap();
+        }
+        running(&app, &id, "compact-long").await;
+        execute_run(
+            app.clone(),
+            id.clone(),
+            "compact-long".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let done = app.run(&id).await.unwrap();
+        let note = done["compaction_only_note"].to_string();
+        assert_eq!(done["status"], "completed", "shortens {shortens}");
+        assert_eq!(
+            done["compactions"].as_u64().unwrap_or(0),
+            compactions,
+            "shortens {shortens}: {note}"
+        );
+        let requests = requests.lock().await;
+        assert_eq!(requests.len(), calls, "shortens {shortens}");
+        assert!(requests[1]["input"]
+            .to_string()
+            .contains("too long to keep"));
+        let context = app.store.context(&sid).await.unwrap();
+        assert_eq!(context[0].to_string().contains("Short summary"), shortens);
+        let tokens: i64 =
+            sqlx::query_scalar("SELECT COALESCE(SUM(input_tokens),0) FROM usage_turns")
+                .fetch_one(&app.store.app_pool)
+                .await
+                .unwrap();
+        assert_eq!(tokens, 700 * calls as i64, "every call counts");
+        // The closing reply reports the applied summary, not the failure left before it.
+        let (chat, _) = app.store.chat_snapshot(&sid).await.unwrap();
+        let said = json!(chat).to_string();
+        assert_eq!(
+            said.contains("Earlier context is compacted"),
+            shortens,
+            "{said}"
+        );
+    }
+}
+
+/// A bridge answers summary calls, also those that shorten one, in sessions of their own: in the
+/// chat's session its harness would lose the chat's state.
+#[tokio::test]
+async fn a_summary_on_a_bridge_never_runs_in_the_chats_session() {
+    use webagent_models::transport::{BridgeCall, BridgeQueue};
+    struct Bridge(std::sync::Mutex<Vec<(String, bool, Value)>>);
+    impl BridgeQueue for Bridge {
+        fn exchange(
+            &self,
+            call: BridgeCall,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Value>> + Send + '_>>
+        {
+            let mut seen = self.0.lock().unwrap();
+            let revision = call.body["webagent_history"]["revision"].clone();
+            seen.push((call.session, call.fork, revision));
+            let text = if seen.len() == 1 {
+                "long ".repeat(20_000)
+            } else {
+                "Short summary".to_owned()
+            };
+            Box::pin(async move { Ok(json!({"message":{"role":"assistant","content":text}})) })
+        }
+    }
+    let (_root, mut app) = fixture().await;
+    let mut config = context_compaction::Config::read(&app.compaction_config_path).unwrap();
+    config.tail_tokens = 1; // The last turn alone is the tail.
+    config.summary_tokens = 100;
+    config.min_fold_tokens = 100;
+    config.persist(&app.compaction_config_path).unwrap();
+    app.store
+        .put_model_credential("admin", "credential:link", &json!({"api_key":"link"}))
+        .await
+        .unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+    let connection = catalog.connections.get_mut("default-subscription").unwrap();
+    connection.transport = model_selection::Transport::ClaudeBridge;
+    connection.credential_ref = "credential:link".into();
+    app.store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
+    let bridge = Arc::new(Bridge(std::sync::Mutex::new(Vec::new())));
+    app.provider = provider::Provider::new().with_bridge(bridge.clone());
+    let sid = conversation(&app).await;
+    let id = queued(&app, &sid).await;
+    let mut run = app.run(&id).await.unwrap();
+    run["compaction_only"] = json!(true);
+    run["input"] = json!([{"role":"user","content":"old ".repeat(2_000)},
+        {"role":"assistant","content":"done"},{"role":"user","content":"/compact"}]);
+    app.save(&mut run).await.unwrap();
+    app.store
+        .put(
+            &format!("compaction_request:{sid}"),
+            &json!({"state":"pending","source":"command","focus":""}),
+        )
+        .await
+        .unwrap();
+    running(&app, &id, "compact-bridge").await;
+    execute_run(
+        app.clone(),
+        id.clone(),
+        "compact-bridge".into(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let seen = bridge.0.lock().unwrap().clone();
+    assert!(!seen.is_empty(), "no summary call reached the bridge");
+    for (session, fork, _) in &seen {
+        assert!(*fork || *session != sid, "in the chat's session: {seen:?}");
+    }
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    // Each call starts fresh: a prompt repeated in a resumed session would reach the model empty.
+    assert!(seen[0].2.is_string() && seen[1].2.is_string());
+    assert_ne!(seen[0].2, seen[1].2);
+    let done = app.run(&id).await.unwrap();
+    assert_eq!(done["compactions"], 1, "{}", done["compaction_only_note"]);
+}
+
 /// `/compact` on an idle chat: the compaction-only run makes no model call. It folds the
 /// earlier history in the background with the user's focus, applies the summary and ends
 /// with a short reply.

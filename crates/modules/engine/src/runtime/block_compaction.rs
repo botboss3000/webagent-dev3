@@ -168,6 +168,30 @@ fn join_pieces(
     Some(out)
 }
 
+/// The provider session a summary call runs in. A bridge gets one of its own: in the chat's, its
+/// harness would lose the chat's state and the tool calls of a reply in progress. `slot` tells
+/// calls in flight together apart; later calls reuse the few names, as a harness may keep a
+/// server per session. The name is a folder on the bridge computer, so it has no `:`.
+/// Elsewhere the chat's id stays the prompt cache key.
+pub(super) fn summary_session(
+    sid: &str,
+    selection: &provider::ProviderSelection,
+    slot: usize,
+) -> String {
+    if selection.provider.is_bridge() {
+        format!("{sid}-summary-{slot}")
+    } else {
+        sid.to_owned()
+    }
+}
+
+/// The history identity of one summary call, for a bridge only: a new revision makes its client
+/// start a fresh harness session. Without it a prompt repeated in the same session (a fold
+/// resumed after a failed block) would count as nothing new and reach the model empty.
+pub(super) fn summary_history() -> Value {
+    json!({"revision": uuid::Uuid::new_v4().to_string(), "fold": 0})
+}
+
 /// Whether `summaries` is one summary that `apply_summary` accepts at `limit` bytes.
 fn fits(summaries: &[String], limit: usize) -> bool {
     matches!(summaries, [summary] if summary.trim().len() <= limit)
@@ -239,15 +263,30 @@ impl<
             attempts.extend(more);
             spans.push((start, done.into_iter().map(|piece| piece.summary).collect()));
         }
-        let Some(mut summaries) = join_pieces(pieces, spans) else {
+        let Some(summaries) = join_pieces(pieces, spans) else {
             return Ok((attempts, None));
         };
-        // Merge in order: the Compaction models, then the running model. A summary, merged or
-        // of a single block, that is still over what the plan's block may hold is shortened
-        // again, a bounded number of times.
-        let limit = fold.plan.summary_limit();
+        // Merge in order: the Compaction models, then the running model.
         let mut merge_models: Vec<&BlockModel> = compaction.iter().collect();
         merge_models.push(running);
+        let (more, summary) =
+            Self::merge_or_shorten(app, fold, &merge_models, summaries, cancel).await;
+        attempts.extend(more);
+        Ok((attempts, summary))
+    }
+
+    /// `summaries` as one summary. One that is still over what the plan's block may hold,
+    /// merged or single, is shortened again, a bounded number of times. `None` when every
+    /// model failed; a summary still too long is returned as it is.
+    pub(super) async fn merge_or_shorten(
+        app: &Self,
+        fold: &BlockFold<'_>,
+        models: &[&BlockModel],
+        mut summaries: Vec<String>,
+        cancel: &CancellationToken,
+    ) -> (Vec<BlockAttempt>, Option<String>) {
+        let limit = fold.plan.summary_limit();
+        let mut attempts = Vec::new();
         for round in 0..blocks::MAX_MERGE_ROUNDS {
             if fits(&summaries, limit) {
                 break;
@@ -255,14 +294,14 @@ impl<
             let prompt = fold.framed(fold.config.merge_prompt(&summaries, limit), true);
             let label = json!({"merge": round + 1, "parts": summaries.len()});
             let (more, result) =
-                Self::try_models(app, fold, &merge_models, prompt, label, cancel).await;
+                Self::try_models(app, fold, models, prompt, label, 0, cancel).await;
             attempts.extend(more);
             let Some(result) = result else {
-                return Ok((attempts, None));
+                return (attempts, None);
             };
             summaries = vec![result];
         }
-        Ok((attempts, summaries.pop()))
+        (attempts, summaries.pop())
     }
 
     /// Summarize `blocks` concurrently, each on `models` in order until one succeeds.
@@ -288,7 +327,9 @@ impl<
         let results: Vec<_> =
             futures_util::stream::iter(prompts.into_iter().enumerate().map(|(index, prompt)| {
                 let label = json!({"block": index + 1, "blocks": count});
-                Self::try_models(app, fold, &models, prompt, label, cancel)
+                // At most `CONCURRENT_BLOCKS` neighbours are in flight, so their slots differ.
+                let slot = index % CONCURRENT_BLOCKS;
+                Self::try_models(app, fold, &models, prompt, label, slot, cancel)
             }))
             .buffered(CONCURRENT_BLOCKS)
             .collect()
@@ -313,6 +354,7 @@ impl<
         models: &[&BlockModel],
         prompt: String,
         label: Value,
+        slot: usize,
         cancel: &CancellationToken,
     ) -> (Vec<BlockAttempt>, Option<String>) {
         let mut attempts = Vec::new();
@@ -320,7 +362,7 @@ impl<
             if cancel.is_cancelled() {
                 break;
             }
-            let response = Self::block_call(app, fold, model, &prompt, cancel).await;
+            let response = Self::block_call(app, fold, model, &prompt, slot, cancel).await;
             let summary = response
                 .as_ref()
                 .ok()
@@ -365,6 +407,7 @@ impl<
         fold: &BlockFold<'_>,
         model: &BlockModel,
         prompt: &str,
+        slot: usize,
         cancel: &CancellationToken,
     ) -> Result<Value> {
         if !app.run_model_grant(&model.run).await? {
@@ -378,15 +421,17 @@ impl<
             summary_output,
         );
         let input = vec![json!({"role":"user","content":prompt})];
+        let session = summary_session(fold.sid, &model.selection, slot);
         let time_limit = config.summary_timeout_seconds;
         tokio::time::timeout(Duration::from_secs(time_limit), async {
             let prepared = provider::CallDraft::new(
                 &model.selection,
                 input,
                 Vec::new(),
-                fold.sid,
+                &session,
                 fold.instructions,
             )
+            .with_history(None, summary_history())
             .with_reasoning_effort(model.effort.as_deref())
             .with_output_cap(Some(cap))
             .prepare(

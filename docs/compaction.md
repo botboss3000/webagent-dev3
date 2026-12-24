@@ -254,8 +254,19 @@ instead of pausing the run.
 model's previous attempt as the assistant turn and a request to shorten it under the limit
 (`note_summary_retry`, `summary_retry_input` in `run.rs`), up to `SUMMARY_RETRIES` (2) more
 times. A summary still too long after that fails
-the fold as before. Compaction usage counts under the model that ran it
+the fold as before. A background summary (Compact now and task folds too) over that limit is
+shortened before it is stored, by the model that wrote it, or for chunks by the models that merge
+them (`merge_or_shorten` in `block_compaction.rs`). Still too long, it fails and changes nothing, its
+usage counted; a requested self-summary is then written by the Compaction model.
+Compact now's closing reply says a summary was made only when one was applied.
+Compaction usage counts under the model that ran it
 (`compaction_usage`), marked as compaction in the usage chart.
+
+**On a bridge.** A summary call that is not a fork of the chat's harness session runs in a
+session of its own (`summary_session` in `block_compaction.rs`), so it never touches the chat's
+session or a reply in progress. A chat has at most four of them, one per block summarized at once,
+and later summaries reuse them. Each call names a new history revision (`summary_history`), so the
+bridge client starts a fresh harness session there.
 
 **Block compaction.** A fold whose source does not fit the summarizing model's window in
 one call (a large history after switching to a smaller model, say) is summarized in blocks

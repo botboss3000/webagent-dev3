@@ -112,6 +112,9 @@ mod tests {
     fn checkout_folders_hold_every_administrator_tool() {
         let abilities = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../abilities");
         if !abilities.join(GROUP).is_dir() {
+            use std::io::Write as _;
+            // Straight to stderr: the test harness hides a passing test's `eprintln!`.
+            let _ = writeln!(std::io::stderr(), "skipped: checkout_folders_hold_every_administrator_tool: built without the Administrator abilities");
             return; // Built without the optional Administrator pack.
         }
         let loaded = load(&abilities).expect("checkout tool folders");
