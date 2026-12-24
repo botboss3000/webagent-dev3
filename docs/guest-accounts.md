@@ -90,7 +90,10 @@ Signing in to an existing account attaches the browser to that account; chats ma
 the guest account and do not follow. The sidebar sign-in form therefore warns once, before sending
 anything (`web/shell/account-panel.js` `sidebarSignIn`): the first press shows "Your guest chats stay
 on this guest account and will not open after you sign in. Press Sign in again to continue." and only
-the second press submits. The warning is shown in sign-in mode only and does not look the username up.
+the second press submits. "Sign in with a passkey" in the same form shares the warning: whichever of
+the two is pressed first only warns (ending "Press Sign in with a passkey again to continue." for the
+passkey button), and nothing is sent until a second press. The warning is shown in sign-in mode only
+and does not look the username up.
 
 ## Bounds
 

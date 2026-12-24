@@ -20,13 +20,16 @@ pub enum Tls {
 /// Durable caps on queued mail, counted from the outbox rows (a restart does not reset them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// All mail from the app in any 60 seconds.
+    /// Mail from the app in any 60 seconds, except sign-in warnings (`outbox::WARNINGS`,
+    /// `outbox::ADDRESS_WARNINGS` and, once that kind is added, device mails), which have only
+    /// per-address caps.
     pub per_minute: i64,
-    /// All mail from the app in any 24 hours.
+    /// The same in any 24 hours.
     pub per_day: i64,
-    /// Mail to one address (any account, any kind) in any hour.
+    /// Mail to one address (any account) in any hour, counted per pool: links and other mail,
+    /// sign-in warnings, and warnings to a replaced or removed address each get this many.
     pub per_address_per_hour: i64,
-    /// Mail to one address in any 24 hours.
+    /// The same in any 24 hours.
     pub per_address_per_day: i64,
     /// Verification links one account may ask for in any hour.
     pub verification_per_account_per_hour: i64,

@@ -1027,3 +1027,48 @@ async fn a_wrong_code_writes_nothing_but_its_counted_try() {
     assert_eq!(factors_of(&f, &id).await, before);
     assert_eq!(step_tries(&f, &id).await, 2);
 }
+
+/// Adding a passkey queues one warning mail to the confirmed address and writes one entry on
+/// the Notifications page.
+#[tokio::test]
+async fn adding_a_passkey_sends_one_mail_and_one_entry() {
+    let f = Fixture::new().await;
+    let (id, doc) = person_with_password(&f, "addwarned").await;
+    let token = link(&f, &id, "added@example.com", 10).await;
+    assert!(f
+        .repo()
+        .verify_email(&settings(), &token, 11)
+        .await
+        .unwrap());
+    let r = f.repo().with_mail_settings(settings());
+    let h = host();
+    let now = u64::try_from(wall()).unwrap();
+    reauth_by_password(&f, &doc, now).await;
+    let options = passkeys::register_options(
+        &r,
+        &h,
+        &LoginAttempts::default(),
+        &doc,
+        &headers(),
+        SECURE,
+        now,
+    )
+    .await
+    .unwrap()
+    .0;
+    let mut authenticator = Authenticator::es256();
+    let body = authenticator.create(&options, same);
+    passkeys::register_finish(&r, &h, &doc, &headers(), &body, SECURE, now)
+        .await
+        .unwrap();
+    assert_eq!(mails_of(&f, "sign_in_changed").await.len(), 1);
+    assert_eq!(
+        h.notices.lock().unwrap().as_slice(),
+        [(
+            id.clone(),
+            crate::sign_in_changes::Change::PasskeyAdded
+                .notice()
+                .to_owned()
+        )]
+    );
+}

@@ -5,6 +5,7 @@
 import { icon } from '../components/icon/icon.js';
 import { api } from './api.js';
 import { createConfigForm, createConfigList, createTextRow } from '../components/config-rows/config-rows.js';
+import { mountPasskeyLogin } from '../components/passkey/passkey.js';
 
 const THEMES = [
   { value: 'light', label: 'Light', iconName: 'sun' },
@@ -114,6 +115,25 @@ function sidebarSignIn() {
   const toggle = element('button', 'btn account-sign-in-toggle', 'Create an account');
   toggle.type = 'button';
   box.append(toggle);
+  // Someone with a passkey signs in without the password (also after being signed out for too
+  // many wrong passwords). Hidden where the browser has no passkeys.
+  const passkey = element('button', 'btn account-sign-in-passkey', 'Sign in with a passkey');
+  passkey.type = 'button';
+  passkey.hidden = true;
+  const said = element('p', 'account-sign-in-status');
+  said.setAttribute('role', 'status');
+  box.append(passkey, said);
+  // No username field: the sidebar field is not marked for passkey autofill, so a background
+  // request would bring nothing, use the passkey allowance all visitors share on every page view,
+  // and block the passkey second step in Chrome and Edge. A challenge is asked only on a press.
+  mountPasskeyLogin(passkey, said, null, () => window.location.reload());
+  // Why this browser was signed out, kept across the reload that followed.
+  try {
+    said.textContent = sessionStorage.getItem('v3-signed-out-message') || '';
+    sessionStorage.removeItem('v3-signed-out-message');
+    // The shell opens the phone drawer so the reason is seen.
+    if (said.textContent) window.__webagentSignedOutReason = true;
+  } catch {}
   toggle.addEventListener('click', () => {
     register = !register;
     list.setAttribute('aria-label', register ? 'Create account' : 'Sign in');
@@ -126,16 +146,20 @@ function sidebarSignIn() {
   window.addEventListener('v3-guest-cap', () => { if (!register) toggle.click(); });
   // A sign-in keeps this browser's guest chats on the guest account, so the first Save only warns
   // (never asking the server whether the username exists) and a second Save signs in.
-  const warning = element('div', 'account-sign-in-warning',
-    'Your guest chats stay on this guest account and will not open after you sign in. Press Sign in again to continue.');
+  // The passkey button signs in too, so its first press warns the same way (one shared flag).
+  const warning = element('div', 'account-sign-in-warning');
   warning.hidden = true;
   box.insertBefore(warning, toggle);
   let warned = false;
   box.addEventListener('click', (event) => {
-    if (register || warned || !event.target.closest('.cfr-form-bar .ac-btn-primary')) return;
+    // The passkey button signs in also while the form shows Create account, so it warns there too.
+    const byPasskey = !!event.target.closest('.account-sign-in-passkey');
+    if (warned || (!byPasskey && (register || !event.target.closest('.cfr-form-bar .ac-btn-primary')))) return;
     event.preventDefault();
     event.stopPropagation();
     warned = true;
+    warning.textContent = 'Your guest chats stay on this guest account and will not open after you sign in. '
+      + (byPasskey ? 'Press Sign in with a passkey again to continue.' : 'Press Sign in again to continue.');
     warning.hidden = false;
   }, true);
 

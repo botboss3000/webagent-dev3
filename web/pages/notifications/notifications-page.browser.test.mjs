@@ -71,7 +71,7 @@ try{
 
  // Nothing yet: the empty text names device changes too.
  page=await open({notices:[]});
- assert.equal((await read(page)).empty,'Nothing new. Storage warnings, automatic cleanups and changes to your devices appear here.');
+ assert.equal((await read(page)).empty,'Nothing new. Security warnings about your account, storage warnings, automatic cleanups and changes to your devices appear here.');
  await page.close();
  assert.deepEqual(errors,[]);
  console.log('notifications page fixture: all scenarios passed');

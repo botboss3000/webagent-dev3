@@ -130,6 +130,27 @@ impl webagent_accounts::api::Host for AccountsHost {
     fn gate(&self) -> &webagent_gate::Gate {
         &self.gate
     }
+    async fn account_notice<'a>(
+        &'a self,
+        user: &'a str,
+        message: &'a str,
+    ) -> webagent_accounts::api::Result<()> {
+        use webagent_notifications_host_storage::UserNotices as _;
+        let written: anyhow::Result<()> = async {
+            self.store
+                .for_user(user)
+                .await?
+                .add_notice("account_security", "warning", message)
+                .await?;
+            Ok(())
+        }
+        .await;
+        if let Err(error) = &written {
+            // The change it reports is already committed; the failure must still be seen.
+            tracing::warn!(%error, "account security entry was not written");
+        }
+        Ok(written?)
+    }
 }
 pub async fn accounts(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {
     webagent_accounts::api::accounts(

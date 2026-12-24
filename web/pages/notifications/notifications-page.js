@@ -1,14 +1,16 @@
 'use strict';
-// Notifications: every signed-in user's own notifications (storage nearly full, what an
-// automatic cleanup removed, a device turned on for notifications), then, for administrators,
-// the security alerts section from web/admin/notifications/alerts.js (served only to signed-in
-// administrators). An entry this browser caused (web/push/caused.js) shows as read here only.
+// Notifications: every signed-in user's own notifications (changes to how the account signs
+// in, storage nearly full, what an automatic cleanup removed, a device turned on for
+// notifications), then, for administrators, the security alerts section from
+// web/admin/notifications/alerts.js (served only to signed-in administrators). An entry this
+// browser caused (web/push/caused.js) shows as read here only.
 import { causedHere } from '../../push/caused.js';
 
 const NOTICE_LABELS = {
   storage_level: 'Storage',
   storage_full: 'Storage full',
   storage_cleanup: 'Automatic cleanup',
+  account_security: 'Account security',
   device: 'Device',
 };
 
@@ -95,7 +97,7 @@ export function start(mount) {
     section.append(header('Your notifications', page.unread, '/api/v3/notices/read'));
     section.append(page.notices.length
       ? list(page.notices, '/api/v3/notices/read', item => NOTICE_LABELS[item.kind] || item.kind)
-      : el('p', 'alerts-empty', 'Nothing new. Storage warnings, automatic cleanups and changes to your devices appear here.'));
+      : el('p', 'alerts-empty', 'Nothing new. Security warnings about your account, storage warnings, automatic cleanups and changes to your devices appear here.'));
     return section;
   }
 

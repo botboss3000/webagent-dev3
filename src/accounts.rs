@@ -10,7 +10,8 @@ use webagent_accounts_host::AccountsStore;
 /// by the user on the server (`sudo docker exec -it webagent-dev-v3 <app binary> --recover-admin`).
 /// It asks for a new password twice without echo, writes it through the one account writer
 /// (new generation: every administrator sign-in ends), removes the administrator's second
-/// factors and prints one line. Not an HTTP route.
+/// factors and prints one line naming the administrator's username (someone may have changed
+/// it). Not an HTTP route.
 pub async fn recover_admin() -> Result<()> {
     use std::io::IsTerminal;
     anyhow::ensure!(
@@ -21,14 +22,22 @@ pub async fn recover_admin() -> Result<()> {
     let second = read_hidden("Type it again: ")?;
     anyhow::ensure!(first == second, "The two passwords differ; nothing changed");
     let store = Store::open(&webagent_configuration::paths::state()).await?;
-    recover_admin_with(&store, first).await?;
-    println!("Done; every sign-in of admin ended and its second factors were removed");
+    let username = recover_admin_with(&store, first).await?;
+    println!("{}", recovered_line(&username));
     Ok(())
 }
 
+/// The one line `--recover-admin` prints: the username to sign in with, nothing secret.
+pub(crate) fn recovered_line(username: &str) -> String {
+    format!(
+        "Done; sign in as {username}. Every sign-in of the administrator ended and its second \
+         factors were removed"
+    )
+}
+
 /// The recovery itself: the administrator account gets `password` and a new generation, and
-/// loses its second factors.
-pub(crate) async fn recover_admin_with(store: &Store, password: String) -> Result<()> {
+/// loses its second factors. Answers the administrator's username.
+pub(crate) async fn recover_admin_with(store: &Store, password: String) -> Result<String> {
     anyhow::ensure!(
         webagent_accounts::password_length_ok(&password),
         "The password must be at least 8 characters; nothing changed"
@@ -51,7 +60,8 @@ pub(crate) async fn recover_admin_with(store: &Store, password: String) -> Resul
     )
     .await?;
     // A lost authenticator is the usual reason to be locked out: remove the second factors too.
-    repo.remove_second_factors("admin").await
+    repo.remove_second_factors("admin").await?;
+    Ok(account["username"].as_str().unwrap_or("admin").to_owned())
 }
 
 /// One line from the terminal with echo off (`stty -echo` around the read).

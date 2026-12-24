@@ -140,6 +140,27 @@ pub(crate) fn accepted_step(
         .find(|step| last_step.is_none_or(|last| *step > last) && code_at(&secret, *step) == code))
 }
 
+/// Whether `code` matches a step at `now` (the current one or one either side) that is not
+/// later than `last_step`: a right code that was already used.
+pub(crate) fn used_step(
+    secret_hex: &str,
+    code: &str,
+    now: i64,
+    last_step: Option<i64>,
+) -> Result<bool> {
+    let Some(last) = last_step else {
+        return Ok(false);
+    };
+    if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Ok(false);
+    }
+    let secret = unhex(secret_hex)?;
+    let current = now.div_euclid(STEP_SECONDS);
+    Ok([current - 1, current, current + 1]
+        .into_iter()
+        .any(|step| step <= last && code_at(&secret, step) == code))
+}
+
 /// New recovery codes (10 characters from a 32-letter alphabet, shown as `XXXXX-XXXXX`) and
 /// the SHA-256 of each to keep.
 pub(crate) fn new_recovery_codes() -> (Vec<String>, Vec<String>) {

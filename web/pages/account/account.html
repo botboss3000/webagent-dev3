@@ -9,7 +9,8 @@
             <h2 class="account-section-title">Profile</h2>
             <div class="account-field"><label for="account-login-name">Username</label><input id="account-login-name" autocomplete="username" maxlength="128" required></div>
             <div class="account-field"><label for="account-display-name">Display name</label><input id="account-display-name" autocomplete="name" maxlength="128" required></div>
-            <div class="account-row"><button class="account-btn account-btn-primary">Save changes</button><span id="account-profile-status" class="account-status" role="status"></span></div>
+            <div id="account-profile-proof" class="account-field" hidden><label for="account-profile-password">Current password (a new username needs it)</label><input id="account-profile-password" type="password" autocomplete="current-password" maxlength="1024"></div>
+            <div class="account-row"><button class="account-btn account-btn-primary">Save changes</button><button id="account-profile-passkey" type="button" class="account-btn" hidden>Use a passkey instead</button><span id="account-profile-status" class="account-status" role="status"></span></div>
           </form>
           <form id="account-password-form" class="account-section">
             <h2 class="account-section-title">Password</h2>

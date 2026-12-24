@@ -140,9 +140,25 @@ impl<C: RecordCodec> Repository<'_, C> {
         } else if crate::reserved_username(username) && account["username"] != username {
             bail!("Usernames starting with test- are reserved");
         }
+        let renamed = account["username"] != username;
         account["username"] = json!(username);
         crate::account_rows::update(&mut tx, user_id, Some(username), &self.seal(&account)?)
             .await?;
+        if renamed {
+            // The owner is warned by mail in the same transaction (the new name is not in it).
+            let now = i64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_secs(),
+            )?;
+            self.queue_sign_in_changed(
+                &mut tx,
+                &account,
+                crate::sign_in_changes::Change::UsernameChanged,
+                now,
+            )
+            .await?;
+        }
         let row = sqlx::query("SELECT value FROM user_profiles WHERE user_id=?")
             .bind(user_id)
             .fetch_one(&mut *tx)

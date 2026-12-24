@@ -45,11 +45,36 @@ pub(crate) async fn service(app: App) {
     }
 }
 
-/// One pass: retention, then up to [`BATCH`] due mails; returns how long to wait.
+/// Turn waiting password reset requests into reset mails. A reset request only queues an
+/// entry, so its answer never waits on the account lookup (`webagent_accounts::password_reset`).
+/// A failure is logged and the pass goes on; requests dropped at a full queue are logged as an
+/// error, so a flood files a detected issue instead of passing silently.
+async fn reset_requests(app: &App, settings: Option<&Settings>) {
+    if let Err(error) = app
+        .store
+        .accounts_repository()
+        .send_requested_resets(settings, now_seconds())
+        .await
+    {
+        tracing::warn!(%error, "Password reset request pass failed");
+    }
+    let dropped = webagent_accounts::password_reset::take_dropped_requests();
+    if dropped > 0 {
+        tracing::error!(
+            dropped,
+            "Password reset requests dropped: the request queue was full"
+        );
+    }
+}
+
+/// One pass: retention, waiting password reset requests, then up to [`BATCH`] due mails, with
+/// the reset requests that came in during each send handled after it; returns how long to wait.
 async fn pass(app: &App) -> anyhow::Result<Duration> {
     let pool = &app.store.app_pool;
     outbox::prune(&mut *pool.acquire().await?, now_seconds()).await?;
-    let Some(settings) = Settings::live().ok().filter(Settings::configured) else {
+    let settings = Settings::live().ok().filter(Settings::configured);
+    reset_requests(app, settings.as_ref()).await;
+    let Some(settings) = settings else {
         return Ok(IDLE);
     };
     // No usable password file: mail stays queued (retention drops what expires meanwhile).
@@ -80,6 +105,8 @@ async fn pass(app: &App) -> anyhow::Result<Duration> {
             now_seconds(),
         )
         .await?;
+        // A slow send must not hold reset requests back for a whole batch.
+        reset_requests(app, Some(&settings)).await;
     }
     Ok(match outbox::next_due(pool).await? {
         Some(at) => Duration::from_secs(
@@ -186,6 +213,10 @@ mod tests {
         value["smtp"]["username"] = "sender".into();
         value["smtp"]["from_address"] = "noreply@example.com".into();
         value["app_url"] = "https://app.example.com".into();
+        // The live file's limits may be changed on the server; tests use fixed ones.
+        value["limits"] = serde_json::json!({"per_minute": 30, "per_day": 500, "per_address_per_hour": 3,
+            "per_address_per_day": 6, "verification_per_account_per_hour": 3,
+            "verification_per_account_per_day": 10});
         Settings::parse(&serde_json::to_vec(&value).unwrap()).unwrap()
     }
 
@@ -259,14 +290,18 @@ mod tests {
         }
         let cookie = crate::runtime_tests::ability_auth(&app).await;
         let admin = (cookie.as_str(), "ability-fixture");
-        // The shipped settings have no server: the section says so, the test mail refuses.
+        // The section reports what the live settings say (the file may be filled in on the
+        // server); without a server the test mail refuses.
+        let set_up = Settings::live().ok().is_some_and(|s| s.configured());
         let (status, view) = call(&app, "GET", admin, Value::Null).await;
         assert_eq!(status, 200);
-        assert_eq!(view["settings"]["configured"], false);
+        assert_eq!(view["settings"]["configured"], set_up);
         assert_eq!(view["counts"]["waiting"], 0);
-        let (status, answer) = call(&app, "POST", admin, json!({"to":"a@example.com"})).await;
-        assert_eq!(status, 409);
-        assert_eq!(answer["error"], mail::NOT_SET_UP);
+        if !set_up {
+            let (status, answer) = call(&app, "POST", admin, json!({"to":"a@example.com"})).await;
+            assert_eq!(status, 409);
+            assert_eq!(answer["error"], mail::NOT_SET_UP);
+        }
     }
 
     #[tokio::test]

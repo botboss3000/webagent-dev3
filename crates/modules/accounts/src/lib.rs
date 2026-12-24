@@ -12,6 +12,7 @@ pub mod guest_log;
 pub mod guest_retention;
 mod repository;
 mod sessions;
+mod sign_in_changes;
 #[cfg(test)]
 mod tests;
 mod webauthn;
@@ -66,10 +67,23 @@ impl<T: RecordCodec + ?Sized> RecordCodec for &T {
 pub struct Repository<'a, C: RecordCodec> {
     app_pool: &'a SqlitePool,
     codec: C,
+    /// Mail settings used instead of the live file (tests); `None` reads the live settings.
+    mail: Option<webagent_notifications::mail::Settings>,
 }
 impl<'a, C: RecordCodec> Repository<'a, C> {
     pub fn new(app_pool: &'a SqlitePool, codec: C) -> Self {
-        Self { app_pool, codec }
+        Self {
+            app_pool,
+            codec,
+            mail: None,
+        }
+    }
+    /// Use `settings` instead of the live mail settings for the warnings this repository
+    /// queues (tests).
+    #[must_use]
+    pub fn with_mail_settings(mut self, settings: webagent_notifications::mail::Settings) -> Self {
+        self.mail = Some(settings);
+        self
     }
     fn seal(&self, value: &Value) -> Result<Vec<u8>> {
         self.codec.seal(value)
@@ -98,6 +112,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         account_passkeys::schema(self.app_pool).await?;
         auth_ceremonies::schema(self.app_pool).await?;
         guest_log::schema(self.app_pool).await?;
+        password_reset::schema(self.app_pool).await?;
         account_rows::ensure_auth_epoch_column(self.app_pool).await
     }
     /// The account's plain `auth_epoch`, raised by every change to its row. `None` (no row, or

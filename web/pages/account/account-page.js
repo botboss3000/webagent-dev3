@@ -6,9 +6,12 @@
 // and listens for v3-identity-changed (the shell signed in or out) to redraw.
 
 import { mountAvailableModels } from './available-models.js';
+import { passkeyReauth, passkeysSupported } from '../../components/passkey/passkey.js';
 import { loadOwnPlan, renderPlanPanel } from '../../components/plan-panel/plan-panel.js';
 
 const OFFLINE = 'The app is unreachable. Check your connection.';
+// The server's answer when too many wrong passwords or codes ended this sign-in.
+const SIGNED_OUT = 'Signed out after too many wrong tries. Sign in again.';
 
 export function mountAccount(mount) {
   const $ = (id) => mount.querySelector('#' + id);
@@ -32,6 +35,8 @@ export function mountAccount(mount) {
     if (!response.ok) {
       const error = Error(data.error || data.message || 'Request failed (' + response.status + ')');
       error.status = response.status;
+      // The tenth wrong password or code ended this sign-in: leave the page signed out.
+      if (response.status === 401 && data.error === SIGNED_OUT) signal('v3-account-signed-out', { message: data.error });
       throw error;
     }
     return data;
@@ -147,20 +152,40 @@ export function mountAccount(mount) {
   }
 
   $('account-current-password').addEventListener('input', () => passwordError('account-current-password', 'account-current-password-error'));
-  $('account-profile-form').onsubmit = async (event) => {
-    event.preventDefault();
+  // A new username needs the current password, or a passkey (a fresh proof for this sign-in);
+  // the display name alone needs neither.
+  const renamed = () => $('account-login-name').value.trim() !== (me.user || '');
+  // "Use a passkey" only for an account that has one (asked once per page).
+  let hasPasskey = null;
+  $('account-login-name').addEventListener('input', async () => {
+    $('account-profile-proof').hidden = !renamed();
+    if (hasPasskey === null && passkeysSupported()) {
+      hasPasskey = false;
+      hasPasskey = await api('/auth/second-factors').then(data => data.passkeys > 0).catch(() => false);
+    }
+    $('account-profile-passkey').hidden = !renamed() || !hasPasskey;
+  });
+  async function saveProfile(proof) {
     const status = $('account-profile-status');
     const display_name = $('account-display-name').value.trim();
     const username = $('account-login-name').value.trim();
     if (!display_name || !username) { status.textContent = 'Enter a username and display name.'; return; }
     try {
-      const profile = await api('/auth/profile', 'PUT', { username, display_name });
+      if (proof === 'passkey') await passkeyReauth(api);
+      const password = $('account-profile-password').value;
+      const body = { username, display_name, ...(renamed() && proof !== 'passkey' && password ? { current_password: password } : {}) };
+      const profile = await api('/auth/profile', 'PUT', body);
+      $('account-profile-password').value = '';
+      $('account-profile-proof').hidden = true;
+      $('account-profile-passkey').hidden = true;
       me = { ...me, ...profile };
       render();
       signal('v3-account-profile', { profile });
       status.textContent = 'Saved';
     } catch (error) { status.textContent = error.message; }
-  };
+  }
+  $('account-profile-form').onsubmit = (event) => { event.preventDefault(); saveProfile('password'); };
+  $('account-profile-passkey').onclick = () => saveProfile('passkey');
   $('account-password-form').onsubmit = async (event) => {
     event.preventDefault();
     const status = $('account-password-status');

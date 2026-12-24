@@ -170,7 +170,7 @@
     },
     {
       "id": "notifications.mail.limits.per_minute",
-      "description": "Most account mails the whole app queues in any one minute; more are held back.",
+      "description": "Most account mails the whole app queues in any one minute, not counting warnings about an account's own sign-in changes (those have only the per-address limits); more are held back.",
       "type": "integer",
       "pointer": "/limits/per_minute",
       "layers": [
@@ -192,7 +192,7 @@
     },
     {
       "id": "notifications.mail.limits.per_day",
-      "description": "Most account mails the whole app queues in any 24 hours; more are held back.",
+      "description": "Most account mails the whole app queues in any 24 hours, not counting warnings about an account's own sign-in changes; more are held back.",
       "type": "integer",
       "pointer": "/limits/per_day",
       "layers": [
@@ -214,7 +214,7 @@
     },
     {
       "id": "notifications.mail.limits.per_address_per_hour",
-      "description": "Most mails sent to one email address in any hour, across all accounts.",
+      "description": "Most mails sent to one email address in any hour, across all accounts. Counted separately for links and other mail, for warnings about sign-in changes, and for warnings to a replaced or removed address, so one address can get this many of each.",
       "type": "integer",
       "pointer": "/limits/per_address_per_hour",
       "layers": [
@@ -237,7 +237,7 @@
     },
     {
       "id": "notifications.mail.limits.per_address_per_day",
-      "description": "Most mails sent to one email address in any 24 hours, across all accounts.",
+      "description": "Most mails sent to one email address in any 24 hours, across all accounts, counted separately for the same three groups as the hourly limit.",
       "type": "integer",
       "pointer": "/limits/per_address_per_day",
       "layers": [

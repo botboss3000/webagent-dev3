@@ -52,10 +52,13 @@ export async function creation(options) {
 // username field's autofill where the browser supports it. The autofill request starts only
 // while the username field is on screen. `onSignedIn` gets the server's answer (the cookie is
 // already set).
+// The open autofill request, if any. A browser allows one passkey request per page (Chrome and
+// Edge refuse a second with "A request is already pending"), so the second step ends it first.
+let quiet = null;
+
 export function mountPasskeyLogin(button, status, field, onSignedIn) {
   if (!button || !passkeysSupported()) return;
   button.hidden = false;
-  let quiet = null;
   const say = text => { if (status) { status.classList.toggle('is-error', !!text); status.textContent = text; } };
   const finish = async credential => onSignedIn(await post('/auth/passkeys/login/finish', {credential}));
   const shown = () => !!field && field.getClientRects().length > 0;
@@ -89,6 +92,8 @@ export function mountPasskeyLogin(button, status, field, onSignedIn) {
 // A passkey as the second step after a password: options bound to the step token, then the
 // answer. Resolves to the sign-in answer, or null when the person cancelled.
 export async function passkeyStep(step) {
+  quiet?.abort();
+  quiet = null;
   const options = await post('/auth/login/second-factor/passkey-options', {step});
   const credential = await assertion(options);
   if (!credential) return null;

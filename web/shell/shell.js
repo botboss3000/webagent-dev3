@@ -979,7 +979,9 @@ async function boot() {
 
   // The Manage account page reports a sign-out (password change, own sign-in revoked);
   // reloading drops every mounted page and shows the signed-out shell.
-  window.addEventListener('v3-account-signed-out', async () => {
+  window.addEventListener('v3-account-signed-out', async (event) => {
+    // The sign-in form shows why after the reload (for example, too many wrong passwords).
+    try { if (event.detail?.message) sessionStorage.setItem('v3-signed-out-message', event.detail.message); } catch {}
     // Notifications stop here first, whatever the sign-out answered (at most 2 seconds).
     await import('../push/device.js').then((push) => push.signedOut()).catch(() => {});
     const cache = await import('../chat/core/conversation-cache.js');
@@ -1076,6 +1078,11 @@ async function boot() {
 
   // A signed-out visitor starts with the account section open, where signing in is offered.
   if (signedOut) accountPanel?.open();
+  // Signed out for too many wrong tries: on a phone the reason sits in the closed drawer, so open it.
+  if (signedOut && window.__webagentSignedOutReason && !window.matchMedia('(min-width: 901px)').matches
+    && !document.body.classList.contains('menu-open')) {
+    document.dispatchEvent(new CustomEvent('shell:sidebar'));
+  }
   renderNav();
   // A visitor's first send made a guest account: reread the account and agents and redraw the sidebar.
   window.addEventListener('v3-guest-signed-in', async () => {

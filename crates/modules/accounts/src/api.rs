@@ -50,6 +50,16 @@ pub trait Host: Sync {
         id: &'a str,
     ) -> impl Future<Output = Result<()>> + Send + 'a;
     fn gate(&self) -> &webagent_gate::Gate;
+    /// Put a short security `message` on the account's Notifications page (a passkey was
+    /// added or removed). A host without that page does nothing.
+    fn account_notice<'a>(
+        &'a self,
+        user: &'a str,
+        message: &'a str,
+    ) -> impl Future<Output = Result<()>> + Send + 'a {
+        let _ = (user, message);
+        async { Ok(()) }
+    }
     /// A new guest `id` was created at `now`: the host schedules its retention visit.
     fn guest_created<'a>(
         &'a self,
@@ -122,6 +132,9 @@ pub async fn create_account<C: RecordCodec, H: Host>(
         .map_err(|_| stale("Account creation rejected; check username and existing accounts"))?;
     Ok(Json(json!({"account":account})))
 }
+/// The refusal of a change to one's own username on the Users page.
+pub const OWN_USERNAME_ON_ACCOUNT_PAGE: &str =
+    "Change your own username under Manage account, which asks for your password or a passkey";
 pub async fn change_profile<C: RecordCodec, H: Host>(
     repo: &Repository<'_, C>,
     host: &H,
@@ -130,11 +143,27 @@ pub async fn change_profile<C: RecordCodec, H: Host>(
     body: ProfileChange,
 ) -> Api {
     host.administrator(identity).await?;
+    let before = repo.account_by_id(id).await?;
+    let renamed = before
+        .as_ref()
+        .is_some_and(|account| account["username"] != body.username.as_str());
+    // One's own username needs the password or a passkey, which only Manage account asks for.
+    if renamed && identity["_user_id"].as_str() == Some(id) {
+        return Err(Error::Public(
+            StatusCode::FORBIDDEN,
+            OWN_USERNAME_ON_ACCOUNT_PAGE.into(),
+        ));
+    }
     let _guard = host.gate().lock().await;
     let profile = repo
         .update_user_profile(id, &body.username, &body.display_name)
         .await
         .map_err(|_| invalid("Profile update rejected"))?;
+    drop(_guard);
+    if renamed {
+        crate::sign_in_changes::announce(host, id, crate::sign_in_changes::Change::UsernameChanged)
+            .await;
+    }
     Ok(Json(profile))
 }
 pub async fn account_sessions<C: RecordCodec, H: Host>(

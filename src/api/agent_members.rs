@@ -34,6 +34,13 @@ async fn read(
         if username.is_empty() || username.len() > 128 {
             return Err(bad("Exact username required"));
         }
+        let actor = identity["_user_id"].as_str().unwrap_or_default();
+        if !lookup_allowed(&app, actor, webagent_host_core::now()).await? {
+            return Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many usernames looked up today. Try again tomorrow.".into(),
+            ));
+        }
         let account = store
             .account_by_username(username)
             .await?
@@ -73,7 +80,10 @@ async fn read(
                 let (sessions, messages, profile) = activity(&app, &user, &id).await?;
                 member["session_count"] = json!(sessions);
                 member["message_count"] = json!(messages);
-                for key in ["last_login_at", "display_name", "source_channel"] {
+                // The member's activity with this agent only, never their sign-ins elsewhere.
+                member["last_message_at"] =
+                    json!(last_message_at(&app.store.for_user(&user).await?, &id).await?);
+                for key in ["display_name", "source_channel"] {
                     member[key] = profile[key].clone();
                 }
             }
@@ -374,6 +384,47 @@ async fn activity(app: &App, user: &str, agent: &str) -> anyhow::Result<(usize, 
     let messages = session_messages(&view, &sessions).await?;
     let profile = app.store.user_profile(user).await?.unwrap_or(Value::Null);
     Ok((sessions.len(), messages, profile))
+}
+
+/// Whether `actor` may look up one more username now. Each answer tells whether a name has an
+/// account, so an owner gets a small daily number; app administrators see every username on
+/// the Users page and are not counted.
+async fn lookup_allowed(app: &App, actor: &str, now: u64) -> Result<bool, ApiError> {
+    use webagent_accounts_host::AccountsStore as _;
+    let administrator = app
+        .store
+        .account_by_id(actor)
+        .await?
+        .is_some_and(|account| webagent_access::require_administrator(&account).is_ok());
+    Ok(administrator
+        || app
+            .login_attempts
+            .hit_shared(
+                format!("member-lookup:{actor}"),
+                MEMBER_LOOKUPS_PER_DAY,
+                86_400,
+                now,
+            )
+            .await)
+}
+/// Username lookups one owner may make in a day on the members page.
+const MEMBER_LOOKUPS_PER_DAY: u32 = 20;
+
+/// When `view`'s user last sent a message to `agent` (Unix seconds), from the newest turn
+/// record of that agent; `None` when they never did.
+async fn last_message_at(view: &Store, agent: &str) -> anyhow::Result<Option<i64>> {
+    let newest: Option<String> =
+        sqlx::query_scalar("SELECT key FROM docs WHERE key>=? AND key<? ORDER BY key DESC LIMIT 1")
+            .bind(turn_prefix(agent))
+            .bind(format!("turn:{agent};"))
+            .fetch_optional(&view.pool)
+            .await?;
+    Ok(newest.and_then(|key| {
+        key.strip_prefix(&turn_prefix(agent))?
+            .get(..12)?
+            .parse()
+            .ok()
+    }))
 }
 
 fn unix_now() -> i64 {
@@ -910,6 +961,47 @@ mod reassignment_tests {
         }
         let (sessions, messages, _) = activity(&app, "admin", "shared_default").await.unwrap();
         assert_eq!((sessions, messages), (1, 2));
+    }
+    #[tokio::test]
+    async fn owners_get_twenty_username_lookups_a_day_and_administrators_are_not_counted() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let owner = app
+            .store
+            .create_user_account("lookup-owner", "fixture-password-hash")
+            .await
+            .unwrap();
+        let owner = owner["user_id"].as_str().unwrap().to_owned();
+        for _ in 0..MEMBER_LOOKUPS_PER_DAY {
+            assert!(lookup_allowed(&app, &owner, 1_000).await.unwrap());
+        }
+        assert!(!lookup_allowed(&app, &owner, 1_001).await.unwrap());
+        assert!(lookup_allowed(&app, &owner, 1_000 + 86_400).await.unwrap());
+        for _ in 0..=MEMBER_LOOKUPS_PER_DAY {
+            assert!(lookup_allowed(&app, "admin", 1_000).await.unwrap());
+        }
+    }
+    #[tokio::test]
+    async fn last_message_reads_only_turns_with_this_agent() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let user = app.store.for_user("admin").await.unwrap();
+        // Active only with another agent: nothing shows for this one.
+        user.put("turn:other-agent:000000001000:m1", &json!(1000))
+            .await
+            .unwrap();
+        assert_eq!(
+            last_message_at(&user, "shared_default").await.unwrap(),
+            None
+        );
+        user.put("turn:shared_default:000000000500:m2", &json!(500))
+            .await
+            .unwrap();
+        user.put("turn:shared_default:000000000700:m3", &json!(700))
+            .await
+            .unwrap();
+        assert_eq!(
+            last_message_at(&user, "shared_default").await.unwrap(),
+            Some(700)
+        );
     }
     #[tokio::test]
     async fn deleting_a_level_reassigns_visitor_relationship_without_unblocking_or_restoring_removed_users(

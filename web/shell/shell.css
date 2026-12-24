@@ -1020,9 +1020,23 @@ body.page-full-bleed .content-body {
 
 /* Smaller inner padding lets the sign-in and create-account buttons fit the sidebar's width. */
 .account-sign-in .cfr-form-bar .ac-btn-primary,
-.account-sign-in .account-sign-in-toggle {
+.account-sign-in .account-sign-in-toggle,
+.account-sign-in .account-sign-in-passkey {
   max-width: 100%;
   padding-inline: 8px;
+}
+
+/* The passkey sign-in's answer, or why this browser was signed out. */
+.account-sign-in-status {
+  margin: var(--space-1) 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.account-sign-in-status:empty {
+  display: none;
 }
 
 /* The note above the sidebar sign-in form's toggle: signing in leaves this browser's guest chats behind. */

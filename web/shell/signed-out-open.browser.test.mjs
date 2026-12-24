@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -16,6 +17,10 @@ const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascrip
 const apiCalls = [];
 let guest = false;
 const guestBodies = [];
+// A passkey as the second step after a password (a virtual authenticator holds its key).
+const CREDENTIAL = randomBytes(16);
+const b64url = (bytes) => Buffer.from(bytes).toString('base64url');
+const secondSteps = [];
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
@@ -31,6 +36,21 @@ const server = createServer(async (request, response) => {
       // An agent at its own daily guest cap: the server's busy answer.
       if (guestBodies.at(-1).agent === 'agent-busy') return json(503, { error: 'This agent is busy, try later' });
       guest = true;
+      return json(200, { ok: true });
+    }
+    if (url.pathname === '/api/v3/auth/login') {
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      if (JSON.parse(body || '{}').username === 'passkey-owner') return json(200, { second_factor: true, step: 'step-1', methods: ['passkey'] });
+      return json(401, { error: 'Sign in required' });
+    }
+    if (url.pathname === '/api/v3/auth/login/second-factor/passkey-options') {
+      return json(200, { publicKey: { challenge: b64url(randomBytes(32)), rpId: 'localhost', timeout: 60000, userVerification: 'discouraged', allowCredentials: [{ type: 'public-key', id: b64url(CREDENTIAL) }] } });
+    }
+    if (url.pathname === '/api/v3/auth/login/second-factor') {
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      secondSteps.push(JSON.parse(body || '{}'));
       return json(200, { ok: true });
     }
     if (url.pathname === '/api/v3/auth/me') return guest ? json(200, { user: 'guest-1', role: 'guest', csrf_token: 't' }) : json(401, { error: 'Sign in required' });
@@ -97,6 +117,21 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.equal(buttons.every((button) => button.inside), true, 'both buttons fit the sidebar width');
     assert.deepEqual(buttons.map((button) => button.padding), ['8px', '8px'], 'the buttons use the reduced inner padding');
     assert.equal(await form.locator('.ac-list').count(), 0, 'the sign-in form has no bordered list');
+    // Sign in with a passkey sits in the same form wherever the browser has passkeys.
+    const passkeys = await page.evaluate(() => typeof window.PublicKeyCredential === 'function' && !!navigator.credentials && window.isSecureContext);
+    const passkey = form.locator('.account-sign-in-passkey');
+    assert.equal(await passkey.count(), 1, 'one passkey button');
+    assert.equal(await passkey.isVisible(), passkeys, 'shown exactly where passkeys work');
+    if (passkeys) {
+      const fits = await passkey.evaluate((button) => {
+        const box = button.closest('.account-sign-in').getBoundingClientRect();
+        const rect = button.getBoundingClientRect();
+        return rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5;
+      });
+      assert.equal(fits, true, 'the passkey button fits the sidebar width');
+    }
+    // Opening the page asks the server for no passkey challenge: one is asked only on a press.
+    assert.equal(apiCalls.includes('POST /api/v3/auth/passkeys/login/options'), false, 'no passkey request on page open');
     assert.equal(await form.locator('.cfr-row.cfr-stacked').count(), 3, 'three stacked rows');
     assert.equal(await form.locator('.cfr-row.cfr-no-hover').count(), 3, 'row hover is off');
     const inputs = form.locator('.cfr-row:not([hidden]) input');
@@ -137,6 +172,61 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await page.close();
   });
 }
+
+// The passkey button signs in too, so its first press only warns that guest chats stay behind,
+// and sends nothing; the second press asks for the challenge.
+test('the sidebar passkey button warns first and asks nothing on page open', async () => {
+  guest = false;
+  apiCalls.length = 0;
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  page.setDefaultTimeout(8000);
+  await page.goto(`http://127.0.0.1:${server.address().port}/app`);
+  await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+  const form = page.locator('#account-panel .account-sign-in');
+  const passkey = form.locator('.account-sign-in-passkey');
+  if (!(await passkey.isVisible())) { await page.close(); return; }
+  const options = 'POST /api/v3/auth/passkeys/login/options';
+  assert.equal(apiCalls.includes(options), false, 'no passkey request on page open');
+  await passkey.click();
+  await form.getByText('Press Sign in with a passkey again to continue.').waitFor();
+  assert.equal(apiCalls.includes(options), false, 'the first press only warns');
+  await passkey.click();
+  await page.waitForFunction(() => !document.querySelector('.account-sign-in-passkey')?.disabled);
+  assert.equal(apiCalls.filter((call) => call === options).length, 1, 'the second press asks once');
+  await page.close();
+});
+
+// Password, then a passkey as the second step, in Chromium with a virtual authenticator. Chrome and
+// Edge allow one passkey request per page, so no background passkey request may be open here.
+test('a password sign-in finishes with a passkey as the second step', async () => {
+  guest = false;
+  apiCalls.length = 0;
+  secondSteps.length = 0;
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  page.setDefaultTimeout(8000);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  await cdp.send('WebAuthn.addCredential', { authenticatorId, credential: { credentialId: CREDENTIAL.toString('base64'), isResidentCredential: false, rpId: 'localhost', privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'), signCount: 0 } });
+  // localhost, not 127.0.0.1: a passkey needs a domain name.
+  await page.goto(`http://localhost:${server.address().port}/app`);
+  await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+  const form = page.locator('#account-panel .account-sign-in');
+  const inputs = form.locator('.cfr-row:not([hidden]) input');
+  await inputs.nth(0).fill('passkey-owner');
+  await inputs.nth(1).fill('fixture-words');
+  await form.locator('.cfr-form-bar .ac-btn-primary').click();
+  await form.getByText('Your guest chats stay on this guest account').waitFor();
+  await form.locator('.cfr-form-bar .ac-btn-primary').click();
+  await page.getByRole('button', { name: 'Use your passkey' }).click();
+  await new Promise((resolve) => { const started = Date.now(); const poll = () => (secondSteps.length || Date.now() - started > 8000 ? resolve() : setTimeout(poll, 50)); poll(); });
+  assert.equal(secondSteps.length, 1, 'the passkey answered the second step');
+  assert.equal(secondSteps[0].step, 'step-1');
+  assert.equal(secondSteps[0].assertion?.rawId, b64url(CREDENTIAL), 'signed with the registered passkey');
+  assert.equal(apiCalls.includes('POST /api/v3/auth/passkeys/login/options'), false, 'no background passkey request');
+  await page.close();
+});
 
 // An agent at its daily guest cap: the first send shows the server's busy message in the chat, makes
 // no guest and does not open Create account (that is for the app's own caps).

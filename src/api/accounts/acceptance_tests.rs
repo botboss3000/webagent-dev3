@@ -1,6 +1,6 @@
 //! Real HTTP/host wiring for Accounts; domain primitives and response contracts live in native tests.
-use crate::store::storage_limits::HistoryRetentionStoreExt;
 use crate::runtime_tests::{fixture, fixture_uninitialized};
+use crate::store::storage_limits::HistoryRetentionStoreExt;
 use crate::store::StoreRootExt;
 use crate::*;
 use axum::body::Body;
@@ -146,6 +146,7 @@ async fn account_panel_updates_profile_and_rotates_password_generation() {
     let old_generation =
         app.store.account_by_id("admin").await.unwrap().unwrap()["generation"].clone();
     let doc = json!({"_user_id":"admin","user":"operator"});
+    // A new username needs the current password; the display name alone does not.
     assert_eq!(
         update_profile(
             State(app.clone()),
@@ -153,10 +154,52 @@ async fn account_panel_updates_profile_and_rotates_password_generation() {
             Json(json!({"username":"operator2","display_name":"Operator One"})),
         )
         .await
+        .unwrap_err()
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        update_profile(
+            State(app.clone()),
+            axum::Extension(doc.clone()),
+            Json(json!({"username":"operator","display_name":"Operator Zero"})),
+        )
+        .await
+        .unwrap()
+        .0["display_name"],
+        "Operator Zero"
+    );
+    assert_eq!(
+        update_profile(
+            State(app.clone()),
+            axum::Extension(doc.clone()),
+            Json(json!({"username":"operator2","display_name":"Operator One",
+                "current_password":"first-secret"})),
+        )
+        .await
         .unwrap()
         .0["display_name"],
         "Operator One"
     );
+    // The new username is announced on the person's Notifications page by the real entry
+    // writer (account_security, a warning).
+    {
+        use webagent_notifications_host_storage::UserNotices as _;
+        let page = app
+            .store
+            .for_user("admin")
+            .await
+            .unwrap()
+            .notices()
+            .await
+            .unwrap();
+        let entry = &page["notices"][0];
+        assert_eq!(entry["kind"], "account_security");
+        assert_eq!(entry["severity"], "warning");
+        assert!(entry["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("username")));
+    }
     assert_eq!(
         change_password(
             State(app.clone()),
@@ -401,9 +444,14 @@ async fn epoch(app: &App, user: &str) -> i64 {
 #[tokio::test]
 async fn each_identity_change_ends_a_remembered_identity_on_the_next_request() {
     let (_root, app) = fixture().await;
+    // A real hash: the username change below needs the current password.
+    let words = concat!("epoch", "-member-words");
+    let hash = webagent_accounts::hash_password(words.into())
+        .await
+        .unwrap();
     let member = app
         .store
-        .create_user_account("epoch-member", "long-hash-placeholder")
+        .create_user_account("epoch-member", &hash)
         .await
         .unwrap()["user_id"]
         .as_str()
@@ -439,7 +487,8 @@ async fn each_identity_change_ends_a_remembered_identity_on_the_next_request() {
             "PUT",
             "/api/v3/auth/profile",
             &second,
-            json!({"username":"epoch-renamed","display_name":"Renamed"}),
+            json!({"username":"epoch-renamed","display_name":"Renamed",
+                "current_password": words}),
         )
         .await,
         StatusCode::OK
@@ -1034,12 +1083,18 @@ async fn verified_address_keeps_other_sign_ins_and_links_refuse_with_one_text() 
     settings["smtp"]["username"] = json!("sender");
     settings["smtp"]["from_address"] = json!("noreply@example.com");
     settings["app_url"] = json!("https://app.example.com");
+    // The live file's limits may be changed on the server; tests use fixed ones.
+    settings["limits"] = serde_json::json!({"per_minute": 30, "per_day": 500, "per_address_per_hour": 3,
+            "per_address_per_day": 6, "verification_per_account_per_hour": 3,
+            "verification_per_account_per_day": 10});
     let settings =
         webagent_notifications::mail::Settings::parse(&serde_json::to_vec(&settings).unwrap())
             .unwrap();
     let repo = app.store.accounts_repository();
     let at = i64::try_from(now()).unwrap();
-    repo.request_email_verification(&settings, &id, "verify@example.com", at)
+    // Asked from the first sign-in; the link is bound to it.
+    let asking = webagent_accounts::session_key(cookies[0].trim_start_matches("v3_session="));
+    repo.request_email_verification(&settings, &id, asking.as_deref(), "verify@example.com", at)
         .await
         .unwrap();
     let content: Vec<u8> =
@@ -1123,9 +1178,14 @@ async fn recovery_command_replaces_the_administrator_password_and_ends_sign_ins(
             .await
             .is_err()
     );
-    crate::accounts::recover_admin_with(&app.store, next.into())
+    let username = crate::accounts::recover_admin_with(&app.store, next.into())
         .await
         .unwrap();
+    // The printed line names the (possibly changed) username and nothing else of the account.
+    assert_eq!(username, "operator");
+    let line = crate::accounts::recovered_line(&username);
+    assert!(line.contains("sign in as operator."));
+    assert!(!line.contains(next) && !line.contains(first) && !line.contains("argon2"));
     let me = router(app.clone())
         .oneshot(
             Request::builder()

@@ -24,6 +24,7 @@ use crate::auth_ceremonies::{self as ceremonies, Binding};
 use crate::second_factor::{
     fresh, issue_sign_in, public, seconds, signed_in, unauthorized, user_agent,
 };
+use crate::sign_in_changes::{announce, Change};
 use crate::webauthn::{self, base64url, from_base64url, Party, PublicKey};
 use crate::{LoginAttempts, RecordCodec, Repository};
 
@@ -474,7 +475,10 @@ pub async fn register_finish<C: RecordCodec, H: Host>(
     }
     let generation = repo.new_generation_in(&mut tx, id, "passkey_added").await?;
     let account = repo.account_in(&mut tx, id).await?;
+    repo.queue_sign_in_changed(&mut tx, &account, Change::PasskeyAdded, at)
+        .await?;
     commit(tx).await?;
+    announce(host, id, Change::PasskeyAdded).await;
     let session = issue_sign_in(
         repo,
         &account,
@@ -793,7 +797,10 @@ pub async fn remove<C: RecordCodec, H: Host>(
         .new_generation_in(&mut tx, user, "passkey_removed")
         .await?;
     let account = repo.account_in(&mut tx, user).await?;
+    repo.queue_sign_in_changed(&mut tx, &account, Change::PasskeyRemoved, seconds(now))
+        .await?;
     commit(tx).await?;
+    announce(host, user, Change::PasskeyRemoved).await;
     let session = issue_sign_in(
         repo,
         &account,

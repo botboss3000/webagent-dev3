@@ -25,6 +25,12 @@ export async function mountUsers(host){
           if(account.role!=='guest'){const role=button(account.role==='administrator'?'Remove admin':'Make admin',()=>{if(window.confirm('Change App Administrator appointment for '+account.username+'?'))save({tier_id:account.tier_id==='administrator'?'free':'administrator',tier_until:null},role);});actions.append(role);}
         }
         if(account.email?.verified){const reset=button('Send password reset',async()=>{reset.disabled=true;status.textContent='Sending…';try{const data=await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/password-reset','POST',{});status.textContent=data.message||'Sent';}catch(e){status.textContent=e.message;}reset.disabled=false;});actions.append(reset);}
+        // Help for someone locked out by a lost or someone else's passkey or authenticator:
+        // every text that tells people to ask the administrator leads here.
+        // Same rows as the two controls above: never one's own account (Manage account asks for a
+        // fresh proof) and never the original administrator's (recovered on the server); the server
+        // refuses both too, and answers when there is nothing to remove.
+        if(account.role!=='guest'&&account.user_id!==me.user_id&&account.user_id!=='admin'){const factors=button('Remove passkeys & authenticator',async()=>{if(!window.confirm('Remove every passkey and the authenticator app of '+account.username+'? Do this only after confirming who they are outside the app. All their sign-ins end, and they are told. Afterwards only the password opens this account: if they do not know it and have no confirmed email address, nobody can let them back in.'))return;factors.disabled=true;status.textContent='Removing…';try{await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/second-factors','DELETE');status.textContent='Removed. '+account.username+' signs in with the password and can add new ones.';}catch(e){status.textContent=e.message;}factors.disabled=false;});actions.append(factors);}
         const manage=button('Profile & sign-ins',()=>openAccountManager(account,host,status));actions.append(manage);
         tbody.append(row);
       }

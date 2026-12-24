@@ -28,9 +28,11 @@ function panel(titleText) {
   shade.setAttribute('role', 'dialog');
   shade.setAttribute('aria-modal', 'true');
   shade.setAttribute('aria-labelledby', 'email-link-title');
-  Object.assign(shade.style, {position: 'fixed', inset: '0', zIndex: '10000', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', background: 'rgba(0,0,0,0.55)'});
+  // Scrolls when the card is taller than the screen (a long passkey list on a phone); the
+  // card's auto margins centre it otherwise.
+  Object.assign(shade.style, {position: 'fixed', inset: '0', zIndex: '10000', display: 'flex', overflowY: 'auto', padding: '16px', boxSizing: 'border-box', background: 'rgba(0,0,0,0.55)'});
   const card = el('div');
-  Object.assign(card.style, {maxWidth: '420px', width: '100%', boxSizing: 'border-box', padding: '20px', borderRadius: '10px', background: 'var(--bg-elev, #1e1e1e)', color: 'var(--fg-1, #eee)', border: '1px solid var(--border, #444)', font: 'inherit'});
+  Object.assign(card.style, {maxWidth: '420px', width: '100%', margin: 'auto', boxSizing: 'border-box', padding: '20px', borderRadius: '10px', background: 'var(--bg-elev, #1e1e1e)', color: 'var(--fg-1, #eee)', border: '1px solid var(--border, #444)', font: 'inherit'});
   const title = el('h2', titleText);
   title.id = 'email-link-title';
   Object.assign(title.style, {margin: '0 0 8px', fontSize: '18px'});
@@ -47,7 +49,46 @@ function panel(titleText) {
 async function post(path, body) {
   const response = await fetch('/api/v3' + path, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   const data = await response.json().catch(() => ({}));
-  return {ok: response.ok, message: data.message || data.error || ''};
+  return {ok: response.ok, status: response.status, message: data.message || data.error || '', data};
+}
+
+const shortDate = seconds => seconds ? new Date(seconds * 1000).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'}) : 'never';
+
+// What the reset link guards, shown on the reset panel before the new password: the
+// username, the passkeys and the authenticator app. Ones added in the last 30 days get a
+// Remove box (someone who added one with a stolen password cannot keep the account after a
+// reset); older ones can only be removed by the administrator. Resolves to a function giving
+// the ids of the boxes ticked. Rejects with {status} when the look-up fails.
+async function resetChoices(token, card, before) {
+  const {ok, data, status} = await post('/auth/password-reset/confirm', {token, inspect: true})
+    .catch(() => ({ok: false, data: {}, status: 0}));
+  if (!ok) throw {status};
+  if (data.username) card.insertBefore(el('p', 'Account: ' + String(data.username)), before);
+  const rows = (Array.isArray(data.passkeys) ? data.passkeys : []).map(passkey => ({
+    id: String(passkey.id || ''), removable: passkey.removable === true,
+    words: 'Passkey "' + String(passkey.label || 'Passkey') + '", added ' + shortDate(passkey.created_at) + ', last used ' + shortDate(passkey.last_used_at)}));
+  if (data.authenticator) rows.push({id: 'authenticator', removable: data.authenticator.removable === true,
+    words: 'Authenticator app, on since ' + shortDate(data.authenticator.enabled_at)});
+  if (!rows.length) return () => [];
+  const box = el('fieldset');
+  Object.assign(box.style, {border: '1px solid var(--border, #555)', borderRadius: '6px', margin: '12px 0 4px', padding: '8px 12px', minWidth: '0'});
+  box.append(el('legend', 'Sign-in methods on this account'));
+  box.append(el('p', 'Tick any you do not recognise: whoever added it could still sign in. Only ones added in the last 30 days can be removed here.'));
+  const checks = rows.map((row, index) => {
+    const line = el(row.removable ? 'label' : 'div');
+    Object.assign(line.style, {display: 'flex', gap: '8px', alignItems: 'flex-start', minHeight: '44px', padding: '6px 0', cursor: row.removable ? 'pointer' : 'default'});
+    const words = el('span', row.removable ? 'Remove: ' + row.words + ' (added recently)' : row.words + '. Not yours? Ask the administrator to remove it.');
+    Object.assign(words.style, {minWidth: '0', overflowWrap: 'anywhere'});
+    if (!row.removable) { line.append(words); box.append(line); return null; }
+    const check = el('input');
+    Object.assign(check, {type: 'checkbox', id: 'reset-method-' + index, value: row.id});
+    Object.assign(check.style, {width: '20px', height: '20px', margin: '2px 0 0', flex: 'none'});
+    line.append(check, words);
+    box.append(line);
+    return check;
+  }).filter(Boolean);
+  card.insertBefore(box, before);
+  return () => checks.filter(check => check.checked).map(check => check.value);
 }
 
 function verify(token) {
@@ -74,19 +115,49 @@ function reset(token) {
   show.setAttribute('aria-pressed', 'false');
   show.onclick = () => { const hidden = input.type === 'password'; input.type = hidden ? 'text' : 'password'; show.textContent = hidden ? 'Hide' : 'Show'; show.setAttribute('aria-pressed', String(hidden)); };
   const save = button('Change password');
+  // Off until the sign-in methods are listed, so a reset never runs without the list.
+  save.disabled = true;
+  let chosen = () => [];
   save.onclick = async () => {
     if (input.value.length < 8) { text.textContent = 'Use at least 8 characters.'; return; }
     save.disabled = true;
     text.textContent = 'Saving…';
     try {
-      const {ok, message} = await post('/auth/password-reset/confirm', {token, new_password: input.value});
-      text.textContent = ok ? 'Password changed. Sign in.' : (message || REFUSED);
-      if (ok) { label.remove(); input.remove(); show.remove(); save.remove(); card.append(close); close.focus(); }
+      const remove_passkeys = chosen();
+      const {ok, message, data} = await post('/auth/password-reset/confirm', {token, new_password: input.value, ...(remove_passkeys.length ? {remove_passkeys} : {})});
+      if (!ok) { text.textContent = message || REFUSED; return; }
+      const name = data.username ? ' as ' + String(data.username) : '';
+      const guarded = data.passkeys_left > 0 || data.authenticator_on;
+      text.textContent = 'Password changed. Sign in' + name + '.' + (guarded ? ' Sign-in still asks for a passkey or a code.' : '');
+      for (const node of card.querySelectorAll('fieldset, p:not([role=status])')) node.remove();
+      label.remove(); input.remove(); show.remove(); save.remove(); card.append(close); close.focus();
     } catch { text.textContent = 'The app could not be reached. Try again in a moment.'; }
     finally { save.disabled = false; }
   };
   card.append(label, input, show, save, text);
   input.focus();
+  const load = () => {
+    text.textContent = 'Loading the sign-in methods on this account…';
+    resetChoices(token, card, label).then(choices => {
+      chosen = choices;
+      save.disabled = false;
+      text.textContent = '';
+    }).catch(({status}) => {
+      if (status === 400) {
+        text.textContent = REFUSED;
+        label.remove(); input.remove(); show.remove(); save.remove(); card.append(close);
+        return;
+      }
+      text.textContent = 'The sign-in methods on this account could not be loaded.';
+      const again = button('Try again');
+      const without = button('Continue without the list');
+      again.onclick = () => { again.remove(); without.remove(); load(); };
+      without.onclick = () => { again.remove(); without.remove(); text.textContent = ''; save.disabled = false; };
+      card.insertBefore(again, text);
+      card.insertBefore(without, text);
+    });
+  };
+  load();
 }
 
 // Handle a mailed link in the address, once, at start-up.

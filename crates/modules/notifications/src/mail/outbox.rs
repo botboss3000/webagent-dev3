@@ -12,7 +12,7 @@ use sqlx::{Row, SqliteConnection, SqlitePool};
 use super::Limits;
 
 /// Kinds of account mail; anything else is refused at queue time.
-pub const KINDS: [&str; 8] = [
+pub const KINDS: [&str; 9] = [
     "test",
     "verify_email",
     "address_in_use",
@@ -21,7 +21,26 @@ pub const KINDS: [&str; 8] = [
     "password_changed",
     "recovery_code_used",
     "push_device_added",
+    "sign_in_changed",
 ];
+/// Warnings about a change to the account's sign-in (password, passkeys, authenticator,
+/// recovery codes, username). Only someone signed in to the account (or an administrator)
+/// causes them, so they are counted apart from every other mail and only per address: mail
+/// others can cause, and other accounts' warnings, never hold one back.
+pub const WARNINGS: [&str; 3] = ["password_changed", "recovery_code_used", "sign_in_changed"];
+/// Warnings to an address that was replaced or removed, counted on their own (per address
+/// only), so warnings about sign-in changes cannot use them up.
+pub const ADDRESS_WARNINGS: [&str; 1] = ["address_changed"];
+/// "Notifications were turned on for a new device" mails, counted on their own with a small
+/// fixed allowance per address ([`DEVICE_PER_HOUR`], [`DEVICE_PER_DAY`]).
+pub const DEVICE_MAILS: [&str; 1] = ["push_device_added"];
+/// Device mails to one address in an hour.
+pub const DEVICE_PER_HOUR: i64 = 1;
+/// Device mails to one address in a day.
+pub const DEVICE_PER_DAY: i64 = 3;
+/// The pools counted only per address; every other kind is "the rest", which also has the
+/// app-wide caps.
+const OWN_POOLS: [&[&str]; 3] = [&WARNINGS, &ADDRESS_WARNINGS, &DEVICE_MAILS];
 /// How long finished rows (counts only) are kept.
 pub const RETENTION_SECONDS: i64 = 7 * 24 * 60 * 60;
 /// Most rows one retention pass changes.
@@ -78,8 +97,58 @@ async fn count(
     Ok(query.bind(since).fetch_one(conn).await?)
 }
 
-/// Queue `mail` inside the caller's write transaction, unless a cap in `limits` is reached.
-/// Held mails count toward nothing.
+/// `kind IN ('a','b')` for a fixed list. Only the constant lists above are ever put into SQL
+/// this way; a mail's own kind is only compared with them, never written into the query.
+fn kinds_in(list: &[&str]) -> String {
+    let quoted = list
+        .iter()
+        .map(|kind| format!("'{kind}'"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("kind IN ({quoted})")
+}
+
+/// Whether a mail of `kind` to the address with lookup value `to_lookup` would be queued now,
+/// inside the caller's write transaction: false when a cap of its pool is reached. Warnings,
+/// address warnings and device mails each count only their own rows, per address; the rest
+/// counts its own rows per address and app-wide. Held rows never count. A caller that must
+/// not change anything for a held mail (a reset link retires the older link) asks this first.
+pub async fn admits(
+    conn: &mut SqliteConnection,
+    limits: &Limits,
+    kind: &str,
+    to_lookup: &[u8],
+    now: i64,
+) -> Result<bool> {
+    let own = OWN_POOLS.iter().find(|pool| pool.contains(&kind));
+    let pool = match own {
+        Some(pool) => kinds_in(pool),
+        None => format!("NOT {}", kinds_in(&OWN_POOLS.concat())),
+    };
+    let (per_hour, per_day) = if DEVICE_MAILS.contains(&kind) {
+        (DEVICE_PER_HOUR, DEVICE_PER_DAY)
+    } else {
+        (limits.per_address_per_hour, limits.per_address_per_day)
+    };
+    let all = format!(
+        "SELECT COUNT(*) FROM mail_outbox WHERE created_at>? AND status!='held' AND {pool}"
+    );
+    let to = format!(
+        "SELECT COUNT(*) FROM mail_outbox WHERE to_lookup=? AND created_at>? AND \
+         status!='held' AND {pool}"
+    );
+    let lookup = Some(to_lookup);
+    let app_wide_full = own.is_none()
+        && (count(conn, &all, None, now - 60).await? >= limits.per_minute
+            || count(conn, &all, None, now - 86_400).await? >= limits.per_day);
+    let held = app_wide_full
+        || count(conn, &to, lookup, now - 3_600).await? >= per_hour
+        || count(conn, &to, lookup, now - 86_400).await? >= per_day;
+    Ok(!held)
+}
+
+/// Queue `mail` inside the caller's write transaction, unless a cap of its pool in `limits`
+/// is reached ([`admits`]). Held mails count toward nothing.
 pub async fn queue(
     conn: &mut SqliteConnection,
     limits: &Limits,
@@ -90,14 +159,7 @@ pub async fn queue(
         bail!("Unsupported mail");
     }
     prune(conn, now).await?;
-    const ALL: &str = "SELECT COUNT(*) FROM mail_outbox WHERE created_at>? AND status!='held'";
-    const TO: &str =
-        "SELECT COUNT(*) FROM mail_outbox WHERE to_lookup=? AND created_at>? AND status!='held'";
-    let lookup = Some(mail.to_lookup);
-    let held = count(conn, ALL, None, now - 60).await? >= limits.per_minute
-        || count(conn, ALL, None, now - 86_400).await? >= limits.per_day
-        || count(conn, TO, lookup, now - 3_600).await? >= limits.per_address_per_hour
-        || count(conn, TO, lookup, now - 86_400).await? >= limits.per_address_per_day;
+    let held = !admits(conn, limits, mail.kind, mail.to_lookup, now).await?;
     let (status, content, finished) = if held {
         ("held", None, Some(now))
     } else {

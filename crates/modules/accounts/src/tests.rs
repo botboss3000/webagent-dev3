@@ -998,6 +998,8 @@ async fn principal_projection_never_exposes_passwords_and_keeps_version() {
 struct ApiHost {
     admin: std::sync::atomic::AtomicBool,
     gate: webagent_gate::Gate,
+    /// Notifications page entries written, as (user, message).
+    notices: std::sync::Mutex<Vec<(String, String)>>,
 }
 impl crate::api::Host for ApiHost {
     fn initial_guest_access(&self) -> InitialAccess<'_> {
@@ -1053,6 +1055,17 @@ impl crate::api::Host for ApiHost {
     async fn user_counts<'a>(&'a self, _user: &'a str) -> crate::api::Result<(i64, i64)> {
         Ok((0, 0))
     }
+    async fn account_notice<'a>(
+        &'a self,
+        user: &'a str,
+        message: &'a str,
+    ) -> crate::api::Result<()> {
+        self.notices
+            .lock()
+            .unwrap()
+            .push((user.to_owned(), message.to_owned()));
+        Ok(())
+    }
     fn gate(&self) -> &webagent_gate::Gate {
         &self.gate
     }
@@ -1064,6 +1077,7 @@ async fn native_account_controller_rechecks_host_authority_and_redacts_credentia
     let host = ApiHost {
         admin: std::sync::atomic::AtomicBool::new(false),
         gate: webagent_gate::Gate::new(),
+        notices: std::sync::Mutex::default(),
     };
     let identity = json!({"_user_id":"admin"});
     let result = crate::api::create_account(
@@ -1333,6 +1347,7 @@ async fn administrative_session_controller_redacts_and_revokes_only_the_target_a
     let host = ApiHost {
         admin: std::sync::atomic::AtomicBool::new(true),
         gate: webagent_gate::Gate::new(),
+        notices: std::sync::Mutex::default(),
     };
     let identity = json!({"_user_id":"admin"});
     let listing = crate::api::account_sessions(&repo, &host, &identity, &first, 100)
@@ -2828,6 +2843,10 @@ mod email_verification {
         value["smtp"]["username"] = json!("sender");
         value["smtp"]["from_address"] = json!("noreply@example.com");
         value["app_url"] = json!("https://app.example.com");
+        // The live file's limits may be changed on the server; tests use fixed ones.
+        value["limits"] = serde_json::json!({"per_minute": 30, "per_day": 500, "per_address_per_hour": 3,
+            "per_address_per_day": 6, "verification_per_account_per_hour": 3,
+            "verification_per_account_per_day": 10});
         Settings::parse(&serde_json::to_vec(&value).unwrap()).unwrap()
     }
     fn set_up() -> Result<Settings, crate::api::Error> {
@@ -2856,9 +2875,25 @@ mod email_verification {
             .unwrap()
     }
     /// Ask for a link to `address` and return the token from the mail.
+    /// A sign-in record of `id` (only its key matters to a verification link); its key.
+    async fn sign_in_record(f: &Fixture, id: &str) -> String {
+        let key = format!("auth:fixture-{id}");
+        sqlx::query("INSERT OR IGNORE INTO docs(key,value) VALUES(?,?)")
+            .bind(&key)
+            .bind(
+                f.repo()
+                    .seal(&json!({"user_id": id, "expires": 4_000_000_000_u64}))
+                    .unwrap(),
+            )
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        key
+    }
     async fn link(f: &Fixture, id: &str, address: &str, now: i64) -> String {
+        let key = sign_in_record(f, id).await;
         f.repo()
-            .request_email_verification(&settings(), id, address, now)
+            .request_email_verification(&settings(), id, Some(&key), address, now)
             .await
             .unwrap();
         let (kind, message) = last_mail(f).await.unwrap();
@@ -2879,11 +2914,40 @@ mod email_verification {
     fn person(id: &str) -> Value {
         json!({"_user_id": id, "_credential": "person", "_role": "user"})
     }
+    /// A person signed in with a sign-in record that proved itself at `now` (as a passkey or
+    /// the password through `/auth/reauth` does): changes that need a proof are allowed.
+    async fn proved(f: &Fixture, id: &str, now: i64) -> Value {
+        let key = sign_in_record(f, id).await;
+        let mut tx = f.pool.begin().await.unwrap();
+        crate::account_tokens::record_reauth(
+            &mut tx,
+            id,
+            &key,
+            &f.repo().seal(&json!({})).unwrap(),
+            now,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        json!({"_user_id": id, "_credential": "person", "_role": "user", "_auth_key": key})
+    }
     fn host() -> ApiHost {
         ApiHost {
             admin: std::sync::atomic::AtomicBool::new(false),
             gate: webagent_gate::Gate::new(),
+            notices: std::sync::Mutex::default(),
         }
+    }
+    /// The real time in seconds, for tests whose change also reads the clock (a password
+    /// change, the administrator's removal): queued mail older than the clock is dropped.
+    fn wall() -> i64 {
+        i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .unwrap()
     }
     fn at(now: u64) -> crate::AdmissionContext {
         crate::AdmissionContext {
@@ -2966,6 +3030,393 @@ mod email_verification {
     }
 
     #[tokio::test]
+    async fn a_new_username_needs_a_proof_and_taken_names_are_limited() {
+        let f = Fixture::new().await;
+        f.active("nameowner").await;
+        let bob = f.active("namer").await;
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let rename = |doc: Value, username: &'static str| {
+            let (f, h, attempts) = (&f, &h, &attempts);
+            async move {
+                crate::self_service::update_profile(
+                    &f.repo(),
+                    h,
+                    attempts,
+                    &doc,
+                    &json!({"username": username, "display_name": "Bob"}),
+                    20,
+                )
+                .await
+            }
+        };
+        let status = |answer: crate::api::Api| match answer {
+            Err(crate::api::Error::Public(status, _)) => status.as_u16(),
+            Ok(_) => 200,
+            Err(_) => 500,
+        };
+        // The display name alone needs no proof; a new username does.
+        assert_eq!(status(rename(person(&bob), "namer").await), 200);
+        assert_eq!(status(rename(person(&bob), "freename").await), 403);
+        let doc = proved(&f, &bob, 20).await;
+        for _ in 0..crate::self_service::NAME_TAKEN_TRIES {
+            assert_eq!(status(rename(doc.clone(), "nameowner").await), 409);
+        }
+        // Past the day's limit every username change waits, free names included.
+        assert_eq!(status(rename(doc.clone(), "nameowner").await), 429);
+        assert_eq!(status(rename(doc.clone(), "freename").await), 429);
+        assert_eq!(
+            f.repo().account_by_id(&bob).await.unwrap().unwrap()["username"],
+            "namer"
+        );
+        // Another account is not affected.
+        let carol = f.active("namecarol").await;
+        let carols = proved(&f, &carol, 20).await;
+        assert_eq!(status(rename(carols, "carolnew").await), 200);
+    }
+
+    /// An account whose password is `words`, its record, and two sign-ins: the first proved.
+    async fn recheck_account(f: &Fixture, name: &str, words: &str) -> (String, Value, Value) {
+        let r = f.repo();
+        let id = f.active(name).await;
+        let hash = crate::hash_password(words.into()).await.unwrap();
+        let mut record = r.account_by_id(&id).await.unwrap().unwrap();
+        record["password_hash"] = json!(hash);
+        f.save(&id, &record).await;
+        let doc = proved(f, &id, 10).await;
+        let other = format!("auth:fixture-other-{id}");
+        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
+            .bind(&other)
+            .bind(
+                r.seal(&json!({"user_id": id, "expires": 4_000_000_000_u64}))
+                    .unwrap(),
+            )
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        let other = json!({"_user_id": id, "_credential": "person", "_role": "user",
+            "_auth_key": other});
+        (id, doc, other)
+    }
+    async fn doc_exists(f: &Fixture, doc: &Value) -> bool {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM docs WHERE key=?")
+            .bind(doc["_auth_key"].as_str().unwrap())
+            .fetch_one(&f.pool)
+            .await
+            .unwrap()
+            == 1
+    }
+    fn refusal(result: Result<(), crate::api::Error>) -> (u16, String) {
+        match result {
+            Err(crate::api::Error::Public(status, message)) => (status.as_u16(), message),
+            other => panic!("expected a refusal, got {:?}", other.is_ok()),
+        }
+    }
+
+    #[tokio::test]
+    async fn wrong_tries_count_per_sign_in_and_the_tenth_pauses_one_with_no_way_back() {
+        let f = Fixture::new().await;
+        let r = f.repo();
+        let words = concat!("fixture", "-current-words");
+        let (id, doc, other) = recheck_account(&f, "recheckowner", words).await;
+        let account = r.account_by_id(&id).await.unwrap().unwrap();
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let wrong = "Current password is incorrect";
+        let check = |doc: &Value, typed: &str, now: u64| {
+            let (r, h, attempts, account) = (&r, &h, &attempts, &account);
+            let (doc, typed) = (doc.clone(), typed.to_owned());
+            async move {
+                crate::second_factor::recheck_password(
+                    r, h, attempts, &doc, account, &typed, wrong, now,
+                )
+                .await
+            }
+        };
+        for n in 0..4 {
+            assert_eq!(
+                refusal(check(&doc, "wrong-words-here", 100 + n).await),
+                (403, wrong.into())
+            );
+        }
+        // From the fifth on, the answer says how many are left.
+        let (status, message) = refusal(check(&doc, "wrong-words-here", 104).await);
+        assert_eq!(status, 403);
+        assert!(
+            message.starts_with(wrong) && message.contains("5 tries left"),
+            "{message}"
+        );
+        for n in 5..9 {
+            refusal(check(&doc, "wrong-words-here", 100 + n).await);
+        }
+        // The right password still works after nine wrong ones.
+        check(&doc, words, 110).await.unwrap();
+        // The wrong ones count as failed sign-ins of the account: the sign-in page slows down.
+        let protection = crate::LoginProtection::default();
+        assert!(matches!(
+            attempts
+                .login_gate(&protection, std::net::Ipv4Addr::new(203, 0, 113, 9).into(), "recheckowner", 111)
+                .await,
+            crate::LoginGate::Proceed { delay } if delay > 0
+        ));
+        // No passkey and no address: the tenth keeps the sign-in but pauses its checks, and
+        // writes an entry on the Notifications page.
+        let (status, message) = refusal(check(&doc, "wrong-words-here", 112).await);
+        assert_eq!(status, 403);
+        assert!(
+            message.contains("24 hours") && message.contains("keeps working"),
+            "{message}"
+        );
+        assert!(doc_exists(&f, &doc).await);
+        assert_eq!(
+            h.notices.lock().unwrap().as_slice(),
+            [(
+                id.clone(),
+                crate::sign_in_changes::Change::TooManyWrongTries
+                    .notice()
+                    .to_owned()
+            )]
+        );
+        // Paused: even the right password is refused, before it is looked at.
+        assert_eq!(refusal(check(&doc, words, 113).await).0, 403);
+        // The pause is per sign-in only: other sign-ins of the account are not affected, the
+        // sign-in page still checks the owner's password (slowed down, never refused), and a
+        // sign-in made after the pause checks normally.
+        check(&other, words, 114).await.unwrap();
+        assert!(matches!(
+            attempts
+                .login_gate(
+                    &protection,
+                    std::net::Ipv4Addr::new(198, 51, 100, 7).into(),
+                    "recheckowner",
+                    115
+                )
+                .await,
+            crate::LoginGate::Proceed { .. }
+        ));
+        let fresh = format!("auth:fixture-fresh-{id}");
+        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
+            .bind(&fresh)
+            .bind(
+                r.seal(&json!({"user_id": id, "expires": 4_000_000_000_u64}))
+                    .unwrap(),
+            )
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        let fresh = json!({"_user_id": id, "_credential": "person", "_role": "user",
+            "_auth_key": fresh});
+        check(&fresh, words, 116).await.unwrap();
+        // A paused sign-in that keeps asking is refused before the allowance all the account's
+        // sign-ins share, so the owner can still change the password from another sign-in.
+        let change = json!({"current_password": words, "new_password": "fixture-newer-words"});
+        for n in 0..8 {
+            let paused =
+                crate::self_service::change_password(&r, &h, &doc, &change, &attempts, 120 + n)
+                    .await;
+            assert!(matches!(paused, Err(crate::api::Error::Public(status, _)) if status == 403));
+        }
+        crate::self_service::change_password(&r, &h, &other, &change, &attempts, 128)
+            .await
+            .unwrap();
+        // A day after the tenth wrong try the sign-in may check again (against the password it
+        // was given).
+        check(&doc, words, 112 + 86_400).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_tenth_wrong_try_ends_the_sign_in_when_a_mailed_address_leads_back() {
+        let f = Fixture::new().await;
+        let words = concat!("fixture", "-current-words");
+        let (id, doc, other) = recheck_account(&f, "recheckmailed", words).await;
+        let r = f.repo().with_mail_settings(settings());
+        let mut record = r.account_by_id(&id).await.unwrap().unwrap();
+        record["email"] = json!("back@example.com");
+        record["email_verified_at"] = json!(1);
+        f.save(&id, &record).await;
+        let account = r.account_by_id(&id).await.unwrap().unwrap();
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let wrong = "Current password is incorrect";
+        for n in 0..9 {
+            let result = crate::second_factor::recheck_password(
+                &r,
+                &h,
+                &attempts,
+                &doc,
+                &account,
+                "wrong-words-here",
+                wrong,
+                100 + n,
+            )
+            .await;
+            assert_eq!(refusal(result).0, 403);
+        }
+        let result = crate::second_factor::recheck_password(
+            &r,
+            &h,
+            &attempts,
+            &doc,
+            &account,
+            "wrong-words-here",
+            wrong,
+            110,
+        )
+        .await;
+        assert_eq!(
+            refusal(result),
+            (401, crate::second_factor::RECHECK_SIGNED_OUT.into())
+        );
+        assert!(!doc_exists(&f, &doc).await);
+        assert!(doc_exists(&f, &other).await);
+        assert_eq!(h.notices.lock().unwrap().len(), 1);
+        assert!(r.account_by_id(&id).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn with_an_authenticator_a_mailed_address_is_no_way_back_and_the_tenth_pauses() {
+        let f = Fixture::new().await;
+        let words = concat!("fixture", "-current-words");
+        let (id, doc, _) = recheck_account(&f, "recheckcoded", words).await;
+        let r = f.repo().with_mail_settings(settings());
+        let mut record = r.account_by_id(&id).await.unwrap().unwrap();
+        record["email"] = json!("coded@example.com");
+        record["email_verified_at"] = json!(1);
+        f.save(&id, &record).await;
+        // A reset by mail keeps an older authenticator, and sign-in asks for its code.
+        let mut tx = f.pool.begin().await.unwrap();
+        let factors = json!({"totp": {"secret": crate::account_factors::new_secret(),
+            "enabled_at": 1, "last_step": 0}, "recovery": []});
+        crate::account_factors::write(&mut tx, &id, &r.seal(&factors).unwrap())
+            .await
+            .unwrap();
+        r.new_generation_in(&mut tx, &id, "fixture").await.unwrap();
+        tx.commit().await.unwrap();
+        let account = r.account_by_id(&id).await.unwrap().unwrap();
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let wrong = "Current password is incorrect";
+        let mut last = (0, String::new());
+        for n in 0..10 {
+            last = refusal(
+                crate::second_factor::recheck_password(
+                    &r,
+                    &h,
+                    &attempts,
+                    &doc,
+                    &account,
+                    "wrong-words-here",
+                    wrong,
+                    100 + n,
+                )
+                .await,
+            );
+        }
+        assert_eq!(last.0, 403);
+        assert!(last.1.contains("24 hours"), "{}", last.1);
+        assert!(doc_exists(&f, &doc).await);
+    }
+
+    #[tokio::test]
+    async fn wrong_codes_at_confirm_it_is_you_count_and_missing_ones_do_not() {
+        let f = Fixture::new().await;
+        let r = f.repo();
+        let words = concat!("fixture", "-current-words");
+        let (id, doc, _) = recheck_account(&f, "recheckcodes", words).await;
+        let mut tx = f.pool.begin().await.unwrap();
+        let factors = json!({"totp": {"secret": crate::account_factors::new_secret(),
+            "enabled_at": 1, "last_step": 0}, "recovery": []});
+        crate::account_factors::write(&mut tx, &id, &r.seal(&factors).unwrap())
+            .await
+            .unwrap();
+        r.new_generation_in(&mut tx, &id, "fixture").await.unwrap();
+        tx.commit().await.unwrap();
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let reauth = |body: Value, now: u64| {
+            let (r, h, attempts, doc) = (&r, &h, &attempts, &doc);
+            async move {
+                crate::second_factor::reauth(r, h, attempts, doc, &body, now)
+                    .await
+                    .map(|_| ())
+            }
+        };
+        // A missing code is refused without counting (one request a minute: the window).
+        for n in 0..12 {
+            let missing = reauth(json!({"password": words}), 1_000 + n * 61).await;
+            assert_eq!(refusal(missing).0, 403);
+        }
+        // So are an empty recovery code, a code of spaces and an empty password, as the pages
+        // send them when a field is left empty.
+        for n in 0..12 {
+            for body in [
+                json!({"password": words, "recovery_code": ""}),
+                json!({"password": words, "code": "  "}),
+                json!({"password": "", "code": "123456"}),
+            ] {
+                assert_eq!(refusal(reauth(body, 1_800 + n * 61).await).0, 403);
+            }
+        }
+        // A right code typed with a space, as the app shows it, is accepted, also in the
+        // recovery-code field; the same code again is told apart and not counted.
+        let secret = secret_of(&f, &id).await;
+        let right = code(&secret, 2_600);
+        let spaced = format!("{} {}", &right[..3], &right[3..]);
+        reauth(json!({"password": words, "recovery_code": spaced}), 2_600)
+            .await
+            .unwrap();
+        assert_eq!(
+            refusal(reauth(json!({"password": words, "code": right}), 2_610).await),
+            (403, crate::second_factor::CODE_USED.to_owned())
+        );
+        // Wrong recovery codes count: the tenth pauses this sign-in (no way back), so nothing
+        // above was counted.
+        for n in 0..10 {
+            let body = json!({"password": words, "recovery_code": "not-a-real-code"});
+            let (status, message) = refusal(reauth(body, 2_700 + n * 61).await);
+            assert_eq!(status, 403);
+            if n == 8 {
+                assert!(message.contains("1 tries left"), "{message}");
+            }
+        }
+        let paused = reauth(json!({"password": words}), 3_400).await;
+        assert!(refusal(paused).1.contains("24 hours"));
+        assert_eq!(h.notices.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_verification_link_works_only_while_the_asking_sign_in_lasts() {
+        let f = Fixture::new().await;
+        let r = f.repo();
+        let id = f.active("boundlink").await;
+        let token = link(&f, &id, "bound@example.com", 10).await;
+        // The sign-in that asked ends (signed out or revoked): its link is refused.
+        r.delete_auth_key(&format!("auth:fixture-{id}"))
+            .await
+            .unwrap();
+        assert!(!r.verify_email(&settings(), &token, 11).await.unwrap());
+        // A link asked for without a sign-in record is refused too.
+        r.request_email_verification(&settings(), &id, None, "none@example.com", 12)
+            .await
+            .unwrap();
+        let (_, message) = last_mail(&f).await.unwrap();
+        let unbound = message
+            .body
+            .split("#verify=")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned();
+        assert!(!r.verify_email(&settings(), &unbound, 13).await.unwrap());
+        // While the asking sign-in lasts, the link works (from any browser: see the
+        // acceptance test that opens it from another sign-in).
+        let again = link(&f, &id, "bound@example.com", 14).await;
+        assert!(r.verify_email(&settings(), &again, 15).await.unwrap());
+    }
+
+    #[tokio::test]
     async fn a_verified_address_belongs_to_one_account() {
         let f = Fixture::new().await;
         let alice = f.active("alicemail").await;
@@ -2973,8 +3424,10 @@ mod email_verification {
         let r = f.repo();
         let token = link(&f, &alice, "Shared@Example.com", 10).await;
         assert!(r.verify_email(&settings(), &token, 11).await.unwrap());
-        // Bob asks for the same address (any case): no link, the owner is told, nothing changes.
-        r.request_email_verification(&settings(), &bob, "shared@example.com", 12)
+        // Bob asks for the same address (any case): no link is mailed, the owner is told,
+        // nothing changes. Bob's page and counts look as for a free address: a link waits.
+        let bobs = sign_in_record(&f, &bob).await;
+        r.request_email_verification(&settings(), &bob, Some(&bobs), "shared@example.com", 12)
             .await
             .unwrap();
         let (kind, message) = last_mail(&f).await.unwrap();
@@ -2985,9 +3438,22 @@ mod email_verification {
             crate::account_tokens::issued_since(&mut tx, &bob, "verify_email", 0)
                 .await
                 .unwrap(),
-            0
+            1
         );
         drop(tx);
+        let view = |id: String| {
+            let f = &f;
+            async move {
+                let axum::Json(view) = email::view(&f.repo(), &person(&id), 13).await.unwrap();
+                view
+            }
+        };
+        let carol = f.active("carolmail").await;
+        link(&f, &carol, "free@example.com", 12).await;
+        let (taken, free) = (view(bob.clone()).await, view(carol.clone()).await);
+        assert_eq!(taken["pending"], "s…@example.com");
+        assert_eq!(free["pending"], "f…@example.com");
+        assert_eq!(taken["email"], free["email"]);
         assert!(r.account_by_id(&bob).await.unwrap().unwrap()["email"].is_null());
         assert_eq!(
             r.account_by_id(&alice).await.unwrap().unwrap()["email"],
@@ -3016,6 +3482,7 @@ mod email_verification {
     async fn the_fourth_link_in_an_hour_is_held_with_the_same_answer() {
         let f = Fixture::new().await;
         let id = f.active("capowner").await;
+        let doc = proved(&f, &id, 1_000).await;
         let h = host();
         let attempts = LoginAttempts::default();
         let mut answers = Vec::new();
@@ -3024,7 +3491,7 @@ mod email_verification {
                 &f.repo(),
                 &h,
                 &attempts,
-                &person(&id),
+                &doc,
                 &json!({"email":"cap@example.com"}),
                 at(1_000 + minute * 60),
                 set_up,
@@ -3051,16 +3518,17 @@ mod email_verification {
             .unwrap());
         let h = host();
         let attempts = LoginAttempts::default();
+        let doc = proved(&f, &bob, 100).await;
         let ask = |address: &'static str| {
             let f = &f;
-            let (h, attempts, bob) = (&h, &attempts, bob.clone());
+            let (h, attempts, doc) = (&h, &attempts, doc.clone());
             async move {
                 serde_json::to_vec(
                     &email::request_in(
                         &f.repo(),
                         h,
                         attempts,
-                        &person(&bob),
+                        &doc,
                         &json!({ "email": address }),
                         at(100),
                         set_up,
@@ -3111,11 +3579,27 @@ mod email_verification {
             assert!(email::view(&f.repo(), &doc, 10).await.is_err());
         }
         assert_eq!(mails(&f).await, 0);
-        let allowed = email::request_in(
+        // The first address needs the password or a fresh proof too.
+        let unproved = email::request_in(
             &f.repo(),
             &h,
             &attempts,
             &person(&id),
+            &json!({"email":"route@example.com"}),
+            at(10),
+            set_up,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(&unproved, crate::api::Error::Public(_, message) if message == email::CONFIRM_FIRST)
+        );
+        assert_eq!(mails(&f).await, 0);
+        let allowed = email::request_in(
+            &f.repo(),
+            &h,
+            &attempts,
+            &proved(&f, &id, 10).await,
             &json!({"email":"route@example.com"}),
             at(10),
             set_up,
@@ -3183,6 +3667,186 @@ mod email_verification {
         .await
         .is_ok());
         assert_eq!(mails(&f).await, before + 1);
+    }
+
+    #[tokio::test]
+    async fn removing_the_address_warns_it_first_and_writes_an_entry() {
+        let f = Fixture::new().await;
+        let r = f.repo().with_mail_settings(settings());
+        let id = f.active("warnremove").await;
+        let hash = crate::hash_password("fixture-current-words".into())
+            .await
+            .unwrap();
+        let mut record = r.account_by_id(&id).await.unwrap().unwrap();
+        record["password_hash"] = json!(hash);
+        f.save(&id, &record).await;
+        let token = link(&f, &id, "gone@example.com", 10).await;
+        let h = host();
+        let attempts = LoginAttempts::default();
+        // Confirming the first address writes an entry.
+        email::verify(
+            &r,
+            &h,
+            &attempts,
+            &axum::http::HeaderMap::new(),
+            &json!({ "token": token }),
+            false,
+            at(11),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("verify"));
+        let body = json!({"current_password":"fixture-current-words"});
+        email::remove(&r, &h, &attempts, &person(&id), &body, 12)
+            .await
+            .unwrap();
+        let (kind, message) = last_mail(&f).await.unwrap();
+        assert_eq!(
+            (kind.as_str(), message.to.as_str()),
+            ("address_changed", "gone@example.com")
+        );
+        assert!(message.body.contains("was removed"));
+        let notices: Vec<String> = h
+            .notices
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|n| n.1.clone())
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                crate::sign_in_changes::Change::AddressAdded.notice(),
+                crate::sign_in_changes::Change::AddressRemoved.notice()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_address_with_a_second_factor_needs_a_proof_and_the_password() {
+        let f = Fixture::new().await;
+        let r = f.repo();
+        let id = verified(&f, "strictowner", "strict@example.com").await;
+        let hash = crate::hash_password("fixture-current-words".into())
+            .await
+            .unwrap();
+        let mut record = r.account_by_id(&id).await.unwrap().unwrap();
+        record["password_hash"] = json!(hash);
+        f.save(&id, &record).await;
+        let mut tx = f.pool.begin().await.unwrap();
+        let factors = json!({"totp": {"secret": crate::account_factors::new_secret(),
+            "enabled_at": 1, "last_step": 0}, "recovery": []});
+        crate::account_factors::write(&mut tx, &id, &r.seal(&factors).unwrap())
+            .await
+            .unwrap();
+        r.new_generation_in(&mut tx, &id, "fixture").await.unwrap();
+        tx.commit().await.unwrap();
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let password = json!({"email":"next@example.com",
+            "current_password":"fixture-current-words"});
+        let ask = |doc: Value, body: Value, now: u64| {
+            let (r, h, attempts) = (&r, &h, &attempts);
+            async move { email::request_in(r, h, attempts, &doc, &body, at(now), set_up).await }
+        };
+        // The password alone is not enough, nor a proof alone.
+        let alone = ask(person(&id), password.clone(), 100).await.unwrap_err();
+        assert!(
+            matches!(&alone, crate::api::Error::Public(_, message) if message == email::CONFIRM_BOTH)
+        );
+        let proved_doc = proved(&f, &id, 200).await;
+        let without = json!({"email":"next@example.com"});
+        assert!(ask(proved_doc.clone(), without, 200).await.is_err());
+        // Both together are.
+        assert!(ask(proved_doc.clone(), password, 201).await.is_ok());
+        // Removing the address follows the same rule.
+        let words = json!({"current_password":"fixture-current-words"});
+        let alone = email::remove(&r, &h, &attempts, &person(&id), &words, 300)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&alone, crate::api::Error::Public(_, message) if message == email::CONFIRM_BOTH)
+        );
+        assert!(
+            email::remove(&r, &h, &attempts, &proved_doc, &json!({}), 301)
+                .await
+                .is_err()
+        );
+        assert!(r.account_by_id(&id).await.unwrap().unwrap()["email_verified_at"].is_i64());
+        email::remove(&r, &h, &attempts, &proved_doc, &words, 302)
+            .await
+            .unwrap();
+        assert!(r.account_by_id(&id).await.unwrap().unwrap()["email_verified_at"].is_null());
+    }
+
+    #[tokio::test]
+    async fn a_link_from_before_a_new_passkey_or_authenticator_is_shown_as_ended() {
+        let f = Fixture::new().await;
+        let r = f.repo();
+        let id = f.active("genlink").await;
+        let _token = link(&f, &id, "gen@example.com", 10).await;
+        let doc = json!({"_user_id": id, "_credential": "person", "_role": "user",
+            "_auth_key": format!("auth:fixture-{id}")});
+        let view = email::view(&r, &doc, 11).await.unwrap().0;
+        assert!(view["pending"].is_string());
+        assert_eq!(view["here"], true);
+        // A new generation (as adding a passkey or turning on an authenticator makes) ends it.
+        let mut tx = f.pool.begin().await.unwrap();
+        r.new_generation_in(&mut tx, &id, "passkey_added")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let view = email::view(&r, &doc, 12).await.unwrap().0;
+        assert!(view["pending"].is_null());
+        assert!(view["ended"].is_string());
+        assert_eq!(view["here"], false);
+    }
+
+    #[tokio::test]
+    async fn resending_needs_the_asking_sign_in_and_an_ended_link_is_not_shown_as_waiting() {
+        let f = Fixture::new().await;
+        let r = f.repo();
+        let id = f.active("resender").await;
+        let hash = crate::hash_password("fixture-current-words".into())
+            .await
+            .unwrap();
+        let mut record = r.account_by_id(&id).await.unwrap().unwrap();
+        record["password_hash"] = json!(hash);
+        f.save(&id, &record).await;
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let asking = proved(&f, &id, 100).await;
+        email::request_in(
+            &r,
+            &h,
+            &attempts,
+            &asking,
+            &json!({"email":"wait@example.com"}),
+            at(100),
+            set_up,
+        )
+        .await
+        .unwrap();
+        let resend = |doc: Value, body: Value, now: u64| {
+            let (r, h, attempts) = (&r, &h, &attempts);
+            async move { email::resend_in(r, h, attempts, &doc, &body, at(now), set_up).await }
+        };
+        // Another sign-in without a proof cannot send it again; the asking one can.
+        let stranger = json!({"_user_id": id, "_credential": "person", "_role": "user",
+            "_auth_key": "auth:fixture-stranger"});
+        assert!(resend(stranger.clone(), json!({}), 1_000).await.is_err());
+        assert!(resend(asking.clone(), json!({}), 1_100).await.is_ok());
+        assert!(resend(
+            stranger,
+            json!({"current_password":"fixture-current-words"}),
+            1_200
+        )
+        .await
+        .is_ok());
+        // The newest link was asked for by the stranger's sign-in, which has no record: it
+        // does not work, so the page does not show it as waiting.
+        let view = email::view(&r, &person(&id), 1_201).await.unwrap().0;
+        assert!(view["pending"].is_null());
+        assert_eq!(view["ended"], "w…@example.com");
     }
 
     #[tokio::test]
@@ -3291,41 +3955,519 @@ mod email_verification {
             .unwrap());
         id
     }
+    /// Ask for a reset link, then run the mail sender's part of the request.
+    async fn reset_requested(f: &Fixture, address: &str, now: i64) {
+        f.repo().request_password_reset(address, now).await.unwrap();
+        f.repo()
+            .send_requested_resets(Some(&settings()), now)
+            .await
+            .unwrap();
+    }
+    /// The rows a reset request can write: queue entries, reset tokens and reset mails.
+    async fn reset_rows(f: &Fixture) -> (i64, i64, i64) {
+        sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM password_reset_requests),
+                (SELECT COUNT(*) FROM account_tokens WHERE purpose=?),
+                (SELECT COUNT(*) FROM mail_outbox WHERE kind='password_reset')",
+        )
+        .bind(crate::account_tokens::PASSWORD_RESET)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap()
+    }
 
     #[tokio::test]
     async fn only_a_verified_active_person_gets_a_reset_link() {
         let f = Fixture::new().await;
         let r = f.repo();
-        let s = settings();
         let id = verified(&f, "resetowner", "reset@example.com").await;
         // Unknown and unverified (pending link only) addresses: nothing queued.
-        r.request_password_reset(&s, "nobody@example.com", 100)
-            .await
-            .unwrap();
+        reset_requested(&f, "nobody@example.com", 100).await;
         let unverified = f.active("unverified").await;
         link(&f, &unverified, "pending@example.com", 100).await;
-        r.request_password_reset(&s, "pending@example.com", 101)
-            .await
-            .unwrap();
+        reset_requested(&f, "pending@example.com", 101).await;
         assert!(mails_of(&f, "password_reset").await.is_empty());
         // Suspended: nothing queued.
         let mut record = r.account_by_id(&id).await.unwrap().unwrap();
         record["status"] = json!("suspended");
         f.save(&id, &record).await;
-        r.request_password_reset(&s, "reset@example.com", 102)
-            .await
-            .unwrap();
+        reset_requested(&f, "reset@example.com", 102).await;
         assert!(mails_of(&f, "password_reset").await.is_empty());
         // Active and verified (any case): one link to the verified address.
         record["status"] = json!("active");
         f.save(&id, &record).await;
-        r.request_password_reset(&s, "RESET@example.com", 103)
-            .await
-            .unwrap();
+        reset_requested(&f, "RESET@example.com", 103).await;
         let sent = mails_of(&f, "password_reset").await;
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].to, "reset@example.com");
         assert_eq!(reset_token(&sent[0]).len(), 64);
+    }
+
+    #[tokio::test]
+    async fn a_held_reset_mail_leaves_the_older_link_working() {
+        let f = Fixture::new().await;
+        let r = f.repo();
+        let id = verified(&f, "heldreset", "held@example.com").await;
+        let hash = || crate::hash_password("fixture-next-words".into());
+        // The verification mail and two resets fill the address's hour (3).
+        reset_requested(&f, "held@example.com", 200).await;
+        reset_requested(&f, "held@example.com", 201).await;
+        let mailed = reset_token(&mails_of(&f, "password_reset").await[0]);
+        let (_, tokens, _) = reset_rows(&f).await;
+        // Someone asks again: the mail is held back and no new link is issued.
+        reset_requested(&f, "held@example.com", 202).await;
+        assert_eq!(reset_rows(&f).await.1, tokens);
+        let held: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM mail_outbox WHERE kind='password_reset' AND status='held'",
+        )
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(held, 1);
+        // The link already mailed still works.
+        assert_eq!(
+            r.confirm_password_reset(&mailed, &hash().await.unwrap(), 203)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(id.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reset_removes_only_recent_passkeys_and_authenticators_and_warns() {
+        const DAY: i64 = 86_400;
+        let f = Fixture::new().await;
+        let r = f.repo().with_mail_settings(settings());
+        let id = verified(&f, "resetkeys", "keys@example.com").await;
+        let other = f.active("otherkeys").await;
+        let now = wall();
+        // The owner's passkey is 40 days old; the intruder's and another account's are new.
+        for (user, credential, label, added) in [
+            (&id, &b"cred-mine"[..], "mine", now - 40 * DAY),
+            (&id, &b"cred-intruder"[..], "intruder", now - DAY),
+            (&other, &b"cred-theirs"[..], "theirs", now - DAY),
+        ] {
+            let mut tx = f.pool.begin().await.unwrap();
+            let sealed = r.seal(&json!({"label": label})).unwrap();
+            let new = crate::account_passkeys::New {
+                credential_id: credential,
+                user_id: user,
+                user_handle: &[7; 16],
+                sign_count: 0,
+                value: &sealed,
+            };
+            assert!(crate::account_passkeys::insert(&mut tx, &new, added)
+                .await
+                .unwrap());
+            r.new_generation_in(&mut tx, user, "passkey_added")
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        // An authenticator turned on yesterday (the intruder's too).
+        let mut tx = f.pool.begin().await.unwrap();
+        let factors = json!({"totp": {"secret": crate::account_factors::new_secret(),
+            "enabled_at": now - DAY, "last_step": 0}, "recovery": []});
+        crate::account_factors::write(&mut tx, &id, &r.seal(&factors).unwrap())
+            .await
+            .unwrap();
+        r.new_generation_in(&mut tx, &id, "authenticator_enabled")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        reset_requested(&f, "keys@example.com", now).await;
+        let token = reset_token(&mails_of(&f, "password_reset").await[0]);
+        // Looking shows the username, this account's passkeys (opaque ids) and the
+        // authenticator, each marked removable or not, and keeps the link.
+        let view = r.reset_link_view(&token, now + 1).await.unwrap().unwrap();
+        assert_eq!(view["username"], "resetkeys");
+        let listed = view["passkeys"].as_array().unwrap();
+        assert_eq!(listed.len(), 2);
+        let row = |label: &str| listed.iter().find(|p| p["label"] == label).unwrap().clone();
+        assert_eq!(row("mine")["removable"], false);
+        assert_eq!(row("intruder")["removable"], true);
+        assert_eq!(
+            row("intruder")["id"],
+            crate::password_reset::reset_row_id(b"cred-intruder")
+        );
+        assert!(listed.iter().all(|p| p.as_object().unwrap().len() == 5));
+        assert_eq!(view["authenticator"]["removable"], true);
+        assert!(r
+            .reset_link_view(&"0".repeat(64), now + 1)
+            .await
+            .unwrap()
+            .is_none());
+        // Asking to remove everything removes only the recent ones of this account.
+        let ids = vec![
+            crate::password_reset::reset_row_id(b"cred-mine"),
+            crate::password_reset::reset_row_id(b"cred-intruder"),
+            crate::password_reset::reset_row_id(b"cred-theirs"),
+            crate::password_reset::AUTHENTICATOR_ID.to_owned(),
+        ];
+        let hash = crate::hash_password("fixture-next-words".into())
+            .await
+            .unwrap();
+        let done = r
+            .confirm_password_reset_removing(&token, &hash, &ids, now + 2)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.user_id, id);
+        assert!(done.removed);
+        assert_eq!((done.passkeys_left, done.authenticator_on), (1, false));
+        let mut conn = f.pool.acquire().await.unwrap();
+        let left: Vec<_> = crate::account_passkeys::of_user(&mut conn, &id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|p| p.credential_id)
+            .collect();
+        assert_eq!(left, vec![b"cred-mine".to_vec()]);
+        assert_eq!(
+            crate::account_passkeys::count(&mut conn, &other)
+                .await
+                .unwrap(),
+            1
+        );
+        drop(conn);
+        // With the link alone the old passkey, and so the second step, stays.
+        assert!(crate::account_rows::has_second_factor(&f.pool, &id)
+            .await
+            .unwrap());
+        // The removal is warned by mail in the same transaction.
+        assert_eq!(mails_of(&f, "sign_in_changed").await.len(), 1);
+        // A used link shows nothing.
+        assert!(r.reset_link_view(&token, now + 3).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn removing_a_passkey_or_all_factors_sends_one_mail_and_one_entry() {
+        let f = Fixture::new().await;
+        let r = f.repo().with_mail_settings(settings());
+        let id = verified(&f, "warnedkeys", "warned@example.com").await;
+        let mut tx = f.pool.begin().await.unwrap();
+        let sealed = r.seal(&json!({"label": "laptop"})).unwrap();
+        let new = crate::account_passkeys::New {
+            credential_id: b"cred-warned",
+            user_id: &id,
+            user_handle: &[7; 16],
+            sign_count: 0,
+            value: &sealed,
+        };
+        let now = wall();
+        assert!(crate::account_passkeys::insert(&mut tx, &new, now - 20)
+            .await
+            .unwrap());
+        r.new_generation_in(&mut tx, &id, "passkey_added")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let h = host();
+        let doc = proved(&f, &id, now - 10).await;
+        crate::passkeys::remove(
+            &r,
+            &h,
+            &doc,
+            &axum::http::HeaderMap::new(),
+            &crate::webauthn::base64url(b"cred-warned"),
+            false,
+            u64::try_from(now).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(mails_of(&f, "sign_in_changed").await.len(), 1);
+        let removed = crate::sign_in_changes::Change::PasskeyRemoved
+            .notice()
+            .to_owned();
+        assert_eq!(
+            h.notices.lock().unwrap().as_slice(),
+            [(id.clone(), removed)]
+        );
+        // The administrator removing every factor warns the same way, and the stored event
+        // names the administrator.
+        h.admin.store(true, std::sync::atomic::Ordering::SeqCst);
+        let helper = json!({"_user_id": "helper-admin"});
+        let add_passkey = |user: String, credential: &'static [u8]| {
+            let (f, r) = (&f, &r);
+            async move {
+                let mut tx = f.pool.begin().await.unwrap();
+                let sealed = r.seal(&json!({"label": "phone"})).unwrap();
+                let new = crate::account_passkeys::New {
+                    credential_id: credential,
+                    user_id: &user,
+                    user_handle: &[7; 16],
+                    sign_count: 0,
+                    value: &sealed,
+                };
+                assert!(crate::account_passkeys::insert(&mut tx, &new, 40)
+                    .await
+                    .unwrap());
+                r.new_generation_in(&mut tx, &user, "passkey_added")
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+            }
+        };
+        add_passkey(id.clone(), b"cred-again").await;
+        crate::second_factor::admin_remove(&r, &h, &helper, &id)
+            .await
+            .unwrap();
+        assert_eq!(mails_of(&f, "sign_in_changed").await.len(), 2);
+        assert_eq!(h.notices.lock().unwrap().len(), 2);
+        let by: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM events WHERE kind='second_factors_removed_by_administrator'",
+        )
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(by, 1);
+        // Nothing to remove: refused, nothing changes, no entry.
+        let refused = |result: crate::api::Api| match result {
+            Err(crate::api::Error::Public(status, message)) => (status.as_u16(), message),
+            _ => panic!("expected a refusal"),
+        };
+        let before = r.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
+        assert_eq!(
+            refused(crate::second_factor::admin_remove(&r, &h, &helper, &id).await),
+            (409, crate::second_factor::ADMIN_REMOVE_NOTHING.to_owned())
+        );
+        assert_eq!(
+            r.account_by_id(&id).await.unwrap().unwrap()["generation"],
+            before
+        );
+        assert_eq!(h.notices.lock().unwrap().len(), 2);
+        // Never one's own account, never the original administrator's.
+        assert_eq!(
+            refused(crate::second_factor::admin_remove(&r, &h, &helper, "admin").await),
+            (403, crate::second_factor::ADMIN_REMOVE_ORIGINAL.to_owned())
+        );
+        add_passkey(id.clone(), b"cred-own").await;
+        assert_eq!(
+            refused(
+                crate::second_factor::admin_remove(&r, &h, &json!({"_user_id": id}), &id).await
+            ),
+            (403, crate::second_factor::ADMIN_REMOVE_OWN.to_owned())
+        );
+        // Without a confirmed address there is no mail, and the entry is still written.
+        let plain = f.active("unwarned").await;
+        add_passkey(plain.clone(), b"cred-plain").await;
+        crate::second_factor::admin_remove(&r, &h, &helper, &plain)
+            .await
+            .unwrap();
+        assert_eq!(mails_of(&f, "sign_in_changed").await.len(), 2);
+        assert_eq!(h.notices.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn each_sign_in_change_sends_one_mail_and_one_entry() {
+        use crate::sign_in_changes::Change;
+        let f = Fixture::new().await;
+        let r = f.repo().with_mail_settings(settings());
+        let id = verified(&f, "allwarned", "all@example.com").await;
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let headers = axum::http::HeaderMap::new();
+        // Real times: the rename reads the clock, and older queued mail would be dropped. Warnings
+        // to one address are capped per hour (3 in this file's settings), so the first three
+        // changes happen an hour before the rename: each change still sends exactly one mail.
+        let now = wall();
+        let early = now - 3_720;
+        let at = |later: i64| u64::try_from(now + later).unwrap();
+        // Authenticator on.
+        let doc = proved(&f, &id, early).await;
+        crate::second_factor::totp_setup(&r, &h, &doc, at(-3_720))
+            .await
+            .unwrap();
+        let secret = secret_of(&f, &id).await;
+        crate::second_factor::totp_enable(
+            &r,
+            &h,
+            &doc,
+            &headers,
+            &json!({"code": code(&secret, early)}),
+            false,
+            at(-3_720),
+        )
+        .await
+        .unwrap();
+        assert_eq!(mails_of(&f, "sign_in_changed").await.len(), 1);
+        // New recovery codes.
+        let doc = proved(&f, &id, early + 40).await;
+        crate::second_factor::new_recovery_codes(&r, &h, &doc, &headers, false, at(-3_680))
+            .await
+            .unwrap();
+        assert_eq!(mails_of(&f, "sign_in_changed").await.len(), 2);
+        // Authenticator off.
+        let doc = proved(&f, &id, early + 80).await;
+        crate::second_factor::totp_disable(&r, &h, &doc, &headers, false, at(-3_640))
+            .await
+            .unwrap();
+        assert_eq!(mails_of(&f, "sign_in_changed").await.len(), 3);
+        // A new username, by the person, now.
+        let doc = proved(&f, &id, now).await;
+        crate::self_service::update_profile(
+            &r,
+            &h,
+            &attempts,
+            &doc,
+            &json!({"username": "allwarned-renamed", "display_name": "All"}),
+            at(0),
+        )
+        .await
+        .unwrap();
+        assert_eq!(mails_of(&f, "sign_in_changed").await.len(), 4);
+        // Each mail goes to the confirmed address and says which change it was.
+        let (kind, message) = last_mail(&f).await.unwrap();
+        assert_eq!(
+            (kind.as_str(), message.to.as_str()),
+            ("sign_in_changed", "all@example.com")
+        );
+        assert!(message
+            .body
+            .contains(Change::UsernameChanged.mail_sentence().unwrap()));
+        let notices: Vec<String> = h
+            .notices
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|n| n.1.clone())
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                Change::AuthenticatorOn.notice(),
+                Change::RecoveryCodesReplaced.notice(),
+                Change::AuthenticatorOff.notice(),
+                Change::UsernameChanged.notice(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reset_keeps_an_older_authenticator_and_sign_in_still_asks_for_a_code() {
+        const DAY: i64 = 86_400;
+        let f = Fixture::new().await;
+        let r = f.repo().with_mail_settings(settings());
+        let id = verified(&f, "oldfactor", "old@example.com").await;
+        let now = wall();
+        let mut tx = f.pool.begin().await.unwrap();
+        let factors = json!({"totp": {"secret": crate::account_factors::new_secret(),
+            "enabled_at": now - 40 * DAY, "last_step": 0}, "recovery": []});
+        crate::account_factors::write(&mut tx, &id, &r.seal(&factors).unwrap())
+            .await
+            .unwrap();
+        r.new_generation_in(&mut tx, &id, "authenticator_enabled")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        reset_requested(&f, "old@example.com", now).await;
+        let token = reset_token(&mails_of(&f, "password_reset").await[0]);
+        let view = r.reset_link_view(&token, now + 1).await.unwrap().unwrap();
+        assert_eq!(view["authenticator"]["removable"], false);
+        let hash = crate::hash_password("fixture-next-words".into())
+            .await
+            .unwrap();
+        let ids = vec![crate::password_reset::AUTHENTICATOR_ID.to_owned()];
+        let done = r
+            .confirm_password_reset_removing(&token, &hash, &ids, now + 2)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!done.removed);
+        assert!(done.authenticator_on);
+        assert!(crate::account_rows::has_second_factor(&f.pool, &id)
+            .await
+            .unwrap());
+        assert_eq!(mails_of(&f, "sign_in_changed").await.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_reset_route_answers_inspect_and_refuses_malformed_lists() {
+        let f = Fixture::new().await;
+        let r = f.repo().with_mail_settings(settings());
+        let id = verified(&f, "resetroute", "route@example.com").await;
+        // A passkey added just before the reset, which the route removes.
+        let mut tx = f.pool.begin().await.unwrap();
+        let sealed = r.seal(&json!({"label": "new"})).unwrap();
+        let new = crate::account_passkeys::New {
+            credential_id: b"cred-route",
+            user_id: &id,
+            user_handle: &[7; 16],
+            sign_count: 0,
+            value: &sealed,
+        };
+        assert!(crate::account_passkeys::insert(&mut tx, &new, 150)
+            .await
+            .unwrap());
+        r.new_generation_in(&mut tx, &id, "passkey_added")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        reset_requested(&f, "route@example.com", 200).await;
+        let token = reset_token(&mails_of(&f, "password_reset").await[0]);
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let headers = axum::http::HeaderMap::new();
+        let call = |body: Value, now: u64| {
+            let (r, h, attempts, headers) = (&r, &h, &attempts, &headers);
+            async move {
+                crate::password_reset::confirm(r, h, attempts, headers, &body, false, at(now))
+                    .await
+                    .map(|axum::Json(answer)| answer)
+            }
+        };
+        let view = call(json!({"token": token, "inspect": true}), 201)
+            .await
+            .unwrap();
+        assert_eq!(view["username"], "resetroute");
+        assert_eq!(view["passkeys"].as_array().unwrap().len(), 1);
+        assert_eq!(view["passkeys"][0]["removable"], true);
+        assert!(view["authenticator"].is_null());
+        let bad = call(json!({"token": "0".repeat(64), "inspect": true}), 202).await;
+        assert!(matches!(bad, Err(crate::api::Error::Public(status, _)) if status == 400));
+        for list in [
+            json!("all"),
+            json!(["short"]),
+            json!(vec!["a".repeat(16); 12]),
+        ] {
+            let refused = call(
+                json!({"token": token, "new_password": "fixture-next-words",
+                    "remove_passkeys": list}),
+                203,
+            )
+            .await;
+            assert!(matches!(
+                refused,
+                Err(crate::api::Error::Public(status, ref message))
+                    if status == 400 && message == "Invalid passkey list"
+            ));
+        }
+        let done = call(
+            json!({"token": token, "new_password": "fixture-next-words",
+                "remove_passkeys": [crate::password_reset::reset_row_id(b"cred-route")]}),
+            204,
+        )
+        .await
+        .unwrap();
+        assert_eq!(done["username"], "resetroute");
+        assert_eq!(
+            (
+                done["passkeys_left"].clone(),
+                done["authenticator_on"].clone()
+            ),
+            (json!(0), json!(false))
+        );
+        // The removal writes its entry.
+        assert_eq!(
+            h.notices.lock().unwrap().as_slice(),
+            [(
+                id.clone(),
+                crate::sign_in_changes::Change::RemovedByReset
+                    .notice()
+                    .to_owned()
+            )]
+        );
     }
 
     #[tokio::test]
@@ -3336,13 +4478,9 @@ mod email_verification {
         let id = verified(&f, "resetlinks", "links@example.com").await;
         let hash = || crate::hash_password("fixture-next-words".into());
         // A newer link retires the older one.
-        r.request_password_reset(&s, "links@example.com", 200)
-            .await
-            .unwrap();
+        reset_requested(&f, "links@example.com", 200).await;
         let older = reset_token(&mails_of(&f, "password_reset").await[0]);
-        r.request_password_reset(&s, "links@example.com", 201)
-            .await
-            .unwrap();
+        reset_requested(&f, "links@example.com", 201).await;
         let newer = reset_token(&mails_of(&f, "password_reset").await[0]);
         assert_ne!(older, newer);
         assert!(r
@@ -3364,9 +4502,7 @@ mod email_verification {
             .unwrap()
             .is_none());
         // An address change since the link kills it.
-        r.request_password_reset(&s, "links@example.com", 3_900)
-            .await
-            .unwrap();
+        reset_requested(&f, "links@example.com", 3_900).await;
         let before_move = reset_token(&mails_of(&f, "password_reset").await[0]);
         let moved = link(&f, &id, "moved@example.com", 3_901).await;
         assert!(r.verify_email(&s, &moved, 3_902).await.unwrap());
@@ -3376,9 +4512,7 @@ mod email_verification {
             .unwrap()
             .is_none());
         // Expired after 30 minutes.
-        r.request_password_reset(&s, "moved@example.com", 4_000)
-            .await
-            .unwrap();
+        reset_requested(&f, "moved@example.com", 4_000).await;
         let late = reset_token(&mails_of(&f, "password_reset").await[0]);
         assert!(r
             .confirm_password_reset(&late, &hash().await.unwrap(), 4_000 + 1_800)
@@ -3386,9 +4520,7 @@ mod email_verification {
             .unwrap()
             .is_none());
         // The newest live link works once.
-        r.request_password_reset(&s, "moved@example.com", 8_000)
-            .await
-            .unwrap();
+        reset_requested(&f, "moved@example.com", 8_000).await;
         let fresh = reset_token(&mails_of(&f, "password_reset").await[0]);
         let before = r.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
         assert_eq!(
@@ -3426,7 +4558,7 @@ mod email_verification {
         let attempts = LoginAttempts::default();
         let headers = axum::http::HeaderMap::new();
         let mut answers = Vec::new();
-        let mut rows = Vec::new();
+        let mut writes = Vec::new();
         for (minute, address) in [
             "known@example.com",
             "unknown@example.com",
@@ -3448,16 +4580,148 @@ mod email_verification {
             .await
             .unwrap();
             answers.push((status, body.to_string()));
-            rows.push(mails_of(&f, "password_reset").await.len());
+            writes.push(reset_rows(&f).await);
         }
         // Identical status and body for a verified active, an unknown and a suspended address.
         assert!(answers.iter().all(|answer| *answer == answers[0]));
         assert_eq!(answers[0].0, axum::http::StatusCode::ACCEPTED);
-        // Only the verified active account got a link.
-        assert_eq!(rows, vec![1, 1, 1]);
+        // The same single write for each: one more queue entry, and no token or mail yet.
+        assert_eq!(writes, vec![(1, 0, 0), (2, 0, 0), (3, 0, 0)]);
+        // The mail sender's pass empties the queue; only the verified active account got a link.
+        assert_eq!(
+            f.repo()
+                .send_requested_resets(Some(&settings()), 480)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(reset_rows(&f).await, (0, 1, 1));
         assert_eq!(
             mails_of(&f, "password_reset").await[0].to,
             "known@example.com"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_full_reset_queue_drops_requests_with_the_same_answer() {
+        let f = Fixture::new().await;
+        verified(&f, "queuefull", "full@example.com").await;
+        // The queue at its limit, with lookup values no account uses.
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+             INSERT INTO password_reset_requests(lookup,created_at) SELECT CAST(i AS BLOB),700 FROM n",
+        )
+        .bind(crate::password_reset::REQUEST_QUEUE_LIMIT)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let full = (crate::password_reset::REQUEST_QUEUE_LIMIT, 0, 0);
+        assert_eq!(reset_rows(&f).await, full);
+        let (status, axum::Json(body)) = crate::password_reset::request_in(
+            &f.repo(),
+            &host(),
+            &LoginAttempts::default(),
+            &axum::http::HeaderMap::new(),
+            &json!({"email": "full@example.com"}),
+            false,
+            at(700),
+            set_up,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, axum::http::StatusCode::ACCEPTED);
+        assert_eq!(body["message"], crate::password_reset::REQUESTED);
+        // Dropped: nothing was added, and the drop is counted for the mail sender's log.
+        assert_eq!(reset_rows(&f).await, full);
+        assert!(crate::password_reset::take_dropped_requests() >= 1);
+        // One pass handles every entry and sends nothing; then a request fits again.
+        assert_eq!(
+            f.repo()
+                .send_requested_resets(Some(&settings()), 701)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(reset_rows(&f).await, (0, 0, 0));
+        reset_requested(&f, "full@example.com", 702).await;
+        assert_eq!(reset_rows(&f).await, (0, 1, 1));
+    }
+
+    #[tokio::test]
+    async fn repeated_reset_requests_for_one_address_share_one_entry() {
+        let f = Fixture::new().await;
+        verified(&f, "repeated", "again@example.com").await;
+        let r = f.repo();
+        for (now, address) in [
+            (800, "again@example.com"),
+            (801, "AGAIN@example.com"),
+            (802, "again@example.com"),
+        ] {
+            r.request_password_reset(address, now).await.unwrap();
+        }
+        assert_eq!(reset_rows(&f).await, (1, 0, 0));
+        assert_eq!(
+            r.send_requested_resets(Some(&settings()), 803)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(reset_rows(&f).await, (0, 1, 1));
+    }
+
+    #[tokio::test]
+    async fn reset_requests_left_for_an_hour_are_dropped_unsent() {
+        let f = Fixture::new().await;
+        verified(&f, "latereset", "late@example.com").await;
+        let r = f.repo();
+        r.request_password_reset("late@example.com", 900)
+            .await
+            .unwrap();
+        // Mail not set up: the entry waits, and goes when it is an hour old.
+        assert_eq!(r.send_requested_resets(None, 900 + 3_599).await.unwrap(), 0);
+        assert_eq!(reset_rows(&f).await, (1, 0, 0));
+        assert_eq!(r.send_requested_resets(None, 900 + 3_600).await.unwrap(), 0);
+        assert_eq!(reset_rows(&f).await, (0, 0, 0));
+        // A request that is an hour old when mail works again is dropped, not sent late.
+        r.request_password_reset("late@example.com", 10_000)
+            .await
+            .unwrap();
+        assert_eq!(
+            r.send_requested_resets(Some(&settings()), 10_000 + 3_600)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(reset_rows(&f).await, (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_failing_reset_request_is_dropped_without_holding_up_the_rest() {
+        let f = Fixture::new().await;
+        let broken = verified(&f, "brokenrecord", "broken@example.com").await;
+        verified(&f, "nextinline", "next@example.com").await;
+        let r = f.repo();
+        r.request_password_reset("broken@example.com", 950)
+            .await
+            .unwrap();
+        r.request_password_reset("next@example.com", 951)
+            .await
+            .unwrap();
+        // The first account's record no longer opens, so its request fails.
+        sqlx::query("UPDATE user_accounts SET value=x'00' WHERE user_id=?")
+            .bind(&broken)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        assert!(r
+            .send_requested_resets(Some(&settings()), 952)
+            .await
+            .is_err());
+        // Both entries are gone, and the second still got its link.
+        assert_eq!(reset_rows(&f).await, (0, 1, 1));
+        assert_eq!(
+            mails_of(&f, "password_reset").await[0].to,
+            "next@example.com"
         );
     }
 
@@ -3544,10 +4808,7 @@ mod email_verification {
     async fn reset_mail_carries_no_account_text() {
         let f = Fixture::new().await;
         verified(&f, "Mallory <b>", "victim2@example.com").await;
-        f.repo()
-            .request_password_reset(&settings(), "victim2@example.com", 600)
-            .await
-            .unwrap();
+        reset_requested(&f, "victim2@example.com", 600).await;
         let message = &mails_of(&f, "password_reset").await[0];
         assert!(!message.body.contains("Mallory") && !message.subject.contains("Mallory"));
     }
@@ -4391,4 +5652,47 @@ fn the_start_up_token_read_keeps_only_the_hash() {
     // Set once: a later call changes nothing.
     take_message_api_token(None);
     assert_eq!(start_message_api_token_hash().unwrap(), hash);
+}
+
+#[tokio::test]
+async fn the_users_page_refuses_an_administrators_own_new_username_and_warns_others() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let admin = f.active("pageadmin").await;
+    let member = f.active("pagemember").await;
+    let host = ApiHost {
+        admin: std::sync::atomic::AtomicBool::new(true),
+        gate: webagent_gate::Gate::new(),
+        notices: std::sync::Mutex::default(),
+    };
+    let identity = json!({"_user_id": admin});
+    let change = |username: &str| crate::api::ProfileChange {
+        username: username.to_owned(),
+        display_name: "Shown".to_owned(),
+    };
+    // One's own username: refused here, pointing to Manage account.
+    let refused =
+        crate::api::change_profile(&r, &host, &identity, &admin, change("renamedadmin")).await;
+    assert!(matches!(
+        refused,
+        Err(crate::api::Error::Public(status, ref message))
+            if status == 403 && message == crate::api::OWN_USERNAME_ON_ACCOUNT_PAGE
+    ));
+    // One's own display name still changes.
+    crate::api::change_profile(&r, &host, &identity, &admin, change("pageadmin"))
+        .await
+        .unwrap_or_else(|_| panic!("display name"));
+    // Another person's username changes, and that person gets an entry.
+    crate::api::change_profile(&r, &host, &identity, &member, change("pagemember2"))
+        .await
+        .unwrap_or_else(|_| panic!("rename"));
+    assert_eq!(
+        host.notices.lock().unwrap().as_slice(),
+        [(
+            member.clone(),
+            crate::sign_in_changes::Change::UsernameChanged
+                .notice()
+                .to_owned()
+        )]
+    );
 }

@@ -113,7 +113,8 @@ pub fn verify_message(to: &str, link: &str) -> Message {
         subject: "Confirm your email address for WebAgent".into(),
         body: format!(
             "Someone asked to use this email address for a WebAgent account.\n\n\
-             To confirm it, open this link within 24 hours:\n{link}\n\n\
+             To confirm it, open this link within 24 hours, while you stay signed in where \
+             you asked for it:\n{link}\n\n\
              If this was not you, ignore this mail. Nothing changes until the link is opened.\n"
         ),
     }
@@ -200,5 +201,36 @@ pub fn push_device_added_message(to: &str, device: &str) -> Message {
              remove the device under Manage account, Notifications on your devices, and \
              change your password.\n"
         ),
+    }
+}
+
+/// Sent to the verified address after a change to how the account signs in. `what` is one
+/// of the fixed sentences the accounts module passes (for example "A passkey was added to
+/// your WebAgent account."); never text an account typed.
+#[must_use]
+pub fn sign_in_changed_message(to: &str, what: &'static str) -> Message {
+    Message {
+        to: to.to_owned(),
+        subject: "How your WebAgent account signs in was changed".into(),
+        body: format!(
+            "{what}\n\nIf this was not you, reset your password from the sign-in page with this \
+             address right away: the reset page shows the passkeys and the authenticator app \
+             added in the last 30 days and lets you remove them. For older ones, or if you \
+             cannot reset, ask the administrator for help.\n"
+        ),
+    }
+}
+
+/// Sent to an address that was removed from an account (the warning goes out before the
+/// address is cleared).
+#[must_use]
+pub fn address_removed_message(to: &str) -> Message {
+    Message {
+        to: to.to_owned(),
+        subject: "Your email address was removed from your WebAgent account".into(),
+        body: "This email address was removed from your WebAgent account. From now on the \
+               account gets no mail, and a password reset cannot reach it.\n\nIf you did not \
+               do this, ask the administrator for help right away.\n"
+            .into(),
     }
 }

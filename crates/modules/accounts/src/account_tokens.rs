@@ -145,22 +145,27 @@ pub(crate) async fn consume(
     Ok(row.map(|row| (row.get("user_id"), row.get("value"))))
 }
 
-/// The newest usable token's sealed value for (`user_id`, `purpose`), if any.
-pub(crate) async fn pending(
-    pool: &SqlitePool,
-    user_id: &str,
+/// Look at `token` for `purpose` without using it: the owner and sealed value when it exists,
+/// is unused and unexpired; `None` for every other case.
+pub(crate) async fn peek(
+    conn: &mut SqliteConnection,
+    token: &str,
     purpose: &str,
     now: i64,
-) -> Result<Option<Vec<u8>>> {
-    Ok(sqlx::query_scalar(
-        "SELECT value FROM account_tokens WHERE user_id=? AND purpose=? AND used_at IS NULL \
-         AND expires_at>? ORDER BY created_at DESC LIMIT 1",
+) -> Result<Option<(String, Vec<u8>)>> {
+    if !well_formed(token) {
+        return Ok(None);
+    }
+    let row = sqlx::query(
+        "SELECT user_id,value FROM account_tokens WHERE token_hash=? AND purpose=? \
+         AND used_at IS NULL AND expires_at>?",
     )
-    .bind(user_id)
+    .bind(digest(token))
     .bind(purpose)
     .bind(now)
-    .fetch_optional(pool)
-    .await?)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|row| (row.get("user_id"), row.get("value"))))
 }
 
 /// Retire every unused token of (`user_id`, `purpose`).
@@ -263,6 +268,78 @@ pub(crate) async fn reauth_fresh(
     .fetch_optional(pool)
     .await?;
     Ok(found.is_some())
+}
+
+/// One wrong password or code typed in a sign-in at a re-check (a row per try, keyed by the
+/// sign-in, kept as long as other tokens). A password change does not reset the count.
+pub(crate) const WRONG_TRY: &str = "wrong_try";
+/// A sign-in whose re-checks are refused until the row's `expires_at`.
+pub(crate) const RECHECK_PAUSED: &str = "recheck_paused";
+
+/// Store a row of `purpose` for the sign-in `auth_key` of `user_id`, ending at `expires_at`.
+pub(crate) async fn record_for_sign_in(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    purpose: &str,
+    auth_key: &str,
+    now: i64,
+    expires_at: i64,
+) -> Result<()> {
+    prune(conn, now).await?;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    sqlx::query(
+        "INSERT INTO account_tokens(token_hash,user_id,purpose,to_lookup,created_at,expires_at,\
+         value) VALUES(?,?,?,?,?,?,x'')",
+    )
+    .bind(&bytes[..])
+    .bind(user_id)
+    .bind(purpose)
+    .bind(digest(auth_key))
+    .bind(now)
+    .bind(expires_at)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Rows of `purpose` stored for the sign-in `auth_key` of `user_id` after `since`.
+pub(crate) async fn count_for_sign_in(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    purpose: &str,
+    auth_key: &str,
+    since: i64,
+) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM account_tokens WHERE user_id=? AND purpose=? AND to_lookup=? \
+         AND created_at>?",
+    )
+    .bind(user_id)
+    .bind(purpose)
+    .bind(digest(auth_key))
+    .bind(since)
+    .fetch_one(conn)
+    .await?)
+}
+
+/// The latest end of a [`RECHECK_PAUSED`] row of the sign-in `auth_key` still in force.
+pub(crate) async fn paused_until(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    auth_key: &str,
+    now: i64,
+) -> Result<Option<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT MAX(expires_at) FROM account_tokens WHERE user_id=? AND purpose=? \
+         AND to_lookup=? AND expires_at>?",
+    )
+    .bind(user_id)
+    .bind(RECHECK_PAUSED)
+    .bind(digest(auth_key))
+    .bind(now)
+    .fetch_one(conn)
+    .await?)
 }
 
 /// Retire every unused token of `user_id`, whatever its purpose (a password change).

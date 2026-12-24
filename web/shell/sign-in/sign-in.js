@@ -44,6 +44,11 @@ export async function showSignIn() {
   const $ = (id) => overlay.querySelector('#' + id);
   const form = $('login-form');
   const status = $('registration-status');
+  // Why this browser was signed out, kept across the reload that followed.
+  try {
+    status.textContent = sessionStorage.getItem('v3-signed-out-message') || '';
+    sessionStorage.removeItem('v3-signed-out-message');
+  } catch {}
   const host = overlay.querySelector('[data-private-access-form]');
   const reveal = overlay.querySelector('[data-private-access-reveal]');
   reveal.onclick = () => {
@@ -52,6 +57,8 @@ export async function showSignIn() {
     reveal.setAttribute('aria-expanded', 'true');
     $('login-username').focus({ preventScroll: true });
   };
+  // A sign-out reason is shown at once: the form opens instead of waiting for Sign in.
+  if (status.textContent) reveal.onclick();
 
   const passwordError = (message = '') => {
     const field = $('login-password');

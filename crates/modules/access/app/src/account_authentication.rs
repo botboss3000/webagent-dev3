@@ -74,9 +74,16 @@ pub async fn update_profile(
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
-    webagent_accounts::self_service::update_profile(&app.store.accounts_repository(), &doc, &body)
-        .await
-        .map_err(Into::into)
+    webagent_accounts::self_service::update_profile(
+        &app.store.accounts_repository(),
+        AccountsHost::of(&app),
+        &app.login_attempts,
+        &doc,
+        &body,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
 }
 pub async fn update_time_zone(
     State(app): State<App>,
@@ -184,6 +191,7 @@ pub async fn email_resend(
     peer: Peer,
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
+    Json(body): Json<Value>,
 ) -> Api {
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::email::resend(
@@ -191,6 +199,7 @@ pub async fn email_resend(
         AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
+        &body,
         request,
     )
     .await

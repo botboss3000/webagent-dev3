@@ -9,8 +9,16 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 const SHIPPED: &[u8] = include_bytes!("../../../../../config/notifications/mail.json");
 
+/// Set-up settings for tests. The shipped file is live (an administrator may change it on the
+/// server), so only its shape comes from it: every value a test depends on is fixed here.
 fn configured() -> Settings {
     let mut value: serde_json::Value = serde_json::from_slice(SHIPPED).unwrap();
+    value["limits"] = serde_json::json!({"per_minute": 30, "per_day": 500,
+        "per_address_per_hour": 3, "per_address_per_day": 6,
+        "verification_per_account_per_hour": 3, "verification_per_account_per_day": 10});
+    value["retry_minutes"] = serde_json::json!([1, 5, 15]);
+    value["smtp"]["port"] = 465.into();
+    value["smtp"]["tls"] = "implicit".into();
     value["smtp"]["host"] = "smtp.example.com".into();
     value["smtp"]["username"] = "sender".into();
     value["smtp"]["from_address"] = "noreply@example.com".into();
@@ -62,11 +70,16 @@ async fn row(pool: &SqlitePool, id: i64) -> (String, Option<Vec<u8>>, i64, Optio
 }
 
 #[test]
-fn shipped_settings_parse_and_are_not_set_up() {
-    let shipped = Settings::parse(SHIPPED).unwrap();
-    assert!(!shipped.configured());
-    assert_eq!(shipped.limits.per_minute, 30);
-    assert_eq!(shipped.limits.per_day, 500);
+fn shipped_settings_parse_and_blank_ones_are_not_set_up() {
+    // The shipped file is live and may be filled in on the server: check only that it parses,
+    // and "not set up" on a copy with the server and app address blanked.
+    Settings::parse(SHIPPED).unwrap();
+    let mut blank: serde_json::Value = serde_json::from_slice(SHIPPED).unwrap();
+    blank["smtp"]["host"] = "".into();
+    blank["app_url"] = "".into();
+    assert!(!Settings::parse(&serde_json::to_vec(&blank).unwrap())
+        .unwrap()
+        .configured());
     assert!(configured().configured());
     assert_eq!(configured().view()["configured"], true);
 }
@@ -226,6 +239,94 @@ async fn caps_hold_the_mail_over_the_limit_and_count_it() {
     let mut other = mail(b"x", now);
     other.kind = "newsletter";
     assert!(outbox::queue(&mut tx, &limits, other, now).await.is_err());
+}
+
+#[tokio::test]
+async fn each_pool_counts_only_itself_and_warnings_only_per_address() {
+    let (_dir, pool) = pool().await;
+    let limits = Limits {
+        per_minute: 2,
+        per_day: 10,
+        per_address_per_hour: 3,
+        per_address_per_day: 6,
+        verification_per_account_per_hour: 3,
+        verification_per_account_per_day: 10,
+    };
+    let now = 1_000_000;
+    let send = |kind: &'static str, to: &'static [u8], at: i64| {
+        let pool = pool.clone();
+        let mut new = mail(to, at + 3_600);
+        new.kind = kind;
+        async move {
+            let mut tx = pool.begin().await.unwrap();
+            let queued = outbox::queue(&mut tx, &limits, new, at).await.unwrap();
+            tx.commit().await.unwrap();
+            queued
+        }
+    };
+    let admits = |kind: &'static str, to: &'static [u8], at: i64| {
+        let pool = pool.clone();
+        async move {
+            let mut tx = pool.begin().await.unwrap();
+            outbox::admits(&mut tx, &limits, kind, to, at)
+                .await
+                .unwrap()
+        }
+    };
+    // Mail anyone can cause fills the address's hour: the next one is held.
+    for minute in 0..3 {
+        assert_eq!(
+            send("password_reset", b"owner", now + minute * 61).await,
+            Queued::Queued
+        );
+    }
+    assert_eq!(
+        send("password_reset", b"owner", now + 200).await,
+        Queued::Held
+    );
+    // A warning to the same address still goes out.
+    assert_eq!(
+        send("password_changed", b"owner", now + 200).await,
+        Queued::Queued
+    );
+    // Other accounts' warnings fill the app-wide minute (2): warnings ignore it.
+    assert_eq!(
+        send("password_changed", b"other1", now + 300).await,
+        Queued::Queued
+    );
+    assert_eq!(
+        send("password_changed", b"other2", now + 300).await,
+        Queued::Queued
+    );
+    assert_eq!(
+        send("sign_in_changed", b"owner", now + 300).await,
+        Queued::Queued
+    );
+    assert_eq!(
+        send("recovery_code_used", b"owner", now + 301).await,
+        Queued::Queued
+    );
+    // The owner's warnings hour is now full (3); an address warning still goes out.
+    assert!(!admits("sign_in_changed", b"owner", now + 302).await);
+    assert!(admits("address_changed", b"owner", now + 302).await);
+    assert!(!admits("verify_email", b"owner", now + 302).await);
+    // Device mails: one an hour per address, whatever else was sent.
+    assert!(admits("push_device_added", b"owner", now + 302).await);
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO mail_outbox(user_id,kind,to_lookup,created_at,next_try_at,expires_at,\
+         status) VALUES('admin','push_device_added',?,?,?,?,'sent')",
+    )
+    .bind(&b"owner"[..])
+    .bind(now + 303)
+    .bind(now + 303)
+    .bind(now + 9_999)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert!(!admits("push_device_added", b"owner", now + 304).await);
+    assert!(admits("push_device_added", b"owner", now + 303 + 3_601).await);
 }
 
 #[tokio::test]

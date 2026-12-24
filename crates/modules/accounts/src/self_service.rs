@@ -1,5 +1,6 @@
 //! Current-account operations; caller supplies the authenticated identity and shared gate.
 use crate::api::{Api, Error, Host};
+use crate::sign_in_changes::{announce, Change};
 use crate::{RecordCodec, Repository};
 use axum::{http::StatusCode, Json};
 use serde_json::{json, Value};
@@ -18,10 +19,22 @@ pub(crate) fn required<'a>(body: &'a Value, name: &str, max: usize) -> Result<&'
     }
     Ok(value)
 }
-pub async fn update_profile<C: RecordCodec>(
+/// "Name taken" answers one account may get in a day; past it every username change waits
+/// until the day ends, so names cannot be tested one after another.
+pub(crate) const NAME_TAKEN_TRIES: u32 = 5;
+/// The answer to a username another account holds.
+pub const NAME_TAKEN: &str = "This username is not available";
+
+/// `PUT /auth/profile` `{"display_name", "username", "current_password"?}`. A new username
+/// needs the current password or a fresh proof of this sign-in (`email::confirmed`); a
+/// display-name change needs neither.
+pub async fn update_profile<C: RecordCodec, H: Host>(
     repo: &Repository<'_, C>,
+    host: &H,
+    attempts: &crate::LoginAttempts,
     doc: &Value,
     body: &Value,
+    now: u64,
 ) -> Api {
     if doc["_role"] == "guest" {
         return Err(Error::Public(
@@ -40,7 +53,36 @@ pub async fn update_profile<C: RecordCodec>(
     let id = doc["_user_id"]
         .as_str()
         .ok_or_else(|| bad("Account unavailable"))?;
-    Ok(Json(repo.update_user_profile(id, username, display).await?))
+    let account = repo.account_by_id(id).await?.ok_or_else(sign_in)?;
+    let renamed = account["username"].as_str() != Some(username);
+    if !renamed {
+        return Ok(Json(repo.update_user_profile(id, username, display).await?));
+    }
+    crate::email::confirmed(repo, host, attempts, doc, &account, body, id, now).await?;
+    // Held from the count to the write, so renames sent together cannot all read the count
+    // before the first one raises it.
+    let _guard = host.gate().lock().await;
+    let key = format!("name-taken:{id}");
+    if attempts.retry_after(&key, NAME_TAKEN_TRIES, now).await > 0 {
+        return Err(Error::Public(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many usernames tried today. Try again tomorrow.".into(),
+        ));
+    }
+    if repo
+        .account_by_username(username)
+        .await?
+        .is_some_and(|other| other["user_id"].as_str() != Some(id))
+    {
+        attempts
+            .hit_shared(key, NAME_TAKEN_TRIES, 86_400, now)
+            .await;
+        return Err(Error::Public(StatusCode::CONFLICT, NAME_TAKEN.into()));
+    }
+    let profile = repo.update_user_profile(id, username, display).await?;
+    drop(_guard);
+    announce(host, id, Change::UsernameChanged).await;
+    Ok(Json(profile))
 }
 /// `PUT /auth/time-zone {time_zone, source}`: the account's IANA time zone. `source` is
 /// `manual` (chosen on the account page; always written) or `browser` (filled in by the app;
@@ -141,6 +183,8 @@ pub async fn change_password<C: RecordCodec, H: Host>(
         return Err(bad("New password must be at least 8 characters"));
     }
     let id = doc["_user_id"].as_str().unwrap_or("admin");
+    // A paused sign-in is refused before it uses the allowance all the account's sign-ins share.
+    crate::second_factor::recheck_open(repo, doc, id, now).await?;
     let limits = crate::RequestLimits::from_policy(&host.registration_policy()?)?;
     if !attempts
         .admit_with(
@@ -158,18 +202,17 @@ pub async fn change_password<C: RecordCodec, H: Host>(
         ));
     }
     let account = repo.account_by_id(id).await?.ok_or_else(sign_in)?;
-    let valid = crate::verify_password(
-        account["password_hash"].as_str().unwrap_or("").into(),
-        current,
+    crate::second_factor::recheck_password(
+        repo,
+        host,
+        attempts,
+        doc,
+        &account,
+        &current,
+        "Current password is incorrect",
+        now,
     )
-    .await
-    .map_err(|error| crate::api::password_error(error, "Password verification unavailable"))?;
-    if !valid {
-        return Err(Error::Public(
-            StatusCode::FORBIDDEN,
-            "Current password is incorrect".into(),
-        ));
-    }
+    .await?;
     let generation = account["generation"]
         .as_str()
         .ok_or_else(|| bad("Account unavailable"))?;

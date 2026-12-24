@@ -44,8 +44,10 @@ export function mountPasskeys(host, request, onSignIn) {
       const go = button('Continue', !passkey);
       go.onclick = () => {
         go.disabled = true;
+        // Nothing typed sends no code (not counted as a wrong try); spaces inside a code go.
         const typed = code.value.trim();
-        const proof = !summary.totp ? {} : /^\d{6}$/.test(typed) ? {code: typed} : {recovery_code: typed};
+        const digits = typed.replace(/\s+/g, '');
+        const proof = !summary.totp || !typed ? {} : /^\d{6}$/.test(digits) ? {code: digits} : {recovery_code: typed};
         run(() => request('/auth/reauth', 'POST', {password: password.value, ...proof})).finally(() => { go.disabled = false; });
       };
       box.append(row(go));
@@ -125,7 +127,7 @@ export function mountPasskeys(host, request, onSignIn) {
     }
     if (!list.passkeys.length) parts.push(node('p', 'No passkeys yet.', 'account-session-help'));
     // Where a passkey works and how to get back in without one (design 6.6, 11).
-    parts.push(node('p', `A passkey works only at ${location.host}, not at another address of this app. If you lose every passkey and do not use the authenticator app, an administrator has to remove your passkeys after confirming who you are.`, 'account-session-help'));
+    parts.push(node('p', `A passkey works only at ${location.host}, not at another address of this app. If you lose every passkey and do not use the authenticator app, an administrator has to remove your passkeys after confirming who you are; after that only your password opens the account, so keep it.`, 'account-session-help'));
     const actions = [];
     if (!passkeysSupported()) parts.push(node('p', 'This browser cannot make or use passkeys here.', 'account-session-help'));
     else if (list.passkeys.length < 10) {

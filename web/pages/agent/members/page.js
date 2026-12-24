@@ -68,7 +68,7 @@ export async function renderMembers(host,request,{agentId}) {
     let showInactive=false;const inactiveToggle=node('button','','members-btn');inactiveToggle.type='button';inactiveToggle.style.webkitTapHighlightColor='transparent';inactiveToggle.style.marginLeft='auto';
     header.append(node('span','All members','members-section-title'),count,inactiveToggle);section.append(header);host.append(section);
     const wrap=node('div','','members-table-wrap'),table=node('table','','members-table'),tbody=node('tbody');
-    const head=node('tr');for(const [label,cls] of [['User'],['Level'],['Access'],['Channel'],['Sessions','members-num'],['Messages','members-num'],['Last login'],['']])head.append(node('th',label,cls||''));
+    const head=node('tr');for(const [label,cls] of [['User'],['Level'],['Access'],['Channel'],['Sessions','members-num'],['Messages','members-num'],['Last message'],['']])head.append(node('th',label,cls||''));
     table.append(node('thead'),tbody);table.tHead.append(head);wrap.append(table);section.append(wrap);
     const empty=node('div','No members have been assigned to this agent yet.','members-empty');section.append(empty);
     const blockedOf=member=>member.relationship==='revoked';
@@ -88,7 +88,7 @@ export async function renderMembers(host,request,{agentId}) {
       const [label,tone]=access(member);accessCell.append(node('span',label,'members-status '+tone));
       const action=(text,level_id,block,tone)=>{const button=node('button',text,'members-btn '+tone);button.type='button';button.disabled=owner;button.style.webkitTapHighlightColor='transparent';button.onclick=event=>{requestTouchVibration(event);if(window.confirm(text+' for '+name+'?'))void update({user_id:member.user_id,level_id,blocked:block,expected_revision:member.revision});};actions.append(button);};
       if(blocked)action('Unblock',null,false,'authorize');else{action('Remove',null,false,'');action('Block',null,true,'restrict');}
-      row.append(user,levelCell,accessCell,node('td',(member.source_channel||'web').replace(/_/g,' ')),node('td',String(member.session_count??'—'),'members-num'),node('td',String(member.message_count??'—'),'members-num'),node('td',_fmtTime(member.last_login_at)),actions);tbody.append(row);
+      row.append(user,levelCell,accessCell,node('td',(member.source_channel||'web').replace(/_/g,' ')),node('td',String(member.session_count??'—'),'members-num'),node('td',String(member.message_count??'—'),'members-num'),node('td',_fmtTime(member.last_message_at)),actions);tbody.append(row);
     };
     const show=(members,more)=>{loaded.push(...members);renderLevels();for(const member of [...members].sort((a,b)=>rank(a)-rank(b)))append(member);paintInactive(more);};
     const paintInactive=more=>{const rows=[...tbody.rows],inactive=rows.filter(row=>row.dataset.inactive==='true').length,shown=rows.filter(row=>!row.hidden).length;

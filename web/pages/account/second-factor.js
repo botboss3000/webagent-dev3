@@ -63,8 +63,10 @@ export function mountSecondFactor(host, request, onSignIn) {
     go.onclick = async () => {
       go.disabled = true;
       try {
+        // Nothing typed sends no code (not counted as a wrong try); spaces inside a code go.
         const typed = code.value.trim();
-        const proof = !needsCode ? {} : /^\d{6}$/.test(typed) ? {code: typed} : {recovery_code: typed};
+        const digits = typed.replace(/\s+/g, '');
+        const proof = !needsCode || !typed ? {} : /^\d{6}$/.test(digits) ? {code: digits} : {recovery_code: typed};
         await request('/auth/reauth', 'POST', {password: password.value, ...proof});
         await next();
       } catch (error) { if (!disposed) status.textContent = error.message; }
