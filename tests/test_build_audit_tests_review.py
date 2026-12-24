@@ -49,7 +49,17 @@ class TestsReviewTests(unittest.TestCase):
                                   verdict="revise")
         self.assertIn("needs harm", ask()["output"]["error"])
         self.assertIn("harm must be one of", ask(harm="style")["output"]["error"])
-        self.assertEqual(ask(harm="security")["output"]["findings"][0]["harm"], "security")
+        self.assertIn("needs confidence", ask(harm="security")["output"]["error"])
+        kept = ask(harm="security", confidence="proven")["output"]["findings"][0]
+        self.assertEqual((kept["harm"], kept["confidence"]), ("security", "proven"))
+
+    def test_a_fault_outside_the_requests_goes_under_other(self):
+        tests = {"coverage": "not needed", "missing_cases": []}
+        other = finding(criterion="other", verdict="not met", required_change="Fix it", harm="security", confidence="proven", tests=tests)
+        self.assertEqual(run(*self.RUNNERS[0], [finding(tests=tests), other], verdict="revise")["status"], "success")
+        self.assertIn("at least one", run(*self.RUNNERS[0], [other], verdict="revise")["output"]["error"])
+        self.assertIn("not on other", run(*self.RUNNERS[0], [finding(tests=tests), {**other, "user_input_needed": True}],
+                                          verdict="ask")["output"]["error"])
 
     def test_schemas_require_the_review(self):
         for ability, _tool in self.RUNNERS:

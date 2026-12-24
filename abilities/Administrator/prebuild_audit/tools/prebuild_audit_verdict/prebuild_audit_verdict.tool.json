@@ -54,7 +54,7 @@
           "properties": {
             "criterion": {
               "type": "string",
-              "description": "Id of a criterion in the frozen intent record.",
+              "description": "Id of a criterion in the frozen intent record, or other for a fault in the change that no request covers.",
               "minLength": 2,
               "maxLength": 41
             },
@@ -71,13 +71,18 @@
             },
             "required_change": {
               "type": "string",
-              "description": "What must change for a not met or partly criterion; empty when none.",
+              "description": "The fix you recommend for a not met or partly criterion: the best one, simplest first, naming the file and what to do; empty when none.",
               "maxLength": 2000
             },
             "harm": {
               "type": "string",
               "enum": ["none", "broken behaviour", "security", "data loss", "failed build"],
               "description": "With required_change: the harm if the release goes out without it. none for wording, documentation, style and test gaps; those become follow-ups and do not hold the release."
+            },
+            "confidence": {
+              "type": "string",
+              "enum": ["proven", "suspected"],
+              "description": "With harm: proven when you traced the fault in the code or a check showed it; suspected when you could not. Only proven harm sends the release back."
             },
             "user_input_needed": {
               "type": "boolean",
@@ -148,7 +153,7 @@
     "arguments": {
       "criteria": "criteria is the frozen list exactly as the broker supplied it: 1 to 64 objects of exactly {id (2-41 characters, lowercase slug), text (1-500 characters)}.",
       "verdict": "verdict is pass, revise, ask or stop. pass may not contain a not met finding; revise needs a not met, partly or unclear finding with a required_change; ask needs a finding with question and choices.",
-      "findings": "findings is 1 to 64 objects, each naming one criterion id from criteria, with criterion, verdict (met, partly, not met, unclear, out of scope), evidence (1-4000), required_change (0-2000, empty when none), user_input_needed (boolean) and tests {coverage: adequate|weak|missing|not needed, missing_cases: list of up to 8 one-line cases, required for weak or missing}. harm (none, broken behaviour, security, data loss or failed build) is required in a revise on every unmet finding with a required_change; when all say none the release goes on and they become follow-ups. Optional: question (1-200) with choices (2-3, each 1-80); cause with area (1-120) for a not met finding."
+      "findings": "findings is 1 to 64 objects, each naming one criterion id from criteria, with criterion, verdict (met, partly, not met, unclear, out of scope), evidence (1-4000), required_change (0-2000, empty when none), user_input_needed (boolean) and tests {coverage: adequate|weak|missing|not needed, missing_cases: list of up to 8 one-line cases, required for weak or missing}. harm (none, broken behaviour, security, data loss or failed build) is required in a revise on every unmet finding with a required_change; confidence (proven or suspected) with every harm other than none; without proven harm the release goes on and the changes are follow-ups. criterion other reports a fault no request covers. Optional: question (1-200) with choices (2-3, each 1-80); cause with area (1-120) for a not met finding."
     }
   }
 }

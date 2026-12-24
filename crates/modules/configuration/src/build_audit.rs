@@ -5,8 +5,9 @@ use serde_json::Value;
 /// The auditor roles; each holds an agent id or an empty string when unassigned.
 pub const ROLES: [&str; 4] = ["prebuild", "postbuild", "second", "docs"];
 
-/// The agent the app starts for Broker Steward runs; optional, and empty or absent starts none.
-pub const STEWARD_ROLE: &str = "steward";
+/// Roles that hold no release, each optional; empty or absent starts none: the agent the app starts for Broker Steward
+/// runs, and the report-only auditor, whose verdicts are recorded and never acted on.
+pub const OPTIONAL_ROLES: [&str; 2] = ["steward", "report"];
 
 /// The model a newly created docs auditor agent starts on, and its reasoning effort.
 pub const DOCS_AUDITOR_MODEL: (&str, &str) = ("Haiku 5.5", "low");
@@ -17,7 +18,8 @@ pub fn validate(value: &Value) -> Result<()> {
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("Configuration must be an object"))?;
     for key in object.keys() {
-        if key != "_instructions" && key != STEWARD_ROLE && !ROLES.contains(&key.as_str()) {
+        let role = key.as_str();
+        if role != "_instructions" && !ROLES.contains(&role) && !OPTIONAL_ROLES.contains(&role) {
             bail!("Unknown build-audit setting {key}");
         }
     }
@@ -31,12 +33,12 @@ pub fn validate(value: &Value) -> Result<()> {
             "{role} is not a valid agent id"
         );
     }
-    if let Some(steward) = object.get(STEWARD_ROLE) {
+    for role in OPTIONAL_ROLES {
         ensure!(
-            steward
+            object.get(role).is_none_or(|id| id
                 .as_str()
-                .is_some_and(|id| id.is_empty() || valid_agent_id(id)),
-            "{STEWARD_ROLE} is not a valid agent id"
+                .is_some_and(|id| id.is_empty() || valid_agent_id(id))),
+            "{role} is not a valid agent id"
         );
     }
     Ok(())
@@ -70,16 +72,18 @@ mod tests {
     }
 
     #[test]
-    fn the_steward_role_is_optional_and_must_name_an_agent() {
-        let with = |steward: Value| {
-            validate(
-                &json!({"prebuild": "", "postbuild": "", "second": "", "docs": "", "steward": steward}),
-            )
-        };
-        with(json!("")).unwrap();
-        with(json!("agent-5641eb")).unwrap();
-        assert!(with(json!("Broker Steward")).is_err());
-        assert!(with(json!(null)).is_err());
+    fn the_optional_roles_must_name_an_agent_when_present() {
+        for role in OPTIONAL_ROLES {
+            let with = |agent: Value| {
+                let mut value = json!({"prebuild": "", "postbuild": "", "second": "", "docs": ""});
+                value[role] = agent;
+                validate(&value)
+            };
+            with(json!("")).unwrap();
+            with(json!("agent-5641eb")).unwrap();
+            assert!(with(json!("Broker Steward")).is_err());
+            assert!(with(json!(null)).is_err());
+        }
     }
 
     #[test]

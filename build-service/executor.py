@@ -4875,6 +4875,7 @@ exit 0
             if self.early_release_job(job):
                 # Nothing to add: the release finds this record itself (and replays the tests when it has no test proof).
                 raise EarlyReleaseUnused("a finished build of these inputs is already kept (job "+old["job_id"][:8]+")")
+            job["compile_reused"]=old["job_id"]  # no compile follows, so checks need not wait for one (#567)
             def verify(logs):
                 if reused_tests:
                     job["test_reuse"]={"source_job_id":old["job_id"],"binding":old["test_proof"],"decision":"reused_completed_workspace_suite"}

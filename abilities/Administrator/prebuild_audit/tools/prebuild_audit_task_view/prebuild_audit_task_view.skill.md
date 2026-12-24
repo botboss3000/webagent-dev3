@@ -5,4 +5,10 @@ diff and recorded evidence. The app fills in your own session; you pass at most 
 
 The brief's diff gives each changed file an even share; a file cut short ends with a
 `... trimmed:` line. That file is not missing: call this tool with `path` set to it,
-exactly as the brief lists it, and read its whole diff before judging it.
+exactly as the brief lists it, and read its whole diff before judging it; a long
+diff ends with the `offset` to read on from.
+
+A diff shows only the changed lines. Call it with `file` to read the finished file, changed or
+not, as the release will have it; long files come in parts (`next_line` → `from_line`). The
+checkout your other read tools open still holds the released version, so use it to search for
+callers and to compare, never to judge the new code.

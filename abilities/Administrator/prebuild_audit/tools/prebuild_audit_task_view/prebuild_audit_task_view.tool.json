@@ -1,6 +1,6 @@
 {
   "name": "prebuild_audit_task_view",
-  "description": "Read-only view of the task you are auditing: its latest checks and jobs, current draft diff and recorded evidence. Pass path to read one changed file's whole diff.",
+  "description": "Read-only view of the task you are auditing: its latest checks and jobs, current draft diff and recorded evidence. Pass path to read one changed file's whole diff, or file to read any finished file of the unreleased version.",
   "effect": "read",
   "task": "exempt",
   "default_policy": {
@@ -16,15 +16,34 @@
         "description": "One changed file path from the brief, such as docs/a.md; returns that file's whole diff instead of the trimmed one.",
         "minLength": 1,
         "maxLength": 400
+      },
+      "offset": {
+        "type": "integer",
+        "description": "With path: the diff line to read on from, as the note at the end of a cut diff says.",
+        "minimum": 0
+      },
+      "file": {
+        "type": "string",
+        "description": "Any source file path, such as src/lib.rs; returns the finished file as the release will have it, with line numbers. Not together with path.",
+        "minLength": 1,
+        "maxLength": 400
+      },
+      "from_line": {
+        "type": "integer",
+        "description": "With file: the first line to return; pass the next_line of the previous answer to read on.",
+        "minimum": 1
       }
     },
     "required": [],
     "additionalProperties": false
   },
-  "usage_hint": "Call with no arguments for the task overview, or with path set to one changed file from the brief to read its whole diff.",
+  "usage_hint": "Call with no arguments for the task overview, or with path set to one changed file from the brief to read its whole diff, or with file to read a finished file of the unreleased version.",
   "hints": {
     "arguments": {
-      "path": "path is one changed file path exactly as the brief lists it (1 to 400 characters), for example docs/a.md; omit it for the overview."
+      "path": "path is one changed file path exactly as the brief lists it (1 to 400 characters), for example docs/a.md; omit it for the overview.",
+      "file": "file is one source path in the checkout's layout (1 to 400 characters), changed or not; not together with path.",
+      "offset": "offset is a line number from 0, only with path; a cut diff ends with the offset to go on from.",
+      "from_line": "from_line is a line number from 1, only with file; next_line in the answer is where to go on, null at the end."
     }
   }
 }

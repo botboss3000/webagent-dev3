@@ -138,8 +138,10 @@ fn broker_timeout(name: &str) -> Value {
 #[cfg(feature = "administrator")]
 fn task_view_request(sid: &str, args: &Value) -> Value {
     let mut request = json!({"action": "task_view", "session_id": sid});
-    if let Some(path) = args["path"].as_str() {
-        request["path"] = json!(path);
+    for field in ["path", "offset", "file", "from_line"] {
+        if !args[field].is_null() {
+            request[field] = args[field].clone();
+        }
     }
     request
 }
@@ -178,6 +180,14 @@ mod verdict_tests {
         assert_eq!(
             task_view_request("auditor-sid", &json!({"path": "docs/a.md"})),
             json!({"action": "task_view", "session_id": "auditor-sid", "path": "docs/a.md"})
+        );
+        assert_eq!(
+            task_view_request("auditor-sid", &json!({"path": "docs/a.md", "offset": 90}))["offset"],
+            90
+        );
+        assert_eq!(
+            task_view_request("auditor-sid", &json!({"file": "src/a.rs", "from_line": 40})),
+            json!({"action": "task_view", "session_id": "auditor-sid", "file": "src/a.rs", "from_line": 40})
         );
     }
 

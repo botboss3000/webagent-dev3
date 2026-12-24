@@ -306,6 +306,12 @@ AUDIT_CONFIRM_SECONDS=5
 # and at most AUDIT_PLACE_LIMIT after it first queued, whatever the number of rounds.
 AUDIT_PLACE_SECONDS=4*3600
 AUDIT_PLACE_LIMIT=8*3600
+# Report-only auditors running at once; the others wait their turn, up to REPORT_WAIT_SECONDS, so a burst of releases
+# never takes the app's run slots (about 20 runs at once starved its database, 11-21).
+REPORT_AUDITORS=2
+REPORT_WAIT_SECONDS=2*3600
+# No draft file larger than this is read for an auditor.
+AUDIT_FILE_LIMIT=4*1024*1024
 # What buildctl audit sends. Verdicts, launches and deliveries stay with the app: an operator never judges its own release.
 OPERATOR_AUDIT_ACTIONS=("operator_view","operator_requests","operator_rerun","answer_card","install_gate")
 # An in-app agent may not pass the same job of another session more than this many times (README "Manual queue order").
@@ -5566,6 +5572,17 @@ class Broker:
                     self._audit = LockedAudit(audit_sibling().AuditStore(self.work_dir / "audit.sqlite"), self._audit_lock)
         return self._audit
 
+    @property
+    def report_audit(self):
+        """The report-only audits, in a database of their own: no release, gate, card or notice reads it, so nothing in
+        it can hold or change a release."""
+        if self.__dict__.get("_report_audit") is None:
+            with self._audit_lock:
+                if self.__dict__.get("_report_audit") is None:
+                    self._report_audit = LockedAudit(
+                        audit_sibling().AuditStore(self.work_dir / "audit-report.sqlite"), self._audit_lock)
+        return self._report_audit
+
     def __init__(self, state=STATE, runner=None, recover=True):
         self.state = Path(state)
         if self.state.is_symlink():
@@ -10417,11 +10434,13 @@ class Broker:
 
     def _release_compile_pending(self):
         """Whether a running Rust release has not reached its release compile yet (README "Release priority"):
-        no compile_release in its finished or active phases and no deployment effect. Called under the resource
+        no compile_release in its finished or active phases and no deployment effect. A release that reuses a verified
+        compile never has that phase, so it holds nothing (#567). Called under the resource
         lock, so it reads the job map without the broker lock (a snapshot; a race only delays one check round)."""
         for job in list(self.jobs.values()):
             if (job.get("operation") == "build_deploy" and job.get("status") == "running" and not job.get("effects_started")
                     and job.get("phase") != "batched_waiting"  # a merged build's member: its group job compiles
+                    and not job.get("compile_reused")
                     and not any(t.get("phase") == "compile_release" for t in job.get("phase_timings") or () if isinstance(t, dict))
                     and not any(a.get("phase") == "compile_release" for a in job.get("active_phases") or ())):
                 return True
@@ -15618,7 +15637,13 @@ class Broker:
             self._save_work()
         if self.audit.snapshot(audit_id)["state"] != "intent_draft":
             return audit_id
-        self.audit.recompute_tier(audit_id, paths)
+        self._audit_freeze(self.audit, audit_id, item, paths, args)
+        return audit_id
+
+    def _audit_freeze(self, store, audit_id, item, paths, args):
+        """Freeze the user requests an audit judges, from its finish's arguments and task."""
+        module = audit_sibling()
+        store.recompute_tier(audit_id, paths)
         intent = args.get("intent") if isinstance(args.get("intent"), dict) else {}
         raw = [m for m in (intent.get("raw_messages") or [])
                if isinstance(m, dict) and isinstance(m.get("text"), str) and m.get("text").strip()]
@@ -15635,12 +15660,103 @@ class Broker:
             raise ValueError(str(error))
         if not cited:
             raise ValueError(module.NO_CRITERIA)
-        self.audit.snapshot_intent(audit_id, cited, task_list, labels, args.get("part") or "", others, source)
-        record = self.audit.intent_record(audit_id)
+        store.snapshot_intent(audit_id, cited, task_list, labels, args.get("part") or "", others, source)
+        record = store.intent_record(audit_id)
         criteria = module.intent_criteria(record.get("raw_messages") or [], record.get("part"))
-        self.audit.freeze_intent(audit_id, criteria, "broker",
-                                 "Frozen from server-side raw user messages and task list before build admission")
-        return audit_id
+        store.freeze_intent(audit_id, criteria, "broker",
+                            "Frozen from server-side raw user messages and task list before build admission")
+
+    def _report_agent(self):
+        """The assigned report-only auditor's agent, or None."""
+        try:
+            return audit_sibling().steward_agent(SOURCE / "config/system/build-audit.json", "report")
+        except OSError:
+            return None
+
+    def _report_start(self, item, job, paths, args):
+        """After a finish, judge the release beside its build when a report-only auditor is assigned. It runs in its own
+        thread on a copy and never fails or delays the finish; the job does not know about it."""
+        agent = self._report_agent()
+        if agent:
+            threading.Thread(target=self._report_open, name="report-audit", daemon=True,
+                             args=(agent, dict(item), job["audit_inputs"] if job.get("audit_inputs") else job["inputs_sha256"],
+                                   list(paths), dict(args))).start()
+
+    def _report_open(self, agent, item, inputs, paths, args):
+        """Open one report-only audit and queue its auditor."""
+        try:
+            store = self.report_audit
+            last = store.latest_for_task(item["task_id"])
+            if last and store.judges(last["id"], inputs):
+                return  # finished again unchanged: that version is being judged, or was
+            changes = self._audit_changes(item)
+            if last:
+                store.supersede(last["id"])
+            # No builder session: the auditor's chat is not nested under the builder's and nobody is told its verdict.
+            audit_id = store.create_audit(item["task_id"], None, None, tuple(paths), str(item.get("summary") or "")[:500])["id"]
+            with self.lock:
+                self._audit_freeze(store, audit_id, item, paths, args)
+            store.start_build(audit_id, inputs)
+            snap, record = store.snapshot(audit_id), store.intent_record(audit_id)
+            message = audit_sibling().auditor_message(
+                "prebuild", snap, record.get("raw_messages") or [], snap.get("criteria") or [], changed_paths=paths,
+                evidence=[], note=audit_sibling().bounded_diff(changes), other_requests=record.get("other_requests") or [],
+                request_source=record.get("request_source") or "finish", guides=self._audit_guides(paths))
+            store.enqueue_launch(audit_id, "prebuild", agent, message, kind="launch", timeout_seconds=REPORT_WAIT_SECONDS)
+        except Exception as error:  # noqa: BLE001 - a report never matters to the release
+            broker_log("report-only audit not started: " + type(error).__name__)
+
+    def _report_pending(self):
+        """The report-only auditors to start and those running, for the app's watcher; none starts once unassigned."""
+        try:
+            store = self.report_audit
+            store.sweep_timeouts()
+            running = store.running_launches()
+            room = max(0, REPORT_AUDITORS - len(running)) if self._report_agent() else 0
+            return store.pending_launches()[:room], running
+        except Exception as error:  # noqa: BLE001 - the ordinary audits are still delivered
+            broker_log("report-only audits not listed: " + type(error).__name__)
+            return [], []
+
+    def _report_request(self, action, args):
+        """Answer an auditor action about a report-only audit, or None when it is not about one."""
+        if action not in ("ack", "launch_failed", "task_view", "verdict"):
+            return None
+        store = self.report_audit
+        try:
+            launch = (store.launch_view(args.get("launch_id")) if action in ("ack", "launch_failed")
+                      else store.launch_for_session(args.get("session_id")))
+        except ValueError:  # AuditError: no such launch
+            launch = None
+        if launch is None:
+            return None
+        audit_id = launch["audit_id"]
+        if action == "ack":
+            launch = store.acknowledge_launch(launch["id"], args.get("session_id"), args.get("model"), args.get("family"),
+                                              args.get("agent_id"))
+            if launch["status"] == "launched":
+                launch = store.restart_deadline(launch["id"], CONFIG["scheduler"].get("park_after_minutes", 15) * 60)
+            return {"launch": launch, "audit": store.snapshot(audit_id)}
+        if action == "launch_failed":
+            return {"launch": store.fail_launch(launch["id"], args.get("reason"))}
+        if action == "task_view":
+            task = store.snapshot(audit_id)["task_id"]
+            item = next((i for i in self.work.values() if i.get("task_id") == task), None)
+            if args.get("file") is not None:
+                return self._audit_draft_file(item, *self._audit_file_args(args))
+            path, offset = args.get("path"), args.get("offset", 0)
+            if (path is not None and (not isinstance(path, str) or not 1 <= len(path.strip()) <= 400)) or (
+                    type(offset) is not int or offset < 0 or (offset and path is None)):
+                raise ValueError("task_view takes one changed file path, and with it a line offset from 0")
+            return self._audit_task_view(store, launch, item, path.strip() if path else None, offset)
+        if launch["status"] != "launched" or not store.newest_launch(launch):
+            raise ValueError("Not recorded: this audit is over; stop here.")
+        if args.get("verdict") == "pass":
+            self._audit_confirm_pass(launch, args.get("findings"))
+        result = store.record_verdict(audit_id, "pre", launch["agent_id"], args.get("verdict"), args.get("findings"))
+        self.__dict__.setdefault("_audit_pass_asked", {}).pop(launch["id"], None)
+        store.finish_launches(audit_id, "prebuild", "finished")
+        return {"result": {**result, "cards_for_user": []}, "audit": store.snapshot(audit_id)}
 
     def _audit_kept_place(self, task_id, operation):
         """The queue place of a release that its audit ended (ended_by_audit, set only where the broker does so), for the job that replaces it: a requested
@@ -15732,6 +15848,89 @@ class Broker:
             + ("These cited files are not in the task's source: " + ", ".join(missing) + ". " if missing else "")
             + "Check every file, name, job and test you cite against a tool result you have already received, never one "
             "still to come. Then call this tool again: with pass if it holds, else with your corrected verdict.")
+
+    def _audit_guides(self, paths):
+        """The guides and docs a change's auditor should read; the audit goes on without them when they cannot be listed."""
+        try:
+            return audit_sibling().review_guides(paths, SOURCE / "docs")
+        except Exception as error:  # noqa: BLE001
+            broker_log("audit guides not listed: " + type(error).__name__)
+            return []
+
+    def _audit_read_inside(self, tree, parts, shown):
+        """The bytes of one plain file inside a draft. The broker reads as root and a builder can change its draft at any
+        moment, so every step is opened from the folder before it and no link is ever followed."""
+        folder = os.open(tree, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            for part in parts[:-1]:
+                inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder)
+                os.close(folder)
+                folder = inner
+            # Without O_NONBLOCK a named pipe would hang the read.
+            handle = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+        except OSError:
+            raise ValueError("the draft has no plain file " + shown)
+        finally:
+            os.close(folder)
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            os.close(handle)
+            raise ValueError("the draft has no plain file " + shown)
+        with os.fdopen(handle, "rb") as stream:
+            data = stream.read(AUDIT_FILE_LIMIT + 1)
+        if len(data) > AUDIT_FILE_LIMIT:
+            raise ValueError(shown + " is too large to read here")
+        return data
+
+    def _audit_file_args(self, args):
+        """The checked file and first line of a task_view request."""
+        name, first = args.get("file"), args.get("from_line", 1)
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 400 or "\0" in name:
+            raise ValueError("task_view file must be one source file path")
+        if type(first) is not int or first < 1:
+            raise ValueError("task_view from_line must be a line number from 1")
+        return name.strip(), first
+
+    def _audit_draft_file(self, item, name, first):
+        """One source file of the audited draft as numbered lines from line first, so an auditor reads the finished code
+        and not the released version. Only a plain file inside the task's own source tree is read."""
+        if item is None or not item.get("workspace_path"):
+            raise ValueError("the audited task is no longer open")
+        shown = name[3:] if name.startswith("v3/") else name
+        parts = Path(shown).parts
+        if (not parts or Path(shown).is_absolute() or ".." in parts or release.inspection_path("v3/" + "/".join(parts))
+                or parts[0] in ("data", "state")):
+            raise ValueError("file must be a source file path inside the task, such as src/lib.rs")
+        if not Path(item["workspace_path"]).is_dir():
+            raise ValueError("this draft is no longer kept; read the file in the checkout")
+        lines = self._audit_read_inside(item["workspace_path"], parts, shown).decode("utf-8", "replace").splitlines()
+        out, size, last = [], 0, first - 1
+        for number, line in enumerate(lines[first - 1:], first):
+            text = str(number) + "\t" + line[:4000]
+            length = len(text.encode()) + 1
+            if out and size + length > AUDIT_PAGE_BYTES:
+                break
+            out.append(text)
+            size, last = size + length, number
+        return {"file": shown, "text": "\n".join(out), "total_lines": len(lines),
+                "next_line": last + 1 if last < len(lines) else None}
+
+    def _audit_task_view(self, store, launch, item, path, offset):
+        """The recent jobs of the task an auditor's launch audits, with its changed files or one file's diff."""
+        if item is None:
+            raise ValueError("the audited task is no longer open")
+        about = {} if store is self.audit else {"item": item}  # a report-only audit is not named on its task
+        jobs = sorted((j for j in self.jobs.values() if j.get("task_id") == item.get("task_id")),
+                      key=lambda j: j.get("created_at", 0), reverse=True)[:8]
+        fields = ("job_id", "operation", "check", "status", "phase", "inputs_sha256", "reason", "created_at")
+        return {"task_id": item.get("task_id"), "audit_id": launch["audit_id"],
+                "inputs_sha256": item.get("inputs_sha256"),
+                "jobs": [{key: job.get(key) for key in fields} for job in jobs],
+                # #472: without path the changed files with their line counts (no diff text; it passed 32 KB on
+                # mid-sized tasks), with path that file's diff, bounded per call with a stated cut and offset.
+                **({"diff": self._audit_diff_page(launch["audit_id"], path, offset, **about)} if path
+                   else {"files": self._audit_files(launch["audit_id"], **about),
+                         "next": "open a file's diff with path; files in the brief marked trimmed are cut there"}),
+                "evidence": store.snapshot(launch["audit_id"]).get("evidence") or []}
 
     def _audit_wake_queue(self):
         """Start work that waited for an audit decision, without waiting for the next queue tick."""
@@ -15834,7 +16033,8 @@ class Broker:
             note=self._audit_diff(audit_id),
             other_requests=record.get("other_requests") or [],
             request_source=record.get("request_source") or "finish",
-            later_messages=record.get("later_messages") or [], earlier=earlier,
+            later_messages=record.get("later_messages") or [], earlier=earlier, guides=self._audit_guides(
+                changed_paths or snap.get("tier_files") or []),
         )
         # Every tier's auditor gets park_after_minutes, the broker's one waiting limit; card timeouts follow it.
         timeout = CONFIG["scheduler"].get("park_after_minutes", 15) * 60
@@ -15843,9 +16043,9 @@ class Broker:
             audit_id, role, agent, message, kind="launch", timeout_seconds=timeout
         )
 
-    def _audit_files(self, audit_id):
+    def _audit_files(self, audit_id, item=None):
         """The audited task's changed files with added and removed line counts, no text (#472)."""
-        item = next((i for i in self.work.values() if i.get("audit_id") == audit_id), None)
+        item = item or next((i for i in self.work.values() if i.get("audit_id") == audit_id), None)
         rows = []
         for name, before, after in self._audit_changes(item or {}):
             added = removed = 0
@@ -15857,10 +16057,10 @@ class Broker:
             rows.append({"path": name.removeprefix("v3/"), "added": added, "removed": removed})
         return rows
 
-    def _audit_diff_page(self, audit_id, path, offset):
+    def _audit_diff_page(self, audit_id, path, offset, **about):
         """One file's diff from line `offset`, at most AUDIT_PAGE_BYTES, with a cut note naming the next offset (#472):
         an auditor must never take a cut diff for the whole file."""
-        lines = self._audit_diff(audit_id, path).splitlines()
+        lines = self._audit_diff(audit_id, path, **about).splitlines()
         page, size = [], 0
         for line in lines[offset:]:
             if page and size + len(line) + 1 > AUDIT_PAGE_BYTES:
@@ -15872,10 +16072,10 @@ class Broker:
             page.append("[cut at line %d of %d of this diff; read on with path \"%s\" offset %d]" % (end, len(lines), path, end))
         return "\n".join(page)
 
-    def _audit_diff(self, audit_id, path=None):
+    def _audit_diff(self, audit_id, path=None, item=None):
         """The audited task's diff against its baseline for the auditor brief (each file trimmed to
         its share), or one file's whole diff with path: auditors cannot open the unreleased tree."""
-        item = next((i for i in self.work.values() if i.get("audit_id") == audit_id), None)
+        item = item or next((i for i in self.work.values() if i.get("audit_id") == audit_id), None)
         try:
             return audit_sibling().bounded_diff(self._audit_changes(item or {}), path=path)
         except Exception as error:
@@ -16289,8 +16489,16 @@ class Broker:
             open_audits = [{**row, "user_id": owners[row["audit_id"]]} for row in listening
                            if owners.get(row["audit_id"])]
             # Auditor chats still owing a verdict: the app reports one whose run ended without it.
-            return {"launches": launches, "expired": expired, "cards": cards, "feedback": feedback,
-                    "verdicts": verdicts, "open_audits": open_audits, "running": self.audit.running_launches()}
+            report_launches, report_running = self._report_pending()
+            return {"launches": launches + report_launches, "expired": expired, "cards": cards, "feedback": feedback,
+                    "verdicts": verdicts, "open_audits": open_audits,
+                    "running": self.audit.running_launches() + report_running}
+        if action == "report_view":
+            if set(args) - {"action", "since"} or not isinstance(args.get("since", 0), (int, float)):
+                raise ValueError("report_view takes an optional since, in seconds")
+            if not self.administrator(trusted):
+                raise PermissionError("Administrator build audit action required")
+            return {"assigned": bool(self._report_agent()), **self.report_audit.report(args.get("since", 0))}
         if action == "install_gate":
             return self._audit_install_gate(args, trusted)
         if action in ("operator_view", "operator_requests", "operator_rerun"):
@@ -16371,6 +16579,9 @@ class Broker:
             return {"card": answered, "audit": self.audit.snapshot(card["audit_id"])}
         if not self.administrator(trusted):
             raise PermissionError("Administrator build audit action required")
+        reported = self._report_request(action, args)
+        if reported is not None:
+            return reported
         if action == "ack":
             if set(args) - {"action", "launch_id", "session_id", "model", "family", "agent_id"}:
                 raise ValueError("ack takes launch_id, session_id, model and optional family and agent_id")
@@ -16442,8 +16653,8 @@ class Broker:
             return {"verdict": self.audit.verdict_delivered(args.get("verdict_id"))}
         if action == "task_view":
             # An auditor's read-only view of the one task its own launch audits: recent jobs and the draft diff.
-            if set(args) - {"action", "session_id", "path", "offset"}:
-                raise ValueError("task_view takes session_id, and optionally path and offset")
+            if set(args) - {"action", "session_id", "path", "offset", "file", "from_line"}:
+                raise ValueError("task_view takes session_id, and optionally path and offset, or file and from_line")
             path = args.get("path")
             if path is not None and (not isinstance(path, str) or not path.strip() or len(path) > 400):
                 raise ValueError("task_view path must be one changed file path")
@@ -16454,20 +16665,9 @@ class Broker:
             if launch is None:
                 raise PermissionError("task_view is only for a launched auditor session")
             item = next((i for i in self.work.values() if i.get("audit_id") == launch["audit_id"]), None)
-            if item is None:
-                raise ValueError("the audited task is no longer open")
-            jobs = sorted((j for j in self.jobs.values() if j.get("task_id") == item.get("task_id")),
-                          key=lambda j: j.get("created_at", 0), reverse=True)[:8]
-            fields = ("job_id", "operation", "check", "status", "phase", "inputs_sha256", "reason", "created_at")
-            return {"task_id": item.get("task_id"), "audit_id": launch["audit_id"],
-                    "inputs_sha256": item.get("inputs_sha256"),
-                    "jobs": [{key: job.get(key) for key in fields} for job in jobs],
-                    # #472: without path the changed files with their line counts (no diff text; it passed 32 KB on
-                    # mid-sized tasks), with path that file's diff, bounded per call with a stated cut and offset.
-                    **({"diff": self._audit_diff_page(launch["audit_id"], path.strip(), offset)} if path
-                       else {"files": self._audit_files(launch["audit_id"]),
-                             "next": "open a file's diff with path; files in the brief marked trimmed are cut there"}),
-                    "evidence": self.audit.snapshot(launch["audit_id"]).get("evidence") or []}
+            if args.get("file") is not None:
+                return self._audit_draft_file(item, *self._audit_file_args(args))
+            return self._audit_task_view(self.audit, launch, item, path.strip() if path else None, offset)
         if action == "verdict":
             if set(args) - {"action", "session_id", "verdict", "findings"}:
                 raise ValueError("verdict takes session_id, verdict and findings")
@@ -18332,6 +18532,7 @@ class Broker:
                     item.update(status="closed", inputs_sha256=current, job_id=job_id,
                                 finished_at=time.time())
                     self._save_work()
+                    self._report_start(item, job, current_changed, args)
                     # These attested archives were persisted above; do not overlap their inspection buffers with build preparation.
                     perf_mark("records")
                     test_advice=test_change_advice(current_changed,release.entries(base_blob,context_digest),release.entries(candidate,context_digest))

@@ -545,7 +545,8 @@ or its task changed) it leaves no place behind (#446, 12-23: three such checks f
 holding more than it was admitted at is stopped when that covers the shortfall. And a check's compile
 phase does not start on this server while a running release (not a merged build's waiting member)
 still has its release compile ahead of it (`Broker._release_compile_pending`, waiting reason
-`release_compile_ahead`); its dependency step is not held. All of this follows `release_priority`; off,
+`release_compile_ahead`); its dependency step is not held, and a release that reuses a verified compile
+(`compile_reused`) holds nothing. All of this follows `release_priority`; off,
 nothing changes. If two compiles admitted on measured need then outgrow it together, three layers act: each
 container stays under its own 12 GiB cap (memory.max); when host free memory falls below the reserve
 the controller stops or parks a check first (release rows exempt); and if the build slice itself
@@ -1925,6 +1926,11 @@ are then simply never read.
 A release waiting on the pre-build auditor's revise verdict is refused, without launching a second auditor, when its inputs digest is the one that verdict judged. `AuditStore.bind_inputs` in `build-service/audit.py` raises "No changes since the revise verdict; address its findings first". Only the latest revise digest is refused; a different digest reruns the pre-build auditor.
 
 `progress_note` in `build-service/host.py` returns the status label of a finished job (completed, failed, cancelled and so on) before any stored note, so a finished job never shows a stale in-progress line such as "Promoting source...".
+
+### Report-only audits
+
+While a report-only auditor is assigned, each finished release is also judged on the side, without any effect on it.
+`buildctl audit report --hours 24` shows what it would have done. Details: `docs/build-audit.md` "Report-only auditor".
 
 ### Audits of local operator releases
 

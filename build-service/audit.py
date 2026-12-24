@@ -46,7 +46,10 @@ ACCURACY_KINDS = ("user_override", "bug_after_pass")
 SHADOW_CONTROLS = ("path_rules", "permission_detectors", "coverage_gate", "diff_size_limit")
 SHADOW_DIFF_LIMIT = 400
 # The auditor brief's diff budget, shared evenly by the changed files, and the cap on one file's whole diff.
-AUDIT_DIFF_BYTES = 12000
+AUDIT_DIFF_BYTES = 24000
+# The brief's limit: the app takes messages up to 65536 bytes. The user's own request keeps its room when the rest is long.
+AUDIT_MESSAGE_BYTES = 60000
+AUDIT_REQUEST_CHARS = 8000
 AUDIT_FILE_DIFF_FLOOR = 300
 AUDIT_FULL_DIFF_BYTES = 60000
 SHADOW_COVERAGE_MIN = 0.6
@@ -62,7 +65,9 @@ PREBUILD_AUDITOR_INSTRUCTIONS = (
     "raw user request, the builder's task list and the frozen intent criteria before the change "
     "is deployed. Validate every criterion against the raw user request; the raw request wins. "
     "Judge whether the planned change and the build's verification steps will satisfy each "
-    "criterion. You may raise the starting tier with a reason, never lower it. Call "
+    "criterion. Then try to break the change: assume it has a fault and look for it in the code, "
+    "as the prebuild_audit skill describes, and report faults outside the request under the "
+    "criterion other. You may raise the starting tier with a reason, never lower it. Call "
     "prebuild_audit_verdict with the criteria, your verdict (pass, revise, ask or stop) and "
     "findings. Each finding names one criterion id and gives its verdict (met, partly, not met, "
     "unclear or out of scope), evidence, required_change and user_input_needed. Never talk to "
@@ -204,9 +209,25 @@ def _validate_criteria(criteria):
     return output
 
 
+# The criterion name of a pre-build finding about a fault outside the user's requests.
+OTHER_FAULT = "other"
+CONFIDENCE = ("proven", "suspected")
+
+
 def _unmet(item):
     """Whether a finding asks for a change."""
     return item["verdict"] not in ("met", "out of scope") and bool(item["required_change"])
+
+
+def _harmless(item):
+    """Whether a wanted change can wait: no real harm without it, or only a suspicion of one."""
+    return item.get("harm") == "none" or item.get("confidence") == "suspected"
+
+
+def _wanted(item):
+    """One wanted change as a line for the builder: its harm, how sure the auditor is, and the fix."""
+    about = ", ".join(str(item[key]) for key in ("harm", "confidence") if item.get(key) and item[key] != "none")
+    return item["required_change"][:1200] + (" (" + about + ")" if about else "")
 
 
 def _validate_findings(findings, criteria):
@@ -218,8 +239,10 @@ def _validate_findings(findings, criteria):
         if not isinstance(item, dict):
             raise AuditError("each finding must be an object")
         criterion = item.get("criterion")
-        if criterion not in ids:
-            raise AuditError("finding criterion must name a criterion in the frozen intent record")
+        if criterion not in ids and criterion != OTHER_FAULT:
+            raise AuditError("finding criterion must name a criterion in the frozen intent record, or other")
+        if criterion == OTHER_FAULT and (item.get("question") is not None or item.get("user_input_needed")):
+            raise AuditError("a question for the user belongs on one of their requests, not on other")
         status = item.get("verdict")
         if status not in CRITERION_VERDICTS:
             raise AuditError("finding verdict must be met, partly, not met, unclear or out of scope")
@@ -250,6 +273,10 @@ def _validate_findings(findings, criteria):
             if item["harm"] not in HARMS:
                 raise AuditError("finding harm must be one of: " + ", ".join(HARMS))
             row["harm"] = item["harm"]
+        if item.get("confidence") is not None:
+            if item["confidence"] not in CONFIDENCE:
+                raise AuditError("finding confidence must be one of: " + ", ".join(CONFIDENCE))
+            row["confidence"] = item["confidence"]
         question, choices = item.get("question"), item.get("choices")
         if question is not None or choices is not None:
             if not isinstance(question, str) or not 1 <= len(question.strip()) <= 200:
@@ -259,6 +286,8 @@ def _validate_findings(findings, criteria):
                 raise AuditError("a finding's question needs 2-3 choices of 1-80 characters")
             row["question"], row["choices"] = question.strip(), [c.strip() for c in choices]
         output.append(row)
+    if all(row["criterion"] == OTHER_FAULT for row in output):
+        raise AuditError("a verdict needs a finding on at least one of the user's requests")
     return output
 
 
@@ -842,7 +871,7 @@ class AuditStore:
                 continue
             line = "- [" + str(item.get("criterion")) + "] " + str(item.get("verdict")) + ": " + str(item.get("evidence") or "")[:600]
             if item.get("required_change"):
-                line += " Required change: " + str(item["required_change"])[:600]
+                line += " Required change: " + _wanted(item)
             lines.append(line)
         return "\n".join(lines[:20])
 
@@ -1129,6 +1158,7 @@ class AuditStore:
 
     def _open_ask_cards(self, audit_id, stage, checked):
         """Open one card per criterion the auditor could not judge or needs the user to decide."""
+        checked = [item for item in checked if item["criterion"] != OTHER_FAULT]
         asked = ([item for item in checked if item.get("question")]
                  or [item for item in checked if item["verdict"] == "unclear" or item.get("user_input_needed")]
                  or checked[:1])
@@ -1271,8 +1301,8 @@ class AuditStore:
             verdict = "ask" if row["tier"] == "high" else "pass"
         elif stage == "pre" and verdict == "revise":
             wanted = [item for item in checked if _unmet(item)]
-            if wanted and all(item.get("harm") == "none" for item in wanted):
-                verdict = "pass"  # Nothing harmful: the release goes on and the findings are its follow-ups.
+            if wanted and all(_harmless(item) for item in wanted):
+                verdict = "pass"  # No proven harm: the release goes on and the findings are its follow-ups.
         opened_cards = []
         state = row["state"]
         if verdict == "pass":
@@ -1288,7 +1318,7 @@ class AuditStore:
             state = "awaiting_user"
         else:
             for item in checked:
-                if item["verdict"] == "not met" and item["required_change"]:
+                if item["verdict"] == "not met" and item["required_change"] and item["criterion"] != OTHER_FAULT:
                     cid = item["criterion"]
                     round_counts[cid] = round_counts.get(cid, 0) + 1
                     if round_counts[cid] > MAX_FIX_ROUNDS:
@@ -1567,6 +1597,41 @@ class AuditStore:
             "reason": "pre-build audit has not passed (state " + state + "); deployment held",
         }
 
+    def restart_deadline(self, launch_id, seconds):
+        """Count a launch's time limit from now, for one that waited its turn to start."""
+        with self.db:
+            self.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE id=?", (_now() + seconds, launch_id))
+        return self.launch_view(launch_id)
+
+    def judges(self, audit_id, inputs):
+        """Whether this audit is, or was, about exactly these inputs."""
+        return self._audit(audit_id)["audited_inputs"] == inputs
+
+    def report(self, since=0):
+        """What the pre-build audits opened since then found: one row per audit, newest first, and the totals."""
+        rows = []
+        for audit in self.db.execute("SELECT * FROM audits WHERE created_at>=? ORDER BY created_at DESC", (since,)).fetchall():
+            runs = self.db.execute("SELECT status,created_at,acknowledged_at FROM auditor_launches WHERE audit_id=? ORDER BY created_at,rowid",
+                                   (audit["id"],)).fetchall()
+            verdict = ([v for v in self.verdicts(audit["id"]) if v["stage"] == "pre"] or [None])[-1]
+            if verdict is None:
+                outcome = "judging" if any(r["status"] in ("pending", "launched") for r in runs) else "superseded"
+            elif verdict["timed_out"]:
+                outcome = "no verdict" if any(r["acknowledged_at"] for r in runs) else "never started"
+            else:
+                outcome = verdict["verdict"]
+            rows.append({
+                "task_id": audit["task_id"], "title": audit["title"], "tier": audit["tier"], "outcome": outcome,
+                "opened_at": audit["created_at"], "failed_runs": sum(
+                    r["status"] in ("failed", "timed_out") and r["acknowledged_at"] is not None for r in runs),
+                "seconds": round(verdict["created_at"] - (runs[0]["acknowledged_at"] or runs[0]["created_at"])) if verdict and runs else None,
+                "findings": [{key: item.get(key) for key in ("criterion", "verdict", "harm", "confidence", "required_change", "evidence")}
+                             for item in (verdict or {}).get("findings", []) if item["verdict"] not in ("met", "out of scope")]})
+        totals = {}
+        for row in rows:
+            totals[row["outcome"]] = totals.get(row["outcome"], 0) + 1
+        return {"audits": rows, "totals": totals, "failed_runs": sum(row["failed_runs"] for row in rows)}
+
     def pass_note(self, audit_id):
         """What the user should know about a passed pre-build audit: nobody judged it, or its follow-ups; else ""."""
         latest = next((v for v in reversed(self.verdicts(audit_id)) if v["stage"] == "pre"), None)
@@ -1574,9 +1639,10 @@ class AuditStore:
             return ""
         if latest["timed_out"]:
             return "not audited: " + latest["findings"][0]["evidence"]
-        wanted = [item for item in latest["findings"] if _unmet(item)]
+        # A suspected harm comes first, so it is seen.
+        wanted = sorted((item for item in latest["findings"] if _unmet(item)), key=lambda item: item.get("harm") in (None, "none"))
         return "" if not wanted else "pre-build audit passed with follow-ups that do not hold the release:\n" + "\n".join(
-            "- [" + item["criterion"] + "] " + item["required_change"][:600] for item in wanted[:20])
+            "- [" + item["criterion"] + "] " + _wanted(item) for item in wanted[:20])
 
     def pause(self, now=None):
         """The active pause {at, reason, until}: while it lasts, no pre-build audit below the high tier holds a release."""
@@ -2375,14 +2441,15 @@ def assignments(path):
     return {role: (agent or None) for role, agent in picked.items()}
 
 
-def steward_agent(path):
-    """The agent assigned to Broker Steward runs in the same live setting, or None: no run starts without one."""
+def steward_agent(path, role="steward"):
+    """The agent assigned to Broker Steward runs in the same live setting, or None: no run starts without one. With role
+    "report", the report-only auditor's agent: that role is no audit stage, so nothing waits for it."""
     try:
         with open(path, encoding="utf-8") as stream:
             value = json.load(stream)
     except (OSError, ValueError):
         return None
-    agent = value.get("steward") if isinstance(value, dict) else None
+    agent = value.get(role) if isinstance(value, dict) else None
     return agent.strip() or None if isinstance(agent, str) else None
 
 
@@ -2502,8 +2569,29 @@ def _task_list_lines(task_list):
     return ["- " + item["title"][:200] + " (" + str(item.get("status") or "open") + ")" for item in rows[:40]]
 
 
+_SKILLS = "abilities/Administrator/codebase_admin/skills/"
+# What an auditor should have read before it judges: (test on a changed path, guide).
+REVIEW_GUIDES = (
+    (lambda p: not p.endswith(".md"), _SKILLS + "code_verification.skill.md"),
+    (lambda p: not p.endswith((".md", ".css")), _SKILLS + "security_practices.skill.md"),
+    (lambda p: p.endswith(".rs"), _SKILLS + "rust_quality.skill.md"),
+    (lambda p: p.startswith(("web/", "ui/")), _SKILLS + "ui_design.skill.md"),
+    (lambda p: p.startswith("config/"), _SKILLS + "configuration_settings.skill.md"),
+    (lambda p: p.startswith("abilities/"), "docs/tool-policy.md"),
+    (lambda p: starting_tier([p])[0] == "high", "docs/build-protocol.md"),
+)
+
+
+def review_guides(changed_paths, docs_root=None):
+    """The project guides and docs pages that fit a change, as checkout paths."""
+    paths = [p[3:] if p.startswith("v3/") else p for p in changed_paths or [] if isinstance(p, str)]
+    guides = [guide for fits, guide in REVIEW_GUIDES if any(fits(path) for path in paths)]
+    docs = docs_covering(paths, docs_root) if docs_root is not None else []
+    return guides + [page for page in docs[:6] if page not in guides]
+
+
 def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note="",
-                    other_requests=(), request_source="finish", later_messages=(), earlier=None):
+                    other_requests=(), request_source="finish", later_messages=(), earlier=None, guides=()):
     """The opening message for an auditor session: instructions, intent, change and evidence, then the raw request."""
     spec = auditor_spec(role)
     if not criteria:
@@ -2564,6 +2652,9 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     lines.extend("- " + path for path in paths)
     if not paths:
         lines.append("- (none reported)")
+    if guides:
+        lines.extend(["", "## Guides for this change", "Read these with file_read before you judge; the change must follow them."])
+        lines.extend("- " + guide for guide in guides)
     if evidence:
         lines.append("")
         lines.append("## Builder verification evidence")
@@ -2576,21 +2667,32 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
         lines.extend(["", "## Builder task list"])
         lines.extend(tasks)
     # The diff follows paths, criteria, evidence and tasks; bounded_diff already gave each file its share.
-    if isinstance(note, str) and note.strip():
-        lines.extend(["", "## Diff summary", note.strip()[:2 * AUDIT_DIFF_BYTES]])
+    before, lines = "\n".join(lines), []
+    note = note.strip()[:2 * AUDIT_DIFF_BYTES] if isinstance(note, str) else ""
     lines.extend(["", "Write your verdict by calling the " + spec["tools"][0]
                   + " tool with the criteria, verdict and findings. Call it in a step of its own, after the results of "
                   "your reads have come back, and cite only what those results show. A first pass is answered with a "
                   "request to check it; do that and send it again. If you find your pass was wrong, send the corrected verdict.", ""])
-    # The raw request comes last, each message capped, and only it is cut to fit the message limit,
-    # so criteria, changed paths and evidence always reach the auditor whole.
+    # The raw request comes last, each message capped, and keeps AUDIT_REQUEST_CHARS; past the message limit the diff is
+    # cut first (the auditor reads each file with its task view), so criteria, paths and evidence always arrive whole.
     raw = ["## Raw user request (authoritative, each message capped at 1500 characters)"]
     for message in raw_messages or []:
         text = message.get("text") if isinstance(message, dict) else message
         if isinstance(text, str) and text.strip():
             raw.append("- " + text.strip()[:1500])
-    head = "\n".join(lines)
-    return head + "\n".join(raw)[:max(0, 20000 - len(head))]
+    raw, tail = "\n".join(raw), "\n".join(lines)
+    room = AUDIT_MESSAGE_BYTES - len((before + tail).encode()) - 200
+    raw = _cut_bytes(raw, max(AUDIT_REQUEST_CHARS, min(2 * AUDIT_REQUEST_CHARS, room - len(note.encode()))))
+    shown = _cut_bytes(note, max(0, room - len(raw.encode())))
+    if note:
+        before += "\n\n## Diff summary\n" + shown + (
+            "" if shown == note else "\n... trimmed: read the other changed files with prebuild_audit_task_view")
+    return before + "\n" + tail + raw
+
+
+def _cut_bytes(text, limit):
+    """Text cut to at most limit UTF-8 bytes, never inside a character."""
+    return text if len(text.encode()) <= limit else text.encode()[:max(0, limit)].decode("utf-8", "ignore")
 
 
 # The audited change as unified diffs for an auditor: every changed file gets an even share of the budget.

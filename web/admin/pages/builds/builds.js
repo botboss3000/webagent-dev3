@@ -357,13 +357,14 @@ export function mountBuilds(panel, onStatus = () => {}) {
   more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers, archived.root, ...host.more);
   const steward = stewardLane(() => pageClock() / 1000 + serverOffset());
   more.append(...steward.more);
-  // Auditors: the four auditors and the Broker Steward are assigned in config/system/build-audit.json.
+  // Auditors: the four auditors, the report-only auditor and the Broker Steward are assigned in config/system/build-audit.json.
   const auditorRoles = [
     ['prebuild', 'Pre-build auditor', 'Audits the request and intent before the build runs.', 'prebuild_audit'],
     ['postbuild', 'Post-build auditor', 'Audits the evidence and result after the build deploys.', 'postbuild_audit'],
     ['second', 'Second auditor (high tier)', 'Reviews high-tier builds after the post-build auditor.', 'postbuild_audit'],
     ['docs', 'Docs auditor', 'Judges whether the docs pages covering a build needed an edit (Haiku 5.5, low effort).', 'docs_audit'],
-    ['steward', 'Broker Steward', 'Starts by itself when the broker meets a problem it cannot clear, and writes a fix for someone else to review and release.', 'broker_steward']
+    ['steward', 'Broker Steward', 'Starts by itself when the broker meets a problem it cannot clear, and writes a fix for someone else to review and release.', 'broker_steward'],
+    ['report', 'Report-only auditor', 'Judges the same as the pre-build auditor, for a trial: it only records its verdict and never holds a release.', 'prebuild_audit']
   ];
   // A collapsed disclosure whose heading shows how many auditors are saved and whether edits are unsaved.
   const auditors = document.createElement('details');
@@ -397,7 +398,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   const auditorAbilities = new Map();
   const auditorModels = new Map();
   let auditorDigest = '';
-  let auditorConfig = {prebuild: '', postbuild: '', second: '', docs: '', steward: ''};
+  let auditorConfig = {prebuild: '', postbuild: '', second: '', docs: '', steward: '', report: ''};
   let auditorRoster = [];
   let auditorBuilt = false;
   let auditorRefresh = 0;
@@ -418,7 +419,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const identity = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
     if (!identity.ok) throw Error('Sign in required');
     const me = await identity.json();
-    const config = {prebuild: values.prebuild || '', postbuild: values.postbuild || '', second: values.second || '', docs: values.docs || '', steward: values.steward || ''};
+    const config = {prebuild: values.prebuild || '', postbuild: values.postbuild || '', second: values.second || '', docs: values.docs || '', steward: values.steward || '', report: values.report || ''};
     if (typeof auditorConfig._instructions === 'string') config._instructions = auditorConfig._instructions;
     const response = await fetch('/api/v3/admin/configuration/build_audit', {
       method: 'PUT', credentials: 'same-origin', cache: 'no-store',
@@ -508,9 +509,10 @@ export function mountBuilds(panel, onStatus = () => {}) {
     if (stopped || !auditorBuilt) return;
     const ticket = ++auditorRefresh;
     const selected = Object.fromEntries(auditorRoles.map(([role]) => [role, auditorRows.get(role)?.getValue() || '']));
-    const [prebuild, postbuild, second, docs, steward, postModel, secondModel] = await Promise.all([
+    const [prebuild, postbuild, second, docs, steward, report, postModel, secondModel] = await Promise.all([
       loadAuditorAbilities(selected.prebuild), loadAuditorAbilities(selected.postbuild),
       loadAuditorAbilities(selected.second), loadAuditorAbilities(selected.docs), loadAuditorAbilities(selected.steward),
+      loadAuditorAbilities(selected.report),
       loadAuditorModel(selected.postbuild), loadAuditorModel(selected.second)
     ]);
     if (stopped || ticket !== auditorRefresh) return;
@@ -525,6 +527,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
       ? ['This agent lacks the post-build audit ability (postbuild_audit).'] : []);
     setAuditorWarning('docs', selected.docs && lacks(docs, 'docs_audit')
       ? ['This agent lacks the docs audit ability (docs_audit).'] : []);
+    setAuditorWarning('report', selected.report && lacks(report, 'prebuild_audit')
+      ? ['This agent lacks the pre-build audit ability (prebuild_audit).'] : []);
     setAuditorWarning('steward', selected.steward && lacks(steward, 'broker_steward')
       ? ['This agent lacks the Broker Steward ability (broker_steward).'] : []);
     const lines = [];

@@ -27,6 +27,35 @@ When the plan is unclear, run your own read-only checks. Do not ask the
 builder questions and do not relay card wording; the broker routes audit
 cards to the user.
 
+## Try to break it
+
+Meeting the request is half of the audit. Assume the change has a fault that its builder did not
+see, and look for it:
+
+1. Read the guides the brief lists.
+2. Read the whole diff of every changed file, then the finished files where the diff alone does not
+   show the logic (`prebuild_audit_task_view`, `path` and `file`).
+3. Search for everything that uses what changed: callers, routes, settings, stored data, tests,
+   docs, the desktop, phone and widget views. A changed name, shape, default or meaning breaks
+   what still expects the old one.
+4. Walk the changed code with the worst input and moment, not the usual one:
+   - empty, huge, malformed or repeated input; a missing file, row or setting; old stored data
+   - an error, timeout, cancel or restart halfway: what is left behind, and is it retried twice?
+   - two of them at once: races, locks held during slow work, lost updates, deadlocks
+   - access: who can call it, whose data it returns, what an ordinary member or guest gets
+   - loss: anything overwritten, deleted, trimmed or never saved
+   - cost: work per message, row or page that grows; blocking calls; memory; more database use
+5. Ask whether a simpler change would do, whether it does more than was asked, and what it leaves
+   half done.
+
+A request that is met can still ship a fault: report that fault under the criterion `other`. Look
+until you have tried each of these on the risky parts; a small text change needs only a few.
+Say in `evidence` what you checked and where (file and line), also for a `met`. Do not invent
+faults to look thorough: "I looked at X and Y and found nothing" is a good answer.
+
+For each problem recommend the best fix in `required_change`: the simplest one that removes the
+cause, where it goes, and what to watch for. Name a clearly better approach when there is one.
+
 ## Returning the verdict
 
 Call `prebuild_audit_verdict`; its tool skill covers the fields, asking the user, the
@@ -41,8 +70,10 @@ instead of asking again; the broker closes the open card when your new verdict a
 A release that goes back costs its builder another build, so only real harm does that. Give each
 required change its `harm`: `broken behaviour` (what the user asked for does not work, or something
 that worked breaks), `security`, `data loss` or `failed build`. Wording, documentation, style and
-missing tests are `none`; they become follow-ups while the release goes on. Name a harm only when you
-can say in `evidence` how it happens. Report everything you find the first time: a second look
+missing tests are `none`; they become follow-ups while the release goes on. Say how sure you are in
+`confidence`: `proven` when you traced it in the code or a check showed it, with the steps in
+`evidence`; else `suspected`. Only proven harm sends a release back. Try to prove or rule out a
+suspicion before you report it. Report everything you find the first time: a second look
 checks only what was asked for and what changed since.
 
 ## Reviewing the tests
@@ -58,7 +89,7 @@ Every finding carries `tests`: your review of the tests behind that criterion.
 
 A code change whose criterion has `missing` tests: make that finding `not met` with
 `required_change` naming the tests to add, harm `none`, and verdict `revise`; the broker lets the
-release go on when nothing in the verdict is harmful. `weak` is your call:
+release go on when nothing in the verdict is proven harm. `weak` is your call:
 `partly` with the cases named when a likely regression would slip through, else `met`.
 Write each missing case in one line as the situation and the expected result, so the builder
 can write it without guessing. Never write the tests yourself.

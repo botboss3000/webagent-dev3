@@ -12,7 +12,9 @@ Call `prebuild_audit_verdict` with:
   `user_input_needed` (true when only the user can settle the criterion) and `tests`
   (`coverage` and `missing_cases`).
   A finding with a `required_change` also names its `harm`: what goes wrong if the release
-  goes out without it (`broken behaviour`, `security`, `data loss`, `failed build`), or `none`.
+  goes out without it (`broken behaviour`, `security`, `data loss`, `failed build`), or `none`. With a harm it names
+  its `confidence`: `proven` or `suspected`.
+  A fault no request covers goes under the criterion `other`.
   A finding that is not met may add `cause` (unclear intent, missing guidance, missing
   or weak tool, model limitation, auditor false positive) and `area` (where it sits,
   such as docs or Builds page); the broker files one grouped audit-feedback Issue per
@@ -36,7 +38,7 @@ broker adds "Something else…" and shows your words unchanged.
 
 The tool returns the validated verdict, the criteria covered and the unmet
 criteria. The broker records the verdict: `pass` allows deployment, `revise`
-sends the release back, unless every required change has harm `none` (then it goes on and
+sends the release back, unless no required change has a proven harm (then it goes on and
 the changes are its follow-ups), `ask` waits
 for the user, and `stop` cancels the job before deployment. Each criterion
 gets at most three fix rounds; the broker opens the audit card after that.

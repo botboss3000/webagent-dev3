@@ -706,7 +706,7 @@ class PrebuildTests(unittest.TestCase):
         self.assertIn("Write guide (done)", message)
         self.assertIn("docs/a.md", message)
         self.assertLess(message.index("## Frozen intent record"), message.index("## Raw user request"))
-        self.assertLessEqual(len(message), 20000)
+        self.assertLessEqual(len(message), audit.AUDIT_MESSAGE_BYTES)
 
     def test_an_ask_verdict_opens_a_card_and_a_stranded_ask_gets_one(self):
         self.store.start_build(self.aid)
@@ -849,7 +849,7 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
         for status in ("partly", "unclear"):
             open_point = [dict(no_change[0], verdict=status, required_change="Add the index", harm="none")]
             self.assertEqual(self.run_runner(self.request(verdict="revise", findings=open_point))["status"], "success")
-        unknown = [{"criterion": "other", "verdict": "met", "evidence": "read",
+        unknown = [{"criterion": "nobody-asked", "verdict": "met", "evidence": "read",
                     "required_change": "", "user_input_needed": False,
                      "tests": {"coverage": "not needed", "missing_cases": []}}]
         failed = self.run_runner(self.request(findings=unknown))

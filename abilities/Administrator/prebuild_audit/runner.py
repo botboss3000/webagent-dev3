@@ -43,6 +43,8 @@ FEEDBACK_CAUSES = (
 )
 
 
+OTHER = "other"
+CONFIDENCE = ("proven", "suspected")
 HARMS = ("none", "broken behaviour", "security", "data loss", "failed build")
 
 
@@ -54,8 +56,11 @@ def _findings(items, ids):
         if not isinstance(item, dict):
             raise Invalid("each finding must be an object")
         criterion = item.get("criterion")
-        if criterion not in ids:
-            raise Invalid("finding criterion must name a criterion in the frozen intent record")
+        if criterion not in ids and criterion != OTHER:
+            raise Invalid("finding criterion must name a criterion in the frozen intent record, "
+                          "or other for a fault outside the user's requests")
+        if criterion == OTHER and (item.get("question") is not None or item.get("user_input_needed")):
+            raise Invalid("a question for the user belongs on one of their requests, not on other")
         status = item.get("verdict")
         if status not in CRITERION_VERDICTS:
             raise Invalid("finding verdict must be met, partly, not met, unclear or out of scope")
@@ -77,6 +82,11 @@ def _findings(items, ids):
             raise Invalid("finding harm must be one of: " + ", ".join(HARMS))
         if harm is not None:
             row["harm"] = harm
+        confidence = item.get("confidence")
+        if confidence is not None:
+            if confidence not in CONFIDENCE:
+                raise Invalid("finding confidence must be one of: " + ", ".join(CONFIDENCE))
+            row["confidence"] = confidence
         cause, area = item.get("cause"), item.get("area")
         if cause is not None or area is not None:
             if cause not in FEEDBACK_CAUSES:
@@ -95,6 +105,8 @@ def _findings(items, ids):
                 raise Invalid("question needs 2-3 choices of 1-80 characters")
             row["question"], row["choices"] = question.strip(), [c.strip() for c in choices]
         output.append(row)
+    if all(row["criterion"] == OTHER for row in output):
+        raise Invalid("a verdict needs a finding on at least one of the user's requests")
     return output
 
 
@@ -136,6 +148,10 @@ def check(arguments):
                                    and item["verdict"] not in ("met", "out of scope") for item in findings):
         raise Invalid("a finding with a required_change needs harm: " + ", ".join(HARMS)
                       + "; none for wording, documentation, style and test gaps")
+    if verdict == "revise" and any(item.get("harm", "none") != "none" and "confidence" not in item
+                                   and item["verdict"] not in ("met", "out of scope") for item in findings):
+        raise Invalid("a finding with a harm needs confidence: proven (you traced it in the code or a check showed it) "
+                      "or suspected")
     covered = [
         item["id"] for item in criteria
         if any(row["criterion"] == item["id"] for row in findings)
@@ -159,10 +175,14 @@ def respond(request):
 
     if request.get("tool") == TASK_VIEW:
         view = request.get("arguments") or {}
-        if not isinstance(view, dict) or set(view) - {"path"} or not (
-                isinstance(view.get("path", "-"), str) and 1 <= len(view.get("path", "-")) <= 400):
-            return reply("failed", {"error": "prebuild_audit_task_view takes only path: one changed file "
-                                             "as the brief lists it, or no arguments for the overview"})
+        if (not isinstance(view, dict) or set(view) - {"path", "offset", "file", "from_line"} or {"path", "file"} <= set(view)
+                or ("from_line" in view and "file" not in view) or ("offset" in view and "path" not in view)
+                or not all(isinstance(view.get(key, "-"), str) and 1 <= len(view.get(key, "-")) <= 400
+                           for key in ("path", "file"))
+                or type(view.get("from_line", 1)) is not int or view.get("from_line", 1) < 1
+                or type(view.get("offset", 0)) is not int or view.get("offset", 0) < 0):
+            return reply("failed", {"error": "prebuild_audit_task_view takes path (one changed file's diff) with an optional offset, or file with "
+                                             "an optional from_line (a finished file), or no arguments for the overview"})
         return reply("success", {})
     if request.get("tool") != TOOL:
         return reply("failed", {"error": "unknown tool"})

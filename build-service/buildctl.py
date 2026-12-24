@@ -738,6 +738,10 @@ def audit_exit(view):
 def audit_command(args, request=call, pause=time.sleep, clock=time.time):
     """Record requests, evidence or the user's answer on an operator task's audit, then print where it stands.
     With --wait a broker that does not answer means undecided (2), never 1, which says the audit refused the release."""
+    if args.task_id == "report":
+        since = clock() - args.hours * 3600
+        print(json.dumps(request("v3_build_audit", {"action": "report_view", "since": since}), indent=1, sort_keys=True))
+        return 0
     if getattr(args, "install_gate", False):
         for attempt in range(12):  # a restarting broker refuses connections for a while; one that is down keeps doing so
             try:
@@ -984,7 +988,8 @@ def main():
     begin.add_argument("summary")
     begin.add_argument("--shared", action="store_true", help="legacy shared checkout coordination")
     audit = commands.add_parser("audit", help="this operator task's build audit: verdicts, questions and missing evidence")
-    audit.add_argument("task_id")
+    audit.add_argument("task_id", help="a task, or the word report: what the report-only auditor found")
+    audit.add_argument("--hours", type=float, default=24, help="with report: how far back it looks (24)")
     audit.add_argument("--request", action="append", metavar="TEXT", help="before finish: one user request, in the "
                        "user's own words, the auditors judge the change against; repeat for more (replaces earlier ones)")
     audit.add_argument("--evidence", nargs=2, action="append", metavar=("CRITERION", "TEXT"),

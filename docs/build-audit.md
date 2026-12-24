@@ -31,7 +31,7 @@ The revise gate's reason (`AuditStore.deploy_gate`, copied onto the failed job b
 
 When an auditor's run fails or is cancelled, the app reports it within seconds (`report_failed_auditor` in `audit_watch.rs`, broker action `launch_failed`) and files an issue. The broker starts that auditor again, up to `AUDITOR_RETRIES` (2) times in a row, and then applies the time-limit policy: the release goes on marked "not audited" with the reason, except a high-tier one, which asks the user. `buildctl audit TASK --rerun` starts it once more. A run that completes without a verdict is left to the normal time limit.
 
-A `revise` needs a finding that is not met, partly met or unclear, with a required change (both auditor runners check it). In a pre-build verdict each required change also names its `harm`: `broken behaviour`, `security`, `data loss`, `failed build` or `none`. When all say `none`, `AuditStore.record_verdict` records a pass and the changes are follow-ups, shown in the gate's reason and once on an operator's board after the release (`AuditStore.pass_note`). A change without `harm` counts as harmful.
+A `revise` needs a finding that is not met, partly met or unclear, with a required change (both auditor runners check it). In a pre-build verdict each required change also names its `harm`: `broken behaviour`, `security`, `data loss`, `failed build` or `none`. With a harm it names its `confidence`, `proven` or `suspected`. When no change has a proven harm, `AuditStore.record_verdict` records a pass and the changes are follow-ups, shown in the gate's reason and once on an operator's board after the release (`AuditStore.pass_note`). A change without `harm` or `confidence` counts as proven harm. A fault that no request covers is a finding under the criterion `other` (`OTHER_FAULT`): it holds a release by the same rule, never carries a question for the user and does not count as a fix round.
 
 A release sent back keeps its queue place. The broker ends a queued release as soon as its audit asks for a change (`_audit_mark_passed`, `ended_by_audit` on the job), and the task's next finish within 4 hours takes over the old place (`_audit_kept_place`), until 8 hours after the release first queued. A release its builder cancelled, or whose own build failed, starts at the back.
 
@@ -55,7 +55,7 @@ While an audit is open, the app's audit watcher (`forward_later_messages` in `cr
 
 The fix-round-limit card asks "The builder tried to fix this N times and the auditor still finds it unmet. Continue anyway, or stop this change?" and the auditor-timeout card "The auditor did not reply in time, so nobody has checked this change against your request. Continue without that check, or stop this change?"; their choices are "Proceed on best guess" and "Stop this change".
 
-The opening message for an auditor (`auditor_message` in `build-service/audit.py`) lists the frozen intent record criteria, the changed paths, the builder's verification evidence (pre-build too), the diff summary and the builder's task list (section titles and status) before the raw user request. Every changed path is listed (no count cap), and the diff summary comes after the paths, evidence and task list. The diff is built by `bounded_diff` (`build-service/audit.py`, called from `_audit_diff` in `build-service/host.py`): every changed file gets an even share of `AUDIT_DIFF_BYTES` (12000 characters, at least 300 each), and a file cut short ends with a `... trimmed: N more diff lines of <path>` line telling the auditor to call `prebuild_audit_task_view` with that path. Each raw request message is capped at 1500 characters and only the raw section is cut to fit the 20000-character message, so criteria, paths and evidence always arrive whole.
+The opening message for an auditor (`auditor_message` in `build-service/audit.py`) lists the frozen intent record criteria, the changed paths, the builder's verification evidence (pre-build too), the diff summary and the builder's task list (section titles and status) before the raw user request. Every changed path is listed (no count cap), and the diff summary comes after the paths, evidence and task list. The diff is built by `bounded_diff` (`build-service/audit.py`, called from `_audit_diff` in `build-service/host.py`): every changed file gets an even share of `AUDIT_DIFF_BYTES` (24000 characters, at least 300 each), and a file cut short ends with a `... trimmed: N more diff lines of <path>` line telling the auditor to call `prebuild_audit_task_view` with that path. Each raw request message is capped at 1500 characters and the brief is cut to fit one message as described under "How critical the pre-build audit is", so criteria, paths and evidence always arrive whole.
 
 The pre-build auditor's instructions (`PREBUILD_AUDITOR_INSTRUCTIONS` and the `prebuild_audit` skill) accept a code change whose doc went out in an earlier release or will follow in a task the evidence names instead of calling it a split, treat `docs/index.md` as broker-generated, and count a completed check job as evidence. An audit with no criteria is refused with "No user request to freeze as build audit criteria, so the audit was not started."
 
@@ -709,6 +709,25 @@ Limits:
   Admin `build_work` tool and Issue Reporting on the docs agent. Nothing checks for them.
 - The reviewer runs on whatever model its agent's roster gives it. `DOCS_AUDITOR_MODEL`
   (Haiku 5.5 at low effort) is the recommended model; nothing applies it.
+
+## How critical the pre-build audit is
+
+The brief and the `prebuild_audit` skill ask the auditor to judge the requests and then to try to break the change: read every diff, follow what uses the changed code, and walk failures, concurrency, access, data loss and cost. The brief's "Guides for this change" (`review_guides`, `REVIEW_GUIDES`) lists the project guides that fit the changed paths and up to 6 docs pages covering them. With `file` (and `from_line`) the task view returns any finished source file of the unreleased draft (`Broker._audit_draft_file`), because the checkout still holds the released version; paths outside the task's tree and inspection data are refused, and no link is ever followed (`_audit_read_inside` opens each folder from the one before it, because the broker reads as root and a builder can change its draft meanwhile).
+
+The brief stays under `AUDIT_MESSAGE_BYTES` (60000). The user's raw request keeps at least `AUDIT_REQUEST_CHARS` (8000), and the diff is cut first.
+
+## Report-only auditor
+
+The **Report-only auditor** on the Builds page (role `report` in `config/system/build-audit.json`) is a trial of the pre-build auditor. After a finish it judges the release with the same brief and tools, and its verdict is only recorded: it never holds, fails, delays or marks a release, asks nobody and notifies nobody. It can run while the pre-build auditor is unassigned or beside it.
+
+- `Broker._report_start` runs after the job is queued, in its own thread on a copy of the task; an error there is only logged.
+- Its audits live in a database of their own, `audit-report.sqlite` (`Broker.report_audit`). The job and the task carry no link to them, and the deploy gate, cards, notices, the off switch and the performance tracker read only the ordinary database.
+- The app starts these auditors from the same `pending` page; `_report_request` answers their calls. Failed runs are retried like the pre-build auditor's.
+- At most `REPORT_AUDITORS` (2) run at once. The others wait their turn, up to 2 hours (then listed as `never started`), and an auditor's time limit counts from its start.
+- An unchanged version is judged once. A changed one gets a new full audit, not a second look. Broker installs are judged at finish, not before they go live.
+- `buildctl audit report [--hours 24]` lists each audit's outcome (`no verdict` when every run failed or was too slow), its time, failed runs and unmet findings with their harm, and the totals.
+
+Tests: `tests/test_build_audit_wiring.py` (`ReportOnlyTests`).
 
 ## Where the code is
 

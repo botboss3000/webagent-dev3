@@ -79,6 +79,7 @@
     }
   ],
   "excluded": {
+    "/report": "A trial of the pre-build auditor, chosen only on the Builds page (Auditors, Report-only auditor). The file has no such entry until an agent is chosen.",
     "/steward": "Who may run unattended is chosen only on the Builds page (Auditors, Broker Steward), so it is not offered here. The file has no such entry until an agent is chosen."
   }
 }
