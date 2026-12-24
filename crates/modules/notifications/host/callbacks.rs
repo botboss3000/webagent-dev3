@@ -298,6 +298,44 @@ pub(crate) async fn dispatcher(app: App) {
     }
 }
 
+/// Whether the account that created a callback is still the same active administrator, unchanged
+/// since then, and still holds the session. `auth_epoch` is a column of the account row, not a
+/// field of the account record, so it is read from the accounts repository.
+async fn owner_still_authorized(
+    app: &App,
+    owner_user: &str,
+    owner_instance: &str,
+    owner_revision: i64,
+    session_id: &str,
+) -> bool {
+    async {
+        let account = app.store.account_by_id(owner_user).await.ok().flatten()?;
+        let epoch = app
+            .store
+            .accounts_repository()
+            .auth_epoch(owner_user)
+            .await
+            .ok()
+            .flatten()?;
+        let principal = access::Principal::from_account(&account).ok()?;
+        if !principal.active()
+            || !principal.administrator()
+            || account["generation"].as_str() != Some(owner_instance)
+            || epoch != owner_revision
+        {
+            return None;
+        }
+        let owner_store = app.store.for_user(owner_user).await.ok()?;
+        owner_store
+            .get(&format!("session:{session_id}"))
+            .await
+            .ok()
+            .flatten()
+    }
+    .await
+    .is_some()
+}
+
 /// Rechecks ownership, pins public DNS answers and records one bounded attempt.
 async fn deliver_one(
     app: &App,
@@ -305,31 +343,15 @@ async fn deliver_one(
     settings: &callbacks::Settings,
 ) {
     let now_at = now() as i64;
-    let authorized = async {
-        let account = app
-            .store
-            .account_by_id(&delivery.owner_user)
-            .await
-            .ok()
-            .flatten()?;
-        let principal = access::Principal::from_account(&account).ok()?;
-        if !principal.active()
-            || !principal.administrator()
-            || account["generation"].as_str() != Some(delivery.owner_instance.as_str())
-            || account["auth_epoch"].as_i64() != Some(delivery.owner_revision)
-        {
-            return None;
-        }
-        let owner_store = app.store.for_user(&delivery.owner_user).await.ok()?;
-        owner_store
-            .get(&format!("session:{}", delivery.session_id))
-            .await
-            .ok()
-            .flatten()?;
-        Some(())
-    }
+    let authorized = owner_still_authorized(
+        app,
+        &delivery.owner_user,
+        &delivery.owner_instance,
+        delivery.owner_revision,
+        &delivery.session_id,
+    )
     .await;
-    if authorized.is_none() {
+    if !authorized {
         let _ = callback_storage::revoke(&app.store.app_pool, &delivery.callback_id, now_at).await;
         return;
     }
@@ -591,5 +613,33 @@ mod tests {
         assert_eq!(code(owner_identity(Some(&inactive), "owner")), Some(403));
         assert_eq!(code(owner_identity(Some(&person), "other")), Some(403));
         assert_eq!(code(owner_identity(None, "owner")), Some(403));
+    }
+
+    #[tokio::test]
+    async fn callback_owner_check_reads_the_stored_account_epoch() {
+        let (_dir, app) = crate::runtime_tests::fixture().await;
+        let account = app.store.account_by_id("admin").await.unwrap().unwrap();
+        let generation = account["generation"].as_str().unwrap().to_owned();
+        let epoch = app
+            .store
+            .accounts_repository()
+            .auth_epoch("admin")
+            .await
+            .unwrap()
+            .unwrap();
+        let store = app.store.for_user("admin").await.unwrap();
+        store
+            .put("session:callback-owner", &json!({"id":"callback-owner"}))
+            .await
+            .unwrap();
+        let check = |generation: &str, epoch: i64, session: &str| {
+            let (app, generation, session) =
+                (app.clone(), generation.to_owned(), session.to_owned());
+            async move { owner_still_authorized(&app, "admin", &generation, epoch, &session).await }
+        };
+        assert!(check(&generation, epoch, "callback-owner").await);
+        assert!(!check(&generation, epoch + 1, "callback-owner").await);
+        assert!(!check("another-generation", epoch, "callback-owner").await);
+        assert!(!check(&generation, epoch, "no-such-session").await);
     }
 }
