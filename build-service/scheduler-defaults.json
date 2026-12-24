@@ -5,6 +5,7 @@
   "startup_ready_seconds": 90,
   "boot_read_seconds": 30,
   "closeout_grace_seconds": 604800,
+  "cancelled_draft_keep_seconds": 691200,
   "failed_scratch_retention_seconds": 86400,
   "cargo_download_retention_seconds": 1209600,
   "registry_retention_seconds": 604800,

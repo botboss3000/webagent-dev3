@@ -1133,7 +1133,7 @@ class HostSourceReleaseTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as temporary:
    broker=fixtures.host.Broker(Path(temporary)/"jobs",fixtures.FakeRunner())
    try:
-    for path in ("v3/src/app.rs","v3/sandbox.py","v3/build-service/workspace_executor.py","v3/build-service/config.py","v3/abilities/catalog.json"):
+    for path in ("v3/src/app.rs","v3/sandbox.py","v3/build-service/production.py","v3/build-service/deploy.py","v3/abilities/catalog.json"):
      self.assertFalse(broker.host_source_only([path],b"unused",{"local_caller":True}))
     self.assertFalse(broker.host_source_only(["v3/build-service/host.py"],b"unused",{}))
    finally:broker.shutdown()

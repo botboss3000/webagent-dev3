@@ -2065,6 +2065,12 @@ class Scheduler:
                 current=self.store.get(value["id"])
                 if current["owner"]!=owner:raise PermissionError("Task owner mismatch")
                 if current["revision"]!=revision or current["epoch"]!=epoch:raise ownership.stale(current)
+                tree=Path(item["workspace_path"]).parent if item.get("workspace_path")else None
+                if tree is not None and not tree.exists():
+                    # Before the task is marked open: a task opened without its draft cannot be edited or released (#561).
+                    swap=any(tree.with_name(tree.name+suffix).exists()for suffix in(".premerge",".remerge"))
+                    raise ValueError("Cannot reopen: this task's draft is missing"+(" (a rebase stopped mid-swap; an operator must restore it from its .premerge or .remerge copy)"
+                        if swap else"; the cleanup removes a cancelled release's draft after scheduler.cancelled_draft_keep_seconds (8 days by default). Begin a new task and apply the change again"))
                 # The tree, baseline and any claims still held stay with the task; the next finish
                 # reuses verified compiler artifacts when the Rust inputs are unchanged.
                 failed=item.pop("job_id");item.setdefault("failed_jobs",[]).append(failed)

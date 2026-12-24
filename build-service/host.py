@@ -290,13 +290,13 @@ def generic_package_path(path,blob,entries=None):
     manifest=json.loads(raw[1])
     if manifest.get("dispatch")!="isolated":return False
     return "/".join(parts[2:]) in manifest.get("build",{}).get("inputs",[])+manifest.get("build",{}).get("assets",[])+["plugin.json"]
-def native_package_migration(path,baseline):
+def native_package_migration(path,baseline,entries=None):
     base,rest=ability_rest(path)
     if base is None:return False
     parts=rest.split("/")
     if len(parts)<3:return False
     prefix=base+"/".join(parts[:2])+"/"
-    entries=release.entries(baseline,context_digest)
+    if entries is None:entries=release.entries(baseline,context_digest)
     raw=entries.get(prefix+parts[1]+".json")
     if raw is None:return False
     installed=entries.get(prefix+"plugin.json")
@@ -4564,6 +4564,15 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
 _PERF_LOCK = threading.Lock()
 _PERF = {"steps": [], "requests": {}, "locks": {}}
 _PERF_LOCAL = threading.local()
+_BEGIN_LOCAL = threading.local()  # the draft this thread's begin unpacked before taking the broker lock
+
+
+def _fsync_folder(path):
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def _process_io():
@@ -4707,6 +4716,10 @@ class BrokerLock:
                 row["seconds"] = round(row["seconds"] + held, 3)
                 row["max"] = max(row["max"], round(held, 3))
         self._lock.release()
+
+    def held_here(self):
+        """Whether the calling thread holds the lock."""
+        return getattr(self._local, "depth", 0) > 0
 
     def __enter__(self):
         return self.acquire()
@@ -15144,13 +15157,16 @@ class Broker:
                     and self.host_source_only(host_part,candidate,trusted))
         all_changed=changed
         if host_split:changed=[p for p in changed if not self.in_host_scope(p)]
-        package_changed=[path for path in changed if not hot_source_path(path) and (
-            generic_package_path(path,candidate) or generic_package_path(path,base_blob))]
+        # Read each archive once: release.entries hashes all ~40 MB on every call, and this ran up to six times per
+        # changed file under the broker lock (#563).
+        files=release.entries(candidate,context_digest);base_files=release.entries(base_blob,context_digest)
+        packaged=lambda path:generic_package_path(path,candidate,files)or generic_package_path(path,base_blob,base_files)
+        package_changed=[path for path in changed if not hot_source_path(path) and packaged(path)]
         docs_changed=any(path.startswith("v3/docs/")and path.endswith(".md")for path in changed)
         external_defaults_changed=any(path in {"v3/config/prompts.json","v3/config/tool-output-retention.json","v3/config/administration/native-tools.json"}for path in changed)
         # Live files are read from the checkout, so like external defaults they publish
         # without a core build only when installed compiler evidence excludes them.
-        files=release.entries(candidate,context_digest);patterns=release.live_patterns(files)
+        patterns=release.live_patterns(files)
         live_changed={path for path in changed if release.is_live(path,patterns)}
         core_inputs=set();docs_attested=False
         if package_changed or docs_changed or external_defaults_changed or live_changed or any(path.startswith(UI_SOURCE_PREFIXES)for path in changed):
@@ -15163,14 +15179,13 @@ class Broker:
         # Ordinary notes are assets only when installed compiler evidence excludes them.
         ui_only = all((hot_source_path(path) or path in live_changed or (
             docs_attested and path.startswith("v3/docs/")and path.endswith(".md")) or (
-            (generic_package_path(path,candidate) or generic_package_path(path,base_blob))
-            and not native_package_migration(path,base_blob)))
+            packaged(path) and not native_package_migration(path,base_blob,base_files)))
             and path not in core_inputs and not path.startswith(("v3/crates/context-contracts/","v3/crates/background-contracts/","v3/crates/boot-contracts/","v3/crates/assets-contracts/","v3/crates/capability-contracts/","v3/crates/provider-contracts/"))for path in changed)
         if (package_changed or docs_changed or external_defaults_changed or live_changed)and not docs_attested:ui_only=False
         if CONFIG.get("scheduler",{}).get("concurrent_ui_preparation",False)and any(path.startswith(UI_SOURCE_PREFIXES)for path in changed)and not docs_attested:ui_only=False
         engine_changed=any(engine_component_source_path(path)for path in changed)
         if engine_changed and not self.runner.engine_hot_swappable():ui_only=False
-        plugin_only=ui_only and not monitoring_component.only_paths(changed) and any(path.startswith(ABILITY_ROOTS) or generic_package_path(path,candidate) or generic_package_path(path,base_blob) or path.startswith("v3/config/") or path in live_changed or path=="v3/src/engine/tools/administrator-schemas.json" for path in changed)
+        plugin_only=ui_only and not monitoring_component.only_paths(changed) and any(path.startswith(ABILITY_ROOTS) or packaged(path) or path.startswith("v3/config/") or path in live_changed or path=="v3/src/engine/tools/administrator-schemas.json" for path in changed)
         host_only = self.host_source_only(current_changed,candidate,trusted)
         operation="host_service_deploy" if host_only else "plugin_deploy" if plugin_only else "ui_deploy" if ui_only else "build_deploy"
         broker_paths=[p for p in current_changed if p.startswith("v3/build-service/")]
@@ -15227,7 +15242,11 @@ class Broker:
         review_modules={"source_status.py","workspace.py","compiler.Dockerfile","ui_policy.py","monitoring_component.py","buildctl.py","engine_components.py","release.py","workspace_support.py","executor_worker.py","scheduler.py","ui_publication.py","resources.py","resource_control.py","executor.py","config.py","lifecycle.py","scheduler-defaults.json","docker_retention.py","docker_guard_dispatch.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","install.py","reconfigure.py","operator_shell.py","host_helper.py","host_files.py","board_host.py","artifact_prune.py","supply_chain_scan.py","docs_index.py","retention.py",
                         # 12-20: the sidekick program ships with the broker (installed beside it); a sidekick-only
                         # broker change was classified build_deploy and rebuilt app images (sidekick-checks-k).
-                        "sidekick.py"}
+                        "sidekick.py",
+                        # 12-24: broker-only files whose changes rebuilt the app images. Left out on purpose:
+                        # production.py (decides what is published to production) and deploy.py (runs at app start)
+                        # keep the full release.
+                        "audit.py","workspace_executor.py","ui-test.Dockerfile"}
         allowed={"v3/tests/test_broker_events.py","v3/tests/test_build_supply_chain.py","v3/tests/test_operator_identities.py","v3/tests/test_host_helper.py","v3/tests/test_host_files.py","v3/tests/test_build_source_status.py","v3/tests/test_admin_workspace.py","v3/tests/test_ui_policy.py","v3/tests/test_scheduler_monitoring.py","v3/tests/test_scheduler_executor.py","v3/tests/test_buildctl_wait.py","v3/tests/test_build_cache_retention.py","v3/tests/test_scheduler_docker_retention.py","v3/tests/test_admin_build_install.py"}|{"v3/build-service/"+n for n in review_modules}|{"v3/tests/test_build_ui_publication.py","v3/tests/test_scheduler_memory_limits.py","v3/tests/test_scheduler_resources.py","v3/tests/test_scheduler_ram_packaging.py","v3/tests/test_scheduler_package_cache.py","v3/tests/test_scheduler_image_reuse.py","v3/tests/test_broker_shared_ui.py","v3/tests/test_broker_ui_override.py","v3/tests/test_scheduler_broker.py","v3/tests/test_build_cancel.py"}|{"v3/build-service/host.py","v3/build-service/ownership.py","v3/build-service/README.md",
                  "v3/tests/test_build_service.py","v3/tests/test_scheduler_ownership.py","v3/tests/test_admin_build.py","v3/tests/test_docs_index.py",
                  "v3/tests/test_context_component_builds.py","v3/tests/test_engine_components.py","v3/tests/test_build_lifecycle_entry.py",
@@ -17349,10 +17368,14 @@ class Broker:
             return {"pending": self.scheduler.reconcile_pending(dry_run=True, backlog=True)}
         self._preflight_prewarm(request)
         outer = getattr(_PERF_LOCAL, "active", None)
+        staged = self._begin_stage(request)
         try:
             result = self._handle(request)
         finally:
             _PERF_LOCAL.active = outer  # a perf_begin span ends with its request; a nested request keeps its caller's
+            if staged is not None:
+                _BEGIN_LOCAL.staged = None
+                shutil.rmtree(staged, ignore_errors=True)
         args = request.get("arguments")
         if (isinstance(result, dict) and isinstance(args, dict) and request.get("name") in {"build_work", "v3_build_work"}
                 and args.get("action") == "preflight" and (result.get("release_plan") or {}).get("broker_install_required")
@@ -17423,6 +17446,83 @@ class Broker:
                 release.entries(blob, context_digest)
         except Exception:  # noqa: BLE001 - a warm-up only; the locked preflight computes everything itself
             return
+
+    def _begin_source(self, trusted, workspace, inspect=True):
+        """A new draft's source archive (current release plus the checkout's live files, and an administrator's private
+        inspection snapshots) and its files without those snapshots."""
+        blob = self._current_release_blob()
+        released = release.entries(blob, context_digest)
+        files = self._with_checkout_live(dict(released))
+        source = dict(files)
+        # Only authenticated admin and the fixed local operator receive
+        # private troubleshooting snapshots, never another task owner.
+        if inspect and self._begin_inspects(trusted, workspace):
+            inspection = release.entries(self.runner.snapshot(inspection=True), context_digest)
+            files.update({name: value for name, value in inspection.items()
+                          if release.inspection_path(name)})
+        if inspect and files != released:
+            blob = release.archive(files, context_digest)
+        return blob, source
+
+    @staticmethod
+    def _begin_inspects(trusted, workspace):
+        return trusted.get("administrator") is True or (
+            trusted.get("local_caller") is True and
+            trusted["user_id"] in scheduler_module.LOCAL_OPERATORS and workspace == LOCAL_WORKSPACE)
+
+    @staticmethod
+    def _begin_unpack(folder, blob):
+        """Unpack a new draft and persist its baseline before the task is acknowledged or registered."""
+        release.extract(folder, blob, context_digest)
+        with (folder / "baseline.tar").open("xb") as stream:
+            stream.write(blob); stream.flush(); os.fsync(stream.fileno())
+        _fsync_folder(folder)
+
+    def _begin_stage(self, request):
+        """Before the broker lock: unpack a new isolated task's draft into trees-staging/, because writing and syncing
+        ~3,000 files under the lock stalled every other request (#563: 8.3 s). The locked begin takes it only when the
+        source is still the same, and unpacks again otherwise. Best effort: any error leaves the work to the lock.
+        Returns the staging folder to remove afterwards, or None."""
+        args, trusted, workspace = request.get("arguments"), request.get("trusted"), request.get("workspace")
+        if (request.get("name") not in {"build_work", "v3_build_work"} or not isinstance(args, dict)
+                or args.get("action") != "begin" or not isinstance(trusted, dict) or self.lock.held_here()
+                or getattr(_BEGIN_LOCAL, "staged", None) is not None
+                or not (args.get("mode") == "isolated" or args.get("broker_id") == "new")
+                or any(i.get("task_id") == args.get("task_id") for i in list(self.work.values()))):
+            return None
+        folder = None
+        try:
+            staging = self.work_dir / "trees-staging"
+            staging.mkdir(mode=0o700, exist_ok=True)
+            # A broker stopped mid-begin leaves its folder; no begin takes an hour.
+            for left in staging.iterdir():
+                with contextlib.suppress(FileNotFoundError):  # another begin just moved its folder
+                    if time.time() - left.lstat().st_mtime > 3600:
+                        shutil.rmtree(left, ignore_errors=True)
+            blob, source = self._begin_source(trusted, workspace)
+            folder = staging / uuid.uuid4().hex
+            self._begin_unpack(folder, blob)
+            _BEGIN_LOCAL.staged = {"folder": folder, "blob": blob, "source": source,
+                                   "caller": (trusted.get("user_id"), workspace, self._begin_inspects(trusted, workspace))}
+            return folder
+        except Exception as error:  # noqa: BLE001 - the locked begin does everything itself
+            broker_log("begin staging skipped: " + type(error).__name__)
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
+            return None
+
+    def _begin_staged_take(self, folder, trusted, workspace):
+        """Under the lock: move this request's staged draft into place and return its archive; None when there is none,
+        it was made for another caller, or a release or live edit has changed the source since."""
+        staged = getattr(_BEGIN_LOCAL, "staged", None)
+        if staged is None or staged["caller"] != (trusted.get("user_id"), workspace, self._begin_inspects(trusted, workspace)):
+            return None
+        if folder.exists() or self._begin_source(trusted, workspace, inspect=False)[1] != staged["source"]:
+            return None
+        folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.rename(staged["folder"], folder)
+        _fsync_folder(folder.parent)
+        return staged["blob"]
 
     def _handle(self, request):
         """Authorize broker operations and classify actual compiler consumers before a frozen release is admitted."""
@@ -18522,29 +18622,11 @@ class Broker:
                                 "session_name":session_name(trusted)}}
                     record_owner(item, "begin", trusted, item["provenance"]["session_id"])
                     if mode == "isolated":
-                        blob = self._current_release_blob()
-                        released = release.entries(blob, context_digest)
-                        files = self._with_checkout_live(dict(released))
-                        # Only authenticated admin and the fixed local operator receive
-                        # private troubleshooting snapshots, never another task owner.
-                        if trusted.get("administrator") is True or (
-                                trusted.get("local_caller") is True and
-                                trusted["user_id"] in scheduler_module.LOCAL_OPERATORS and workspace == LOCAL_WORKSPACE):
-                            inspection = release.entries(self.runner.snapshot(inspection=True), context_digest)
-                            files.update({name: value for name, value in inspection.items()
-                                          if release.inspection_path(name)})
-                        if files != released:
-                            blob = release.archive(files, context_digest)
                         folder = self.work_dir / "trees" / key
-                        release.extract(folder, blob, context_digest)
-                        # Persist the baseline before acknowledging/registering the task.
-                        with (folder / "baseline.tar").open("xb") as stream:
-                            stream.write(blob); stream.flush(); os.fsync(stream.fileno())
-                        directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                        try:
-                            os.fsync(directory)
-                        finally:
-                            os.close(directory)
+                        blob = self._begin_staged_take(folder, trusted, workspace)
+                        if blob is None:
+                            blob = self._begin_source(trusted, workspace)[0]
+                            self._begin_unpack(folder, blob)
                         item["workspace_path"] = str(folder / "v3")
                         item["base_inputs_sha256"] = context_digest(blob)[0]
                     if not item.get("audit_id") and self._audit_applies(item):

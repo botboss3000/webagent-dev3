@@ -16,6 +16,10 @@ def closeout_grace():
     """The broker's scheduler.closeout_grace_seconds: how long a failed closeout may still be retried."""
     try:return int(load(CONFIG)["scheduler"].get("closeout_grace_seconds",604800))
     except (OSError,ValueError,KeyError,TypeError):return 604800
+def cancelled_draft_keep():
+    """The broker's scheduler.cancelled_draft_keep_seconds: how long a cancelled release's task can still be reopened."""
+    try:return int(load(CONFIG)["scheduler"].get("cancelled_draft_keep_seconds",691200))
+    except (OSError,ValueError,KeyError,TypeError):return 691200
 def closeout_holds(items, jobs, now, grace):
     """Job ids whose release completed but whose claims were never released with a commit (closeout pending),
     for at most grace: a retry needs the job's candidate.tar and base.tar and the task's tree."""
@@ -113,7 +117,7 @@ def merge_folder_reason(path):
     missing=sorted(ids[i] for i in set(ids)-git_known(set(ids)))
     if missing:return "%d file(s) in no Git history, e.g. %s"%(len(missing),", ".join(missing[:3]))
     return None
-def plan(root, items, jobs, mounts, now, grace=604800, merge_folders=False, kept=None):
+def plan(root, items, jobs, mounts, now, grace=604800, merge_folders=False, kept=None, draft_keep=691200):
     protected = [pathlib.Path(m).resolve() for m in mounts]
     def blocked(path):
         p=path.resolve()
@@ -130,9 +134,13 @@ def plan(root, items, jobs, mounts, now, grace=604800, merge_folders=False, kept
         if not re.fullmatch(r"[0-9a-f]{64}",key) or not terminal(t) or t.get("job_id") in held: continue
         finished = t.get("finished_at", jobs.get(t.get("job_id"), {}).get("finished_at", 0))
         if now - finished < AGE: continue
-        for path in [root/"coordination/trees"/key,root/"checks"/key]:
+        # A cancelled release's task can be reopened, which needs its draft (#561: one was deleted after two hours).
+        # Counted from the cancel, and a day longer than the broker's own seven-day archive of stale tasks (#398), which needs it.
+        last=jobs.get(t.get("job_id"),{})
+        reopenable=t.get("status")=="closed" and last.get("status")=="cancelled" and now-max(finished,last.get("finished_at") or 0)<draft_keep
+        for path in [*([] if reopenable else [root/"coordination/trees"/key]),root/"checks"/key]:
             if old(path) and not blocked(path):out.append(path)
-        for suffix in MERGE_SUFFIXES if merge_folders else ():
+        for suffix in MERGE_SUFFIXES if merge_folders and not reopenable else ():
             path=root/"coordination/trees"/(key+suffix)
             if not path.exists() and not path.is_symlink():continue
             if blocked(path) or not old(path):reason="a link, mounted or younger than the grace age"
@@ -195,8 +203,8 @@ def main():
         current=ROOT/"ui-assets/current"
         if current.exists():mounts.append(str(current.resolve()))
         # Broad /live-checkout mount is intentionally not a blanket artifact pin.
-        grace=closeout_grace();kept=[]
-        candidates=plan(ROOT,items,jobs,mounts,time.time(),grace,args.merge_folders,kept)
+        grace=closeout_grace();keep=cancelled_draft_keep();kept=[]
+        candidates=plan(ROOT,items,jobs,mounts,time.time(),grace,args.merge_folders,kept,keep)
         total=0;removed=[]
         for path in candidates:
             size=int(subprocess.check_output(["du","-sk",str(path)],text=True).split()[0])*1024
@@ -207,8 +215,8 @@ def main():
                 if path.name.endswith(MERGE_SUFFIXES):
                     # Re-check this folder only (not every merge folder again): still an ended task's, still safe.
                     key=path.name.rsplit(".",1)[0]
-                    if path not in [p for p in plan(ROOT,{key:fresh[key]} if key in fresh else {},jobs,mounts,time.time(),grace,True)]:continue
-                elif path not in plan(ROOT,fresh,jobs,mounts,time.time(),grace):continue
+                    if path not in [p for p in plan(ROOT,{key:fresh[key]} if key in fresh else {},jobs,mounts,time.time(),grace,True,None,keep)]:continue
+                elif path not in plan(ROOT,fresh,jobs,mounts,time.time(),grace,draft_keep=keep):continue
                 shutil.rmtree(path)
             total+=size;removed.append({"path":str(path),"bytes":size})
         report={"applied":args.apply,"count":len(removed),"GiB":round(total/1024**3,3),"artifacts":removed,"preserved_job":PIN,

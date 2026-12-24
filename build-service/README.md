@@ -897,6 +897,9 @@ each hold once and at most once per `scheduler.slow_hold_report_gap_seconds` (de
 "broker lock held Ns by LABEL" (holds over 5 s) only names the holder; this names the code.
 (12-21: after group F, holds of 8-35 s remained that 1-per-second stack samples did not catch.)
 
+`begin` unpacks a new draft into `coordination/trees-staging/` before it takes the broker lock, then moves it into place
+under the lock. If a release or a live edit changed the source in between, it unpacks again under the lock (#563).
+
 buildctl.py maintenance drain --task-id TASK persists a migration gate: no new
 job starts except that exact local operator task's. Isolated task work (begin,
 edits, reservations, checks and finish) is still admitted; its checks and
@@ -2481,6 +2484,11 @@ as `closeout_waived` on the task. After `scheduler.closeout_grace_seconds`
 and records `closeout_waived` with `by: broker`. Until then the artifact pruner
 keeps that release's job folder and task tree (its report lists them under
 `held_for_closeout`), so a retry still has `candidate.tar` and `base.tar`.
+
+A closed task whose release was cancelled can be reopened, so the artifact pruner keeps its draft (the task tree, not
+the job folder) for `scheduler.cancelled_draft_keep_seconds` (default 691200, 8 days from the cancel; 2 hours to 30
+days). That is a day longer than the stale-task archive (#398) waits, so the archive still finds the draft. When a draft
+is gone, `reopen` says so and leaves the task closed (#561).
 
 A release that promoted its source but whose closeout never finished (the job ended before
 the closeout ran, or it stopped part-way) cannot be retried by `abandon`. Once that task is

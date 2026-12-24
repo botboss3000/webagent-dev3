@@ -41,6 +41,29 @@ class CloseoutHoldTests(unittest.TestCase):
     def test_released_waived_or_abandoned_closeouts_are_not_held(self):
         for task,job in [({}, {"write_claim_release":{"commit":"d"*40}}),({"closeout_waived":{"by":"broker"}},{}),({"status":"abandoned"},{})]:
             self.assertEqual(self.plan(7300,task,job)[1],{},(task,job))
+class CancelledDraftTests(unittest.TestCase):
+    """#561: a cancelled release's task can be reopened, so its draft outlives the two-hour grace."""
+    def plan(self,now,task_status="closed",cancelled_at=0,**options):
+        with tempfile.TemporaryDirectory()as root:
+            root=Path(root);jid="0845a771-30b4-4e94-9149-ec723040144f";key="a"*64
+            for path in (root/jid,root/"coordination/trees"/key,root/"checks"/key):path.mkdir(parents=True);os.utime(path,(0,0))
+            jobs={jid:{"job_id":jid,"status":"cancelled","isolated":True,"finished_at":cancelled_at}}
+            items={key:{"task_id":"cancelled","status":task_status,"job_id":jid,"finished_at":0}}
+            return {str(p.relative_to(root)) for p in prune.plan(root,items,jobs,[],now,**options)}
+    def test_only_the_draft_is_kept_until_the_configured_time_ends(self):
+        rest={"0845a771-30b4-4e94-9149-ec723040144f","checks/"+"a"*64};draft="coordination/trees/"+"a"*64
+        self.assertEqual(self.plan(7300),rest)
+        self.assertEqual(self.plan(604801),rest)  # the stale-task archive (seven days) still needs it
+        self.assertEqual(self.plan(691201),rest|{draft})
+        self.assertEqual(self.plan(691201,cancelled_at=3600),rest)  # counted from the cancel
+        self.assertEqual(self.plan(8000,draft_keep=7600),rest|{draft})
+        self.assertEqual(self.plan(7300,task_status="abandoned"),rest|{draft})
+    def test_the_time_comes_from_the_broker_config(self):
+        with tempfile.TemporaryDirectory()as root:
+            path=Path(root)/"c.json";path.write_text(json.dumps({"scheduler":{"cancelled_draft_keep_seconds":9000}}))
+            with unittest.mock.patch.object(prune,"CONFIG",path):self.assertEqual(prune.cancelled_draft_keep(),9000)
+            path.write_text("{}")
+            with unittest.mock.patch.object(prune,"CONFIG",path):self.assertEqual(prune.cancelled_draft_keep(),691200)
 class MergeFolderTests(unittest.TestCase):
     """#414: an ended task's .remerge/.premerge folders, only with --merge-folders, only when nothing in them is lost."""
     KEY="a"*64
