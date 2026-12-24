@@ -192,6 +192,8 @@ export async function gate() {
     me = await call('/auth/me');
   } catch (error) {
     if (error.status !== 401) return false;
+    // Notifications on this device pause until its person signs in (web/push/device.js).
+    void import('../../push/device.js').then((push) => push.pause()).catch(() => {});
     // Open registration boots the shell signed out on the onboarding chat; the first send there
     // creates the guest account (chat/session/session.js). Restricted mode keeps this screen.
     const policy = await call('/auth/access-mode').catch(() => ({}));

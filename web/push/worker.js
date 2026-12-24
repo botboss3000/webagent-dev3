@@ -1,0 +1,121 @@
+'use strict';
+// The service worker for notifications on this device (docs/push-notifications.md, "In the
+// browser"). It is registered with the narrow scope /web/push/, so it controls no page, needs no
+// extra header and cannot change how the app loads: no imports, no fetch handler, one fixed
+// address without a version stamp (web/push/device.js registers it again at every opening, which
+// picks up a changed copy).
+//
+// push: always show something, even when the text cannot be read; Safari withdraws the
+//   permission from a site whose push shows nothing. A repeat of the event already shown under
+//   the same tag comes without sound; the places named in `closed` are closed first. Only the
+//   title and text come from the message, cut to the server's own limits; icons are fixed.
+// notificationclick: remember the chat for the page (Cache Storage, read by device.js when the
+//   app becomes visible), bring the newest app window forward and tell it which chat to open
+//   without waiting for an answer (a tab in the background is often frozen); only when there is
+//   no window, or it refuses focus, open a new one at that chat.
+
+const ICON = '/web/app-icon-192.png';
+const BADGE = '/web/push/badge-96.png';
+// Shown when a message cannot be read: never nothing.
+const FALLBACK = 'A chat has news for you';
+// Where a tap leaves the chat to open for device.js (the same names are read there).
+const OPENED_CACHE = 'webagent-push';
+const OPENED_KEY = '/web/push/opened';
+const CHAT_ID = /^[A-Za-z0-9-]{1,64}$/;
+// The server's limits (docs/push-notifications.md): a title of 80 characters, a text of 160.
+const TITLE_MAX = 80;
+const BODY_MAX = 160;
+
+const text = (value) => (typeof value === 'string' ? value : '');
+/** `value` cut to `max` characters, never inside one (an emoji is one character here). */
+const cut = (value, max) => Array.from(value).slice(0, max).join('');
+
+/** The message a push carries, or null when it is missing or not JSON. */
+function read(data) {
+  try {
+    const message = data ? data.json() : null;
+    return message && typeof message === 'object' ? message : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Close the notifications shown under each of `places` (tags). */
+async function closePlaces(places) {
+  for (const place of Array.isArray(places) ? places : []) {
+    if (typeof place !== 'string' || !place) continue;
+    for (const shown of await self.registration.getNotifications({ tag: place })) shown.close();
+  }
+}
+
+async function show(data) {
+  const message = read(data);
+  const note = message && message.notification && typeof message.notification === 'object' ? message.notification : {};
+  const title = cut(text(note.title), TITLE_MAX) || 'WebAgent';
+  const body = cut(text(note.body), BODY_MAX) || (text(note.title) ? '' : FALLBACK);
+  const tag = text(note.tag) || 'webagent';
+  const event = text(message && message.event);
+  const chat = text(message && message.chat);
+  if (message) await closePlaces(message.closed).catch(() => {});
+  // A message with a higher `v` is still shown from its title and text.
+  let repeat = false;
+  if (event) {
+    const shown = await self.registration.getNotifications({ tag }).catch(() => []);
+    repeat = shown.some((notification) => notification.data && notification.data.event === event);
+  }
+  await self.registration.showNotification(title, {
+    body,
+    tag,
+    renotify: true,
+    silent: Boolean(note.silent) || repeat,
+    icon: ICON,
+    badge: BADGE,
+    data: { event, chat: CHAT_ID.test(chat) ? chat : '' },
+  });
+}
+
+/** Leave the chat a tap asked for where the page finds it, even if no message reaches it. */
+async function remember(chat) {
+  const cache = await caches.open(OPENED_CACHE);
+  await cache.put(OPENED_KEY, new Response(JSON.stringify({ chat, at: Date.now() }), {
+    headers: { 'content-type': 'application/json' },
+  }));
+}
+
+/** An app window: top level, at /app, and not the embedded widget's sign-in popup. */
+function isApp(client) {
+  try {
+    const url = new URL(client.url);
+    return client.frameType !== 'nested' && url.origin === self.location.origin
+      && url.pathname === '/app' && !url.searchParams.has('embed_auth');
+  } catch {
+    return false;
+  }
+}
+
+async function open(data) {
+  const chat = data && CHAT_ID.test(text(data.chat)) ? data.chat : '';
+  if (chat) await remember(chat).catch(() => {});
+  // Most recently focused first.
+  const windows = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter(isApp);
+  if (windows.length) {
+    try {
+      const focused = (await windows[0].focus()) || windows[0];
+      // Not awaited: a frozen tab answers late or never; device.js also reads the cache.
+      focused.postMessage({ namespace: 'webagent.push', chat });
+      return;
+    } catch {
+      // Focus was refused: open a window instead.
+    }
+  }
+  const query = chat ? '?session_id=' + encodeURIComponent(chat) + '&from=push' : '?from=push';
+  await self.clients.openWindow('/app' + query);
+}
+
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener('push', (event) => event.waitUntil(show(event.data)));
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(open(event.notification.data));
+});

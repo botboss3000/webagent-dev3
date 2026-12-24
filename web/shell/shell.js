@@ -980,6 +980,8 @@ async function boot() {
   // The Manage account page reports a sign-out (password change, own sign-in revoked);
   // reloading drops every mounted page and shows the signed-out shell.
   window.addEventListener('v3-account-signed-out', async () => {
+    // Notifications stop here first, whatever the sign-out answered (at most 2 seconds).
+    await import('../push/device.js').then((push) => push.signedOut()).catch(() => {});
     const cache = await import('../chat/core/conversation-cache.js');
     await cache.clearConversations().catch(() => {});
     try { sessionStorage.removeItem('v3-builds-last-answer'); } catch {}
@@ -989,6 +991,16 @@ async function boot() {
   // The content header's chat button asks to show the chat; the host routes it. Beside the
   // chat column (desktop) it hides or shows the column instead, remembered per browser.
   applyChatHidden();
+  // Opened by a notification tap (web/push/worker.js): its chat shows beside the page for this
+  // visit, without changing the remembered choice; then the marker leaves the address.
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('from') === 'push') {
+      if (window.matchMedia('(min-width: 801px)').matches) document.body.classList.remove('chat-hidden');
+      url.searchParams.delete('from');
+      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    }
+  } catch { /* The marker stays in the address; nothing reads it again. */ }
   document.addEventListener('shell:chat', () => {
     if (window.matchMedia('(min-width: 801px)').matches && document.getElementById('chat-panel')?.childElementCount) {
       const hidden = !document.body.classList.contains('chat-hidden');
@@ -1010,6 +1022,12 @@ async function boot() {
   state.me = await loadMe();
   installLayoutDebug(state.me?.user);
   syncTimeZone(state.me);
+  // Notifications on this device (web/push/device.js): kept current for a person, paused for a guest.
+  if (!signedOut && state.me?.csrf_token) {
+    void import('../push/device.js')
+      .then((push) => (state.me.role === 'guest' ? push.pause() : push.start(state.me)))
+      .catch((error) => console.warn('push:', error));
+  }
   // The Automations link shows only while its module is installed and served (the catalog drops it otherwise).
   if (!signedOut) void fetch('/api/v3/pages/catalog', { credentials: 'same-origin', cache: 'no-store' })
     .then((response) => (response.ok ? response.json() : null))

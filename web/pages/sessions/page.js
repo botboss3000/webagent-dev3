@@ -2,6 +2,7 @@
 // mount.js from here). A chosen session opens in the chat, as the session shelf opens one.
 
 import { api } from '../../shell/api.js';
+import { openInChat } from '../../shell/open-chat.js';
 import { mountPageAssets } from '../../shell/page-assets.js';
 
 export const meta = { title: 'All sessions', legacyIds: ['tab-agents'], fullBleed: true };
@@ -29,28 +30,6 @@ export async function start(mount) {
     open: (id) => openInChat(id),
     changed: () => window.dispatchEvent(new Event('v3:sessions-changed')),
   });
-}
-
-/**
- * Open a session without reloading the app. The chat column mounts it in place (another agent's
- * session remounts that agent's chat); a phone has no column, so its chat page opens the session.
- */
-async function openInChat(id) {
-  const panel = document.getElementById('chat-panel');
-  if (window.matchMedia('(max-width: 800px)').matches || typeof panel?.openSession !== 'function') {
-    window.__webagentOpenSession = id;
-    // The address bar carries the open chat from the tap on, so a reload keeps it.
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set('session_id', id);
-      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
-    } catch { /* The chat still opens; its attach writes the same parameter. */ }
-    window.location.hash = '#/chat';
-    return;
-  }
-  // Only the row: the chat panel reads the history itself when it attaches.
-  const data = await api('/sessions/' + encodeURIComponent(id) + '?view=summary');
-  await panel.openSession({ ...(data.session || {}), id });
 }
 
 /**

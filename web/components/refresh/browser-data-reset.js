@@ -111,6 +111,9 @@ export async function purgeAllBrowserData() {
     try {
       const registrations = await navigator.serviceWorker.getRegistrations();
       for (const registration of registrations) {
+        // Notifications on this device keep their worker and subscription (web/push/device.js);
+        // the device id cleared with localStorage comes back at the next opening.
+        if (String(registration.scope || '').endsWith('/web/push/')) continue;
         const target = `service-worker:${registration.scope || 'unknown'}`;
         try {
           await registration.unregister();

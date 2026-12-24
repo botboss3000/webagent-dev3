@@ -6,6 +6,9 @@
 <title>WebAgent</title>
 <link rel="icon" type="image/svg+xml" href="/web/favicon.svg?v=dev">
 <link rel="manifest" href="/web/manifest.webmanifest?v=dev">
+<!-- The iPhone and iPad Home Screen icon (they do not use the manifest's icons); notifications
+     there need WebAgent opened from the Home Screen (web/push/device.js). -->
+<link rel="apple-touch-icon" href="/web/app-icon-192.png?v=dev">
 <!-- The installed app's system-bar colour; the shell re-reads the manifest's theme_color at
      boot and keeps this meta and --system-bar in step (shell/shell.js). -->
 <meta name="theme-color" content="#000000">

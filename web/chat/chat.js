@@ -213,8 +213,12 @@ async function requestedSession(newest = false) {
     }
     if (id) {
       // Only the row (title, agent): the history is read once, when the chat attaches.
-      const data = await api('/sessions/' + encodeURIComponent(id) + '?view=summary');
-      return { ...(data.session || {}), id };
+      const data = await api('/sessions/' + encodeURIComponent(id) + '?view=summary').catch((error) => {
+        // A deleted chat, or another account's: say so rather than open the newest one.
+        if (error.status === 403 || error.status === 404) return null;
+        throw error;
+      });
+      return data ? { ...(data.session || {}), id } : { unavailable: true };
     }
   } catch (error) {
     console.warn('chat: the linked session could not open', error);
@@ -311,7 +315,8 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     if (window.self === window.top && !host.dataset.chatPreview && !host.dataset.chatSecondary) try {
       const url = new URL(location.href);
       if (chosen?.id) url.searchParams.set('session_id', chosen.id);
-      else url.searchParams.delete('session_id');
+      // A signed-out visitor keeps the link, so signing in opens it (shell/open-chat.js, repair 4).
+      else if (!window.__webagentSignedOut) url.searchParams.delete('session_id');
       history.replaceState(history.state, '', url.pathname + url.search + url.hash);
     } catch {}
     // Attaches run one after another: one started while another still connects (a phone waking
@@ -465,7 +470,9 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   if (!transport) watchConfig(host, { mount, agent, configAgent, profile, signal, transport, current: () => row || (host.dataset.session ? { id: host.dataset.session } : null) });
   if (opening) void attach(opening);
   else if (transport?.connect !== false && !skipOpenSession) void requestedSession(!transport).then((session) => {
-    if (session?.agent_id && session.agent_id !== agentId) {
+    if (session?.unavailable) {
+      void import('../shell/open-chat.js').then(({ showUnavailable }) => showUnavailable(host));
+    } else if (session?.agent_id && session.agent_id !== agentId) {
       // Another agent's session: that agent's own name and avatar are read for its chat.
       void mountChat(host, mount, session.agent_id, transport, session);
     } else {

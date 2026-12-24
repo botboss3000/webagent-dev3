@@ -114,6 +114,9 @@ export function mountAccount(mount) {
       if (current === generation) disposers.push(mountMyModels($('account-my-models'), api));
     }).catch(() => {});
     // Loaded when the page opens, so they stay out of the start-up module graph.
+    void import('./push-devices.js').then(({ mountPushDevices }) => {
+      if (current === generation) disposers.push(mountPushDevices($('account-push'), api, me));
+    }).catch(() => {});
     void import('./linked-browsers.js').then(({ mountLinkedBrowsers }) => {
       if (current === generation) disposers.push(mountLinkedBrowsers($('account-linked-browsers'), api));
     }).catch(() => {});

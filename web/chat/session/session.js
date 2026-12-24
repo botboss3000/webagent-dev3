@@ -119,7 +119,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     try {
       const url = new URL(location.href);
       if (session?.id) url.searchParams.set('session_id', session.id);
-      else url.searchParams.delete('session_id');
+      // A signed-out visitor keeps the link, so signing in opens it (shell/open-chat.js, repair 4).
+      else if (!window.__webagentSignedOut) url.searchParams.delete('session_id');
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
     } catch (e) {}
   }

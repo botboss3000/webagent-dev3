@@ -1,12 +1,15 @@
 'use strict';
 // Notifications: every signed-in user's own notifications (storage nearly full, what an
-// automatic cleanup removed), then, for administrators, the security alerts section from
-// web/admin/notifications/alerts.js (served only to signed-in administrators).
+// automatic cleanup removed, a device turned on for notifications), then, for administrators,
+// the security alerts section from web/admin/notifications/alerts.js (served only to signed-in
+// administrators). An entry this browser caused (web/push/caused.js) shows as read here only.
+import { causedHere } from '../../push/caused.js';
 
 const NOTICE_LABELS = {
   storage_level: 'Storage',
   storage_full: 'Storage full',
   storage_cleanup: 'Automatic cleanup',
+  device: 'Device',
 };
 
 function el(tag, className, text) {
@@ -92,7 +95,7 @@ export function start(mount) {
     section.append(header('Your notifications', page.unread, '/api/v3/notices/read'));
     section.append(page.notices.length
       ? list(page.notices, '/api/v3/notices/read', item => NOTICE_LABELS[item.kind] || item.kind)
-      : el('p', 'alerts-empty', 'Nothing new. Storage warnings and automatic cleanups appear here.'));
+      : el('p', 'alerts-empty', 'Nothing new. Storage warnings, automatic cleanups and changes to your devices appear here.'));
     return section;
   }
 
@@ -102,13 +105,26 @@ export function start(mount) {
     return response.json();
   }
 
+  /** `page` with the unread entries this browser caused shown as read, and not counted. */
+  function seenHere(page) {
+    const caused = causedHere(me);
+    const mine = page.notices.filter(item => item.read_at === null && caused.has(item.id));
+    if (!mine.length) return page;
+    return {
+      ...page,
+      unread: Math.max(0, page.unread - mine.length),
+      notices: page.notices.map(item => (mine.includes(item) ? {...item, read_at: item.created_at} : item)),
+    };
+  }
+
   async function load() {
-    const [notices, alerts, section] = await Promise.all([
+    const [all, alerts, section] = await Promise.all([
       read('/api/v3/notices'),
       me.is_admin ? read('/api/v3/admin/alerts') : null,
       // Missing for any sign-in the server does not treat as an administrator's own.
       me.is_admin ? import('../../admin/notifications/alerts.js').catch(() => null) : null,
     ]);
+    const notices = seenHere(all);
     const shown = section ? alerts : null;
     setUnread(notices.unread + (shown ? shown.unread : 0));
     const wrap = el('div', 'alerts-wrap');
@@ -130,5 +146,9 @@ export function start(mount) {
     timer = setInterval(refresh, 60000);
   }
   window.addEventListener('v3-identity-changed', () => { void syncIdentity(); });
+  // web/push/caused.js found the entry this browser just caused.
+  window.addEventListener('v3-notices-changed', () => {
+    if (me?.csrf_token) load().catch(() => {});
+  });
   void syncIdentity();
 }

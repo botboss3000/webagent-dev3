@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: Browser notifications on a person's own devices (Web Push) - devices, server key, encryption, routes; release 1 of 4, setting off
+summary: Browser notifications on a person's own devices (Web Push) - devices, server key, encryption, routes, the browser part; releases 1 and 2 of 4, setting off
 ---
 
 # Push notifications on a person's own devices
@@ -11,14 +11,15 @@ A notification shows the chat title, the event and the first line of the reply o
 Four events, each with its own switch: needs your approval or an answer; failed or stopped;
 continued by itself after a usage limit; finished, for runs over about a minute.
 
-Built in four releases. **Release 1 (in progress, broker task `push-release-1`)** is the
-server part below: device records, settings, the server key, encryption, address rules, the
-seven routes and the first and test notifications, with the setting `off`.
+Built in four releases. Release 1 is the server part: device records, settings, the server
+key, encryption, address rules, the seven routes and the first and test notifications. Release 2
+is the browser part: the service worker, the page side, the Manage account section and opening
+the right chat ("In the browser" below). The setting stays `off` until administrators try it.
 
 | Release | Content | State |
 | --- | --- | --- |
-| 1 | `push_device`, settings, crate `webagent-push` with key, encryption, address rules, routes, first and test notification; sign-in hooks; restore step | In progress (broker task `push-release-1`) |
-| 2 | Service worker, `web/push/device.js`, the Manage account section, signed-out and Sign Out behaviour, `web/shell/open-chat.js`, icons | Planned |
+| 1 | `push_device`, settings, crate `webagent-push` with key, encryption, address rules, routes, first and test notification; sign-in hooks; restore step | In force (commit `54b901234aebfd9fa10e5e6b8e058e494bf1ee68`) |
+| 2 | Service worker, `web/push/device.js`, the Manage account section, signed-out and Sign Out behaviour, `web/shell/open-chat.js`, icons | In force (broker task `push-release-2`) |
 | 3 | Run events, `push_job`, relay, sender, looking, grouping, last messages, hourly clean-up, the four switches in the page, the new-key button | Planned |
 | 4 | The installed app (computers and Android) | Planned |
 
@@ -57,6 +58,10 @@ the built-in default public address (`webagent_push::public_origin`).
   routers; the root only merges them (`src/api/mod.rs`), so the root compiles none of it.
 - `webagent_push::app_address` is the one function that builds the address a notification
   opens (`/app?session_id=<chat>&from=push`).
+- In the browser: `web/push/worker.js` (the service worker), `web/push/device.js` (the page
+  side), `web/push/caused.js` (Notifications page entries this browser caused),
+  `web/pages/account/push-devices.js` (the Manage account section) and `web/shell/open-chat.js`
+  (opening one chat from anywhere). Tests beside each.
 
 ## Data
 
@@ -161,9 +166,9 @@ show why.
 | Removed by the person | `removed` | In force |
 | Sign Out in that browser (`logout`) | `signed_out`, in the same transaction that deletes the sign-in | In force |
 | The sign-in is revoked by the person or an administrator (`delete_auth_key`, `revoke_session`) | `revoked`, in the same transaction | In force |
-| Another person opens the app there (found by the push address the browser holds, also outside the audience) | `other_person` | In force (route); the browser part is release 2 |
+| Another person opens the app there (found by the push address the browser holds, also outside the audience) | `other_person` | In force |
 | Another person turns notifications on in that browser | `other_person` | In force |
-| The app starts there signed out or as a guest, or Sign Out stops the subscription | `left` / `signed_out` through the stop route | In force (route); the browser part is release 2 |
+| The app starts there signed out or as a guest, or Sign Out stops the subscription | `left` / `signed_out` through the stop route | In force |
 | The push service no longer knows the address | `gone` | In force for test notifications; the sender is release 3 |
 | Password, passkeys or second factors changed; account deactivated (the account generation changes; no sign-in record is deleted, so `end_sign_in` does not run) | `account_changed` | In force for test notifications (the device's generation is compared with the caller's); the sender's check and the hourly clean-up are release 3 (planned) |
 | Not opened for 30 days | `unused` | Planned (release 3) |
@@ -181,6 +186,86 @@ again, the other person's device ends first, and at the next opening the owner's
 nobody is turned on in the same step that ends someone else's device. Turning a removed,
 revoked or account-changed device on again (`POST /push/devices`) is announced like a new
 device and resets its date.
+
+## In the browser
+
+**What a browser keeps.** Per person, in `localStorage` (`webagent.push.<user id>`): the device
+id the server gave it, the server key and key id it subscribed with, the proof value, and whether
+the server said the device stopped. The push subscription itself belongs to the service worker
+registration at `/web/push/`. Clearing the site's data in the app
+(`web/components/refresh/browser-data-reset.js`) keeps that registration.
+
+**The service worker** (`web/push/worker.js`) has the narrow scope `/web/push/`: it controls no
+page, has no fetch handler, and is registered again at every opening, which picks up a changed
+copy. A push always shows something ("A chat has news for you" when the message cannot be read).
+Only the title (at most 80 characters) and the text (at most 160) come from the message, cut by
+whole characters; the icons are fixed. A repeat of the event already shown under the same tag
+comes without sound, and the places named in `closed` close first. A tap leaves the chat for the
+page in Cache Storage (`webagent-push`, read for 10 minutes), brings the most recently focused
+app window forward (top level, `/app`, not the embedded widget's sign-in popup) and posts it the
+chat; with no window, or when focus is refused, it opens `/app?session_id=<chat>&from=push`. The
+page acts on such a message only from this site's notification worker, and only for a
+well-formed chat id.
+
+**Opening** (`start(me)` in `web/push/device.js`, called by `web/shell/shell.js` for a signed-in
+person; again when the page becomes visible, at most every 30 seconds, and after a new request
+token). A browser that never turned notifications on, or whose device the server stopped, sends
+nothing. Otherwise the page registers the worker, subscribes again under the kept key when the
+browser lost its subscription (permission given), and sends `PUT /push/device` with the device
+id, the subscription, the key id and the proof:
+
+| Answer | What the page does |
+|---|---|
+| `on` | Keeps a new proof when the answer carries one; closes the "paused" notification |
+| `resubscribe` (new server key) | Ends the old subscription, subscribes under the new key, sends `PUT` again with the same proof |
+| `other` (another person's device here ended) | Closes what that device showed, then asks again for this person's device |
+| `stopped` | Ends the subscription and remembers that the device stopped: no request until the section turns it on again |
+
+A refusal is final; a failure (a 5xx or no connection) is tried again after 5, 30 and 120
+seconds.
+
+**Signed out or a guest** (`pause()`: the sign-in gate on a 401, the shell for a guest):
+`POST /push/stop` with `left`. When the device was on, everything it showed closes and one
+notification says "Notifications are paused here until you sign in." The subscription and what
+the browser keeps stay, so the person's next sign-in turns the device on again.
+
+**Sign Out** (`signedOut()`, from the shell's Sign Out handler, at most 2 seconds whatever the
+sign-out request answered): everything shown closes, the subscription ends, so nothing more is
+delivered even while the server is down, then `POST /push/stop` with `signed_out` (`keepalive`).
+What the browser keeps stays.
+
+**Manage account, "Notifications on your devices"** (`web/pages/account/push-devices.js`, before
+Linked browsers). Not shown while `GET /push` answers `available: false`, when it refuses (not a
+person's own sign-in), and for guests. **Turn on for this device** asks the browser's question
+first, inside the tap; then it registers the worker, subscribes, and sends `PUT /push/device`
+with the kept device id and proof when this browser had a device (it comes back without a new
+device or Notifications page entry), otherwise `POST /push/devices`. A refused turn-on ends the
+subscription again and shows the server's own text. When on: "This device", **Send a test**
+(`PATCH` with `test: true`), **Turn off** (`DELETE`, then the subscription ends and the browser
+forgets the device), and "The last notification could not be delivered." after a failed one.
+**Your other devices** lists the rest with the date turned on, when last opened, and **Remove**;
+an ended one says "Stopped. Open WebAgent there to start again." Each situation of the browser
+has its own text: the question closed or not answered, notifications blocked in the browser or
+in the installed iPhone app, an iPhone or iPad outside the Home Screen app, no support, and
+stopped (with **Turn on again**). The four switches come with release 3.
+
+**The Notifications page** labels device entries "Device". The entry about turning
+notifications on shows as read, and does not count, in the browser that did it
+(`web/push/caused.js` keeps those ids per person, the newest 20); other devices count it as
+unread.
+
+**Icons**: `web/app-icon-192.png` (the notification icon, a manifest icon, and the iPhone and
+iPad Home Screen icon through `apple-touch-icon`) and `web/push/badge-96.png` (the one-colour
+badge Android shows in the status bar).
+
+## Opening the right chat
+
+`web/shell/open-chat.js` opens one chat from anywhere: the All sessions page and a notification
+tap. A phone already on the chat page opens it there. A hidden chat column on a computer shows for
+this visit; the remembered choice stays (the `from=push` marker in the address does the same at
+start-up and is then removed). A deleted chat, or another account's, says "This chat isn't
+available. It was deleted or belongs to another account." instead of opening another one. A
+signed-out visitor keeps the `session_id` in the address, so signing in opens that chat.
 
 ## Restoring a backup
 

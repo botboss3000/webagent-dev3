@@ -6,6 +6,7 @@
 
 import { mountChat } from '../../chat/chat.js';
 import { api } from '../../shell/api.js';
+import { showUnavailable } from '../../shell/open-chat.js';
 
 export const meta = {
   title: 'Chat',
@@ -37,6 +38,8 @@ async function openRequested(page) {
       page.attachChat?.(row);
     }
   } catch (error) {
-    console.warn('chat: the chosen session could not open', error);
+    // A deleted chat, or another account's, says so (shell/open-chat.js).
+    if (error.status === 403 || error.status === 404) await showUnavailable(page);
+    else console.warn('chat: the chosen session could not open', error);
   }
 }

@@ -189,6 +189,10 @@ body.light-mode .account-status { color: var(--fg-2); }
     color: var(--fg-1);
   }
 
+/* Notifications on your devices: rows wrap so Remove drops below the device on phones; 44 px targets. */
+#tab-account .account-push .account-signin-row { flex-wrap: wrap; }
+.account-push .account-btn { min-height: 44px; -webkit-tap-highlight-color: transparent; }
+
 /* Passkeys: one row per passkey; its buttons drop below the name and dates on phones. */
 .account-passkeys .account-passkey { flex-wrap: wrap; gap: 8px; }
 .account-passkey-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
