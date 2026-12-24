@@ -229,10 +229,18 @@ async fn report_ended_docs_review(app: &App, launch: &Value) -> anyhow::Result<(
     Ok(())
 }
 
-/// Whether an auditor run ended only because its model could not be reached.
-fn model_unreachable(reason: &str) -> bool {
-    // The engine's stop text, webagent_engine runtime/failure.rs MODEL_UNREACHABLE.
-    reason.contains("The model is unreachable")
+/// The shared place in the tracker for an auditor run that ended only because its model gave no
+/// answer: it could not be reached, or its account is out of usage (#499). `None` for any other
+/// stop.
+fn model_outage(reason: &str) -> Option<&'static str> {
+    // The engine's stop texts, webagent_engine runtime/failure.rs.
+    if reason.contains("The model is unreachable") {
+        Some("build auditors: model unreachable")
+    } else if reason.contains("The provider's usage limit for this account was reached") {
+        Some("build auditors: model usage limit reached")
+    } else {
+        None
+    }
 }
 
 /// The launch id and chat of one started auditor.
@@ -249,17 +257,13 @@ fn running_chat(launch: &Value) -> anyhow::Result<(&str, &str)> {
 /// never keeps the broker from hearing about the failure.
 async fn file_failed_run(app: &App, who: &str, sid: &str, reason: &str) {
     use webagent_issue_reporting as issues;
-    // #448: an auditor run that stopped only because its model was unreachable is one outage,
+    // #448: an auditor run that stopped only because its model gave no answer is one outage,
     // not a fault per run: every auditor's stop goes to one shared place with no cause, so an
     // outage is one entry and later stops are its occurrences. It is filed here because the
     // provider rule files a short outage nowhere (temporary errors only past 20 an hour).
-    let unreachable = model_unreachable(reason);
-    let place = if unreachable {
-        "build auditors: model unreachable".to_owned()
-    } else {
-        format!("{who}: run failed")
-    };
-    let cause = if unreachable { "" } else { reason };
+    let outage = model_outage(reason);
+    let place = outage.map_or_else(|| format!("{who}: run failed"), str::to_owned);
+    let cause = if outage.is_some() { "" } else { reason };
     let evidence = format!("The {who} chat ended without a result: {reason}");
     let meta = json!({"session_id": sid});
     let found = issues::Detected {
@@ -1121,20 +1125,28 @@ mod owner_tests {
 mod tests {
     use super::{
         auditor_session, card_spec, component_id, later_messages_request, launch_rows,
-        model_family, model_unreachable, pass_text, session_id, verdict_needs_builder,
-        verdict_note,
+        model_family, model_outage, pass_text, session_id, verdict_needs_builder, verdict_note,
     };
     use serde_json::{json, Value};
 
     #[test]
-    fn an_unreachable_model_is_told_apart_from_other_stops() {
-        // #448: these stops share one place with no cause, so one outage is one entry.
-        assert!(model_unreachable(
-            "its run stopped: The model is unreachable"
-        ));
-        assert!(!model_unreachable(
-            "its run stopped: the context window is full"
-        ));
+    fn a_model_outage_is_told_apart_from_other_stops() {
+        // #448, #499: these stops share one place with no cause, so one outage is one entry.
+        assert_eq!(
+            model_outage("its run stopped: The model is unreachable"),
+            Some("build auditors: model unreachable")
+        );
+        assert_eq!(
+            model_outage(
+                "its run failed: The provider's usage limit for this account was reached; \
+                 try again after it resets"
+            ),
+            Some("build auditors: model usage limit reached")
+        );
+        assert_eq!(
+            model_outage("its run stopped: the context window is full"),
+            None
+        );
     }
 
     #[test]

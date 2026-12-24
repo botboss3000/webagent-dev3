@@ -2505,6 +2505,177 @@ async fn a_suspended_owner_refuses_a_members_claimed_run() {
     assert_eq!(run["calls"], json!([]), "{run}");
 }
 
+/// #624: the owner is suspended while a member's run is inside its loop, here during its first
+/// model call. The run stops with the plain notice, and neither the tool that call asked for nor
+/// another model call starts.
+#[tokio::test]
+async fn a_suspended_owner_stops_a_members_run_inside_its_loop() {
+    use crate::access::{AccountStatus, Relationship};
+    use crate::agent_storage::AgentStorageStoreExt;
+    use crate::model_selection::ModelSelectionStoreExt;
+    use model_selection::*;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use webagent_access_host_storage::AccessRepositoryStore;
+    use webagent_accounts_host::AccountsStore;
+    let (_root, mut app) = fixture().await;
+    let account = |name: &'static str| {
+        let app = app.clone();
+        async move {
+            let id = app
+                .store
+                .create_user_account(name, "fixture-only-password-hash")
+                .await
+                .unwrap()["user_id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            app.store
+                .update_account_access(&id, 1, AccountStatus::Active, "free")
+                .await
+                .unwrap();
+            id
+        }
+    };
+    let owner = account("suspended_inside_owner").await;
+    let member = account("suspended_inside_member").await;
+    let agent = "agent-inside";
+    let pool = crate::agent_storage::open_agent_pool(&app.store.root, agent)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES(?,'Inside','','openai_subscription','fixture','active',?,1,0,0)")
+        .bind(agent)
+        .bind(app.store.seal(&json!({"owner_id":owner})).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    app.store.register_agent(agent, &owner).await.unwrap();
+    app.store
+        .set_agent_membership(&owner, agent, Relationship::Owner, 0)
+        .await
+        .unwrap();
+    app.store
+        .assign_agent_membership(&owner, &member, agent, Relationship::Member, true, 0)
+        .await
+        .unwrap();
+    // The owner's own model answers for the agent.
+    app.store
+        .put_model_credential(
+            &owner,
+            "credential:inside",
+            &json!({"access_token":concat!("fixture", "-", "inside"),"expires_at":now()+3600}),
+        )
+        .await
+        .unwrap();
+    let mut catalog = app.store.model_catalog_of(&owner).await.unwrap();
+    let revision = catalog.revision;
+    let id = || "inside".to_owned();
+    catalog.connections.insert(
+        id(),
+        Connection {
+            id: id(),
+            owner_id: owner.clone(),
+            transport: Transport::OpenaiSubscription,
+            credential_ref: "credential:inside".into(),
+            allowed_agents: BTreeSet::from([agent.into()]),
+            revision: 1,
+            revoked: false,
+        },
+    );
+    catalog.entries.insert(
+        id(),
+        ModelEntry {
+            id: id(),
+            owner_id: owner.clone(),
+            connection_id: id(),
+            upstream_model: "fixture".into(),
+            display_name: "fixture".into(),
+            capabilities: BTreeSet::from(["text".into(), "tools".into()]),
+            allowed_agents: BTreeSet::from([agent.into()]),
+            bridge_clients: Vec::new(),
+            bridge_route: None,
+            auto_resume_on_usage_reset: false,
+            revision: 1,
+        },
+    );
+    catalog.agent_models.insert(
+        agent.into(),
+        AgentModels {
+            retired_limits: Default::default(),
+            efforts: BTreeMap::new(),
+            agent_id: agent.into(),
+            owner_id: owner.clone(),
+            entry_ids: vec![id()],
+            revision: 1,
+            roles: BTreeMap::from([(ModelRole::Standard, RoleAssignment::new("inside"))]),
+            mode_models: Default::default(),
+            compaction: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+        },
+    );
+    app.store
+        .save_model_catalog(&catalog, revision)
+        .await
+        .unwrap();
+
+    let model_calls = Arc::new(AtomicUsize::new(0));
+    let (counted, store, suspended) = (model_calls.clone(), app.store.clone(), owner.clone());
+    let mock = Router::new().route(
+        "/responses",
+        axum::routing::post(move || {
+            let (counted, store, owner) = (counted.clone(), store.clone(), suspended.clone());
+            async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let account = store.account_by_id(&owner).await.unwrap().unwrap();
+                let revision = account["access_revision"].as_u64().unwrap();
+                store
+                    .update_account_access(&owner, revision, AccountStatus::Suspended, "free")
+                    .await
+                    .unwrap();
+                let event = json!({"type":"response.completed",
+                    "response":{"status":"completed","output":[{"type":"function_call",
+                        "call_id":"late","name":"load_skill",
+                        "arguments":"{\"skill\":\"file_read\"}"}]}});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {event}\n\n"),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock).await.unwrap();
+    });
+    app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(&member).await.unwrap();
+    let Json(session) = create_session(
+        State(caller.clone()),
+        Json(json!({"client_request_id":uuid(),"agent_id":agent})),
+    )
+    .await
+    .unwrap();
+    let run = queued(&caller, session["id"].as_str().unwrap()).await;
+    running(&caller, &run, "inside").await;
+    execute_run(
+        caller.clone(),
+        run.clone(),
+        "inside".into(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let run = caller.run(&run).await.unwrap();
+    assert_eq!(model_calls.load(Ordering::SeqCst), 1, "{run}");
+    assert_eq!(run["status"], "stopped", "{run}");
+    assert_eq!(run["error"], "This agent is not available right now");
+    server.abort();
+}
+
 /// #432: a member's run is queued (not yet claimed) on an agent owned by an ordinary account
 /// when the owner is suspended; the loop's dispatch pass refuses to start it and ends it
 /// "stopped" with the plain "agent not available" notice (not "failed"), giving back its
