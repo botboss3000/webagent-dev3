@@ -7,6 +7,10 @@
 /* A row with hover turned off keeps its background unchanged in either theme. */
 .cfr-row.cfr-no-hover:hover,
 body.light-mode .cfr-row.cfr-no-hover:hover { background: transparent; }
+/* A setting's title wraps instead of ending in dots (#570). It keeps room for a word or two: a control too wide
+   to stand beside that drops to its own line. */
+.cfr-row .ac-ability-name { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.cfr-row:not(.cfr-stacked) .ac-ability-name { flex-basis: 8em; min-width: min(8em, 100%); }
 .cfr-stacked { flex-direction: column; align-items: stretch; gap: 8px; }
 .cfr-stacked > .cfr-label { display: block; }
 .cfr-stacked > .cfr-field { width: 100%; min-width: 0; }

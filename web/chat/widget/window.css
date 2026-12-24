@@ -8,8 +8,10 @@ body>.wa-chat-window,body>.wa-chat-launcher{z-index:10000}
 /* The app's own corner chat (web/shell/site-chat.js) shares its corner with the chat column's composer:
    a bottom launcher stands above it, and above the row of progress or suggestions over it, so Send,
    the microphone and the suggestions stay reachable. A dragged launcher keeps the place it was
-   dragged to (inline top/left). */
-body>.wa-chat-launcher:not([data-position^=top]){bottom:120px}
+   dragged to (inline top/left).
+   A page's Save bar can be taller than that on a phone: the launcher then stands above the bar, whose
+   height components/save-shelf/save-shelf.js keeps in --save-shelf-room. */
+body>.wa-chat-launcher:not([data-position^=top]){bottom:max(120px,calc(var(--save-shelf-room,0px) + 16px))}
 /* While a chat composer outside the corner chat holds a draft, its text can grow under the launcher: hide the launcher
    until the draft is sent or cleared (:placeholder-shown needs the input's placeholder). */
 body:has(.composer-input[placeholder]:not(:placeholder-shown):not(.site-chat-panel *))>.wa-chat-launcher{visibility:hidden}

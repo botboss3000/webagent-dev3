@@ -44,10 +44,12 @@ button.xl-icon:active { transform: scale(.9); }
 .xl-icon[data-status="failed"] { color: var(--danger); }
 .xl-icon.is-changed svg { animation: xl-swap .25s cubic-bezier(.2,.65,.3,.9); }
 
-/* Expand/collapse: a grid row from 0fr to 1fr animates to the content's own height. */
+/* Expand/collapse: a grid row from 0fr to 1fr animates to the content's own height. The content is cut with
+   clip, not hidden: a hidden box still scrolls to reach a focused button and slides back while the row grows,
+   so a press on that button missed it (#556). */
 .xl-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .25s cubic-bezier(.2,.65,.3,.9), opacity .2s; }
 .xl-collapse[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
-.xl-collapse > * { min-height: 0; overflow: hidden; }
+.xl-collapse > * { min-height: 0; overflow: clip; }
 .xl-collapse[data-open="false"] > * { visibility: hidden; transition: visibility 0s .25s; }
 
 .xl-body { position: relative; padding: 0 4px 6px 0; }

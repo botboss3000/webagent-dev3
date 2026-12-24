@@ -24,6 +24,15 @@ function guardLeaving(host, prompt, pending) {
   return stop;
 }
 
+// How tall the shelf on screen is, for the app's round chat button, which stands above it
+// (chat/widget/window.css). A shelf on a hidden page measures 0, so the tallest one is the visible one.
+const heights = new Map();
+const publishRoom = () => document.documentElement.style.setProperty('--save-shelf-room', Math.max(0, ...heights.values()) + 'px');
+const room = new ResizeObserver((entries) => {
+  for (const {target} of entries) { if (target.isConnected) heights.set(target, target.offsetHeight); else heights.delete(target); }
+  publishRoom();
+});
+
 /** Mounts the shelf at the end of `host`. `onSave` and `onReset` return promises. */
 export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page has unsaved changes. Leave it?'}) {
   const el = document.createElement('section');
@@ -45,6 +54,7 @@ export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page 
   bar.append(levelBox, count, reset, save);
   el.append(list, problems, result, bar);
   host.append(el);
+  room.observe(el);
   let changes = [], blocked = [], busy = false, armTimer = null;
   // A null `leavePrompt` (the gallery specimen) skips the leaving guard.
   const stopGuard = leavePrompt ? guardLeaving(host, leavePrompt, () => changes.length > 0) : () => {};
@@ -124,6 +134,6 @@ export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page 
       }
       paint();
     },
-    destroy() { clearTimeout(armTimer); clearTimeout(leaveTimer); stopGuard(); el.remove(); },
+    destroy() { clearTimeout(armTimer); clearTimeout(leaveTimer); stopGuard(); room.unobserve(el); heights.delete(el); publishRoom(); el.remove(); },
   };
 }

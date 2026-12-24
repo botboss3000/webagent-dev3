@@ -28,7 +28,7 @@ try{
    const host=document.querySelector('#host'),box=document.createElement('div');host.append(box);
    const names={operator:{name:'Operator'},member:{name:'Member'},visitor:{name:'Visitor'}},order=['operator','member','visitor'];
    const models={big:'Big model',small:'Small model',voice:'Voice model'};
-   window.calls=[];let revision=0,overlay={};
+   window.dropShelf=()=>shelf.destroy();window.calls=[];let revision=0,overlay={};
    const request=async(url,method='GET',body)=>{if(method==='PATCH'){calls.push(structuredClone(body));overlay=body.patch;revision++;}return {overlay:structuredClone(overlay),revision};};
    let shelf=null;
    const levels=createModelLevels(box,{request,agentId:'one',order,names,modes:[['plan','Plan']],changed:()=>shelf.set({changes:levels.changes()}),
@@ -50,9 +50,26 @@ try{
   assert.equal(await choice('big').isDisabled(),true,'a level never has more than the one above');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
   assert.match(await page.locator('.save-shelf-count').textContent(),/1 unsaved change/);
+  // The app's round chat button stands above the Save bar, not over its level picker (#630).
+  const clear=()=>page.evaluate(()=>{
+   const a=document.querySelector('.wa-chat-launcher').getBoundingClientRect(),b=document.querySelector('.save-shelf').getBoundingClientRect();
+   return {launcher:a.bottom,shelf:b.top,fromBottom:innerHeight-a.bottom,ok:a.bottom<=innerHeight-b.height,height:b.height};
+  });
+  await page.addStyleTag({url:'/web/chat/widget/window.css'});
+  await page.evaluate(()=>{const el=document.createElement('div');el.className='wa-chat-launcher';el.dataset.position='bottom-right';el.style.position='fixed';el.innerHTML='<button class="wa-launcher-main"></button>';document.body.append(el);});
+  await page.locator('.save-shelf-count').click();
+  await page.waitForFunction(()=>!document.querySelector('.save-shelf-list').hidden);
+  await page.waitForTimeout(100);
+  const stands=await clear();
+  assert.equal(stands.ok,true,'the button clears the Save bar: '+JSON.stringify(stands));
+  assert.ok(stands.fromBottom>=119.5,'never lower than its usual place');
+  await page.locator('.save-shelf-count').click();
   await page.locator('.save-shelf').getByRole('button',{name:'Save',exact:true}).click();
   await page.waitForFunction(()=>calls.length===1&&document.querySelector('.save-shelf-count').hidden);
   assert.deepEqual(await page.evaluate(()=>calls[0]),{patch:{levels:{member:{entry_ids:['small']}}},expected_revision:0});
+  // Leaving the page takes the bar away and the round button goes back to its usual place.
+  await page.evaluate(()=>dropShelf());
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.wa-chat-launcher')).bottom),'120px');
   assert.deepEqual(errors,[]);
  }
 }finally{await browser?.close();server.close();}

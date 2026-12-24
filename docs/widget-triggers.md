@@ -134,7 +134,8 @@ or dark on its window and chat (`data-theme-mode`, which `web/shell/tokens.css` 
 base as in the website widget; the column keeps the address bar, the chat toggle and the
 screen-wake control. Its closed launcher stands 120 px above the bottom edge (a bottom position;
 `body>.wa-chat-launcher` in `web/chat/widget/window.css`) so it never covers the chat column's
-Send and microphone buttons; a launcher the user dragged keeps its place. While a chat composer
+Send and microphone buttons, and higher while a page's Save bar is taller than that (`--save-shelf-room`);
+a launcher the user dragged keeps its place. While a chat composer
 outside the corner chat holds a draft, the launcher is hidden, so a growing draft never runs under it. A run that ends while the window is closed rings the launcher as above.
 
 Two chats on one page keep their own state: the composer's mounted profile and controls live on

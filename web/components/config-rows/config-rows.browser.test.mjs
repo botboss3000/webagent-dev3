@@ -26,6 +26,7 @@ try{
   // Rows that save as you go: a resolved save keeps the value, a failed one reverts and says why.
   const saved=await page.evaluate(async()=>{
    const rows=await import('/web/components/config-rows/config-rows.js');
+   window.rowsModule=rows;
    const host=document.getElementById('host');const list=rows.createConfigList(host,{label:'Fixture'});
    window.saves=[];window.failNext=false;
    const onSave=key=>async value=>{await new Promise(r=>setTimeout(r,20));if(window.failNext){window.failNext=false;throw Error('Server said no');}saves.push([key,value]);};
@@ -60,6 +61,26 @@ try{
   assert.deepEqual(await page.evaluate(()=>saves.at(-1)),['prompt','abcdefghijkl'],'typing stops at maxLength');
   assert.equal(await page.locator('.rte-count').textContent(),'12 / 12');
   assert.equal(await page.locator('.rte-doc[aria-label="Skill"]').getAttribute('contenteditable'),'false');
+
+  // A long title wraps beside its control and is never cut off (#570).
+  const title=await page.evaluate(()=>{
+   const host=document.getElementById('host');host.replaceChildren();
+   const {row}=(window.rowsModule.createToggleRow)(window.rowsModule.createConfigList(host),{title:'Also review staff (owner and members added by hand)',hint:'Hint'});
+   const name=row.querySelector('.ac-ability-name'),box=name.getBoundingClientRect(),control=row.querySelector('.conn-toggle-wrap').getBoundingClientRect();
+   return {cut:name.scrollWidth>name.clientWidth,dots:getComputedStyle(name).whiteSpace,right:box.right,control:control.left,controlRight:control.right,top:control.top,bottom:box.bottom};
+  });
+  assert.equal(title.cut,false,'the title is not cut');assert.equal(title.dots,'normal');
+  assert.ok(title.right<=title.control+1&&title.controlRight<=(touch?390:1200)&&title.top<title.bottom,'the control stays on the title line: '+JSON.stringify(title));
+
+  // A control too wide to stand beside the title drops below it; the title is never squeezed to a few letters.
+  await page.setViewportSize({width:touch?440:460,height:844});
+  const beside=await page.evaluate(()=>{
+   const host=document.getElementById('host');host.replaceChildren();
+   const {row}=rowsModule.createSelectRow(rowsModule.createConfigList(host),{title:'Chat style template',options:[['a','A long option name that makes the dropdown very wide here'],['b','B']],value:'a'});
+   const name=row.querySelector('.ac-ability-name');return {width:name.getBoundingClientRect().width,height:name.getBoundingClientRect().height};
+  });
+  assert.ok(beside.width>=100&&beside.height<=40,'the title keeps its room: '+JSON.stringify(beside));
+  await page.setViewportSize(touch?{width:390,height:844}:{width:1200,height:900});
 
   // Dropdown type-ahead: one letter pressed quickly steps through its matches; different letters form a prefix.
   await page.evaluate(async()=>{

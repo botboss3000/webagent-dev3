@@ -29,7 +29,7 @@ try{
     {id:b,guest:'Guest 3f9a2c',title:'Refund',messages:2,bytes:1024,archived_at:1797900000,delete_after:1829436000,last_at:1797890000},
     {id:c,guest:'Guest 77d0e1',title:'',messages:1,bytes:900,archived_at:1797800000,delete_after:1829336000,last_at:null}]};
    const request=async(url,method='GET',body)=>{
-    if(url==='/guest-archives?agent_id=one')return {archives:fixture.archives.filter(item=>!fixture.deleted.includes(item.id)),used_bytes:3972,space_bytes:107374182,keep_days:365,skipped:{chats:2,since:1797000000}};
+    if(url==='/guest-archives?agent_id=one')return {archives:fixture.archives.filter(item=>!fixture.deleted.includes(item.id)),used_bytes:fixture.deleted.length===3?0:3972,space_bytes:107374182,keep_days:365,skipped:{chats:2,since:1797000000}};
     if(url==='/guest-archives/'+a+'?offset=0')return {total:2,offset:0,omitted:0,messages:[
      {role:'user',text:'<img src=x onerror="window.hacked=1">When are you open?',at:1797980000,attachments:[{name:'map.png',type:'image/png',size:4096,kept:false}]},
      {role:'assistant',text:'From 9 to 5.',at:1797980010}]};
@@ -70,6 +70,10 @@ try{
   await page.locator('.ga-group').nth(1).waitFor({state:'detached'});
   assert.deepEqual(await page.evaluate(()=>fixture.deleted),['c'.repeat(64)]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  // Nothing stored reads as 0 KB (#609).
+  assert.match(await page.locator('.ga-usage').textContent(),/^Archives use 4 KB of /);
+  await page.evaluate(()=>{fixture.deleted=fixture.archives.map(item=>item.id);return remount();});
+  assert.match(await page.locator('.ga-usage').textContent(),/^Archives use 0 KB of /);
   assert.deepEqual(errors,[]);await context.close();
  }
  console.log('Guest archive: grouped by guest, space warning, download link, text-only Open, two-press Delete, touch and desktop widths.');
