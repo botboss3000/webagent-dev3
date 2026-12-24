@@ -11,6 +11,7 @@ import collections
 import concurrent.futures
 import contextlib
 import hashlib
+import heapq
 import fcntl
 import functools
 import gc
@@ -890,6 +891,8 @@ STEP_FAULT_ATTEMPTS = 3
 RESOURCE_REPEATABLE = {"identity", "stats", "memory_policy", "retention_status", "cpu"}
 # How often a check whose compile or tests never got their turn is queued again before it ends as not run (#567).
 ADMISSION_REQUEUES = 3
+# How often a running test phase's open files are counted (open_files).
+OPEN_FILES_SECONDS = 5
 STEP_FAULT_PAUSE_SECONDS = 10
 # Where a parked release rejoins the queue once its audit decides: "next" before other queued work, "end" after it.
 RESUME_POSITION = "next"
@@ -977,6 +980,7 @@ class CommandObservation:
         self.started = clock()
         self.started_at = wall()
         self.last_flush = -float("inf")
+        self.files_read, self.files_peak = -float("inf"), None
         self.last_output = None
         self.last_progress = None
         self.sequence = job.get("execution_observation", {}).get("next_cursor", 0)
@@ -1060,7 +1064,11 @@ class CommandObservation:
         sample = row.get("metrics", {})
         safe_metrics = {k: sample.get(k) for k in ("cpu_percent", "cpu_usec", "cpu_throttled_usec", "cpu_throttled_periods", "cpu_periods", "memory", "memory_max", "peak_memory", "oom_events", "oom_kills", "io_read_bytes", "io_write_bytes", "sampled_at", "sample_interval_seconds")}
         active = None if not self.active else {"name": self.active["name"], "started_at": self.active["started_at"], "observed_seconds": round(max(0, now - self.active["started"]), 3)}
+        if self.scope.get("phase") == "test" and not final and now - self.files_read >= OPEN_FILES_SECONDS:
+            self.files_read = now
+            self.files_peak = max(self.files_peak or 0, open_files(row.get("container_id"), CONFIG.get("instance")) or 0) or None
         value = {"version": 1, **self.scope, "state": state, "outcome": outcome,
+                 **({"open_files_peak": self.files_peak} if self.files_peak else {}),
                  "process_id": self.pid, "container_id": row.get("container_id"),
                  "started_at": self.started_at, "heartbeat_at": self.wall(),
                  "elapsed_seconds": round(now - self.started, 3), "paused_seconds": round(paused, 3),
@@ -1082,6 +1090,25 @@ class CommandObservation:
             self.runner.job_context.last_observation = value
         # After leaving observation_lock (the broker lock): the progress save takes it only for its snapshot.
         getattr(self.runner, "resource_progress", lambda _: None)(self.job)
+
+
+def open_files(container_id, instance, cgroups="/sys/fs/cgroup", proc="/proc"):
+    """The most files one process of a build container holds open now; None when that cannot be read. Only the numbers of
+    /proc/PID/fd are counted, never read."""
+    if not re.fullmatch(r"[a-f0-9]{64}", str(container_id or "")):
+        return None
+    slices = Path(cgroups, "webagent.slice", "webagent-build.slice", "webagent-build-" + str(instance) + ".slice")
+    try:
+        processes = (slices / ("docker-" + container_id + ".scope") / "cgroup.procs").read_text().split()
+    except OSError:
+        return None
+    most = None
+    for process in processes:
+        try:
+            most = max(most or 0, len(os.listdir(os.path.join(proc, process, "fd"))))
+        except OSError:  # it ended, or is not readable
+            continue
+    return most
 
 
 def empty_filters_only(check):
@@ -2560,18 +2587,30 @@ def unittest_failures(text):
     return sorted(set(found))
 
 # Runs unittest with a time limit per test: faulthandler's own thread ends the process even when a test blocks
-# or ignores signals, and the last WATCHDOG-START line names the test that hung.
+# or ignores signals, and the last WATCHDOG-START line names the test that hung (a WATCHDOG-FAIL line each that
+# failed before it). Every marker starts a new line: a test may print text without an end. Passed tests print only that line, and
+# the skipped tests are named at the very end: the kept log is cut from its start (MAX_LOG), and 3,300 verbose tests had
+# nearly filled it (12-24).
 PYTHON_TEST_WATCHDOG=("import faulthandler,sys,unittest\n"
-    "limit=float(sys.argv[1])\n"
+    "limit=float(sys.argv[1]);skipped=[]\n"
     "class Result(unittest.TextTestResult):\n"
     "    def startTest(self,test):\n"
-    "        print('WATCHDOG-START '+test.id(),file=sys.stderr,flush=True)\n"
+    "        print('\\nWATCHDOG-START '+test.id(),file=sys.stderr,flush=True)\n"
     "        faulthandler.dump_traceback_later(limit,exit=True);super().startTest(test)\n"
     "    def addSkip(self,test,reason):\n"
-    "        super().addSkip(test,reason);print('WATCHDOG-SKIP '+test.id(),file=sys.stderr,flush=True)\n"
+    "        super().addSkip(test,reason);skipped.append(test.id()+'\\t'+' '.join(str(reason).split()))\n"
+    "    def failed(self,test):print('\\nWATCHDOG-FAIL '+test.id(),file=sys.stderr,flush=True)\n"
+    "    def addFailure(self,test,err):super().addFailure(test,err);self.failed(test)\n"
+    "    def addError(self,test,err):super().addError(test,err);self.failed(test)\n"
+    "    def addSubTest(self,test,subtest,err):\n"
+    "        super().addSubTest(test,subtest,err)\n"
+    "        if err is not None:self.failed(subtest)\n"
+    "    def printErrors(self):self.stream.write('\\n');super().printErrors()\n"
     "    def stopTest(self,test):\n"
     "        faulthandler.cancel_dump_traceback_later();super().stopTest(test)\n"
-    "unittest.main(module=None,argv=['unittest',*sys.argv[2:]],testRunner=unittest.TextTestRunner(resultclass=Result,verbosity=2))\n")
+    "try:unittest.main(module=None,argv=['unittest',*sys.argv[2:]],testRunner=unittest.TextTestRunner(resultclass=Result,verbosity=0))\n"
+    "finally:\n"
+    "    for row in skipped:print('WATCHDOG-SKIP '+row,file=sys.stderr,flush=True)\n")
 PYTHON_TEST_LIMIT=60
 
 # The test the watchdog stopped: the last one started before faulthandler's timeout dump.
@@ -2604,10 +2643,14 @@ def gate_inputs(files,recipe):
     how=json.dumps([list(recipe),GATE_LEFT_OUT,GATE_KEPT,PYTHON_TEST_WATCHDOG,PYTHON_TEST_LIMIT])
     return {"recipe":hashlib.sha256(how.encode()).hexdigest(),**{top:entry.hexdigest()for top,entry in parts.items()}}
 
+def skipped_tests(text):
+    """(name, reason) of every test a run names as skipped."""
+    return [(name,reason or "skipped")for name,_tab,reason in(row.partition("\t")for row in re.findall(r"^WATCHDOG-SKIP (.+)$",text,re.M))]
+
 def skipped_test_ids(text):
     """The tests a run skipped, as names unittest can run: a skipped class or module by its own name. None when the output
     does not name them all (a run the watchdog ended, or output cut to its last part), by unittest's own count."""
-    found=set();names=re.findall(r"^WATCHDOG-SKIP (.+)$",text,re.M)
+    found=set();names=[name for name,_reason in skipped_tests(text)]
     end=re.findall(r"^Ran \d+ tests? in [^\n]*\n+(?:OK|FAILED|NO TESTS RAN)\b([^\n]*)",text,re.M)
     if len(end)!=1:return None
     count=re.search(r"\bskipped=(\d+)",end[0])
@@ -2969,9 +3012,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     if time.monotonic() > deadline+paused:
                         error=TimeoutError("fixed build task timeout")
                         error.log=""if private_raw else scrub(bytes(output).decode("utf-8","replace"),self.secrets)
-                        # Name the last test started: Rust `test name ... ` or unittest -v `test_x (mod.Class.test_x) ... `.
+                        # Name the last test started: Rust `test name ... `, unittest -v `test_x (mod.Class.test_x) ... `
+                        # or a gate test's `WATCHDOG-START mod.Class.test_x`.
                         # Page tests: node's `\u2714 name (1.2ms)`, printed when a test finishes.
-                        last=[a or b or c for a,b,c in re.findall(r"(?m)^(?:test (\S+) \.\.\. |test\w* \((\S+?)\) \.\.\. |[\u2714\u2716] (.{1,256}) \([0-9.]+ms\)$)",error.log[-MAX_LOG:])]
+                        last=[next(filter(None,names))for names in re.findall(r"(?m)^(?:test (\S+) \.\.\. |test\w* \((\S+?)\) \.\.\. |WATCHDOG-START (\S+)$|[\u2714\u2716] (.{1,256}) \([0-9.]+ms\)$)",error.log[-MAX_LOG:])]
                         hint=("; use check=test with test_filter for a focused test, or finish to run the full release suite"
                               if job and job.get("operation")=="check" and job.get("check_task")=="test"
                               and not job.get("test_filter") else "")
@@ -4024,6 +4068,24 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             # --only commits these paths from the working tree and leaves any other staged work untouched.
             self.command([*git, "commit", "-q", "--only", "-m", "Live config edit: " + shown, "--", *paths], timeout=120)
             return self.command([*git, "rev-parse", "HEAD"], timeout=30).strip()
+
+    def unstage_cut_commit(self, released):
+        """A closeout cut off between its git add and its commit leaves its files staged, and every later one refuses to
+        commit beside them. Take them out of the index again, only when all that is staged are this release's own files
+        ({path: bytes, None for a deletion}) with exactly its bytes; anything else is another writer's and stays."""
+        with getattr(self, "git_lock", contextlib.nullcontext()):
+            def git(*args):
+                return subprocess.run(["git", "-C", CONFIG["checkout_root"], *args], capture_output=True, timeout=60,
+                                      env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": CONFIG["service_home"], "LANG": "C.UTF-8"})
+            listed = git("diff", "--cached", "--name-only", "--no-renames", "-z")
+            staged = [os.fsdecode(p) for p in listed.stdout.split(b"\0") if p]
+            if listed.returncode or not staged or not set(staged) <= set(released):
+                return False
+            for path in staged:
+                shown = git("show", ":" + path)
+                if (None if shown.returncode else shown.stdout) != released[path]:
+                    return False
+            return git("reset", "-q", "--", *staged).returncode == 0
 
     def commit_release(self, paths, message):
         """Commit exactly a completed rebuild's released checkout paths; never another writer's staged work."""
@@ -5123,6 +5185,15 @@ def job_class(job):
             + ("/early-confined" if early else ""))
 
 
+def usual_seconds(jobs, like):
+    """(p50, p90) wall seconds of the 30 newest completed jobs of the same operation (and kind of check); None under 5."""
+    kind = (like.get("operation"), like.get("check_task"))
+    done = [j for j in jobs if j.get("status") == "completed" and j.get("started_at") and j.get("finished_at")
+            and (j.get("operation"), j.get("check_task")) == kind]
+    walls = sorted(j["finished_at"] - j["started_at"] for j in heapq.nlargest(30, done, key=lambda j: j["finished_at"]))
+    return tuple(walls[round(q * (len(walls) - 1))] for q in (.5, .9)) if len(walls) >= 5 else None
+
+
 def stage_baselines(jobs):
     """p50/p90/p95 seconds per stage and wall per class, from completed receipts with step timestamps.
 
@@ -5296,7 +5367,7 @@ def job_progress(job, baselines, now):
         blocker = f" behind job {str(owners[0].get('job_id'))[:8]} (a check), {round(lease.get('elapsed_seconds') or 0)} s so far"
     if lease.get("reason") == "waiting_in_line" and owners:
         blocker = (f", in line behind job {str(owners[0].get('job_id'))[:8]} ({owners[0].get('task_id') or 'no task'}), "
-                   + ("a release" if owners[0].get("first_because") == "release" else "which has waited longer")
+                   + ({"release": "a release", "stopped before": "which was stopped for a release before"}.get(owners[0].get("first_because"), "which has waited longer"))
                    + (f", and {len(owners) - 1} more" if len(owners) > 1 else ""))
     verdict = (("waiting for compile slot" + blocker) if lease.get("state") == "waiting" and slot
                else f"waiting for {'the sidekick' if lease.get('resource') == 'sidekick' else lease.get('resource') or 'a shared resource'}{blocker}" if lease.get("state") == "waiting"
@@ -5984,6 +6055,8 @@ class Broker:
                 try:self.resources.reconcile_stopped(job)
                 except Exception as error:broker_log(f"job {job['job_id']} orphan phase cleanup deferred: {type(error).__name__}")
         self.log_event("broker_restart",detail={"jobs":len(self.jobs),"queued":sum(j.get("status")=="queued"for j in self.jobs.values())})
+        # Before anything below can free their claims (scheduler.settle).
+        self._closeouts_cut_off = self.unfinished_closeouts() if recover else []
         if recover:
             adopted = sorted((job for job in self.jobs.values()
                               if job.get("operator_adopted_at")),
@@ -6037,7 +6110,7 @@ class Broker:
                     # the requeued check's own admission (issue 325).
                     self.resources.release_dead(job["job_id"], "Check requeued after a broker restart; its containers were removed")
                     # requeued_after_restart: it may still hold the sidekick from its first run (executor.free_own_hold).
-                    job.update(status="queued", phase="queued_check", reason="broker restarted; check queued again", requeued_after_restart=True)
+                    job.update(status="queued", phase="queued_check", reason="broker restarted; check queued again", requeued_after_restart=True, requeued_at=time.time())
                     self._save(job)
                     continue
                 if (job["status"] == "running" and job.get("phase") == "batched_waiting"
@@ -9326,6 +9399,27 @@ class Broker:
         if state.get("drained")and drain and job.get("task_id")!=drain:
             return "held by the broker install of task "+str(drain)+": starts by itself once the install ends"
         return self._stopped_check_held(job)
+    def _install_wait_fits(self,job):
+        """Whether this queued release may start although an install holds new starts, as the record kept on the job, else
+        None. The install waits for the running jobs anyway: ONE page or plugin release per install starts beside them,
+        the first of the queue only, when its usual slow time (p90) ends before the longest running job's usual one
+        (p50) and before the install stops looking for a gap. Unknown times (under 5 finished jobs of a kind) count as
+        no. Never beside another install that is not released yet. The drain that follows waits for it, so it never runs
+        while the broker is swapped."""
+        state=self._maintenance();since=float(state.get("since")or 0)
+        if job.get("operation")not in HOT_OPERATIONS or self._install_owner_times():return None
+        mark={"install":state.get("task_id"),"since":since}
+        if job.get("sync_resume")or job.get("install_wait_refused")==mark:return None  # resumed after a decision: as before
+        if any(j is not job and mark.items()<=(j.get("install_wait_start")or{}).items()for j in self.jobs.values()):return None
+        queued=[j for j in self.jobs.values()if j.get("isolated")and j.get("status")=="queued"
+                and j.get("operation")!="check"and j.get("task_id")!=mark["install"]]
+        if not queued or min(queued,key=lambda j:self._start_order(j,()))is not job:return None
+        now=time.time();own=usual_seconds(self.jobs.values(),job)
+        left=[usual[0]-(now-j["started_at"])for j in self.jobs.values()if j.get("status")=="running"and j.get("started_at")
+              and(usual:=usual_seconds(self.jobs.values(),j))]
+        if not own or not left:return None
+        left=min(max(left),since+60*int(CONFIG.get("scheduler",{}).get("park_after_minutes")or 15)-now)
+        return {**mark,"usual_seconds":round(own[1]),"wait_left_seconds":round(left)}if own[1]<left else None
     def _release_held(self,job,owners=None):
         """Why a queued release must not start yet, else None (12-21): a pending install's hold, or another task's broker
         install that is live and uncommitted - its own release publishes first (page and plugin releases too), while
@@ -9334,7 +9428,7 @@ class Broker:
         stacked installs' releases wait for each other and stopped the whole queue (12-23)."""
         task=job.get("task_id") or next((v["task_id"] for v in self.work.values() if v.get("job_id")==job["job_id"]),None)
         hold=self._install_hold()
-        if hold is not None and task!=hold:
+        if hold is not None and task!=hold and self._install_wait_fits(job) is None:
             return "broker install pending (task "+str(hold)+"): new releases wait so the install finds a gap"
         grace=float(CONFIG.get("scheduler",{}).get("install_release_grace_seconds",300))
         for owner,at in (self._install_owner_times() if owners is None else owners):
@@ -9426,10 +9520,18 @@ class Broker:
                 root = self.work_dir / "trees" / key
                 if not item or item.get("mode") != "isolated" or item.get("status") != "open" or not root.is_dir():
                     reason = lost + " and its task is no longer open; nothing ran"
+                elif job.get("draft_conflict"):
+                    reason = lost + " and " + job["draft_conflict"] + "; nothing ran, run the check again"
                 else:
                     blob = release.snapshot(root, TASK_CONTEXT, context_digest)
-                    if context_digest(blob)[0] != job.get("inputs_sha256"):
-                        reason = lost + " and the task changed since; nothing ran, run the check again"
+                    digest = context_digest(blob)[0]
+                    if digest != job.get("inputs_sha256"):
+                        moves = self._moved_by_broker(item, job.get("inputs_sha256"), digest)
+                        if moves:
+                            job.setdefault("moved_inputs", []).extend(moves)
+                            job["inputs_sha256"] = digest
+                        else:
+                            reason = lost + " and the task changed since; nothing ran, run the check again"
         except Exception as error:
             reason = lost + " and it could not be rebuilt (%s); nothing ran, run the check again" % scrub(str(error), self.runner.secrets)[:200]
         if reason:
@@ -9449,6 +9551,18 @@ class Broker:
         self.check_runs[job["job_id"]] = (job, item, root, blob, job["inputs_sha256"], task, timeout, event)
         self._save(job)
         return True
+
+    @staticmethod
+    def _moved_by_broker(item, before, after):
+        """The clean re-merges that alone took the draft from one digest to the other; [] when anything else changed it,
+        such as an edit by its owner (12-24: check cb365f98, stopped by a release, was cancelled as "task changed" though
+        only the broker had moved its draft onto the next release)."""
+        path = []
+        for move in item.get("broker_moves") or []:
+            if move.get("from") == before:
+                path.append(dict(move))
+                before = move.get("to")
+        return path if path and before == after else []
 
     def mark_abandoned(self, item):
         """Mark a task abandoned and take it out of the broker install queue at once, so the next install's turn
@@ -10221,6 +10335,18 @@ class Broker:
                 else:
                     candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True, checkout=checkout)
                     candidate, changed = self._docs_index_candidate(candidate, changed)
+                if (install := self._install_hold()) not in (None, task_id):
+                    # Its changed files are known only now: one with broker or test files (it runs the broker's own tests)
+                    # waits as before. Marked before it can stop for a decision, which the install waits for too.
+                    fits = None if any(p.startswith(("v3/build-service/", "v3/tests/")) for p in changed) else self._install_wait_fits(job)
+                    if fits is None:
+                        # Remembered for this install, so its candidate is not prepared again at every queue pass.
+                        job["install_wait_refused"] = {"install": install, "since": float(self._maintenance().get("since") or 0)}
+                        if resuming:
+                            job["sync_resume"] = True  # taken off above: it still resumes from its own candidate
+                        self._waiting(job, "broker install pending (task " + str(install) + "): new releases wait so the install finds a gap")
+                        continue
+                    job["install_wait_start"] = fits
                 if not self._sync_job(job, live, candidate, changed, report=ready and ready["report"]):
                     continue
                 members = [self.jobs[jid] for jid in job.get("batch_members", ())] if resuming else []
@@ -10500,8 +10626,7 @@ class Broker:
         whole_text = finished(run(candidate, whole)) if whole else ""
         output = "\n".join(parts)
         failed = sorted({*narrow_failed, *failures(whole_text)})
-        skipped = re.findall(r"^(\S+) \.\.\. skipped '?(.*?)'?$", output, re.M)
-        skipped_tests = [{"name": name, "reason": reason or "skipped"} for name, reason in skipped]
+        skipped = [{"name": name, "reason": reason} for name, reason in skipped_tests(output)]
         ran = [sum(int(n) for part in parts for n in re.findall(r"^Ran (\d+) tests?", part, re.M)[-1:])] if re.search(r"^Ran \d+ tests?", output, re.M) else []
         known = []
         if failures(whole_text):
@@ -10512,14 +10637,14 @@ class Broker:
         blocks = unittest_failure_blocks(output)
         job["python_test_result"] = {"status": "failed" if new else "passed", "tests": targets, "ran": int(ran[-1]) if ran else 0,
                                      "new_failures": new, "failing_on_published_too": known,
-                                     "skipped_tests": skipped_tests,
+                                     "skipped_tests": skipped,
                                      "published_failure_errors": {n: blocks[n][-300:] for n in known if n in blocks}}
         if record and not failed:
             # Only a run without any failure: a failure excused by the published source depends on that source too.
             job["python_gate_proof"] = {"inputs": gate_inputs(release.entries(candidate, context_digest), argv("TREE", ())),
                                         "files": narrow, "whole": whole}
         summary = "Python tests: ran %s; %d new failure(s)%s%s" % (ran[-1] if ran else "?", len(new),
-                  "; skipped %d" % len(skipped_tests) if skipped_tests else "",
+                  "; skipped %d" % len(skipped) if skipped else "",
                   "; also failing on published source (not caused by this task): " + ", ".join(known) if known else "")
         if new:
             alone = sorted(set(narrow_failed) - set(failures(whole_text)))
@@ -11426,8 +11551,9 @@ class Broker:
     def _preempt_checks(self, job_ids, release_job, trigger=None, recheck=None):
         """Stop running checks so a waiting release phase gets their memory (README "Release priority"): each is
         marked preempt_requeue and its stop event set; _execute_check then queues it again (it starts again from
-        its draft when headroom allows) instead of ending it cancelled. Called without the resource lock."""
-        notes = []
+        its draft when headroom allows) instead of ending it cancelled. Called without the resource lock. Returns
+        the checks stopped now: none when memory was no longer low, or when they were stopping already."""
+        notes, stopped = [], []
         with self.lock:
             if callable(recheck):
                 # The reading may be seconds old by the time the broker lock is ours: act on a fresh one.
@@ -11435,7 +11561,7 @@ class Broker:
                 if fresh is None:
                     broker_log("pre-emption for release " + release_job["job_id"][:8] + " dropped: memory no longer low "
                                "when it would take effect (decided on: " + preempt_trigger_line(trigger) + ")")
-                    return
+                    return []
                 trigger = {**fresh, "decided": dict(trigger or {})}
             for job_id in job_ids:
                 job = self.jobs.get(job_id)
@@ -11446,6 +11572,7 @@ class Broker:
                                           "trigger": dict(trigger or {"rule": "unrecorded"})}
                 self._save(job)
                 self.job_cancellations.setdefault(job_id, threading.Event()).set()
+                stopped.append(job_id)
                 if job.get("task_id"):
                     notes.append((job["task_id"], "Your check %s was stopped so release %s (task %s) could start its "
                                   "build (release priority: a release never waits for a check's memory); it is queued "
@@ -11459,6 +11586,7 @@ class Broker:
                                            "text": text[:1000]})
             except Exception:  # noqa: BLE001 - a note is information; the requeue stands
                 pass
+        return stopped
 
     def _merge_session(self, job):
         """The owning chat a release counts against for the per-session limit of one merged build."""
@@ -13109,6 +13237,8 @@ class Broker:
     def _merge_close(self, members):
         """Per-member closeout in queue order: each commits only its own paths and releases its own claims."""
         for member in members:
+            if self.stopping:
+                return  # the next start finishes the rest (unfinished_closeouts)
             if self._closes_itself(member):
                 self._rebuild_closeout(member)
 
@@ -13530,6 +13660,7 @@ class Broker:
                 # #451/#474: the merged draft's digest, computed here so the lock never reads the task tree. A wrong
                 # value only ends a moved check as stale (_restore_queued_check snapshots the draft at its turn).
                 merged_digest = context_digest(self.scheduler_preserve_inspection(merged, tree))[0]
+                draft_digest = context_digest(draft)[0]
                 try:
                     with self.lock:
                         held = time.monotonic()
@@ -13545,6 +13676,9 @@ class Broker:
                             staged = None
                             other["base_inputs_sha256"] = context_digest(live)[0]
                             drafts[other["task_id"]] = changed
+                            # For a check that is running now and is put back later (_moved_by_broker).
+                            other["broker_moves"] = (other.get("broker_moves") or [])[-19:] + [
+                                {"from": draft_digest, "to": merged_digest, "at": time.time(), "release_task": item["task_id"]}]
                             self._move_queued_checks(other, tree, item, new=merged_digest)
                         finally:
                             holds.append(time.monotonic() - held)
@@ -13572,22 +13706,29 @@ class Broker:
                                        passive=True)
 
     def _move_queued_checks(self, other, tree, item, why=None, new=None):
-        """#451, under the broker lock: a check of this draft that is queued and not started follows a re-merge. After a
+        """#451, under the broker lock: a check of this draft that is queued (not started, or stopped and put back) follows a re-merge. After a
         clean merge with the owner's bytes unchanged (why None) it moves to the merged inputs, with its release-when-passed
         (_restore_queued_check rebuilds it from the draft at its turn; new is the merged digest, computed before the
         lock); otherwise it ends now with one note saying why."""
         queued = [j for j in self.jobs.values() if j.get("operation") == "check" and j.get("status") == "queued"
-                  and j.get("ownership_id") == other.get("key") and scheduler_module.never_started(j)]
-        if not queued:
-            return
+                  and j.get("ownership_id") == other.get("key")
+                  and (scheduler_module.never_started(j) or j.get("phase") == "queued_check")]  # or put back: it starts over
+        if why:  # one that runs now keeps its result, but does not start over if it is stopped (_restore_queued_check)
+            for job in self.jobs.values():
+                if job.get("operation") == "check" and job.get("status") == "running" and job.get("ownership_id") == other.get("key"):
+                    job["draft_conflict"] = why
+                    self._save(job)
+        clean = why is None
         for job in queued:
             self.check_runs.pop(job["job_id"], None)
-            if why is None:
-                job.setdefault("moved_inputs", []).append({"from": job.get("inputs_sha256"), "to": new, "at": time.time(),
-                                                           "release_task": item["task_id"]})
-                job["inputs_sha256"] = new
-                self._save(job)
-                continue
+            if clean:
+                moves = self._moved_by_broker(other, job.get("inputs_sha256"), new)
+                if moves:
+                    job.setdefault("moved_inputs", []).extend(moves)
+                    job["inputs_sha256"] = new
+                    self._save(job)
+                    continue
+                why = "the draft was edited after the check was asked for"
             self.job_cancellations.get(job["job_id"], threading.Event()).set()
             job.update(status="cancelled", phase="finished", finished_at=time.time(),
                        reason="check ended before it started: " + why + "; nothing ran, run the check again")
@@ -14115,9 +14256,61 @@ class Broker:
             self._record_closeout(job, item, commit, result.get("state"))
             self._remerge_after_closeout(job, item, candidate.read_bytes())
         except Exception as error:
+            if self.stopping:
+                # A broker stop ends the closeout's commands: no result, so the next start finishes it.
+                broker_log("closeout of release " + job["job_id"][:8] + " cut off by the broker's stop")
+                return
             job["rebuild_closeout"] = {"status": "failed", "reason": scrub(str(error), self.runner.secrets)[:300]}
         with self.lock:
             self._save(job)
+
+    def unfinished_closeouts(self):
+        """Releases that completed in the last day but whose closeout left no result, in the order they were released.
+        Read once at broker start, before any release can finish or claims are settled: a restart cut them off (12-24: an install's restart
+        28 s after a merged build closed its second member; the third stayed uncommitted, the second without its
+        commit). Only a task that still holds this release's claims, or was closed with its commit, is one: claims
+        freed another way are not taken up again."""
+        rows = []
+        with self.lock:
+            items = {item.get("job_id"): item for item in self.work.values()}
+            for job in self.jobs.values():
+                if not self._closes_itself(job) or job.get("rebuild_closeout") or time.time() - (job.get("finished_at") or 0) > 86400:
+                    continue
+                item = items.get(job["job_id"])
+                try:
+                    if item and (self._closed_by_hand(job, item) or self.scheduler.store.get(item["key"])["scopes"]):
+                        rows.append(job)
+                except Exception as error:  # noqa: BLE001 - an unreadable task never stops the start
+                    broker_log("closeout of release " + job["job_id"][:8] + " not resumed: " + type(error).__name__)
+        order = {member: n for group in self.jobs.values() if group.get("merge_members") for n, member in enumerate(group["merge_members"])}
+        return sorted(rows, key=lambda job: (job["finished_at"], order.get(job["job_id"], 0)))
+
+    def resume_closeouts(self):
+        """Finish them, each once; until then scheduler.settle leaves their claims. _rebuild_closeout commits only files that
+        still hold the released bytes, and names the commit it finds when the files are committed already. A failure stays on the receipt for abandon to retry."""
+        while self._closeouts_cut_off and not self.stopping:
+            job = self._closeouts_cut_off[0]
+            try:
+                self._finish_cut_closeout(job)
+            except Exception as error:  # noqa: BLE001 - one release never keeps the others from being closed
+                broker_log("closeout of release " + job["job_id"][:8] + " not resumed: " + type(error).__name__ + ": " + str(error)[:200])
+            if self.stopping:
+                return  # it stays listed, so its claims stay too, and the next start takes it up again
+            self._closeouts_cut_off.remove(job)
+
+    def _finish_cut_closeout(self, job):
+        if not job.get("rebuild_closeout"):
+            try:
+                unstage = getattr(self.runner, "unstage_cut_commit", None)
+                if callable(unstage):
+                    files = self.scheduler_entries((self.state / job["job_id"] / "candidate.tar").read_bytes())
+                    unstage({p.removeprefix("v3/"): files.get(p) and files[p][1] for p in job.get("changed_paths", ()) if p.startswith("v3/")})
+            except Exception as error:  # noqa: BLE001 - the closeout itself then says what is wrong
+                broker_log("closeout of release " + job["job_id"][:8] + ": staged files not looked at: " + type(error).__name__)
+            self._rebuild_closeout(job)
+            closeout = job.get("rebuild_closeout") or {}
+            broker_log("closeout of release " + job["job_id"][:8] + " resumed after a broker restart: "
+                       + str(closeout.get("status")) + " " + str(closeout.get("commit") or closeout.get("reason") or "")[:200])
 
     def _remerge_after_closeout(self, job, item, live):
         """Re-merge the open drafts onto a closed release: now, or after the publication lock when it is held."""
@@ -21625,6 +21818,8 @@ def main():
     # The first journal index fill, off the broker lock, so the first heartbeat after a start does not scan
     # (12-21: a cold scan parses all ~207,000 records, 30 s under the lock).
     threading.Thread(target=broker.scheduler.journal_rescan, name="journal-fill", daemon=True).start()
+    # Closeouts the last restart cut off, listed while the broker was built.
+    threading.Thread(target=broker.resume_closeouts, name="closeout-resume", daemon=True).start()
     async def run():
         task = asyncio.create_task(serve(broker, listener))
         async def notice_postprocess():

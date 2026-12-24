@@ -502,6 +502,111 @@ class SchedulerBrokerTests(unittest.TestCase):
         for evidence in ({**closed["evidence"],"post_deployment_release":"another"},{}):
             with patch.object(store,"get",return_value={**closed,"evidence":evidence}):
                 self.assertEqual(again()[0]["status"],"failed")
+    def cut_off(self,label,**patches):
+        """A release whose closeout the broker's stop cut off, as the next broker finds it: its job, item and git."""
+        def git(*args):return subprocess.run(["git","-C",str(self.root/"live"),*args],stdout=subprocess.PIPE,check=True).stdout.decode().strip()
+        with patch.object(self.broker,"_rebuild_closeout_cut",create=True,side_effect=lambda job:job.update(rebuild_closeout={"status":"failed","reason":"cut"})):
+            self.closeout(label,closer="_rebuild_closeout_cut",fails=True,finished_at=time.time())
+        item=next(i for i in self.broker.work.values()if i["task_id"]==label);job=self.broker.jobs[item["job_id"]];del job["rebuild_closeout"]
+        return job,item,git
+    def resume(self):
+        def unstage(released):
+            with patch.dict(fixtures.host.CONFIG,{"checkout_root":str(self.root/"live"),"service_home":str(self.root)}):
+                return fixtures.host.Runner.unstage_cut_commit(object(),released)
+        with patch.object(self.broker,"_start_next"):
+            found=self.broker._closeouts_cut_off=self.broker.unfinished_closeouts();found=list(found)
+            self.runner.unstage_cut_commit=unstage;self.broker.resume_closeouts();self.assertEqual([],self.broker._closeouts_cut_off)
+        return [job["job_id"]for job in found]
+    def test_a_closeout_cut_off_before_it_began_finishes_once_after_the_restart(self):
+        """12-24, merged build 6ee34cbc: the install's restart came before its third member was closed."""
+        job,item,git=self.cut_off("cut-before-task");before=int(git("rev-list","--count","HEAD"))
+        self.assertEqual([job["job_id"]],self.resume());self.assertEqual("complete",job["rebuild_closeout"]["status"])
+        self.assertEqual((before+1,"rebuilt"),(int(git("rev-list","--count","HEAD")),git("show","HEAD:README.md")))
+        self.assertEqual([],self.broker.scheduler.store.get(item["key"])["scopes"])
+        self.assertEqual([],self.resume());self.assertEqual(before+1,int(git("rev-list","--count","HEAD")))
+    def test_a_closeout_cut_off_after_its_claims_were_freed_records_the_commit(self):
+        """Its second member: committed and freed, no result on the receipt."""
+        job,item,git=self.cut_off("cut-freed-task")
+        with patch.object(self.broker,"_start_next"):self.broker._rebuild_closeout(job)
+        del job["rebuild_closeout"];self.commits_nothing_again(job,git)
+    def test_a_closeout_cut_off_after_its_commit_frees_the_claims_only(self):
+        job,item,git=self.cut_off("cut-committed-task");git("commit","-qam","its commit")
+        self.commits_nothing_again(job,git);self.assertEqual([],self.broker.scheduler.store.get(item["key"])["scopes"])
+    def commits_nothing_again(self,job,git):
+        head=git("rev-parse","HEAD");self.assertEqual([job["job_id"]],self.resume())
+        self.assertEqual({"status":"complete","commit":head,"claims":"complete"},job["rebuild_closeout"]);self.assertEqual(head,git("rev-parse","HEAD"))
+    def test_open_files_counts_the_fullest_process_of_a_build_container(self):
+        import os
+        container="a"*64;scope=self.root/"cg/webagent.slice/webagent-build.slice/webagent-build-development.slice"/("docker-"+container+".scope")
+        scope.mkdir(parents=True);(scope/"cgroup.procs").write_text("11\n12\n13\n");read=lambda ident=container:fixtures.host.open_files(ident,"development",self.root/"cg",self.root/"proc")
+        for process,count in((11,3),(12,7)):
+            folder=self.root/"proc"/str(process)/"fd";folder.mkdir(parents=True)
+            for n in range(count):os.symlink("/dev/null",folder/str(n))
+        self.assertEqual(7,read());self.assertIsNone(read("b"*64));self.assertIsNone(read("../x"));self.assertIsNone(read(None))
+    def test_a_broker_stop_during_a_closeout_records_no_failure(self):
+        """The stop ends the closeout's own commands; saved as failed, nothing ever took it up again."""
+        job,item,git=self.cut_off("cut-stop-task");commit=self.runner.commit_release;second={**job,"job_id":str(uuid.uuid4())}
+        runner=fixtures.host.Runner();runner.secrets=[]
+        def stopped(paths,message):
+            self.broker.stopping=True;runner.cancel.set();return runner.command(["git","--version"],timeout=5)
+        self.runner.commit_release=stopped;done=[];real=self.broker._rebuild_closeout
+        with patch.object(self.broker,"_start_next"),patch.object(self.broker,"_rebuild_closeout",lambda member:done.append(member["job_id"])or real(member)):
+            self.broker._merge_close([job,second])
+        self.assertNotIn("rebuild_closeout",job);self.assertEqual([job["job_id"]],done)  # the second member is left for the start
+        self.broker.stopping=False;self.runner.commit_release=commit
+        self.assertEqual([job["job_id"]],self.resume());self.assertEqual("complete",job["rebuild_closeout"]["status"])
+    def test_a_second_stop_keeps_the_resumed_closeout_and_its_claims(self):
+        job,item,git=self.cut_off("cut-twice-task");job["finished_at"]=time.time()-1000
+        self.broker._closeouts_cut_off=[job]
+        def stop(member):self.broker.stopping=True
+        with patch.object(self.broker,"_start_next"),patch.object(self.broker,"_finish_cut_closeout",stop):self.broker.resume_closeouts()
+        self.assertEqual([job],self.broker._closeouts_cut_off)
+        self.broker.stopping=False;self.broker.scheduler.settle();self.assertTrue(self.broker.scheduler.store.get(item["key"])["scopes"])
+        self.assertEqual([job["job_id"]],self.resume());self.assertEqual("complete",job["rebuild_closeout"]["status"])
+    def test_an_error_in_one_resumed_closeout_does_not_stop_the_others(self):
+        seen=[];self.broker._closeouts_cut_off=[{"job_id":"first-job"},{"job_id":"second-job"}]
+        def finish(member):
+            seen.append(member["job_id"])
+            if member["job_id"]=="first-job":raise OSError("disk full")
+        with patch.object(self.broker,"_finish_cut_closeout",finish):self.broker.resume_closeouts()
+        self.assertEqual((["first-job","second-job"],[]),(seen,self.broker._closeouts_cut_off))
+    def test_a_closeout_cut_off_with_its_files_staged_finishes(self):
+        job,item,git=self.cut_off("cut-staged-task");git("add","README.md");self.resume()
+        self.assertEqual("complete",job["rebuild_closeout"]["status"],job["rebuild_closeout"]);self.assertEqual("",git("diff","--cached","--name-only"))
+    def test_another_writers_staged_file_is_left_alone(self):
+        for label,path,body in(("cut-foreign-task","other.txt","theirs"),("cut-differs-task","README.md","staged otherwise")):
+            with self.subTest(path):
+                live=self.root/"live"
+                if live.exists():__import__("shutil").rmtree(live)
+                job,item,git=self.cut_off(label);(live/path).write_text(body);git("add",path)
+                if path=="README.md":(live/path).write_text("rebuilt\n")
+                self.broker._closeouts_cut_off=[job]
+                with patch.dict(fixtures.host.CONFIG,{"checkout_root":str(live),"service_home":str(self.root)}):
+                    self.assertFalse(fixtures.host.Runner.unstage_cut_commit(object(),{"README.md":b"rebuilt\n"}))
+                self.assertEqual(path,git("diff","--cached","--name-only"))
+    def test_a_new_broker_lists_members_in_order_before_their_claims_are_settled(self):
+        """Its start runs housekeeping: past the 15 minutes that freed the claims first, and nothing was committed."""
+        job,item,git=self.cut_off("cut-listed-task");job.update(finished_at=time.time()-1000,request_key="cut-listed",created_at=time.time()-2000);self.broker._save(job);self.broker._save_work()
+        import fcntl;fcntl.flock(self.broker.lease,fcntl.LOCK_UN)
+        fresh=fixtures.host.Broker(self.root/"jobs",self.runner);fresh.scheduler.mode="enforce"
+        self.assertEqual([job["job_id"]],[j["job_id"]for j in fresh._closeouts_cut_off])
+        fresh.scheduler.settle();self.assertTrue(fresh.scheduler.store.get(item["key"])["scopes"])
+        with patch.object(fresh,"_start_next"):fresh.resume_closeouts()
+        self.assertEqual("complete",fresh.jobs[job["job_id"]]["rebuild_closeout"]["status"])
+        # Two members with the same finish time close in the merged build's own order.
+        a,b=({"job_id":n,"status":"completed","operation":"build_deploy","finished_at":job["finished_at"]}for n in("a","b"))
+        with patch.object(fresh,"jobs",{"a":a,"b":b,"g":{"job_id":"g","merge_members":["b","a"]}}),patch.object(fresh,"work",{n:{"job_id":n,"key":n}for n in"ab"}),\
+                patch.object(fresh,"_closed_by_hand",lambda job,item:"commit"):
+            self.assertEqual(["b","a"],[j["job_id"]for j in fresh.unfinished_closeouts()])
+    def test_a_cut_off_closeout_never_commits_changed_files_or_takes_claims_back(self):
+        job,item,git=self.cut_off("cut-changed-task");head=git("rev-parse","HEAD")
+        (self.root/"live/README.md").write_text("edited since\n");self.resume()
+        self.assertEqual("failed",job["rebuild_closeout"]["status"]);self.assertIn("differs",job["rebuild_closeout"]["reason"])
+        self.assertEqual(head,git("rev-parse","HEAD"));self.assertTrue(self.broker.scheduler.store.get(item["key"])["scopes"])
+        del job["rebuild_closeout"]
+        for change in({"finished_at":time.time()-90000},{"status":"uncertain"}):
+            with patch.dict(job,change):self.assertEqual([],self.broker.unfinished_closeouts())
+        self.broker.scheduler.store.retire(item["key"],"freed another way");self.assertEqual([],self.broker.unfinished_closeouts())
     def test_a_task_closed_by_hand_while_the_broker_commits_records_that_commit(self):
         self.closeout("hand-race-task")
         item=next(i for i in self.broker.work.values()if i["task_id"]=="hand-race-task");job=self.broker.jobs[item["job_id"]]

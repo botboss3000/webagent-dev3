@@ -164,7 +164,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    release; one that fails only without them fails the gate until its file is listed. A check that failed, was cancelled
    or has no record never counts this way, nor one with a failure excused by the published source (on identical
    inputs that one still counts, as before). The receipt's `python_gate_choice` says which: `check` (with its job), `check_part` (its job, the digests and
-   what ran again), `ran` (with the reason no check qualified) or `none` (no broker test reaches a changed module). Each test runs under `PYTHON_TEST_WATCHDOG`: after
+   what ran again), `ran` (with the reason no check qualified) or `none` (no broker test reaches a changed module). Each test runs under `PYTHON_TEST_WATCHDOG` (it prints
+   each test's name at its start, the names of failed ones, their tracebacks at the end, and the skipped tests at the very end, so a cut log still names them all): after
    `PYTHON_TEST_LIMIT` (60 s) faulthandler's own thread ends the run even when the test blocks
    or ignores signals, and that test counts as failed. When some fail, the same tests run on published source; failures it shares
    are listed in `python_test_result.failing_on_published_too` and do not fail the check
@@ -236,9 +237,12 @@ the live checkout or containers by hand. All commands below run **on the server*
    queued or running; sent ages are kept in `coordination/install-reminders.json`), and the Builds page
    Steward card shows the Steward incident `install_uncommitted` with its age from the end of the grace until
    the install commits or is reverted.
-   The Host Admin `broker_install` first waits WITHOUT draining for a gap (`host_helper.wait_for_gap`): queued
-   releases keep starting and it waits for those too, until nothing a restart would cut runs (seen twice 5 s
-   apart); after `scheduler.park_after_minutes` without a gap it drains as before. The request record shows
+   The Host Admin `broker_install` first waits WITHOUT draining for a gap (`host_helper.wait_for_gap`), until nothing
+   a restart would cut runs (seen twice 5 s apart). New checks and releases of other tasks are held during this wait, but ONE
+   page or plugin release (without broker or test files) starts beside the jobs it waits for (`_install_wait_fits`; the job's
+   `install_wait_start` keeps the figures): the first of the queue only, when its usual slow time (p90) is shorter than
+   what the longest running job usually still needs (p50), and never beside another install not released yet. The
+   install waits for it like for any running release; after `scheduler.park_after_minutes` without a gap it drains as before. The request record shows
    what it waits for (`install_wait`) and the task gets one board note. A check past its compile is never
    thrown away: it is waited for past the check cap, up to 30 minutes (`checks_past_compile_requeued` names
    one that runs longer). These install-path rules live in the root host helper, which a broker install does
@@ -519,11 +523,12 @@ needs. Only while a check runs in a phase the controller can stop (`PARKABLE`: t
 goes first, as below. Beside other check phases, and with every place taken, the estimates count. Checks themselves are still admitted by estimates.
 Case (12-24 12:50:16): 25.3 GB free, packaging booked at 10 GB (2 to 5.5 measured) and a check compile at 12.9 GB because
 of one 11.7 GB peak; that check lost its compile twice to one release. So when a release phase waits for headroom alone (no component,
-CPU-floor, disk or recovery wait), `Resources.preempt_victims` picks running check phases, youngest
-first, until their needs cover the shortfall (none when stopping every check would still not make
+CPU-floor, disk or recovery wait), `Resources.preempt_victims` picks running checks whose
+needs cover the shortfall, and of all such choices the one that loses least: checks no release stopped before, then the
+fewest seconds worked since the check last started over, waiting not counted (an estimate: `Resources.work_lost`, `work_before`) (none when stopping every check would still not make
 room, never a release or another kind of job, and for the first 120 s of the wait, `SPARE_SECONDS`, or a quarter of a shorter phase timeout, never a check this
 same release stopped before; the pressure controller still may, when memory really runs low), and `Broker._preempt_checks` marks each check
-`preempt_requeue` and sets its stop event. While those checks end and until free memory was read again (`Resources.stop_under_way`,
+`preempt_requeue` and sets its stop event. While those checks end (or one the pressure controller stopped) and until free memory was read again (`Resources.stop_under_way`,
 `STOP_SECONDS`, 20, at most) the release picks no others. Every stop records why (12-21: 9d24ed16 was stopped with no
 reason on record): `preemptions[].trigger` on the check's receipt and the `pre-empted` line in
 `broker-error.log` give the rule (`admission_headroom`, `slice_refused` or `pressure_controller` with
@@ -536,6 +541,8 @@ about 4 min to such a stop); free memory under the reserve always counts. The mo
 in `scheduler/pressure.jsonl` (each tick while PSI is over 1 % or free memory under three times the
 reserve, else once a minute; rotated at 2 MB). A pressure stop reads memory again once it holds the broker lock (`Resources.pressure_recheck`; the
 first reading is kept as `trigger.decided`) and is dropped, with a log line, when memory is no longer low.
+A check put back in the queue follows its draft when only the broker moved that onto a new release (a clean merge, `_move_queued_checks`,
+`broker_moves`): it runs on the new version and keeps its release-when-passed. An edit by its owner, or a release that changed the same lines, ends it.
 `_execute_check` then removes its containers, fenced phase rows and scratch, records `preemptions`, and puts it back as `queued, queued_check` with a fresh stop
 event; `_start_next` rebuilds it from its draft (`_restore_queued_check`, also used after a broker
 restart) and it starts when headroom allows, but not before the release that stopped it has begun its effects, waits for
@@ -563,6 +570,19 @@ check row exists it only ever takes a check: with `preempt_checks` it stops that
 again (a frozen check keeps its memory unless swap takes it), otherwise it freezes the check; the
 release rows are exempt. Without a check beside it, parking is as before (largest memory first).
 
+Open files of the tests (12-24): containers of the `test` phase, here and on the sidekick, may hold 4,096 files open per process (`TEST_OPEN_FILES`), other
+phases keep Docker's default. The app's whole suite runs in one process with 8 threads; at the default limit of 1,024 a normal
+release run held 775 open, one held back by other work 872, and check 8962a814 failed with "Too many open files" in seven tests that
+passed when run alone. So many open files hint at tests that close their databases late. The highest count of a run is on its phase record
+(`execution_history[].open_files_peak`, looked at every 5 s), so that a real leak still shows.
+
+Page tests run one at a time (`ui-browser`), and their slot has an order too (12-24: a full build waited 83 s and a page
+release 252 s for a check's page test; whoever looked first got the slot). When it comes free, a waiting release goes
+before a waiting check, among equals the longest waiting first (`Resources.page_tests_ahead`). A check that has waited
+`PAGE_TEST_TURN_SECONDS` (900) gets the next turn, the oldest first, and after it a waiting release goes again. A running page
+test is never stopped, and one that waits for memory, a CPU floor or disk holds nobody up. The receipt says `waiting_in_line` for
+`ui-browser` with the jobs that go first (`owners`).
+
 Waiting for memory has an order (12-24: check c133a4e4 waited 1,329 s while three checks that began waiting later got in;
 whoever looked first after memory came free took it). A check phase lets go first every phase of another job that waits
 for memory and is a release's, or a check's that has waited longer (`Resources.waiting_ahead`). It passes one only when
@@ -570,7 +590,7 @@ that cannot start later for it (`Resources.delays`): for every set of the phases
 earlier one in, it must still get in, with a free place, beside the newcomer. So a small check uses memory a large one
 cannot use yet, and nobody starves. After a phase ends, none passes until free memory was read again
 (`FRESH_ROOM_SECONDS`, 5, at most): its memory is in no reading for that moment. A check whose wait timed out keeps its
-place when it is queued again (`line_since`); one stopped for a release starts a new wait. A wait that ends in any way, a cancellation or a stop too, gives up its place, and
+place when it is queued again (`line_since`); one stopped for a release goes before all other checks (`again`), the longest waiting of them first. A wait that ends in any way, a cancellation or a stop too, gives up its place, and
 one not seen for `WAITER_LOST_SECONDS` (60) counts no more; a phase that waits for something else (a component, a CPU
 floor, disk, a release's compile) holds nobody up. Releases keep to no line and wait for no check. The receipt's
 `resource_waiting` and `last_resource_wait` say `waiting_in_line` with the jobs it lets go first (`owners`), and `ahead`
@@ -579,7 +599,7 @@ lists everyone who was before it during the wait; the Builds page and the monito
 The build slice and pushed-off checks (12-21, release e3e27546 waited 169 s): the protected slice check
 before admission (`initialize required_bytes`) now counts measured needs like admission does, not every
 phase's 12 GiB cap; two caps alone exceeded the 23.56 GB slice although both compiles used under 9 GiB.
-When the slice still refuses a release phase, the youngest check compile is stopped and queued again,
+When the slice still refuses a release phase, the check compile that loses least is stopped and queued again,
 one per wait round; it gives its build slot and Rust check place back at that moment, so while it waits it
 counts toward neither `max_phases` nor `max_rust_checks`, and if it then ends unrun (superseded, cancelled,
 or its task changed) it leaves no place behind (#446, 12-23: three such checks filled the pool of 4 until a restart). A stopped check is credited with max(its need or estimate, its measured use), so a check
@@ -2567,7 +2587,11 @@ request (the task returns to `waiting`; a later reopen reacquires on apply).
 
 A completed release whose closeout (commit the released files, then
 `release_claims` with that commit) failed keeps its claims so `abandon` can
-retry the closeout; each retry sends a new request ID, so it checks again
+retry the closeout. One that a broker restart cut off (no result on the receipt) is finished once at the next start
+(`unfinished_closeouts`, `resume_closeouts`): same checks, files already committed are not committed again, files left
+staged by the cut-off commit are unstaged first when they are exactly this release's (`unstage_cut_commit`), and its claims
+are not settled meanwhile. A stop of the broker during a closeout records no failure.
+Each retry sends a new request ID, so it checks again
 instead of replaying the first refusal. An administrator's `abandon` with a
 `reason` frees the claims when the retry still fails (for example the release
 files were pruned and the bytes are already committed); the reason is recorded

@@ -106,9 +106,10 @@ class EngineTests(unittest.TestCase):
     def test_command_timeout_names_the_last_unittest_test(self):
         import test_admin_build as fixtures
         runner=fixtures.host.Runner();runner.secrets=[]
-        argv=["python3","-u","-c","import sys,time;sys.stderr.write('test_slow (test_x.Case.test_slow) ... ');sys.stderr.flush();time.sleep(2)"]
-        with self.assertRaisesRegex(TimeoutError,"last test reported: test_x.Case.test_slow"):
-            runner.command(argv,timeout=.05)
+        for line in ("test_slow (test_x.Case.test_slow) ... ","WATCHDOG-START test_x.Case.test_fast\\nWATCHDOG-START test_x.Case.test_slow\\n"):
+            argv=["python3","-u","-c","import sys,time;sys.stderr.write('"+line+"');sys.stderr.flush();time.sleep(2)"]
+            with self.subTest(line),self.assertRaisesRegex(TimeoutError,"last test reported: test_x.Case.test_slow"):
+                runner.command(argv,timeout=.3)
     def test_filtered_diagnosis_passes_only_a_bounded_name_to_runtime(self):
         import uuid
         import test_admin_build as fixtures
@@ -406,6 +407,11 @@ class EngineTests(unittest.TestCase):
         source=(ROOT/"build-service/executor.py").read_text()
         self.assertIn('"no-new-privileges",*self.pids_limit_args(),"--user"',source)
         self.assertNotIn('"--pids-limit","256","--user",str(self.config',source)
+    def test_only_rust_test_phases_may_hold_more_files_open(self):
+        self.assertEqual(["--ulimit","nofile=4096:4096"],executor.Executor.open_files_args("test"))
+        for phase in ("compile_test","compile_linked","compile_release","linked_smoke","live_smoke","dependency","plugin_test"):
+            self.assertEqual([],executor.Executor.open_files_args(phase))
+        self.assertIn('*self.open_files_args(phase),"--security-opt"',(ROOT/"build-service/executor.py").read_text())
     def test_only_rust_test_phases_keep_tmp_in_ram_with_exec(self):
         self.assertEqual(executor.Executor.test_tmpfs_args("test"),["--tmpfs","/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777"])
         for phase in ("compile_test","compile_linked","compile_release","linked_smoke","live_smoke","dependency"):

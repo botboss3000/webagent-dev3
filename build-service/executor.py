@@ -121,6 +121,8 @@ RUSTFLAGS="-C debuginfo=0 -C link-arg=-fuse-ld=mold"
 # Rust test harness threads need explicit stack headroom: an overflow aborts the
 # whole binary (853 tests) and costs a retry, while the extra stack is virtual.
 TEST_STACK_BYTES=32*1024*1024
+# Files one test process may hold open: the app's suite runs in one process and held 775 to 872 at the default 1024 (12-24).
+TEST_OPEN_FILES=4096
 # Suite and retained-binary replays run the whole workspace harness; parallel
 # test threads must stay a pinned recipe value so test_proof stays deterministic.
 # How a check that found no verified offline downloads begins its error; the broker rewrites it.
@@ -639,6 +641,10 @@ class Executor:
         """Give Rust test-harness phases stack headroom; other phases keep the default."""
         return ["-e","RUST_MIN_STACK="+str(TEST_STACK_BYTES)]if phase=="test"else[]
     @staticmethod
+    def open_files_args(phase):
+        """A Rust test process may hold more files open (README "Open files of the tests"); other phases keep the default."""
+        return ["--ulimit","nofile=%d:%d"%(TEST_OPEN_FILES,TEST_OPEN_FILES)]if phase=="test"else[]
+    @staticmethod
     def test_tmpfs_args(phase):
         """Test databases live in tempdirs; keep /tmp in RAM so their per-commit fsyncs do
         not queue behind the parallel release compile's disk writes. Exec stays allowed:
@@ -861,7 +867,7 @@ class Executor:
         identity=None;success=False;diagnostic_complete=False;primary=False
         parent="webagent-build-"+self.config["instance"]+".slice"
         create=["docker","create","--name",name,"--cgroup-parent",parent,"--label","webagent.scheduler.instance="+self.config["instance"],"--label","webagent.scheduler.job="+jobhex,"--label","webagent.scheduler.phase="+phase,
-            *(["--label","webagent.scheduler.early=1"]if early else[]),"--cap-drop","ALL","--security-opt","no-new-privileges",*self.pids_limit_args(),"--user",str(self.config["service_uid"])+":"+str(self.config["service_gid"]),
+            *(["--label","webagent.scheduler.early=1"]if early else[]),"--cap-drop","ALL",*self.open_files_args(phase),"--security-opt","no-new-privileges",*self.pids_limit_args(),"--user",str(self.config["service_uid"])+":"+str(self.config["service_gid"]),
             "--network","bridge"if network else"none","--mount","type=bind,src="+str(source)+",dst=/build"+(""if phase=="test"else",readonly"),
             "--mount","type=bind,src="+str(output)+",dst=/output",*(["--mount","type=bind,src="+str(cargo_home)+",dst=/output/cargo"]if cargo_home else[]),*extra,"-w","/build",
             "-e","CARGO_HOME=/output/cargo","-e","CARGO_TARGET_DIR=/output/target","-e","CARGO_BUILD_JOBS="+str(self.tuning("early_confined_jobs",4)if early else self.tuning("cargo_build_jobs",int(CARGO_BUILD_JOBS))),"-e","CARGO_INCREMENTAL="+self.incremental(job,profile),"--env","RUSTFLAGS="+RUSTFLAGS,

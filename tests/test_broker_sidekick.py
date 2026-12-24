@@ -318,6 +318,7 @@ class InstallerPhaseTests(unittest.TestCase):
             self.assertEqual(start({"rg":sha}),3);self.assertFalse(held.exists())  # emptied by a power loss: sent again
             held.write_bytes(b"rg")
             self.assertEqual(start({"rg":sha}),0)
+            self.assertIn("nofile=4096:4096",create[-1])  # as on the server (executor.TEST_OPEN_FILES)
         finally:
             for name,value in saved.items():setattr(helper,name,value)
             helper.sys.stdin,helper.subprocess.Popen=stdin,popen

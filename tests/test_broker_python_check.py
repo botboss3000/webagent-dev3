@@ -334,6 +334,11 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertEqual(host.skipped_test_ids(done.stdout + done.stderr),
                          ["test_module", "test_skips.One.test_c", "test_skips.One.test_d", "test_skips.One.test_e", "test_skips.Setup",
                           "test_skips.Whole.test_a"])
+        self.assertIn(("test_skips.One.test_d", "late"), host.skipped_tests(done.stderr))
+        # The kept log is cut from its start: its last part alone still names every skipped test, and a passed test
+        # leaves only its start line.
+        self.assertEqual(host.skipped_test_ids(done.stderr[done.stderr.index("\nRan "):]), host.skipped_test_ids(done.stderr))
+        self.assertNotIn("... ok", done.stderr)
         with self.assertRaises(ValueError):
             host.skipped_test_ids("WATCHDOG-SKIP ???\n" + PASSED.replace("OK", "OK (skipped=1)"))
 
@@ -446,6 +451,27 @@ class ReleaseGateTests(unittest.TestCase):
                                  cwd=temp, capture_output=True, text=True, timeout=30)
             self.assertLess(time.monotonic() - started, 20)
             self.assertEqual(host.hung_test(run.stdout + run.stderr), "test_hang.H.test_hang")
+
+    def test_text_without_a_line_end_hides_neither_the_hung_test_nor_a_traceback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, "test_print.py").write_text(
+                "import sys, time, unittest\n"
+                "def say():sys.stderr.write('partial');sys.stderr.flush()\n"
+                "class P(unittest.TestCase):\n"
+                " def test_a(self):say();self.fail('broken here')\n"
+                " def test_b(self):say()\n"
+                " def test_c(self):\n"
+                "  if sys.argv[-1]=='test_print':time.sleep(60)\n")
+            def run(*names):
+                done = subprocess.run([sys.executable, "-B", "-c", host.PYTHON_TEST_WATCHDOG, "1", *names],
+                                      cwd=temp, capture_output=True, text=True, timeout=30)
+                return done.stdout + done.stderr
+            text = run("test_print")
+            self.assertEqual(host.hung_test(text), "test_print.P.test_c")
+            self.assertIn("\nWATCHDOG-FAIL test_print.P.test_a\n", text)  # no traceback in a run that was stopped
+            text = run("test_print.P.test_a", "test_print.P.test_b")
+            self.assertEqual(host.unittest_failures(text), ["test_print.P.test_a"])
+            self.assertIn("broken here", host.unittest_failure_blocks(text)["test_print.P.test_a"])
 
 
 class TestChangeAdviceTests(unittest.TestCase):

@@ -358,6 +358,42 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(12*G,trigger["need_bytes"])
             self.assertEqual([{"job_id":"check-0","phase":"compile_test","need_bytes":10*G,"used_bytes":0}],trigger["running"])
 
+    def test_the_check_that_loses_least_is_stopped(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(20,[6,12,12]);s=self.scheduler;s.clock=lambda:1000.
+            row=lambda n,**v:s.rows["check%d"%n].update(v);victims=lambda:s.preempt_victims(release,6*G)
+            for n,ago in enumerate((10,1980,600)):row(n,started=1000.-ago)
+            # check-0 is the youngest and frees too little; it is not stopped along with one that is enough alone.
+            s.host={**s.host,"available":int(s.reserve()+26*G)};self.assertEqual(["check-2"],victims())
+            # Work of phases that ended counts, a wait does not.
+            row(2,work_before=2000);self.assertEqual(["check-1"],victims())
+            # One that was stopped before goes last.
+            row(1,stops=1);self.assertEqual(["check-2"],victims())
+            self.assertEqual(["check-0"],s.preempt_victims(release,6*G,slice_refused=True))
+    def test_a_phase_records_the_work_since_the_check_last_started_over(self):
+        self.memory_scene(40,[]);s=self.scheduler
+        done=lambda at,seconds,outcome="completed":{"heartbeat_at":at,"elapsed_seconds":seconds,"outcome":outcome}
+        job={"job_id":"c","operation":"check","lease_until":time.time()+60,"preemptions":[{"at":100},{"at":200}],
+             "execution_history":[done(150,40),done(201,30,"cancelled"),done(250,20),done(260,5)]}
+        s.enter("c",job,"test","t","test",timeout=5);self.assertEqual((2,25),(s.rows["c"]["stops"],s.rows["c"]["work_before"]))
+        self.assertEqual(5,s.work_before({**job,"requeued_at":255}))  # a broker restart starts it over too
+        self.assertEqual(45,s.work_before({"execution_history":[done(150,40),done(155,20),done(145,5)]}))  # side by side: once
+        self.assertEqual(0,s.work_before({}))
+    def test_no_check_is_stopped_while_the_pressure_controller_stops_one(self):
+        self.memory_scene(20,[9,9]);s=self.scheduler
+        self.assertFalse(s.stop_under_way(set(),None))
+        s.controller_stop=("check-0",time.monotonic());self.assertTrue(s.stop_under_way(set(),None))
+        s.controller_stop=("check-0",time.monotonic()-m.STOP_SECONDS);self.assertFalse(s.stop_under_way(set(),None))
+        s.controller_stop=("check-0",time.monotonic());s.rows["check0"]["state"]="finished";s.freed_at=None;self.assertFalse(s.stop_under_way(set(),None))
+        s.freed_at=time.monotonic();self.assertTrue(s.stop_under_way(set(),None))  # ended, its memory not read yet
+    def test_a_stopped_check_goes_first_among_checks(self):
+        start=self.line_scene(4,[8]);s=self.scheduler
+        old=start("old",6);self.in_line_or_waiting(old);again=start("again",6,preemptions=[{"at":time.time()}]);self.in_line_or_waiting(again)
+        self.until(lambda:len(s.waiters)==2)
+        self.assertEqual(["again"],[w["job_id"]for w in s.waiting_ahead(old,s.waiters["old"]["since"])])
+        self.assertEqual([],s.waiting_ahead(again,s.waiters["again"]["since"],True))
+    def in_line_or_waiting(self,job):self.until(lambda:job.get("resource_waiting"))
     def stopping(self,ends_after,reads_after=.3):
         """A release waits beside two checks, one of them enough; a stopped check ends after a while and its memory is read
         later still. Returns who was stopped, in order."""
@@ -426,10 +462,10 @@ class ResourceTests(unittest.TestCase):
             for job in jobs.values():job["revoked"]=True
             for thread in threads:thread.join(5)
         self.addCleanup(stop)
-        def start(name,size,operation="check",**job):
+        def start(name,size,operation="check",kind="other",**job):
             jobs[name]={"job_id":name,"task_id":"task-"+name,"operation":operation,"lease_until":time.time()+60,"artifact_component":name,**job}
             def run():
-                try:s.enter(name,jobs[name],"test" if operation=="check" else "package",str(size),"other",timeout=30)
+                try:s.enter(name,jobs[name],"ui_test" if kind=="ui_test" else "test" if operation=="check" else "package",str(size),kind,timeout=30)
                 except Exception as error:jobs[name]["error"]=error
             thread=threading.Thread(target=run,daemon=True);threads.append(thread);thread.start()
             self.until(lambda:name in s.waiters or name in s.rows or"error"in jobs[name]);return jobs[name]
@@ -485,6 +521,46 @@ class ResourceTests(unittest.TestCase):
         self.until(lambda:[w["job_id"]for w in(second["resource_waiting"].get("ahead")or[])]==["first"])
         self.end("check0");self.until(lambda:"first"in s.rows);self.assertNotIn("second",s.rows);self.assertNotIn("line_since",again)
 
+    def page_scene(self,free=20):
+        """The page test slot is taken by "page0"; returns start(name, operation, waited seconds) and next(), which frees
+        it and says who got it."""
+        start=self.line_scene(free,[1]);s=self.scheduler;held=["check0"];s.rows["check0"].update(component=m.PAGE_TESTS)
+        def page(name,operation="check",waited=0):
+            job=start(name,1,operation,"ui_test",line_since={"1":time.time()-waited}if waited else{})
+            self.until(lambda:s.waiters.get(name,{}).get("for_slot"));return job
+        def following():
+            self.end(held[0]);taken=lambda:[n for n,r in s.rows.items()if r["component"]==m.PAGE_TESTS and r["state"]!="finished"]
+            self.until(taken);time.sleep(.05);self.assertEqual(1,len(taken()));held[0]=taken()[0]
+            s.rows[held[0]]["state"]="running";return held[0]
+        return page,following
+    def test_a_release_gets_the_page_test_slot_before_checks_and_the_longest_waiting_first(self):
+        page,following=self.page_scene();old=page("old-check",waited=100);page("new-check");page("page","ui_deploy");page("build","build_deploy")
+        self.assertEqual("check0",next(n for n,r in self.scheduler.rows.items()if r["state"]=="running"))  # the running one goes on
+        self.assertEqual(["page","build","old-check","new-check"],[following()for _ in range(4)])
+    def test_a_check_that_waited_long_gets_the_next_page_test_and_then_a_release_again(self):
+        page,following=self.page_scene()
+        for name,waited in(("check-a",1000),("check-b",950),("check-c",10)):page(name,waited=waited)
+        first=page("first","ui_deploy");page("second","build_deploy")
+        self.end("check0");self.until(lambda:"check-a"in self.scheduler.rows)
+        self.until(lambda:(first.get("resource_waiting")or{}).get("reason")in("component_busy","waiting_in_line"))
+        self.scheduler.rows["check0"]["state"]="finished";order=[]
+        for held in("check-a","first","check-b","second","check-c"):
+            self.until(lambda:held in self.scheduler.rows);order.append(held);self.scheduler.rows[held]["state"]="running";time.sleep(.05)
+            self.assertEqual([held],[n for n,r in self.scheduler.rows.items()if r["state"]!="finished"]);self.end(held)
+    def test_a_page_test_that_waits_for_something_else_holds_nobody_up(self):
+        page,following=self.page_scene();s=self.scheduler;page("release","build_deploy");check=page("check")
+        with s.condition:s.waiters["release"]["for_slot"]=False
+        self.assertEqual([],s.page_tests_ahead(check,{"check":True,"release":False,"since":time.time()}))
+        with s.condition:s.waiters["release"].update(for_slot=True,seen=time.monotonic()-m.WAITER_LOST_SECONDS-1)
+        self.assertEqual([],s.page_tests_ahead(check,{"check":True,"release":False,"since":time.time()}))
+    def test_a_held_page_test_says_who_goes_first(self):
+        page,following=self.page_scene();s=self.scheduler;check=page("check")
+        with s.condition:
+            s.waiters["ghost"]={**s.waiters["check"],"job_id":"ghost","task_id":"task-ghost","check":False,"release":True,"seen":time.monotonic()+30}
+        self.end("check0");self.in_line(check);wait=check["resource_waiting"]
+        self.assertEqual((m.PAGE_TESTS,"ghost","release"),(wait["resource"],wait["owners"][0]["job_id"],wait["owners"][0]["first_because"]))
+        with s.condition:s.waiters.pop("ghost")
+        self.until(lambda:"check"in s.rows)
     def test_the_check_that_waited_longest_goes_first(self):
         """12-24: check c133a4e4 waited 1,329 s for memory while three checks that began waiting later got in."""
         from unittest.mock import patch

@@ -674,6 +674,8 @@ class Scheduler:
                     item["closeout_waived"]={"by":"broker","reason":reason,"closeout":job.get("rebuild_closeout")}
                     self.broker._save_work()
                     self.store.retire(item["key"],reason)
+            elif any(job["job_id"]==item.get("job_id")for job in list(getattr(self.broker,"_closeouts_cut_off",()))):
+                continue  # the broker finishes this one right after its start (resume_closeouts)
             elif self.closeout_unfinished(item):
                 # A closeout that never finished (the job ended before it ran, or it stopped part-way) cannot be
                 # retried by abandon; an orphaned task would hold its claims forever without this branch.
