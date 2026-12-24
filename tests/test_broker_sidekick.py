@@ -133,7 +133,7 @@ class SettingsTests(unittest.TestCase):
         script="set -e\ncd /build/v3 && /output/artifacts/tests/webagent_v3-0123456789abcdef --test-threads=8\ncd /build/v3/crates/a && /output/artifacts/tests/a-fedcba9876543210 --test-threads=8"
         selection={"argv":["sh","-c",script]}
         argv,steps=executor.Executor.sidekick_suite_argv(selection)
-        error=RuntimeError("x");error.log="test policy::tests::a ... FAILED\ntest result: FAILED. 1 failed\n"
+        error=RuntimeError("x");error.log="test policy::tests::a ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n"
         def run(outputs):
             w=worker();seen=[];job={}
             def phase(job,name,kind,application,out,argv,recipe):
@@ -152,7 +152,76 @@ class SettingsTests(unittest.TestCase):
         self.assertIs(out,error);self.assertEqual(record["recheck"],"failed")
         later=RuntimeError("y");later.log="test b ... FAILED\ntest result: FAILED.\n"
         out,record,_=run(["test policy::tests::a ... ok\n",later])
-        self.assertIs(out,later);self.assertEqual(record["remainder"],"failed")
+        self.assertIs(out,later);self.assertEqual(record["remainder"],"failed");self.assertNotIn("failed_step",record)
+    def test_a_replay_here_reruns_the_first_failing_executables_tests_alone_and_needs_no_result_line(self):
+        """Job 90685956: a terminal test failed once in a replay and failed the release; job a4569bc4: a program that
+        prints no "test result:" line refused the replay although it passed."""
+        names=["child-0000000000000001","terminals-0000000000000002","z-0000000000000003"]
+        def failing(test):
+            error=RuntimeError("x");error.log="\nrunning 6 tests\ntest %s ... FAILED\n\ntest result: FAILED. 5 passed; 1 failed\n"%test
+            return error
+        def run(outputs):
+            w=worker();seen=[];job={}
+            def phase(job,name,kind,application,out,argv,recipe):
+                seen.append(" ".join(argv[2:]));value=outputs.pop(0)
+                if isinstance(value,Exception):raise value
+                return value
+            w.phase=phase
+            try:return w.replay_here(job,None,None,names),job.get("test_rerun"),seen
+            except Exception as raised:return raised,job.get("test_rerun"),seen
+        out,record,seen=run(["child: read\n","test t ... ok\n","test z ... ok\n"])
+        self.assertEqual((out,record,len(seen)),("child: read\ntest t ... ok\ntest z ... ok\n",None,3))
+        out,record,seen=run(["child: read\n",failing("t"),"test t ... ok\n","test z ... ok\n"])
+        self.assertEqual(out,"child: read\ntest t ... ok\ntest z ... ok\n")
+        self.assertEqual((record["recheck"],record["failing_tests"],record["failed_step"]),("passed",["t"],"tests/terminals-0000000000000002"))
+        self.assertIn("/output/artifacts/tests/terminals-0000000000000002 --exact t --test-threads=",seen[2]);self.assertIn("z-0000000000000003",seen[3])
+        # Failing again, or a second executable failing, stands; the programs after it do not run.
+        first=failing("t");out,record,seen=run(["child\n",first,RuntimeError("test result: FAILED")])
+        self.assertIs(out,first);self.assertEqual((record["recheck"],len(seen)),("failed",3))
+        second=failing("z");out,record,seen=run(["child\n",failing("t"),"test t ... ok\n",second])
+        self.assertIs(out,second);self.assertEqual(len(seen),4)
+        self.assertEqual((record["failed_step"],record["remainder"]),("tests/z-0000000000000003","failed"))
+        # A failure whose output names fewer tests than it counts is not re-run: the unnamed one would be missed.
+        hidden=RuntimeError("x");hidden.log="test t ... FAILED\nnoise test u ... FAILED\ntest result: FAILED. 4 passed; 2 failed\n"
+        out,record,seen=run(["child\n",hidden]);self.assertIs(out,hidden);self.assertEqual((record["recheck"],len(seen)),("not_possible",2))
+        # A timeout, a stop or a crash without a test verdict is not re-run.
+        for error in (TimeoutError("slow"),PermissionError("cancelled"),RuntimeError("signal 9")):
+            out,record,seen=run(["child\n",error]);self.assertIs(out,error);self.assertIsNone(record);self.assertEqual(len(seen),2)
+    def test_no_route_reruns_a_failure_whose_names_may_be_incomplete(self):
+        """A failing test the output does not name would never run again, and the job would pass."""
+        named="test t ... FAILED\n";name="t-0000000000000001"
+        logs={"crashed, no result line":named,"counts more":named+"test result: FAILED. 4 passed; 2 failed\n",
+              "counts more, text before it":named+"noise test result: FAILED. 4 passed; 2 failed\n",
+              "two result lines":named+"test result: FAILED. 4 passed; 2 failed\ntest result: FAILED. 0 passed; 1 failed\n"}
+        def routes(log):
+            error=RuntimeError("x");error.log=log;ran=[]
+            def fresh():
+                w=worker();calls=[]
+                def phase(job,step,kind,application,out,argv,recipe):
+                    calls.append(argv)
+                    if w.first:w.first=False;raise error
+                    ran.append(argv);return "test t ... ok\n"
+                w.phase=phase;w.first=False;w.sidekick_outcome=lambda *a:None;return w
+            command="/output/artifacts/tests/"+name+" --test-threads=8"
+            w=fresh();job={"sidekick":{}};w.sidekick_note(job,{},error,{},"suite")
+            yield w.sidekick_recheck(job,None,None,{"script":[command],"done":[]}),ran
+            w=fresh();selection={"argv":["sh","-c","set -e\ncd /build/v3 && "+command]}
+            try:w.local_recheck({},None,None,selection,executor.Executor.sidekick_suite_argv(selection)[1],error);yield True,ran
+            except RuntimeError:yield False,ran
+            w=fresh();w.first=True
+            try:w.replay_here({},None,None,[name]);yield True,ran
+            except RuntimeError:yield False,ran
+        for label,log in logs.items():
+            for passed,ran in routes(log):self.assertEqual((passed,ran),(False,[]),label)
+        self.assertEqual([passed for passed,_ in routes(named+"test result: FAILED. 4 passed; 1 failed\n")],[True]*3)
+    def test_a_merged_build_blames_the_program_that_failed_last_not_one_that_passed_its_rerun(self):
+        import test_admin_build as fixtures
+        step=fixtures.host.failed_test_step;a,b="tests/a-0000000000000001","tests/b-0000000000000002"
+        self.assertEqual(step({"sidekick":{"failed_step":a,"recheck":"failed"}}),a)
+        self.assertEqual(step({"sidekick":{"failed_step":a,"recheck":"passed"},"test_rerun":{"failed_step":b,"recheck":"failed"}}),b)
+        self.assertEqual(step({"sidekick":{"failed_step":a,"recheck":"failed"},"test_rerun":{"failed_step":b,"recheck":"passed","remainder":"failed"}}),b)
+        self.assertIsNone(step({"sidekick":{"failed_step":a,"recheck":"passed"},"test_rerun":{"failed_step":b,"recheck":"passed","remainder":"passed"}}))
+        self.assertIsNone(step({}))
     def test_the_job_view_counts_recent_releases_a_test_needed_a_rerun_in(self):
         import test_admin_build as fixtures
         flaky={"recheck":"passed","failing_tests":["policy::tests::a"]}

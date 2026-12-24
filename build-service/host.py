@@ -2611,6 +2611,14 @@ def python_failure_report(output,new,known,budget=3000):
     parts+=["(also failing on published source) "+blocks[n][-300:]for n in known if n in blocks]
     return "\n\n".join(parts)[:budget]
 
+def failed_test_step(job):
+    """The test program that failed the job, for a merged build's blame: the run on this server, which comes last,
+    before the sidekick's. A program whose tests passed when run again is not the one."""
+    for row in (job.get("test_rerun"),job.get("sidekick")):
+        if isinstance(row,dict) and row.get("failed_step") and (row.get("recheck")!="passed" or row.get("remainder")=="failed"):
+            return row["failed_step"]
+    return None
+
 def rerun_report(job,jobs,limit=30):
     """Tests a release saw fail and then pass when re-run alone, each with how many of the last `limit`
     releases needed that; None when no test needed it."""
@@ -11658,8 +11666,7 @@ class Broker:
                 try:
                     crates = scheduler_module.merge_crates(release.entries(merged, context_digest))
                     text = str(error) + "\n" + (getattr(error, "log", None) or "")
-                    step = ((job.get("sidekick") or {}).get("failed_step") or (job.get("test_rerun") or {}).get("failed_step")
-                            if kind == "test" else None)
+                    step = failed_test_step(job) if kind == "test" else None
                     failed = scheduler_module.merge_failed_packages(text, step, crates)
                     own = {m["job_id"]: [p for p in m.get("changed_paths") or self._merge_own_paths(m) if p != docs_index.INDEX_PATH]
                            for m in members if m is not None}
@@ -12503,7 +12510,7 @@ class Broker:
         if kind in ("compile", "test"):
             try:
                 crates = scheduler_module.merge_crates(release.entries((self.state / identity / "candidate.tar").read_bytes(), context_digest))
-                step = (group.get("sidekick") or {}).get("failed_step") or (group.get("test_rerun") or {}).get("failed_step")
+                step = failed_test_step(group)
                 failed = scheduler_module.merge_failed_packages(text, step if kind == "test" else None, crates)
                 own = {m["job_id"]: [p for p in m.get("changed_paths", ()) if p != docs_index.INDEX_PATH] for m in rest}
                 pinned = scheduler_module.merge_attribute(failed, own, crates)

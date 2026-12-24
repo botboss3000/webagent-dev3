@@ -1822,9 +1822,12 @@ already started; the full suite still gates). Stable releases always test here.
 A suite run on this server gets the same one re-run: its script marks each executable that passed, and
 when tests fail only those tests run again, alone, then the executables after that one
 (`job.test_rerun`: `failing_tests`, `first_failure`, `recheck`, `remainder`). Anything that fails
-again fails the job; doctest failures and 10 or more failing tests are not re-run. The job view's
+again fails the job; doctest failures, 10 or more failing tests, and a failure whose output does not name every
+failing test (its result line counts another number, or is missing after a crash) are not re-run. The job view's
 `passed_on_rerun` names every test that passed only on its re-run (here or after the sidekick), with
 how many of the last 30 releases needed that (`counts`), so frequent flakes get reported and fixed.
+A replay of retained tests on this server gets the same one re-run, for the first executable whose tests fail. A
+retained executable passes by its exit code; it need not print a `test result:` line.
 
 **Replays.** A release that reuses a verified compile replays its retained test executables on the
 sidekick too (beside packaging, as before). The sidekick keeps executables it has staged or received

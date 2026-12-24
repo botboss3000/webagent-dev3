@@ -414,7 +414,9 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(executor.TEST_THREADS,8)
         source=(ROOT/"build-service/executor.py").read_text()
         engine=source[source.index("    def engine(self,job,blob,extract,digest,defer_tests=False):"):]
-        self.assertIn('"--test-threads="+str(self.tuning(\"test_threads\",TEST_THREADS))',engine)
+        replay=source[source.index("    def replay_here("):source.index("    def suite_test_failure(")]
+        self.assertIn('"--test-threads="+str(self.tuning(\"test_threads\",TEST_THREADS))',replay)
+        self.assertIn("self.replay_here(",engine)
         self.assertEqual(engine.count('"--test-threads=1"'),0)
         # focused single-test sites outside engine() keep one thread: a named
         # test cannot use parallelism, and those recipes predate the gate change.

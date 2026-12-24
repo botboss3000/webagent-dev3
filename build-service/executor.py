@@ -1003,7 +1003,10 @@ class Executor:
         tests=list(dict.fromkeys(re.findall(r"^test (\S+) \.\.\. FAILED$",text,re.M)))
         if not tests and "test result: FAILED" not in text:return None
         line=next((row.strip()[:300]for row in text.splitlines()if "panicked at" in row),"")
-        return {"tests":tests[:10],"line":line}
+        # The names are all of them only when every result line counts exactly as many: a name can be lost in the
+        # output (text before it on its line, a cut log), and a program that crashed prints no result line at all.
+        failed=re.findall(r"test result: FAILED\. \d+ passed; (\d+) failed",text)
+        return {"tests":tests[:10],"line":line,**({"names_missing":True}if not failed or any(int(n)!=len(tests)for n in failed)else{})}
     @staticmethod
     def sidekick_reason(error):
         """A short reason: the failing tests for a test result, else the error's start and end (the start
@@ -1018,7 +1021,7 @@ class Executor:
         failure=self.sidekick_test_failure(error)if step=="suite"else None
         final=failure is not None and settings.get("trust_test_failures",True)is not False
         job.setdefault("sidekick",{}).update(decision="declined"if isinstance(error,SidekickDeclined)else"failed"if final else"fallback",
-            reason=self.sidekick_reason(error),kept_steps=len(state.get("done")or[]),**extra,**({"failing_tests":failure["tests"]}if failure else{}))
+            reason=self.sidekick_reason(error),kept_steps=len(state.get("done")or[]),**extra,**({"failing_tests":failure["tests"],"names_missing":failure.get("names_missing",False)}if failure else{}))
         if failure:
             # The assertion message follows the panic line, which the reason alone cuts off. The log is
             # already scrubbed at the host's command boundary (host.scrub), like the kept job log.
@@ -1054,7 +1057,7 @@ class Executor:
         command=Executor.failed_step_command(state.get("script")or[],state.get("done")or[])
         # The failing test executable names its crate: a merged build pins the failure on the member that changed it.
         if command is not None:record["failed_step"]=command.rsplit("/output/artifacts/",1)[1]
-        if not tests or len(tests)>=10 or command is None:record["recheck"]="not_possible";return False
+        if not tests or len(tests)>=10 or command is None or record.get("names_missing"):record["recheck"]="not_possible";return False
         threads="--test-threads="+str(self.tuning("test_threads",TEST_THREADS))
         script=['export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"',
             command+" --exact "+" ".join(shlex.quote(name)for name in tests)+" "+threads]
@@ -1071,7 +1074,8 @@ class Executor:
         steps after it. Returns the suite output when everything passes (the failure was a flake, recorded in
         job["test_rerun"]); otherwise raises the failure that stands, so a real failure still fails the job."""
         failure=self.sidekick_test_failure(error)
-        record=job["test_rerun"]={"failing_tests":(failure or{}).get("tests",[]),"first_failure":self.sidekick_reason(error)[:300]}
+        record=job["test_rerun"]={"failing_tests":(failure or{}).get("tests",[]),"first_failure":self.sidekick_reason(error)[:300],
+            **({"names_missing":True}if(failure or{}).get("names_missing")else{})}
         if failure is None or selection["argv"][:2]!=["sh","-c"]:
             record["recheck"]="not_possible";raise error
         partial,done=self.sidekick_partial(getattr(error,"log",None)or str(error),steps)
@@ -1079,9 +1083,27 @@ class Executor:
         if not self.sidekick_recheck(job,application,output,state,record):raise error
         try:rest=self.phase(job,"test","test",application,output,self.suite_remainder(selection,state["done"]),"engine:rust1.90:test")
         except Exception:
-            record["remainder"]="failed";raise
+            record["remainder"]="failed";record.pop("failed_step",None);raise  # that program passed; a later one failed
         record["remainder"]="passed"
         return state["partial"]+rest
+    def replay_here(self,job,application,output,names):
+        """Run retained test executables on this server, one by one. As in a suite run here (local_recheck), the first
+        one that reports failing tests gets those tests run once more, alone (job["test_rerun"]); a second failure in
+        any executable stands (12-24, job 90685956: one slow terminal test failed a release)."""
+        text="";rerun=False
+        for name in names:
+            command="/output/artifacts/tests/"+name;threads="--test-threads="+str(self.tuning("test_threads",TEST_THREADS))
+            try:text+=self.phase(job,"test","test",application,output,Executor.replay_argv(command,threads),"engine:rust1.90:test")
+            except Exception as error:
+                if rerun:job["test_rerun"].update(failed_step="tests/"+name,remainder="failed")  # a merged build blames this one
+                if rerun or not Executor.suite_test_failure(error):raise
+                rerun=True;failure=self.sidekick_test_failure(error)or{}
+                record=job["test_rerun"]={"failing_tests":failure.get("tests",[]),"first_failure":self.sidekick_reason(error)[:300],
+                    **({"names_missing":True}if failure.get("names_missing")else{})}
+                state={"script":[command+" "+threads],"partial":text}
+                if not self.sidekick_recheck(job,application,output,state,record):raise
+                text=state["partial"]
+        return text
     @staticmethod
     def suite_test_failure(error):
         """A suite that ran and reported failing tests, as opposed to a timeout, disconnect, compile or setup error."""
@@ -5002,10 +5024,9 @@ exit 0
                             logs+="Broker sidekick did not finish the replay ("+job["sidekick"]["reason"][:200]+"); "+("its failing tests passed when re-run here (a false alarm); "if job["sidekick"].get("recheck")=="passed"else"")+("kept %d, the rest replay here.\n"%len(done)if done else"it replays here.\n")
                         else:
                             self.sidekick_outcome(sidekick);self.sidekick_release(sidekick,job,"passed")
-                    for binary in binaries:
-                        if binary.name in done:continue
-                        replay+=self.phase(job,"test","test",application,output,Executor.replay_argv("/output/artifacts/tests/"+binary.name,"--test-threads="+str(self.tuning("test_threads",TEST_THREADS))),"engine:rust1.90:test")
-                    if len(re.findall(r"test result:",replay))!=len(binaries):raise ValueError("Parallel replay skipped a retained test binary")
+                    # A program passes by its exit code, as in the suite that first ran it. Counting "test result:" lines
+                    # refused every replay once a program without that line existed (12-24, job a4569bc4).
+                    replay+=self.replay_here(job,application,output,[b.name for b in binaries if b.name not in done])
                     logs+=replay
                     counts=Executor.suite_totals(logs)
                     job["suite_counts"]={"passed":counts[0],"failed":counts[1],"ignored":counts[2]}
