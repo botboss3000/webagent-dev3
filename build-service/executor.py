@@ -983,12 +983,13 @@ class Executor:
             return None
         finally:
             if job.pop("resource_waiting",None):getattr(self.runner,"resource_progress",lambda _:None)(job)
-    def sidekick(self,job):
-        """The sidekick's settings when it should take this job's test half; otherwise None, with the reason on the job."""
+    def sidekick(self,job,state=None):
+        """The sidekick's settings when it should take this job's test half; otherwise None, with the reason on the job.
+        state: the live record (sidekick_state()) when the caller read it before taking the broker lock."""
         value=self.sidekick_settings()
         if not value or value.get("enabled")is not True or job.get("release_mode")=="stable":return None
         if not all(isinstance(value.get(k),str)and value[k]for k in ("host","user","key","known_hosts")):return None
-        state=self.sidekick_state()
+        state=self.sidekick_state()if state is None else state
         if state.get("enabled")is False:
             job["sidekick"]={"decision":"switched_off","reason":state.get("reason","")[:300]};return None
         if state.get("paused_until",0)>time.time():

@@ -1191,7 +1191,8 @@ class Scheduler:
             raise ValueError("Bounded explicit acceptance results required")
         if not promoted:raise ValueError("Empty release cannot certify source ownership")
         tree=self.broker.work_dir/"trees"/item["key"]
-        if tree.exists()and self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(tree))!=self.broker.scheduler_digest((Path(self.broker.state)/job["job_id"]/"task.tar").read_bytes()):
+        # #474: the closeout's request read the tree before the broker lock; here only its fingerprint is taken.
+        if tree.exists()and self.broker.scheduler_digest(self.broker._tree_snapshot(tree))!=self.broker.scheduler_digest((Path(self.broker.state)/job["job_id"]/"task.tar").read_bytes()):
             raise ValueError("Source generation changed after submission")
         current=self.store.get(item["key"])
         if "source_generation"in job and job["source_generation"]!=current["generation"]:raise ValueError("Published ownership generation changed")

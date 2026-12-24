@@ -4593,9 +4593,13 @@ def _process_io():
 
 def _record_step(step, started, read, written):
     now_read, now_written = _process_io()
+    _record_cost(step, time.monotonic() - started, now_read - read, now_written - written)
+
+
+def _record_cost(step, seconds, read, written):
     with _PERF_LOCK:
-        _PERF["steps"].append({"step": step, "at": int(time.time()), "seconds": round(time.monotonic() - started, 3),
-                               "read": now_read - read, "written": now_written - written})
+        _PERF["steps"].append({"step": step, "at": int(time.time()), "seconds": round(seconds, 3), "read": read,
+                               "written": written})
         del _PERF["steps"][:-300]
 
 
@@ -4605,8 +4609,14 @@ def perf_mark(part):
     if active is None:
         return
     name, started, read, written = active
-    _record_step(name + "." + part, started, read, written)
+    if time.monotonic() - started >= PERF_FLOOR_SECONDS.get(name, 0):
+        _record_step(name + "." + part, started, read, written)
     _PERF_LOCAL.active = (name, time.monotonic(), *_process_io())
+
+
+# A step of these names shorter than this is not recorded: the watcher ticks every 30 s, and its idle ticks alone would
+# push everything else out of the 300 steps kept.
+PERF_FLOOR_SECONDS = {"ahead_tick": 0.5}
 
 
 def perf_begin(name):
@@ -4668,15 +4678,25 @@ def broker_log(text):
 
 SLOW_LOCK_SECONDS = 5
 _LOCK_LABEL = threading.local()
+# A task tree is fingerprinted only when every entry under it last changed more than this long before the walk: a newer
+# change could share its clock tick with a later write, so its fingerprint cannot tell (#474, Broker._draft_fingerprint).
+TREE_SETTLE_SECONDS = 2.0
+# The task tree this thread's request read before taking the broker lock: (tree, fingerprint, blob, cost) or None, and
+# whether a locked step used it (Broker.handle sets both for one request, Broker._tree_snapshot reads them).
+_TREE_AHEAD = threading.local()
+# How many requests may hold a tree read ahead at once (about 40 MB each while they wait for the lock); one more reads
+# its tree under the lock, as before.
+_TREE_AHEAD_SLOTS = threading.BoundedSemaphore(4)
 
 
 def call_labelled(label, function, *args):
-    """Run function with label naming this thread's broker-lock holds."""
+    """Run function with label naming this thread's broker-lock holds; the caller's own label applies again after."""
+    outer = getattr(_LOCK_LABEL, "name", None)
     _LOCK_LABEL.name = label
     try:
         return function(*args)
     finally:
-        _LOCK_LABEL.name = None
+        _LOCK_LABEL.name = outer
 
 
 
@@ -5945,7 +5965,7 @@ class Broker:
         """Copy only previously authorized read-only inspection snapshots into the new private generation."""
         if not tree.exists():return blob
         current=release.entries(blob,context_digest)
-        previous=release.entries(release.snapshot(tree,TASK_CONTEXT,context_digest),context_digest)
+        previous=release.entries(self._tree_snapshot(tree),context_digest)
         current.update({name:value for name,value in previous.items()if release.inspection_path(name)})
         return release.archive(current,context_digest)
     def scheduler_verify_health(self):
@@ -9176,6 +9196,8 @@ class Broker:
         perf_begin("queue_tick")
         try:
             with self.lock:
+                # The time to get the lock is a wait, not a hold (12-23: queued_test's 33 s was a wait).
+                perf_mark("lock_wait")
                 if not any(j.get("status")=="queued" for j in self.jobs.values()):return False
                 perf_mark("queued_test")
                 self._start_next()
@@ -9273,13 +9295,21 @@ class Broker:
         return {k:(v.get("task_id"),"releasing" if v.get("status")=="closed" and v.get("job_id") not in done else v.get("status"))
                 for k,v in list(self.work.items()) if isinstance(v,dict)}
 
-    def _install_owner(self):
+    def _install_lineage(self):
+        """install-lineage.json, read without the broker lock (pass it to _install_owner); [] when unreadable, which
+        reads as "no install owner". Only for advisory callers (the compile-ahead tick): a deciding path calls
+        _install_owner() without it, under the lock."""
+        try:return self._lifecycle().read_lineage(CONFIG["install_root"])
+        except (KeyError,OSError,ValueError,AttributeError,TypeError):return []
+    def _install_owner(self, lineage=None):
         """Tasks of the running broker's uncommitted installs, oldest first (lifecycle.install_chain): their
         host_service_deploy jobs go to the front of the queue, an earlier install's before a later one's. () otherwise.
-        Called with the broker lock held: it reads the job and task maps directly."""
+        Called with the broker lock held: it reads the job and task maps directly. lineage: install-lineage.json as
+        read before the lock (_install_lineage), so this hold touches no file."""
         try:
             lifecycle=self._lifecycle()
-            chain=lifecycle.install_chain(lifecycle.read_lineage(CONFIG["install_root"]),Path(CONFIG["service_dir"]).name,
+            if lineage is None:lineage=lifecycle.read_lineage(CONFIG["install_root"])
+            chain=lifecycle.install_chain(lineage,Path(CONFIG["service_dir"]).name,
                                           self._install_tasks(list(self.jobs.values())))
             return tuple(owner[0] for _,owner in chain if owner[0])
         except (KeyError,OSError,ValueError,IndexError,AttributeError,TypeError):return ()
@@ -11761,6 +11791,10 @@ class Broker:
                 self._ahead_tick()
             except Exception as error:  # noqa: BLE001 - an optional speed-up never stops the broker
                 broker_log("compile ahead tick failed: " + type(error).__name__ + ": " + str(error)[:200])
+            finally:
+                if getattr(_PERF_LOCAL, "active", None) is not None:
+                    perf_mark("rest")  # an early return inside the hold is still timed
+                _PERF_LOCAL.active = None
             for _ in range(self.AHEAD_SECONDS):
                 if self.stopping or not self.__dict__.get("_ahead_watching"):
                     return
@@ -11774,10 +11808,19 @@ class Broker:
             running["event"].set()
 
     def _ahead_tick(self):
-        """Start (or replace) the compile ahead of what would start next. Returns its identity, or None."""
+        """Start (or replace) the compile ahead of what would start next. Returns its identity, or None.
+        Its two file reads (install lineage, sidekick state) happen before the lock: on 12-23 10:19 a hold by this
+        thread made every request wait 66-86 s while a release wrote its images (Apps #474 occurrence).
+        Those reads can be one read old when used; that is acceptable only because compile ahead is advisory (a wrong
+        pick wastes a compile, never a deploy). Never pre-read them like this on a path that decides admission or order."""
         settings = self._merge_settings() or {}
         executor = getattr(self.runner, "executor", None)
+        perf_begin("ahead_tick")
+        lineage = self._install_lineage()
+        side_state = executor.sidekick_state() if executor is not None else None
+        perf_mark("reads")
         with self.lock:
+            perf_mark("lock_wait")
             if settings.get("early_release_work") == "stacked":
                 self._ahead_cancel("early_release_work is stacked")
                 return None  # the stacked job compiles the same release here and tests it as well
@@ -11792,9 +11835,9 @@ class Broker:
                 return None  # the slot is free: the next release compiles as it always does
             # The running build's own test half has the sidekick first; until it is over (or never claimed), wait.
             claim = (build.get("sidekick") or {}).get("decision")
-            if claim == "started" or (claim is None and executor.sidekick(build) is not None):
+            if claim == "started" or (claim is None and executor.sidekick(build, side_state) is not None):
                 return None
-            first = set(self._install_owner())
+            first = set(self._install_owner(lineage))
             pending = sorted(self.jobs.values(), key=lambda value: self._start_order(value, first))
             head = next((job for job in pending if job.get("status") == "queued" and job.get("isolated")
                          and job.get("operation") == "build_deploy" and job["job_id"] not in self.active_jobs), None)
@@ -11805,6 +11848,7 @@ class Broker:
                                if job.get("operation") == "build_deploy" and job.get("status") == "queued"))
             cached = self.__dict__.get("_ahead_cache")
             target = cached[1] if cached and cached[0] == signature else None
+        perf_mark("held")
         if target is None:
             if self.task_ui_waivers(head):
                 return None
@@ -11820,6 +11864,7 @@ class Broker:
             target = ([m["job_id"] for m in members], identity, build["job_id"])
             with self.lock:
                 self._ahead_cache = (signature, target)
+            perf_mark("selection")
         member_ids, identity, build_id = target
         with self.lock:
             if identity in (self.__dict__.get("_ahead_done") or {}):
@@ -13145,19 +13190,74 @@ class Broker:
         return self._draft_fingerprint(tree) == fingerprint
 
     @staticmethod
-    def _draft_fingerprint(tree):
-        """Path, inode, size, mtime and ctime of every entry under a draft tree, without reading file bytes: any write
-        or replacement changes it. A stat walk, cheap enough for the broker lock (a full snapshot reads every file)."""
-        rows, pending = [], [str(tree)]
-        while pending:
-            folder = pending.pop()
-            with os.scandir(folder) as entries:
-                for entry in entries:
-                    info = entry.stat(follow_symlinks=False)
-                    rows.append((entry.path, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode))
-                    if entry.is_dir(follow_symlinks=False):
-                        pending.append(entry.path)
-        return hashlib.sha256(repr(sorted(rows)).encode()).hexdigest()
+    def _draft_fingerprint(tree, settled_before=None):
+        """Path, device, inode, size, mtime and ctime of a draft tree's folder and every entry under it, without reading
+        file bytes: any write, rename or replacement changes it, and ctime cannot be set back without root. A stat walk,
+        cheap enough for the broker lock (12-23: 17 ms for a 3,991-entry tree that a full read took 0.2-0.8 s to read
+        idle, and up to 70 s under build load). With settled_before (a time.time() value; #474) it is None, meaning
+        "cannot tell", when the walk fails (the tree is gone or being swapped), anything in it changed after
+        settled_before (two same-size writes within one clock tick share their times, like Git's racy index entries),
+        or it holds a symbolic link: the walk records a link without following it, a snapshot may read through it
+        (Night R, T1)."""
+        rows = []
+        try:
+            rows.append((str(tree), os.lstat(tree)))
+            pending = [str(tree)]
+            while pending:
+                folder = pending.pop()
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        rows.append((entry.path, entry.stat(follow_symlinks=False)))
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+        except OSError:
+            if settled_before is None:
+                raise
+            return None
+        if settled_before is not None:
+            limit = int(settled_before * 1e9)
+            if any(stat.S_ISLNK(info.st_mode) or max(info.st_mtime_ns, info.st_ctime_ns) > limit for _, info in rows):
+                return None
+        return hashlib.sha256(repr(sorted((path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+                                           info.st_mode) for path, info in rows)).encode()).hexdigest()
+
+    def _tree_read_ahead(self, tree):
+        """A task tree read before taking the broker lock (#474): (tree, fingerprint, blob, cost), or None when its
+        fingerprint cannot tell (something in it changed in the last TREE_SETTLE_SECONDS, or it is gone or being
+        swapped, #452) or the read fails. The fingerprint is taken before the read, so a write during or after the read
+        changes it; _tree_snapshot uses these bytes only while it is unchanged. cost is (seconds, read, written)."""
+        started, read, written = time.monotonic(), *_process_io()
+        try:
+            fingerprint = self._draft_fingerprint(tree, time.time() - TREE_SETTLE_SECONDS)
+            if fingerprint is None:
+                return None
+            blob = release.snapshot(tree, TASK_CONTEXT, context_digest)
+        except Exception:  # noqa: BLE001 - a head start only; the locked step reads the tree itself
+            return None
+        now_read, now_written = _process_io()
+        cost = (time.monotonic() - started, now_read - read, now_written - written)
+        _record_cost("tree_read_ahead", *cost)
+        return Path(tree), fingerprint, blob, cost
+
+    def _tree_snapshot(self, tree, ahead=None):
+        """A task tree's snapshot for a step under the broker lock (#474). The read-ahead's bytes (given, or the one
+        this thread's request took before the lock, Broker.handle) when they are of this tree and its fingerprint is
+        still the one taken before they were read, so nothing in it changed since: one stat walk under the lock.
+        Otherwise (no read-ahead, the fingerprint cannot tell, or the tree changed) the tree is read in full here, as
+        before: a read-ahead is never used for a tree that changed."""
+        local = getattr(_TREE_AHEAD, "value", None)
+        ahead = ahead or local
+        if ahead is None or ahead[0] != Path(tree):
+            return release.snapshot(tree, TASK_CONTEXT, context_digest)
+        if ahead is local:
+            _TREE_AHEAD.used = True
+        started, read, written = time.monotonic(), *_process_io()
+        if self._draft_fingerprint(tree, time.time() - TREE_SETTLE_SECONDS) == ahead[1]:
+            _record_step("tree_snapshot.reused", started, read, written)
+            return ahead[2]
+        blob = release.snapshot(tree, TASK_CONTEXT, context_digest)
+        _record_step("tree_snapshot.read_again", started, read, written)
+        return blob
 
     @staticmethod
     def _drop_old_base(previous):
@@ -13207,7 +13307,7 @@ class Broker:
             checkout = self._checkout_live()
             if keep_draft or take_live or revert:
                 olds, drafts, lives = (release.entries(blob, context_digest) for blob in
-                                       (base, release.snapshot(tree, TASK_CONTEXT, context_digest), live))
+                                       (base, self._tree_snapshot(tree), live))
                 unknown = sorted(p.removeprefix("v3/") for p in keep_draft | take_live | revert
                                  if p not in olds and p not in drafts and p not in lives)
                 if unknown:
@@ -13236,7 +13336,7 @@ class Broker:
             # take_over and reopen when a live config file differed, moving the inputs digest.
             if plain(base) in (plain(live), plain(release.rebased_base(live, checkout, context_digest))):
                 return {"status": "current"}
-            draft = release.snapshot(tree, TASK_CONTEXT, context_digest)
+            draft = self._tree_snapshot(tree)
             # A delete of a file live source changed since base cannot be line-merged; reopen keeps the
             # delete and names the files, so the caller can restore one whose live edit should stay.
             olds, drafts, lives = (plain(blob) for blob in (base, draft, live))
@@ -13440,7 +13540,9 @@ class Broker:
             for attempt in range(5):
                 row = self.scheduler.store.get(item["key"])
                 try:
-                    result = self.handle({"id": str(uuid.uuid4()), "name": "build_work", "workspace": job["workspace"], "trusted": trusted,
+                    # Its own label in performance.json "locks" and the slow-hold lines (#474: it was counted under the
+                    # job thread's name, mixed with that thread's other holds).
+                    result = call_labelled("closeout.release_claims", self.handle, {"id": str(uuid.uuid4()), "name": "build_work", "workspace": job["workspace"], "trusted": trusted,
                                           "arguments": {"action": "release_claims", "task_id": item["task_id"], "scopes": row["scopes"],
                                                         "reason": "Release " + job["job_id"][:8] + " committed as " + commit[:7],
                                                         "request_id": "rebuild-close-" + job["job_id"] + "-r" + str(run) + ("-" + str(attempt) if attempt else ""),
@@ -16060,8 +16162,10 @@ class Broker:
                 "\nIts build container did not start and what was left could not be removed; ended instead."
                 if job.get("container_requeued")and not job.get("preempt_requeue")else
                 "\nPre-empted by a release, but its containers could not be removed; ended instead."))[-MAX_LOG:]
+        # #474: the draft is read before the lock; under it only its fingerprint is taken, unless it changed meanwhile.
+        ahead=self._tree_read_ahead(root)if root is not None else None
         with self.lock:
-            now=release.snapshot(root,TASK_CONTEXT,context_digest)if root is not None else None
+            now=self._tree_snapshot(root,ahead)if root is not None else None
             after=context_digest(now)[0]if root is not None else before
             carried=(item or{}).get("checks_carried")or{}
             if(after!=before and status=="completed"and carried.get("inputs_sha256")==after
@@ -17376,10 +17480,20 @@ class Broker:
         self._preflight_prewarm(request)
         outer = getattr(_PERF_LOCAL, "active", None)
         staged = self._begin_stage(request)
+        ahead = getattr(_TREE_AHEAD, "value", None)
+        if ahead is None:
+            _TREE_AHEAD.used = False
+            _TREE_AHEAD.value = self._tree_prewarm(request)
         try:
             result = self._handle(request)
         finally:
             _PERF_LOCAL.active = outer  # a perf_begin span ends with its request; a nested request keeps its caller's
+            if ahead is None and _TREE_AHEAD.value is not None and not _TREE_AHEAD.used:
+                # Read for nothing (a rebase of a draft that is current, say): its cost shows in performance.json.
+                _record_cost("tree_snapshot.prewarm_unused", *_TREE_AHEAD.value[3])
+            if ahead is None and _TREE_AHEAD.value is not None:
+                _TREE_AHEAD_SLOTS.release()  # taken in _tree_prewarm
+            _TREE_AHEAD.value = ahead  # the read-ahead lasts one request; a nested one keeps its caller's
             if staged is not None:
                 _BEGIN_LOCAL.staged = None
                 shutil.rmtree(staged, ignore_errors=True)
@@ -17453,6 +17567,37 @@ class Broker:
                 release.entries(blob, context_digest)
         except Exception:  # noqa: BLE001 - a warm-up only; the locked preflight computes everything itself
             return
+
+    def _tree_prewarm(self, request):
+        """Before the broker lock (#474): read the task tree a request reads under it, so the locked step only takes its
+        fingerprint (_tree_snapshot). For a release_claims that verifies a completed release (the closeout:
+        scheduler.verified read the whole tree under the lock, held 70.8 s on 12-23, every session stalled) and for
+        rebase and reopen (rebase_draft read it up to three times, holds of 10-16 s), of the caller's own task only, so
+        no request reads another owner's tree; a take_over (another owner's task, rare) reads under the lock as before.
+        Best effort and read-only; None when the request reads no task tree of the caller's, this thread holds the broker
+        lock already, _TREE_AHEAD_SLOTS is full, or anything fails. A read-ahead no locked step used is counted (handle,
+        prewarm_unused), and handle gives its slot back when the request ends."""
+        args = request.get("arguments") if isinstance(request, dict) else None
+        if (not isinstance(args, dict) or request.get("name") not in {"build_work", "v3_build_work"}
+                or args.get("action") not in {"release_claims", "rebase", "reopen"}
+                or getattr(self.lock, "holder_ident", None) == threading.get_ident()):
+            return None
+        try:
+            trusted = request.get("trusted") or {}
+            item = next((i for i in list(self.work.values()) if i.get("task_id") == args.get("task_id")
+                         and i.get("user_id") == trusted.get("user_id") and i.get("workspace") == request.get("workspace")
+                         and i.get("mode") == "isolated" and i.get("key") and i.get("workspace_path")), None)
+            if item is None or (args["action"] == "release_claims" and not (
+                    args.get("commit") and self.jobs.get(item.get("job_id") or "", {}).get("status") == "completed")):
+                return None
+            if not _TREE_AHEAD_SLOTS.acquire(blocking=False):
+                return None
+            found = self._tree_read_ahead(self.work_dir / "trees" / item["key"])
+            if found is None:
+                _TREE_AHEAD_SLOTS.release()
+            return found
+        except Exception:  # noqa: BLE001 - a head start only; the locked step reads the tree itself
+            return None
 
     def _begin_source(self, trusted, workspace, inspect=True):
         """A new draft's source archive (current release plus the checkout's live files, and an administrator's private

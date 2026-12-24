@@ -220,8 +220,9 @@ the live checkout or containers by hand. All commands below run **on the server*
    earliest deadline wins), and the broker's minute tick runs the queue while anything waits (`queue_tick`), which
    covers the holds housekeeping ends (parked claims, orphaned claims, leases). `queue_tick` runs admission under the broker lock, as
    every other caller does (#408, 12-23: from 12-21 it ran unlocked, so a request path could admit the same job
-   again or a cancel could land between admission's read and its writes); its hold is timed as
-   `queue_tick.queued_test` and `queue_tick.start_next` in `performance.json`. The owner of an install still
+   again or a cancel could land between admission's read and its writes); its wait for the lock is timed as
+   `queue_tick.lock_wait` and its hold as `queue_tick.queued_test` and `queue_tick.start_next` in `performance.json`
+   (before 12-23 the wait counted in `queued_test`). The owner of an install still
    uncommitted gets a board note at the end of the grace and at 15 minutes ("your broker install ... is live and
    uncommitted for N min; finish TASK", `_install_reminders`, once per install and age, not while its release is
    queued or running; sent ages are kept in `coordination/install-reminders.json`), and the Builds page
@@ -1099,7 +1100,10 @@ or output. Each cycle rewrites `build-jobs/coordination/performance.json` (last
 idle broker load; it carries no authority and is safe to delete.
 Preflight and finish record each step they run under the broker lock as `preflight.<step>` and
 `finish.<step>` (snapshot, candidates, release plan, authorship, ...; `perf_begin`/`perf_mark`, 12-23), so
-work can be moved out of the lock by measured cost.
+work can be moved out of the lock by measured cost. The compile-ahead watcher's tick is timed the same way:
+`ahead_tick.reads` (install lineage and sidekick state, read before the lock since 12-23), `ahead_tick.lock_wait`,
+`ahead_tick.held`, `ahead_tick.selection`, and `ahead_tick.rest` when it returns inside the hold; only steps of
+half a second or more are recorded (`PERF_FLOOR_SECONDS`), as the watcher ticks every 30 s.
 
 `buildctl progress JOB_ID` returns finished, running and upcoming stages for a
 job, each against its class p50/p90, plus a remaining-time range. Stages are
@@ -2433,6 +2437,25 @@ bytes' hash (4 archives of ~35 MB, 32 digests), so the locked preflight reuses t
 changed meanwhile is parsed again under the lock (12-21: `release.entries` under the lock held it 2-10 s). The regenerated
 `docs/index.md` candidate is cached the same way (`_docs_index_candidate`, per candidate bytes and changed list,
 4 kept), so start passes and preflights of a queued release rebuild it once (group L: 6-11 s finish holds).
+
+Task trees are read before the broker lock too (#474). A request whose locked step reads a whole task tree reads it
+first (`Broker._tree_prewarm` in `handle`, then `_tree_read_ahead`), for the caller's own task only: the release
+closeout's `release_claims` with its commit (`scheduler.verified`), `rebase` and `reopen` (`rebase_draft`,
+`scheduler_preserve_inspection`), at most four such requests at a time (`_TREE_AHEAD_SLOTS`, about 40 MB each); a check reads its tree the same way before its end-of-check comparison
+(`_execute_check`). A `take_over` (another owner's task) reads under the lock as before.
+Under the lock `_tree_snapshot` takes only the tree's stat fingerprint (`_draft_fingerprint`: path, device, inode,
+size, mtime, ctime and mode of the tree folder and of everything in it) and uses the bytes read ahead only while that
+equals the fingerprint taken before they were read; otherwise it reads the tree again, as before. A tree in which
+anything changed in the last `TREE_SETTLE_SECONDS` (2 s), or one that is gone or being swapped, gets no read-ahead:
+two same-size writes within one clock tick share their times, so such a tree cannot be told apart from a later edit.
+A changed tree is never accepted; an edit that sets its mtime back still changes ctime, and a swapped folder changes
+inodes. The reuse relies on ctime at nanosecond resolution, as ext4 on the server keeps it; on a filesystem with coarse
+timestamps the settle window is what keeps a later edit from sharing the fingerprint. `performance.json` records the
+steps `tree_read_ahead`, `tree_snapshot.reused`, `tree_snapshot.read_again` and `tree_snapshot.prewarm_unused` (a
+read-ahead no locked step used, such as a rebase of a draft that was current, with the read's own cost), and the
+closeout's claim release holds the lock under its own label,
+`closeout.release_claims` (12-23: a closeout held the lock 70.8 s reading its tree in `verified`; a 3,991-entry tree
+took 17 ms to fingerprint and 0.2-0.8 s to read while the server was idle).
 
 ## Explicit owner claim release
 

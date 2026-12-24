@@ -296,8 +296,11 @@ class SidekickStub:
     def __init__(self):
         self.busy, self.claims, self.released, self.compiles, self.outcome = False, [], [], [], None
 
-    def sidekick(self, job):
+    def sidekick(self, job, state=None):
         return {"host": "nuc"}
+
+    def sidekick_state(self):
+        return {}
 
     def sidekick_claim(self, job, settings, state):
         self.claims.append((job["job_id"], Executor.sidekick_rank(job)))
@@ -654,3 +657,97 @@ class UnreadReadTests(unittest.TestCase):
         self.assertIn("/build/docs/a.md", str(raised.exception))
         self.assertEqual("/build/docs/a.md", job["compile_ahead"]["unread_read"])
         self.assertFalse(self.worker.ahead_store_root().exists() and any(self.worker.ahead_store_root().iterdir()))
+
+
+class AheadTickHoldTests(unittest.TestCase):
+    """5c patch 1 (12-23): _ahead_tick reads install-lineage.json and the sidekick state before the broker lock, so a
+    slow disk can no longer hold every request behind it (66-86 s on 12-23 10:19), and the tick's time is recorded
+    per step with the lock wait apart from the hold."""
+    setUp = qm.QueueMergeTests.setUp
+    tearDown = qm.QueueMergeTests.tearDown
+    queued = qm.QueueMergeTests.queued
+    stub = HostTests.stub
+    building = HostTests.building
+    tick = HostTests.tick
+
+    def test_no_file_is_read_while_the_lock_is_held(self):
+        sidekick = self.stub()
+        self.queued({"v3/crates/a/src/lib.rs": "changed a"})
+        self.building(claim=None)
+        lock = self.broker.lock
+        held_reads = []
+        lifecycle = self.broker._lifecycle()
+        real_lineage = lifecycle.read_lineage
+        def lineage(root):
+            held_reads.append(("lineage", lock.holder_ident == host.threading.get_ident()))
+            return real_lineage(root)
+        def state():
+            held_reads.append(("state", lock.holder_ident == host.threading.get_ident()))
+            return {}
+        sidekick.sidekick_state = state
+        with patch.object(lifecycle, "read_lineage", lineage):
+            self.tick()
+        self.assertIn(("lineage", False), held_reads)
+        self.assertIn(("state", False), held_reads)
+        self.assertNotIn(True, [held for _, held in held_reads])
+
+    def test_the_tick_records_its_lock_wait_apart_from_its_hold(self):
+        self.stub()
+        self.queued({"v3/crates/a/src/lib.rs": "changed a"})
+        self.building()
+        host._PERF["steps"].clear()  # it keeps only the last 300, so a position in it does not
+        self.tick()
+        self.assertEqual([], [s for s in host._PERF["steps"] if s["step"].startswith("ahead_tick")],
+                         "short steps are left out: idle ticks would fill the 300 kept")
+        host._PERF["steps"].clear()  # it keeps only the last 300, so a position in it does not
+        with patch.dict(host.PERF_FLOOR_SECONDS, clear=True):
+            self.tick()
+        steps = [s["step"] for s in host._PERF["steps"]]
+        self.assertEqual(["ahead_tick.reads", "ahead_tick.lock_wait", "ahead_tick.held"], steps[:3])
+
+    def test_an_early_return_inside_the_hold_is_still_timed(self):
+        self.stub()
+        self.queued({"v3/crates/a/src/lib.rs": "changed a"})
+        self.building(claim="started")                    # its test half holds the sidekick: returns inside the hold
+        host._PERF["steps"].clear()  # it keeps only the last 300, so a position in it does not
+        with ahead_on():
+            self.broker._ahead_watching = True
+            self.broker.stopping = False
+            calls = []
+            original = host.Broker._ahead_tick
+            def once(broker):
+                calls.append(1)
+                broker._ahead_watching = False
+                return original(broker)
+            with patch.object(host.Broker, "_ahead_tick", once), patch.dict(host.PERF_FLOOR_SECONDS, clear=True):
+                self.broker._ahead_watch()
+        steps = [s["step"] for s in host._PERF["steps"]]
+        self.assertEqual(["ahead_tick.reads", "ahead_tick.lock_wait", "ahead_tick.rest"], steps)
+        self.assertIsNone(getattr(host._PERF_LOCAL, "active", None))
+
+
+class QueueTickWaitTests(unittest.TestCase):
+    """5c patch 1: queue_tick records the time it waited for the lock (queue_tick.lock_wait) apart from what it did
+    while holding it; on 12-23 queue_tick.queued_test showed 33 s that was a wait, not a hold."""
+    setUp = qm.QueueMergeTests.setUp
+    tearDown = qm.QueueMergeTests.tearDown
+    queued = qm.QueueMergeTests.queued
+
+    def test_a_tick_that_waited_for_the_lock_records_the_wait_as_lock_wait(self):
+        self.queued({"v3/crates/a/src/lib.rs": "changed a"})
+        entered, release = host.threading.Event(), host.threading.Event()
+        def holder():
+            with self.broker.lock:
+                entered.set()
+                release.wait(5)
+        thread = host.threading.Thread(target=holder)
+        thread.start()
+        self.assertTrue(entered.wait(5))
+        host.threading.Timer(0.4, release.set).start()
+        host._PERF["steps"].clear()  # it keeps only the last 300, so a position in it does not
+        with patch.object(host.Broker, "_start_next", lambda broker: None):
+            self.assertTrue(self.broker.queue_tick())
+        thread.join(5)
+        steps = {s["step"]: s["seconds"] for s in host._PERF["steps"]}
+        self.assertGreaterEqual(steps["queue_tick.lock_wait"], 0.3)
+        self.assertLess(steps["queue_tick.queued_test"], 0.3)
