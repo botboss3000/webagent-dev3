@@ -39,7 +39,8 @@ const data = () => ({
   revision,
   permissions:{revision:1,ability_permissions:{},tool_permissions:{}},
   capability_levels:{revision:levelsRevision,order:['operator'],levels:{operator:clone(operatorLevel)}},
-  abilities:abilityRows(),
+  // The server resolves each ability's mode from the saved level.
+  abilities:abilityRows().map(row => ({...row, visibility: operatorLevel.ability_exposure?.[row.id] || row.visibility})),
 });
 const composition = tokens => {
   // Each group's now figure follows the chart total, so the two always add up.
@@ -148,29 +149,33 @@ test('a save repaints only the chart, not the abilities page', async () => {
       abilityReads: window.fixture.abilityReads(),
       marker: (document.getElementById('host').dataset.marker = 'kept'),
     }));
-    // The ability switch saves through the real page handler.
+    // The ability switch joins the draft: the row shows it, nothing is sent, and the bar counts it.
     await page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').click());
-    await waitForChart(page, '1,400 tokens');
+    const count = page.locator('.save-shelf-count');
+    await count.waitFor();
+    assert.match(await count.textContent(), /1 unsaved change/);
+    const puts = () => page.evaluate(() => window.fixture.requests.filter(item => item.method === 'PUT').map(item => item.url));
     const after = await page.evaluate(() => ({
-      origin: performance.timeOrigin,
       abilityReads: window.fixture.abilityReads(),
       marker: document.getElementById('host').dataset.marker,
       rows: document.querySelectorAll('.spl-item[data-ability-id]').length,
       toggle: document.querySelector('[data-ability-id="web_access"] input.conn-toggle')?.checked,
-      toggleType: document.querySelector('[data-ability-id="web_access"] input.conn-toggle')?.type,
       exposure: document.querySelector('.spl-item[data-ability-id="web_access"]')?.dataset.exposure,
-      puts: window.fixture.requests.filter(item => item.method === 'PUT').map(item => item.url),
-      reads: window.fixture.reads(),
     }));
-    assert.equal(after.origin, baseline.origin, 'browser page must not reload');
+    assert.deepEqual(await puts(), []);
     assert.equal(after.marker, 'kept', 'abilities page must not re-render');
     assert.equal(after.abilityReads, baseline.abilityReads, 'abilities data must not be re-read');
     assert.equal(after.rows, 2);
     assert.equal(after.exposure, 'off', 'ability exposure: ' + JSON.stringify(after));
     assert.equal(after.toggle, false, 'ability toggle state: ' + JSON.stringify(after));
-    assert.ok(after.reads >= 2, 'composition must be re-read after the save');
-    assert.deepEqual(after.puts.map(url => url.split('?')[0]), ['/agents/a/capability-levels/operator']);
-    assert.equal(await page.evaluate(() => window.fixture.requests.filter(item => item.method === 'PUT').length), 1);
+    // The level picker sits in the same bar.
+    assert.equal(await page.locator('.save-shelf-level select').getAttribute('aria-label'), 'Capability level to configure');
+    await page.locator('.save-shelf').getByRole('button', { name: 'Save', exact: true }).click();
+    await waitForChart(page, '1,400 tokens');
+    assert.deepEqual(await puts(), ['/agents/a/capability-levels/operator']);
+    await page.waitForFunction(() => document.querySelector('.save-shelf-count')?.hidden === true);
+    assert.equal(await page.evaluate(() => performance.timeOrigin), baseline.origin, 'browser page must not reload');
+    assert.equal(await page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').checked), false);
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));

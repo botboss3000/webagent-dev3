@@ -1,15 +1,5 @@
 // Rust owns effective access. These controls edit one layer and display its live result.
-const node = (tag, cls = '', text = '') => {
-  const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
-};
 const title = mode => ({ off: 'Off', deny: 'Off', require_approval: 'Require approval', allow: 'Allow' })[mode] || mode;
-const select = (label, choices, current) => {
-  const el = node('select', 'ac-input ac-config-sel'); el.setAttribute('aria-label', label);
-  for (const [value, name] of choices) {
-    const option = node('option', '', name); option.value = value; el.append(option);
-  }
-  el.value = current; return el;
-};
 // Readiness describes the port, independently of the current caller's permission.
 export function readinessLabel(record) {
   if (record.readiness === 'partial') return 'Partial port: compiled tools available; remaining tools pending';
@@ -32,18 +22,4 @@ export function effectiveLabel(record) {
   const reason = effective.reason || record.reason;
   return [permission ? title(permission) : '', reason || (record.available === false ? 'Unavailable' : '')]
     .filter(Boolean).join(' · ');
-}
-export function buildPolicyControls({data,levelId,rerender,status}) {
-  const canManage=data.authority?.can_manage===true;
-  const levels=data.capability_levels?.levels||{};
-  const order=data.capability_levels?.order||Object.keys(levels);
-  const selector=node('div','member-policy-selector');
-  const choices=order.map(id=>[id,levels[id].name||id]);
-  const levelSelect=select('Capability level to configure',choices,levelId||'operator');
-  levelSelect.disabled=!canManage;
-  levelSelect.onchange=()=>rerender({levelId:levelSelect.value}).catch(error=>{status.textContent=error.message;});
-  selector.append(levelSelect,node('div','ac-hint',canManage
-    ? 'Editing '+(levels[levelId]?.name||'Operator')+'. Higher agent levels and app account policy cap effective access.'
-    : 'Read-only effective access for your agent membership.'));
-  return selector;
 }

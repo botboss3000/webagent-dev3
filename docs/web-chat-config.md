@@ -269,7 +269,10 @@ level: Operators is the full arrangement, a lower level only hides or shows. Cho
 agent's own arrangement and levels; choosing a chat style keeps them. A control added to the app after the
 agent was last arranged waits in the warehouse marked New (`added` in the catalogue).
 
-Planned: the same level bar on the Abilities and Models pages, and models per level.
+The Abilities page uses the same bar: its settings for every level wait for one Save
+(`web/pages/agent/abilities/draft.js`); forms with a Save of their own keep it.
+
+Planned: the level bar on the Models page, with models per level.
 
 ## Merge rules
 

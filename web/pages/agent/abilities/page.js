@@ -7,7 +7,9 @@ import { buildBrowserSites } from './browser-sites.js';
 import { buildMcpControls } from './mcp.js';
 import { renderMainChat } from './main-chat.js';
 import { buildPromptsGroup } from './prompts.js';
-import { buildPolicyControls, effectiveLabel, notYetAvailable, readinessLabel } from './policy.js';
+import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
+import { createAbilityDraft } from './draft.js';
+import { effectiveLabel, notYetAvailable, readinessLabel } from './policy.js';
 import { buildStaleSettings } from './stale-settings.js';
 import { buildRuntimeCard } from './runtime.js';
 
@@ -60,7 +62,11 @@ const paintTokenFigure = (figure, parts) => {
 };
 
 // The selected tenant and server authority govern every read and save on this page.
-export async function renderAbilities(host, request, options) {
+const SHELF_CSS = '/web/components/save-shelf/save-shelf.css';
+export async function renderAbilities(host, send, options) {
+  // Settings wait for Save (draft.js). A redraw of the page, such as another level, keeps the draft.
+  const draft = options.draft || createAbilityDraft(send);
+  const request = draft.request;
   // LIVE-CONTEXT-CHART: this page owns one poll and one visibility listener; a
   // re-render away from it releases both before starting the next.
   if (host._abilityPoll) { clearInterval(host._abilityPoll); host._abilityPoll = null; }
@@ -94,7 +100,7 @@ export async function renderAbilities(host, request, options) {
   if (host._abilityGeneration !== generation) return;
   const effectiveAbilities = effective.abilities || [];
   const projection = ability => effectiveAbilities.find(item => item.id === ability.id) || ability;
-  const rerender = next => renderAbilities(host, request, { ...options, ...next });
+  const rerender = next => renderAbilities(host, send, { ...options, draft, ...next });
   // The selected level's view is the server's resolved availability: saved overrides,
   // manifest role defaults and ceilings above it are already applied there.
   const abilities = structuredClone(effective.abilities || []);
@@ -122,7 +128,7 @@ export async function renderAbilities(host, request, options) {
     hint: 'What the abilities add to every request now, and the level these settings are for.' });
   columns.main.append(registerCard.element);
   if (canManage && data.capability_levels?.levels?.[levelId]) {
-    columns.main.append(buildRuntimeCard({ data, levelId, scope, request }));
+    columns.main.append(buildRuntimeCard({ data, levelId, scope, request, drafting: true }));
   }
   columns.side.append(contextCard.element);
   const overview = buildAbilitiesOverview();
@@ -277,13 +283,14 @@ export async function renderAbilities(host, request, options) {
     onQuery: value => { searchText = value.trim(); } });
   const prompts = canManage ? await buildPromptsGroup(request, agentId,
     { figureFor: name => tokenFigure('slot:' + name) }) : null;
-  const levelSelector = buildPolicyControls({ data, levelId, rerender, status });
   if (host._abilityGeneration !== generation) return;
   // Reload sits with the level selector so it is reachable without scrolling the whole list.
   const reload = node('button', 'ac-btn ac-btn-sm', 'Reload abilities');
   reload.type = 'button';
   reload.onclick = () => rerender({ administratorNotice: '' }).catch(error => { status.textContent = error.message; });
-  overview.querySelector('[data-tier-selector]').replaceChildren(levelSelector, reload);
+  overview.querySelector('[data-tier-selector]').replaceChildren(node('div', 'ac-hint', canManage
+    ? 'Editing ' + (data.capability_levels?.levels?.[levelId]?.name || 'Operator') + '. Pick the level in the bar below. Higher agent levels and app account policy cap effective access.'
+    : 'Read-only effective access for your agent membership.'), reload);
 
   // The spinner covers the control until the save returns, then a check; the page
   // keeps the returned revision instead of re-reading everything. A failure leaves
@@ -425,7 +432,7 @@ export async function renderAbilities(host, request, options) {
             });
             data.permissions = { ...data.permissions, ...saved };
           }
-          status.textContent = 'Tool permission saved.';
+          status.textContent = 'Tool permission changed. Press Save to keep it.';
           refreshComposition();
         } catch (error) {
           status.textContent = error.status === 409 ? 'Settings changed. Reload before saving: ' + error.message : error.message;
@@ -459,7 +466,7 @@ export async function renderAbilities(host, request, options) {
               '/tools/' + encodeURIComponent(tool.name) + '/execution', 'PUT',
               { expected_revision: data.revision, settings });
             data.revision = saved.revision;
-            status.textContent = 'Tool execution settings saved.';
+            status.textContent = 'Tool execution settings changed. Press Save to keep them.';
             refreshComposition();
           } catch (error) {
             status.textContent = error.status === 409
@@ -473,7 +480,7 @@ export async function renderAbilities(host, request, options) {
               '/tools/' + encodeURIComponent(tool.name) + '/result-deduplication', 'PUT',
               { expected_revision: data.revision, included });
             data.revision = saved.revision;
-            status.textContent = 'Duplicate-result setting saved.';
+            status.textContent = 'Duplicate-result setting changed. Press Save to keep it.';
             refreshComposition();
           } catch (error) {
             status.textContent = error.status === 409
@@ -705,6 +712,28 @@ export async function renderAbilities(host, request, options) {
   paintHeroStats();
   closeFloatingMenu();
   host.replaceChildren(page);
+  if (canManage) {
+    if (!document.querySelector('link[href="' + SHELF_CSS + '"]')) document.head.append(Object.assign(node('link'), { rel: 'stylesheet', href: SHELF_CSS }));
+    const shelf = mountSaveShelf(page, {
+      leavePrompt: 'This page has unsaved ability settings. Leave it?',
+      onReset: async () => { draft.reset(); await rerender({ administratorNotice: '' }); },
+      onSave: async () => {
+        try {
+          const kept = await draft.save();
+          await rerender({ administratorNotice: 'Saved.' + (kept.length ? ' These levels kept their stricter value: ' + kept.join(', ') + '.' : '') });
+        } catch (error) {
+          if (error.status === 409) throw Error('These settings changed elsewhere. Reload abilities, then save again.');
+          throw error;
+        }
+      },
+    });
+    const showChanges = () => shelf.set({ changes: draft.changes().map(({ label, undo }) => ({ label, undo: async () => { undo(); await rerender({ administratorNotice: '' }); } })) });
+    draft.onChange(showChanges);
+    showChanges();
+    const ladder = data.capability_levels || {};
+    if (ladder.order?.length) shelf.setLevel({ levels: ladder.order.map(id => ({ id, name: ladder.levels?.[id]?.name || id })), value: levelId,
+      label: 'Capability level to configure', onChange: id => rerender({ levelId: id, administratorNotice: '' }).catch(error => { status.textContent = error.message; }) });
+  }
   window.lucide?.createIcons({ nodes: [...page.querySelectorAll('[data-lucide]:not(.lucide)')] });
   register.present();
   if (promptsSection) {

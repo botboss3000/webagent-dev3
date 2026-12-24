@@ -37,7 +37,7 @@ function numberField(spec, value) {
 
 // Builds the Runtime card for one capability level; save writes the level through the
 // capability-levels route and offers to carry a raise down to lower levels that kept the old value.
-export function buildRuntimeCard({ data, levelId, scope, request }) {
+export function buildRuntimeCard({ data, levelId, scope, request, drafting = false }) {
   const card = el('section', 'look-card v3-runtime-card');
   card.append(el('h2', null, 'Runtime'));
   card.append(el('p', 'look-card-hint', 'Limits and guards for this level. Lower levels follow reductions; raises stay here unless you update them. The agent owner\'s plan can also limit steps and run time; the stricter applies. Run time does not count time waiting for a person, and continuing a run starts new steps and time.'));
@@ -138,5 +138,15 @@ export function buildRuntimeCard({ data, levelId, scope, request }) {
       saveButton.disabled = false;
     }
   };
+  // On the Abilities page each change joins the page's draft, and its bar saves.
+  if (drafting) {
+    saveButton.hidden = true;
+    card.addEventListener('change', async () => {
+      notice.textContent = '';
+      const level = structuredClone(data.capability_levels.levels[levelId]);
+      level.runtime = collect();
+      try { await put(levelId, level); } catch (error) { notice.textContent = 'Could not change: ' + error.message; }
+    });
+  }
   return card;
 }
