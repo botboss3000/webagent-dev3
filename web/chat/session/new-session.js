@@ -11,7 +11,7 @@ import { saveDraft } from '../core/composer-draft.js';
  */
 export function armNewSession({ surface, composer, agentId, request, attach, note, before }) {
   const client = createChatClient({ request, note, createStream: () => ({ addEventListener() {}, close() {} }) });
-  let creating = false;
+  let creating = false, disarmed = false;
   async function create(files = []) {
     const field = composer.querySelector('.composer-input');
     const text = field?.value.trim() || '';
@@ -31,7 +31,8 @@ export function armNewSession({ surface, composer, agentId, request, attach, not
       if (files.length) surface.dispatchEvent(new CustomEvent('chat:attach-files', { detail: { files } }));
       else await surface.chatControl?.send();
     } catch (error) {
-      note(error.message);
+      // Another chat was opened meanwhile: its transcript is not the place for this.
+      if (!disarmed) note(error.message);
     } finally { creating = false; }
   }
   const onClick = (event) => { if (event.target.closest('.composer-btn-send')) void create(); };
@@ -46,6 +47,7 @@ export function armNewSession({ surface, composer, agentId, request, attach, not
   composer.addEventListener('keydown', onKey);
   surface.addEventListener('chat:attach-files', onFiles);
   return () => {
+    disarmed = true;
     composer.removeEventListener('click', onClick);
     composer.removeEventListener('keydown', onKey);
     surface.removeEventListener('chat:attach-files', onFiles);

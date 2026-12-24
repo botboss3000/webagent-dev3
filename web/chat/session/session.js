@@ -16,7 +16,7 @@ import { mountDictation } from './dictation.js';
 import { createHistorySync } from '../transcript/history-sync.js';
 import { createKeys } from './keys.js';
 import { createAccess } from './access.js';
-import { sendWithRetry, postMessage } from './send.js';
+import { sendWithRetry, postMessage, transient } from './send.js';
 import { mountFollowups } from './followups.js';
 import { mountServerNotices } from './server-notices.js';
 import { createAppView } from './app-view.js';
@@ -110,9 +110,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     delete surface.dataset.session;
     transcript.showTranscript([]);
     const notice = guestNoticeText(window.__webagentSignedOut.notice, 'this agent');
-    if (notice) transcript.showStatus(notice);
+    if (notice) transcript.showNotice(notice);
     return armNewSession({ surface, composer, agentId, request, before: () => signInAsGuest(agentId),
-      attach: (item) => surface.attachChat(item), note: (message) => transcript.showStatus(message) });
+      attach: (item) => surface.attachChat(item), note: (message) => transcript.showNotice(message) });
   }
   await Promise.all(LIBRARIES.map(loadScript));
   const session = chosen;
@@ -133,7 +133,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     delete surface.dataset.session;
     transcript.showTranscript([]);
     focusComposer(composer, focusSource, (await loadSessionConfig(surface.dataset.profile || 'desktop')).composer_focus?.new_session !== false);
-    return armNewSession({ surface, composer, agentId, request, attach: (item) => surface.attachChat(item), note: (message) => console.warn('chat:', message) });
+    return armNewSession({ surface, composer, agentId, request, attach: (item) => surface.attachChat(item), note: (message) => transcript.showNotice(message) });
   }
 
   transcript.showStatus('Opening…');
@@ -331,7 +331,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     const field = composer.querySelector('.composer-input');
     const typed = field?.value.trim() || '';
     if (!typed && !attachments.count()) return;
-    if (!access.canSend()) { progress.note('You can only read this conversation.'); return; }
+    panels.clearSendError();
+    if (!access.canSend()) { showRefused(Error('You can only read this conversation.')); return; }
     if (transport.onLogin && typed.toLowerCase() === '/login') {
       field.value = '';
       field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -342,7 +343,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     // A joined staff member's reply (#431) is plain text: no commands, no page context, no run.
     const operator = access.operatorReply();
     // Refused here, before the composer clears: the text and files stay, and nothing is retried.
-    if (operator && attachments.count()) { progress.note('Operator replies support text only'); return; }
+    if (operator && attachments.count()) { showRefused(Error('Operator replies support text only')); return; }
     const compact = !operator && /^\/compact(?:\s+(.*))?$/is.exec(typed);
     if (compact && !attachments.count()) {
       const focus = (compact[1] || '').trim();
@@ -359,12 +360,12 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
         // Nothing was requested: the command goes back so it is not lost.
         field.value = typed;
         field.dispatchEvent(new Event('input', { bubbles: true }));
-        progress.note(error.message);
+        showRefused(error, send);
       }
       return;
     }
     let ids;
-    try { ids = attachments.ids(); } catch (error) { progress.note(error.message); return; }
+    try { ids = attachments.ids(); } catch (error) { showRefused(error); return; }
     dictation.cancel();
     field.value = '';
     field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -374,15 +375,25 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       if (operator) progress.note('');
       return sent;
     } catch (error) {
-      // Nothing was sent: the text goes back so it is not lost, and the reason is shown.
-      progress.note(error?.message || 'Message not sent.');
+      // Nothing was sent: the text goes back so it is not lost, and the reason stays on screen.
+      showRefused(error, send);
       field.value = typed;
       field.dispatchEvent(new Event('input', { bubbles: true }));
       console.warn('chat: send failed', error);
-      if (transport.request) throw error;
+      if (transport.request) throw Object.assign(error, { shown: true });
     }
   }
 
+  // Why a message was not sent, in the panel above the composer until the next send or Dismiss (#604):
+  // the progress note is cleared by the next status read, and some layouts have no place for it.
+  function showRefused(error, retry) {
+    progress.note('');
+    panels.sendError(error?.message || 'The message could not be sent.', retry && (() => retry().catch(() => {})));
+  }
+
+  // The last message whose fate is unknown (no answer came, though it may have arrived): sending the same
+  // again reuses its id, so the server recognises it instead of posting it twice.
+  let unanswered = null;
   // Sends one message to the session and shows it is on its way; throws when it was not sent.
   async function deliver(typed, ids, operator = false) {
     // Page context the embedding website passed (setElementContext) rides along, marked untrusted.
@@ -392,8 +403,15 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     transcript.armSend?.();
     progress.note('Sending…');
     // One id for every attempt: the server replays its receipt for a repeated id.
-    const clientMessageId = crypto.randomUUID();
-    const sent = await sendWithRetry(() => post({ text, attachment_ids: ids, client_message_id: clientMessageId }), note);
+    const same = JSON.stringify([text, ids]);
+    const clientMessageId = unanswered?.same === same ? unanswered.id : crypto.randomUUID();
+    unanswered = null;
+    let sent;
+    try { sent = await sendWithRetry(() => post({ text, attachment_ids: ids, client_message_id: clientMessageId }), note); }
+    catch (error) {
+      if (transient(error)) unanswered = { same, id: clientMessageId };
+      throw error;
+    }
     void notices.refresh();
     return sent;
   }
@@ -402,9 +420,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // in the composer stay there. A joined staff member's reply starts no run, so it offers none.
   async function sendSuggestion(prompt) {
     if (!access.canSend() || access.operatorReply()) return;
+    panels.clearSendError();
     try { await deliver(prompt, []); }
     catch (error) {
-      progress.note(error?.message || 'Message not sent.');
+      showRefused(error, () => sendSuggestion(prompt));
       console.warn('chat: suggestion not sent', error);
     }
   }
@@ -424,7 +443,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       // Every other composer button keeps the field focused; Send lets go of it, so a phone's
       // keyboard drops and the conversation has the room.
       composer.querySelector('.composer-input')?.blur();
-      void send();
+      // The website chat's send also throws for its host; here the panel has already said why.
+      void send().catch(() => {});
     } else if (event.target.closest('.composer-btn-stop')) void stop();
     else {
       const chip = event.target.closest('.composer-suggestion');
@@ -437,7 +457,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     // where auto sends on Enter except on a touch screen); Shift+Enter is always a new line.
     if (!field || !enterSubmits(event, field.dataset.enter || 'newline', window.matchMedia('(pointer: coarse)').matches)) return;
     event.preventDefault();
-    void send();
+    void send().catch(() => {});
   };
   // Drafts are browser-local, one per session: restored on attach, saved on every edit.
   const draftField = () => composer.querySelector('.composer-input');

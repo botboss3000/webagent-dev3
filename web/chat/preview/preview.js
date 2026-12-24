@@ -81,8 +81,7 @@ async function draw() {
   await mountSample(host, mount, { agentId, meta, docs, panel: () => state?.panel || '' });
   if (state?.panel === 'signin') await showSignIn(meta);
   if (state?.panel === 'send-error') {
-    // The chat itself never raises this panel today (only the components gallery draws it), so
-    // the sample draws it the same way, into the chat's own action panel slot.
+    // The sample draws the panel a refused send raises, into the chat's own action panel slot.
     // After the sample session has attached and drawn its own panels, which clear this slot.
     await host.chatAttaching?.catch(() => {});
     await new Promise((done) => setTimeout(done, 300));

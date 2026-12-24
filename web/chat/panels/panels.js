@@ -256,7 +256,9 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   function site(detail, session) { actions.showSite(detail, session); }
   /* Issue reports waiting for this person's Send, or null to clear them. */
   function reports(detail, session) { actions.showReports(detail, session, refresh); }
-  return { runs, components, credential, access, site, reports, destroy() { clearTimeout(announceTimer); actions.destroy(); host.remove(); } };
+  /* Why a message was not sent, until the next send or Dismiss; `retry`, when given, adds a Retry button. */
+  function sendError(message, retry) { actions.showSendError({ message, retry }); }
+  return { runs, components, credential, access, site, reports, sendError, clearSendError: actions.clearSendError, destroy() { clearTimeout(announceTimer); actions.destroy(); host.remove(); } };
 }
 
 /** The browser's time zone for a run started by an answer, as typed messages send it. */

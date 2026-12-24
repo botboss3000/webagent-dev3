@@ -195,10 +195,10 @@ export function mountChatActionPanel({root,guard,request,note}) {
     destroy(){this.disconnect();revokeKeys.clear();routeToggle.onclick=null;routesSlot.remove();}
   };
   const runSlot=document.createElement('div');host.append(runSlot);
-  // A send that exhausted its automatic retries; kept apart from run cards, which refresh constantly.
+  // A send that was refused or exhausted its automatic retries (no `retry`: sending the same again cannot work); kept apart from run cards, which refresh constantly.
   const sendSlot=document.createElement('div');host.append(sendSlot);
   function showSendError({message,retry}){
-    const node=card({title:'Message not sent',message,actions:[{label:'Retry',kind:'approve',run:async()=>{clearSendError();await retry();}},{label:'Dismiss',kind:'neutral',run:clearSendError}]});
+    const node=card({title:'Message not sent',message,actions:[...(retry?[{label:'Retry',kind:'approve',run:async()=>{clearSendError();await retry();}}]:[]),{label:'Dismiss',kind:'neutral',run:clearSendError}]});
     node.setAttribute('role','alert');sendSlot.replaceChildren(node);
   }
   function clearSendError(){sendSlot.replaceChildren();}

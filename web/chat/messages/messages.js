@@ -258,6 +258,8 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     list.replaceChildren(line);
     host.dataset.transcript = 'status';
   };
+  /* A line in a chat with no messages yet (the guest line, why a chat could not start): the welcome stays above it. */
+  host.showNotice = (text) => { host.showStatus(text); host.dataset.transcript = 'notice'; };
   host.dataset.transcript = 'empty';
   host.dataset.mounted = 'yes';
   // Message ages tick once a second while the page is visible.

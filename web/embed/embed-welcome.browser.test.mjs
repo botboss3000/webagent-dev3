@@ -1,0 +1,115 @@
+// Browser fixture (#606): the website widget shows the owner's welcome text to a new visitor, before any
+// guest account or chat exists, together with the guest line and the starters above the message box.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const DESCRIPTOR = { agent: { id: 'agent-a', name: 'Shop helper' }, web_chat: {}, widget: {}, config: { guest_access: true },
+  welcome: { text: 'Welcome to our shop.', starters: ['What are your prices?'] }, guest_notice: { keep_days: 30, archive_days: 0 } };
+
+for (const [width, height] of [[390, 844], [1440, 900]]) {
+  test(`the widget shows the welcome text to a new visitor (#606, ${width}px)`, async () => {
+    const writes = [];
+    const server = createServer(async (request, response) => {
+      const url = new URL(request.url, 'http://127.0.0.1');
+      const json = (status, value) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)); };
+      if (url.pathname.startsWith('/api/')) {
+        if (request.method !== 'GET') writes.push(url.pathname);
+        if (url.pathname.endsWith('/descriptor')) return json(200, DESCRIPTOR);
+        if (url.pathname.endsWith('/access-mode')) return json(200, { guest_access: true });
+        return json(404, {});
+      }
+      const name = url.pathname === '/embed/agent-a' ? '/web/embed/embed.html' : url.pathname;
+      try {
+        const file = path.join(ROOT, path.normalize(name));
+        if (!file.startsWith(ROOT + path.sep + 'web' + path.sep)) throw new Error('outside');
+        const bytes = await readFile(file);
+        response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+        response.end(bytes);
+      } catch { json(404, {}); }
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    let browser = null;
+    try {
+      const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+      browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+      const page = await browser.newPage({ viewport: { width, height } });
+      await page.goto(`${origin}/embed/agent-a?origin=${encodeURIComponent(origin)}`);
+      await page.locator('.wa-starter').waitFor({ timeout: 20000 });
+      // The website's loader sends this when its visitor opens the widget.
+      await page.evaluate(() => { document.getElementById('chat-panel').dataset.embedVisible = 'true'; });
+      const card = page.locator('.chat-welcome');
+      assert.equal(await card.innerText(), 'Welcome to our shop.');
+      const box = await card.boundingBox();
+      const line = await page.locator('.chat-transcript-status').boundingBox();
+      const composer = await page.locator('#composer').boundingBox();
+      assert.ok(box && box.y >= 0 && box.x >= 0 && box.x + box.width <= width, `welcome on screen: ${JSON.stringify(box)}`);
+      assert.ok(line && line.y >= box.y + box.height && line.y + line.height <= composer.y, `guest line between welcome and message box: ${JSON.stringify({ box, line, composer })}`);
+      assert.equal(await page.locator('.chat-welcome-starter').count(), 0, 'the starters stay in the suggestion row');
+      assert.deepEqual(writes, [], 'no guest or chat is created');
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/widget-${width}.png` });
+    } finally {
+      await browser?.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+}
+
+test('a visitor whose first message is refused reads why once, until Dismiss (#604)', async () => {
+  const reason = "This agent can't reply right now. Contact the administrator.";
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const json = (status, value) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)); };
+    const at = url.pathname.replace('/api/v3', '');
+    if (url.pathname.startsWith('/api/')) {
+      if (at.endsWith('/descriptor')) return json(200, DESCRIPTOR);
+      if (at.endsWith('/access-mode')) return json(200, { guest_access: true });
+      if (at.endsWith('/guest')) return json(200, { token: 'fixture', expires_at: Date.now() / 1000 + 3600, user: { user_id: 'guest', is_guest: true } });
+      if (at === '/sessions' && request.method === 'POST') return json(200, { id: 's1', agent_id: 'agent-a' });
+      if (at === '/sessions') return json(200, { sessions: [] });
+      if (at === '/sessions/s1/messages' && request.method === 'POST') return json(409, { error: reason });
+      if (at === '/sessions/s1') return json(200, { session: { id: 's1', agent_id: 'agent-a' }, messages: [], runs: [], last_seq: 0, access: { can_send: true, can_control: true, can_manage_queue: true } });
+      return json(404, {});
+    }
+    try {
+      const file = path.join(ROOT, path.normalize(url.pathname === '/embed/agent-a' ? '/web/embed/embed.html' : url.pathname));
+      if (!file.startsWith(ROOT + path.sep + 'web' + path.sep)) throw new Error('outside');
+      const bytes = await readFile(file);
+      response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+      response.end(bytes);
+    } catch { json(404, {}); }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let browser = null;
+  try {
+    const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+    browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(`${origin}/embed/agent-a?origin=${encodeURIComponent(origin)}`);
+    await page.locator('.wa-starter').waitFor({ timeout: 20000 });
+    await page.evaluate(() => { document.getElementById('chat-panel').dataset.embedVisible = 'true'; });
+    await page.fill('.composer-input', 'hello');
+    await page.click('.composer-btn-send');
+    await page.getByRole('alert').waitFor();
+    assert.equal(await page.getByText(reason).count(), 1, 'said once');
+    assert.equal(await page.locator('#notice').textContent(), '');
+    assert.equal(await page.locator('.chat-welcome').isVisible(), true, 'the welcome is back after signing in as a guest');
+    assert.equal(await page.inputValue('.composer-input'), 'hello');
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/widget-refused.png` });
+    await page.getByRole('alert').getByRole('button', { name: 'Dismiss' }).click();
+    assert.equal(await page.getByText(reason).count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

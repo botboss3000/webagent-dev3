@@ -529,10 +529,12 @@ validated by `validate_welcome` in `crates/modules/chat/src/agent_config.rs`): o
   the agent's website widget is enabled, otherwise `null`: public by design, like trigger rules.
 - `web/chat/messages/welcome.js` draws it at the top of an empty transcript as a card, with
   `textContent` (no Markdown, no HTML, links not clickable), the text clamped to four lines with
-  More. CSS hides it once the transcript has a row or shows a status line. It is never a message
+  More. CSS hides it once the transcript has a row or shows a status line (Opening…, a chat that could not
+  open); the guest line and the reason a new chat could not start show below it. It is never a message
   row, never saved and never sent to the model.
 - A starter tap types the question into the message box and presses Send, so it takes the typed
   message's path: no guest or chat exists before it, and guest creation and rate limits apply.
+- The website widget draws the text as soon as it opens, before the visitor has a guest account or a chat.
 - In the website chat the starters join the suggestion row above the message box (first, while
   the chat is empty); page suggestions with the same text are not repeated, and a phone shows at
   most four chips in that row.
@@ -619,7 +621,8 @@ rows (`web/components/config-rows/`):
   working on the last message, so the progress line reads Working…, the typing dots show and
   Stop replaces Send; each message says what it shows. A send from the sample is refused. The
   "Message not sent" choice draws that panel directly into the chat's action panel slot, as the
-  components gallery does: the chat itself never raises it today (`showSendError` has no caller). A fake transport
+  components gallery does. The real chat raises it when a send is refused or its retries run out: the reason stays
+  above the message box, with Retry and Dismiss, until the next send, and the text is back in the box. A fake transport
   answers every request from the sample, so nothing reaches a session and every button works
   with nothing behind it. The panel carries a **Preview** label and never writes the address bar.
 - The mock chat paints the **draft**: the page resolves each chat file for the mount's profile

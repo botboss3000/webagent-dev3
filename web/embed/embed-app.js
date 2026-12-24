@@ -4,7 +4,7 @@
 // granted), and the parent website drives the chat through versioned postMessage commands.
 
 import { mountChat } from '../chat/chat.js';
-import { sendStarter, starterList } from '../chat/messages/welcome.js';
+import { mountWelcome, sendStarter, starterList } from '../chat/messages/welcome.js';
 import { isLightTheme, seedChatConfig, themed } from '../components/chat-config/chat-config.js';
 import { watchAuthorization } from './auth-handoff.js';
 import { openSignInPanel } from '../chat/core/sign-in-panel.js';
@@ -55,7 +55,9 @@ const sendZones = () => {
 new ResizeObserver(sendZones).observe(document.documentElement);
 new MutationObserver(() => requestAnimationFrame(sendZones)).observe(document.body, { childList: true, subtree: true });
 const note = (text) => { document.getElementById('notice').textContent = text || ''; };
-const guard = (fn) => async (event) => { event?.preventDefault?.(); try { await fn(event); } catch (error) { note(error.message); } };
+// A refused send has already said why above the message box (`shown`, chat/session/session.js).
+const noteError = (error) => { if (!error.shown) note(error.message); };
+const guard = (fn) => async (event) => { event?.preventDefault?.(); try { await fn(event); } catch (error) { noteError(error); } };
 
 let credential = null, identity = {}, expires = 0, authBusy = false, popup = null, authWatch = null;
 // The renewal in flight (see refresh); declared before the startup reconnect uses it.
@@ -208,10 +210,12 @@ const transport = {
 await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
 // The chat's sample messages are for the app's preview; the widget starts empty.
 root.querySelector('#chat-messages')?.showTranscript?.([]);
+// A new visitor has no session yet, which is what draws the welcome in an open chat (#606).
+if (!root.dataset.session) mountWelcome(root.querySelector('#chat-messages'), descriptor.welcome, root, { chips: false });
 // Visitors who would chat as guests are told how long the chats are kept, and about the archive.
 const guestNotice = guestNoticeText(descriptor.guest_notice, descriptor.agent.name || 'this agent');
 if (guestNotice && widgetShowsGuestNotice({ credential, expires, identity, now: Date.now() / 1000 })) {
-  root.querySelector('#chat-messages')?.showStatus?.(guestNotice);
+  root.querySelector('#chat-messages')?.showNotice?.(guestNotice);
 }
 document.title = descriptor.agent.name || 'WebAgent';
 const label = root.querySelector('.chat-session-title-label');
@@ -559,7 +563,7 @@ async function action(command, args) {
     if (typeof args.text !== 'string') throw Error('Message must be text');
     setDraft(args.text);
     try { await ensureAuthenticated(); return await control().send(); }
-    catch (error) { note(error.message); throw error; }
+    catch (error) { noteError(error); throw error; }
   }
   await ensureAuthenticated();
   if (command === 'selectSession') {
