@@ -1243,8 +1243,8 @@ async fn a_reply_with_task_work_left_is_reminded_twice_then_marked_incomplete() 
             let (seen, kept) = (seen.clone(), kept.clone());
             let (blocked, gate) = (blocked.clone(), gate.clone());
             async move {
-                // Run status calls use their own `:closing` session; only replies are counted.
-                let text = if body.contains(":closing") {
+                // Run status calls use their own `-closing` session; only replies are counted.
+                let text = if body.contains("-closing") {
                     let free = tokio::time::timeout(Duration::from_secs(3), gate.lock()).await;
                     if free.is_err() {
                         blocked.fetch_add(1, Ordering::SeqCst);
@@ -1576,7 +1576,79 @@ async fn an_unusable_run_status_answer_falls_back_to_the_system_flag() {
     server.abort();
 }
 
-/// Serves the working reply and counts Run status (`:closing`) calls separately.
+/// On a bridge each Run status call starts a fresh harness session of its own, so a second ask
+/// does not reach the model empty; the name can be a folder on every system.
+#[tokio::test]
+async fn a_run_status_asked_again_on_a_bridge_starts_fresh() {
+    use webagent_models::transport::{BridgeCall, BridgeQueue};
+    struct Bridge(std::sync::Mutex<Vec<(String, Value)>>);
+    impl BridgeQueue for Bridge {
+        fn exchange(
+            &self,
+            call: BridgeCall,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Value>> + Send + '_>>
+        {
+            let mut seen = self.0.lock().unwrap();
+            let revision = call.body["webagent_history"]["revision"].clone();
+            seen.push((call.session, revision));
+            let text = match seen.len() {
+                1 => "Final answer",
+                2 => "no status here",
+                _ => "flag: complete\nnote: Question answered",
+            };
+            Box::pin(async move { Ok(json!({"message":{"role":"assistant","content":text}})) })
+        }
+    }
+    let (_root, mut app) = fixture().await;
+    let mut runtime: Value =
+        serde_json::from_slice(&std::fs::read(&app.runtime_path).unwrap()).unwrap();
+    runtime["workflow"]["modules"] = json!({"publication":["closing_status"]});
+    std::fs::write(&app.runtime_path, serde_json::to_vec(&runtime).unwrap()).unwrap();
+    app.store
+        .put_model_credential("admin", "credential:link", &json!({"api_key":"link"}))
+        .await
+        .unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+    let connection = catalog.connections.get_mut("default-subscription").unwrap();
+    connection.transport = crate::model_selection::Transport::ClaudeBridge;
+    connection.credential_ref = "credential:link".into();
+    app.store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
+    let bridge = Arc::new(Bridge(std::sync::Mutex::new(Vec::new())));
+    app.provider = provider::Provider::new().with_bridge(bridge.clone());
+    let sid = conversation(&app).await;
+    let id = queued(&app, &sid).await;
+    running(&app, &id, "first").await;
+    execute_run(
+        app.clone(),
+        id.clone(),
+        "first".into(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let mut run = Value::Null;
+    for _ in 0..100 {
+        run = app.run(&id).await.unwrap();
+        if run["closing"].is_object() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(run["closing"]["flag"], "complete", "{run}");
+    let seen = bridge.0.lock().unwrap().clone();
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert_eq!(seen[0].0, sid);
+    for (session, revision) in &seen[1..] {
+        assert!(*session != sid && !session.contains(':'), "{seen:?}");
+        assert!(revision.is_string(), "{seen:?}");
+    }
+    assert_ne!(seen[1].1, seen[2].1);
+}
+
+/// Serves the working reply and counts Run status (`-closing`) calls separately.
 async fn closing_mock(
     reply: &'static str,
     status: &'static str,
@@ -1594,7 +1666,7 @@ async fn closing_mock(
         post(move |body: String| {
             let seen = seen.clone();
             async move {
-                let text = if body.contains(":closing") {
+                let text = if body.contains("-closing") {
                     seen.fetch_add(1, Ordering::SeqCst);
                     status
                 } else {
@@ -1697,7 +1769,7 @@ async fn interrupted_status_question(stop: bool) -> (TempDir, App, String, Strin
         post(move |body: String| {
             let asking = asking.clone();
             async move {
-                if body.contains(":closing") {
+                if body.contains("-closing") {
                     asking.notify_one();
                     std::future::pending::<()>().await;
                 }
@@ -1780,7 +1852,7 @@ async fn an_answered_run_status_call_keeps_its_usage_when_the_step_times_out() {
             let seen = seen.clone();
             async move {
                 let mut input = 100;
-                if body.contains(":closing") {
+                if body.contains("-closing") {
                     // The first answer is unusable, so it is asked again; that call hangs.
                     if seen.fetch_add(1, Ordering::SeqCst) > 0 {
                         std::future::pending::<()>().await;

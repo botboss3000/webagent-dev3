@@ -145,9 +145,7 @@ async fn generate(app: &App, original: &Value) -> Result<String> {
                         &request_session,
                         &settings.prompt,
                     )
-                    // A bridge starts fresh on each call: a title asked again in the same harness
-                    // session would count as nothing new and reach the model empty.
-                    .with_history(None, json!({"revision": uuid(), "fold": 0}))
+                    .with_fresh_history()
                     .prepare(&app.store.root, &cancel)
                     .await?;
                     let dispatch_guard = app.gate.lock().await;

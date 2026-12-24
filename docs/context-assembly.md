@@ -273,7 +273,7 @@ about it is ever part of a model call's history, and the reply is never held for
 The working model never labels its own run and is never asked to. One status call, on every
 route, goes to the **Run status** model (pinned at admission in `run_status_selection_plan`,
 see [model-assignment.md](model-assignment.md#each-use)) in its own session
-`<session>:closing`, never the chat's. It gets a short request: the message that started the
+`<session>-closing`, never the chat's; on a bridge every call starts it fresh. It gets a short request: the message that started the
 run (`request_text`, saved at admission) and the final reply, with no tools and no history.
 A failed call follows the backup policy on that plan (same-model retries, then the entry's
 Models-page backups) on a local cursor, without pausing the run. The answer's flag and note

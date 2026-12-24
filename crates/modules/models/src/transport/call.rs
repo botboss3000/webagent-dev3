@@ -129,6 +129,14 @@ impl<'a> CallDraft<'a> {
         self
     }
 
+    /// For a call of its own beside the chat (summary, title, media, status, judge): on a bridge each one starts
+    /// a fresh harness session. Without it a prompt repeated in the same session (a retry) would
+    /// count as nothing new and reach the model empty.
+    pub fn with_fresh_history(self) -> Self {
+        let revision = uuid::Uuid::new_v4().to_string();
+        self.with_history(None, serde_json::json!({"revision": revision, "fold": 0}))
+    }
+
     /// Override the output allowance the provider is asked for. The engine caps it by the
     /// model's published maximum and by the room left after the prompt, so prompt + output
     /// always fits the provider's context window.

@@ -185,13 +185,6 @@ pub(super) fn summary_session(
     }
 }
 
-/// The history identity of one summary call, for a bridge only: a new revision makes its client
-/// start a fresh harness session. Without it a prompt repeated in the same session (a fold
-/// resumed after a failed block) would count as nothing new and reach the model empty.
-pub(super) fn summary_history() -> Value {
-    json!({"revision": uuid::Uuid::new_v4().to_string(), "fold": 0})
-}
-
 /// Whether `summaries` is one summary that `apply_summary` accepts at `limit` bytes.
 fn fits(summaries: &[String], limit: usize) -> bool {
     matches!(summaries, [summary] if summary.trim().len() <= limit)
@@ -431,7 +424,7 @@ impl<
                 &session,
                 fold.instructions,
             )
-            .with_history(None, summary_history())
+            .with_fresh_history()
             .with_reasoning_effort(model.effort.as_deref())
             .with_output_cap(Some(cap))
             .prepare(

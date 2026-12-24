@@ -1,5 +1,6 @@
 //! Deterministic model fixtures exercise admission independently of LLM judgment quality.
 use super::*;
+use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::participation::ParticipationStoreExt;
 use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
@@ -575,4 +576,56 @@ async fn only_hand_added_members_skip_review() {
     assert!(admitted[0]["review_id"].is_null(), "{}", admitted[0]);
     // App login only: the message waits for review.
     assert!(admitted[1]["review_id"].is_string(), "{}", admitted[1]);
+}
+
+/// On a bridge each judging starts a fresh harness session of its own, so a repeated question
+/// does not reach the model empty; the name can be a folder on every system.
+#[tokio::test]
+async fn a_review_judged_again_on_a_bridge_starts_fresh() {
+    use webagent_models::transport::{BridgeCall, BridgeQueue};
+    struct Bridge(std::sync::Mutex<Vec<(String, Value)>>);
+    impl BridgeQueue for Bridge {
+        fn exchange(
+            &self,
+            call: BridgeCall,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Value>> + Send + '_>>
+        {
+            let revision = call.body["webagent_history"]["revision"].clone();
+            self.0.lock().unwrap().push((call.session, revision));
+            Box::pin(async move {
+                Ok(json!({"message":{"role":"assistant","content":"{\"verdict\":\"acceptable\"}"}}))
+            })
+        }
+    }
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    app.store
+        .put_model_credential("admin", "credential:link", &json!({"api_key":"link"}))
+        .await
+        .unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+    let connection = catalog.connections.get_mut("default-subscription").unwrap();
+    connection.transport = crate::model_selection::Transport::ClaudeBridge;
+    connection.credential_ref = "credential:link".into();
+    app.store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
+    let bridge = Arc::new(Bridge(std::sync::Mutex::new(Vec::new())));
+    app.provider = provider::Provider::new().with_bridge(bridge.clone());
+    let sid = session(&app).await;
+    let result = submit(&app, &sid, "request", "Sizes?").await;
+    let id = result["review_id"].as_str().unwrap();
+    let mut record = app.store.claim_manager_review(id).await.unwrap().unwrap();
+    for _ in 0..2 {
+        let verdict = super::review::judge(&app, &mut record).await.unwrap();
+        assert!(verdict == Verdict::Acceptable);
+    }
+    let seen = bridge.0.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    for (session, revision) in &seen {
+        assert!(*session != sid && !session.contains(':'), "{seen:?}");
+        assert!(revision.is_string(), "{seen:?}");
+    }
+    assert_ne!(seen[0].1, seen[1].1);
 }

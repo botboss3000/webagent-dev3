@@ -270,7 +270,7 @@ impl<
                     side.as_ref().map_or(sid, |side| side.0.as_str()),
                     instructions,
                 )
-                .with_history(None, super::block_compaction::summary_history())
+                .with_fresh_history()
                 .prepare(root, &cancel)
                 .await?;
                 let dispatch_guard = if gate_held {

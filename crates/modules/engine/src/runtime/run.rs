@@ -1123,8 +1123,9 @@ impl<
                 crate::ports::AgentMetadata::root(app.store.records()),
                 app.abilities.source_root(),
             )?;
-            // Its own session: the chat's harness session is never touched.
-            let session = format!("{sid}:closing");
+            // Its own session: the chat's harness session is never touched. A folder name on a
+            // bridge computer, so it has no `:`.
+            let session = format!("{sid}-closing");
             let answers = u64::from(config.closer.attempts);
             let (mut invalid, mut call) = (0u64, 0u64);
             let mut error: Option<String> = None;
@@ -1155,6 +1156,7 @@ impl<
                         &session,
                         &instructions,
                     )
+                    .with_fresh_history()
                     .with_output_cap(Some(cap))
                     .prepare(
                         crate::ports::AgentMetadata::root(app.store.records()),
@@ -1856,13 +1858,10 @@ impl<
         let app = app.clone();
         let cancel = cancel.child_token();
         // A fork leaves the chat's harness session as it is.
-        let (session, history) = if bridge_fork {
-            (sid.clone(), Value::Null)
+        let session = if bridge_fork {
+            sid.clone()
         } else {
-            (
-                super::block_compaction::summary_session(&sid, &selection, 0),
-                super::block_compaction::summary_history(),
-            )
+            super::block_compaction::summary_session(&sid, &selection, 0)
         };
         let config = config.clone();
         let max_context_bytes = workflow_policy.max_context_bytes;
@@ -1875,22 +1874,27 @@ impl<
         let time_limit = config.summary_timeout_seconds;
         tokio::spawn(async move {
             let response = tokio::time::timeout(Duration::from_secs(time_limit), async {
-                let prepared = crate::provider::CallDraft::new(
+                let draft = crate::provider::CallDraft::new(
                     &selection,
                     input,
                     tools,
                     &session,
                     &instructions,
-                )
-                .with_history(None, history)
-                .with_reasoning_effort(effort.as_deref())
-                .with_output_cap(Some(summary_cap))
-                .with_bridge_fork(bridge_fork)
-                .prepare(
-                    crate::ports::AgentMetadata::root(app.store.records()),
-                    &cancel,
-                )
-                .await?;
+                );
+                let draft = if bridge_fork {
+                    draft
+                } else {
+                    draft.with_fresh_history()
+                };
+                let prepared = draft
+                    .with_reasoning_effort(effort.as_deref())
+                    .with_output_cap(Some(summary_cap))
+                    .with_bridge_fork(bridge_fork)
+                    .prepare(
+                        crate::ports::AgentMetadata::root(app.store.records()),
+                        &cancel,
+                    )
+                    .await?;
                 let tokens = app.tokens_for(&selection, &token_run).await?;
                 let ready = prepared
                     .bind_credentials(&tokens, &cancel)?
@@ -5516,7 +5520,7 @@ impl<
                         &summary_session,
                         &summary_instructions,
                     )
-                    .with_history(None, super::block_compaction::summary_history())
+                    .with_fresh_history()
                     .with_reasoning_effort(compaction_effort.as_deref())
                     .with_output_cap(Some(summary_cap))
                     .prepare(

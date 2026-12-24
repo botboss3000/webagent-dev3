@@ -274,7 +274,8 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             let (tx, mut rx) = tokio::sync::mpsc::channel(8);
             // Deltas are private and discarded; a judge cannot publish a working message.
             let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
-            let call_id = format!("manager:{}", record["id"].as_str().unwrap_or(""));
+            // A folder name on a bridge computer, so it has no `:`.
+            let call_id = format!("manager-{}", record["id"].as_str().unwrap_or(""));
             let instructions = incoming_message::instructions(&pinned.criteria);
             let result = {
                 let call_record = &*record;
@@ -303,6 +304,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                         &call_id,
                         &instructions,
                     )
+                    .with_fresh_history()
                     .prepare(&self.engine, &cancel)
                     .await?;
                     let dispatch_guard = self.gate.lock().await;
