@@ -381,6 +381,21 @@ class RebuildTests(BrokerFixture):
             if row.get("label") == "open-task":
                 self.assertEqual(row["last_activity_at"], 1234.5)
 
+    def test_open_tasks_carry_their_summary_and_audit_state(self):
+        self.broker.work["k-open"] = {"key": "k-open", "task_id": "open-task", "status": "open", "mode": "isolated",
+                                      "summary": "Shorter page [origin=claude-code; session=Chat A]"}
+        audit = self.broker.audit.create_audit("open-task", paths=["web/a.js"], title="Shorter page")
+        self.broker.scheduler.list = lambda *args, **kwargs: {"tasks": [{"label": "open-task"}, {"label": "no-audit"}]}
+        first, second = self.call("v3_build_dashboard")["scheduler"]["tasks"]
+        self.assertEqual(first["summary"], "Shorter page [origin=claude-code; session=Chat A]")
+        self.assertEqual(first["audit"], {"state": audit["state"], "prebuild": None, "postbuild": None})
+        self.assertEqual((second["summary"], second["audit"]), ("", None))
+        # The page reads the tasks past the first 20 through the scheduler route, with the same fields.
+        self.broker.scheduler.handle = lambda *args: self.broker.scheduler.list()
+        row = self.call("v3_build_scheduler", {"action": "reservations", "offset": 20})["tasks"][0]
+        self.assertEqual((row["summary"], row["audit"]["state"], "last_activity_at" in row),
+                         ("Shorter page [origin=claude-code; session=Chat A]", audit["state"], True))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -440,6 +440,19 @@ class AuditStore:
         ).fetchone()
         return self.snapshot(row["id"]) if row is not None else None
 
+    def states(self, task_ids):
+        """The newest audit of each of these broker tasks, as {task_id: {state, prebuild, postbuild}}."""
+        found = {}
+        for task_id in {str(value) for value in task_ids if value}:
+            row = self.db.execute(
+                "SELECT state,prebuild_verdict,postbuild_verdict FROM audits WHERE task_id=? "
+                "ORDER BY created_at DESC,id DESC LIMIT 1", (task_id,),
+            ).fetchone()
+            if row is not None:
+                found[task_id] = {"state": row["state"], "prebuild": row["prebuild_verdict"],
+                                  "postbuild": row["postbuild_verdict"]}
+        return found
+
     def recompute_tier(self, audit_id, paths):
         """Recompute the deterministic starting tier while the intent is still a draft."""
         row = self._audit(audit_id)

@@ -67,8 +67,12 @@ the live checkout or containers by hand. All commands below run **on the server*
 
 **One release, step by step** (remote operator):
 1. `begin TASK "what changes [origin=<tool>; session=<chat name>; session_id=<id>]"`
-   (at most 200 characters; the Builds page and blocker messages name the session),
-   then `heartbeat TASK start`. Keep the heartbeat running until close.
+   (at most 200 characters; the Builds page and blocker messages name the session).
+   A Claude Code session adds `; chat=<claude.ai session>` before the closing bracket when
+   it fits in the 200 characters: `session_` then letters, digits or underscores, as in the
+   session's claude.ai/code address. The session's name on the Builds page is then a link
+   that opens it; without it the name is plain text.
+   Then run `heartbeat TASK start`. Keep the heartbeat running until close.
 2. `workcopy TASK ~/scratch/TASK` copies the task's tree (its `v3/` sources) to a
    private folder. Edit there. Run quick checks there if useful (Python suites:
    `python3 -B -m unittest` from `tests/`).
@@ -2299,7 +2303,8 @@ Every step of an operator release runs on the server with the installed `buildct
 (`WEBAGENT_BUILD_CONFIG=/etc/webagent/development/build-service.json python3 -B <service_dir>/buildctl.py ...`),
 so a machine needs only SSH access:
 
-1. `begin TASK "summary [origin=...; session=...]"`, then `heartbeat TASK start`.
+1. `begin TASK "summary [origin=...; session=...; chat=...]"` (`chat=` is optional, see
+   "One release, step by step"), then `heartbeat TASK start`.
 2. `inputs --task TASK` for the digest; `apply TASK --patch FILE --expected DIGEST --request-id ID` (a unified diff).
 3. `check TASK --check check|test|fmt|clippy [--test-filter NAME] [--feature-profile live] --expected DIGEST --request-id ID`.
 4. `preflight TASK`. A broker-only task first runs `install-broker TASK` while idle: it drains, stops the
@@ -2387,7 +2392,7 @@ save), or a work item changed (`_save_work`); never more often than `READ_CACHE_
 for up to `DASHBOARD_MAX_AGE` (30 s), which bounds how stale container health, Git status, scheduler rows and the
 steward card can be; each reused answer carries its own `now`. The checkout drift report is reused for
 `DASHBOARD_SYNC_SECONDS` (60 s) while the published release (`_release_id`) stays the same, and rows without a
-log excerpt are projected without the log scrub. Scheduler rows carry the work item's `last_activity_at`.
+log excerpt are projected without the log scrub. Scheduler rows here and in the page's `reservations` pages carry the work item's `last_activity_at` and `summary`, and `audit` (state, prebuild and postbuild verdict of the task's newest audit, or null).
 
 Preflight parses its archives (base, task, live release, merged candidate) before it takes the broker
 lock (`Broker._preflight_prewarm`, best effort); `release.entries` and `context_digest` cache them by the
@@ -3584,6 +3589,13 @@ It is a release request made early, so:
   mode); otherwise the check is refused with that reason. The app's renewal pass re-checks that authority, so a
   change revokes the check and nothing is released.
 
+- #427 (12-23): every end of an intent posts exactly one board line with its true cause, the owner's
+  `check_release_cancel` included; a revoked check names the app's revoke reason. A check the broker itself put back
+  in the queue (set aside for a release: `preemptions`/`preempt_requeue`, or `requeued_after_restart`) keeps its
+  intent across a broker stop (`request_shutdown` marks it `shutdown_requeue`, not `revoked`) and releases on its
+  pass; a check ended by its owner, a takeover, an abandon or lost rights stays ended with that reason. Rights are
+  checked again when the release is sent (`_then_release_due` under the lock, then finish itself in `handle()`).
+
 #### Which check finish --if-checked relies on (#420)
 
 Per check kind (`check_task`): a red result on these inputs blocks the finish only when it is newer than that kind's
@@ -3595,6 +3607,44 @@ neither, and so does a setup or infrastructure failure that named no failing tes
 authority with `failing_tests` empty), older or newer than the pass. `contract` (the catch-all, where a clippy or
 unmarked compile error lands) and `dependency` (a change's own new crate can cause it) stay red. `evidence_choice`
 names the check relied on (`job_id`) and any older red checks it outweighed (`outweighed_failed`).
+
+### Release when live
+
+An install-release order lets a broker task's release follow its Host Admin broker_install even when the session or
+the laptop is gone during the install (`tools/broker-cycle.py install TASK --release-when-live`, or `buildctl
+install-release-order TASK --tree TREE_HASH [--request TEXT ...]` right before your own `host request
+broker_install`). Local operator only (build_work `install_release_order`, `install_release_confirm`,
+`install_release_withdraw`). The manual installs (`buildctl install-broker`, broker-cycle `MANUAL_INSTALL=1`) have
+no health test and refuse `--release-when-live`.
+
+- The order keeps the tree, its input digest, the owner (user, session, access fingerprint), ownership epoch,
+  `state: pending`, `at` and a `deadline`. The user's own words (`request_texts`, from work/TASK/request.txt) go to
+  the build audit at once, as `buildctl audit --request` does. The draft is frozen (`_then_release_frozen`).
+- The client withdraws it when the request is refused, cancelled, fails its trial, or was never sent. When `host
+  wait` reports the request done, broker-cycle sends `install_release_confirm` with the helper's `installed_release`:
+  an optional speed-up, never required.
+- Every `_install_watch` pass (60 s) runs `_install_release_pass`. The install counts as live when this tree's lineage
+  entry (written by lifecycle.py install after the order) is in the running broker's install chain
+  (`lifecycle.install_chain`; an install stacked on top keeps it, and the queue keeps the chain's order) and the
+  broker is not drained (the helper resumes it only after its health test passed; a failed test restores the old
+  broker). Unconfirmed, the same conditions must hold again `INSTALL_RELEASE_SETTLE_SECONDS` (60 s) later
+  (`live_seen_at`, kept across restarts); confirmed, the confirmed release must be that entry's and no wait applies.
+  Then, with the task open, owner and epoch unchanged and the tree digest equal to the order's, the order is set
+  `submitting` and saved under the lock, and the ordinary `finish` with `if_checked` is sent through `handle()` as
+  the owner (request id `install-release-<tree>`); every finish gate applies. The finish job carries
+  `release_order`. A job: `state: done`, `release_job`.
+- The order ends (draft unfrozen, `install_release_ended` with the outcome, exactly one board line with the true
+  reason) when the install is refused (an `install_refused` event for the tree), restored or reverted (a revert
+  request or answer for its release asked after the order, or its entry left the running chain), the finish is
+  refused (never retried), the task was finished by hand (closed by a job without this order's `release_order`), the
+  tree changed, the task was taken over, suspended or abandoned, or the deadline passed. The deadline counts from the
+  later of the order and this tree's newest `install_requested` event: 2 x `park_after_minutes` (gap wait and
+  install-queue front timeout) + `INSTALL_RELEASE_WORK_SECONDS` (3600 s: drain, running checks up to 30 min, install,
+  health test), 90 min with the defaults. Its note says the install may still go live and must then be finished by
+  hand, or the unreleased-limit revert undoes it.
+- Restarts: `pending` is evaluated again; `submitting` resends the same finish, which on the closed task returns the
+  same job; `done` and ended orders are final.
+- The running broker must carry this feature: the first install of the change itself cannot use the option.
 
 ### Early release work (trial, off by default)
 

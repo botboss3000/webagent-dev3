@@ -294,8 +294,27 @@ def beat(task_id, request=call, pause=time.sleep):
         pause(20)
 
 
-def install_broker(task_id, allow_stale=False, request=call, run=subprocess.run):
-    """Install a broker-only task tree while idle: drain, stop, install, always start again."""
+def release_order(task_id, tree_hash, texts=(), request=call, install_request=None):
+    """README "Release when live": the broker finishes the task (--if-checked) once this tree's install is live."""
+    return request("build_work", {"action": "install_release_order", "task_id": task_id, "tree_hash": tree_hash,
+                                  **({"request_texts": list(texts)} if texts else {}),
+                                  **({"install_request": install_request} if install_request else {})})
+
+
+def release_withdraw(task_id, reason, request=call):
+    """Drop a pending release-when-live order (the install request was refused or never sent); best effort."""
+    try:
+        return request("build_work", {"action": "install_release_withdraw", "task_id": task_id, "reason": reason[:300]})
+    except (OSError, RuntimeError, ValueError) as error:
+        return {"withdrawn": False, "error": str(error)[:200]}
+
+
+def install_broker(task_id, allow_stale=False, request=call, run=subprocess.run, release_when_live=False):
+    """Install a broker-only task tree while idle: drain, stop, install, always start again (no release-when-live)."""
+    if release_when_live:
+        # README "Release when live": only the host helper's install has a health test to go by.
+        raise ValueError("--release-when-live works only with the Host Admin broker_install (tools/broker-cycle.py install "
+                         "TASK --release-when-live); this manual install has no health test, so finish by hand after it")
     if not os.environ.get("WEBAGENT_BUILD_CONFIG"):
         raise ValueError("set WEBAGENT_BUILD_CONFIG to the installed broker configuration")
     tree = Path(own_task(task_id, request)["workspace_path"])
@@ -1051,6 +1070,20 @@ def main():
     install = commands.add_parser("install-broker", help="install a broker-only task tree while idle (drain, stop, install, start)")
     install.add_argument("task_id")
     install.add_argument("--allow-stale-tree", action="store_true", help="deliberate rollback of a newer installed release")
+    install.add_argument("--release-when-live", action="store_true", help="refused here (no health test): use tools/broker-cycle.py install --release-when-live")
+    order = commands.add_parser("install-release-order", help="README \"Release when live\": order the release of TASK once its broker install of TREE is live (send right before the broker_install request)")
+    order.add_argument("task_id")
+    order.add_argument("--tree", required=True, help="the task's tree_hash (status and preflight return it)")
+    order.add_argument("--request", action="append", metavar="TEXT", default=[], help="one user request in their own words (repeatable)")
+    order.add_argument("--install-request", default=None, help="the host request id, once known: sent again to record it on the order")
+    confirm = commands.add_parser("install-release-confirm", help="tell the broker the host helper reported TASK's install of TREE done as RELEASE (optional speed-up)")
+    confirm.add_argument("task_id")
+    confirm.add_argument("--tree", required=True)
+    confirm.add_argument("--release", required=True)
+    confirm.add_argument("--install-request", required=True, help="the host request id the order recorded")
+    withdraw = commands.add_parser("install-release-withdraw", help="drop TASK's pending release-when-live order (its install request was refused or never sent)")
+    withdraw.add_argument("task_id")
+    withdraw.add_argument("--reason", default="withdrawn by the task's owner")
     close_parser = commands.add_parser("close", help="commit the released bytes and release every claim with that commit")
     close_parser.add_argument("task_id")
     close_parser.add_argument("--message-file", required=True, help="commit message file, or - for stdin")
@@ -1282,7 +1315,14 @@ def main():
     if args.command == "progress" and args.table:
         print(stage_table(call("v3_build_progress", {"job_id": args.job_id})));return 0
     if args.command == "install-broker":
-        print(json.dumps(install_broker(args.task_id, args.allow_stale_tree), sort_keys=True));return 0
+        print(json.dumps(install_broker(args.task_id, args.allow_stale_tree, release_when_live=args.release_when_live), sort_keys=True));return 0
+    if args.command == "install-release-order":
+        print(json.dumps(release_order(args.task_id, args.tree, args.request, install_request=args.install_request), sort_keys=True));return 0
+    if args.command == "install-release-confirm":
+        print(json.dumps(call("build_work", {"action": "install_release_confirm", "task_id": args.task_id, "tree": args.tree,
+                                             "release": args.release, "install_request": args.install_request}), sort_keys=True));return 0
+    if args.command == "install-release-withdraw":
+        print(json.dumps(call("build_work", {"action": "install_release_withdraw", "task_id": args.task_id, "reason": args.reason[:300]}), sort_keys=True));return 0
     if args.command == "close":
         message = sys.stdin.read(64 * 1024) if args.message_file == "-" else Path(args.message_file).read_text()
         print(json.dumps(close(args.task_id, message), sort_keys=True));return 0

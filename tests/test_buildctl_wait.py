@@ -278,6 +278,11 @@ class OperatorCycleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "busy"):client.install_broker("task-1", False, self.broker(busy=True), self.runner())
             with self.assertRaisesRegex(ValueError, "refused"):client.install_broker("task-1", False, self.broker(refusal="Possible credentials"), self.runner())
         self.assertFalse(any(name in ("run", "build_service_maintenance") for name, _ in self.calls))
+    def test_install_broker_refuses_release_when_live(self):
+        """README "Release when live": the manual install has no health test to go by."""
+        with self.assertRaisesRegex(ValueError, "only with the Host Admin broker_install"):
+            client.install_broker("task-1", False, self.broker(), self.runner(), release_when_live=True)
+        self.assertEqual([], self.calls)
     def test_stage_table_and_watch_step(self):
         running = {"status": "running", "stage": "compile tests", "stage_index": 2, "stage_count": 3, "job_seconds": 90, "job_normal": [60, 120],
                    "finished_stages": [{"stage": "dependencies", "seconds": 6, "normal": [6, 12]}],

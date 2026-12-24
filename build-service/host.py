@@ -776,6 +776,11 @@ QUEUE_RENEW_SECONDS = 48 * 3600
 # limit a running check may go before its pending release ends by the clock (the check is taken as lost).
 THEN_RELEASE_KINDS = ("test", "check", "combined", "ui_test")
 THEN_RELEASE_GRACE_SECONDS = 300
+# README "Release when live": trial, drain, install and health test of a broker install, on top of its two
+# park_after_minutes waits (gap and install-queue front), before a release-when-live order ends by the clock.
+_ORDER_MARK = threading.local()  # the release order whose finish this thread sends (_install_release_submit)
+INSTALL_RELEASE_SETTLE_SECONDS = 60  # README "Release when live": unconfirmed live install, checked again after this
+INSTALL_RELEASE_WORK_SECONDS = 3600  # #2: drain 10+ min, running checks up to 30 min, install and health test
 
 
 class KindedError(ValueError):
@@ -8005,6 +8010,36 @@ class Broker:
                              + " and the checked bytes are the ones it releases. Wait for that release, or drop it with"
                              " build_work action=check_release_cancel (buildctl check-release-cancel "
                              + str(item.get("task_id")) + "); the check keeps running.")
+        order = (item or {}).get("install_release")
+        if order and order.get("state") in ("pending", "submitting"):
+            # README "Release when live": the installed bytes are the ones the order releases.
+            raise ValueError(what + " is refused: release-when-live is " + order["state"] + " for the broker install of this"
+                             " tree; the installed bytes are the ones it releases. Wait for that release, or drop it with"
+                             " build_work action=install_release_withdraw (buildctl install-release-withdraw "
+                             + str(item.get("task_id")) + ").")
+
+    @staticmethod
+    def _finish_reply_cause(result, task_id):
+        """#490: why a finish sent for a release order made no job, from its own reply: status, message, the conflicting
+        files (bounded) and the owner's next step. The order ends on it: its draft is frozen, so the rebase that resolves
+        a conflict could not run while it waited."""
+        result = result if isinstance(result, dict) else {}
+        sync = result.get("synchronization") if isinstance(result.get("synchronization"), dict) else {}
+        status = str(result.get("status") or sync.get("status") or "unknown")
+        text = "finish returned no job (status " + status + ")"
+        message = result.get("message") or sync.get("message")
+        if message:
+            text += ": " + str(message)[:300]
+        files = sorted({str(row.get("path", "")).removeprefix("v3/") for row in sync.get("conflicts") or [] if isinstance(row, dict)}
+                       - {""})
+        if files:
+            text += "; conflicting files: " + ", ".join(files[:10]) + (" and %d more" % (len(files) - 10) if len(files) > 10 else "")
+            text += (". Next: rebase " + str(task_id) + " naming each file in keep_draft (it already holds the live version plus "
+                     "your change), take_live (restart it from current source, then redo your edit) or revert (drop your "
+                     "change), then run the check again with release-when-passed or finish")
+        elif sync.get("guidance"):
+            text += ". Next: " + str(sync["guidance"])[:300]
+        return text
 
     def _then_release_end(self, item, outcome, note=False):
         """End the task's pending release-when-passed with outcome (under the broker lock). Returns the board text."""
@@ -8038,7 +8073,7 @@ class Broker:
             pending = item.get("then_release")
             if not pending:
                 return {"task_id": task_id, "then_release": None, "note": "No release-when-passed was pending."}
-            self._then_release_end(item, "not released: cancelled by the task's owner")
+            self._then_release_end(item, "not released: cancelled by the task's owner", note=True)
             return {"task_id": task_id, "then_release": "cancelled", "check_job_id": pending.get("check"),
                     "note": "The check keeps running; edits are accepted again. Finish yourself when ready."}
 
@@ -8062,8 +8097,12 @@ class Broker:
             elif ((job.get("user_id"), job.get("workspace")) != (item.get("user_id"), item.get("workspace"))
                   or intent.get("ownership_epoch") != item.get("ownership_epoch")):
                 reason = "the task changed owner"
+            elif job.get("cancel_request"):
+                reason = "the check was cancelled"
             elif job.get("revoked"):
-                reason = "the requester's build or deploy authority changed (the check was revoked)"
+                # #427: the true cause (the app's revoke reason) when one was recorded.
+                why = str(job.get("revoke_reason") or "").removeprefix("revoked: ")
+                reason = "the requester's build or deploy authority changed (the check was revoked" + (": " + why if why else "") + ")"
             elif job.get("status") in ("queued", "running"):
                 if job.get("lease_until", 0) <= now:
                     reason = "the check's lease lapsed (its session stopped renewing it)"
@@ -8124,7 +8163,8 @@ class Broker:
             # Finish on a closed task with the same digest is idempotent: a pass repeated after a restart returns the job.
             result = self.handle(request)
             release_job = (result or {}).get("job_id")
-            outcome, ok = ("released as job " + str(release_job)[:8], True) if release_job else ("not released: finish returned no job", False)
+            outcome, ok = (("released as job " + str(release_job)[:8], True) if release_job
+                           else ("not released: " + self._finish_reply_cause(result, item.get("task_id")), False))
         except Exception as error:  # noqa: BLE001 - the refusal is the outcome, recorded and posted
             release_job, ok = None, False
             outcome = "not released: finish refused: " + scrub(str(error), self.runner.secrets)[:400]
@@ -8170,6 +8210,282 @@ class Broker:
                 if not any(item.get("then_release") for item in self.work.values()):
                     return
             time.sleep(self.THEN_RELEASE_TICK_SECONDS)
+
+    # ---- Release when live (README "Release when live") -----------------------------------------------------------
+    # An install-release order: the owner of a broker task asks, right before its broker_install request, that the
+    # broker sends the task's ordinary finish --if-checked once that install is live. item["install_release"] holds
+    # {tree, inputs_sha256, owner, ownership_epoch, finish, state, at, deadline}; state is pending -> submitting -> done,
+    # or the order ends (item["install_release_ended"], one board note with the reason). The draft is frozen meanwhile.
+
+    def _install_release_deadline_seconds(self):
+        """Longest normal wait for an install to go live: its gap wait and its install-queue front timeout (each
+        park_after_minutes) plus the trial, drain, install and health test (INSTALL_RELEASE_WORK_SECONDS)."""
+        return 2 * 60 * int(CONFIG.get("scheduler", {}).get("park_after_minutes") or 15) + INSTALL_RELEASE_WORK_SECONDS
+
+    def _install_release_item(self, task_id, trusted, workspace):
+        if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
+            raise ValueError("Bounded task ID required")
+        item = self.work.get(hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest())
+        if not item or not self._owned(item, trusted, workspace):
+            raise ValueError("task_id not registered in this session")
+        return item
+
+    def install_release_order(self, args, trusted, workspace):
+        """Store the task's release-when-live order (buildctl install --release-when-live sends it before broker_install)."""
+        if set(args) - {"action", "task_id", "tree_hash", "request_texts", "install_request"} or not {"task_id", "tree_hash"} <= set(args):
+            raise ValueError("install_release_order takes task_id, tree_hash and optional request_texts and install_request")
+        if "install_request" in args and not (isinstance(args["install_request"], str) and re.fullmatch(r"[A-Za-z0-9]{1,64}", args["install_request"])):
+            raise ValueError("install_request is the host request id of this install")
+        if trusted.get("local_caller") is not True:
+            raise PermissionError("install_release_order is an operator action (buildctl install --release-when-live)")
+        if args.get("request_texts"):
+            # The user's own words (work/TASK/request.txt) go to the build audit now, as finish's sender would send them.
+            self.audit_request(None, {"action": "operator_requests", "task_id": args["task_id"], "requests": args["request_texts"]},
+                               trusted, workspace)
+        with self.lock:
+            item = self._install_release_item(args.get("task_id"), trusted, workspace)
+            if item.get("status") != "open" or item.get("mode") != "isolated":
+                raise ValueError("only an open isolated task may order a release when live")
+            if args["tree_hash"] != item.get("key"):
+                raise ValueError("tree_hash is not this task's tree (status and preflight return it)")
+            order = item.get("install_release")
+            if order and order.get("state") in ("pending", "submitting"):
+                if args.get("install_request") and order["state"] == "pending":
+                    # The client sends the order again once the host request exists: confirmations must name it (c).
+                    order["install_request"] = args["install_request"]
+                    self._save_work()
+                return {"task_id": item["task_id"], "install_release": order["state"], "deadline": order["deadline"], "repeated": True}
+            if item.get("then_release"):
+                raise ValueError("a release-when-passed is pending on this task; cancel it (check-release-cancel) first")
+            now = time.time()
+            order = {"tree": item["key"], "inputs_sha256": self._tree_inputs_digest(self.work_dir / "trees" / item["key"]),
+                     "owner": {"user_id": trusted["user_id"], "workspace": workspace, "access_fingerprint": trusted["access_fingerprint"],
+                               "session_name": session_name(trusted)},
+                     "ownership_epoch": item.get("ownership_epoch"), "state": "pending", "at": now,
+                     "deadline": now + self._install_release_deadline_seconds(),
+                     "request_texts": len(args.get("request_texts") or [])}
+            item["install_release"] = order
+            item.pop("install_release_ended", None)
+            self._save_work()
+            return {"task_id": item["task_id"], "install_release": "pending", "deadline": order["deadline"],
+                    "note": "The broker finishes this task (--if-checked) once this tree's install is live; edits are refused until then."}
+
+    def install_release_withdraw(self, args, trusted, workspace):
+        """The owner drops its release-when-live order (the install request was refused or never sent)."""
+        if set(args) - {"action", "task_id", "reason"}:
+            raise ValueError("install_release_withdraw takes task_id and optional reason")
+        if trusted.get("local_caller") is not True:
+            raise PermissionError("install_release_withdraw is an operator action (buildctl install-release-withdraw)")
+        reason = str(args.get("reason") or "withdrawn by the task's owner")[:300]
+        with self.lock:
+            item = self._install_release_item(args.get("task_id"), trusted, workspace)
+            order = item.get("install_release")
+            if not order or order.get("state") != "pending":
+                return {"task_id": item["task_id"], "install_release": (order or {}).get("state"), "withdrawn": False}
+            text = self._install_release_end(item, "not released: " + reason)
+        self._post_note(item.get("task_id"), text)
+        return {"task_id": item["task_id"], "install_release": "ended", "withdrawn": True}
+
+    def install_release_confirm(self, args, trusted, workspace):
+        """The client saw the host helper report THIS tree's install done (state done, result installed_release): only
+        a confirmed order whose release is in the running broker's install chain may release (README "Release when live")."""
+        if set(args) - {"action", "task_id", "tree", "release", "install_request"} or not {"task_id", "tree", "release", "install_request"} <= set(args):
+            raise ValueError("install_release_confirm takes task_id, tree, release and install_request")
+        if trusted.get("local_caller") is not True:
+            raise PermissionError("install_release_confirm is an operator action (broker-cycle install --release-when-live)")
+        if not isinstance(args["release"], str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", args["release"]):
+            raise ValueError("release is the installed release name the helper reported")
+        with self.lock:
+            item = self._install_release_item(args.get("task_id"), trusted, workspace)
+            order = item.get("install_release")
+            # (c) A confirmation belongs to one install request: any other (or an order with none recorded) is ignored.
+            if (not order or order.get("state") != "pending" or order.get("tree") != args["tree"]
+                    or not order.get("install_request") or order["install_request"] != args["install_request"]):
+                return {"task_id": item["task_id"], "install_release": (order or {}).get("state"), "confirmed": False}
+            order.update(confirmed_release=args["release"], confirmed_at=time.time())
+            self._save_work()
+        return {"task_id": item["task_id"], "install_release": "pending", "confirmed": True}
+
+    def _post_note(self, task, text):
+        if not text:
+            return
+        try:
+            self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task, "text": text[:1000]})
+        except Exception:  # noqa: BLE001 - informative; the task record holds the outcome
+            pass
+
+    def _install_release_end(self, item, outcome):
+        """End a pending order under the lock: unfreeze the draft and return its one board line (posted by the caller)."""
+        order = (item or {}).pop("install_release", None)
+        if not order or order.get("state") not in ("pending", "submitting"):
+            if order:
+                item["install_release"] = order
+            return None
+        item["install_release_ended"] = {**order, "state": "ended", "outcome": outcome, "ended_at": time.time()}
+        self._save_work()
+        return ("release-when-live for tree " + str(order.get("tree"))[:12] + " ended: " + outcome
+                + ". Nothing was released by it; the task is open for edits again.")
+
+    def _install_release_live(self, order, now):
+        """(live, why_ended) for the order's install: live once the installer finished THIS tree's install with success
+        (its lineage entry is in the running broker's install chain and the helper resumed the broker after its health
+        test); why_ended when it was refused, undone or is being reverted; (False, None) while it is still on its way."""
+        try:
+            for row in (self.events.read(kind="install_refused", since=order["at"], limit=200)["events"] if self.events else []):
+                if (row.get("detail") or {}).get("tree") == order["tree"]:
+                    return False, "the broker install was refused (" + str((row.get("detail") or {}).get("reason") or "")[:200] + ")"
+        except Exception:  # noqa: BLE001 - the deadline still ends a lost order
+            pass
+        lifecycle = self._lifecycle()
+        running = Path(CONFIG["service_dir"]).name
+        lineage = lifecycle.read_lineage(CONFIG["install_root"]) if CONFIG.get("install_root") else []
+        entry = next((e for e in reversed(lineage) if e.get("tree") == order["tree"] and float(e.get("at") or 0) >= order["at"]), None)
+        if entry is None:
+            return False, None
+        if order.get("confirmed_release") and entry.get("release") != order["confirmed_release"]:
+            return False, "the confirmed release is not this tree's latest install"
+        asked = self.state / lifecycle.ROLLBACK_REQUEST
+        for path in (asked, asked.with_name(lifecycle.ROLLBACK_DONE)):
+            try:
+                old = json.loads(path.read_text()) if path.is_file() else None
+            except (OSError, ValueError):
+                old = None
+            request = (old or {}).get("request", old) if path.name == lifecycle.ROLLBACK_DONE else old
+            # #1: a revert of this install's release asked after the order; an older record (it stays until the next
+            # revert) is about an earlier install of the same tree.
+            if (isinstance(request, dict) and request.get("release") == entry.get("release")
+                    and float(request.get("requested_at") or 0) >= order["at"]):
+                return False, "the install was undone (automatic revert of " + str(entry.get("release"))[:8] + ")"
+        chain = lifecycle.install_chain(lineage, running, self._install_tasks(list(self.jobs.values())))
+        if not any(e is entry for e, _ in chain):
+            return False, "the install was undone (the running broker is not it or one stacked on it)"
+        if self._maintenance().get("drained"):
+            order.pop("live_seen_at", None)
+            return False, None  # the helper's health test still runs; it resumes the broker only after success
+        if order.get("confirmed_release"):
+            return True, None  # (b) a confirmation skips only the settle wait; every check above still applies
+        # Without a confirmation (the session may be gone) the same conditions must hold again a settle time later:
+        # a health test that fails restores the old broker within it.
+        seen = order.setdefault("live_seen_at", now)
+        return now - seen >= INSTALL_RELEASE_SETTLE_SECONDS, None
+
+    def _install_release_started(self, order):
+        """When THIS tree's install actually started (its newest install_requested event after the order), else the order."""
+        try:
+            rows = self.events.read(kind="install_requested", since=order["at"], limit=200)["events"] if self.events else []
+            return max([float(r.get("at") or 0) for r in rows if (r.get("detail") or {}).get("tree") == order["tree"]] + [order["at"]])
+        except Exception:  # noqa: BLE001 - the order time is the safe floor
+            return order["at"]
+
+    def _install_release_due(self, now, digests=None):
+        """(submits, notes) under the broker lock: orders whose install is live, and board lines for ended ones.
+        `digests` (tree key -> inputs digest or None) is read before the lock is taken, so no tree is hashed under
+        it; a tree missing from it is hashed here (an order recorded meanwhile)."""
+        submits, notes = [], []
+        for item in list(self.work.values()):
+            order = item.get("install_release") if isinstance(item, dict) else None
+            if not order or order.get("state") not in ("pending", "submitting"):
+                continue
+            if order["state"] == "submitting":
+                submits.append(item)  # sent before a restart: the repeat finish returns the same job
+                continue
+            reason = None
+            if digests is not None and order["tree"] in digests:
+                current = digests[order["tree"]]
+            else:
+                current = self._tree_digest_or_none(order["tree"])
+            if item.get("status") != "open":
+                reason = "the task was closed another way (finish or abandon)"
+            elif ((item.get("user_id"), item.get("workspace")) != (order["owner"]["user_id"], order["owner"]["workspace"])
+                  or item.get("ownership_epoch") != order.get("ownership_epoch")):
+                reason = "the task changed owner (taken over or suspended)"
+            elif current != order["inputs_sha256"]:
+                reason = "the task's tree changed after the order"
+            else:
+                live, why = self._install_release_live(order, now)
+                if why:
+                    reason = why
+                elif now > max(order["deadline"], self._install_release_started(order) + self._install_release_deadline_seconds()):
+                    # #2: the install may still go live after this; then only a hand finish keeps it.
+                    reason = ("its install was not confirmed live within %d min (deadline). The install may still go live: "
+                              "if it does, send finish by hand (buildctl finish %s --expected <inputs> --if-checked), or the "
+                              "unreleased-limit revert undoes it" % (self._install_release_deadline_seconds() // 60, item.get("task_id")))
+                elif not live:
+                    self._save_work()  # keeps live_seen_at across a restart
+                    continue
+            if reason is not None:
+                notes.append((item.get("task_id"), self._install_release_end(item, "not released: " + reason)))
+                continue
+            order["state"] = "submitting"
+            order["submitted_at"] = now
+            self._save_work()
+            submits.append(item)
+        return submits, notes
+
+    def _tree_digest_or_none(self, tree):
+        """The inputs digest of draft tree `tree`, or None when it cannot be read."""
+        try:
+            return self._tree_inputs_digest(self.work_dir / "trees" / tree)
+        except OSError:
+            return None
+
+    def _install_release_pass(self):
+        """Act on every release-when-live order once (_install_watch calls it; never under the lock)."""
+        with self.lock:
+            trees = [item["install_release"]["tree"] for item in self.work.values() if isinstance(item, dict)
+                     and (item.get("install_release") or {}).get("state") == "pending"]
+        # Hashing a tree reads every file: done outside the lock, then compared under it.
+        digests = {tree: self._tree_digest_or_none(tree) for tree in trees}
+        with self.lock:
+            submits, notes = self._install_release_due(time.time(), digests)
+        for item in submits:
+            self._install_release_submit(item)
+        for task, text in notes:
+            self._post_note(task, text)
+
+    def _install_release_submit(self, item):
+        """Send the ordinary finish --if-checked under the owner's identity, exactly once (request install-release-<tree>)."""
+        order = item.get("install_release") or {}
+        owner = order.get("owner") or {}
+        own = self.jobs.get(item.get("job_id") or "") if item.get("status") != "open" else None
+        if own is not None and own.get("release_order") != "install-release-" + str(order.get("tree")):
+            # #4: the owner finished by hand between a crash and this resend.
+            with self.lock:
+                text = self._install_release_end(item, "not released by the order: the task was finished by hand (job "
+                                                 + str(own.get("job_id"))[:8] + ")")
+            self._post_note(item.get("task_id"), text)
+            return
+        trusted = {"user_id": owner.get("user_id"), "session_id": owner.get("workspace"), "lease_until": time.time() + 4 * 3600,
+                   "access_fingerprint": owner.get("access_fingerprint"), "local_caller": True,
+                   **({"session_name": owner["session_name"]} if owner.get("session_name") else {})}
+        request = {"id": "install-release-" + str(order.get("tree")), "name": "v3_build_work", "workspace": owner.get("workspace"),
+                   "trusted": trusted,
+                   "arguments": {"action": "finish", "task_id": item["task_id"], "expected_inputs_sha256": order.get("inputs_sha256"),
+                                 "if_checked": True}}
+        try:
+            # Finish on a closed task with the same digest is idempotent: a resend after a restart returns the same job.
+            # The finish job records which order sent it (#4), through this thread only: never a caller-set field. This
+            # relies on finish creating its job in this same thread; moving that work to another thread would end
+            # successful orders as "finished by hand".
+            _ORDER_MARK.value = request["id"]
+            try:
+                result = self.handle(request)
+            finally:
+                _ORDER_MARK.value = None
+            release_job = (result or {}).get("job_id")
+            outcome = ("released as job " + str(release_job)[:8] if release_job
+                       else "not released: " + self._finish_reply_cause(result, item.get("task_id")))
+        except Exception as error:  # noqa: BLE001 - the refusal is the outcome: recorded, posted, never retried
+            release_job = None
+            outcome = "not released: finish refused: " + scrub(str(error), self.runner.secrets)[:400]
+        with self.lock:
+            if release_job:
+                order.update(state="done", release_job=release_job, done_at=time.time())
+                self._save_work()
+                text = ("release-when-live for tree " + str(order.get("tree"))[:12] + ": the install is live; " + outcome + ".")
+            else:
+                text = self._install_release_end(item, outcome)
+        self._post_note(item.get("task_id"), text)
 
     # ---- Merge wait (README "Merge wait") -------------------------------------------------------------------------
     # A merge-eligible release about to start alone on a free slot may wait up to scheduler.merge_wait_seconds (0: off)
@@ -8815,16 +9131,21 @@ class Broker:
                 time.sleep(STEP_FAULT_PAUSE_SECONDS)
 
     def _install_watch_loop(self):
-        while not self.stopping:
+        # Waits on an Event shutdown() sets and joins: a pass (which writes task records) never runs after shutdown.
+        stop=self.__dict__.setdefault("_install_watch_stop",threading.Event())
+        while not self.stopping and not stop.is_set():
             try:self._install_watch()
             except Exception as error:broker_log("install watch failed: "+type(error).__name__+": "+str(error)[:200])
-            time.sleep(INSTALL_WATCH_SECONDS)
+            stop.wait(INSTALL_WATCH_SECONDS)
 
     def _install_watch(self):
         """Ask the host helper to revert the running broker install when lifecycle.rollback_due finds an install of its
         chain broken or never released (build-service/README.md "Install trial, stacking and automatic rollback"): write
         the request once per running release and note the tasks. A request the helper already answered for this release
         (broker-rollback.done.json, reverted or not) is never repeated; the helper's note carries that outcome."""
+        # README "Release when live": orders whose install went live (or ended) are acted on first, every pass.
+        try:self._install_release_pass()
+        except Exception as error:broker_log("release-when-live pass failed: "+type(error).__name__+": "+str(error)[:200])
         if not CONFIG.get("install_root"):return
         try:self._install_reminders(time.time())
         except Exception as error:broker_log("install reminder failed: "+type(error).__name__+": "+str(error)[:200])  # noqa: BLE001 - advice only
@@ -9032,10 +9353,7 @@ class Broker:
                 activity = self._activity(time.time() - 86400, time.time())
                 # Housekeeping runs on the broker's 60 s tick (scheduler_housekeeping), not on every page read.
                 scheduler_rows = self.scheduler.list(trusted, workspace, True, housekeeping=False)
-                # Each open task's last real change (work item content), for the page's Coming rows: the rows'
-                # heartbeat and idle_seconds only say the owner is alive.
-                for row in (scheduler_rows or {}).get("tasks", []) if isinstance(scheduler_rows, dict) else []:
-                    row["last_activity_at"] = by_task.get(row.get("label"), {}).get("last_activity_at")
+                self._describe_task_rows(scheduler_rows)
                 steward = dashboard_steward(self.steward_card())
                 failures = broker_failures(list(self.jobs.values()))
             containers = {}
@@ -9167,6 +9485,22 @@ class Broker:
                                % (record["consecutive_failures"], record["last_reason"][:160]))
                     record["reported"] = True
             self._refresh_record(record)
+
+    def _describe_task_rows(self, listing):
+        """Add to the Builds page's open-task rows what each task is for, its last real change and where its audit stands.
+
+        A row's own heartbeat and idle_seconds only say the owner is alive. Administrator answers only; caller holds the lock."""
+        rows = listing.get("tasks", []) if isinstance(listing, dict) else []
+        if not rows:
+            return listing
+        by_task = {item.get("task_id"): item for item in self.work.values() if item.get("task_id")}
+        audits = self.audit.states([row.get("label") for row in rows])
+        for row in rows:
+            item = by_task.get(row.get("label"), {})
+            row["last_activity_at"] = item.get("last_activity_at")
+            row["summary"] = str(item.get("summary") or "")[:200]
+            row["audit"] = audits.get(row.get("label"))
+        return listing
 
     def scheduler_housekeeping(self):
         """The scheduler's housekeeping (orphans, settled claims, registry trim, board) on the broker's 60 s tick, under
@@ -12474,6 +12808,7 @@ class Broker:
             broker_log("draft re-merge after %s: %d draft(s) re-checked under the broker lock, longest hold %.0f ms"
                        % (job["job_id"][:8], len(holds), 1000 * max(holds)))
         self._save_work()
+        self._check_queued_releases(item, live, checkout)
         # Two open drafts that change the same file each hear about the other once.
         for name, paths in drafts.items():
             for peer, peer_paths in drafts.items():
@@ -12510,6 +12845,38 @@ class Broker:
             else:
                 self._draft_notice(other, "Automatic: queued check " + job["job_id"][:8] + " ended before it started: " + why
                                    + ". Nothing ran; run the check again on the draft.")
+
+    def _check_queued_releases(self, item, live, checkout):
+        """#523: after a release goes live, each other task's queued release is merged onto it the way its start
+        will merge it; one that no longer merges tells its owner now instead of at its turn. The list is taken
+        under the broker lock, the merges run outside it (#474) and the notice is re-checked under it. The queue
+        order is unchanged and nothing is cancelled. Never raises."""
+        with self.lock:
+            queued = [(j["job_id"], j["task_id"]) for j in self.jobs.values()
+                      if j.get("operation") in RELEASE_OPERATIONS and j.get("status") == "queued" and j.get("isolated")
+                      and j.get("task_id") and j.get("task_id") != item.get("task_id")]
+        for job_id, task_id in queued:
+            try:
+                folder = self.state / job_id
+                release.candidate((folder / "base.tar").read_bytes(), (folder / "task.tar").read_bytes(), live,
+                                  context_digest, allow_empty=True, checkout=checkout)
+                continue
+            except release.SourceConflict as conflict:
+                files = sorted({r["path"].removeprefix("v3/") for r in conflict.conflicts})
+                lines = "; ".join(r["path"].removeprefix("v3/") + " lines " + ", ".join(r.get("base_lines") or ["?"])
+                                  for r in conflict.conflicts[:10])
+            except Exception as error:  # noqa: BLE001 - its own start merges it again and reports there
+                broker_log("queued release " + job_id[:8] + " merge test failed: " + type(error).__name__)
+                continue
+            with self.lock:
+                job = self.jobs.get(job_id) or {}
+                owner = next((w for w in self.work.values() if w.get("task_id") == task_id), None)
+                if job.get("status") != "queued" or owner is None:
+                    continue
+            self._draft_notice(owner, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your "
+                               "queued release " + job_id[:8] + ": " + lines + ". It stays in the queue but will not merge at its "
+                               "turn. Next: cancel it, reopen the task and rebase naming " + ", ".join(files[:10])
+                               + " in keep_draft, take_live or revert (or redo those lines), then finish again.")
 
     # Replace a draft tree with its merged files and make the live release its new base.
     def _remerge_still_open(self, other, tree, fingerprint):
@@ -16922,6 +17289,12 @@ class Broker:
             if set(args)-allowed:
                 raise ValueError("Unsupported check arguments: "+", ".join(sorted(set(args)-allowed)))
             return self.cargo_request({**({"fmt_write":args["fmt_write"]}if "fmt_write"in args else{}),"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{}),**({"parts":args["parts"]}if "parts"in args else{}),**{key:args[key]for key in("then_release","intent","requests","part")if key in args}},trusted,workspace)
+        if name in("build_work","v3_build_work")and args.get("action")=="install_release_order":
+            return self.install_release_order(args,trusted,workspace)
+        if name in("build_work","v3_build_work")and args.get("action")=="install_release_withdraw":
+            return self.install_release_withdraw(args,trusted,workspace)
+        if name in("build_work","v3_build_work")and args.get("action")=="install_release_confirm":
+            return self.install_release_confirm(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="check_release_cancel":
             if set(args)-{"action","task_id"}:raise ValueError("check_release_cancel takes only task_id")
             return self.then_release_cancel(args.get("task_id"),trusted,workspace)
@@ -16952,7 +17325,9 @@ class Broker:
             if name == "v3_build_scheduler":
                 if not self.administrator(trusted):raise PermissionError("Administrator scheduler denied")
                 self._incoming_lease(trusted)
-                return self.scheduler.handle(args,trusted,workspace)
+                answer = self.scheduler.handle(args,trusted,workspace)
+                # The page reads its tasks past the dashboard's first 20 here.
+                return self._describe_task_rows(answer) if args.get("action") == "reservations" else answer
             if name == "v3_build_audit":
                 return self.audit_request(request, args, trusted, workspace)
             if name == "build_work":
@@ -18021,6 +18396,7 @@ class Broker:
                     item.pop("suspended_by", None)
                     # A taken-over task never releases on the earlier owner's pending release-when-passed.
                     self._then_release_end(item, "not released: the task was taken over", note=True)
+                    self._post_note(item.get("task_id"), self._install_release_end(item, "not released: the task was taken over"))
                     # The taking chat now works on the task: record it on the task, so that chat's lookups by label
                     # find it and the creating chat is refused. The key, draft folder and ownership record stay.
                     operator = bool(trusted.get("local_caller"))
@@ -18132,6 +18508,9 @@ class Broker:
                                 "available_actions": ["cancel" if live and not effects else "reconcile" if effects else "wait"],
                                 "message": "Task cannot be abandoned until active work is settled. Cancel running/queued jobs, or reconcile uncertain live effects, then abandon."}
                     record_owner(item, "abandon", trusted, workspace, reason=reason)
+                    # Both release orders end with the true reason (#427, README "Release when live").
+                    self._then_release_end(item, "not released: the task was abandoned", note=True)
+                    self._post_note(item.get("task_id"), self._install_release_end(item, "not released: the task was abandoned"))
                     if args.get("request_id"):
                         item["abandon_request_id"] = args["request_id"]
                     if reason is not None:
@@ -18514,6 +18893,9 @@ class Broker:
                     if item.get("rebuild"):job["rebuild"]=dict(item["rebuild"])
                     if check_evidence is not None:job["check_evidence"]=check_evidence
                     job["evidence_choice"]=evidence_choice
+                    # README "Release when live": set by _install_release_submit around handle() in this same thread; if job
+                    # creation ever moves to another thread, successful orders would end as "finished by hand".
+                    if getattr(_ORDER_MARK,"value",None):job["release_order"]=_ORDER_MARK.value
                     # A queued patch is an edit finish has not applied. Name it before closing so it is
                     # never dropped silently; keep it on the closed record for recovery.
                     queued_finish = item.get("queued_patch")
@@ -19724,6 +20106,15 @@ class Broker:
                 # A queued check that never started is rebuilt after the restart (_restore_queued_check).
                 if job["status"] == "queued" and job.get("operation") == "check" and scheduler_module.never_started(job):
                     continue
+                # #427: a check the broker itself put back in the queue (set aside for a release, or requeued after an
+                # earlier restart) is queued again after this one too, keeping its release-when-passed; revoked here it
+                # was misreported as an authority change. Checks ended by their owner, a takeover or lost rights are not.
+                if (job["status"] == "queued" and job.get("operation") == "check" and not job.get("effects_started")
+                        and not job.get("cancel_request") and not job.get("revoked")
+                        and (job.get("preemptions") or job.get("requeued_after_restart") or job.get("preempt_requeue"))):
+                    job["shutdown_requeue"] = True
+                    self._save(job)
+                    continue
                 # A running check has no live effect: it stays running so the restarted broker queues it again.
                 if (job["status"] == "running" and job.get("operation") == "check" and not job.get("effects_started")
                         and not job.get("cancel_request")):
@@ -19732,9 +20123,14 @@ class Broker:
                     continue
                 if job["status"] in ("queued", "running"):
                     job["revoked"] = True
+                    job.setdefault("revoke_reason", "revoked: the broker stopped while it was " + job["status"])
                     self._save(job)
 
     def shutdown(self):
+        self.__dict__.setdefault("_install_watch_stop", threading.Event()).set()
+        watcher = self.__dict__.get("_install_watcher")
+        if watcher is not None and watcher is not threading.current_thread():
+            watcher.join(30)
         handle = self.__dict__.get("_early_running")
         if handle is not None:  # nobody may use it any more; its containers and sidekick hold end with it
             self._early_cancel(handle, "the broker is stopping")
