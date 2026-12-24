@@ -89,6 +89,11 @@ class PythonCheckTests(unittest.TestCase):
 
 
 class ReleaseGateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.broker = host.Broker(Path(self.temp.name) / "jobs", fixtures.FakeRunner()); self.addCleanup(self.broker.shutdown)
+        self.root = Path(self.temp.name) / "task"; (self.root / "v3/tests").mkdir(parents=True)
+
     def test_the_gate_runs_every_test_file_that_reaches_a_changed_broker_module(self):
         with tempfile.TemporaryDirectory() as temp:
             tests = Path(temp, "v3/tests"); tests.mkdir(parents=True)
@@ -169,6 +174,168 @@ class ReleaseGateTests(unittest.TestCase):
                     broker._run_ui_hot(job, b"tree")
             publish.assert_not_called()
             self.assertFalse(job.get("effects_started"))
+
+    TREE = {"v3/build-service/host.py": (0o644, b"broker"), "v3/tests/test_a.py": (0o644, b"a"), "v3/tests/test_b.py": (0o644, b"b"),
+            "v3/tests/test_builds_page_contract.py": (0o644, b"c"), "v3/config/system/build-audit.json": (0o644, b"{}"),
+            "v3/config/web/page.json": (0o644, b"{}"), "v3/src/main.rs": (0o644, b"rust"), "v3/docs/a.md": (0o644, b"doc"),
+            "v3/README.md": (0o644, b"readme")}
+    GATE = ["test_a", "test_b", "test_builds_page_contract"]
+    IMAGE = "sha256:" + "e" * 64
+
+    def gate_run(self, broker, job, tree, outputs, image=IMAGE, gate=None, call=None, limits=None):
+        """Runs call (a gate check by default) on tree; returns [(files in the container's tree, tests named)] per run."""
+        runs = []
+        def command(argv, timeout=0):
+            if limits is not None: limits.append(timeout)
+            mount = Path(next(a for a in argv if a.startswith("type=bind"))[len("type=bind,src="):].split(",dst=")[0])
+            runs.append(({p.relative_to(mount).as_posix() for p in mount.rglob("*") if p.is_file()},
+                         argv[argv.index(str(host.PYTHON_TEST_LIMIT)) + 1:]))
+            value = outputs.pop(0)
+            if isinstance(value, Exception): raise value
+            return value
+        def extract(root, blob, validate):
+            for name, (_mode, body) in tree.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True); (root / name).write_bytes(body)
+        gate = gate or self.GATE
+        for name in gate:
+            (self.root / "v3/tests" / (name + ".py")).write_text("")
+        with patch.object(broker.runner, "command", command, create=True), patch.object(host, "STATE", Path(self.temp.name)), \
+                patch.object(host.release, "snapshot", return_value=b"tree"), patch.object(host.release, "extract", extract), \
+                patch.object(host.release, "entries", return_value=tree), patch.object(broker, "_current_release_blob", return_value=b"live"), \
+                patch.object(host, "broker_gate_tests", return_value=gate), \
+                patch.dict(host.CONFIG["scheduler"], {"ui_test_image": image}):
+            (call or (lambda: broker.python_test_check(job, self.root, gate, 60, gate=True)))()
+        return runs
+
+    def counted_check(self, outputs=None, **change):
+        check = self.passed_check(self.broker, list(self.GATE), inputs="o" * 64)
+        self.gate_run(self.broker, check, self.TREE, outputs or [PASSED, PASSED])
+        check.update(change)
+        return check
+
+    def release_gate(self, tree, outputs, **kwargs):
+        job = self.gate_release(self.broker, str(self.root))
+        return job, self.gate_run(self.broker, job, tree, outputs, call=lambda: self.broker._python_gate(job), **kwargs)
+
+    def changed(self, name, body=b"other"):
+        return {**self.TREE, name: (0o644, body)}
+
+    def test_a_gate_run_hides_the_apps_files_from_every_test_that_does_not_declare_them(self):
+        check = self.counted_check()
+        runs = self.gate_run(self.broker, {"job_id": "x"}, self.TREE, [PASSED, PASSED])
+        self.assertEqual([names for _files, names in runs], [["test_a", "test_b"], ["test_builds_page_contract"]])
+        self.assertEqual(runs[0][0], set(self.TREE) - {"v3/config/web/page.json", "v3/src/main.rs", "v3/docs/a.md"})
+        self.assertEqual(runs[1][0], set(self.TREE))
+        self.assertEqual(check["python_gate_proof"]["files"], ["test_a", "test_b"])
+
+    def test_a_check_still_counts_after_only_app_files_changed(self):
+        """12-24: 30 of 34 broker releases ran the whole gate again because another release had changed app files."""
+        check = self.counted_check()
+        for name in ("v3/src/main.rs", "v3/docs/a.md", "v3/config/web/page.json", "v3/crates/new/lib.rs"):
+            with self.subTest(name):
+                job, runs = self.release_gate(self.changed(name), [PASSED])
+                self.assertEqual([names for _files, names in runs], [["test_builds_page_contract"]])
+                choice = job["python_gate_choice"]
+                self.assertEqual((choice["source"], choice["job_id"], choice["files"], choice["ran_again"]),
+                                 ("check_part", check["job_id"], 2, ["test_builds_page_contract"]))
+                self.assertEqual(choice["inputs"], check["python_gate_proof"]["inputs"])
+                self.assertIn(check["job_id"], job["python_gate"])
+
+    def test_anything_the_tests_can_read_makes_the_whole_gate_run_again(self):
+        self.counted_check()
+        gone = {k: v for k, v in self.TREE.items() if k != "v3/README.md"}
+        for label, tree, kwargs, reason in (
+                ("broker code", self.changed("v3/build-service/host.py"), {}, "build-service"),
+                ("a test", self.changed("v3/tests/test_a.py"), {}, "tests"),
+                ("a kept setting", self.changed("v3/config/system/build-audit.json"), {}, "config"),
+                ("a file at the top", self.changed("v3/README.md"), {}, "README.md"),
+                ("a file of an unknown folder", self.changed("v3/somewhere/new.txt"), {}, "somewhere"),
+                ("a removed file", gone, {}, "README.md"),
+                ("the image", self.TREE, {"image": "sha256:" + "f" * 64}, "recipe"),
+                ("a gate file the check did not run", self.TREE, {"gate": [*self.GATE, "test_z"]}, "did not run test_z")):
+            with self.subTest(label):
+                job, runs = self.release_gate(tree, [PASSED, PASSED], **kwargs)
+                self.assertEqual(len(runs), 2)
+                self.assertEqual(job["python_gate_choice"]["source"], "ran")
+                self.assertIn(reason, job["python_gate_choice"]["reason"])
+        with patch.object(host, "PYTHON_TEST_WATCHDOG", host.PYTHON_TEST_WATCHDOG + "#"):
+            self.assertEqual(len(self.release_gate(self.TREE, [PASSED, PASSED])[1]), 2)
+
+    def test_only_a_completed_check_without_any_failure_and_with_its_record_counts(self):
+        for change in ({"status": "failed"}, {"status": "cancelled"}, {"status": "running"}, {"status": "stale"}, {"task_id": "other-task"},
+                       {"python_test_result": {"status": "failed"}}, {"python_test_result": None}, {"operation": "build_deploy"},
+                       {"python_test_result": {"status": "passed", "failing_on_published_too": ["test_a.A.x"]}},
+                       {"python_gate_proof": None}, {"python_gate_proof": {}}, {"python_gate_proof": {"inputs": {}, "files": self.GATE, "whole": []}}):
+            with self.subTest(**change):
+                self.broker.jobs.clear(); self.counted_check(**change)
+                job, runs = self.release_gate(self.TREE, [PASSED, PASSED])
+                self.assertEqual((len(runs), job["python_gate_choice"]["source"]), (2, "ran"))
+
+    def test_a_failure_on_the_smaller_tree_is_judged_on_the_whole_tree(self):
+        """Compared on the smaller tree, a test that needs app files failed in the published source too and was excused."""
+        job = {"job_id": "x", "python_gate_proof": {"old": 1}}
+        fail = failed("test_1"); fail.log = fail.log.replace("test_x", "test_a")
+        runs = self.gate_run(self.broker, job, self.TREE, [fail, fail, fail])
+        again = ["test_builds_page_contract", "test_a"]
+        self.assertEqual([names for _files, names in runs], [["test_a", "test_b"], again, again])
+        self.assertTrue(all(files == set(self.TREE) for files, _names in runs[1:]))
+        self.assertEqual((job["python_test_result"]["status"], job["python_test_result"]["failing_on_published_too"]), ("passed", ["test_a.A.test_1"]))
+        self.assertNotIn("python_gate_proof", job)
+        with self.assertRaisesRegex(RuntimeError, "passed with them: test_a.A.test_1. .*GATE_WHOLE_TREE") as raised:
+            self.gate_run(self.broker, job, self.TREE, [fail, PASSED])
+        self.assertEqual(raised.exception.failed_tests, ["test_a.A.test_1"])
+        self.assertNotIn("python_gate_proof", job)
+
+    def test_a_run_that_does_not_name_every_skipped_test_counts_for_nothing(self):
+        cut = PASSED.replace("OK", "OK (skipped=2)")
+        for first in (cut, "WATCHDOG-SKIP test_a.A.test_1\n" + cut, "output without an end\n"):
+            with self.subTest(first):
+                job = {"job_id": "x"}
+                runs = self.gate_run(self.broker, job, self.TREE, [first, PASSED])
+                self.assertEqual((runs[1][0], runs[1][1]), (set(self.TREE), self.GATE))
+                self.assertNotIn("python_gate_proof", job)
+
+    def test_every_run_of_the_gate_has_its_own_time_limit(self):
+        limits = []
+        self.gate_run(self.broker, {"job_id": "x"}, self.TREE, [PASSED, PASSED], limits=limits)
+        self.assertEqual(limits, [60, 60])
+
+    def test_a_failure_in_either_part_fails_the_gate(self):
+        for outputs in ([failed("test_a"), PASSED], [PASSED, failed("test_a"), PASSED]):
+            with self.subTest(), self.assertRaises(RuntimeError) as raised:
+                self.gate_run(self.broker, {"job_id": "x"}, self.TREE, outputs)
+            self.assertEqual(raised.exception.failed_tests, ["test_x.A.test_a"])
+        self.counted_check()
+        with self.assertRaises(RuntimeError):  # the part that runs again beside a counted check
+            self.release_gate(self.changed("v3/src/main.rs"), [failed("test_a"), PASSED])
+
+    def test_a_test_that_skips_itself_without_the_apps_files_runs_on_the_whole_tree(self):
+        skip = "WATCHDOG-SKIP test_b.B.test_pack\nWATCHDOG-SKIP setUpClass (test_a.Pack)\n" + PASSED.replace("OK", "OK (skipped=2)")
+        check = self.counted_check([skip, PASSED])
+        again = ["test_builds_page_contract", "test_a.Pack", "test_b.B.test_pack"]
+        self.assertEqual(check["python_gate_proof"]["whole"], again)
+        job, runs = self.release_gate(self.changed("v3/abilities/x.json"), [PASSED])
+        self.assertEqual([names for _files, names in runs], [again])
+        self.assertEqual(job["python_gate_choice"]["ran_again"], again)
+
+    def test_the_watchdog_names_every_kind_of_skipped_test(self):
+        """12-24: the marker shared a line with the test's own output, so a real run found no skipped test at all."""
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "test_skips.py").write_text(
+                "import unittest\n@unittest.skip('no pack')\nclass Whole(unittest.TestCase):\n def test_a(self):pass\n"
+                "class Setup(unittest.TestCase):\n @classmethod\n def setUpClass(cls):raise unittest.SkipTest('no pack')\n def test_b(self):pass\n"
+                "class One(unittest.TestCase):\n @unittest.skipUnless(False,'no pack')\n def test_c(self):\n  'With a docstring.'\n"
+                " def test_d(self):self.skipTest('late')\n def test_e(self):\n  with self.subTest(case='x'):self.skipTest('part')\n def test_f(self):pass\n")
+            Path(folder, "test_module.py").write_text("import unittest\ndef setUpModule():raise unittest.SkipTest('no pack')\n"
+                                                      "class M(unittest.TestCase):\n def test_g(self):pass\n")
+            done = subprocess.run([sys.executable, "-B", "-c", host.PYTHON_TEST_WATCHDOG, "60", "test_skips", "test_module"],
+                                  cwd=folder, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(host.skipped_test_ids(done.stdout + done.stderr),
+                         ["test_module", "test_skips.One.test_c", "test_skips.One.test_d", "test_skips.One.test_e", "test_skips.Setup",
+                          "test_skips.Whole.test_a"])
+        with self.assertRaises(ValueError):
+            host.skipped_test_ids("WATCHDOG-SKIP ???\n" + PASSED.replace("OK", "OK (skipped=1)"))
 
     def gate_release(self, broker, temp, inputs="i" * 64):
         job = {"job_id": str(uuid.uuid4()), "operation": "host_service_deploy", "release_root": temp, "task_id": "gate-task",

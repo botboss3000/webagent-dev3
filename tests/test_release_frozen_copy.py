@@ -128,8 +128,9 @@ class NotRootTests(unittest.TestCase):
     python_test_check) runs them as the app user, never root; this keeps that from changing unnoticed."""
     def test_the_broker_runs_python_tests_as_the_app_user(self):
         source = (ROOT / "build-service/host.py").read_text()
-        check = source[source.index("    def python_test_check("):]
-        check = check[:check.index("\n    def ", 10)]
+        check = source[source.index("    def _python_test_argv("):]
+        check = check[:check.index("\n    def python_test_check(", 10)]
+        self.assertEqual(source.count("self._python_test_argv"), 2)  # the run itself and the record of how it runs
         self.assertIn('"--user", str(CONFIG["app_uid"]) + ":" + str(CONFIG["app_gid"])', check)
 
 

@@ -2567,6 +2567,8 @@ PYTHON_TEST_WATCHDOG=("import faulthandler,sys,unittest\n"
     "    def startTest(self,test):\n"
     "        print('WATCHDOG-START '+test.id(),file=sys.stderr,flush=True)\n"
     "        faulthandler.dump_traceback_later(limit,exit=True);super().startTest(test)\n"
+    "    def addSkip(self,test,reason):\n"
+    "        super().addSkip(test,reason);print('WATCHDOG-SKIP '+test.id(),file=sys.stderr,flush=True)\n"
     "    def stopTest(self,test):\n"
     "        faulthandler.cancel_dump_traceback_later();super().stopTest(test)\n"
     "unittest.main(module=None,argv=['unittest',*sys.argv[2:]],testRunner=unittest.TextTestRunner(resultclass=Result,verbosity=2))\n")
@@ -2577,6 +2579,45 @@ def hung_test(text):
     if "Timeout ("not in text:return None
     started=re.findall(r"^WATCHDOG-START (\S+)$",text,re.M)
     return started[-1]if started else None
+
+# The gate's tests run on a tree without the app's own files (README "Broker test gate"), so a passed check still counts
+# after other releases changed only those: what is not in the tree, no test can have read. Kept: the few app files the
+# broker itself reads.
+GATE_LEFT_OUT=("v3/src/","v3/crates/","v3/web/","v3/ui/","v3/docs/","v3/plugins/","v3/services/","v3/abilities/","v3/config/")
+GATE_KEPT=("v3/config/system/","v3/config/engine/loop-runtime.json")
+# These test files compare the broker with the app's own files: they run on the whole tree, again in every release.
+# A gate test that fails only without those files fails the gate until its file is listed here.
+GATE_WHOLE_TREE=("test_ability_files","test_background_engine","test_build_audit","test_build_audit_demo","test_build_audit_wiring",
+                 "test_builds_page_contract","test_check_parts_schema","test_context_component_builds")
+
+def gate_tree(files):
+    """The part of a source tree ({path: (mode, bytes)}) the broker test gate runs on."""
+    return {name:value for name,value in files.items()if not name.startswith(GATE_LEFT_OUT)or name.startswith(GATE_KEPT)}
+
+def gate_inputs(files,recipe):
+    """What a gate run on gate_tree(files) depends on, as digests: one per top folder (a file at the top counts as its own)
+    and one for how the tests are run (image, container limits, watchdog, what is left out)."""
+    parts={}
+    for name,(_mode,body)in sorted(gate_tree(files).items()):
+        entry=parts.setdefault("/".join(name.split("/")[:2]),hashlib.sha256())
+        entry.update(json.dumps([name,len(body)]).encode()+b"\0"+hashlib.sha256(body).digest())
+    how=json.dumps([list(recipe),GATE_LEFT_OUT,GATE_KEPT,PYTHON_TEST_WATCHDOG,PYTHON_TEST_LIMIT])
+    return {"recipe":hashlib.sha256(how.encode()).hexdigest(),**{top:entry.hexdigest()for top,entry in parts.items()}}
+
+def skipped_test_ids(text):
+    """The tests a run skipped, as names unittest can run: a skipped class or module by its own name. None when the output
+    does not name them all (a run the watchdog ended, or output cut to its last part), by unittest's own count."""
+    found=set();names=re.findall(r"^WATCHDOG-SKIP (.+)$",text,re.M)
+    end=re.findall(r"^Ran \d+ tests? in [^\n]*\n+(?:OK|FAILED|NO TESTS RAN)\b([^\n]*)",text,re.M)
+    if len(end)!=1:return None
+    count=re.search(r"\bskipped=(\d+)",end[0])
+    if len(names)!=int(count[1]if count else 0):return None
+    for name in names:
+        # "setUpClass (file.Class)", "setUpModule (file)", else "file.Class.test", with a skipped subtest's label after it.
+        match=re.fullmatch(r"setUp(?:Class|Module) \(([\w.]+)\)",name)or re.match(r"(\w+(?:\.\w+)*)(?: |$)",name)
+        if match is None:raise ValueError("A skipped test has no name to run it by: "+name[:200])
+        found.add(match[1])
+    return sorted(found)
 
 # Top-level broker test files that import a changed broker module, directly or through another test module.
 def broker_gate_tests(root,changed):
@@ -10389,28 +10430,44 @@ class Broker:
                              "status passed_with_waivers with each waiver's outcome; any other failure still fails. "
                              "Releases always run every selected fixture.")}
 
-    def python_test_check(self, job, root, targets, timeout):
+    @staticmethod
+    def _python_test_argv(image, mount, names):
+        """The locked container one run of broker tests gets; the tree is the only thing of the host it can read."""
+        return ["docker", "run", "--rm", "--network", "none", "--init", "--read-only", "--cap-drop", "ALL",
+                "--security-opt", "no-new-privileges", "--user", str(CONFIG["app_uid"]) + ":" + str(CONFIG["app_gid"]),
+                "--memory", "1g", "--pids-limit", "256", "--cpus", "2", "--tmpfs", "/tmp:rw,size=512m,mode=1777",
+                "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1", "--env", "PYTHONUNBUFFERED=1",
+                "--mount", "type=bind,src=" + str(mount) + ",dst=/candidate,readonly", "--workdir", "/candidate/v3/tests",
+                "--entrypoint", "python3", image, "-B", "-c", PYTHON_TEST_WATCHDOG, str(PYTHON_TEST_LIMIT), *names]
+
+    def python_test_check(self, job, root, targets, timeout, gate=False, proof=None):
         """Run the named broker Python tests on the task's candidate in a locked container (no network, read-only,
         app user). Failures the published source has too are reported but do not fail the check: some suites
-        need host access this container never has."""
+        need host access this container never has.
+
+        gate: targets are the release gate's test files. They run on gate_tree; GATE_WHOLE_TREE files, tests that skip
+        themselves there and files with a failure there run on the whole tree. Only a failure seen on the whole tree can
+        be excused by the published source. A run without any failure records python_gate_proof. proof: such a record of an
+        earlier check that covers the first part (_gate_proof): only the whole-tree part runs."""
         image = CONFIG.get("scheduler", {}).get("ui_test_image")
         if not isinstance(image, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image):
             raise ValueError("Protected pinned test runtime required")
-        def run(blob, names):
+        argv = functools.partial(self._python_test_argv, image)
+        def run(blob, names, narrow=False):
             scratch = STATE / "python-test-mounts"; scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
             if scratch.is_symlink(): raise ValueError("Python test mount directory symlink")
             mount = Path(tempfile.mkdtemp(dir=scratch)) / "tree"
             try:
-                release.extract(mount, blob, context_digest)
+                if narrow:
+                    for name, (_mode, body) in gate_tree(release.entries(blob, context_digest)).items():
+                        (mount / name).parent.mkdir(parents=True, exist_ok=True)
+                        (mount / name).write_bytes(body)
+                else:
+                    release.extract(mount, blob, context_digest)
                 for path in [mount.parent, mount, *mount.rglob("*")]:
                     if not path.is_symlink(): path.chmod(0o755 if path.is_dir() else 0o644)
                 try:
-                    return self.runner.command(["docker", "run", "--rm", "--network", "none", "--init", "--read-only", "--cap-drop", "ALL",
-                        "--security-opt", "no-new-privileges", "--user", str(CONFIG["app_uid"]) + ":" + str(CONFIG["app_gid"]),
-                        "--memory", "1g", "--pids-limit", "256", "--cpus", "2", "--tmpfs", "/tmp:rw,size=512m,mode=1777",
-                        "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1", "--env", "PYTHONUNBUFFERED=1",
-                        "--mount", "type=bind,src=" + str(mount) + ",dst=/candidate,readonly", "--workdir", "/candidate/v3/tests",
-                        "--entrypoint", "python3", image, "-B", "-c", PYTHON_TEST_WATCHDOG, str(PYTHON_TEST_LIMIT), *names], timeout=timeout), True
+                    return self.runner.command(argv(mount, names), timeout=timeout), True
                 except RuntimeError as error:
                     return getattr(error, "log", None) or str(error), False
             finally:
@@ -10421,28 +10478,55 @@ class Broker:
         if missing: raise ValueError("python_tests name files that do not exist: " + ", ".join(missing))
         def failures(text):
             return sorted(set(unittest_failures(text)) | ({hung_test(text)} - {None}))
-        output, ok = run(candidate, targets)
-        failed = failures(output)
+        job.pop("python_gate_proof", None)
+        narrow = [t for t in targets if t not in GATE_WHOLE_TREE] if gate else []
+        whole = [t for t in targets if t not in narrow]
+        parts, narrow_failed, record = [], [], False
+        def finished(result):
+            if not result[1] and not failures(result[0]): raise RuntimeError("Python tests did not run: " + result[0][-1500:])
+            parts.append(result[0]); return result[0]
+        if proof is not None:
+            whole += [t for t in proof["whole"] if t not in whole and t.split(".")[0] in targets]
+        elif narrow:
+            text = finished(run(candidate, narrow, True))
+            skips, narrow_failed = skipped_test_ids(text), failures(text)
+            if skips is None:
+                # Not every skipped test is named: nothing of this part counts, the whole gate runs on the whole tree.
+                parts.clear(); whole, narrow_failed = list(targets), []
+            else:
+                record = True
+                again = [t for t in narrow if any(re.search(r"\b" + re.escape(t) + r"\b", name) for name in narrow_failed)]
+                whole += again + [t for t in skips if t.split(".")[0] in narrow and t.split(".")[0] not in again]
+        whole_text = finished(run(candidate, whole)) if whole else ""
+        output = "\n".join(parts)
+        failed = sorted({*narrow_failed, *failures(whole_text)})
         skipped = re.findall(r"^(\S+) \.\.\. skipped '?(.*?)'?$", output, re.M)
         skipped_tests = [{"name": name, "reason": reason or "skipped"} for name, reason in skipped]
-        ran = re.findall(r"^Ran (\d+) tests?", output, re.M)
-        if not ok and not failed: raise RuntimeError("Python tests did not run: " + output[-1500:])
+        ran = [sum(int(n) for part in parts for n in re.findall(r"^Ran (\d+) tests?", part, re.M)[-1:])] if re.search(r"^Ran \d+ tests?", output, re.M) else []
         known = []
-        if failed:
+        if failures(whole_text):
             published = self._current_release_blob(); live = release.entries(published, context_digest)
-            existing = [t for t in targets if "v3/tests/" + t.split(".")[0] + ".py" in live]
-            known = sorted(set(failed) & set(failures(run(published, existing)[0]))) if existing else []
+            existing = [t for t in whole if "v3/tests/" + t.split(".")[0] + ".py" in live]
+            known = sorted(set(failures(whole_text)) & set(failures(run(published, existing)[0]))) if existing else []
         new = sorted(set(failed) - set(known))
         blocks = unittest_failure_blocks(output)
         job["python_test_result"] = {"status": "failed" if new else "passed", "tests": targets, "ran": int(ran[-1]) if ran else 0,
                                      "new_failures": new, "failing_on_published_too": known,
                                      "skipped_tests": skipped_tests,
                                      "published_failure_errors": {n: blocks[n][-300:] for n in known if n in blocks}}
+        if record and not failed:
+            # Only a run without any failure: a failure excused by the published source depends on that source too.
+            job["python_gate_proof"] = {"inputs": gate_inputs(release.entries(candidate, context_digest), argv("TREE", ())),
+                                        "files": narrow, "whole": whole}
         summary = "Python tests: ran %s; %d new failure(s)%s%s" % (ran[-1] if ran else "?", len(new),
                   "; skipped %d" % len(skipped_tests) if skipped_tests else "",
                   "; also failing on published source (not caused by this task): " + ", ".join(known) if known else "")
         if new:
-            error = RuntimeError(summary + ": " + ", ".join(new) + "\n" + python_failure_report(output, new, known)); error.failed_tests = new
+            alone = sorted(set(narrow_failed) - set(failures(whole_text)))
+            hint = "" if not alone else (
+                "\nFailed without the app's own files (" + ", ".join(p[3:-1] for p in GATE_LEFT_OUT) + ") and passed with them: "
+                + ", ".join(alone) + ". A test file that needs them belongs in GATE_WHOLE_TREE (build-service/host.py).")
+            error = RuntimeError(summary + ": " + ", ".join(new) + hint + "\n" + python_failure_report(output, new, known)); error.failed_tests = new
             raise error
         return summary
 
@@ -10983,7 +11067,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -16557,7 +16641,7 @@ class Broker:
                     targets=broker_gate_tests(root,job.get("changed_paths")or self._task_changed_paths(job))
                     job["python_gate_files"]=targets
                     if not targets:raise ValueError("No broker test reaches this task's changed build-service files; a release runs no test gate")
-                log=self.python_test_check(job,root,targets,timeout)
+                log=self.python_test_check(job,root,targets,timeout,gate="python_gate_files"in job)
             elif self.resources.enabled:
                 if task=="runtime_readability":
                     previous={role:self.runner.inspect(name)for role,name in zip(("api","loop"),TARGETS)}
@@ -20509,10 +20593,38 @@ class Broker:
                 best = other
         return best, (None if best else reason)
 
+    def _gate_proof(self, job, targets):
+        """A passed gate check of this task whose tests could read nothing that differs from this release: the same bytes
+        in every file of gate_tree, the same image and recipe (gate_inputs), and every gate file run. Returns (check job or
+        None, reason). A check without a record (an older broker, a failure excused by the published source) never counts."""
+        need = {t for t in targets if t not in GATE_WHOLE_TREE}
+        image = CONFIG.get("scheduler", {}).get("ui_test_image")
+        checks = [other for other in self.jobs.values()
+                  if other.get("operation") == "check" and other.get("check_task") == "python_test" and job.get("task_id")
+                  and other.get("task_id") == job["task_id"] and other.get("status") == "completed"
+                  and (other.get("python_test_result") or {}).get("status") == "passed"
+                  and not other["python_test_result"].get("new_failures") and not other["python_test_result"].get("failing_on_published_too")
+                  and isinstance(other.get("python_gate_proof"), dict)]
+        if not need or not checks:
+            return None, "no passed gate check of this task recorded what its tests could read"
+        files = release.entries(release.snapshot(Path(job["release_root"]), CONTEXT, context_digest), context_digest)
+        now, reason = gate_inputs(files, self._python_test_argv(image, "TREE", ())), None
+        for other in sorted(checks, key=lambda other: other.get("finished_at") or 0, reverse=True):
+            proof = other["python_gate_proof"]
+            then = proof.get("inputs")
+            missing = sorted(need - set(proof.get("files") or ()))
+            if then == now and not missing and isinstance(proof.get("whole"), list):
+                return other, None
+            changed = sorted(key for key in {*now, *(then or {})} if now.get(key) != (then or {}).get(key))
+            reason = reason or "gate check %s %s" % (other["job_id"][:8], "ran on other " + ", ".join(k.removeprefix("v3/") for k in changed[:5])
+                                                     if changed else "did not run " + ", ".join(missing[:5]))
+        return None, reason
+
     def _python_gate(self, job):
         """A broker release's test gate: every broker test file reaching a changed module, new failures only. A passed
-        check covering every gate file on byte-identical inputs replaces the run; the choice is on the receipt
-        (python_gate_choice). Its own phase, broker_tests, so a 5-minute gate does not look like an admitted job."""
+        check covering every gate file on byte-identical inputs replaces the run; one whose tests could read nothing that
+        changed since (_gate_proof) replaces all but the whole-tree part; the choice is on the receipt (python_gate_choice).
+        Its own phase, broker_tests, so a 5-minute gate does not look like an admitted job."""
         targets = broker_gate_tests(job["release_root"], job.get("changed_paths", ()))
         check, reason = self._gate_check(job, targets)
         if not targets:
@@ -20522,9 +20634,19 @@ class Broker:
             job["python_gate_choice"] = {"source": "check", "job_id": check["job_id"], "files": len(targets)}
         else:
             self._phase(job, "broker_tests")
-            job["python_gate_choice"] = {"source": "ran", "files": len(targets), "reason": reason}
             started = time.monotonic()
-            job["python_gate"] = self.python_test_check(job, Path(job["release_root"]), targets, 540)
+            part, why = self._gate_proof(job, targets)
+            if part is None:
+                job["python_gate_choice"] = {"source": "ran", "files": len(targets), "reason": reason + "; " + why}
+                job["python_gate"] = self.python_test_check(job, Path(job["release_root"]), targets, 540, gate=True)
+            else:
+                proof = part["python_gate_proof"]
+                reused = [t for t in targets if t not in GATE_WHOLE_TREE]
+                job["python_gate_choice"] = {"source": "check_part", "job_id": part["job_id"], "files": len(reused), "inputs": proof["inputs"],
+                                             "ran_again": [t for t in targets if t in GATE_WHOLE_TREE] + [t for t in proof["whole"] if t.split(".")[0] in reused]}
+                job["python_gate"] = "Reused python_test check %s for %d gate files: nothing they can read changed. " % (part["job_id"], len(reused)) \
+                    + (self.python_test_check(job, Path(job["release_root"]), targets, 540, gate=True, proof=proof)
+                       if job["python_gate_choice"]["ran_again"] else "")
             job["python_gate_choice"]["seconds"] = round(time.monotonic() - started, 1)
 
     def _run_ui_hot(self, job, blob):

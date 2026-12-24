@@ -155,9 +155,16 @@ the live checkout or containers by hand. All commands below run **on the server*
    2,004 tests, about 5.5 min with no phase, so its job read "admitted"). `python_tests: ["gate"]`
    (`--python-test gate`) runs exactly the gate's file set as a check (receipt `python_gate_files`); the
    release skips its gate only when a passed check of the same task ran every gate file on byte-identical
-   inputs (a finish that merges newer checkout files changes the inputs, so the gate runs). The receipt's
-   `python_gate_choice` says which: `check` (with its job), `ran` (with the reason no check qualified and the
-   seconds) or `none` (no broker test reaches a changed module). Each test runs under `PYTHON_TEST_WATCHDOG`: after
+   inputs. Otherwise a passed check still counts for the tests that could read nothing that changed since. Gate runs
+   use a tree without the app's own files (`GATE_LEFT_OUT`: `src`, `crates`, `web`, `docs`, `abilities`, most of
+   `config`, ...; `GATE_KEPT` stays), so no test there can depend on them. The check records digests of every file in that
+   tree, of the image and of the container recipe (`python_gate_proof`); only when all of them equal the release's own,
+   and every gate file ran, is that part reused (`_gate_proof`). Test files that compare the broker with the app's files
+   (`GATE_WHOLE_TREE`), and tests that skip themselves without those files, run on the whole tree, again in every
+   release; one that fails only without them fails the gate until its file is listed. A check that failed, was cancelled
+   or has no record never counts this way, nor one with a failure excused by the published source (on identical
+   inputs that one still counts, as before). The receipt's `python_gate_choice` says which: `check` (with its job), `check_part` (its job, the digests and
+   what ran again), `ran` (with the reason no check qualified) or `none` (no broker test reaches a changed module). Each test runs under `PYTHON_TEST_WATCHDOG`: after
    `PYTHON_TEST_LIMIT` (60 s) faulthandler's own thread ends the run even when the test blocks
    or ignores signals, and that test counts as failed. When some fail, the same tests run on published source; failures it shares
    are listed in `python_test_result.failing_on_published_too` and do not fail the check
