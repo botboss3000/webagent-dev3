@@ -60,6 +60,7 @@ pub fn known_document(document: &str) -> bool {
             | WEB_DOCUMENT
             | WELCOME_DOCUMENT
             | crate::controls::DOCUMENT
+            | webagent_models::levels::DOCUMENT
             | webagent_models::backup_policy::DOCUMENT
     )
 }
@@ -161,6 +162,7 @@ pub fn validate(document: &str, base: &Value, overlay: &Value) -> Result<(), Str
         }
         WELCOME_DOCUMENT => validate_welcome(overlay),
         crate::controls::DOCUMENT => crate::controls::validate(base, overlay),
+        webagent_models::levels::DOCUMENT => webagent_models::levels::validate(overlay),
         _ => Err("Unknown chat configuration document".into()),
     }
 }

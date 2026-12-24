@@ -1,0 +1,58 @@
+// Browser fixture: the Models page at a level below Operator (levels.js) with the page's save bar:
+// picking the level draws its models, a model is taken away, a default is chosen, a lower level
+// follows, and Save sends one patch.
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
+const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
+const server=http.createServer(async(req,res)=>{
+ try{
+  const u=new URL(req.url,'http://localhost').pathname;
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/pages/agent/model/model.css"><link rel="stylesheet" href="/web/components/save-shelf/save-shelf.css"><main id="host"></main>');return;}
+  if(u==='/config/ui/vibrate.json'){res.setHeader('content-type','application/json');res.end('{"enabled":false}');return;}
+  const file=path.resolve(root,'.'+u);if(!file.startsWith(root+'/web/'))throw Error('outside');
+  res.setHeader('content-type',file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':'text/javascript');res.end(await fs.readFile(file));
+ }catch{res.statusCode=404;res.end('missing');}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
+try{
+ browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
+ for(const width of [390,1280]){
+  const page=await (await browser.newContext({viewport:{width,height:900}})).newPage();page.setDefaultTimeout(8000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('http://127.0.0.1:'+server.address().port+'/');
+  await page.evaluate(async()=>{
+   const {createModelLevels}=await import('/web/pages/agent/model/levels.js');
+   const {mountSaveShelf}=await import('/web/components/save-shelf/save-shelf.js');
+   const host=document.querySelector('#host'),box=document.createElement('div');host.append(box);
+   const names={operator:{name:'Operator'},member:{name:'Member'},visitor:{name:'Visitor'}},order=['operator','member','visitor'];
+   const models={big:'Big model',small:'Small model',voice:'Voice model'};
+   window.calls=[];let revision=0,overlay={};
+   const request=async(url,method='GET',body)=>{if(method==='PATCH'){calls.push(structuredClone(body));overlay=body.patch;revision++;}return {overlay:structuredClone(overlay),revision};};
+   let shelf=null;
+   const levels=createModelLevels(box,{request,agentId:'one',order,names,modes:[['plan','Plan']],changed:()=>shelf.set({changes:levels.changes()}),
+    draft:{roster:()=>({entry_ids:['big','small','voice'],roles:{standard:{entry_id:'big'}}}),capabilities:id=>id==='voice'?['voice']:['text'],modelName:id=>models[id]}});
+   await levels.ready;
+   shelf=mountSaveShelf(host,{leavePrompt:null,onReset:async()=>levels.reset(),onSave:async()=>{await levels.save();shelf.set({changes:levels.changes()});}});
+   const show=id=>{levels.draw(id);shelf.setLevel({levels:order.map(l=>({id:l,name:names[l].name})),value:id,onChange:show});};show('operator');
+  });
+  const pick=page.locator('.save-shelf-level select'),choice=id=>page.locator(`[data-entry="${id}"]`);
+  assert.equal(await page.locator('.model-level-list').count(),0,'Operators have the page itself');
+  await pick.selectOption('member');
+  assert.equal(await page.locator('.model-level-choice').count(),2,'text models only');
+  await choice('big').click();
+  assert.equal(await choice('big').isChecked(),false);
+  // The last one stays.
+  await choice('small').click();
+  assert.equal(await choice('small').isChecked(),true);
+  await pick.selectOption('visitor');
+  assert.equal(await choice('big').isDisabled(),true,'a level never has more than the one above');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
+  assert.match(await page.locator('.save-shelf-count').textContent(),/1 unsaved change/);
+  await page.locator('.save-shelf').getByRole('button',{name:'Save',exact:true}).click();
+  await page.waitForFunction(()=>calls.length===1&&document.querySelector('.save-shelf-count').hidden);
+  assert.deepEqual(await page.evaluate(()=>calls[0]),{patch:{levels:{member:{entry_ids:['small']}}},expected_revision:0});
+  assert.deepEqual(errors,[]);
+ }
+}finally{await browser?.close();server.close();}

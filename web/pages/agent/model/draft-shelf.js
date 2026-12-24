@@ -111,12 +111,19 @@ export function draftedEntries(view) {
 }
 
 /** Mounts the shelf for the adapter's draft actions; `onChanged` reloads the page's setup and
- * `flush` sends an edit still waiting to be saved, so Save, Reset and undo include it. */
-export function mountDraftShelf(host, draft, {onChanged, flush = () => {}}) {
+ * `flush` sends an edit still waiting to be saved, so Save, Reset and undo include it. `levels`
+ * ({changes, save, reset}, levels.js) joins the models per member level to the same bar. */
+export function mountDraftShelf(host, draft, {onChanged, flush = () => {}, levels = null}) {
   const shelf = mountSaveShelf(host, {
     leavePrompt: 'This agent has unsaved model changes. They stay as a draft. Leave the page?',
-    onSave: async () => { await flush(); await draft.publish(); await onChanged(); },
-    onReset: async () => { await flush(); await draft.discard(); await onChanged(); },
+    onSave: async () => {
+      await flush();
+      if (draftChanges(draft.view(), draft.modelName, draft.entry).length || draft.view()?.pending_keys?.length) await draft.publish();
+      await levels?.save();
+      await onChanged();
+      update();
+    },
+    onReset: async () => { await flush(); await levels?.reset(); await draft.discard(); await onChanged(); update(); },
   });
   function update() {
     const view = draft.view();
@@ -125,11 +132,12 @@ export function mountDraftShelf(host, draft, {onChanged, flush = () => {}}) {
     for (const pending of view?.pending_keys || []) changes.push({
       label: 'API key replaced for ' + ((pending.entry_ids || []).map(draft.modelName).join(', ') || 'a model'),
       undo: async () => { await draft.dropKey(pending.connection_id); await onChanged(); }});
+    changes.push(...(levels?.changes() || []));
     const problems = [];
     if (view?.stale) problems.push('The published models changed since this draft started. Reset and start again.');
     for (const problem of view?.problems || []) problems.push(problem.message);
     shelf.set({changes, problems});
   }
   update();
-  return {update, destroy: shelf.destroy};
+  return {update, setLevel: shelf.setLevel, destroy: shelf.destroy};
 }

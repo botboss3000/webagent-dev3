@@ -4,6 +4,7 @@ import { initModelAnalytics } from '../../../components/models/model-analytics.j
 import { createModelAdapter, usageFetch } from '../../../components/models/v3-adapter.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountDraftShelf, draftedEntries } from './draft-shelf.js';
+import { createModelLevels } from './levels.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
 import { createRowCompaction } from './compaction.js';
 import { mountCompactionCard } from './compaction-slider.js';
@@ -14,7 +15,7 @@ import { lookHero, lookColumns, count } from '../settings-look/settings-look.js'
 // Modes and System defaults), then the jobs (chat Modes and System pickers, beside Compaction), the usage graph, and
 // the save shelf, through the agent catalog adapter. Edits save to the shared model draft; Save publishes it.
 export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
-  let shelf=null,card=null,rowCompaction=null,table=null,paintPickers=()=>{},paintStats=()=>{};
+  let levels=null,shelf=null,card=null,rowCompaction=null,table=null,paintPickers=()=>{},paintStats=()=>{};
   const bridge=createModelAdapter(request,agentId,onAssignment,{
     onDraft:()=>{shelf?.update();rowCompaction?.refresh();card?.tint();tintRows();paintPickers();paintStats();table?.refreshColumns?.();},
     // Another manager saved the draft first: show theirs.
@@ -85,9 +86,23 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   paintStats();
   const managed=canEdit&&!!bridge.draft.view();
   if(managed){
+    // The bar's level picker: Operator is this whole page, a lower level its own models only.
+    const ladder=identity.value?.capability_levels;
+    const levelHost=document.createElement('div');levelHost.className='model-level-host';levelHost.hidden=true;hero.element.after(levelHost);
+    const order=ladder?.order?.length?ladder.order:['operator','member','visitor'];
+    const names=ladder?.levels||{operator:{name:'Operator'},member:{name:'Member'},visitor:{name:'Visitor'}};
+    levels=createModelLevels(levelHost,{request,agentId,draft:bridge.draft,order,names,
+      modes:(identity.value?.execution_modes||[]).map(m=>[m.id,m.label||m.id]),changed:()=>shelf?.update()});
+    const showLevel=id=>{
+      const own=id===order[0];levelHost.hidden=own;
+      for(const part of group.children)if(part!==hero.element&&part!==levelHost&&!part.classList.contains('save-shelf'))part.hidden=!own;
+      levels.draw(id);
+      shelf.setLevel({levels:order.map(level=>({id:level,name:names[level]?.name||level})),value:id,onChange:showLevel});
+    };
+    levels.ready.then(()=>showLevel(order[0])).catch(()=>{});
     rowCompaction=createRowCompaction(bridge.draft);
     // Save, Reset and each undo replace the setup the page shows.
-    shelf=mountDraftShelf(group,bridge.draft,{flush:()=>card?.flush(),onChanged:()=>{card.refresh();return table.reload();}});
+    shelf=mountDraftShelf(group,bridge.draft,{levels,flush:()=>card?.flush(),onChanged:()=>{card.refresh();return table.reload();}});
     card=mountCompactionCard(compactionHost,bridge.draft,{canManage:true});
   }
   const modes=(identity.value?.execution_modes||[]).map(m=>['mode',m.id,m.label||m.id,m.description||'','text']);

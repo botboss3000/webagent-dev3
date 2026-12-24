@@ -37,6 +37,53 @@ pub(crate) async fn held_by(app: &App, sid: &str, agent: &str) -> Result<control
     Ok(chat(&app.store, agent).await?.held(&Viewer::of(&access)))
 }
 
+/// The models `access` may use in its own chats with the agent.
+pub(crate) async fn level_models(
+    store: &Store,
+    agent: &str,
+    access: &webagent_access::authority::LiveAccess,
+) -> Result<webagent_models::levels::Allowed> {
+    // Each link of the chain starts with its level: the person's own, then every level above.
+    let ladder: Vec<&str> = access
+        .capability_level
+        .chain
+        .iter()
+        .filter_map(|(rungs, _)| rungs.first().map(String::as_str))
+        .collect();
+    let ladder = if ladder.is_empty() {
+        vec![access.capability_level.id.as_str()]
+    } else {
+        ladder
+    };
+    if ladder[0] == "operator" {
+        return Ok(Default::default());
+    }
+    let stored = record(store, agent, webagent_models::levels::DOCUMENT).await?;
+    Ok(webagent_models::levels::allowed(&stored["overlay"], ladder))
+}
+
+/// `catalog` as those models leave it for a chat; the agent's own jobs keep the whole one.
+pub(crate) fn narrowed(
+    catalog: &crate::model_selection::Catalog,
+    agent: &str,
+    allowed: &webagent_models::levels::Allowed,
+) -> crate::model_selection::Catalog {
+    if allowed.unlimited() {
+        return catalog.clone();
+    }
+    allowed.narrow(catalog, agent, |id| {
+        let found = catalog.entries.get(id).and_then(|entry| {
+            let connection = catalog.connections.get(&entry.connection_id)?;
+            webagent_models::providers::efforts(
+                connection.transport.provider_id(),
+                &entry.upstream_model,
+            )
+            .ok()
+        });
+        found.map_or_else(Default::default, |found| (found.levels, found.default))
+    })
+}
+
 pub(crate) fn refused(action: Action) -> ApiError {
     ApiError(StatusCode::FORBIDDEN, action.refusal())
 }
@@ -50,7 +97,7 @@ async fn base(app: &App, document: &str) -> Result<Value> {
     match document {
         "chat" => read_chat_document(&app.chat_preferences_path).await,
         overlays::WEB_DOCUMENT => Ok(webagent_webapp::web_config::load_live()?.base),
-        overlays::WELCOME_DOCUMENT => Ok(json!({})),
+        overlays::WELCOME_DOCUMENT | webagent_models::levels::DOCUMENT => Ok(json!({})),
         controls::DOCUMENT => controls::live_value(),
         webagent_models::backup_policy::DOCUMENT => Ok(serde_json::to_value(
             webagent_models::backup_policy::BackupPolicy::live(),
@@ -377,6 +424,20 @@ pub(crate) async fn reset(
 
 async fn save(app: &App, agent: &str, document: &str, change: Change<'_>, expected: i64) -> Api {
     let store = managed(app, agent, document).await?;
+    // The owner pays for the models, so only the owner changes who may use them, as on the
+    // Models page.
+    if document == webagent_models::levels::DOCUMENT
+        && app
+            .store
+            .agent_authority(app.store.current_user_id(), agent)
+            .await?["owner_id"]
+            != app.store.current_user_id()
+    {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Only the agent's owner can change its models".into(),
+        ));
+    }
     app.store
         .check_agent_folder(agent)
         .await?

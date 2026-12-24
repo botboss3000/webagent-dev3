@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/models/src/selection.rs, crates/modules/models/src/agent_rosters.rs, crates/modules/models/src/backup_policy.rs, crates/modules/engine/src/runtime/models.rs
+covers: crates/modules/models/src/selection.rs, crates/modules/models/src/levels.rs, crates/modules/models/src/agent_rosters.rs, crates/modules/models/src/backup_policy.rs, crates/modules/engine/src/runtime/models.rs
 summary: Which model serves each kind of call, backups, pinning, Claude API wire format
 ---
 
@@ -64,6 +64,18 @@ Session naming, Message admission and Manager where those have none. Role-level
 An agent's identity read (`GET /models/agents/{id}/identity`, the `get_agent` tool) carries
 `models`: the Standard (text) entry and its backups, each as entry id and upstream model, plus
 the per-mode text models (`models_view` in `crates/modules/agents/host/api.rs`).
+
+## Models per member level
+
+The agent's `model_levels` document (`PATCH /api/v3/agents/{id}/chat-config/model_levels`, owner only)
+holds a sparse record per level below Operator: `entry_ids` (the roster models it may use),
+`standard` and `mode_models` (what its chats start on) and `max_effort`. A level with nothing of its
+own is as the level above it, and never has more (`crates/modules/models/src/levels.rs`).
+For a person's own chat, admission, resume, a model change during a run and the model picker resolve
+from the roster narrowed to that level: other models are gone, also as backups; without an allowed
+default the first allowed text model serves; each model's effort stays within the highest. A saved
+pick the level lost stays stored but does not apply. Sub-agent and auditor chats, and the agent's own
+jobs (Compaction, Session naming, Run status, guards), keep the whole roster.
 
 ## Model facts: limits, effort levels and image input
 

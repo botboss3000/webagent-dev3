@@ -16,6 +16,7 @@ pub mod compaction;
 pub mod decision;
 pub mod discovery;
 pub mod facts;
+pub mod levels;
 pub mod model_draft;
 #[path = "selection.rs"]
 pub mod model_selection;

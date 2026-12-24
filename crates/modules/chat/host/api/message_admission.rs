@@ -470,6 +470,29 @@ pub(crate) async fn prepare_followup(
 ) -> std::result::Result<PreparedMessage, ApiError> {
     prepare_message_inner(app, id, body, None, true).await
 }
+/// The catalogue a chat's own model is chosen from, for this person's member level, and what that
+/// level may use. A saved pick the level lost stays stored but does not apply, and its effort comes
+/// down to the level's highest. A sub-agent's or auditor's chat keeps the whole catalogue.
+async fn chat_models(
+    app: &App,
+    agent: &str,
+    access: &webagent_access::authority::LiveAccess,
+    catalog: &model_selection::Catalog,
+    persons: bool,
+    saved: &mut Option<Value>,
+) -> std::result::Result<(model_selection::Catalog, webagent_models::levels::Allowed), ApiError> {
+    if !persons {
+        return Ok((catalog.clone(), Default::default()));
+    }
+    let allowed = crate::chat_config::level_models(&app.store, agent, access).await?;
+    if let Some(saved) = saved.as_mut() {
+        super::chat_controls::within_level(saved, &allowed);
+    }
+    Ok((
+        crate::chat_config::narrowed(catalog, agent, &allowed),
+        allowed,
+    ))
+}
 /// The model plans a manual resume runs on: the session's current pick — the composer's saved
 /// entry (`session_chat_controls`), else the chat's execution mode — resolved, entitled and
 /// pinned exactly as a new message's admission pins it, so a model or effort change made
@@ -507,6 +530,9 @@ pub(crate) async fn resume_model_plans(
             saved["effort"] = Value::Null;
         }
     }
+    let persons = super::chat_sessions::persons_chat(&session);
+    let (chat_catalog, _) =
+        chat_models(app, agent_id, &access, &catalog, persons, &mut saved_model).await?;
     let selected = saved_model
         .as_ref()
         .and_then(|saved| saved.get("entry_id"))
@@ -517,9 +543,9 @@ pub(crate) async fn resume_model_plans(
         Err(_) => Value::Null,
     };
     let mut plan = match selected {
-        Some(Value::String(entry)) => catalog.resolve_custom(agent_id, entry),
+        Some(Value::String(entry)) => chat_catalog.resolve_custom(agent_id, entry),
         Some(_) => return Err(bad("Invalid custom model entry")),
-        None => catalog.resolve_mode(agent_id, mode.as_str()),
+        None => chat_catalog.resolve_mode(agent_id, mode.as_str()),
     }
     .map_err(|_| conflict("Text model required, or selected model is unavailable"))?;
     // The Message admission slot (or the Default it inherits) answers system calls; a later
@@ -921,6 +947,8 @@ async fn prepare_message_inner_body(
         saved["entry_id"] = Value::Null;
         saved["effort"] = Value::Null;
     }
+    let (chat_catalog, _) =
+        chat_models(app, &agent_id, &access, &catalog, persons, &mut saved_model).await?;
     let selected = body.get("model_entry_id").or_else(|| {
         saved_model
             .as_ref()
@@ -955,9 +983,9 @@ async fn prepare_message_inner_body(
     };
     let mut plan = Some(
         match selected {
-            Some(Value::String(entry)) => catalog.resolve_custom(&agent_id, entry),
+            Some(Value::String(entry)) => chat_catalog.resolve_custom(&agent_id, entry),
             Some(_) => return Err(bad("Invalid custom model entry")),
-            None => catalog.resolve_mode(&agent_id, mode.as_str()),
+            None => chat_catalog.resolve_mode(&agent_id, mode.as_str()),
         }
         .map_err(|_| conflict("Text model required, or selected model is unavailable"))?,
     );

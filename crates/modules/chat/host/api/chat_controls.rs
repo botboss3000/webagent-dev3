@@ -3,14 +3,54 @@ use super::*;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::StoreRootExt;
 use webagent_chat::controls::Action;
+/// Drops a saved pick the level may not use, and an effort above its highest.
+pub(super) fn within_level(saved: &mut Value, allowed: &webagent_models::levels::Allowed) {
+    if saved["entry_id"]
+        .as_str()
+        .is_some_and(|id| !allowed.has(id))
+    {
+        saved["entry_id"] = Value::Null;
+        saved["effort"] = Value::Null;
+    }
+    if saved["effort"]
+        .as_str()
+        .is_some_and(|effort| !allowed.allows_effort(effort))
+    {
+        saved["effort"] = Value::Null;
+    }
+}
+/// What `person` may use in chat `sid`; everything in a chat no person drives.
+async fn level_of(
+    app: &App,
+    sid: &str,
+    agent: &str,
+    person: &str,
+) -> anyhow::Result<webagent_models::levels::Allowed> {
+    let session = app
+        .store
+        .get(&key("session", sid))
+        .await?
+        .unwrap_or_default();
+    if !super::chat_sessions::persons_chat(&session) {
+        return Ok(Default::default());
+    }
+    let access = crate::shared_chat::live_access(&app.store, person, sid, agent).await?;
+    crate::chat_config::level_models(&app.store, agent, &access).await
+}
 async fn choices(app: &App, sid: &str) -> Result<Value, ApiError> {
     let agent = session_agent_id(app, sid).await?;
-    let catalog = app.store.agent_model_catalog(&agent).await?;
-    let saved = app
+    let allowed = level_of(app, sid, &agent, crate::shared_chat::actor(app)).await?;
+    let catalog = crate::chat_config::narrowed(
+        &app.store.agent_model_catalog(&agent).await?,
+        &agent,
+        &allowed,
+    );
+    let mut saved = app
         .store
         .get(&format!("session_chat_controls:{sid}"))
         .await?
         .unwrap_or(json!({"entry_id":null,"revision":0}));
+    within_level(&mut saved, &allowed);
     let mut models = Vec::new();
     // The default option is the text model of the chat's current mode.
     let mode = session_mode(app, sid).await?["execution_mode"].clone();
@@ -43,8 +83,10 @@ async fn choices(app: &App, sid: &str) -> Result<Value, ApiError> {
         // Effort scales come from the live provider file; the agent's saved default
         // only counts while that file still supports it.
         let provider = first.transport.provider_id();
-        let efforts = webagent_models::providers::efforts(provider, &first.upstream_model)
+        let mut efforts = webagent_models::providers::efforts(provider, &first.upstream_model)
             .unwrap_or_default();
+        efforts.levels.retain(|level| allowed.allows_effort(level));
+        efforts.default = efforts.default.filter(|level| allowed.allows_effort(level));
         let default_effort = webagent_models::providers::supported(
             provider,
             &first.upstream_model,
@@ -269,7 +311,9 @@ pub(crate) async fn chat_model_set(
 pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> Result<bool> {
     let sid = run["session_id"]
         .as_str()
-        .ok_or_else(|| anyhow!("Session missing"))?;
+        .ok_or_else(|| anyhow!("Session missing"))?
+        .to_owned();
+    let sid = sid.as_str();
     let mut saved = app
         .store
         .get(&format!("session_chat_controls:{sid}"))
@@ -324,7 +368,6 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     run["chat_model_mode"] = mode.clone();
     if left_auto_plus {
         run["chat_model_auto_plus"] = json!(false);
-        run["chat_effort"] = saved["effort"].clone();
         changed = true;
     }
     if roles_changed || unpinned {
@@ -335,9 +378,19 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     if !composer_changed && !left_auto_plus && !((roles_changed || mode_changed) && follows_role) {
         return Ok(changed);
     }
+    let person = run["requester_user_id"]
+        .as_str()
+        .unwrap_or(app.store.current_user_id())
+        .to_owned();
+    let allowed = level_of(app, sid, &agent, &person).await?;
+    within_level(&mut saved, &allowed);
+    if left_auto_plus {
+        run["chat_effort"] = saved["effort"].clone();
+    }
+    let chat_catalog = crate::chat_config::narrowed(&catalog, &agent, &allowed);
     let mut plan = match saved["entry_id"].as_str() {
-        Some(entry) => catalog.resolve_custom(&agent, entry)?,
-        None => catalog.resolve_mode(&agent, mode.as_str())?,
+        Some(entry) => chat_catalog.resolve_custom(&agent, entry)?,
+        None => chat_catalog.resolve_mode(&agent, mode.as_str())?,
     };
     app.pin_model_plan(&mut plan).await?;
     if !composer_changed && json!(plan) == run["selection_plan"] {

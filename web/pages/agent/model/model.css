@@ -28,3 +28,11 @@
 .model-section .cfr-stacked > .ac-config-control > * { width: 100%; max-width: 100%; }
 .model-section .cfr-stacked .ac-ability-name { white-space: normal; overflow-wrap: anywhere; }
 .model-section .cfr-stacked .ac-ability-desc { -webkit-line-clamp: unset; overflow: visible; }
+
+/* Models per member level: the level's models as one list of boxes. */
+.model-level-list { display: grid; gap: 2px; margin: 4px 0 8px; }
+.model-level-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 40px; padding: 0 4px; font-size: 14px; color: var(--fg-1); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.model-level-choice input { width: 18px; height: 18px; accent-color: var(--accent); }
+.model-level-choice:has(input:disabled) { color: var(--fg-3); cursor: default; }
+.model-level-choice small { font-size: 12px; color: var(--fg-3); }
+.v3-reference-models > [hidden] { display: none; }
