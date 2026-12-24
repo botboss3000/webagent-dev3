@@ -22,17 +22,15 @@
 .bubble-more-value { font-size: 11px; color: var(--fg-3); }
 
 /* Full view and the undo confirmation. */
-.message-full-view, .message-confirm { max-width: min(640px, calc(100vw - 24px)); max-height: 80vh; padding: 0; border: 1px solid var(--ap-misc-border, var(--border)); border-radius: var(--ap-misc-radius, 16px); background: var(--ap-misc-fill, var(--bg-elev)); color: var(--fg-1); }
-.message-full-view::backdrop, .message-confirm::backdrop { background: rgb(0 0 0 / .45); }
+.message-full-view { max-width: min(640px, calc(100vw - 24px)); max-height: 80vh; padding: 0; border: 1px solid var(--ap-misc-border, var(--border)); border-radius: var(--ap-misc-radius, 16px); background: var(--ap-misc-fill, var(--bg-elev)); color: var(--fg-1); }
+/* The undo question is the shared confirm dialog in the chat's own panel look. */
+.confirm-dialog.message-confirm { width: min(520px, calc(100vw - 24px)); border-color: var(--ap-misc-border, var(--border)); border-radius: var(--ap-misc-radius, 16px); background: var(--ap-misc-fill, var(--bg-elev)); }
+.message-full-view::backdrop { background: rgb(0 0 0 / .45); }
 .message-full-view header { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--border); }
 .message-full-view h2 { margin: 0; font-size: 14px; }
 .message-full-view-close { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 999px; background: transparent; color: var(--fg-2); cursor: pointer; }
 .message-full-view-body { padding: 12px 16px 16px; overflow: auto; max-height: calc(80vh - 56px); }
 .message-full-view-body .bubble { max-width: 100%; }
-.message-confirm { padding: 16px; }
-.message-confirm p { margin: 0 0 8px; font-size: 13px; line-height: 1.5; }
-.message-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.message-confirm-actions button { min-height: 32px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--fg-1); font: inherit; font-size: 13px; cursor: pointer; }
 
 /* An administrator's debugging rows: long, so the menu scrolls. */
 .bubble-more-popover { max-height: min(70vh, 520px); overflow-y: auto; }

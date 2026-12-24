@@ -14,6 +14,7 @@ const server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://localhost').pathname;
   if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>`<link rel="stylesheet" href="/web/${c}">`).join('')+'<body><main id="host" style="height:100vh"></main></body>');return;}
   if(u==='/api/v3/auth/me')return json(res,{user_id:'admin',is_admin:true,csrf_token:'fixture'});
+  if(u==='/api/v3/agents/shared_default/repository-connections')return json(res,{revision:1,connections:[]});
   if(u==='/api/v3/file-manager'){
    let body='';for await(const part of req)body+=part;const call=JSON.parse(body);
    if(call.action==='tree')return json(res,{path:'/code',project_root:'/code',parent:null,entries:[{name:'notes.txt',path:'/code/notes.txt',is_dir:false,size:5}]});
@@ -69,7 +70,22 @@ try{
   await row.click({button:'right'});await page.getByRole('menuitem',{name:'Rename…'}).click();
   await page.getByLabel('New name').fill('later.txt');await page.keyboard.press('Enter');await gone();
   for(let i=0;i<50&&calls.length<5;i++)await page.waitForTimeout(20);assert.equal(calls[4],'/code/later.txt');
+  // Closing a tab with unsaved text asks first; Cancel and Escape keep the tab and its text.
+  await row.click();const editor=page.locator('textarea.files-textarea');await editor.fill('changed');
+  const close=()=>page.locator('.files-tab-close').first().click(),discard=page.getByRole('dialog',{name:'Discard unsaved changes to notes.txt?'});
+  await close();await discard.getByRole('button',{name:'Cancel'}).click();await gone();
+  await close();await discard.waitFor();await page.keyboard.press('Escape');await gone();assert.equal(await editor.inputValue(),'changed');
+  await close();await discard.getByRole('button',{name:'Discard'}).click();await gone();await editor.waitFor({state:'detached'});
+  // Removing a repository from the Git list asks first.
+  const repos=()=>page.evaluate(()=>(JSON.parse(localStorage.getItem('v3:file-manager:repositories'))||[]).map(repo=>repo.id));
+  await page.evaluate(()=>localStorage.setItem('v3:file-manager:repositories',JSON.stringify([{id:'webagent',label:'WebAgent',folder:'/live-checkout',builtin:true},{id:'extra',label:'Extra',folder:'/live-checkout/extra',active:true}])));
+  await page.locator('#files-show-git').click();
+  const forget=page.getByRole('dialog',{name:'Remove “Extra” from the list?'}),openForget=async()=>{await page.locator('.fg-repo-trigger-row .fg-repo-remove').click();await forget.waitFor();};
+  await openForget();await forget.getByRole('button',{name:'Cancel'}).click();await gone();
+  await openForget();await page.keyboard.press('Escape');await gone();assert.deepEqual(await repos(),['webagent','extra']);
+  await openForget();await forget.getByRole('button',{name:'Remove'}).click();await gone();
+  await page.waitForFunction(()=>!localStorage.getItem('v3:file-manager:repositories').includes('extra'));
   assert.deepEqual(errors,[]);await context.close();
  }
- console.log('File Manager dialogs: delete question, failure notice and approval form at phone and desktop width.');
+ console.log('File Manager dialogs: delete, discard and repository questions, failure notice and approval form at phone and desktop width.');
 }finally{await browser?.close();server.close();}

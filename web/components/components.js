@@ -112,7 +112,7 @@ export const components = [
   {
     id: 'confirm-dialog',
     title: 'Confirm dialog',
-    summary: 'A modal question with Cancel and one approving button; red when it deletes or revokes. Resolves true or false. promptDialog adds one text field. Use them instead of the browser\'s confirm() and prompt().',
+    summary: 'A modal question with Cancel and one approving button; red when it deletes or revokes. Resolves true or false. promptDialog adds one text field, choiceDialog several answers. Use them instead of the browser\'s confirm() and prompt().',
     css: 'confirm-dialog/confirm-dialog.css',
     js: 'confirm-dialog/confirm-dialog.js',
   },

@@ -14,11 +14,17 @@ export function promptDialog({ label, value = '', ...options }) {
   return show({ ...options, field: { label, value } });
 }
 
-// Resolves null when refused, else the field's text ('' without a field).
-function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Cancel', danger = false, field = null }) {
+/** The same dialog with several answers, `choices` as [label, value] pairs with the main one first; resolves
+ *  the chosen value, or null when refused. `className` adds a class, such as one a chat's look paints. */
+export function choiceDialog(options) {
+  return show(options);
+}
+
+// Resolves null when refused, else the field's text or the chosen value.
+function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Cancel', danger = false, field = null, choices = [[approveLabel, 'approve']], className = '' }) {
   return new Promise((resolve) => {
     const dialog = document.createElement('dialog');
-    dialog.className = 'confirm-dialog';
+    dialog.className = ('confirm-dialog ' + className).trim();
     // The explicit role also pauses the shell's drawer swipes, which look for it.
     dialog.setAttribute('role', 'dialog');
     dialog.setAttribute('aria-label', title);
@@ -29,8 +35,8 @@ function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Canc
     };
     const actions = Object.assign(document.createElement('div'), { className: 'confirm-dialog-actions' });
     if (cancelLabel) actions.append(button(cancelLabel, 'btn', ''));
-    const approve = button(approveLabel, danger ? 'btn btn-danger' : 'btn btn-primary', 'approve');
-    actions.append(approve);
+    const [approve, ...others] = choices.map(([label, value], at) => button(label, at ? 'btn' : danger ? 'btn btn-danger' : 'btn btn-primary', value));
+    actions.append(...others, approve);
     let input = null;
     const row = document.createElement('label');
     if (field) {
@@ -64,7 +70,7 @@ function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Canc
       window.removeEventListener('keydown', hold, true);
       window.removeEventListener('hashchange', leave);
       dialog.remove();
-      resolve(dialog.returnValue === 'approve' ? (input?.value.trim() ?? '') : null);
+      resolve(dialog.returnValue ? (input ? input.value.trim() : dialog.returnValue) : null);
     }, { once: true });
     document.body.append(dialog);
     dialog.showModal();
