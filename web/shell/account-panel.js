@@ -116,7 +116,7 @@ function sidebarSignIn() {
   let register = false;
   // The shared config form: its one button signs in (or creates the account) with the rows' values.
   const form = createConfigForm(box, { saveLabel: 'Sign in', showDirty: false, showSaved: false, onSave: submit });
-  const username = createTextRow(list, { title: 'Username', stacked: true, hover: false, key: 'username', form });
+  const username = createTextRow(list, { title: 'Login', stacked: true, hover: false, key: 'username', form });
   const name = createTextRow(list, { title: 'Display name', stacked: true, hover: false, key: 'display_name', form });
   const password = createTextRow(list, { title: 'Password', stacked: true, hover: false, key: 'password', form });
   username.control.autocomplete = 'username';
@@ -130,7 +130,7 @@ function sidebarSignIn() {
   box.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && event.target.matches('input') && !save.disabled) save.click();
   });
-  const toggle = element('button', 'btn account-sign-in-toggle', 'Create an account');
+  const toggle = element('button', 'btn account-sign-in-toggle', 'Create account');
   toggle.type = 'button';
   box.append(toggle);
   // Someone with a passkey signs in without the password (also after being signed out for too
@@ -156,7 +156,7 @@ function sidebarSignIn() {
     register = !register;
     list.setAttribute('aria-label', register ? 'Create account' : 'Sign in');
     save.textContent = register ? 'Create account' : 'Sign in';
-    toggle.textContent = register ? 'Back to sign in' : 'Create an account';
+    toggle.textContent = register ? 'Back to sign in' : 'Create account';
     name.row.hidden = !register;
     password.control.autocomplete = register ? 'new-password' : 'current-password';
   });
@@ -196,7 +196,7 @@ function sidebarSignIn() {
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw Error(!register && response.status === 401 ? 'Incorrect username or password. Please try again.'
+        throw Error(!register && response.status === 401 ? 'Incorrect login or password. Please try again.'
           : result.error || result.message || `Request failed (${response.status})`);
       }
       if (result.second_factor) {
