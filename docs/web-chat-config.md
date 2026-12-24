@@ -103,7 +103,9 @@ that theme, so `shared_default` shows what the app files say. Borders' width, sh
 fonts and images are not taken over. Corner chats, previews and website widgets never change the
 app, and every chat on the page keeps its own look: its mount recomputes the palette from the app's
 plain bases (`web/shell/tokens.css`). The last colours are remembered per browser so a reload opens
-in them.
+in them. A change of colours spreads across the app as a soft-edged circle from the chat, and the
+light/dark switch does the same from its button (`web/shell/colour-wave.js`, a browser view
+transition); on a phone's chat page, with reduced motion or without browser support it is instant.
 
 The header and the composer sit on the card absolutely, so they would ignore its padding. The
 card therefore publishes one value, `--card-inset` (`setCardInset` in `appearance.js`): the larger

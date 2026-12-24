@@ -317,7 +317,8 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
   themes.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-theme]');
     if (!button) return;
-    setTheme(button.dataset.theme);
+    const box = button.getBoundingClientRect();
+    setTheme(button.dataset.theme, { x: box.left + box.width / 2, y: box.top + box.height / 2 });
     syncTheme();
   });
   feedbackButton.addEventListener('click', () => {

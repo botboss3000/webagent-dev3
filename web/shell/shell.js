@@ -13,6 +13,7 @@ import { installPullToRefresh, wireRefreshButton } from '../components/refresh/r
 import { answerBack, consumeBack, installEscapeClose, pushBackHandler } from './history-back.js';
 import { legacyRoute, startHash } from './legacy-url.js';
 import { installAppPalette } from './app-palette.js';
+import { waveColours } from './colour-wave.js';
 import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
@@ -60,15 +61,23 @@ function applyTheme() {
   document.body.classList.toggle('light-mode', light);
 }
 
+// A theme change while the app is open sweeps across it; one that changes nothing stays still.
+function switchTheme(origin = null) {
+  const light = document.body.classList.contains('light-mode');
+  const saved = savedTheme();
+  const next = saved === 'system' ? window.matchMedia('(prefers-color-scheme: light)').matches : saved === 'light';
+  if (next !== light) waveColours(applyTheme, origin);
+}
+
 // The account section's theme choice: 'light', 'dark', or 'system' (no saved override).
 function savedTheme() {
   return localStorage.getItem(THEME_KEY) || 'system';
 }
 
-function setTheme(value) {
+function setTheme(value, origin = null) {
   if (value === 'system') localStorage.removeItem(THEME_KEY);
   else localStorage.setItem(THEME_KEY, value);
-  applyTheme();
+  switchTheme(origin);
 }
 
 /* The installed app's system-bar colour: the phone paints it past a view card's clipped
@@ -791,7 +800,7 @@ async function boot() {
 
   const media = window.matchMedia('(prefers-color-scheme: light)');
   media.addEventListener?.('change', () => {
-    if (!localStorage.getItem(THEME_KEY)) applyTheme();
+    if (!localStorage.getItem(THEME_KEY)) switchTheme();
   });
 
   // Crossing the phone breakpoint moves the kept chat page between the two view hosts and

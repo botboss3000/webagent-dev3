@@ -253,6 +253,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // A host keeps the identity it was filled for, so a different agent or profile replaces it.
   const identity = `${profile}|${mountAgent}`;
   if (host.dataset.chatMount === identity) return host;
+  const swapped = Boolean(host.dataset.chatMount) && host.dataset.chatAgent !== mountAgent;
   // First paint is this agent's look: its resolved files are revalidated before anything is drawn.
   const partial = fetch(PARTIAL, { headers: { accept: 'text/html' } });
   await refreshMount(configAgent, profile);
@@ -309,6 +310,8 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   if (host.dataset.chatMount === identity) {
     delete host.dataset.chatConfiguring;
     host.style.removeProperty('visibility');
+    // Another agent's chat fades in where the last one was; the first one appears with the page.
+    if (swapped && !matchMedia('(prefers-reduced-motion: reduce)').matches) host.animate({ opacity: [0, 1] }, { duration: 260, easing: 'ease-out' });
   }
   const attach = (chosen) => {
     // A mount replaced since (another agent, the configurator's preview) ignores its late attach,
@@ -485,7 +488,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // One told to open none (a phone's hidden column) is not the open chat and says nothing.
   const announceColours = () => {
     if (transport || host.dataset.chatSecondary || host.dataset.chatPreview || host.dataset.chatMount !== identity) return;
-    document.dispatchEvent(new CustomEvent('chat:look-applied', { detail: { agent: configAgent, config } }));
+    document.dispatchEvent(new CustomEvent('chat:look-applied', { detail: { host, agent: configAgent, config } }));
   };
   if (opening) announceColours();
   if (opening) void attach(opening);

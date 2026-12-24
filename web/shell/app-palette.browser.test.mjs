@@ -60,7 +60,7 @@ for (const [name, viewport, profile] of [['desktop', { width: 1280, height: 900 
       try {
         const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
         browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
-        const page = await (await browser.newContext({ viewport })).newPage();
+        const page = await (await browser.newContext({ viewport, reducedMotion: 'reduce' })).newPage();
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         const open = async () => {
@@ -111,6 +111,16 @@ for (const [name, viewport, profile] of [['desktop', { width: 1280, height: 900 
         await page.evaluate(() => { document.getElementById('stage').dataset.chatMount = ''; });
         await page.evaluate((p) => window.mount('stage', 'plain', p), profile);
         assert.equal((await read()).page, plain.page, 'back to the default agent, back to the app colours');
+
+        // With motion allowed the change sweeps in from the chat on a desktop and is instant on a phone.
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await page.evaluate((p) => window.mount('stage', 'coral', p), profile);
+        if (name === 'desktop') {
+          await page.waitForFunction(() => document.getAnimations().some((item) => item.effect.pseudoElement === '::view-transition-new(root)'
+            && parseFloat(getComputedStyle(document.documentElement, '::view-transition-new(root)').getPropertyValue('--wave-radius')) > 0));
+        } else assert.equal(await page.evaluate(() => 'colourWave' in document.documentElement.dataset), false);
+        await page.waitForFunction(() => !('colourWave' in document.documentElement.dataset));
+        assert.equal((await read()).sidebar, fill[mode], 'the new colours stay once the wave has passed');
         assert.deepEqual(errors, []);
       } finally {
         await browser?.close();

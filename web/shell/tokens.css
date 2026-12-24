@@ -324,3 +324,21 @@ button {
   /* A 44px control and its 4px space each side: the whole box is the touch target. */
   --hit-target-min: 52px;
 }
+
+/* The colour wave (shell/colour-wave.js): the old colours stay still underneath while the new ones
+   spread over them through a round mask with a soft edge. */
+@property --wave-radius { syntax: '<length>'; inherits: false; initial-value: 0px; }
+
+:root[data-colour-wave]::view-transition { pointer-events: none; }
+
+:root[data-colour-wave]::view-transition-old(root),
+:root[data-colour-wave]::view-transition-new(root) {
+  /* The wave's own animation sets how long the pictures stay. */
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+:root[data-colour-wave]::view-transition-new(root) {
+  -webkit-mask-image: radial-gradient(circle at var(--wave-x) var(--wave-y), #000 calc(var(--wave-radius) - 220px), transparent var(--wave-radius));
+  mask-image: radial-gradient(circle at var(--wave-x) var(--wave-y), #000 calc(var(--wave-radius) - 220px), transparent var(--wave-radius));
+}

@@ -11,6 +11,8 @@
 // default agent shows exactly what config/web/chat/ says. The last colours are remembered per
 // browser, so a reload opens in them instead of flashing grey first.
 
+import { waveColours } from './colour-wave.js';
+
 const KEY = 'webagent.web.app-colours';
 const PROPS = ['--bg-0', '--bg-elev', '--fg-1', '--brand', '--on-accent', '--app-page', '--bg-0-rgb', '--brand-rgb', '--accent-rgb'];
 // The page's distance below the panel in OKLab lightness: what #f5f5f5 is to white, and #0d0d0d to its raised tone.
@@ -130,9 +132,15 @@ export function installAppPalette() {
   try { current = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { current = null; }
   paint();
   document.addEventListener('chat:look-applied', (event) => {
+    const mode = document.body.classList.contains('light-mode') ? 'light' : 'dark';
+    const before = JSON.stringify(paletteOf(current?.[mode], mode));
     current = coloursOf(event.detail?.config);
     try { localStorage.setItem(KEY, JSON.stringify(current)); } catch { /* not remembered */ }
-    paint();
+    // Spread from the chat; a phone's chat covers the app, so there is nothing to sweep.
+    const box = event.detail?.host?.getBoundingClientRect();
+    const beside = matchMedia('(min-width: 801px)').matches && box?.width > 0;
+    if (!beside || before === JSON.stringify(paletteOf(current[mode], mode))) paint();
+    else waveColours(paint, { x: box.left + box.width / 2, y: box.top + box.height / 2 });
   });
   new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
