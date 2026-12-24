@@ -27,7 +27,7 @@ link in the sidebar.
 Everything under `web/admin/` is served only to a signed-in administrator's own browser sign-in;
 anyone else, including a chat widget and the diagnostics (agent) browser, gets the same 404 as a
 missing file (`administrator_file` in `crates/modules/webapp/src/pages.rs`, checked first in
-`live_ui` in `crates/modules/webapp/host/ui_pages.rs`, so draft previews are gated too). A public
+`live_ui` in `crates/modules/webapp/host/ui_pages.rs`, so live UI editing is gated too). A public
 page's administrator-only section goes in its own file there and is loaded with a dynamic
 `import()` only for administrators (example: `web/pages/notifications/notifications-page.js`
 imports `web/admin/notifications/alerts.js`). The administrator APIs keep their own role checks.

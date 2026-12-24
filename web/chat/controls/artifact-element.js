@@ -1,9 +1,10 @@
 // A UI element in an Artifacts card: the agent's saved page running in a sandboxed frame
 // (its own route serves it as an opaque origin with no network), and the bridge it talks
 // to. Every request is checked here before the app acts on it:
-// - preview on/off: this chat's UI previews, or a sub-agent's named in the card's params
-//   (the server checks it), after a click in the element and then the user's press of a
-//   confirm button the app draws below the frame; the page then reloads in the same tab;
+// - preview: opens one of this chat's UI previews, or a sub-agent's named in the card's params
+//   (the server checks it), after a click in the element and then the user's press of the Open
+//   button the app draws below the frame; it runs in a new tab at the separate preview address
+//   (docs/page-previews.md), never in this page;
 // - prompt: sent as the user's own message after a countdown the user can cancel, after
 //   a click;
 // - open: allow-listed app routes (or this chat) in the same tab, after a click;
@@ -42,6 +43,25 @@ export function clickGate(now = Date.now) {
   };
 }
 
+/** A link that opens `variant` of `source`'s workspace once, at the preview address. */
+async function previewLink(sid, variant, source) {
+  const response = await fetch('/api/v3/sessions/' + encodeURIComponent(sid) + '/page-preview', {
+    method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'x-csrf-token': await csrf()},
+    body: JSON.stringify({variant, source_session: source})});
+  if (!response.ok) {
+    let why = await response.text();
+    try { why = JSON.parse(why).error || why; } catch { /* plain text */ }
+    throw new Error(String(why).slice(0, 200) || 'The preview could not be opened.');
+  }
+  // The new tab still has this page's rights until it leaves for another address.
+  const link = await response.json();
+  const url = new URL(link.url);
+  if (!/^https?:$/.test(url.protocol) || url.origin === location.origin) throw new Error('The preview has a wrong address.');
+  // Ends a little early, so that Open never opens a link that is over.
+  return {url: url.href, expires: Math.max(1, link.expires_in - 10) * 1000};
+}
+
 /**
  * Builds the element part of card `row` in chat `sid`: the frame, and the countdown strip
  * for prompts. `send(text)` sends the user's message.
@@ -52,6 +72,7 @@ export function elementFrame(row, sid, send) {
   // registers as a new focus move.
   box.tabIndex = -1;
   const status = el('p', 'artifact-element-status', 'Loading…'); status.setAttribute('role', 'status');
+  const say = text => { status.textContent = text; status.hidden = false; };
   const strip = el('div', 'artifact-element-countdown'); strip.hidden = true;
   box.append(status, strip);
   const scope = row.element?.scope === 'shared' ? 'shared' : 'mine';
@@ -81,6 +102,8 @@ export function elementFrame(row, sid, send) {
   };
   const reply = (id, ok, value, error) => frame.contentWindow?.postMessage({webagent: 1, id, ok, value, error}, '*');
   let pending = null;
+  // Counts prompt and preview requests: a link that arrives after a newer one is dropped.
+  let latest = 0;
   function countdown(text) {
     pending?.cancel();
     let left = Math.max(1, Number(bridge.prompt_countdown_seconds) || 3);
@@ -96,19 +119,34 @@ export function elementFrame(row, sid, send) {
       cancel.onclick = e => { requestTouchVibration(e); done(false); };
     });
   }
-  /** Asks the user, below the frame, to confirm a preview change; resolves true on Confirm. */
-  function confirmPreview(variant) {
+  /**
+   * Asks the user, below the frame, to open a preview at `link`. Resolves true, null when the
+   * browser blocked the new tab, or false on Cancel and once the link has ended. The tab gets
+   * no way back to this page.
+   */
+  function confirmPreview(variant, {url, expires}) {
     pending?.cancel();
-    const label = el('span', 'artifact-element-countdown-text', variant
-      ? 'This element wants to turn on the UI preview “' + variant + '”. The app reloads and loads the preview’s files until you turn it off.'
-      : 'This element wants to turn off the UI preview. The app reloads.');
-    const confirm = el('button', 'artifact-element-confirm', variant ? 'Turn on' : 'Turn off'); confirm.type = 'button';
+    const label = el('span', 'artifact-element-countdown-text',
+      'This element wants to open the UI preview “' + variant + '” in a new tab. It shows sample data, not your chats. Never type a password there.');
+    const confirm = el('button', 'artifact-element-confirm', 'Open'); confirm.type = 'button';
     const cancel = el('button', 'artifact-element-cancel', 'Cancel'); cancel.type = 'button';
     strip.replaceChildren(label, confirm, cancel); strip.hidden = false;
     return new Promise(resolve => {
-      const done = ok => { strip.hidden = true; strip.replaceChildren(); pending = null; resolve(ok); };
+      const done = opened => { clearTimeout(ended); strip.hidden = true; strip.replaceChildren(); pending = null; resolve(opened); };
+      const over = () => { say('The link has ended. Press the switch again.'); done(false); };
+      const until = Date.now() + expires, ended = setTimeout(over, expires);
       pending = {cancel: () => done(false)};
-      confirm.onclick = e => { if (!e.isTrusted) return; requestTouchVibration(e); done(true); };
+      confirm.onclick = e => {
+        if (!e.isTrusted) return;
+        requestTouchVibration(e);
+        // A sleeping phone holds the timer back.
+        if (Date.now() >= until) return over();
+        const tab = window.open('', '_blank');
+        if (!tab) return done(null);
+        tab.opener = null;
+        tab.location.replace(url);
+        done(true);
+      };
       cancel.onclick = e => { requestTouchVibration(e); done(false); };
     });
   }
@@ -121,29 +159,33 @@ export function elementFrame(row, sid, send) {
         if (Number.isFinite(height)) frame.style.height = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, height + 2)) + 'px';
         return reply(id, true, null);
       }
-      if (type === 'preview.status') {
-        const current = await (await fetch('/api/v3/ui-preview', {credentials: 'same-origin', cache: 'no-store'})).json();
-        return reply(id, true, {variant: current.session_id === previewSession ? current.variant : null});
-      }
+      // A preview runs in its own tab at its own address, so none is ever on in this page.
+      if (type === 'preview.status') return reply(id, true, {variant: null});
       if (!clicked()) return reply(id, false, null, 'Only after a click in the element');
       if (type === 'preview.set') {
-        const variant = data.variant == null ? null : String(data.variant);
-        if (variant !== null && !/^[a-z0-9_-]{1,32}$/.test(variant)) return reply(id, false, null, 'Invalid variant');
-        if (!(await confirmPreview(variant))) return reply(id, false, null, 'Cancelled');
-        status.textContent = variant ? 'Turning the preview on…' : 'Turning the preview off…'; status.hidden = false;
-        const response = await fetch('/api/v3/sessions/' + encodeURIComponent(sid) + '/ui-preview', {
-          method: 'POST', credentials: 'same-origin',
-          headers: {'Content-Type': 'application/json', 'x-csrf-token': await csrf()},
-          body: JSON.stringify({variant, source_session: previewSession})});
-        if (!response.ok) { status.textContent = 'The preview could not be changed.'; return reply(id, false, null, 'Refused'); }
-        reply(id, true, {variant});
-        // The preview changes which UI files load, so the page reloads in this tab.
-        location.reload();
-        return;
+        if (data.variant == null) { say('Close the preview’s tab to end it.'); return reply(id, true, {variant: null}); }
+        const variant = String(data.variant);
+        if (!/^[a-z0-9_-]{1,32}$/.test(variant)) return reply(id, false, null, 'Invalid variant');
+        // The link comes first, so that a refusal is told without opening a tab.
+        const turn = ++latest;
+        pending?.cancel();
+        say('Preparing the preview…');
+        let link, refusal;
+        try { link = await previewLink(sid, variant, previewSession); }
+        catch (error) { refusal = error.message; }
+        if (turn !== latest || !box.isConnected) return reply(id, false, null, 'Cancelled');
+        if (refusal) { say(refusal); return reply(id, false, null, 'Refused'); }
+        status.hidden = true;
+        const opened = await confirmPreview(variant, link);
+        if (opened === false) return reply(id, false, null, 'Cancelled');
+        if (opened === null) { say('The browser blocked the new tab. Allow pop-ups for this site, then try again.'); return reply(id, false, null, 'Blocked by the browser'); }
+        say('The preview opened in a new tab.');
+        return reply(id, true, {variant: null, opened: variant});
       }
       if (type === 'prompt') {
         const text = String(data.text || '').trim();
         if (!text || text.length > 2000) return reply(id, false, null, 'Prompt must be 1-2000 characters');
+        latest += 1; status.hidden = true;
         if (!(await countdown(text))) return reply(id, false, null, 'Cancelled');
         await send(text);
         return reply(id, true, null);

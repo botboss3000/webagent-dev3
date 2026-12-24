@@ -769,14 +769,6 @@ pub fn validate_path(
             return Ok(parsed.path);
         }
     }
-    // A UI draft preview of this session's own workspace; the app checks ownership again.
-    if let Some(variant) = parsed.path.strip_prefix(&format!("{prefix}/ui-preview/")) {
-        if shaped(variant, 1, 32, |c| {
-            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'
-        }) {
-            return Ok(parsed.path);
-        }
-    }
     // The new UI and its settings open only to a test-account browser, which the app then
     // answers for; no other signed-in browser may load them.
     if pages.persona
@@ -1254,18 +1246,6 @@ mod preview_route_tests {
     }
 
     #[test]
-    fn only_this_sessions_ui_preview_route_is_allowed() {
-        let sid = "083cd9bb-7c27-4022-a9de-09e7110a9e92";
-        let other = "21e5ab5f-89d9-46ee-a417-96b1de77c1a8";
-        let path = |p: String| validate_path(&Value::from(p), sid, "shared_default", &any_tab());
-        assert!(path(format!("/api/v3/sessions/{sid}/ui-preview/option-a")).is_ok());
-        assert!(path(format!("/api/v3/sessions/{sid}/ui-preview/off")).is_ok());
-        assert!(path(format!("/api/v3/sessions/{other}/ui-preview/option-a")).is_err());
-        assert!(path(format!("/api/v3/sessions/{sid}/ui-preview/../x")).is_err());
-        assert!(path(format!("/api/v3/sessions/{sid}/ui-preview/A")).is_err());
-    }
-
-    #[test]
     fn source_asset_route_points_to_file_read() {
         let sid = "083cd9bb-7c27-4022-a9de-09e7110a9e92";
         let fault = validate_path(
@@ -1318,7 +1298,7 @@ mod preview_route_tests {
         let sid = "083cd9bb-7c27-4022-a9de-09e7110a9e92";
         let other = "94eca013-8f08-49ef-8a95-d44274439666";
         let fault = validate_path(
-            &Value::from(format!("/api/v3/sessions/{other}/ui-preview/step-rail")),
+            &Value::from(format!("/api/v3/sessions/{other}/messages")),
             sid,
             "shared_default",
             &any_tab(),

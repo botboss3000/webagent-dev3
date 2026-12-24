@@ -1900,9 +1900,9 @@ mod tests {
                 json!({}),
             ),
             (
-                "GET",
-                format!("/api/v3/sessions/{sid}/ui-preview/off"),
-                Value::Null,
+                "POST",
+                format!("/api/v3/sessions/{sid}/page-preview"),
+                json!({"variant":"option-a"}),
             ),
         ] {
             assert_eq!(

@@ -217,12 +217,10 @@ GET /api/v3/sessions/{sid}/tasks
 GET /api/v3/sessions/{sid}/tracker
 GET /api/v3/sessions/{sid}/ui-elements/{scope}/{name}
 GET /api/v3/sessions/{sid}/ui-elements/{scope}/{name}/frame
-GET /api/v3/sessions/{sid}/ui-preview/{variant}
 GET /api/v3/status
 GET /api/v3/storage
 GET /api/v3/storage/cleanup-policy
 GET /api/v3/storage/sessions
-GET /api/v3/ui-preview
 GET /api/v3/usage/models/analytics
 GET /api/v3/usage/models/totals
 GET /api/v3/user/agent-page-favorites
@@ -384,7 +382,6 @@ POST /api/v3/sessions/{sid}/operator-replies
 POST /api/v3/sessions/{sid}/page-preview
 POST /api/v3/sessions/{sid}/runs/{rid}/report
 POST /api/v3/sessions/{sid}/tasks
-POST /api/v3/sessions/{sid}/ui-preview
 POST /api/v3/storage/cleanup
 POST /api/v3/storage/compact
 POST /api/v3/usage/models/reset

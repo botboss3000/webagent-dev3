@@ -1,7 +1,6 @@
 //! The separate preview address on the app's side (docs/page-previews.md): who may open a
 //! preview there, and the gate that keeps every app route away from that address. What the
 //! address answers is `webagent_webapp::preview_address`, which cannot reach the app.
-use super::preview::{self, Choice};
 use axum::{
     extract::{Path as RoutePath, Request},
     http::{header, HeaderMap, Method, StatusCode},
@@ -88,6 +87,66 @@ async fn administrator_generation(app: &crate::App, user_id: &str) -> Option<Val
         .then(|| account["generation"].clone())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Choice {
+    variant: String,
+    /// The session whose workspace holds the variant: this chat (the default) or one of its
+    /// sub-agent sessions, which keep their variants in their own workspaces.
+    #[serde(default)]
+    source_session: Option<String>,
+}
+
+fn variant_ok(variant: &str) -> bool {
+    (1..=32).contains(&variant.len())
+        && variant
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+}
+
+fn session_ok(sid: &str) -> bool {
+    uuid::Uuid::parse_str(sid).is_ok_and(|id| id.hyphenated().to_string() == sid)
+}
+
+fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get(header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .find_map(|pair| pair.trim().strip_prefix(name)?.strip_prefix('='))
+}
+
+/// The conversation tree's root of session `sid`, from its spawn record (itself when it was not
+/// spawned). The caller's own store finds only the caller's records.
+async fn tree_root(app: &crate::App, sid: &str) -> Option<String> {
+    let origin = app
+        .store
+        .get(&format!("core_spawn_origin:{sid}"))
+        .await
+        .ok()
+        .flatten();
+    Some(
+        origin
+            .as_ref()
+            .and_then(|origin| origin["root_session_id"].as_str())
+            .unwrap_or(sid)
+            .to_owned(),
+    )
+}
+
+/// The session whose workspace holds the variant: `sid`, or a sub-agent of this chat, never
+/// another tree.
+async fn source(app: &crate::App, sid: &str, named: Option<String>) -> Result<String, Response> {
+    let source = named.unwrap_or_else(|| sid.to_owned());
+    if source != sid
+        && (!session_ok(&source) || tree_root(app, &source).await != tree_root(app, sid).await)
+    {
+        return Err((StatusCode::FORBIDDEN, "Not a session of this conversation").into_response());
+    }
+    Ok(source)
+}
+
 /// `POST /api/v3/sessions/{sid}/page-preview` with the variant (and `source_session`): a link
 /// that opens this one preview, once, at the preview address.
 pub(crate) async fn open(
@@ -102,21 +161,20 @@ pub(crate) async fn open(
     let own = match setting() {
         Setting::At(own) if own.enabled => own,
         _ => {
-            let why = "Page previews have no address of their own here yet";
+            let why = "Page previews aren't set up yet. An administrator needs to connect the \
+                       preview address first.";
             return (StatusCode::NOT_FOUND, why).into_response();
         }
     };
-    let Some(variant) = choice
-        .variant
-        .filter(|variant| preview::variant_ok(variant))
-    else {
+    let variant = choice.variant;
+    if !variant_ok(&variant) {
         return (StatusCode::BAD_REQUEST, "Invalid variant").into_response();
-    };
-    let source = match preview::source(&app, &sid, choice.source_session).await {
+    }
+    let source = match source(&app, &sid, choice.source_session).await {
         Ok(source) => source,
         Err(refusal) => return refusal,
     };
-    if !preview::session_ok(&source) {
+    if !session_ok(&source) {
         return (StatusCode::BAD_REQUEST, "Invalid session").into_response();
     }
     // The caller's own store finds only sessions the caller owns.
@@ -185,7 +243,7 @@ fn take(pass: &str, now: u64) -> Option<View> {
 /// The still valid preview this request's cookie holds: sealed by this app, not over its time,
 /// and its owner still an administrator with the same sign-in generation.
 async fn held(app: &crate::App, headers: &HeaderMap) -> Option<View> {
-    let sealed = hex::decode(preview::cookie_value(headers, COOKIE)?).ok()?;
+    let sealed = hex::decode(cookie_value(headers, COOKIE)?).ok()?;
     let plain = app.store.codec.unseal_bytes(SEAL, &sealed).ok()?;
     let view: View = serde_json::from_slice(&plain).ok()?;
     current(app, &view).await.then_some(view)

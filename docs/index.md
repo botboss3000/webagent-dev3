@@ -46,7 +46,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Model usage](model-usage.md) | Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time | living |
 | [V3 orchestration API](orchestration-api.md) | Admin/orchestration API routes and auth | API reference |
 | [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract |
-| [Page previews at their own address](page-previews.md) | The separate web address for page previews — what it answers, how a preview is opened, its sample data and its settings (built, switched off). | wip |
+| [Page previews at their own address](page-previews.md) | The separate web address for page previews — what it answers, how a preview is opened, its sample data and its settings. | current |
 | [Per-person message limits with an agent](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings | spec |
 | [Public pages: landing page and search tags](public-pages.md) | Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings | living |
 | [Push notifications on a person's own devices](push-notifications.md) | Browser notifications on a person's own devices (Web Push) - devices, server key, encryption, routes, the browser part; releases 1 and 2 of 4, setting off | wip |

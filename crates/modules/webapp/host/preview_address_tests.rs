@@ -244,6 +244,29 @@ async fn every_app_route_is_refused_at_the_preview_address() {
 }
 
 #[tokio::test]
+async fn the_app_itself_never_shows_a_preview() {
+    let setup = setup().await;
+    let app = "app.example.test";
+    let old = format!("/api/v3/sessions/{}/ui-preview", setup.sid);
+    let body = r#"{"variant":"option-a"}"#;
+    for (method, path) in [
+        ("POST", old.clone()),
+        ("GET", format!("{old}/option-a")),
+        ("GET", "/api/v3/ui-preview".into()),
+    ] {
+        let response = send(&setup, app, method, &path, "", body).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+        assert!(response.headers().get(header::SET_COOKIE).is_none());
+    }
+    // An opened preview shows its page at its own address, and never at the app's.
+    let view = opened(&setup, "option-a").await;
+    let shown = text(send(&setup, HOST, "GET", "/app", &view, "").await).await;
+    assert_eq!(shown, "page option-a");
+    let own = text(send(&setup, app, "GET", "/app", &view, "").await).await;
+    assert!(!own.contains("page option-a"), "{own}");
+}
+
+#[tokio::test]
 async fn a_waiting_approval_cannot_be_decided_from_a_preview() {
     use webagent_access_host_storage::AccessPolicyStore;
     let setup = setup().await;
@@ -397,6 +420,7 @@ async fn switched_off_nothing_changes_and_nothing_opens() {
     configure(&setup, "", false);
     let refused = send(&setup, "app.example.test", "POST", &mint, "", body).await;
     assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    assert!(text(refused).await.contains("aren't set up yet"));
     let me = send(&setup, HOST, "GET", "/api/v3/auth/me", "", "").await;
     assert_eq!(me.status(), StatusCode::OK);
     assert!(text(me).await.contains("csrf_token"));
@@ -414,7 +438,11 @@ async fn a_link_needs_an_administrators_own_chat_and_an_existing_preview() {
             r#"{"variant":"../option-a"}"#,
             StatusCode::BAD_REQUEST,
         ),
-        (&path, r#"{"variant":null}"#, StatusCode::BAD_REQUEST),
+        (
+            &path,
+            r#"{"variant":null}"#,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
         (
             &path,
             r#"{"variant":"option-a","source_session":"../x"}"#,
@@ -425,8 +453,20 @@ async fn a_link_needs_an_administrators_own_chat_and_an_existing_preview() {
         let response = send(&setup, "app.example.test", "POST", path, "", body).await;
         assert_eq!(response.status(), status, "{body}");
     }
+    // A sub-agent of this chat may hold the variant; another chat of the same person may not.
+    let child = crate::runtime_tests::conversation(&setup.app).await;
+    let folder = workspace(&child).join("previews/option-d/web");
+    std::fs::create_dir_all(&folder).unwrap();
+    let body = json!({"variant":"option-d","source_session":child}).to_string();
+    let other = send(&setup, "app.example.test", "POST", &path, "", &body).await;
+    assert_eq!(other.status(), StatusCode::FORBIDDEN);
+    let origin = json!({"parent_session_id":setup.sid,"root_session_id":setup.sid,"depth":1});
+    let record = format!("core_spawn_origin:{child}");
+    setup.app.store.put(&record, &origin).await.unwrap();
+    let own = send(&setup, "app.example.test", "POST", &path, "", &body).await;
+    assert_eq!(own.status(), StatusCode::OK);
     let member = Json(Choice {
-        variant: Some("option-a".into()),
+        variant: "option-a".into(),
         source_session: None,
     });
     let account = setup

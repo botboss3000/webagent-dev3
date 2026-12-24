@@ -402,15 +402,6 @@ pub(super) fn router(app: App) -> Router {
         .route("/modules/{id}/status", get(crate::modules::status_api))
         .route("/modules/{id}/call", post(crate::modules::call_api))
         .merge(administrator::session_router())
-        .route(
-            "/sessions/{sid}/ui-preview/{variant}",
-            get(crate::ui_pages::ui_preview_start),
-        )
-        .route(
-            "/sessions/{sid}/ui-preview",
-            post(crate::ui_pages::ui_preview_set),
-        )
-        .route("/ui-preview", get(crate::ui_pages::ui_preview_status))
         // A one-time link that opens a preview at its separate address (docs/page-previews.md).
         .route(
             "/sessions/{sid}/page-preview",
@@ -799,8 +790,8 @@ pub(super) fn router(app: App) -> Router {
                 &&[".js",".css",".svg",".png",".woff2"].iter().any(|ext|path.ends_with(ext));
             // A file named with the release stamp (`?v=`, see web/shell/version.js) never
             // changes under that URL, so the browser keeps it without asking again; a new
-            // release bumps the stamp in index.html. Draft previews and live UI editing serve
-            // other bytes under the same URL, so they keep revalidating.
+            // release bumps the stamp in index.html. Live UI editing serves other bytes under the same
+            // URL, so it keeps revalidating.
             // A chat look's picture never changes under its link either.
             let stamped=path.starts_with("/chat-images/")||static_code
                 &&release_stamped(request.uri().query())

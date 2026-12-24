@@ -7,4 +7,4 @@
 
 Pass `element` (a saved element's name), optional `scope` (`mine`, the default, or `shared`), `title`, `description`, optional `params` and optional `id`. Cards with the same `id` replace each other; the default id is `element-<element>`, so give each card its own `id` (for example `option-a`) when one element backs several cards. The element must already be saved with `sandbox_save`.
 
-The card runs the element in a sandboxed frame. Its actions (preview on or off, sending a prompt after a countdown, opening an allowed app page) all go through the app, which checks each one; see the Sandbox skill.
+The card runs the element in a sandboxed frame. Its actions (opening a preview, sending a prompt after a countdown, opening an allowed app page) all go through the app, which checks each one; see the Sandbox skill.

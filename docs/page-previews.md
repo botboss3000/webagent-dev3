@@ -1,6 +1,6 @@
 ---
-status: wip
-summary: The separate web address for page previews — what it answers, how a preview is opened, its sample data and its settings (built, switched off).
+status: current
+summary: The separate web address for page previews — what it answers, how a preview is opened, its sample data and its settings.
 covers: crates/modules/webapp/src/preview_address.rs, crates/modules/webapp/host/preview_address.rs, web/shell/preview-samples.json
 ---
 
@@ -10,11 +10,11 @@ A page preview is a trial version of the app's screens that an agent wrote in it
 (`previews/<variant>/web/`). Shown at the app's own address, its scripts have the rights of the
 person looking at it. The preview address shows it without those rights.
 
-**State:** the address is built and switched off, because no address is set. The preview card
-still starts previews the old way, at the app's address (`docs/security-spec.md`, BROWSER-7 and
-BROWSER-10).
+The preview card opens a preview in a new tab at this address, after the user presses Open below
+the card (`web/chat/controls/artifact-element.js`). The app's own address never shows a preview.
+While the address is not set or switched off, the card says that previews
+aren't set up yet and opens nothing.
 
-- Planned: set the address, then move the preview card to it and remove the old way.
 - Planned: let an agent's browser open previews of its own conversation.
 
 ## What the address answers

@@ -45,13 +45,12 @@ An element runs in a sandboxed frame with no network and no app access. It talks
 only through `window.webagent`, which the app adds:
 
 - `webagent.params`: the card's `params` object; `webagent.card`: its title and description.
-- `webagent.preview.status()`: a promise of `{variant}` for the card's preview session in
-  this browser (`variant` is null when off). `webagent.preview.on(variant)` and
-  `webagent.preview.off()` turn a variant of this chat's UI previews (see the UI proposals
-  skill) on or off, after a click in the element and the user's press of the confirm button
-  the app shows below it; the app then reloads the page in the same tab. A card whose `params`
-  name `preview_session` (one of this chat's sub-agent sessions) previews that session's
-  variants instead.
+- `webagent.preview.on(variant)` opens a variant of this chat's UI previews (see the UI
+  proposals skill) in a new tab, after a click in the element and the user's press of the Open
+  button the app shows below it. The preview runs at a separate address with sample data. A card
+  whose `params` name `preview_session` (one of this chat's sub-agent sessions) opens that
+  session's variants instead. The user ends a preview by closing its tab: `webagent.preview.off()`
+  only says so, and `webagent.preview.status()` always answers `{variant: null}`.
 - `webagent.prompt(text)`: sends `text` as the user's next message after a short countdown
   the user can cancel. Call it only from a click in the element.
 - `webagent.open(route)`: opens an allowed app page (listed in the ability's

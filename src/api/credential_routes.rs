@@ -500,8 +500,6 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/sessions/{sid}/ui-elements/{scope}/{name}/frame"),
     read("/api/v3/sessions/{sid}/ui-elements/{scope}/{name}"),
     none("/api/v3/sessions/{sid}/page-preview"),
-    none("/api/v3/sessions/{sid}/ui-preview"),
-    read("/api/v3/sessions/{sid}/ui-preview/{variant}"),
     read("/api/v3/sessions/stats"),
     // The More shelf's sub-agent tree: the agent's browser may read it; the chat widget may
     // not (its credential sees no other session of the account).
@@ -512,7 +510,6 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/storage/compact"),
     read("/api/v3/storage"),
     read("/api/v3/storage/sessions"),
-    read("/api/v3/ui-preview"),
     read("/api/v3/usage/models/analytics"),
     none("/api/v3/usage/models/reset"),
     read("/api/v3/usage/models/totals"),

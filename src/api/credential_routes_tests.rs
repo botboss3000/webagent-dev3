@@ -463,7 +463,7 @@ fn the_widget_allowlist_stays_inside_the_chat() {
             "messaging-routes",
             "invitations",
             "participation",
-            "ui-preview",
+            "page-preview",
             "feedback",
             "file-manager",
             "host",
