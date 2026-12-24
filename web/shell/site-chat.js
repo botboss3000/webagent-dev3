@@ -1,6 +1,6 @@
-// The app's own site chat (docs/widget-triggers.md, "In the app"): the default agent's chat widget
-// in a floating window by the corner, separate from the chat column, as a helper while the user
-// finds their way around. It is the website widget's launcher and window (chat/widget/window.js)
+// The app's own site chat (docs/widget-triggers.md, "In the app"): an agent's chat widget in a
+// floating window by the corner, separate from the chat column, opened from that agent's chat
+// button in the sidebar and never by itself. It is the website widget's launcher and window (chat/widget/window.js)
 // with the signed-in chat mounted in place (no iframe, so it runs as the user, not a guest). The
 // agent's embed descriptor gives the look; the corner chat runs no page trigger rules and does not
 // watch the page (it would see the person's other chats and pages). It shows only while the agent's widget allows this site's origin (Identity > Embedded chat widget).
@@ -19,14 +19,14 @@ const WINDOW_CSS = new URL('../chat/widget/window.css', import.meta.url).href;
 /** Opens `agent`'s own corner widget on `session` (a new chat from the sidebar), mounting it with a
     top-right close button when it is not open yet. */
 export async function openAgentWidget(agent, session) {
-  const open = widgets.get(agent) || await mountSiteChat(agent, { closable: true });
+  const open = widgets.get(agent) || await mountSiteChat(agent);
   if (!open) throw Error('This agent\'s chat widget is not available');
   await open.open(session);
 }
 
 /** Mounts `agent`'s corner chat when its widget allows this origin (the app's own site always is);
-    quietly does nothing otherwise. A closable widget has an × in its launcher's top-right corner. */
-export async function mountSiteChat(agent = DEFAULT_AGENT, { closable = false } = {}) {
+    quietly does nothing otherwise. The × in its launcher's top-right corner removes it. */
+async function mountSiteChat(agent) {
   const AGENT = agent;
   // The default agent keeps its original keys; other agents' widgets keep theirs apart.
   const keyed = (name) => `webagent.site-chat.${name}` + (agent === DEFAULT_AGENT ? '' : `:${agent}`);
@@ -44,7 +44,6 @@ export async function mountSiteChat(agent = DEFAULT_AGENT, { closable = false } 
   if (!document.querySelector(`link[href="${WINDOW_CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: WINDOW_CSS }));
   const light = () => document.body.classList.contains('light-mode');
   const withClose = (profile) => {
-    if (!closable) return profile;
     const launcher = profile.launcher || {};
     const corners = { ...(launcher.corner_buttons || {}), enabled: true,
       top_right: { type: 'close_all', icon: 'x', tooltip: 'Close this widget', enabled: true } };
@@ -100,7 +99,7 @@ export async function mountSiteChat(agent = DEFAULT_AGENT, { closable = false } 
     await ensureChat();
   };
   // On desktop a sidebar widget first opens at the bottom right of the main content, clear of the sidebar.
-  if (closable && !matchMedia('(max-width: 800px)').matches) {
+  if (!matchMedia('(max-width: 800px)').matches) {
     try {
       const main = document.querySelector('#main-panel')?.getBoundingClientRect();
       if (main?.width && !localStorage.getItem(keyed('geometry'))) {
@@ -117,8 +116,7 @@ export async function mountSiteChat(agent = DEFAULT_AGENT, { closable = false } 
     profile: profileFor(), storageKey: keyed('draft'),
     onOpen: () => void show(),
     onAction: async (type) => {
-      if (type === 'close_all' && closable) { remove(); return; }
-      if (type === 'close_all') { shell.close(); return; }
+      if (type === 'close_all') { remove(); return; }
       await show();
       if (type === 'sessions') panel.querySelector('.chat-panel-head')?.dispatchEvent(new CustomEvent('chat:session-shelf', { bubbles: true }));
     },

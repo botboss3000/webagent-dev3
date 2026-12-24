@@ -1061,10 +1061,6 @@ async function boot() {
   // The chat column is the same for members and visitors; a visitor's first send signs in as a guest.
   // It mounts while the first page renders; the curtain lifts once both are drawn.
   const chatColumn = chatShellConfig.then(mountChatColumn);
-  if (!signedOut) {
-    // The default agent's corner chat, when its widget allows this origin (shell/site-chat.js).
-    void import('./site-chat.js').then(({ mountSiteChat }) => mountSiteChat()).catch((error) => console.warn('site chat:', error));
-  }
   // The sidebar's account row shows who is signed in and opens the account section.
   const name = signedOut ? 'Guest' : state.me?.display_name || state.me?.user || (state.me?.is_admin ? 'Administrator' : 'Account');
   const nameHost = document.getElementById('account-name');

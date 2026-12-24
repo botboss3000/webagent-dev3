@@ -120,15 +120,16 @@ the bubble's cross clears both.
 
 ## In the app
 
-The app itself shows the default agent's widget as a corner chat (`web/shell/site-chat.js`),
-separate from the chat column: the widget's launcher and floating window with the signed-in chat
-mounted in place (no iframe, so it runs as the user, never as a guest). It appears only while
-`shared_default`'s widget allows the app's origin, and takes that agent's widget
+An agent's chat button in the app's sidebar opens that agent's widget as a corner chat
+(`web/shell/site-chat.js`); none appears by itself. It is separate from the chat column: the widget's launcher and floating window with the signed-in chat
+mounted in place (no iframe, so it runs as the user, never as a guest). It opens only while
+the agent's widget allows the app's origin, and takes that agent's widget
 look from its public embed descriptor. It runs no page trigger rules and does not watch the page,
 for any agent, open or closed. The descriptor itself carries trigger rules for the app's own
 origin only when an administrator owns the agent. It is locked to that agent (its session list has
 only that agent's sessions, in a session shelf that opens inside its window) and remembers its
-open session in the browser (`webagent.site-chat.session`). The widget's `window.theme` forces light
+open session in the browser (`webagent.site-chat.session`, with `:<agent id>` added for every agent but
+the default one). The widget's `window.theme` forces light
 or dark on its window and chat (`data-theme-mode`, which `web/shell/tokens.css` and the chat's
 `{light, dark}` config values honour), whatever the page's theme; `window.background` recolours its
 base as in the website widget; the column keeps the address bar, the chat toggle and the

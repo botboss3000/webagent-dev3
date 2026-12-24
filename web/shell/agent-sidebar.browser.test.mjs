@@ -167,6 +167,10 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     assert.equal(await page.evaluate(() => document.activeElement?.closest('.nav-agent-row')?.dataset.agentId), 'beta');
     assert.deepEqual(puts[2].order, ['gamma', 'beta', 'alpha']);
 
+    // No agent's corner widget appears by itself, though every agent's widget is available here.
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.wa-chat-launcher').count(), 0);
+
     // The chat button starts a new session with that agent.
     if (viewport.touch && !(await page.evaluate(() => document.body.classList.contains('menu-open')))) {
       await page.click('#sidebar-button');
