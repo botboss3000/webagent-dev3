@@ -280,7 +280,9 @@ impl ChatSessionStoreExt for Store {
 
     /// The public summary of one session document.
     fn summary_in(&self, session: &Value) -> Result<Value> {
-        webagent_chat::session::public_session(session)
+        let mut summary = webagent_chat::session::public_session(session)?;
+        public_run_note(&mut summary);
+        Ok(summary)
     }
 
     /// List active public sessions using the canonical pin/activity ordering.
@@ -290,7 +292,10 @@ impl ChatSessionStoreExt for Store {
 
     /// Project active or archived public sessions and order pins, activity and identities deterministically.
     async fn ordered_sessions_status(&self, archived: bool) -> Result<Vec<Value>> {
-        webagent_chat::session::ordered_sessions_status(&self.pool, self, archived).await
+        let mut summaries =
+            webagent_chat::session::ordered_sessions_status(&self.pool, self, archived).await?;
+        summaries.iter_mut().for_each(public_run_note);
+        Ok(summaries)
     }
 
     /// Project the sessions a person should see: Main Chat, every archived session and
@@ -308,13 +313,14 @@ impl ChatSessionStoreExt for Store {
                 .map(|s| s.id)
                 .collect()
         });
-        let summaries = webagent_chat::session::ordered_sessions_among(
+        let mut summaries = webagent_chat::session::ordered_sessions_among(
             &self.pool,
             self,
             archived,
             ids.as_deref(),
         )
         .await?;
+        summaries.iter_mut().for_each(public_run_note);
         if archived {
             return Ok(summaries);
         }
@@ -1339,5 +1345,48 @@ impl ChatSessionStoreExt for Store {
         sid: &str,
     ) -> Result<()> {
         webagent_chat::session::require_active_session(self, tx, sid).await
+    }
+}
+
+/// A session's run-error note as every reader may see it. Notes written before they were made
+/// public (broker task stream-notice-detail) can hold a raw, operator-only cause; they are shown
+/// as the public text without rewriting the stored record.
+fn public_run_note(summary: &mut Value) {
+    if summary["flag_source"] != "system"
+        || !matches!(summary["flag"].as_str(), Some("error" | "stopped"))
+    {
+        return;
+    }
+    if let Some(note) = summary["notification"].as_str() {
+        let public = webagent_engine::runtime::failure::public_note(note);
+        if public != note {
+            summary["notification"] = Value::String(public.to_owned());
+        }
+    }
+}
+
+#[cfg(test)]
+mod public_run_note_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn only_raw_system_error_notes_are_replaced() {
+        let mut raw = json!({"flag":"error","flag_source":"system",
+            "notification":"Invalid workflow policy; administrator review required"});
+        public_run_note(&mut raw);
+        assert_eq!(
+            raw["notification"],
+            webagent_engine::runtime::failure::NEEDS_ADMIN
+        );
+        for note in [
+            json!({"flag":"stopped","flag_source":"system","notification":"Cancelled by user"}),
+            json!({"flag":"complete","flag_source":"agent","notification":"Build audit passed"}),
+            json!({"flag":"error","flag_source":"system",
+                "notification":"The model did not answer; a retry is scheduled"}),
+        ] {
+            let mut kept = note.clone();
+            public_run_note(&mut kept);
+            assert_eq!(kept, note);
+        }
     }
 }

@@ -486,6 +486,32 @@ const USER_ERRORS: [&str; 26] = [
     "Context summary interrupted",
 ];
 
+const RETRY_SCHEDULED: &str = "The model did not answer; a retry is scheduled";
+const RESUME_SCHEDULED: &str = "The model did not answer; an automatic resume is scheduled";
+const NO_CLIENT: &str = "No client for this model is connected; the run retries automatically";
+const USAGE_RESUMES: &str =
+    "The model's usage limit is reached; the run resumes automatically after it resets";
+/// The texts [`public_error`] puts in place of a cause.
+const REPLACEMENT_TEXTS: [&str; 5] = [
+    NEEDS_ADMIN,
+    RETRY_SCHEDULED,
+    RESUME_SCHEDULED,
+    NO_CLIENT,
+    USAGE_RESUMES,
+];
+
+/// What a reader sees of a stored run-error note that may predate public notes: a text
+/// [`public_error`] already produced stays, anything else goes through it. So a note saved
+/// from a raw error before notes were made public shows the public text, and a public one is
+/// never replaced.
+pub fn public_note(note: &str) -> &str {
+    if REPLACEMENT_TEXTS.contains(&note) {
+        note
+    } else {
+        public_error(note)
+    }
+}
+
 /// What every chat reader sees of a run error. Setup, policy and internal errors become
 /// `NEEDS_ADMIN`; agent operators read the full text in the notice's `detail`. A retry keeps
 /// its count and drops the cause.
@@ -495,19 +521,19 @@ pub fn public_error(error: &str) -> &str {
     }
     // A model retry error stays only while the retry is still to come ([`retry_answered`]).
     if error.starts_with(BOUNDED_RETRY) {
-        return "The model did not answer; a retry is scheduled";
+        return RETRY_SCHEDULED;
     }
     if error.starts_with(AUTO_RESUME) {
-        return "The model did not answer; an automatic resume is scheduled";
+        return RESUME_SCHEDULED;
     }
     if error.starts_with(OFFLINE_RESUME) {
-        return "No client for this model is connected; the run retries automatically";
+        return NO_CLIENT;
     }
     if error.starts_with(DATABASE_RETRY) {
         return "The app's database is busy; a retry is scheduled";
     }
     if error.starts_with(USAGE_RESET) {
-        return "The model's usage limit is reached; the run resumes automatically after it resets";
+        return USAGE_RESUMES;
     }
     if USER_ERRORS.iter().any(|known| error.starts_with(known)) {
         error
@@ -949,6 +975,28 @@ pub fn trusted_model_failure<S, D: ModelDiagnostics<S>>(
     Ok(())
 }
 
+#[cfg(test)]
+mod public_note_tests {
+    use super::*;
+    #[test]
+    fn a_stored_raw_note_turns_public_and_public_notes_stay() {
+        assert_eq!(
+            public_note("Invalid workflow policy; administrator review required"),
+            NEEDS_ADMIN
+        );
+        assert_eq!(
+            public_note("Paused after 3 failed attempts: socket closed"),
+            NEEDS_ADMIN
+        );
+        for text in REPLACEMENT_TEXTS {
+            assert_eq!(public_note(text), text);
+        }
+        for known in USER_ERRORS {
+            assert_eq!(public_note(known), known);
+        }
+        assert_eq!(public_note("Retrying (2):"), "Retrying (2):");
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
