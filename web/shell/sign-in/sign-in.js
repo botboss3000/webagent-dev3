@@ -5,7 +5,7 @@
 // widget's sign-in popup (/app?embed_auth=). A finished sign-in reloads, so the shell boots signed in.
 
 import { handleEmailLink, mountForgotPassword, secondStep } from './email-link.js';
-import { mountPasskeyLogin, passkeysSupported } from '../../components/passkey/passkey.js';
+import { mountPasskeyLogin, passkeysSupported, PASSKEY_SIGN_IN_OFFERED } from '../../components/passkey/passkey.js';
 
 const HERE = new URL('.', import.meta.url);
 
@@ -100,7 +100,7 @@ export async function showSignIn() {
     $('register-name').required = registerMode;
     $('login-password').autocomplete = registerMode ? 'new-password' : 'current-password';
     $('login-password').minLength = registerMode ? 8 : 0;
-    $('passkey-login').hidden = registerMode || !passkeysSupported();
+    $('passkey-login').hidden = registerMode || !PASSKEY_SIGN_IN_OFFERED || !passkeysSupported();
   };
 
   form.onsubmit = async (event) => {

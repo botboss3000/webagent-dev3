@@ -5,6 +5,10 @@
 // Account page. Passkeys need a secure page on a domain name; where the browser has no
 // WebAuthn (some app shells, plain HTTP) every passkey control stays hidden and codes remain.
 
+// Signing in with a passkey is not validated yet, so no sign-in form offers it
+// (docs/roadmap/passkey-sign-in.md). True shows the buttons and the username autofill again.
+export const PASSKEY_SIGN_IN_OFFERED = false;
+
 export function passkeysSupported() {
   return typeof window.PublicKeyCredential === 'function' && !!navigator.credentials && window.isSecureContext;
 }
@@ -57,7 +61,7 @@ export async function creation(options) {
 let quiet = null;
 
 export function mountPasskeyLogin(button, status, field, onSignedIn) {
-  if (!button || !passkeysSupported()) return;
+  if (!PASSKEY_SIGN_IN_OFFERED || !button || !passkeysSupported()) return;
   button.hidden = false;
   const say = text => { if (status) { status.classList.toggle('is-error', !!text); status.textContent = text; } };
   const finish = async credential => onSignedIn(await post('/auth/passkeys/login/finish', {credential}));

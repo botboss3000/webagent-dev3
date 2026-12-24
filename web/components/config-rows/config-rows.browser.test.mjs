@@ -108,6 +108,10 @@ try{
    return {disabled:host.querySelector('.cfr-form-bar .ac-btn-primary').disabled};
   });
   assert.equal(form.disabled,true,'nothing to save yet');
+  // Every shared form keeps its buttons together at the right by default.
+  const bar=await page.evaluate(()=>{const el=document.querySelector('.cfr-form-bar');const [a,b]=[...el.querySelectorAll('button')].map(x=>x.getBoundingClientRect());
+   return {end:el.getBoundingClientRect().right-parseFloat(getComputedStyle(el).paddingRight)-b.right,gap:b.left-a.right};});
+  assert.ok(Math.abs(bar.end)<1&&bar.gap<=8.5,'the form buttons are right aligned');
   await page.fill('input[aria-label="Label"]','y');
   assert.equal(await page.locator('.cfr-form-state').textContent(),'Unsaved changes');
   await page.click('.cfr-form-bar .ac-btn-primary');await wait(200);

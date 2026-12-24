@@ -91,9 +91,12 @@ the guest account and do not follow. When this browser's guest has any chat, ope
 sidebar sign-in form therefore asks in a dialog before sending the sign-in (`web/shell/account-panel.js`
 `sidebarSignIn`, the shared `confirmDialog`): "Leave your guest chats?", with Cancel and Sign in.
 Cancel or Escape sends nothing and keeps what was typed; Sign in continues, and the dialog is not
-shown again on that page. "Sign in with a passkey" asks the same way. With no guest account or no
+shown again on that page. "Sign in with a passkey" would ask the same way, but it is
+hidden until it is validated (`docs/roadmap/passkey-sign-in.md`). With no guest account or no
 chats there is no dialog and the first press signs in; if the chat list cannot be read, it asks.
-Create account never asks, and nothing looks the username up.
+Create account never asks, and nothing looks the username up. It takes a login and the password typed
+twice, and sends nothing until both match; the display name starts as the login and can be changed in
+Manage account.
 
 ## Bounds
 

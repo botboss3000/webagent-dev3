@@ -117,13 +117,17 @@ function sidebarSignIn() {
   // The shared config form: its one button signs in (or creates the account) with the rows' values.
   const form = createConfigForm(box, { saveLabel: 'Sign in', showDirty: false, showSaved: false, onSave: submit });
   const username = createTextRow(list, { title: 'Login', stacked: true, hover: false, key: 'username', form });
-  const name = createTextRow(list, { title: 'Display name', stacked: true, hover: false, key: 'display_name', form });
   const password = createTextRow(list, { title: 'Password', stacked: true, hover: false, key: 'password', form });
+  // Create account asks for the password twice; both must match before anything is sent.
+  const repeat = createTextRow(list, { title: 'Repeat password', stacked: true, hover: false, key: 'repeat_password', form });
   username.control.autocomplete = 'username';
-  name.control.autocomplete = 'name';
-  name.row.hidden = true;
   password.control.type = 'password';
   password.control.autocomplete = 'current-password';
+  repeat.control.type = 'password';
+  repeat.control.autocomplete = 'new-password';
+  repeat.row.hidden = true;
+  // Empties a field and its draft value; this also clears the form's last message.
+  const clear = (row, key) => { row.setValue(''); form.set(key, ''); };
   form.attach();
   const save = form.element.querySelector('.ac-btn-primary');
   // Enter in any field signs in, as on any sign-in form.
@@ -132,10 +136,11 @@ function sidebarSignIn() {
   });
   const toggle = element('button', 'btn account-sign-in-toggle', 'Create account');
   toggle.type = 'button';
-  // On the submit button's row, at its other end.
+  // Right before the submit button; the shared form keeps its buttons at the right.
   save.before(toggle);
   // Someone with a passkey signs in without the password (also after being signed out for too
-  // many wrong passwords). Hidden where the browser has no passkeys.
+  // many wrong passwords). Hidden where the browser has no passkeys, and
+  // everywhere until it is validated (PASSKEY_SIGN_IN_OFFERED in passkey.js).
   const passkey = element('button', 'btn account-sign-in-passkey', 'Sign in with a passkey');
   passkey.type = 'button';
   passkey.hidden = true;
@@ -157,8 +162,9 @@ function sidebarSignIn() {
     register = !register;
     list.setAttribute('aria-label', register ? 'Create account' : 'Sign in');
     save.textContent = register ? 'Create account' : 'Sign in';
-    toggle.textContent = register ? 'Back' : 'Create account';
-    name.row.hidden = !register;
+    toggle.textContent = register ? 'Log in' : 'Create account';
+    repeat.row.hidden = !register;
+    clear(repeat, 'repeat_password');
     password.control.autocomplete = register ? 'new-password' : 'current-password';
   });
   // At the daily guest cap (chat/session/session.js) the form switches to Create account.
@@ -188,8 +194,8 @@ function sidebarSignIn() {
 
   async function submit(values) {
     {
+      if (register && values.password !== values.repeat_password) throw Error('The two passwords do not match.');
       const body = { username: String(values.username || '').trim(), password: values.password || '' };
-      if (register) body.display_name = String(values.display_name || '').trim();
       const response = await fetch(`/api/v3/auth/${register ? 'register' : 'login'}`, {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'x-csrf-token': '' },
@@ -208,7 +214,8 @@ function sidebarSignIn() {
         return;
       }
       if (result.pending_approval) {
-        password.setValue('');
+        clear(password, 'password');
+        clear(repeat, 'repeat_password');
         throw Error('Account created and waiting for administrator approval.');
       }
       window.location.reload();

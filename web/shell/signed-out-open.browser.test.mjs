@@ -19,6 +19,7 @@ let guest = false;
 // The guest's chats by list status, as GET /sessions answers.
 let chats = { active: [], archived: [] };
 const guestBodies = [];
+const registerBodies = [];
 // A passkey as the second step after a password (a virtual authenticator holds its key).
 const CREDENTIAL = randomBytes(16);
 const b64url = (bytes) => Buffer.from(bytes).toString('base64url');
@@ -39,6 +40,12 @@ const server = createServer(async (request, response) => {
       if (guestBodies.at(-1).agent === 'agent-busy') return json(503, { error: 'This agent is busy, try later' });
       guest = true;
       return json(200, { ok: true });
+    }
+    if (url.pathname === '/api/v3/auth/register') {
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      registerBodies.push(JSON.parse(body || '{}'));
+      return json(200, { pending_approval: true });
     }
     if (url.pathname === '/api/v3/auth/login') {
       let body = '';
@@ -150,24 +157,20 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.deepEqual(buttons.map((button) => button.text), ['Create account', 'Sign in'], 'the two buttons sit below the fields');
     const oneRow = () => form.locator('.cfr-form-bar button').evaluateAll((all) => { const [a, b] = all.map((node) => node.getBoundingClientRect()); return Math.abs(a.top - b.top) < 1 && Math.abs(a.height - b.height) < 1 && a.right < b.left; });
     assert.equal(await oneRow(), true, 'Create account and Sign in share one row');
+    // Both buttons sit together at the right end of the fields.
+    const rightAligned = () => form.evaluate((el) => {
+      const [a, b] = [...el.querySelectorAll('.cfr-form-bar button')].map((node) => node.getBoundingClientRect());
+      const field = el.querySelector('.cfr-row:not([hidden]) input').getBoundingClientRect();
+      return Math.abs(b.right - field.right) < 1 && b.left - a.right <= 8.5;
+    });
+    assert.equal(await rightAligned(), true, 'Create account and Sign in are right aligned');
     assert.equal(await form.getByRole('textbox', { name: 'Login', exact: true }).count(), 1, 'the name field is labelled Login');
     assert.equal(buttons.every((button) => button.inside), true, 'both buttons fit the sidebar width');
     assert.deepEqual(buttons.map((button) => button.padding), ['8px', '8px'], 'the buttons use the reduced inner padding');
     assert.equal(await form.locator('.ac-list').count(), 0, 'the sign-in form has no bordered list');
-    // Sign in with a passkey sits in the same form wherever the browser has passkeys.
-    const passkeys = await page.evaluate(() => typeof window.PublicKeyCredential === 'function' && !!navigator.credentials && window.isSecureContext);
-    const passkey = form.locator('.account-sign-in-passkey');
-    assert.equal(await passkey.count(), 1, 'one passkey button');
-    assert.equal(await passkey.isVisible(), passkeys, 'shown exactly where passkeys work');
-    if (passkeys) {
-      const fits = await passkey.evaluate((button) => {
-        const box = button.closest('.account-sign-in').getBoundingClientRect();
-        const rect = button.getBoundingClientRect();
-        return rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5;
-      });
-      assert.equal(fits, true, 'the passkey button fits the sidebar width');
-    }
-    // Opening the page asks the server for no passkey challenge: one is asked only on a press.
+    // Passkey sign-in is not validated yet, so nobody is offered it (docs/roadmap/passkey-sign-in.md).
+    assert.equal(await form.locator('.account-sign-in-passkey').isVisible(), false, 'the passkey button is hidden');
+    // Opening the page asks the server for no passkey challenge.
     assert.equal(apiCalls.includes('POST /api/v3/auth/passkeys/login/options'), false, 'no passkey request on page open');
     assert.equal(await form.locator('.cfr-row.cfr-stacked').count(), 3, 'three stacked rows');
     assert.equal(await form.locator('.cfr-row.cfr-no-hover').count(), 3, 'row hover is off');
@@ -214,12 +217,31 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     // Create account shares the same plain form and rows.
     await form.locator('.account-sign-in-toggle').click();
     assert.equal(await form.locator('.cfr-stage').getAttribute('aria-label'), 'Create account');
-    assert.equal(await oneRow(), true, 'Back and Create account share one row');
+    assert.equal(await oneRow(), true, 'Log in and Create account share one row');
+    assert.equal(await rightAligned(), true, 'Log in and Create account are right aligned');
+    assert.deepEqual(await form.locator('.cfr-form-bar button').allTextContents(), ['Log in', 'Create account']);
     assert.equal(await form.locator('.account-panel-label').count(), 0, 'no Create account heading above the fields');
     assert.equal(await form.locator('.cfr-stage').count(), 1, 'Create account keeps the plain stage');
     assert.equal(await form.locator('.ac-list').count(), 0, 'Create account has no bordered list');
     assert.equal(await form.locator('.cfr-row.cfr-no-hover').count(), 3, 'Create account rows have no hover');
-    assert.equal(await form.locator('.cfr-row:not([hidden])').count(), 3, 'Create account shows the display-name row');
+    assert.equal(await form.locator('.cfr-row:not([hidden])').count(), 3, 'Create account shows the repeat-password row');
+    assert.equal(await form.getByText('Display name').count(), 0, 'no display name is asked for');
+    // Two different passwords send nothing; matching ones create the account.
+    registerBodies.length = 0;
+    const typed = ['fixture', 'words'].join('-');
+    const repeat = form.getByLabel('Repeat password', { exact: true });
+    assert.equal(await repeat.getAttribute('type'), 'password');
+    await inputs.nth(0).fill('new-person');
+    await inputs.nth(1).fill(typed);
+    await repeat.fill('other-words');
+    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await form.getByText('The two passwords do not match.').waitFor();
+    assert.equal(registerBodies.length, 0, 'different passwords send nothing');
+    await repeat.fill(typed);
+    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await form.getByText('Account created and waiting for administrator approval.').waitFor();
+    assert.deepEqual(registerBodies, [{ username: 'new-person', password: typed }], 'only the login and one password are sent');
+    assert.deepEqual([await inputs.nth(1).inputValue(), await repeat.inputValue()], ['', ''], 'both passwords are cleared');
     await form.locator('.account-sign-in-toggle').click();
     assert.equal(await form.locator('.cfr-stage').getAttribute('aria-label'), 'Sign in');
     assert.equal(await page.locator('#app-restricted-overlay').count(), 0, 'signing in never opens the full-page screen');
@@ -239,7 +261,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
 
 // The passkey button signs in too, so with guest chats it opens the same dialog and sends nothing
 // until that is approved.
-test('the sidebar passkey button asks about guest chats first and requests nothing on page open', LIMIT, async () => {
+test('the sidebar passkey button asks about guest chats first and requests nothing on page open', { ...LIMIT, skip: 'hidden until validated: docs/roadmap/passkey-sign-in.md' }, async () => {
   guest = false;
   apiCalls.length = 0;
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
