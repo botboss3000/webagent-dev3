@@ -65,6 +65,10 @@ try{
   await page.keyboard.press('Enter');assert.equal(await dialog.isVisible(),true);
   await field.fill(' new ');await page.keyboard.press('Enter');await gone();assert.equal(await page.evaluate(()=>answer),'new');
   await page.evaluate(()=>askText('old'));await page.keyboard.press('Escape');await gone();assert.equal(await page.evaluate(()=>answer),null);
+  // A secret is hidden while it is typed.
+  await page.evaluate(async()=>{const {promptDialog}=await import('/web/components/confirm-dialog/confirm-dialog.js');window.answer=undefined;void promptDialog({title:'Rotate it',label:'Secret',type:'password',approveLabel:'Rotate'}).then(text=>{window.answer=text;});});
+  assert.equal(await page.getByLabel('Secret').getAttribute('type'),'password');
+  await page.getByLabel('Secret').fill('typed');await dialog.getByRole('button',{name:'Rotate'}).click();await gone();assert.equal(await page.evaluate(()=>answer),'typed');
 
   // The save shelf: a link waits for the answer, then opens once.
   await page.evaluate(async()=>{

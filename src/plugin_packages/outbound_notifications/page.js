@@ -1,3 +1,4 @@
+import { confirmDialog, promptDialog } from '/web/components/confirm-dialog/confirm-dialog.js';
 const el = (tag, text) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; return n; };
 async function identity() {
   const r = await fetch('/api/v3/auth/me', { credentials: 'same-origin', cache: 'no-store' });
@@ -87,7 +88,7 @@ export async function start(mount) {
     gap.append(el('p', 'Events after cursor ' + cursor + ' through ' + data.pruned_through + ' have expired. Pending delivery envelopes are retained.'));
     const acknowledge = el('button', 'Acknowledge expired events and resume at ' + data.resume_since);
     acknowledge.onclick = async () => {
-      if (!confirm('Acknowledge that expired source events cannot be delivered, and resume from cursor ' + data.resume_since + '?')) return;
+      if (!await confirmDialog({ title: 'Resume from cursor ' + data.resume_since + '?', text: 'The expired source events cannot be delivered.', approveLabel: 'Acknowledge and resume' })) return;
       acknowledge.disabled = true;
       try {
         const intended = gapIntent;
@@ -108,18 +109,18 @@ export async function start(mount) {
           const b = el('button', label);
           b.onclick = async () => {
             b.disabled = true;
-            try { await perform(op, { id: row.id, expected_revision: row.revision, ...args() }); await load(); notice.textContent = 'Saved'; }
+            try { await perform(op, { id: row.id, expected_revision: row.revision, ...await args() }); await load(); notice.textContent = 'Saved'; }
             catch (e) { notice.textContent = e.message; } finally { b.disabled = false; }
           }; article.append(b);
         };
         mutate(row.enabled ? 'Pause' : 'Enable', 'update', () => ({ enabled: !row.enabled }));
-        mutate('Rotate key', 'rotate_key', () => {
-          const key = prompt('Enter the new 64-character hex signing secret already configured at the receiver');
+        mutate('Rotate key', 'rotate_key', async () => {
+          const key = await promptDialog({ title: 'Rotate the signing key', text: 'Enter the secret already configured at the receiver.', label: 'New signing secret (64 hexadecimal characters)', type: 'password', approveLabel: 'Rotate' });
           if (!key) throw Error('Key rotation cancelled'); return { signing_key: key };
         });
         const remove = el('button', 'Delete');
         remove.onclick = async () => {
-          if (!confirm('Remove this subscription and withdraw pending deliveries?')) return;
+          if (!await confirmDialog({ title: 'Remove this subscription?', text: row.url + '\n\nIts pending deliveries are withdrawn.', approveLabel: 'Remove', danger: true })) return;
           try { await perform('delete', { id: row.id, expected_revision: row.revision }); await load(); }
           catch (e) { notice.textContent = e.message; }
         }; article.append(remove); list.append(article);

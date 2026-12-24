@@ -9,9 +9,10 @@ export async function confirmDialog(options) {
 }
 
 /** The same dialog with one text field, starting with `value` selected; resolves the trimmed text, or null
- *  when refused. Enter approves, and nothing can be approved while the field is empty. */
-export function promptDialog({ label, value = '', ...options }) {
-  return show({ ...options, field: { label, value } });
+ *  when refused. Enter approves, and nothing can be approved while the field is empty. `type: 'password'` hides
+ *  what is typed. */
+export function promptDialog({ label, value = '', type = 'text', ...options }) {
+  return show({ ...options, field: { label, value, type } });
 }
 
 /** The same dialog with several answers, `choices` as [label, value] pairs with the main one first; resolves
@@ -40,7 +41,7 @@ function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Canc
     let input = null;
     const row = document.createElement('label');
     if (field) {
-      input = Object.assign(document.createElement('input'), { type: 'text', value: field.value, autocomplete: 'off', spellcheck: false });
+      input = Object.assign(document.createElement('input'), { type: field.type, value: field.value, autocomplete: 'off', spellcheck: false });
       input.setAttribute('autocapitalize', 'off');
       const ready = () => { approve.disabled = !input.value.trim(); };
       input.addEventListener('input', ready);
