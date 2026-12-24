@@ -272,7 +272,8 @@ agent was last arranged waits in the warehouse marked New (`added` in the catalo
 The Abilities page uses the same bar: its settings for every level wait for one Save
 (`web/pages/agent/abilities/draft.js`); forms with a Save of their own keep it.
 
-Planned: the level bar on the Models page, with models per level.
+The Models page has the bar too: below Operator it shows the level's models, defaults and
+highest effort (docs/model-assignment.md, "Models per member level").
 
 ## Merge rules
 
