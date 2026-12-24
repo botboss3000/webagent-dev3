@@ -291,6 +291,43 @@ mod tests {
         }
     }
 
+    /// Undo of a turn takes the issue reports it queued off the "Send this issue report?" list,
+    /// so no card shows them and nothing is left to send; an earlier turn's report stays.
+    #[tokio::test]
+    async fn undo_removes_the_reports_its_turns_queued() {
+        use webagent_issue_reporting::consent;
+        let (_root, store) = fixture().await;
+        let me = store.current_user_id().to_owned();
+        let now = webagent_host_core::now() as i64;
+        let args = |title: &str| webagent_issue_reporting::WriteArgs {
+            action: "submit".into(),
+            kind: Some("bug".into()),
+            feature: Some("Files".into()),
+            title: Some(title.into()),
+            symptom: Some("It stops".into()),
+            evidence: Some("At 99%".into()),
+            ..Default::default()
+        };
+        let mut list = None;
+        for (id, run) in [("a", "r1"), ("b", "r2")] {
+            let item = consent::item(id, &me, now, run, "s", &args(id));
+            list = consent::add(list, item, now).0;
+        }
+        store.put(&consent::key("s"), &list.unwrap()).await.unwrap();
+        let selected = request(&store, "user:r2", "undo-issue-report").await;
+        saved(
+            store
+                .conversation_history("s", &selected, None)
+                .await
+                .unwrap(),
+        );
+        let after = store.get(&consent::key("s")).await.unwrap();
+        let shown = consent::for_requester(after.as_ref(), &me, now);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0]["id"], "a");
+        assert!(consent::find(after.as_ref(), "b", &me).is_none());
+    }
+
     /// Verify Undo revision fences prevent stale checkpoint restoration.
     #[tokio::test]
     async fn undo_fences_stale_session_checkpoints() {

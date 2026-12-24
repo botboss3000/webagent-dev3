@@ -9,7 +9,7 @@ const PARTS = [
   {key: 'files', label: 'Attached files'},
   {key: 'folders', label: 'Browser and Sandbox folders'},
   {key: 'ui_elements', label: 'Saved UI elements', help: 'Not removed here.'},
-  {key: 'other', label: 'Other account data', help: 'Not removed here.'},
+  {key: 'other', label: 'Other account data', help: 'Records of past answers, notes and settings. A chat\'s records go when you delete the chat.'},
 ];
 const ACTIONS = [
   {kind: 'archived_sessions', label: 'Delete archived sessions', days: 0, min: 0,

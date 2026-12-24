@@ -33,7 +33,7 @@ async function writeClipboard(text,documentObject) {
   if(!ok)throw Error('Copy failed');
 }
 // Render inert text and caller-owned detail content; callbacks retain their original authority checks.
-export function createChatAction({title,message,details,body,actions=[],documentObject=globalThis.document,guard=fn=>fn}) {
+export function createChatAction({title,message,details,body,actions=[],keepOrder=false,documentObject=globalThis.document,guard=fn=>fn}) {
   const node=documentObject.createElement('section');node.className='chat-action';
   node.setAttribute('role','group');node.setAttribute('aria-label',title);
   const heading=documentObject.createElement('div');heading.className='chat-action-heading';
@@ -44,8 +44,9 @@ export function createChatAction({title,message,details,body,actions=[],document
   // Every card's buttons sit on one row at the card's right edge, each its own width, the main act
   // (the approve-kind action) last so it is the right-most. A row wider than the card scrolls
   // sideways and starts scrolled to its end, so the main act shows first and the other choices are a
-  // swipe away.
-  const lead=actions.length>1?actions.findIndex(item=>item.kind==='approve'):-1;
+  // swipe away. `keepOrder` keeps the given order (a card whose main act must not sit where another
+  // card's main act was).
+  const lead=actions.length>1&&!keepOrder?actions.findIndex(item=>item.kind==='approve'):-1;
   const buttons=documentObject.createElement('div');buttons.className='chat-action-actions';
   const ordered=lead<0?actions:[...actions.filter((_,index)=>index!==lead),actions[lead]];
   ordered.forEach(item=>buttons.append(createChatActionButton(item,{documentObject,guard})));
@@ -153,6 +154,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
   let routeSession='',routeGeneration=0,routeRead=0,routeExpanded=false,routeCount=0,pendingApprovals=false;const revokeKeys=new Map();
   // Saved permissions accompany pending approvals; idle chats have no notification card.
   function updateRoutesVisibility(){
+    if(typeof syncReport==='function')syncReport();
     const hidden=!pendingApprovals||!routeCount;routesSlot.hidden=routeCard.hidden=hidden;
     for(const row of routeList.children)row.hidden=hidden;
   }
@@ -572,5 +574,92 @@ export function mountChatActionPanel({root,guard,request,note}) {
       {label:'Dismiss',kind:'neutral',run:decide('dismiss')},
     ]}));
   }
-  return {confirmMode,cancelMode,showTool,clearTools,showRun,clearRuns,beginRuns,endRuns,showSendError,clearSendError,showCredential,clearCredential,showAccess,clearAccess,showSite,clearSite,messagingRoutes,destroy};
+  // "Send this issue report?" (docs/issue-reporting.md): the agent's report waits until the person
+  // asked sends it. One report shows at a time, oldest first, and only while no other card or notice
+  // shows above the composer (one composer card at a time). Each time it becomes visible its buttons
+  // stay off for a second, so a tap meant for the card it replaced can't answer it; Send report sits
+  // at the left, away from the spot other cards keep their main button. While an answer is sent
+  // every button is off.
+  const reportSlot=document.createElement('div');reportSlot.className='chat-action-reports';reportSlot.hidden=true;host.insertBefore(reportSlot,credentialSlot);
+  let reportKey='',reportNode=null,reportArm=null,reportBusy=false,reportRefresh=null;
+  const KIND={bug:['Problem',[['symptom','What happened'],['evidence','Evidence']]],improvement:['Idea',[['proposed_change','Change'],['benefit','Benefit']]],friction:['Something awkward',[['awkward','What was awkward'],['cost','What it cost']]]};
+  const reportButtons=()=>[...(reportNode?.querySelectorAll('.chat-action-actions button')||[])];
+  // Another card or notice above the composer, shown now (the report waits behind it).
+  function otherCard(){
+    if(pendingApprovals)return true;
+    for(const node of host.querySelectorAll('.chat-action'))if(!reportSlot.contains(node)&&!node.closest('[hidden]'))return true;
+    return false;
+  }
+  function armReport(){
+    clearTimeout(reportArm);reportButtons().forEach(button=>{button.disabled=true;});
+    const node=reportNode;
+    reportArm=setTimeout(()=>{if(node===reportNode&&!reportSlot.hidden&&!reportBusy)reportButtons().forEach(button=>{button.disabled=false;});},1000);
+  }
+  function syncReport(){
+    const hide=!reportNode||otherCard();
+    if(reportSlot.hidden===hide)return;
+    reportSlot.hidden=hide;if(!hide)armReport();
+  }
+  if(typeof MutationObserver==='function')new MutationObserver(()=>syncReport()).observe(host,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
+  function clearReports(){clearTimeout(reportArm);reportSlot.replaceChildren();reportKey='';reportNode=null;reportSlot.hidden=true;}
+  function showReports(detail,session,refresh){
+    if(refresh)reportRefresh=refresh;
+    const items=Array.isArray(detail?.items)?detail.items:[];
+    if(!items.length){if(!reportBusy)clearReports();return;}
+    const count=Number(detail.count)||items.length;
+    const item=items[0];const key=session+':'+item.id+':'+count;
+    if(key===reportKey||reportBusy){syncReport();return;}
+    reportKey=key;
+    const fields=item.fields||{};const [kind,rows]=KIND[fields.kind]||['Report',[]];
+    const body=document.createElement('div');body.className='chat-action-report';
+    const say=text=>{const p=document.createElement('p');p.className='chat-action-message';p.textContent=text;return p;};
+    body.append(say('The agent wants to send this report to the app\u2019s administrators. Nothing is sent unless you press Send report.'));
+    if(count>1)body.append(say('Report 1 of '+count));
+    // The agent's words: their own heading (always in sight) over a framed box that scrolls.
+    const head=document.createElement('div');head.className='chat-action-report-head';head.textContent='Written by the agent, not checked';
+    const box=document.createElement('div');box.className='chat-action-report-box';box.tabIndex=0;box.setAttribute('aria-label','The agent\u2019s report');
+    const line=(label,value)=>{if(!value)return;const row=document.createElement('p');const b=document.createElement('b');b.textContent=label+': ';row.append(b,document.createTextNode(String(value)));box.append(row);};
+    line(kind+' \u00b7 Area',fields.feature);line('Title',fields.title);
+    if(fields.priority&&fields.priority!=='normal')line('Priority',fields.priority);
+    rows.forEach(([field,label])=>line(label,fields[field]));line('Error text',fields.error_signature);
+    const more=document.createElement('div');more.className='chat-action-report-more';more.textContent='More below \u2193';more.hidden=true;
+    const showMore=()=>{more.hidden=box.scrollTop+box.clientHeight>=box.scrollHeight-2;};
+    box.addEventListener('scroll',showMore,{passive:true});
+    if(typeof ResizeObserver==='function')new ResizeObserver(showMore).observe(box);
+    body.append(head,box,more,say('Sent under your account name, with a link to this chat, and kept. You can\u2019t take it back.'));
+    if(detail.access)body.append(say(detail.access));
+    const status=say('');status.setAttribute('role','status');status.setAttribute('aria-live','polite');body.append(status);
+    let node=null;
+    const finish=text=>{
+      if(reportNode!==node)return;
+      // Only an unexpected end is told (a notice also holds the next report back while it shows).
+      clearReports();if(text)showNotification({key:'issue-report-answer',title:'Issue report',message:text,timeout:5000});
+      reportRefresh?.();
+    };
+    const answer=value=>async()=>{
+      if(reportBusy)return;
+      reportBusy=true;node.setAttribute('aria-busy','true');reportButtons().forEach(button=>{button.disabled=true;});
+      status.textContent=value==='send'?'Sending\u2026':'Saving\u2026';
+      try{
+        const reply=await request('/sessions/'+encodeURIComponent(session)+'/issue-reports/'+encodeURIComponent(item.id),'POST',{answer:value});
+        reportBusy=false;
+        finish(reply?.already_sent?'This report was already sent.':'');
+      }catch(error){
+        reportBusy=false;node.removeAttribute('aria-busy');
+        // Answered elsewhere (another device, or a reply that was lost): close, and say so.
+        if(error?.status===404){finish('This report was already answered.');return;}
+        status.textContent=error?.message||'Your answer was not sent. Try again.';
+        reportButtons().forEach(button=>{button.disabled=false;});
+      }
+    };
+    node=card({title:'Send this issue report?',body,keepOrder:true,actions:[
+      {label:'Send report',kind:'approve',run:answer('send'),disabled:true},
+      {label:'Don\u2019t send',kind:'neutral',run:answer('dont_send'),disabled:true},
+      {label:'Don\u2019t ask again in this chat',kind:'neutral',run:answer('quiet'),disabled:true},
+    ]});
+    node.classList.add('chat-action-report-card');
+    reportSlot.replaceChildren(node);reportNode=node;
+    reportSlot.hidden=true;syncReport();
+  }
+  return {confirmMode,cancelMode,showTool,clearTools,showRun,clearRuns,beginRuns,endRuns,showSendError,clearSendError,showCredential,clearCredential,showAccess,clearAccess,showSite,clearSite,showReports,clearReports,messagingRoutes,destroy};
 }

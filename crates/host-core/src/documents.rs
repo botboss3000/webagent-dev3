@@ -416,6 +416,34 @@ impl StoreCore {
         Ok(())
     }
 
+    /// Read, change and write one non-run, non-session document as a single step: the write lock
+    /// is taken before the read (`BEGIN IMMEDIATE`), so two processes changing the same list wait
+    /// for each other instead of one undoing the other's change. `change` gets the stored value
+    /// (None when absent) and returns the value to store (None deletes it) and its own result.
+    pub async fn update<R>(
+        &self,
+        key: &str,
+        change: impl FnOnce(Option<Value>) -> (Option<Value>, R),
+    ) -> Result<R> {
+        if key.starts_with("run:") || key.starts_with("session:") {
+            bail!("Run and session documents have their own writers");
+        }
+        self.validate_agent_doc_key(key)?;
+        let mut tx = self.pool_for(key).begin_with("BEGIN IMMEDIATE").await?;
+        let current = match docs::read(&mut tx, key).await? {
+            Some(raw) => Some(self.decode_document(&mut tx, &raw).await?),
+            None => None,
+        };
+        let (next, result) = change(current);
+        match next {
+            Some(value) => self.write_document(&mut tx, key, &value).await?,
+            None => docs::remove(&mut tx, key).await?,
+        }
+        tx.commit().await?;
+        self.invalidate_document(key);
+        Ok(result)
+    }
+
     /// Delete a namespace document and any owned recovery rows together before
     /// invalidating caches.
     pub async fn delete(&self, key: &str) -> Result<()> {

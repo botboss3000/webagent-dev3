@@ -423,9 +423,10 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         .iter()
         .filter(|route| !route.widget.is_empty())
         .collect();
+    // 34: a person answers their own "Send this issue report?" card in the widget too.
     assert_eq!(
         allowed.len(),
-        33,
+        34,
         "a change to the widget allowlist needs a decision"
     );
     for route in allowed {

@@ -40,9 +40,12 @@ Do not file:
   `low` for polish.
 - `occurrence` (`entry`, `note`, optional `error_signature`) records it happening again.
 - `comment` (`entry`, `body`) appends; comments are never edited.
-- For a caller who is not an administrator, answers name other entries by number only (no
-  title, text or status), an occurrence is acknowledged the same whether or not the entry
-  exists, and `comment` works only on entries that caller filed.
+- Unless an administrator is asking in their own chat, a `submit` is not filed at once: the
+  person is shown the report and decides whether to send it under their name. Write it so
+  they can judge it: plain words, nothing private. Don't wait for the answer or ask about it.
+  `occurrence`, `comment` and `add_to` are then refused: file a new report with `submit`.
+- Each person can write a limited number of reports per day; the refusal says when more are
+  possible. Invisible characters and runs of empty lines are removed from the text.
 
 Write what you actually saw, in words a later reader would search for.
 

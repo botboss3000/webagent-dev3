@@ -102,6 +102,8 @@ pub fn plane_for(key: &str) -> Plane {
         // A session's improvement reports and the build friction waiting for them.
         || key.starts_with("session_improvements:")
         || key.starts_with("improvement_pending:")
+        // Issue reports waiting for their reporter's Send (docs/issue-reporting.md).
+        || key.starts_with("issue_consent:")
         || key.starts_with("session_scripts:")
         || key.starts_with("saved_scripts:")
         || key.starts_with("action:")

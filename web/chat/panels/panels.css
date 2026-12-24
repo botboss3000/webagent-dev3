@@ -216,3 +216,19 @@ body.light-mode :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,
 [data-theme-mode="light"] :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action){--panel-well:var(--ap-misc-fill,var(--bg-0))}
 :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action) :is(input:not([type=radio],[type=checkbox],[type=file],[type=range]),select,textarea,pre,.chat-action-plan,.chat-action,.v3-reply-dismiss,.v3-reply-input:has(.v3-reply-attach)){background:var(--panel-well)}
 :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,#chat-action-panel .chat-action,#app-notifications .chat-action) .v3-reply-input:has(.v3-reply-attach) :is(input,textarea){background:none}
+/* "Send this issue report?": no taller than the room between the chat header and the composer
+   (--chat-action-room, measured by the panel); only the agent's box shrinks and scrolls, so the
+   question, the app's sentences and the buttons stay in sight. The agent's words sit in their own
+   well, with a frame that shows in both themes and a heading that never scrolls away. The buttons
+   wrap instead of scrolling sideways, so every label shows whole on a phone. */
+#chat-action-panel .chat-action-report-card{display:flex;flex-direction:column;max-height:var(--chat-action-room,70dvh);overflow:auto;overscroll-behavior:contain}
+#chat-action-panel .chat-action-report-card>*{flex:none}
+#chat-action-panel .chat-action-report-card>.chat-action-report{display:flex;flex-direction:column;flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#chat-action-panel .chat-action-report>*{flex:none}
+#chat-action-panel .chat-action-report-head{margin-top:8px;font-size:.85em;font-weight:600;color:var(--panel-ink,var(--fg-1))}
+#chat-action-panel .chat-action-report-box{flex:0 1 auto;min-height:3.2em;max-height:min(40vh,320px);margin:4px 0 0;padding:6px 10px;border:1px solid color-mix(in oklab,var(--panel-ink,var(--fg-1)) 40%,transparent);border-radius:8px;background:var(--panel-well);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;white-space:pre-wrap}
+#chat-action-panel .chat-action-report-box p{margin:4px 0}
+#chat-action-panel .chat-action-report-more{margin-top:2px;font-size:.8em;text-align:right;opacity:.8}
+#chat-action-panel .chat-action-report-more[hidden]{display:none}
+#chat-action-panel .chat-action-report-card .chat-action-actions{flex-wrap:wrap;justify-content:flex-start;overflow:visible;margin-inline:0;padding-inline:0}
+#chat-action-panel .chat-action-report-card .chat-action-actions>:first-child{margin-left:0}

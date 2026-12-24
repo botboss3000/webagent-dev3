@@ -161,6 +161,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     transport.onRuns?.(data.runs || []);
     awake.runs(data.runs || []);
     panels?.runs(data.runs || []);
+    panels?.reports?.(data.issue_reports || null, session.id);
     panels?.components(data.components);
     applyExtras(data);
   });
@@ -237,6 +238,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     progress.runs(data.runs || []);
     awake.runs(data.runs || []);
     panels.runs(data.runs || []);
+    panels.reports?.(data.issue_reports || null, session.id);
     panels.components(data.components);
     applyExtras(data);
   };

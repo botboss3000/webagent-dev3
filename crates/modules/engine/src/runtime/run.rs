@@ -2766,7 +2766,11 @@ impl<
         }
         // The task gate: the session task list files every user request before the call
         // runs (see docs/tool-policy.md).
-        run["task_admin"] = json!(access.principal.administrator());
+        run["task_admin"] = json!(own_admin_turn(
+            app.store.current_user_id(),
+            &run,
+            access.principal.administrator()
+        ));
         run["improvement_settings"] = improvement_settings(&visibility);
         webagent_issue_reporting::system::note_work_owner(
             webagent_issue_reporting::system::run_owner(&run),
@@ -2774,6 +2778,7 @@ impl<
         run["issue_nudge_off"] = json!(
             !ability_on(&visibility, "issue_reporting", false)
                 || access.principal.role == access::Role::Guest
+                || run["task_admin"] != true
         );
         run["task_off"] = json!(!ability_on(&visibility, "task_progress", true));
         Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
@@ -3868,7 +3873,11 @@ impl<
                 // results showed, so the reports in this call's guidance are current. Whether
                 // the user is an administrator is set here too: results of a parallel batch
                 // reach this flush without passing the per-call gate that also sets it.
-                run["task_admin"] = json!(access.principal.administrator());
+                run["task_admin"] = json!(own_admin_turn(
+                    app.store.current_user_id(),
+                    &run,
+                    access.principal.administrator()
+                ));
                 run["improvement_settings"] = improvement_settings(&visibility);
                 // This task's log lines count for the run's owner (docs/issue-reporting.md).
                 webagent_issue_reporting::system::note_work_owner(
@@ -7333,6 +7342,14 @@ fn held_none(flow: std::ops::ControlFlow<()>) -> std::ops::ControlFlow<(), Optio
     }
 }
 
+/// Whether this turn is an administrator's own: an administrator asking in a chat they own.
+/// An administrator writing in someone else's chat is not (docs/issue-reporting.md): their
+/// agent's reports wait for the chat owner's Send, nothing is filed as friction at once, and
+/// the content-free counts go by the agent's owner like anyone's.
+fn own_admin_turn(owner: &str, run: &Value, administrator: bool) -> bool {
+    administrator && run["requester_user_id"].as_str().unwrap_or(owner) == owner
+}
+
 /// Friction detection's settings from step `visibility`: on while the agent's Issue Reporting
 /// toggle is on (off until saved on, see `DEFAULT_OFF`); the thresholds take their defaults.
 fn improvement_settings(visibility: &Value) -> Value {
@@ -7451,6 +7468,33 @@ fn blocker_holds(flag: &str, failures: u64) -> bool {
         "failed" => failures > 0,
         "needs_input" => true,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod own_admin_turn_tests {
+    use super::own_admin_turn;
+    use serde_json::json;
+
+    #[test]
+    /// An administrator's turn is their own only in a chat they own.
+    fn an_administrator_owns_a_turn_only_in_their_own_chat() {
+        assert!(own_admin_turn(
+            "admin",
+            &json!({"requester_user_id": "admin"}),
+            true
+        ));
+        assert!(own_admin_turn("admin", &json!({}), true));
+        assert!(!own_admin_turn(
+            "member",
+            &json!({"requester_user_id": "admin"}),
+            true
+        ));
+        assert!(!own_admin_turn(
+            "member",
+            &json!({"requester_user_id": "member"}),
+            false
+        ));
     }
 }
 

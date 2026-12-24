@@ -6,7 +6,7 @@ summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its 
 
 # Issue Reporting
 
-Status: living · Last updated: 2026-12-22
+Status: living · Last updated: 2026-12-23
 
 The Issue Reporting ability lets any agent record a bug, an improvement or a friction in one
 shared tracker, and lets administrators search, resolve, merge and curate it. Entries
@@ -15,7 +15,7 @@ fixes it and to later sessions.
 
 ## Turn-end reminder
 
-At turn end, `issue_nudge` in `crates/modules/engine/src/runtime/build_tasks.rs` looks at the run's tool trail, which `note_tool_call` (called from the tool-result handler in `crates/modules/engine/src/runtime/run.rs`) records for each finished call: the tool name, a hash of its arguments and whether it failed. The trail keeps only the last 200 calls, so long runs do not grow the run record. A call counts as failed when its result status is `failed`, `error`, `denied`, `rejected`, `refused` or `held` (the statuses engine tool results use for errors and refusals). An event is a failed call; a call of a tool right after that same tool failed; or a call repeated with the same arguments from its third time on. Ordinary repeated use with different arguments does not count. When the run had at least one event and made no `issue_write` call, `task_turn_end` in `run.rs` continues the turn once with a reminder giving the count and the tool names, asking the agent to file the cause with `issue_write` (or add an occurrence) or to reply 'none worth filing'. The reminder fires at most once per run. When the turn ends on an unanswered `ask_user_form` panel it still fires, and adds that the agent files the issue, writes one short line, then ends the turn without restating the form. It never fires for guests or with Issue Reporting off for the agent: `run.rs` sets `issue_nudge_off` on each step from `ability_on` and the caller's role. Auditor chats are not excluded from the reminder (not scheduled).
+At turn end, `issue_nudge` in `crates/modules/engine/src/runtime/build_tasks.rs` looks at the run's tool trail, which `note_tool_call` (called from the tool-result handler in `crates/modules/engine/src/runtime/run.rs`) records for each finished call: the tool name, a hash of its arguments and whether it failed. The trail keeps only the last 200 calls, so long runs do not grow the run record. A call counts as failed when its result status is `failed`, `error`, `denied`, `rejected`, `refused` or `held` (the statuses engine tool results use for errors and refusals). An event is a failed call; a call of a tool right after that same tool failed; or a call repeated with the same arguments from its third time on. Ordinary repeated use with different arguments does not count. When the run had at least one event and made no `issue_write` call, `task_turn_end` in `run.rs` continues the turn once with a reminder giving the count and the tool names, asking the agent to file the cause with `issue_write` (or add an occurrence) or to reply 'none worth filing'. The reminder fires at most once per run. When the turn ends on an unanswered `ask_user_form` panel it still fires, and adds that the agent files the issue, writes one short line, then ends the turn without restating the form. It never fires for guests, with Issue Reporting off for the agent, or in a turn that is not an administrator's own (see Consent before filing): `run.rs` sets `issue_nudge_off` on each step from `ability_on`, the caller's role and `task_admin`. A failing turn never files a report by itself. Auditor chats are not excluded from the reminder (not scheduled).
 
 ## Storage
 
@@ -59,8 +59,9 @@ status) was applied to the existing live database once by rebuilding `entries` a
 - `occurrences(id, entry_id, session_id, note, error_signature, created_by, created_at,
   meta, hits)` — one more time an existing entry happened, with the session that saw it and the
   exact error text when there was one, so a later duplicate search can match on it. `meta`
-  is a JSON object of content-free pointers (see Occurrence pointers); `{}` for filings
-  and for occurrences recorded before it existed. `hits` is how many times the row stands for
+  is a JSON object of content-free pointers (see Occurrence pointers); `{}` for an
+  administrator's own filings and for occurrences recorded before it existed; a sent report's
+  filing carries `written_at`, `run_id` and `consent_item`. `hits` is how many times the row stands for
   (1 unless detection rate limited it); every occurrence count in the tracker sums it.
   `Issues::open` adds both columns to older databases.
 - `sightings(signature, session_id, day, hits, PRIMARY KEY(signature, session_id, day))` —
@@ -87,7 +88,7 @@ kind)` and `links(related_id, kind)`.
 
 | Tool | Actions | Who |
 | --- | --- | --- |
-| `issue_write` | `submit`, `occurrence`, `comment` | any caller (visitors need approval) |
+| `issue_write` | `submit`, `occurrence`, `comment` | any caller but a guest; outside an administrator's own turn only `submit`, which waits for the person's Send |
 | `issue_read` | `search`, `get`, `calibration` | administrator only |
 | `issue_manage` | `claim`, `revise`, `resolve`, `relate`, `unlink`, `verify`, `set_status`, `merge`, `feature_rename`, `feature_merge`, `set_priority`, `resolve_cause` | administrator only |
 
@@ -105,14 +106,71 @@ Like Main Notes, the ability is off until an agent turns it on
 (`controls::DEFAULT_OFF`), so its tool schemas are absent from the prompt of an agent that
 never files or reads reports; once on, its tools follow their own modes.
 
-A caller who is not an administrator may not read the tracker, so `issue_write` answers them
-without other entries' words (`reporter_answer` in the module): `related` keeps each entry's
-number, link kind and score but no title or status, a signature match drops `matched` and
-`came_back`, and `occurrence` (or `submit` with `add_to`) answers "Recorded on entry #N if it
-exists" whether or not entry N exists, so numbers cannot be tried to map the tracker. Their
-`comment` is accepted only on an entry they filed (`Issues::comment_own`); someone else's
-entry and an unknown number get the same refusal. Administrators and the operator write route
-get the full answers.
+## Consent before filing
+
+A report is filed at once only in an administrator's own turn: an administrator asking in a chat
+they own (`own_admin_turn` in `crates/modules/engine/src/runtime/run.rs` sets `task_admin`; the
+adapter checks the same with `host.actor()` against the chat owner). In every other turn:
+- a guest's `issue_write` is refused ("Guests can't send issue reports.");
+- `occurrence`, `comment` and `submit` with `add_to` are refused with one sentence pointing to
+  `submit` (their agent is never told report numbers and cannot search);
+- `submit` waits in the chat's list `issue_consent:<main chat id>` (a sub-agent's report waits in
+  its main chat), stored in the chat owner's own encrypted store (`routing.rs`), changed only
+  through `StoreCore::update` (one locked read-change-write, so the agent adding and the person
+  answering never undo each other's change). Each item keeps who is asked, when the agent wrote
+  it, the run and chat, and the exact fields (rules in `crates/modules/issue_reporting/src/consent.rs`).
+  The person asked is the requester, or the chat's owner when an administrator wrote in someone
+  else's chat. The agent's result says the person is asked and not to wait or ask about it.
+
+Every snapshot, polls included, carries the requester's oldest waiting report and how many wait
+as `issue_reports` (`items` with that one report, `count`), with the card's access sentence chosen
+from the chat's privacy and whether the person asked owns the chat ("unless you allow it" for the
+owner, "unless the chat's owner allows it" for someone else taking part). The composer shows
+"Send this issue report?" one report at a time, and only while no other card or notice shows above
+the composer: the agent's words under the heading "Written by the agent, not checked" in a framed
+box of their own that scrolls ("More below" while it continues), a priority other than normal, the
+line "Sent under your account name, with a link to this chat, and kept. You can't take it back.",
+and the buttons Send report, Don't send and Don't ask again in this chat, in that order and
+wrapping on a narrow screen. The buttons are off for one second each time the card becomes
+visible, and all of them while an answer is sent; the card is no taller than the room between the
+chat header and the composer. After an answer the next report shows at once. The answer route
+`POST /api/v3/sessions/{sid}/issue-reports/{id}` (`answer`: `send`, `dont_send`, `quiet`; the chat
+widget may call it; a guest, or a caller whose role in the chat can't be read, is refused
+before anything is read or written) marks the item as being sent under the lock (for 60 seconds), files it, then
+removes it: `Issues::submit_sent` files the shown fields under the person's account with
+`written_at`, `run_id` and `consent_item` in the filing occurrence's `meta`, in one transaction that
+first looks for that item id, so a retry after a stop files it whole or finds it filed, never
+twice; on an error-text match it keeps the approved text as a comment. A failed filing makes the
+item wait again. While an item is being sent, Don't send and Don't ask again are refused ("This
+report is already being sent."); an answer to an item no longer waiting says it was already sent
+(it is in the tracker) or already answered, and the card closes.
+"Don't ask again" drops that person's waiting reports and refuses later ones in the chat. Items
+leave with the chat, with an undo of the turn that wrote them, and after 7 days unanswered
+(the per-account sweep in `history_retention.rs`); at most 20 wait per chat.
+
+`issue_write` removes invisible characters (format characters such as zero widths, joiners,
+direction overrides and variation selectors, musical and shorthand format controls, the blank
+Braille pattern, separators other than space, private use), turns line breaks in the one-line
+fields (kind, area, title, error text, priority) into spaces and shortens every run of empty lines
+in the others to one (`strip_invisible` in the module; the operator write route and Send do the
+same) before checking, queuing or filing, so what the card shows is what is sent ("⚠️" is kept as
+"⚠"); a field left empty counts as missing.
+
+**Daily limit.** Reports per person per UTC day, one per `issue_write` or Send (a new entry, an
+added occurrence or a comment in `issues.db`, plus their reports written today and still waiting
+in the chat): 20 (`consent::DAILY_WRITES`), 200 in an administrator's own turns
+(`consent::DAILY_WRITES_ADMINISTRATOR`). Rows the app writes itself don't count: detected entries
+and their occurrences, a fixed entry's "Came back" note, and the approved text a matched Send keeps
+as a comment. Above it the agent, or the person pressing Send, is told "You've reached today's
+limit of N issue reports; you can send more after 00:00 UTC (in H hours)."; when today's waiting
+reports fill it, the agent is told they wait for the user's answer instead. The operator route and
+the app's detected filings are not limited by it.
+
+A caller who is not an administrator may not read the tracker; since their reports wait for
+Send (above), `issue_write` never answers them with another entry's number or words. The person
+pressing Send gets only whether it was sent. Administrators' own turns and the operator write route
+get the full answers. Should someone else's write ever be filed directly, `reporter_answer` in the
+module still answers without other entries' words: a second guard.
 
 `submit` needs `kind`, `feature`, `title` and the kind's fields: a `bug` needs `symptom`
 and `evidence`, an `improvement` needs `proposed_change` and `benefit`, a `friction` needs
@@ -215,16 +273,16 @@ arguments and result text are never copied. `improvement_flush` in
 `crates/modules/engine/src/runtime/run.rs` adds the `run_id` and the tool `call_id`. The
 tracker page shows these beside each occurrence with a link to the chat; the link opens
 through the chat's own permissions, so the tracker grants no access to a conversation.
-The occurrence `note` still holds the tool's message text, cut to 300 characters; user
-consent before filing and before sharing data is planned in
-`docs/roadmap/issue-report-consent.md`.
+The occurrence `note` still holds the tool's message text, cut to 300 characters. Consent before
+a person's report is filed is built (above); consent before sharing chat data with an
+investigation is planned in `docs/roadmap/issue-report-consent.md`.
 
 ## Detected friction
 
 The app files friction on its own, replacing the retired Improvement Reports ability. It
 works only while Issue Reporting is on for the agent (its Abilities page toggle, off until
-saved on: `DEFAULT_OFF` in `crates/modules/abilities/src/controls.rs`) and an administrator
-is the user (`task_admin`). The agent is never told: no message joins a tool result, no
+saved on: `DEFAULT_OFF` in `crates/modules/abilities/src/controls.rs`) and the turn is an
+administrator's own (`task_admin`: an administrator in a chat they own). The agent is never told: no message joins a tool result, no
 report steps enter its context, and nothing holds a turn or a task section open.
 
 - After each tool result the engine notes friction events (`events` in
@@ -267,7 +325,9 @@ Failures nobody files by hand reach the tracker through the same `file_detected`
 (`crates/modules/issue_reporting/src/system.rs`).
 
 **Whose failures count.** One rule, `system::counts`, decides at filing time:
-- the app's own work (no account involved) and a signed-in administrator's work always count;
+- the app's own work (no account involved) and an administrator's own turns (in a chat they own)
+  always count; an administrator writing in someone else's chat counts like any account, by the
+  rule below;
 - another account's work counts only while that account has Issue Reporting on through an agent
   it owns, saved on for the owner level (`crates/store-host/src/issue_consent.rs`). Where the
   agent is known (failed runs, provider errors, uncertain actions, a run's log lines) it must
@@ -373,8 +433,8 @@ Ideas carried over from the retired Improvement Reports roadmap, not scheduled:
   administrator sessions.
 - Redacting evidence from non-administrator sessions (credentials, personal data, file
   contents beyond the error line) before it reaches the tracker.
-- User consent panels: one asking a user before an issue report is sent, one asking to
-  share the chat data an investigation needs (`docs/roadmap/issue-report-consent.md`).
+- A consent panel asking a user to share the chat data an investigation needs
+  (`docs/roadmap/issue-report-consent.md`; the panel asking before an issue report is sent is built).
 - GitHub issues as an optional destination for tracker entries (repository, labels and who
   owns the token are open questions).
 

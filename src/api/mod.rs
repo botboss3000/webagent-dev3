@@ -105,7 +105,7 @@ pub(crate) mod host_admin;
 #[path = "../../crates/modules/inference/host/service.rs"]
 pub(crate) mod inference;
 #[path = "../../crates/modules/issue_reporting/host/api.rs"]
-mod issues_admin;
+pub(crate) mod issues_admin;
 #[path = "../../crates/modules/configuration/host/api.rs"]
 pub(crate) mod live_configuration;
 mod loop_settings;

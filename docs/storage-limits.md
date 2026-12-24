@@ -73,8 +73,9 @@ hourly clean-up of push release 3 deletes them after 30 days; `docs/push-notific
   attachment quota), Browser and Sandbox folders, Saved UI elements, and Other account data:
   the rest of the database's live pages (run records, Main Notes, settings, indexes and page
   overhead). The parts add up to the counted usage. Rows with 0 bytes are hidden. Saved UI
-  elements and Other account data are marked "Not removed here": the panel offers no deletion
-  for them (UI elements are removed with the Sandbox element tools). The breakdown is read
+  elements are marked "Not removed here": the panel offers no deletion for them (they are
+  removed with the Sandbox element tools). Other account data says what it holds and that a
+  chat's run records go when the chat is deleted, so deleting sessions shrinks it too. The breakdown is read
   only when the panel opens, never by the meter.
 - A panel delete runs only the previewed plan: the preview returns a `plan_token` (SHA-256
   of every session id it lists for deletion, files and folders); the run must send it back

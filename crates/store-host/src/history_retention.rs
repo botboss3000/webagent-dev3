@@ -90,6 +90,32 @@ impl HistoryRetentionStoreExt for Store {
             self.erase_sessions_idle_before(now - (days as i64) * 86_400)
                 .await?;
         }
+        // Issue reports left unanswered for a week stop waiting (docs/issue-reporting.md).
+        let consent_keys: Vec<String> = sqlx::query_scalar(
+            "SELECT key FROM docs WHERE key>='issue_consent:' AND key<'issue_consent;'",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        for key in consent_keys {
+            self.update(&key, |list| {
+                let mut list = list.unwrap_or_default();
+                if let Some(items) = list["items"].as_array_mut() {
+                    items.retain(|item| {
+                        item["at"]
+                            .as_i64()
+                            .is_some_and(|at| now - at < 7 * DAY_SECONDS)
+                    });
+                }
+                let keep = list["items"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty())
+                    || list["quiet"]
+                        .as_array()
+                        .is_some_and(|quiet| !quiet.is_empty());
+                (keep.then_some(list), ())
+            })
+            .await?;
+        }
         let trimmed = self.trim_history(trim_days, now).await?;
         // Repack after trimming, so trimmed rows are packed once.
         self.compression_upkeep(compress_days, now).await?;

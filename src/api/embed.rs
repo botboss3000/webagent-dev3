@@ -3441,7 +3441,9 @@ mod shared_scope_tests {
                     .map(move |method| (method.to_owned(), concrete(route.path)))
             })
             .collect();
-        assert_eq!(listed.len(), 37);
+        // 38: a signed-in person answers their own issue report card in the widget; the handler
+        // refuses guests.
+        assert_eq!(listed.len(), 38);
         // The widget opens its visitor's Main Chat with its own agent only.
         assert_eq!(
             call("POST", "/api/v3/models/agents/other-agent/main-chat/open")

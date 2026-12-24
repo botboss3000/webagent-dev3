@@ -25,7 +25,7 @@ let browser;try{
   },MIB);
   const rows=await page.evaluate(()=>[...document.querySelectorAll('.storage-panel-use')].map(row=>({part:row.dataset.part,label:row.querySelector('dt').firstChild.textContent,help:row.querySelector('dt .storage-panel-help')?.textContent||'',value:row.querySelector('dd').textContent,top:Math.round(row.getBoundingClientRect().top)})));
   assert.deepEqual(rows.map(r=>[r.label,r.value,r.help]),[
-   ['Chats and history','12 MB',''],['Attached files','5 MB',''],['Saved UI elements','2 MB','Not removed here.'],['Other account data','12 MB','Not removed here.']],'zero-byte folders row hidden');
+   ['Chats and history','12 MB',''],['Attached files','5 MB',''],['Saved UI elements','2 MB','Not removed here.'],['Other account data','12 MB','Records of past answers, notes and settings. A chat\'s records go when you delete the chat.']],'zero-byte folders row hidden');
   assert.equal(new Set(rows.map(r=>r.top)).size,rows.length,'one row per part');
   assert.ok(await page.evaluate(()=>!document.querySelector('.storage-panel-uses').hidden));
   const overflow=await page.evaluate(()=>{const panel=document.querySelector('.storage-panel');return {doc:document.documentElement.scrollWidth>innerWidth,panel:panel.scrollWidth>panel.clientWidth};});

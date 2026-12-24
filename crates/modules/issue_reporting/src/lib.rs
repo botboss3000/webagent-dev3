@@ -5,7 +5,7 @@
 //! This crate owns the tables, the queries, the duplicate search and the field rules; the
 //! tools in `abilities/Core/issue_reporting` only read arguments and shape results.
 use anyhow::Result;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{QueryBuilder, Row, SqliteConnection, SqlitePool};
 use std::collections::{BTreeSet, HashMap};
@@ -252,7 +252,7 @@ static POOLS: LazyLock<Mutex<HashMap<PathBuf, SqlitePool>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// `issue_write` arguments; each action reads only the fields it needs.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WriteArgs {
     /// One of [`WRITE_ACTIONS`].
@@ -712,6 +712,109 @@ fn bounded(value: &str, limit: usize, field: &str) -> Option<String> {
     None
 }
 
+/// A character that changes or hides text without showing itself: format characters (zero
+/// widths, joiners, direction overrides, tags, variation selectors), separators other than space,
+/// and private use. [`strip_invisible`] removes them, so a report shows everything it sends.
+fn invisible(character: char) -> bool {
+    matches!(character,
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+        | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}'
+        | '\u{FFF0}'..='\u{FFFB}' | '\u{E000}'..='\u{F8FF}' | '\u{E0000}'..='\u{E0FFF}'
+        | '\u{F0000}'..='\u{10FFFF}' | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+        | '\u{2800}')
+}
+
+/// `text` with every run of empty lines (blank or spaces only) shortened to one empty line, so
+/// no stretch of blank space can push the rest of a report out of a person's sight.
+fn one_empty_line(text: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let blank = line.trim().is_empty();
+        if blank && kept.last().is_none_or(|last| last.trim().is_empty()) {
+            continue;
+        }
+        kept.push(if blank { "" } else { line });
+    }
+    kept.join("\n").trim_end().to_owned()
+}
+
+/// `args` with every invisible character removed from its text fields ("⚠️" becomes "⚠"), line
+/// breaks in the one-line fields (kind, area, title, error text, priority) turned into spaces and
+/// runs of empty lines in the others shortened to one, before the fields are checked, shown on a
+/// card or stored: what a person sees on a card is all that is sent. A field left empty counts
+/// as missing.
+pub fn strip_invisible(args: &mut WriteArgs) {
+    for field in [
+        &mut args.kind,
+        &mut args.feature,
+        &mut args.title,
+        &mut args.symptom,
+        &mut args.evidence,
+        &mut args.proposed_change,
+        &mut args.benefit,
+        &mut args.awkward,
+        &mut args.cost,
+        &mut args.error_signature,
+        &mut args.priority,
+        &mut args.note,
+        &mut args.body,
+    ] {
+        if let Some(text) = field.as_mut() {
+            text.retain(|character| !invisible(character));
+        }
+    }
+    for field in [
+        &mut args.kind,
+        &mut args.feature,
+        &mut args.title,
+        &mut args.error_signature,
+        &mut args.priority,
+    ] {
+        if let Some(text) = field.as_mut() {
+            *text = text
+                .split(|character: char| character == '\n' || character == '\r')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+    }
+    for field in [
+        &mut args.symptom,
+        &mut args.evidence,
+        &mut args.proposed_change,
+        &mut args.benefit,
+        &mut args.awkward,
+        &mut args.cost,
+        &mut args.note,
+        &mut args.body,
+    ] {
+        if let Some(text) = field.as_mut() {
+            *text = one_empty_line(text);
+        }
+    }
+    for field in [
+        &mut args.kind,
+        &mut args.feature,
+        &mut args.title,
+        &mut args.symptom,
+        &mut args.evidence,
+        &mut args.proposed_change,
+        &mut args.benefit,
+        &mut args.awkward,
+        &mut args.cost,
+        &mut args.error_signature,
+        &mut args.priority,
+        &mut args.note,
+        &mut args.body,
+    ] {
+        if field.as_deref().is_some_and(|text| text.trim().is_empty()) {
+            *field = None;
+        }
+    }
+}
+
 /// `bounded` for an optional field: absent is accepted.
 fn optional_bounded(value: Option<&str>, limit: usize, field: &str) -> Option<String> {
     value.and_then(|text| bounded(text, limit, field))
@@ -1019,6 +1122,69 @@ impl Issues {
     /// Submit `args` as a new entry, or record another occurrence on `add_to`.
     /// `None` means `add_to` names no stored entry.
     pub async fn submit(&self, args: &WriteArgs, sid: &str, user: &str) -> Result<Option<Value>> {
+        self.submit_with(args, sid, user, &json!({})).await
+    }
+
+    /// A report the person approved on the "Send this issue report?" card: filed exactly as
+    /// shown, with content-free `meta` (`written_at`, `run_id`, `consent_item`) on its filing
+    /// occurrence. An item already filed is not filed again (a second press, or a crash between
+    /// filing and removing it). When the error text matches an existing report, the approved text
+    /// is kept there as a comment, not only the note that it was filed again.
+    pub async fn submit_sent(
+        &self,
+        args: &WriteArgs,
+        sid: &str,
+        user: &str,
+        meta: &Value,
+    ) -> Result<Option<Value>> {
+        let item = meta["consent_item"].as_str().unwrap_or("");
+        if !item.is_empty() && self.filed_item(item).await? {
+            return Ok(Some(json!({"created": false, "already_sent": true})));
+        }
+        self.submit_with(args, sid, user, meta).await
+    }
+
+    /// Whether waiting report `item` was already filed.
+    pub async fn filed_item(&self, item: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT 1 FROM occurrences WHERE json_extract(meta,'$.consent_item')=? LIMIT 1",
+        )
+        .bind(item)
+        .fetch_optional(&self.pool)
+        .await?
+        .is_some())
+    }
+
+    /// How many reports `user` wrote or sent since `since` (unix seconds), one per `issue_write`
+    /// or Send: a new entry, an added occurrence, or a comment. Rows the app writes itself are not
+    /// counted: detected entries ("Detected by the app in …") and their occurrences (they carry
+    /// a run in `meta`), a fixed entry's "Came back" note, and the approved text a matched Send
+    /// keeps as a comment (its occurrence already counts that Send). A new entry's own filing
+    /// occurrence is part of the entry.
+    pub async fn writes_since(&self, user: &str, since: i64) -> Result<i64> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT (SELECT COUNT(*) FROM entries WHERE created_by=?1 AND created_at>=?2
+                        AND body NOT LIKE 'Detected by the app in %')
+                  + (SELECT COUNT(*) FROM comments WHERE created_by=?1 AND created_at>=?2
+                        AND body NOT LIKE 'Came back. It was %'
+                        AND body NOT LIKE 'Sent again by its reporter:%')
+                  + (SELECT COUNT(*) FROM occurrences WHERE created_by=?1 AND created_at>=?2
+                        AND note<>'Filed'
+                        AND (meta='{}' OR json_extract(meta,'$.consent_item') IS NOT NULL))",
+        )
+        .bind(user)
+        .bind(since)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    async fn submit_with(
+        &self,
+        args: &WriteArgs,
+        sid: &str,
+        user: &str,
+        meta: &Value,
+    ) -> Result<Option<Value>> {
         if let Some(entry) = args.add_to {
             let note = args.note.as_deref().unwrap_or("");
             let signature = args.error_signature.as_deref().unwrap_or("");
@@ -1056,29 +1222,60 @@ impl Issues {
         };
         let signature_hit = by_signature(&["open", "in_progress"])
             .or_else(|| by_signature(&["resolved", "unverified"]));
+        // Every write of one filing is one transaction, so a stop part-way leaves nothing behind
+        // and a sent report's retry either finds it filed or files it whole (never twice).
+        let meta = if meta.is_object() {
+            meta.clone()
+        } else {
+            json!({})
+        };
+        let item = meta["consent_item"]
+            .as_str()
+            .filter(|item| !item.is_empty());
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(item) = item {
+            if filed_in(&mut tx, item).await? {
+                return Ok(Some(json!({"created": false, "already_sent": true})));
+            }
+        }
+        let now = unix_now();
         if args.confirm_new != Some(true) {
             if let Some(hit) = signature_hit {
                 let entry = hit["entry"].as_i64().unwrap_or_default();
-                let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-                let came_back = reopen(&mut tx, entry, user, unix_now()).await?;
-                tx.commit().await?;
-                let occurrence = self
-                    .occurrence(
-                        entry,
-                        "Filed again with the same error signature",
-                        signature,
-                        sid,
-                        user,
+                let came_back = reopen(&mut tx, entry, user, now).await?;
+                let occurrence = insert_occurrence(
+                    &mut tx,
+                    entry,
+                    "Filed again with the same error signature",
+                    signature,
+                    &meta,
+                    sid,
+                    user,
+                    now,
+                )
+                .await?;
+                if item.is_some() {
+                    // The person approved this text; it may be all an administrator ever sees.
+                    let approved =
+                        format!("Sent again by its reporter:\n{title}\n{body}\n{detail}");
+                    sqlx::query(
+                        "INSERT INTO comments(entry_id,body,created_by,created_at) VALUES(?,?,?,?)",
                     )
+                    .bind(entry)
+                    .bind(approved.trim())
+                    .bind(user)
+                    .bind(now)
+                    .execute(&mut *tx)
                     .await?;
+                }
+                tx.commit().await?;
                 return Ok(Some(json!({
                     "created": false, "entry": entry, "came_back": came_back,
-                    "occurrence": occurrence.map(|found| found["occurrence"].clone()),
+                    "occurrence": occurrence,
                     "matched_on": "error_signature", "matched": hit.clone(),
                 })));
             }
         }
-        let now = unix_now();
         let inserted = sqlx::query(
             "INSERT INTO entries(feature_id,kind,status,priority,title,body,detail,
                  error_signature,created_by,created_at,updated_at)
@@ -1094,12 +1291,11 @@ impl Issues {
         .bind(user)
         .bind(now)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
         let entry = inserted.last_insert_rowid();
         // The filing session is the first occurrence, so the chat's Issues panel lists it.
-        self.occurrence(entry, "Filed", signature, sid, user)
-            .await?;
+        insert_occurrence(&mut tx, entry, "Filed", signature, &meta, sid, user, now).await?;
         // Every fuzzy match becomes a link on the new row: `suggested` for rows still
         // being worked, `regards` for closed ones (a fix a new report resembles is the
         // most useful intake hint there is, and it never reopens the fixed row).
@@ -1127,7 +1323,7 @@ impl Issues {
             .bind(score)
             .bind(user)
             .bind(now)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
             related.push(json!({
                 "entry": target, "title": hit["title"].clone(), "status": status,
@@ -1144,7 +1340,7 @@ impl Issues {
             .bind(target)
             .bind(user)
             .bind(now)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
             related.push(json!({
                 "entry": target, "title": hit["title"].clone(),
@@ -1152,6 +1348,7 @@ impl Issues {
                 "score": 1.0, "matched_on": "error_signature",
             }));
         }
+        tx.commit().await?;
         Ok(Some(json!({
             "created": true, "entry": entry, "feature": feature, "kind": kind,
             "related": related, "similar_features": similar,
@@ -1234,22 +1431,6 @@ impl Issues {
             "entry": entry,
             "comment": inserted.last_insert_rowid(),
         })))
-    }
-
-    /// [`Self::comment`] for someone who is not an administrator: only on an entry they filed.
-    /// `None` both when no entry has that number and when it is someone else's, so the answer
-    /// does not tell whether it exists.
-    pub async fn comment_own(&self, entry: i64, body: &str, user: &str) -> Result<Option<Value>> {
-        let own =
-            sqlx::query_scalar::<_, i64>("SELECT id FROM entries WHERE id=? AND created_by=?")
-                .bind(entry)
-                .bind(user)
-                .fetch_optional(&self.pool)
-                .await?;
-        if user.is_empty() || own.is_none() {
-            return Ok(None);
-        }
-        self.comment(entry, body, user).await
     }
 
     /// Stored entries matching `args`, newest update first.
@@ -2607,6 +2788,50 @@ fn kind_text(args: &WriteArgs) -> (&str, &str) {
     }
 }
 
+/// Whether waiting report `item` was already filed, read inside the filing's transaction.
+async fn filed_in(connection: &mut SqliteConnection, item: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM occurrences WHERE json_extract(meta,'$.consent_item')=? LIMIT 1",
+    )
+    .bind(item)
+    .fetch_optional(&mut *connection)
+    .await?
+    .is_some())
+}
+
+/// Insert one occurrence of existing `entry` and touch the entry, inside a filing's transaction.
+#[allow(clippy::too_many_arguments)]
+async fn insert_occurrence(
+    connection: &mut SqliteConnection,
+    entry: i64,
+    note: &str,
+    signature: &str,
+    meta: &Value,
+    sid: &str,
+    user: &str,
+    now: i64,
+) -> Result<i64> {
+    let inserted = sqlx::query(
+        "INSERT INTO occurrences(entry_id,session_id,note,error_signature,created_by,created_at,meta)
+         VALUES(?,?,?,?,?,?,?)",
+    )
+    .bind(entry)
+    .bind(sid)
+    .bind(note.trim())
+    .bind(signature.trim())
+    .bind(user)
+    .bind(now)
+    .bind(meta.to_string())
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query("UPDATE entries SET updated_at=? WHERE id=?")
+        .bind(now)
+        .bind(entry)
+        .execute(&mut *connection)
+        .await?;
+    Ok(inserted.last_insert_rowid())
+}
+
 /// Note that entry `entry` changed at `now`.
 async fn touch(pool: &SqlitePool, entry: i64, now: i64) -> Result<()> {
     sqlx::query("UPDATE entries SET updated_at=? WHERE id=?")
@@ -2636,6 +2861,7 @@ fn excerpt(text: &str, limit: usize) -> String {
     format!("{cut} … ({count} characters, truncated)")
 }
 
+pub mod consent;
 pub mod system;
 
 #[cfg(test)]
@@ -2748,6 +2974,90 @@ mod tests {
 
     fn only_entry(value: &Value) -> i64 {
         value["entry"].as_i64().unwrap()
+    }
+
+    #[tokio::test]
+    /// A report sent from its card is filed once with its content-free meta, even when Send
+    /// reaches the tracker twice; a matching error text keeps the approved words as a comment;
+    /// each Send counts once toward that person's day and the app's own filings don't.
+    async fn a_sent_report_files_once_keeps_its_time_and_counts() {
+        let (_root, issues) = tracker().await;
+        let mut args = submission("bug", "Upload stops at 99%", "Files");
+        args.error_signature = Some("upload stalled at 99".to_owned());
+        let meta = json!({"written_at": 1_000, "run_id": "r1", "consent_item": "a".repeat(32)});
+        let filed = issues
+            .submit_sent(&args, "s1", "mia", &meta)
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = only_entry(&filed);
+        let again = issues
+            .submit_sent(&args, "s1", "mia", &meta)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again["already_sent"], true);
+        let stored: String = sqlx::query_scalar("SELECT meta FROM occurrences WHERE entry_id=?")
+            .bind(entry)
+            .fetch_one(&issues.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&stored).unwrap()["written_at"],
+            1_000
+        );
+        assert_eq!(issues.writes_since("mia", 0).await.unwrap(), 1);
+        let other = json!({"written_at": 2_000, "run_id": "r2", "consent_item": "b".repeat(32)});
+        let matched = issues
+            .submit_sent(&args, "s2", "mia", &other)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(only_entry(&matched), entry);
+        let comment: String = sqlx::query_scalar("SELECT body FROM comments WHERE entry_id=?")
+            .bind(entry)
+            .fetch_one(&issues.pool)
+            .await
+            .unwrap();
+        assert!(comment.contains("Upload stops at 99%"));
+        // One Send is one report, also when it joins an existing one.
+        assert_eq!(issues.writes_since("mia", 0).await.unwrap(), 2);
+        // What the app detects in her runs is not hers to count.
+        let run = json!({"run_id": "r9"});
+        for _ in 0..3 {
+            issues
+                .file_detected(&detected("tool upload: failed", "", &run), "s3", "mia")
+                .await
+                .unwrap();
+        }
+        assert_eq!(issues.writes_since("mia", 0).await.unwrap(), 2);
+        assert_eq!(issues.writes_since("ben", 0).await.unwrap(), 0);
+    }
+
+    #[test]
+    /// What the card shows is what is sent: hidden characters are removed from every field, and a
+    /// field left empty counts as missing.
+    fn invisible_characters_are_removed() {
+        let mut args = submission("bug", "\u{26A0}\u{FE0F} Upload stops", "Files");
+        args.evidence = Some("text \u{202E}rev\u{200B}ersed".to_owned());
+        args.symptom = Some("\u{200B}\u{2060}".to_owned());
+        strip_invisible(&mut args);
+        assert_eq!(args.title.as_deref(), Some("\u{26A0} Upload stops"));
+        assert_eq!(args.evidence.as_deref(), Some("text reversed"));
+        assert_eq!(args.symptom, None);
+        // Never-drawn characters outside the common blocks go too.
+        let mut hidden = submission("bug", "Upload\u{1D173}\u{1BCA0}\u{2800} stops", "Files");
+        strip_invisible(&mut hidden);
+        assert_eq!(hidden.title.as_deref(), Some("Upload stops"));
+        // Blank space can't hide text: one-line fields join, empty lines shrink to one.
+        let mut spaced = submission("bug", "Upload\n\n stops", "Files");
+        spaced.evidence = Some(format!("first{}private", "\n \u{200B}\n".repeat(150)));
+        strip_invisible(&mut spaced);
+        assert_eq!(spaced.title.as_deref(), Some("Upload stops"));
+        assert_eq!(spaced.evidence.as_deref(), Some("first\n\nprivate"));
+        assert!(check_write(&args).is_some());
+        args.symptom = Some("Line one\nline\ttwo".to_owned());
+        assert_eq!(check_write(&args), None);
     }
 
     #[tokio::test]
@@ -3500,45 +3810,6 @@ mod tests {
         let entry = issues.get(only_entry(&first)).await.unwrap().unwrap();
         assert_eq!(entry["entry"]["priority"], "high");
         assert_eq!(entry["entry"]["status"], "wontfix");
-    }
-
-    #[tokio::test]
-    /// Someone who is not an administrator comments only on entries they filed, and gets the
-    /// same refusal for someone else's entry as for a number nobody filed.
-    async fn reporters_comment_only_on_their_own_entries() {
-        let (_root, issues) = tracker().await;
-        let filed = issues
-            .submit(
-                &submission("bug", "Chat scroll jumps at load", "Chat scrolling"),
-                "s1",
-                "alice",
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        let entry = only_entry(&filed);
-        assert!(issues
-            .comment_own(entry, "Mine.", "alice")
-            .await
-            .unwrap()
-            .is_some());
-        assert!(issues
-            .comment_own(entry, "Not mine.", "bob")
-            .await
-            .unwrap()
-            .is_none());
-        assert!(issues
-            .comment_own(entry + 99, "Nobody's.", "bob")
-            .await
-            .unwrap()
-            .is_none());
-        assert!(issues
-            .comment_own(entry, "No one.", "")
-            .await
-            .unwrap()
-            .is_none());
-        let read = issues.get(entry).await.unwrap().unwrap();
-        assert_eq!(read["comments"].as_array().unwrap().len(), 1);
     }
 
     #[tokio::test]

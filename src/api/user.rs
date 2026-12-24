@@ -454,6 +454,25 @@ async fn issues_read(
         Err(error) => error.into_response(),
     }
 }
+/// The answer on a "Send this issue report?" card: the chat's own access rules, then the
+/// Issue Reporting module's answer (`crates/modules/issue_reporting/host/api.rs`).
+async fn issue_report_answer(
+    Extension(app): Extension<App>,
+    Extension(identity): Extension<Value>,
+    Path((sid, id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let result: Result<Value, crate::ApiError> = async {
+        let app = session_app(app, &sid).await?;
+        guard_access(&app, false, false)?;
+        crate::api::issues_admin::consent_answer(&app, &identity, &sid, &id, &body).await
+    }
+    .await;
+    match result {
+        Ok(answer) => Json(answer).into_response(),
+        Err(error) => error.into_response(),
+    }
+}
 async fn actions_read(Extension(app): Extension<App>, Path(sid): Path<String>) -> Response {
     let app = match session_app(app, &sid).await {
         Ok(app) => app,
@@ -1083,6 +1102,10 @@ pub(crate) fn router() -> Router<App> {
         .route("/sessions/{sid}/issues", get(issues))
         .route("/sessions/{sid}/tasks", get(tasks_read).post(tasks_write))
         .route("/sessions/{sid}/tracker", get(issues_read))
+        .route(
+            "/sessions/{sid}/issue-reports/{id}",
+            post(issue_report_answer),
+        )
         .route("/sessions/{sid}/actions", get(actions_read))
         .route(
             "/sessions/{sid}/actions/{id}/resolve",

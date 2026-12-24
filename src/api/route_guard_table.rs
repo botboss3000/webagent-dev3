@@ -374,6 +374,7 @@ POST /api/v3/sessions/{sid}/build-tasks/{task_id}/clear
 POST /api/v3/sessions/{sid}/build-tasks/{task_id}/jobs/{job_id}/stop
 POST /api/v3/sessions/{sid}/help
 POST /api/v3/sessions/{sid}/invitations
+POST /api/v3/sessions/{sid}/issue-reports/{id}
 POST /api/v3/sessions/{sid}/join
 POST /api/v3/sessions/{sid}/operator-replies
 POST /api/v3/sessions/{sid}/tasks

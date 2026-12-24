@@ -23,7 +23,7 @@ pub use webagent_chat::session::{
 const PURGE_BATCH: usize = 20;
 
 /// Per-session documents keyed `{prefix}:{sid}` that go with their session.
-const SESSION_OWNED_PREFIXES: [&str; 13] = [
+const SESSION_OWNED_PREFIXES: [&str; 14] = [
     "session_mode",
     "session_checkpoint",
     "core_spawn_origin",
@@ -37,6 +37,7 @@ const SESSION_OWNED_PREFIXES: [&str; 13] = [
     "action_link",
     "session_improvements",
     "improvement_pending",
+    "issue_consent",
 ];
 
 /// Receipt namespaces keyed `{prefix}:{sid}:...` that go with their session.

@@ -254,7 +254,9 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   function access(detail, session) { actions.showAccess(detail, session); }
   /* The Browser Control Allow site panel, or null to clear it. */
   function site(detail, session) { actions.showSite(detail, session); }
-  return { runs, components, credential, access, site, destroy() { clearTimeout(announceTimer); actions.destroy(); host.remove(); } };
+  /* Issue reports waiting for this person's Send, or null to clear them. */
+  function reports(detail, session) { actions.showReports(detail, session, refresh); }
+  return { runs, components, credential, access, site, reports, destroy() { clearTimeout(announceTimer); actions.destroy(); host.remove(); } };
 }
 
 /** The browser's time zone for a run started by an answer, as typed messages send it. */

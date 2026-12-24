@@ -1,6 +1,6 @@
 ---
 status: planned
-summary: User consent for issue reports (parked 2026-12-19) - a panel asking a non-administrator to send an issue report, and a second asking to share the conversation data an investigation needs; occurrences hold only pointers and content-free facts until then
+summary: User consent for issue reports - Panel 1 (asking a non-administrator before their agent's issue report is filed) is built (docs/issue-reporting.md); Panel 2 (sharing the conversation data an investigation needs) is planned
 ---
 
 # User consent for issue reports (2026-12-19)
@@ -15,6 +15,8 @@ Today friction is detected and filed only for administrators' runs
 detection covers ordinary users, in production, two consent steps are needed.
 
 ## Panel 1: send an issue report
+
+**Built** (broker task `consent-send-card`): the "Send this issue report?" card for reports an agent writes outside an administrator's own turn; see "Consent before filing" in `docs/issue-reporting.md`. Detected friction for ordinary users stays off; the text below is the original plan.
 
 - When a run hits detected friction or the agent wants to file one, the user sees a
   panel in the chat: what went wrong in one line, what the report contains (the tool,

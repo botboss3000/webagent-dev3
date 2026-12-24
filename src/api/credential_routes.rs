@@ -121,6 +121,8 @@ pub(crate) const ROUTES: &[Route] = &[
     widget("/api/v3/runs/{id}/{action}", "POST"),
     // Answer the visitor's own approval prompt (not approval settings).
     widget("/api/v3/approvals/{id}/decision", "POST"),
+    // Answer the person's own "Send this issue report?" card.
+    widget("/api/v3/sessions/{sid}/issue-reports/{id}", "POST"),
     // The bound agent's privacy mode before the first message (other agents refused).
     both("/api/v3/agents/{id}/access-summary", "GET"),
     // The Wiki reader opens an article the agent linked.

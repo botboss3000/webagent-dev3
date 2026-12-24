@@ -751,6 +751,25 @@ pub(crate) async fn snapshot_query(
     let mut body = json!({"access":{"observer":crate::shared_projection::observer(&app),"operator_reply":crate::shared_projection::observer(&app)&&_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true,
         "can_send":!crate::shared_projection::observer(&app)||(_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true),"can_control":!crate::shared_projection::observer(&app),"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id(),"agent_operator":agent_operator},"usage":usage,"session":app.store.session_read_summary(&id).await?,
         "conversation_privacy":_session["conversation_privacy"],"messages":messages,"runs":runs,"runs_delta":runs_delta,"run_cursor":run_cursor,"run_window":run_window,"components":components,"artifacts":artifacts,"task_list":task_list,"component_revision":component_revision,"look_version":look["version"],"live_update":look["live_update"],"app_view":app_view,"last_seq":last_seq,"delta":delta.is_some(),"queue":queue["queue"],"queue_state":queue["queue_state"],"repeat_similarity":webagent_engine::gates::repeat_similarity()});
+    // Issue reports waiting for this person's Send: the oldest one, how many wait, and the card's
+    // access sentence chosen from the chat's own privacy and whether the person asked owns the
+    // chat (docs/issue-reporting.md). Absent when none wait.
+    let waiting = webagent_issue_reporting::consent::for_requester(
+        app.store
+            .get(&webagent_issue_reporting::consent::key(&id))
+            .await?
+            .as_ref(),
+        crate::shared_chat::actor(&app),
+        webagent_host_core::now() as i64,
+    );
+    if let Some(first) = waiting.first() {
+        let owner = crate::shared_chat::actor(&app) == app.store.current_user_id();
+        let privacy = _session["conversation_privacy"]
+            .as_str()
+            .unwrap_or("private");
+        body["issue_reports"] = json!({"items": [first], "count": waiting.len(),
+            "access": webagent_issue_reporting::consent::access_sentence(privacy, owner)});
+    }
     // Only a tail reader is told where the history starts; every other answer is unchanged.
     if tail {
         body["first_seq"] = json!(app.store.chat_first_seq(&id).await?);

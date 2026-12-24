@@ -604,6 +604,28 @@ impl ConversationHistoryStoreExt for Store {
             {
                 archived_items.push(json!({"seq":row.get::<i64,_>("seq"),"run_id":row.get::<String,_>("run_id"),"step":row.get::<String,_>("step"),"item":self.unseal(&row.get::<Vec<u8>,_>("item"))?,"created_at":row.get::<i64,_>("created_at")}));
             }
+            // Issue reports the undone turns wrote stop waiting for Send (docs/issue-reporting.md);
+            // a sub-agent's wait in its main chat's list.
+            let root = match docs::read(&mut tx, &format!("core_spawn_origin:{sid}")).await? {
+                Some(raw) => self.decode_document(&mut tx, &raw).await?["root_session_id"]
+                    .as_str()
+                    .map(str::to_owned),
+                None => None,
+            };
+            let consent_key = format!("issue_consent:{}", root.as_deref().unwrap_or(sid));
+            if let Some(raw) = docs::read(&mut tx, &consent_key).await? {
+                let list = self.decode_document(&mut tx, &raw).await?;
+                let kept = webagent_issue_reporting::consent::without_runs(
+                    Some(list.clone()),
+                    &removed,
+                    webagent_host_core::now() as i64,
+                )
+                .unwrap_or_else(|| json!({"items": []}));
+                if kept != list {
+                    self.write_document(&mut tx, &consent_key, &kept).await?;
+                    touched.push(consent_key);
+                }
+            }
             for rid in removed {
                 let key = format!("run:{rid}");
                 if let Some(raw) =

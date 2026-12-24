@@ -504,6 +504,25 @@ mod tests {
         assert_eq!(run_owner(&json!({"agent_id": "a"})), None);
     }
 
+    #[tokio::test]
+    /// An administrator writing in someone else's chat is not the run's administrator
+    /// (`task_admin` false, see the engine's `own_admin_turn`): it counts only through an
+    /// agent that administrator owns with Issue Reporting on.
+    async fn an_administrator_in_a_members_chat_counts_like_an_owner() {
+        let on = Arc::new(AtomicBool::new(true));
+        let check = consent(on.clone());
+        let theirs = run_owner(&json!({"task_admin": false, "requester_user_id": "admin-2",
+            "agent_id": "a"}))
+        .unwrap();
+        assert!(!counts(&theirs, &check).await);
+        let own_agent = run_owner(&json!({"task_admin": false, "requester_user_id": OWNER,
+            "agent_id": "a"}))
+        .unwrap();
+        assert!(counts(&own_agent, &check).await);
+        on.store(false, Ordering::Relaxed);
+        assert!(!counts(&own_agent, &check).await);
+    }
+
     #[test]
     /// The 21st temporary error of an hour files once; a new hour starts over.
     fn temporary_errors_file_once_past_the_hourly_limit() {
