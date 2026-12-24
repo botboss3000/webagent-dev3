@@ -114,7 +114,6 @@ try{
   await page.waitForFunction(()=>window.calls.saves.length===1);
   assert.deepEqual(await page.evaluate(()=>window.calls.saves[0]),[['own','high'],['shared','']],where+': effort saved on the row');
   assert.equal(await page.locator('.ac-saved-injected[data-entry-id="own"] .ac-saved-col[data-col="effort"]').textContent(),'high',where+': the effort column follows');
-  page.once('dialog',d=>{d.accept();dialogOpen=null;});
   const deleteButton=page.locator('.ac-saved-roles-popover:not([hidden]) .ac-pm-action',{hasText:'Delete from My Models'});
   try{await deleteButton.click();}
   catch(error){
@@ -129,6 +128,11 @@ try{
    console.error('DIAGNOSIS '+where+' Delete click: '+JSON.stringify({error:error.message.split('\n')[0],dialogOpen,box,state,pending:[...pending],trail}));
    throw error;
   }
+  // Cancel keeps the model and the menu behind the dialog; the second time Delete is approved.
+  const ask=page.getByRole('dialog',{name:'Delete “Fixture own” from My Models?'});
+  await ask.getByRole('button',{name:'Cancel'}).click();await page.locator('.confirm-dialog').waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>window.calls.deleted.length),0,where+': Cancel deletes nothing');
+  await deleteButton.click();await ask.getByRole('button',{name:'Delete'}).click();
   await page.waitForFunction(()=>window.calls.deleted.length===1);
   assert.deepEqual(await page.evaluate(()=>window.calls.deleted),['own'],where+': deleted from My Models');
   // Another person's model has no Delete; Remove asks for a second press.

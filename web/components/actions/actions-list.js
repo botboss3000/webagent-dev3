@@ -3,6 +3,7 @@
 // effect; whoever may settle it checks the real outcome and marks it done or failed. Shared
 // by the chat's Actions chip, the agent's Permissions & Actions and Members pages and App → Actions.
 // Text-only DOM: tool arguments are untrusted.
+import {confirmDialog} from '../confirm-dialog/confirm-dialog.js';
 import {requestTouchVibration} from '../vibrate/vibrate.js';
 import {createExpandList} from '../expand-list/expand-list.js';
 
@@ -64,8 +65,8 @@ export function renderActions(box, actions, {resolve, changed = () => {}, showSe
         const button = el('button', 'actions-btn', label); button.type = 'button';
         button.onclick = async event => {
           requestTouchVibration(event);
-          const text = state === 'completed' ? 'Mark this action done? The agent will treat it as finished and not repeat it.' : 'Mark this action failed? The agent may then try it again.';
-          if (!window.confirm(text)) return;
+          const question = state === 'completed' ? {title: 'Mark this action done?', text: 'The agent will treat it as finished and not repeat it.'} : {title: 'Mark this action failed?', text: 'The agent may then try it again.'};
+          if (!await confirmDialog({...question, approveLabel: label})) return;
           for (const b of buttons.querySelectorAll('button')) b.disabled = true;
           try { await resolve(action.id, state, action); changed(); }
           catch (error) { host.append(el('p', 'actions-error', error.message)); for (const b of buttons.querySelectorAll('button')) b.disabled = false; }

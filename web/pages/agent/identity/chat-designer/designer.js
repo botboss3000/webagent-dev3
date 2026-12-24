@@ -17,6 +17,7 @@
 // shelf sends the draft as one merge patch to the agent's `web` overlay (PATCH /agents/{id}/
 // chat-config/web) with the revision the page loaded, and a 409 keeps the draft and offers Reload.
 
+import {confirmDialog} from '../../../../components/confirm-dialog/confirm-dialog.js';
 import {createSubpage} from '../../../../components/subpage-list/subpage-list.js';
 import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, pickerHex, setAt} from '../../../../components/appearance-rows/appearance-model.js';
 import {mountSaveShelf} from '../../../../components/save-shelf/save-shelf.js';
@@ -1441,8 +1442,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     list.setAttribute('aria-label', 'Controls setup');
     const own = Object.keys(rightsDraft.who || {}).length || JSON.stringify(lookOnly(draft)) !== JSON.stringify(draft);
     for (const [id, setup] of Object.entries(catalogue.setups)) {
-      const tile = button('', () => {
-        if (own && !confirm('Use “' + setup.title + '”? It replaces where this agent’s controls sit and who sees them. The style stays.')) return;
+      const tile = button('', async () => {
+        if (own && !await confirmDialog({title: 'Use “' + setup.title + '”?', text: 'It replaces where this agent’s controls sit and who sees them. The style stays.', approveLabel: 'Use setup'})) return;
         rightsDraft = {setup: id};
         draft = lookOnly(draft);
         memory.clear();

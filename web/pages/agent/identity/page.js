@@ -1,3 +1,4 @@
+import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {createSubpage, createSubpageList} from '../../../components/subpage-list/subpage-list.js';
 import {renderMemberAccess} from './member-access.js';
 import { renderSharedChat } from './shared-chat.js';
@@ -168,7 +169,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
         if(!value) return;
         const label = styleRow.control.selectedOptions[0]?.textContent || value;
         try {
-          if(!window.confirm('Replace this agent\'s chat look with “'+label+'”? Its current chat look is lost.')) return;
+          if(!await confirmDialog({title:'Replace this agent\'s chat look with “'+label+'”?', text:'Its current chat look is lost.', approveLabel:'Replace', danger:true})) return;
           await replaceAgentTemplate(request, agentId, value);
         } finally { styleRow.setValue(''); }
       }});

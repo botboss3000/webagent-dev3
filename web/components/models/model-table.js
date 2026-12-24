@@ -8,6 +8,7 @@ import { icon } from './icons.js';
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
 import { modelAddGuard } from './model-add-guard.js';
 import { mountBridgeComputers, routeWarningBadge, routeLabel } from './bridge-computers.js';
+import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { createEffortSlider, modelEfforts } from './effort-slider.js';
 import { createSelectRow } from '../config-rows/config-rows.js';
@@ -73,6 +74,11 @@ import { createSwitch } from '../config-controls/config-controls.js';
 import { _markSaving, _flashSaveCheck } from './dom-utils.js';
 
 // ── tiny local helpers (self-contained — no cross-page imports) ──────────────
+const confirmDeleteModel = (name) => confirmDialog({
+  title: `Delete “${name}” from My Models?`,
+  text: 'This removes it from your available models and from every agent currently using it, including any role it fills there.',
+  approveLabel: 'Delete', danger: true,
+});
 // (These lowercase markSaving/flashCheck drive the configurator's side-slot tick
 // — the `.agents-autosave-check` span beside Provider / URL / Key / Add. The
 // imported `_markSaving`/`_flashSaveCheck` above drive the on-top overlay used by
@@ -1203,7 +1209,7 @@ export function mountModelTable(host, opts = {}) {
         remove.style.color = 'var(--danger)';
         remove.addEventListener('click', async (event) => {
           event.stopPropagation();
-          if (!window.confirm(`Delete “${visibleModelName}” from My Models?\n\nThis removes it from your available models and from every agent currently using it, including any role it fills there.`)) return;
+          if (!await confirmDeleteModel(visibleModelName)) return;
           remove.disabled = true;
           try {
             await adapter.deleteMyModel(m.id);
@@ -1756,7 +1762,7 @@ export function mountModelTable(host, opts = {}) {
       if (credential.kind === 'api_key') {
         const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'ac-btn ac-btn-ghost ac-btn-sm'; remove.textContent = 'Remove';
         remove.addEventListener('click', async () => {
-          if (!window.confirm(`Remove saved credential “${credential.label}”?`)) return;
+          if (!await confirmDialog({ title: `Remove the saved credential “${credential.label}”?`, approveLabel: 'Remove', danger: true })) return;
           remove.disabled = true;
           try { await deleteSavedCredential(credential.label); await renderSavedCredentials(); setModelStatus('Saved credential removed.', true); }
           catch (error) { setModelStatus(error.message || 'Could not remove credential.'); remove.disabled = false; }
@@ -2494,7 +2500,7 @@ export function mountModelTable(host, opts = {}) {
       removeCredential.disabled = !p.credential_configured;
       removeCredential.addEventListener('click', async event => {
         event.stopPropagation();
-        if (!window.confirm(`Remove the stored credential for ${rowDisplayName(p) === '—' ? 'this model' : rowDisplayName(p)}?`)) return;
+        if (!await confirmDialog({ title: `Remove the stored credential for ${rowDisplayName(p) === '—' ? 'this model' : rowDisplayName(p)}?`, approveLabel: 'Remove', danger: true })) return;
         removeCredential.disabled = true;
         try {
           await adapter.deleteConnectionKey(p);
@@ -3091,7 +3097,7 @@ export function mountModelTable(host, opts = {}) {
     if (typeof adapter.deleteMyModel === 'function' && p.own_entry && p.entry_id) {
       action('Delete from My Models', async btn => {
         const name = rowDisplayName(p);
-        if (!window.confirm(`Delete “${name}” from My Models?\n\nThis removes it from your available models and from every agent currently using it, including any role it fills there.`)) return;
+        if (!await confirmDeleteModel(name)) return;
         btn.disabled = true;
         try {
           await adapter.deleteMyModel(p.entry_id);

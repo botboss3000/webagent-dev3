@@ -148,9 +148,10 @@ async function loadSettings() {
   }
 }
 
-/* Installs the press effect once for the whole document. Listeners capture, so a control's own
-   handler that stops propagation cannot skip the effect or the cancelled-click guard. */
-export async function installPress(root = document) {
+/* Installs the press effect once for the whole document. Listeners capture at the window, so a
+   control's own handler or an open confirm dialog that stops propagation cannot skip the effect or
+   the cancelled-click guard. */
+export async function installPress(root = window) {
   if (installed) return;
   installed = true;
   const options = { capture: true, passive: true };

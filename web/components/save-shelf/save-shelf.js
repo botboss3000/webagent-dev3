@@ -4,6 +4,7 @@
 // (a second press confirms) and Save keeps them. Problems that block Save show above the bar.
 // `setLevel` puts a member level picker in the bar, which then stays on screen without changes too.
 // While there are changes, closing or reloading the tab and in-app links ask before leaving.
+import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 
 /** Asks `prompt` before leaving while `pending()` and `host` is on screen; stops itself once
@@ -11,13 +12,19 @@ import { requestTouchVibration } from '../vibrate/vibrate.js';
 function guardLeaving(host, prompt, pending) {
   const asks = () => pending() && !host.closest('[hidden]');
   const onUnload = (event) => { if (!host.isConnected) { stop(); return; } if (asks()) { event.preventDefault(); event.returnValue = ''; } };
-  const onClick = (event) => {
+  let approved = false;
+  const onClick = async (event) => {
+    if (approved) return;
     if (!host.isConnected) { stop(); return; }
     const target = event.target.closest?.('a[href^="#"],[data-href]');
     if (!target || !asks()) return;
     const next = target.getAttribute('href') || target.dataset.href || '';
     if (next === location.hash) return;
-    if (!confirm(prompt)) { event.preventDefault(); event.stopPropagation(); }
+    // The answer comes later, so the click stops here and is sent again once leaving is approved.
+    event.preventDefault(); event.stopPropagation();
+    if (!await confirmDialog({ title: 'Leave with unsaved changes?', text: prompt, approveLabel: 'Leave', cancelLabel: 'Stay' })) return;
+    approved = true;
+    try { target.dispatchEvent(new PointerEvent('click', event)); } finally { approved = false; }
   };
   const stop = () => { window.removeEventListener('beforeunload', onUnload); document.removeEventListener('click', onClick, true); };
   window.addEventListener('beforeunload', onUnload); document.addEventListener('click', onClick, true);

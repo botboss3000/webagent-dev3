@@ -1,3 +1,4 @@
+import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
 // Instructions: the agent's instruction texts (prompt slots) with saved versions, compare and
 // restore (docs/agent-instructions.md). Owner text is untrusted: everything is drawn with
@@ -60,7 +61,7 @@ export async function renderInstructions(content, request, {agentId, canManage})
       const wipe = button('Delete old versions', 'ac-btn ac-btn-danger');
       wipe.disabled = slot.lock;
       wipe.addEventListener('click', async () => {
-        if (!window.confirm('Delete every kept version of this text? The current text stays. This cannot be undone.')) return;
+        if (!await confirmDialog({title: 'Delete every kept version of this text?', text: 'The current text stays. This cannot be undone.', approveLabel: 'Delete', danger: true})) return;
         try { await request(base + '/' + encodeURIComponent(slot.slot_name) + '/versions', 'DELETE'); void showHistory(); } catch (error) { status.textContent = error.message; }
       });
       history.replaceChildren(...(rows.length ? rows : [el('p', 'cfr-hint', 'No saved versions yet.')]), wipe);

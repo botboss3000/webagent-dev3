@@ -1,4 +1,5 @@
 // Saved site sign-ins belong to the signed-in user; cookies and vault values never come back from the API.
+import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
@@ -32,7 +33,7 @@ export function buildBrowserSites({ request }) {
         const remove = node('button', 'ac-btn ac-btn-sm', 'Remove sign-in'); remove.type = 'button';
         remove.onclick = async event => {
           requestTouchVibration(event);
-          if (!window.confirm('Remove the saved sign-in for ' + site.origin + '?')) return;
+          if (!await confirmDialog({title: 'Remove the saved sign-in for ' + site.origin + '?', text: 'Your vault entries stay.', approveLabel: 'Remove', danger: true})) return;
           remove.disabled = true;
           try { await request('/browser/sites/' + encodeURIComponent(site.id), 'DELETE'); await load(); }
           catch { notice.textContent = 'Could not remove the sign-in. Reload and try again.'; remove.disabled = false; }

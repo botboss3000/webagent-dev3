@@ -112,7 +112,7 @@ export const components = [
   {
     id: 'confirm-dialog',
     title: 'Confirm dialog',
-    summary: 'A modal question with Cancel and one approving button; resolves true or false (signing in over guest chats).',
+    summary: 'A modal question with Cancel and one approving button; red when it deletes or revokes. Resolves true or false. Use it instead of the browser\'s confirm().',
     css: 'confirm-dialog/confirm-dialog.css',
     js: 'confirm-dialog/confirm-dialog.js',
   },

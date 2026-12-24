@@ -1,4 +1,5 @@
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
+import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {createMainNotes} from '../../../chat/elements/main-notes/index.js';
 const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
 /** Artifacts: what an agent keeps across conversations for this user — Main Notes, saved scripts and UI elements. Text-only DOM; script and element content is untrusted. */
@@ -40,7 +41,7 @@ export async function renderArtifacts(host,request,{agentId}) {
   for(const [name,entry] of saved){
     const card=scriptCard(entry.script,entry.saved_at?'Saved '+new Date(entry.saved_at*1000).toLocaleString():'');
     const actions=node('div','','artifacts-actions');
-    actions.append(act('Delete','restrict',async()=>{if(!window.confirm('Delete the saved script "'+name+'"? Agents can no longer run it. This cannot be undone.'))return null;return request(path+'/scripts/'+encodeURIComponent(name),'DELETE',{expected_revision:data.revision});}));
+    actions.append(act('Delete','restrict',async()=>{if(!await confirmDialog({title:'Delete the saved script “'+name+'”?',text:'Agents can no longer run it. This cannot be undone.',approveLabel:'Delete',danger:true}))return null;return request(path+'/scripts/'+encodeURIComponent(name),'DELETE',{expected_revision:data.revision});}));
     card.append(actions);scripts.box.append(card);
   }
 }
@@ -63,7 +64,7 @@ async function renderElements(part,request,agentId,current,rerender){
   const list=(items,scope,note,canDelete)=>{for(const element of items){
     const box=card(element,element.saved_at?note+' '+new Date(element.saved_at*1000).toLocaleString():note);
     if(canDelete){const actions=node('div','','artifacts-actions');
-      actions.append(act('Delete','restrict',async()=>{if(!window.confirm('Delete the UI element "'+element.name+'"? Cards that show it stop working. This cannot be undone.'))return null;return request(path+'/'+scope+'/'+encodeURIComponent(element.name),'DELETE');}));box.append(actions);}
+      actions.append(act('Delete','restrict',async()=>{if(!await confirmDialog({title:'Delete the UI element “'+element.name+'”?',text:'Cards that show it stop working. This cannot be undone.',approveLabel:'Delete',danger:true}))return null;return request(path+'/'+scope+'/'+encodeURIComponent(element.name),'DELETE');}));box.append(actions);}
     part.box.append(box);}};
   list(mine,'mine','Saved',true);
   list(shared,'shared','Shared with every user of this agent ·',data.can_manage===true);

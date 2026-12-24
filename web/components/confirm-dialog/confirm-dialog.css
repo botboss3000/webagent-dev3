@@ -17,6 +17,7 @@
 .confirm-dialog h2 {
   margin: 0 0 8px;
   font-size: 16px;
+  overflow-wrap: anywhere;
 }
 
 .confirm-dialog p {
@@ -24,6 +25,11 @@
   font-size: 13px;
   line-height: 1.5;
   color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.confirm-dialog p + p {
+  margin-top: 8px;
 }
 
 .confirm-dialog-actions {

@@ -1,4 +1,5 @@
  'use strict';
+import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { mountModelTable } from '../../../components/models/model-table.js';
 import { initModelAnalytics } from '../../../components/models/model-analytics.js';
 import { createModelAdapter, usageFetch } from '../../../components/models/v3-adapter.js';
@@ -126,7 +127,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
       row.firstElementChild.onclick=()=>row.classList.toggle('expanded');
       const [select,button,status]=row.querySelectorAll('select,button,[role=status]');
       button.onclick=async()=>{
-        if(!confirm('Reset '+select.selectedOptions[0].textContent+' usage for this agent?'))return;
+        if(!await confirmDialog({title:'Reset your usage counters for this agent?',text:'Clears: '+select.selectedOptions[0].textContent+'. You can undo it right after.',approveLabel:'Reset',danger:true}))return;
         button.disabled=true;status.textContent='Resetting…';
         try{await request('/usage/models/reset?'+new URLSearchParams({agent_id:agentId,scope:select.value}),'POST');status.textContent='';await analytics.reload();usageCleared('Usage counters reset: '+select.selectedOptions[0].textContent);}
         catch(e){status.textContent=e.message||'Reset failed';}

@@ -1,3 +1,4 @@
+import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {createChoiceRow,createConfigList,createSelectRow,createToggleRow} from '../../../components/config-rows/config-rows.js';
@@ -90,8 +91,8 @@ export function renderMemberAccess(host,agent,persist,request,{agentId,reload}) 
       const name=node('input','','ac-input');name.value=level.name;name.maxLength=100;name.setAttribute('aria-label','Level name');row.append(name);
       row.append(button('Rename',()=>{const next=structuredClone(levels);next.levels[id].name=name.value.trim();void save(next);}));
       for(const [label,direction]of [['Move up',-1],['Move down',1]]) {
-        const move=button(label,()=>{const next=structuredClone(levels);[next.order[index],next.order[index+direction]]=[next.order[index+direction],next.order[index]];
-          if(window.confirm('New order: '+next.order.map(key=>next.levels[key].name).join(' → ')+'. It saves only if each level still gets no more than the level above it. Confirm this change?'))void save(next,{},true);});
+        const move=button(label,async()=>{const next=structuredClone(levels);[next.order[index],next.order[index+direction]]=[next.order[index+direction],next.order[index]];
+          if(await confirmDialog({title:'Change the level order?',text:'New order: '+next.order.map(key=>next.levels[key].name).join(' → ')+'.\n\nIt saves only if each level still gets no more than the level above it.',approveLabel:'Change order'}))void save(next,{},true);});
         move.disabled=index+direction<=0||index+direction>=levels.order.length-1;row.append(move);
       }
       row.append(button('Delete level',()=>{

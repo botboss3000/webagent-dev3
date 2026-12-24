@@ -124,8 +124,8 @@ try{
   assert.deepEqual(web.body.patch.header.common.rows[0],{left:['mode'],center:[],right:['session-title']});
   assert.deepEqual(web.body.patch.gutters.common.gutters.user.order,['copy']);
   // A setup replaces the arrangement and the levels after asking.
-  page.once('dialog',dialog=>dialog.accept());
   await page.locator('[data-setup="simple"]').click();
+  await page.getByRole('dialog',{name:'Use “Simple website chatbot”?'}).getByRole('button',{name:'Use setup'}).click();
   await is('mine',['Copy','Undo'],'the app\'s arrangement again');
   assert.deepEqual(errors,[]);
   await context.close();

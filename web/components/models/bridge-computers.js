@@ -3,6 +3,7 @@
 // one harness set-up the client declares in its own routes file; model rows name client + route.
 // Pairing and the clients list live on the Model Catalog page (scope=catalog) and Account >
 // My models; agent Model pages only pick a client and route.
+import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
 import { copyText } from './clipboard.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 
@@ -103,7 +104,7 @@ export function mountBridgeComputers(host, api, { presets = () => ({}), onChange
       revoke.type = 'button';
       revoke.addEventListener('click', async event => {
         event.stopPropagation(); requestTouchVibration(event);
-        if (!window.confirm(`Revoke ${client.name}? Its models stop answering until it is paired again.`)) return;
+        if (!await confirmDialog({ title: `Revoke ${client.name}?`, text: 'Its models stop answering until it is paired again.', approveLabel: 'Revoke', danger: true })) return;
         revoke.disabled = true;
         try { await api.revoke(client.id); } catch (error) {
           revoke.disabled = false; revoke.title = error?.message || 'Revoke failed'; return;

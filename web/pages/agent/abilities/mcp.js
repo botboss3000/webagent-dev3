@@ -1,4 +1,5 @@
 // MCP connections are agent-scoped. These controls do not grant tool permission.
+import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import { createTextRow } from '../../../components/config-rows/config-rows.js';
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
@@ -74,16 +75,17 @@ export function buildMcpControls({ ability, request, scope, canManage, levelId, 
         if (editable && available && connection.can_edit !== false) {
           const edit = button('Edit connection'); edit.onclick = () => openEditor(connection);
           const toggle = button(connection.enabled ? 'Disable connection' : 'Enable connection');
-          toggle.onclick = () => {
-            if (!window.confirm((connection.enabled ? 'Disable' : 'Enable') + ' this MCP connection?')) return;
+          toggle.onclick = async () => {
+            const verb = connection.enabled ? 'Disable' : 'Enable';
+            if (!await confirmDialog({title: verb + ' the MCP connection “' + connection.name + '”?', approveLabel: verb})) return;
             mutate(connection.id, 'PUT', { connection: {
               name: connection.name, endpoint: connection.endpoint, enabled: !connection.enabled,
               allowed_tools: connection.allowed_tools || [],
             } });
           };
           const remove = button('Remove connection');
-          remove.onclick = () => {
-            if (window.confirm('Remove this MCP connection and its stored credential?')) mutate(connection.id, 'DELETE', {});
+          remove.onclick = async () => {
+            if (await confirmDialog({title: 'Remove the MCP connection “' + connection.name + '”?', text: 'Its stored credential is removed too.', approveLabel: 'Remove', danger: true})) mutate(connection.id, 'DELETE', {});
           };
           row.append(edit, toggle, remove);
         }

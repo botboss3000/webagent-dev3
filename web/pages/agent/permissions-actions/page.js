@@ -1,4 +1,5 @@
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
+import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {mountActions} from '../../../components/actions/actions-list.js';
 
 // A tool's repeat-guard counts in one phrase, or '' when it has none.
@@ -72,8 +73,8 @@ async function renderApprovals(part,request,agentId,current,rerender){
     card.append(match.box,reach.box);
     const buttons=node('div','','artifacts-actions');
     buttons.append(act('Save change','authorize',()=>{if(match.value()===entry.match&&reach.value()===entry.reach)return null;return send(entry.id,{action:'change',match:match.value(),reach:reach.value()});}));
-    if(entry.lapsed)buttons.append(act('Approve again','authorize',()=>{if(!window.confirm('Approve "'+entry.tool+'" again under its permission now? Matching calls will run without asking.'))return null;return send(entry.id,{action:'reapprove'});}));
-    buttons.append(act('Revoke','restrict',()=>{if(!window.confirm('Revoke this saved approval for "'+entry.tool+'"? Matching calls will ask again.'))return null;return send(entry.id,{action:'revoke'});}));
+    if(entry.lapsed)buttons.append(act('Approve again','authorize',async()=>{if(!await confirmDialog({title:'Approve “'+entry.tool+'” again?',text:'It uses the permission the tool has now. Matching calls will run without asking.',approveLabel:'Approve again'}))return null;return send(entry.id,{action:'reapprove'});}));
+    buttons.append(act('Revoke','restrict',async()=>{if(!await confirmDialog({title:'Revoke the saved approval for “'+entry.tool+'”?',text:'Matching calls will ask again.',approveLabel:'Revoke',danger:true}))return null;return send(entry.id,{action:'revoke'});}));
     card.append(buttons);part.box.append(card);
   }
 }

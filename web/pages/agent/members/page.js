@@ -1,5 +1,6 @@
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {_fmtTime} from '../../sessions/js/adapter.js';
+import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {mountActions} from '../../../components/actions/actions-list.js';
 const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
 /** Explicit assignments are distinct from automatic Member access and blocks. One V2-style table lists everyone. */
@@ -17,7 +18,7 @@ export async function renderMembers(host,request,{agentId}) {
     const update=async(body)=>{try{await request(path,'PUT',body);await renderMembers(host,request,{agentId});}catch(error){statusText(error.message);}};
     const form=node('form'),username=node('input','','ac-input'),level=choices('member'),add=node('button','Add member','ac-btn');
     username.placeholder='Exact app username';username.setAttribute('aria-label','Exact app username');username.required=true;add.type='submit';form.append(username,level,add);host.append(form);
-    form.onsubmit=async event=>{event.preventDefault();if(level.value==='operator'&&!window.confirm('Appoint this user as an Agent Operator? Operators can configure this agent and manage its members; only the owner appoints Operators.'))return;add.disabled=true;
+    form.onsubmit=async event=>{event.preventDefault();if(level.value==='operator'&&!await confirmDialog({title:'Appoint '+username.value.trim()+' as an Agent Operator?',text:'Operators can configure this agent and manage its members; only the owner appoints Operators.',approveLabel:'Appoint'}))return;add.disabled=true;
       try{const result=await request(path+'?username='+encodeURIComponent(username.value.trim()));await update({user_id:result.user.user_id,level_id:level.value,blocked:false,expected_revision:0});}catch(error){statusText(error.message);}finally{add.disabled=false;}};
     host.append(node('p','Removing an assignment restores automatic Member or Visitor access. Block from agent overrides both. Counts are scoped to this agent.','members-notice'));
     // Pending help requests (agent request_human or the chat's Request help), one row each above the members table.
@@ -50,8 +51,8 @@ export async function renderMembers(host,request,{agentId}) {
         user.append(node('div',shown,'members-user-name'));if(name!==shown)user.append(node('div',name,'members-user-sub'));
         const act=(text,tone,run)=>{const button=node('button',text,'members-btn '+tone);button.type='button';button.style.webkitTapHighlightColor='transparent';button.onclick=async event=>{requestTouchVibration(event);button.disabled=true;await run();button.disabled=false;};actions.append(button);};
         act('Authorize','authorize',()=>update({user_id:item.user_id,level_id:'member',blocked:false,expected_revision:item.revision}));
-        act('Deny & block','restrict',async()=>{if(!window.confirm('Decline and block '+name+' from this agent? They cannot request again until unblocked.'))return;await update({user_id:item.user_id,level_id:null,blocked:true,expected_revision:item.revision});});
-        act('Deny','restrict',async()=>{if(!window.confirm('Decline the access request from '+name+'?'))return;try{await request('/agents/'+encodeURIComponent(agentId)+'/access-requests/'+encodeURIComponent(item.user_id),'DELETE');await renderMembers(host,request,{agentId});}catch(error){statusText(error.message);}});
+        act('Deny & block','restrict',async()=>{if(!await confirmDialog({title:'Decline and block '+name+'?',text:'They cannot use this agent or request access again until unblocked.',approveLabel:'Deny & block',danger:true}))return;await update({user_id:item.user_id,level_id:null,blocked:true,expected_revision:item.revision});});
+        act('Deny','restrict',async()=>{if(!await confirmDialog({title:'Decline the access request from '+name+'?',approveLabel:'Deny',danger:true}))return;try{await request('/agents/'+encodeURIComponent(agentId)+'/access-requests/'+encodeURIComponent(item.user_id),'DELETE');await renderMembers(host,request,{agentId});}catch(error){statusText(error.message);}});
         row.append(user,node('td',new Date(item.requested_at*1000).toLocaleString()),actions);boxBody.append(row);
       }
     }
@@ -83,11 +84,11 @@ export async function renderMembers(host,request,{agentId}) {
       const user=node('td'),levelCell=node('td'),accessCell=node('td'),actions=node('td','','members-actions');
       user.append(node('div',shown,'members-user-name'));if(name!==shown)user.append(node('div',name,'members-user-sub'));
       const select=choices(member.effective_level_id||member.capability_level_id);select.disabled=owner||blocked;select.style.width='auto';levelCell.append(select);
-      select.onchange=()=>{if((select.value==='operator'||operator)&&!window.confirm('Change Operator appointment for '+name+'?')){select.value=member.capability_level_id;return;}
+      select.onchange=async()=>{if((select.value==='operator'||operator)&&!await confirmDialog(select.value==='operator'?{title:'Appoint '+name+' as an Agent Operator?',text:'Operators can configure this agent and manage its members.',approveLabel:'Appoint'}:{title:'End the Operator appointment of '+name+'?',text:'They can no longer configure this agent or manage its members.',approveLabel:'End appointment',danger:true})){select.value=member.capability_level_id;return;}
         void update({user_id:member.user_id,level_id:select.value,blocked:false,expected_revision:member.revision});};
       const [label,tone]=access(member);accessCell.append(node('span',label,'members-status '+tone));
-      const action=(text,level_id,block,tone)=>{const button=node('button',text,'members-btn '+tone);button.type='button';button.disabled=owner;button.style.webkitTapHighlightColor='transparent';button.onclick=event=>{requestTouchVibration(event);if(window.confirm(text+' for '+name+'?'))void update({user_id:member.user_id,level_id,blocked:block,expected_revision:member.revision});};actions.append(button);};
-      if(blocked)action('Unblock',null,false,'authorize');else{action('Remove',null,false,'');action('Block',null,true,'restrict');}
+      const action=(text,level_id,block,tone,effect)=>{const button=node('button',text,'members-btn '+tone);button.type='button';button.disabled=owner;button.style.webkitTapHighlightColor='transparent';button.onclick=async event=>{requestTouchVibration(event);if(await confirmDialog({title:text+' '+name+'?',text:effect,approveLabel:text,danger:!blocked}))void update({user_id:member.user_id,level_id,blocked:block,expected_revision:member.revision});};actions.append(button);};
+      if(blocked)action('Unblock',null,false,'authorize','They get back the access this agent gives everyone automatically.');else{action('Remove',null,false,'','This ends their assignment. They keep the Member or Visitor access this agent gives everyone automatically.');action('Block',null,true,'restrict','They cannot use this agent until unblocked.');}
       row.append(user,levelCell,accessCell,node('td',(member.source_channel||'web').replace(/_/g,' ')),node('td',String(member.session_count??'—'),'members-num'),node('td',String(member.message_count??'—'),'members-num'),node('td',_fmtTime(member.last_message_at)),actions);tbody.append(row);
     };
     const show=(members,more)=>{loaded.push(...members);renderLevels();for(const member of [...members].sort((a,b)=>rank(a)-rank(b)))append(member);paintInactive(more);};

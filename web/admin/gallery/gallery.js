@@ -227,12 +227,15 @@ const SPECIMENS = {
     body.append(row);
   }),
   'confirm-dialog': (body) => live(body, '../../components/confirm-dialog/confirm-dialog.js', ({ confirmDialog }) => {
-    const open = document.createElement('button');
-    open.type = 'button';
-    open.className = 'btn';
-    open.textContent = 'Open the dialog';
-    open.addEventListener('click', () => void confirmDialog({ title: 'Try the dialog?', text: 'Nothing happens either way.' }));
-    body.append(open);
+    const text = 'Nothing happens either way.';
+    for (const [label, options] of [
+      ['Open the dialog', { title: 'Try the dialog?', text }],
+      ['Open a delete question', { title: 'Delete this sample?', text: 'It holds nothing.\n\n' + text, approveLabel: 'Delete', danger: true }],
+    ]) {
+      const open = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: label });
+      open.addEventListener('click', () => void confirmDialog(options));
+      body.append(open);
+    }
   }),
   // The context panel's footer: the pencil grows into a note composer over its neighbour; sending does nothing here.
   'expanding-composer': (body) => live(body, '../../components/expanding-composer/expanding-composer.js', ({ createExpandingComposer }) => {
