@@ -15,6 +15,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const GATE_CALLS = new Set(['/api/v3/auth/setup-status', '/api/v3/auth/me', '/api/v3/auth/passkeys/login/options']);
 const apiCalls = [];
+const registerBodies = [];
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
@@ -23,6 +24,12 @@ const server = createServer(async (request, response) => {
     apiCalls.push(url.pathname);
     if (url.pathname === '/api/v3/auth/setup-status') return json(200, { initialized: true });
     if (url.pathname === '/api/v3/auth/access-mode') return json(200, { guest_access: false });
+    if (url.pathname === '/api/v3/auth/register') {
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      registerBodies.push(JSON.parse(body || '{}'));
+      return json(200, { pending_approval: true });
+    }
     return json(401, { error: 'Sign in required' });
   }
   try {
@@ -62,6 +69,40 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
       assert.deepEqual(extra, [], `${route}: only the gate's own calls are made`);
       assert.deepEqual(errors, []);
     }
+    // Create account: the password twice, no display name; different passwords send nothing.
+    registerBodies.length = 0;
+    const repeat = page.getByLabel('Repeat password', { exact: true });
+    assert.equal(await repeat.isVisible(), false, 'signing in asks for one password');
+    assert.equal(await page.locator('#passkey-login').isVisible(), false, 'the passkey button is hidden');
+    await page.locator('#register-toggle').click();
+    assert.equal(await page.locator('#passkey-login').isVisible(), false);
+    assert.equal(await page.getByLabel('Display name').count(), 0, 'no display name is asked for');
+    const typed = ['fixture', 'words'].join('-');
+    await page.getByLabel('Username', { exact: true }).fill('new-person');
+    const inputPassword = page.getByLabel('Password', { exact: true });
+    await inputPassword.fill(typed);
+    // The difference shows while typing, before any press, and clears once they match.
+    const differ = page.getByText('The two passwords do not match.');
+    assert.equal(await differ.count(), 0, 'nothing is said before the second password is typed');
+    await repeat.pressSequentially(typed.slice(0, 1));
+    await differ.waitFor();
+    await repeat.pressSequentially(typed.slice(1));
+    await differ.waitFor({ state: 'detached' });
+    await inputPassword.press('End');
+    await inputPassword.press('x');
+    await differ.waitFor();
+    await inputPassword.fill(typed);
+    await repeat.fill('other-words');
+    await page.locator('#login-submit').click();
+    await page.getByText('The two passwords do not match.').waitFor();
+    assert.equal(registerBodies.length, 0, 'different passwords send nothing');
+    if (process.env.OUT) await page.screenshot({ path: `${process.env.OUT}/full-${viewport.name}.png` });
+    await repeat.fill(typed);
+    await page.locator('#login-submit').click();
+    await page.getByText('Account created and waiting for administrator approval.').waitFor();
+    assert.deepEqual(registerBodies, [{ username: 'new-person', password: typed }]);
+    await page.locator('#register-toggle').click();
+    assert.equal(await repeat.isVisible(), false, 'back at sign in the second password is gone');
     await page.close();
   });
 }

@@ -5,8 +5,9 @@
 // Account page. Passkeys need a secure page on a domain name; where the browser has no
 // WebAuthn (some app shells, plain HTTP) every passkey control stays hidden and codes remain.
 
-// Signing in with a passkey is not validated yet, so no sign-in form offers it
-// (docs/roadmap/passkey-sign-in.md). True shows the buttons and the username autofill again.
+// Signing in with a passkey is not validated yet, so no sign-in form offers it and
+// Manage account adds no new passkeys (docs/roadmap/passkey-sign-in.md). True offers both again,
+// with the username autofill.
 export const PASSKEY_SIGN_IN_OFFERED = false;
 
 export function passkeysSupported() {

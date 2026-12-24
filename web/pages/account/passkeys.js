@@ -6,10 +6,12 @@
 // sign-ins; this one is re-issued by the server, so the new CSRF token from the answer is
 // handed back through `onSignIn`.
 import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
-import { addPasskey, passkeyReauth, passkeysSupported } from '../../components/passkey/passkey.js';
+import { addPasskey, passkeyReauth, passkeysSupported, PASSKEY_SIGN_IN_OFFERED } from '../../components/passkey/passkey.js';
 
 export function mountPasskeys(host, request, onSignIn) {
   let disposed = false;
+  // While passkeys are not offered, only an account that already has one sees this section.
+  if (!PASSKEY_SIGN_IN_OFFERED) host.hidden = true;
   const node = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
   const button = (label, primary) => { const b = node('button', label, 'account-btn' + (primary ? ' account-btn-primary' : '')); b.type = 'button'; b.addEventListener('click', requestTouchVibration); return b; };
   const field = (id, label, input) => { const box = node('div', null, 'account-field'); const l = node('label', label); l.htmlFor = id; input.id = id; box.append(l, input); return box; };
@@ -104,8 +106,9 @@ export function mountPasskeys(host, request, onSignIn) {
   async function load() {
     let list, summary;
     try { [list, summary] = await Promise.all([request('/auth/passkeys'), request('/auth/second-factors')]); }
-    catch (error) { show(node('p', error.message, 'account-session-help')); return; }
-    if (disposed) return;
+    catch (error) { if (!disposed) host.hidden = false; show(node('p', error.message, 'account-session-help')); return; }
+    if (disposed || (host.hidden && !list.passkeys.length)) return;
+    host.hidden = false;
     const parts = [node('p', 'Sign in with your fingerprint, face or screen lock instead of a password. After a password, a passkey also works as the second step.', 'account-session-help')];
     for (const passkey of list.passkeys) {
       const line = node('div', null, 'account-signin-row account-passkey');
@@ -130,7 +133,7 @@ export function mountPasskeys(host, request, onSignIn) {
     parts.push(node('p', `A passkey works only at ${location.host}, not at another address of this app. If you lose every passkey and do not use the authenticator app, an administrator has to remove your passkeys after confirming who you are; after that only your password opens the account, so keep it.`, 'account-session-help'));
     const actions = [];
     if (!passkeysSupported()) parts.push(node('p', 'This browser cannot make or use passkeys here.', 'account-session-help'));
-    else if (list.passkeys.length < 10) {
+    else if (PASSKEY_SIGN_IN_OFFERED && list.passkeys.length < 10) {
       const add = button('Add a passkey', true);
       add.onclick = () => confirmThen('Confirm it is you to add a passkey. Adding one signs you out everywhere else.', summary, async () => nameThen());
       actions.push(add);

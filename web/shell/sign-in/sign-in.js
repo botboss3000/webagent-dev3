@@ -87,6 +87,12 @@ export async function showSignIn() {
   };
 
   let registerMode = false;
+  // While the second password is typed, a difference shows at once and goes when they match.
+  const MISMATCH = 'The two passwords do not match.';
+  const passwordsDiffer = () => $('login-password').value !== $('register-repeat').value;
+  form.addEventListener('input', () => {
+    if (registerMode) passwordError($('register-repeat').value && passwordsDiffer() ? MISMATCH : '');
+  });
   $('register-toggle').onclick = () => {
     registerMode = !registerMode;
     passwordError();
@@ -95,9 +101,11 @@ export async function showSignIn() {
     $('login-title').textContent = registerMode ? 'Create account' : 'Sign in';
     $('login-submit').textContent = registerMode ? 'Create account' : 'Sign in';
     $('register-toggle').textContent = registerMode ? 'Back to sign in' : 'Create an account';
-    $('register-name-row').hidden = !registerMode;
-    $('register-name').disabled = !registerMode;
-    $('register-name').required = registerMode;
+    // Create account asks for the password twice; both must match before anything is sent.
+    const repeat = $('register-repeat');
+    repeat.value = '';
+    repeat.hidden = repeat.disabled = !registerMode;
+    repeat.required = registerMode;
     $('login-password').autocomplete = registerMode ? 'new-password' : 'current-password';
     $('login-password').minLength = registerMode ? 8 : 0;
     $('passkey-login').hidden = registerMode || !PASSKEY_SIGN_IN_OFFERED || !passkeysSupported();
@@ -105,6 +113,7 @@ export async function showSignIn() {
 
   form.onsubmit = async (event) => {
     event.preventDefault();
+    if (registerMode && passwordsDiffer()) { passwordError(MISMATCH); return; }
     const submit = $('login-submit');
     submit.disabled = true;
     passwordError();
@@ -113,7 +122,6 @@ export async function showSignIn() {
     try {
       const data = new FormData(form);
       const body = { username: String(data.get('username')).trim(), password: data.get('password') };
-      if (registerMode) body.display_name = String(data.get('display_name')).trim();
       const result = await call(registerMode ? '/auth/register' : '/auth/login', 'POST', body);
       // An account with a second factor answers with a step token; the cookie comes after the code.
       if (result.second_factor) {
@@ -123,6 +131,7 @@ export async function showSignIn() {
       }
       if (result.pending_approval) {
         $('login-password').value = '';
+        $('register-repeat').value = '';
         status.textContent = 'Account created and waiting for administrator approval.';
         return;
       }

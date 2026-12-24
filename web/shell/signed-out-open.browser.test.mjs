@@ -232,7 +232,19 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     const repeat = form.getByLabel('Repeat password', { exact: true });
     assert.equal(await repeat.getAttribute('type'), 'password');
     await inputs.nth(0).fill('new-person');
-    await inputs.nth(1).fill(typed);
+    const inputPassword = inputs.nth(1);
+    await inputPassword.fill(typed);
+    // The difference shows while typing, before any press, and clears once they match.
+    const differ = form.getByText('The two passwords do not match.');
+    assert.equal(await differ.count(), 0, 'nothing is said before the second password is typed');
+    await repeat.pressSequentially(typed.slice(0, 1));
+    await differ.waitFor();
+    await repeat.pressSequentially(typed.slice(1));
+    await differ.waitFor({ state: 'detached' });
+    await inputPassword.press('End');
+    await inputPassword.press('x');
+    await differ.waitFor();
+    await inputPassword.fill(typed);
     await repeat.fill('other-words');
     await form.locator('.cfr-form-bar .ac-btn-primary').click();
     await form.getByText('The two passwords do not match.').waitFor();

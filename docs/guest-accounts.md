@@ -95,7 +95,7 @@ shown again on that page. "Sign in with a passkey" would ask the same way, but i
 hidden until it is validated (`docs/roadmap/passkey-sign-in.md`). With no guest account or no
 chats there is no dialog and the first press signs in; if the chat list cannot be read, it asks.
 Create account never asks, and nothing looks the username up. It takes a login and the password typed
-twice, and sends nothing until both match; the display name starts as the login and can be changed in
+twice, says at once while typing when they differ, and sends nothing until both match; the display name starts as the login and can be changed in
 Manage account.
 
 ## Bounds

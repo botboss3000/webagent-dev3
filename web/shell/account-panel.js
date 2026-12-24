@@ -134,6 +134,15 @@ function sidebarSignIn() {
   box.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && event.target.matches('input') && !save.disabled) save.click();
   });
+  // While the second password is typed, a difference shows at once and goes when they match.
+  // Runs after the form's own input handling, which clears the message.
+  const MISMATCH = 'The two passwords do not match.';
+  box.addEventListener('input', () => {
+    if (!register || !repeat.getValue() || repeat.getValue() === password.getValue()) return;
+    const state = form.element.querySelector('.cfr-form-state');
+    state.textContent = MISMATCH;
+    state.dataset.state = 'error';
+  });
   const toggle = element('button', 'btn account-sign-in-toggle', 'Create account');
   toggle.type = 'button';
   // Right before the submit button; the shared form keeps its buttons at the right.
@@ -194,7 +203,7 @@ function sidebarSignIn() {
 
   async function submit(values) {
     {
-      if (register && values.password !== values.repeat_password) throw Error('The two passwords do not match.');
+      if (register && values.password !== values.repeat_password) throw Error(MISMATCH);
       const body = { username: String(values.username || '').trim(), password: values.password || '' };
       const response = await fetch(`/api/v3/auth/${register ? 'register' : 'login'}`, {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
