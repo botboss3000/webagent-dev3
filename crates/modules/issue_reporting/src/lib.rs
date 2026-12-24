@@ -426,10 +426,19 @@ pub struct ManageArgs {
     /// `clear_tool_text`: carry it out; without it the action only counts what it would clear.
     #[serde(default)]
     pub confirm: Option<bool>,
+    /// `clear_tool_text`: also clear notes without pointers written before this Unix time,
+    /// which must be before [`META_SINCE`] (older notes all lack pointers, whoever wrote them).
+    #[serde(default)]
+    pub older_than: Option<i64>,
 }
 
 /// What [`Tracker::clear_tool_text`] leaves in place of tool output text.
 pub const TOOL_TEXT_REMOVED: &str = "[tool output removed]";
+
+/// When occurrences began to carry pointers (`meta`, release baab974a, 2026-12-19 17:31:35
+/// -0500). Before it every occurrence has empty `meta`, so empty `meta` says "written by a
+/// person or agent" only after it; `clear_tool_text` `older_than` may never reach past it.
+pub const META_SINCE: i64 = 1_797_719_495;
 
 /// Why `args` cannot be written, or `None` when they can.
 #[must_use]
@@ -694,7 +703,14 @@ pub fn check_manage(args: &ManageArgs) -> Option<String> {
                 other => Some(format!("status must be resolved or expected, not {other}")),
             }
         }
-        "clear_tool_text" => required_entries(entries),
+        "clear_tool_text" => required_entries(entries).or_else(|| match args.older_than {
+            Some(time) if time <= 0 || time > META_SINCE => Some(format!(
+                "older_than must be a Unix time in seconds no later than {META_SINCE}, when \
+                 notes began to carry pointers; a later note without them is a person's or \
+                 agent's own"
+            )),
+            _ => None,
+        }),
         "set_priority" => required_entries(entries).or_else(|| {
             match args.priority.as_deref().unwrap_or("").trim() {
                 priority if PRIORITIES.contains(&priority) => None,
@@ -2417,7 +2433,7 @@ impl Issues {
                 .await
             }
             "clear_tool_text" => {
-                self.clear_tool_text(entries, args.confirm == Some(true))
+                self.clear_tool_text(entries, args.older_than, args.confirm == Some(true))
                     .await
             }
             other => Err(anyhow::anyhow!("Unknown issue_manage action {other}")),
@@ -2429,9 +2445,19 @@ impl Issues {
     /// `confirm` it changes nothing and returns what it would clear and leave, counts only.
     /// Entries a person or agent filed are refused, and so is their text on an app entry: an
     /// occurrence added with `issue_write` (empty `meta`, or a sent report's `consent_item`) is
-    /// left alone and counted in `left_alone`, the same rule as [`Self::writes_since`]. Nothing is deleted; occurrences keep their
-    /// pointers and hit counts, and causes derived from the cleared notes merge into one.
-    pub async fn clear_tool_text(&self, entries: &[i64], confirm: bool) -> Result<Value> {
+    /// left alone and counted in `left_alone`, the same rule as [`Self::writes_since`]. With
+    /// `older_than` (at most [`META_SINCE`]), notes without pointers written before it are
+    /// cleared too and counted in `older`: those predate pointers, so their empty `meta` says
+    /// nothing about who wrote them. Nothing is deleted; occurrences keep their pointers and
+    /// hit counts, and causes derived from the cleared notes merge into one.
+    pub async fn clear_tool_text(
+        &self,
+        entries: &[i64],
+        older_than: Option<i64>,
+        confirm: bool,
+    ) -> Result<Value> {
+        // 0 matches no note: without `older_than` only the app's own notes are cleared.
+        let older = older_than.unwrap_or(0).clamp(0, META_SINCE);
         // Only the confirmed run writes; the dry run reads without taking the write lock.
         let mut tx = if confirm {
             self.pool.begin_with("BEGIN IMMEDIATE").await?
@@ -2457,17 +2483,20 @@ impl Issues {
                     .bind(entry)
                     .fetch_one(&mut *tx)
                     .await?;
-            let (notes, left_alone): (i64, i64) = sqlx::query_as(
-                "SELECT COALESCE(SUM(meta<>'{}' AND json_extract(meta,'$.consent_item') IS NULL),0), COALESCE(SUM(NOT (meta<>'{}' AND json_extract(meta,'$.consent_item') IS NULL)),0)
-                 FROM occurrences WHERE entry_id=? AND note<>'' AND note<>?",
+            let (notes, old, left_alone): (i64, i64, i64) = sqlx::query_as(
+                "SELECT COALESCE(SUM((meta<>'{}' AND json_extract(meta,'$.consent_item') IS NULL)),0), COALESCE(SUM((meta='{}' AND created_at<?3)),0),
+                     COALESCE(SUM(NOT (meta<>'{}' AND json_extract(meta,'$.consent_item') IS NULL) AND NOT (meta='{}' AND created_at<?3)),0)
+                 FROM occurrences WHERE entry_id=?1 AND note<>'' AND note<>?2",
             )
             .bind(entry)
             .bind(TOOL_TEXT_REMOVED)
+            .bind(older)
             .fetch_one(&mut *tx)
             .await?;
-            found.push(
-                json!({"entry": entry, "detail": detail, "notes": notes, "left_alone": left_alone}),
-            );
+            found.push(json!({
+                "entry": entry, "detail": detail, "notes": notes, "older": old,
+                "left_alone": left_alone,
+            }));
         }
         if !refused.is_empty() {
             return Err(anyhow::anyhow!(
@@ -2482,13 +2511,15 @@ impl Issues {
                     .bind(entry)
                     .execute(&mut *tx)
                     .await?;
-                // Only the app's own notes: one a person or agent added stays as written.
+                // Only the app's own notes, and with `older_than` those older than pointers:
+                // a note a person or agent added since stays as written.
                 sqlx::query(
-                    "UPDATE occurrences SET note=? WHERE entry_id=? AND note<>''
-                     AND meta<>'{}' AND json_extract(meta,'$.consent_item') IS NULL",
+                    "UPDATE occurrences SET note=?2 WHERE entry_id=?1 AND note<>''
+                     AND ((meta<>'{}' AND json_extract(meta,'$.consent_item') IS NULL) OR (meta='{}' AND created_at<?3))",
                 )
-                .bind(TOOL_TEXT_REMOVED)
                 .bind(entry)
+                .bind(TOOL_TEXT_REMOVED)
+                .bind(older)
                 .execute(&mut *tx)
                 .await?;
             }
@@ -3937,6 +3968,81 @@ mod tests {
         assert!(
             notes.contains(&"Seen again after the upgrade"),
             "the confirmed run keeps a note a person or agent wrote"
+        );
+    }
+
+    /// Notes from before pointers existed have empty `meta` too: `older_than` clears them, and
+    /// only them. A note without pointers written since is a person's or agent's and stays,
+    /// with or without the argument; a time past [`META_SINCE`] is refused.
+    #[tokio::test]
+    async fn older_than_clears_notes_from_before_pointers_and_nothing_newer() {
+        let (_root, issues) = tracker().await;
+        let run = json!({"run_id": "r1"});
+        let entry = only_entry(
+            &issues
+                .file_detected(&detected("t: failed", "TOOL-TEXT-9c1e", &run), "s1", "u")
+                .await
+                .unwrap(),
+        );
+        // An old intake note: tool text stored before occurrences carried pointers.
+        issues
+            .occurrence(entry, "OLD-TOOL-TEXT-4b7a", "", "s2", "admin")
+            .await
+            .unwrap()
+            .unwrap();
+        sqlx::query("UPDATE occurrences SET created_at=? WHERE note='OLD-TOOL-TEXT-4b7a'")
+            .bind(META_SINCE - 3_600)
+            .execute(&issues.pool)
+            .await
+            .unwrap();
+        // A note an agent wrote after pointers existed.
+        issues
+            .occurrence(entry, "Seen again after the upgrade", "", "s3", "admin")
+            .await
+            .unwrap()
+            .unwrap();
+        let clear = |older_than: Option<i64>, confirm: bool| ManageArgs {
+            action: "clear_tool_text".to_owned(),
+            entries: Some(vec![entry]),
+            older_than,
+            confirm: Some(confirm),
+            ..ManageArgs::default()
+        };
+        assert!(check_manage(&clear(Some(META_SINCE + 1), false)).is_some());
+        assert!(check_manage(&clear(Some(0), false)).is_some());
+        assert!(check_manage(&clear(Some(META_SINCE), false)).is_none());
+        let notes = |read: &Value| -> Vec<String> {
+            read["occurrences"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|o| o["note"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        // Without the argument the old note is left alone, like the newer one.
+        let plain = issues.manage(&clear(None, false), "admin").await.unwrap();
+        assert_eq!(plain["entries"][0]["older"], 0);
+        assert_eq!(plain["entries"][0]["left_alone"], 2);
+        issues.manage(&clear(None, true), "admin").await.unwrap();
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert!(notes(&read).contains(&"OLD-TOOL-TEXT-4b7a".to_owned()));
+        assert!(notes(&read).contains(&"Seen again after the upgrade".to_owned()));
+        // With it the old note is counted apart and cleared; the newer one still stays.
+        let dry = issues
+            .manage(&clear(Some(META_SINCE), false), "admin")
+            .await
+            .unwrap();
+        assert_eq!(dry["entries"][0]["older"], 1);
+        assert_eq!(dry["entries"][0]["left_alone"], 1);
+        issues
+            .manage(&clear(Some(META_SINCE), true), "admin")
+            .await
+            .unwrap();
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert!(!format!("{read}").contains("OLD-TOOL-TEXT-4b7a"));
+        assert!(
+            notes(&read).contains(&"Seen again after the upgrade".to_owned()),
+            "a note written since pointers exist is never cleared"
         );
     }
 

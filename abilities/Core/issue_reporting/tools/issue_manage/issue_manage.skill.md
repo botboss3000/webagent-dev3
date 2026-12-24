@@ -47,8 +47,11 @@ Work the queue in this order, and write what you actually verified.
   behaviour (`expected`, only when the refusal already names the problem and next step).
 - `clear_tool_text` (`entries`) replaces tool output text that older intake rules kept in
   app-filed entries (detail and the occurrence notes the app wrote) with `[tool output removed]`;
-  notes people or agents added stay as written (`left_alone`). Run it first without `confirm`
-  to see the counts, then with `confirm: true`. It refuses entries a person
+  notes people or agents added stay as written (`left_alone`). Notes from before 2026-12-19
+  17:31 -0500 carry no pointers, so they count as left alone too unless you pass `older_than`
+  (a Unix time no later than 1797719495): notes without pointers written before it are cleared
+  and counted as `older`. Run it first without `confirm` to see the counts, then with
+  `confirm: true`. It refuses entries a person
   or agent filed, deletes nothing, and the cleared notes' causes merge into one. Only on the
   administrator's instruction.
 - `resolve` needs a `commit`. A resolved entry is never reopened: later occurrences file a

@@ -274,8 +274,12 @@ Older intake rules kept tool output text in some app-filed entries. `issue_manag
 `clear_tool_text` (`entries`; `Tracker::clear_tool_text`) replaces their detail and the
 occurrence notes the app wrote with `[tool output removed]` (`TOOL_TEXT_REMOVED`). A note a
 person or agent added with `issue_write` (an occurrence with empty `meta`, or a sent report's
-`consent_item`) stays as written. Without `confirm: true` it only returns the counts per entry
-(`detail`, `notes` it would clear, `left_alone`). It refuses any entry not filed by the app,
+`consent_item`) stays as written. Occurrences carry pointers only since release baab974a
+(2026-12-19 17:31:35 -0500, `META_SINCE`); every older note has empty `meta` whoever wrote it.
+`older_than` (a Unix time, refused past `META_SINCE`) also clears notes without pointers
+written before it; without it they are left alone. Without `confirm: true` it only returns the
+counts per entry (`detail`, `notes` it would clear, `older` it would clear because of
+`older_than`, `left_alone`). It refuses any entry not filed by the app,
 deletes no row and keeps every pointer and hit count; causes derived from the cleared notes
 merge into one, their counts summed. Copies outside the tracker (the hourly
 `state/db/issues-backup.db`, task inspection snapshots) are not touched. It runs only when an
