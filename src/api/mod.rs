@@ -706,6 +706,7 @@ pub(super) fn router(app: App) -> Router {
         .merge(user_api::router())
         .merge(webagent_push::router())
         .merge(agent_members::router())
+        .merge(issues_admin::script_errors_router())
         .merge(self::shared_chat::router())
         .merge(admin_api)
         // Dependency scan card: administrators only, 404 to everyone else.

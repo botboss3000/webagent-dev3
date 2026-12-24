@@ -64,6 +64,47 @@ window.WA_BG?.whenReady('bullet-grid', function (renderer) {
 
 window.addEventListener("error", () => window.__boot.reveal());
 window.addEventListener("unhandledrejection", () => window.__boot.reveal());
+// Script errors of the app's own files (docs/issue-reporting.md, "System failures"): only the
+// file path, line, column and a standard error name are kept, never the message, stack text,
+// page address or browser; the same file and type once, at most 5 per page load. They wait
+// here until the shell knows the person is signed in (web/shell/script-errors.js), and are
+// dropped when signed out. Other scripts (extensions, other sites) are ignored.
+(function () {
+  var TYPES = ["Error", "TypeError", "ReferenceError", "RangeError", "SyntaxError",
+    "URIError", "EvalError", "AggregateError", "DOMException"];
+  var held = [], seen = {}, count = 0, sink = null;
+  function fileOf(address) {
+    try {
+      var url = new URL(address, location.href);
+      if (url.origin !== location.origin) return null;
+      return /^\/web\/[A-Za-z0-9._\/-]{1,190}\.m?js$/.test(url.pathname) ? url.pathname : null;
+    } catch (e) { return null; }
+  }
+  function typeOf(error) {
+    var name = error && error.constructor && error.constructor.name;
+    return TYPES.indexOf(name) >= 0 ? name : "Error";
+  }
+  function add(file, line, column, type) {
+    if (!file || sink === false || count >= 5 || seen[file + "|" + type]) return;
+    seen[file + "|" + type] = true;
+    count += 1;
+    var report = {file: file, line: Math.max(0, line | 0), column: Math.max(0, column | 0), type: type};
+    if (sink) sink(report); else held.push(report);
+  }
+  window.addEventListener("error", function (event) {
+    add(fileOf(event.filename || ""), event.lineno, event.colno, typeOf(event.error));
+  });
+  window.addEventListener("unhandledrejection", function (event) {
+    var reason = event.reason, file = null, line = 0, column = 0;
+    var place = reason && reason.stack && String(reason.stack).match(/(https?:\/\/[^\s)]+?):(\d+):(\d+)/);
+    if (place) { file = fileOf(place[1]); line = +place[2]; column = +place[3]; }
+    add(file, line, column, reason instanceof Error ? typeOf(reason) : "rejection");
+  });
+  window.__scriptErrors = {
+    send: function (deliver) { sink = deliver; held.splice(0).forEach(deliver); },
+    drop: function () { sink = false; held.length = 0; },
+  };
+})();
 // Keep the browser backing surface opaque and equal to the active body palette.
 (function () {
   var root = document.documentElement;

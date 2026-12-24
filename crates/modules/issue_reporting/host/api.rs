@@ -593,3 +593,177 @@ mod tests {
         assert_eq!(entries(&app).await.len(), 1);
     }
 }
+
+/// Script errors a signed-in person's page reports (web/boot/boot.js, web/shell/script-errors.js;
+/// docs/issue-reporting.md, "System failures"). Nothing from the browser is trusted as text:
+/// the file must be one the running release serves, the type one of [`SCRIPT_ERROR_TYPES`].
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScriptError {
+    file: String,
+    line: u32,
+    column: u32,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+/// Standard JavaScript error names, and `rejection` for a promise rejected with a non-error.
+const SCRIPT_ERROR_TYPES: [&str; 10] = [
+    "Error",
+    "TypeError",
+    "ReferenceError",
+    "RangeError",
+    "SyntaxError",
+    "URIError",
+    "EvalError",
+    "AggregateError",
+    "DOMException",
+    "rejection",
+];
+/// Reports one account may send in an hour; the rest are dropped.
+const SCRIPT_ERRORS_PER_HOUR: u32 = 30;
+/// Largest body the route reads.
+const SCRIPT_ERROR_BODY_LIMIT: usize = 1024;
+static SCRIPT_ERROR_COUNTS: std::sync::Mutex<std::collections::BTreeMap<String, (u64, u32)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// `file` when it is exactly a file of the running release's `web/` folder, else None.
+fn served_script(web_root: &std::path::Path, file: &str) -> Option<String> {
+    let relative = file.strip_prefix("/web/")?;
+    let shaped = file.len() <= 200
+        && (relative.ends_with(".js") || relative.ends_with(".mjs"))
+        && relative
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+        && relative
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'));
+    (shaped && web_root.join(relative).is_file()).then(|| file.to_owned())
+}
+
+/// `kind` when it is a standard error name, else `Error`.
+fn script_error_type(kind: &str) -> &'static str {
+    SCRIPT_ERROR_TYPES
+        .iter()
+        .find(|known| **known == kind)
+        .copied()
+        .unwrap_or("Error")
+}
+
+/// Whether `account` may send one more report in clock hour `hour`.
+fn under_script_error_limit(
+    counts: &mut std::collections::BTreeMap<String, (u64, u32)>,
+    account: &str,
+    hour: u64,
+) -> bool {
+    let entry = counts.entry(account.to_owned()).or_insert((hour, 0));
+    if entry.0 != hour {
+        *entry = (hour, 0);
+    }
+    entry.1 = entry.1.saturating_add(1);
+    entry.1 <= SCRIPT_ERRORS_PER_HOUR
+}
+
+async fn script_error(
+    Extension(identity): Extension<Value>,
+    Json(report): Json<ScriptError>,
+) -> StatusCode {
+    use webagent_issue_reporting::system;
+    let Some(user) = identity["_user_id"].as_str() else {
+        return StatusCode::FORBIDDEN;
+    };
+    let owner = match identity["_role"].as_str() {
+        Some("guest") => return StatusCode::FORBIDDEN,
+        Some("administrator") => system::Owner::Administrator,
+        _ => system::Owner::Account {
+            account: user.to_owned(),
+            agent: None,
+        },
+    };
+    let hour = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() / 3_600);
+    let allowed = under_script_error_limit(
+        &mut SCRIPT_ERROR_COUNTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        user,
+        hour,
+    );
+    let web_root = webagent_webapp::pages::release_web_root();
+    // An unknown file (an extension, another site, made-up text) is dropped, not filed.
+    if let (true, Some(file)) = (allowed, served_script(&web_root, &report.file)) {
+        system::report(system::Report {
+            source: "a web page",
+            feature: "Web pages",
+            kind: "bug",
+            priority: "normal",
+            place: format!("script error at {file}"),
+            cause: script_error_type(&report.kind).to_owned(),
+            meta: serde_json::json!({"line": report.line, "column": report.column}),
+            owner,
+            // Like a log error: filed on its second sighting within seven days, so a one-off
+            // (a stale tab, a flaky extension) is not; the line and column tell apart two
+            // errors of one file.
+            open: webagent_issue_reporting::Open::ON_REPEAT,
+            sighting: format!("{}:{}", report.line, report.column),
+        });
+    }
+    StatusCode::NO_CONTENT
+}
+
+/// The signed-in route pages send script errors to (any account but a guest; CSRF applies).
+pub(crate) fn script_errors_router() -> Router<App> {
+    Router::new().route(
+        "/diagnostics/script-errors",
+        post(script_error).layer(axum::extract::DefaultBodyLimit::max(
+            SCRIPT_ERROR_BODY_LIMIT,
+        )),
+    )
+}
+
+#[cfg(test)]
+mod script_error_tests {
+    use super::*;
+
+    #[test]
+    /// Only a file the release serves is kept: not an unknown path, a path outside web/, a
+    /// non-script or free text.
+    fn only_served_scripts_are_kept() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("shell")).unwrap();
+        std::fs::write(root.path().join("shell/shell.js"), "").unwrap();
+        assert_eq!(
+            served_script(root.path(), "/web/shell/shell.js").as_deref(),
+            Some("/web/shell/shell.js")
+        );
+        for file in [
+            "/web/shell/missing.js",
+            "/web/../secret.js",
+            "/other/shell.js",
+            "/web/shell/shell.css",
+            "/web/a person's note.js",
+            "",
+        ] {
+            assert!(served_script(root.path(), file).is_none(), "{file}");
+        }
+    }
+
+    #[test]
+    /// A made-up type becomes Error; standard names and rejection stay.
+    fn only_standard_error_types_are_kept() {
+        assert_eq!(script_error_type("TypeError"), "TypeError");
+        assert_eq!(script_error_type("rejection"), "rejection");
+        assert_eq!(script_error_type("Card 4111 failed"), "Error");
+    }
+
+    #[test]
+    /// The 31st report of an hour is dropped; a new hour starts over.
+    fn reports_are_limited_per_account_and_hour() {
+        let mut counts = std::collections::BTreeMap::new();
+        assert!((0..30).all(|_| under_script_error_limit(&mut counts, "a", 7)));
+        assert!(!under_script_error_limit(&mut counts, "a", 7));
+        assert!(under_script_error_limit(&mut counts, "b", 7));
+        assert!(under_script_error_limit(&mut counts, "a", 8));
+    }
+}

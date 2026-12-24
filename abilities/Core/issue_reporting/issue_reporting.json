@@ -1,7 +1,7 @@
 {
   "display_name": "Issue Reporting",
   "kind": "ability",
-  "description": "Record a bug, an improvement or a friction in the installation's shared issue tracker, and (as an administrator) search, resolve, merge and curate what is stored there. For anyone but an administrator in their own chat, each report the agent writes waits for the person's Send and then carries their account name. Turning it on for an agent you own also counts the app's failures in your work (failed runs, server errors, error log lines) in that tracker: no message text, files, names or account is recorded, only where it failed and how often. Turning it off stops the counting at once.",
+  "description": "Record a bug, an improvement or a friction in the installation's shared issue tracker, and (as an administrator) search, resolve, merge and curate what is stored there. For anyone but an administrator in their own chat, each report the agent writes waits for the person's Send and then carries their account name. Turning it on for an agent you own also counts the app's failures in your work (failed runs, server errors, error log lines, script errors in the app's pages) in that tracker: no message text, files, names or account is recorded, only where it failed and how often. Turning it off stops the counting at once.",
   "icon": "circle-alert",
   "color": "#7aa2f7",
   "order": 17,

@@ -6,6 +6,7 @@
 // ported back one at a time, so nothing mounts into #page-body by itself.
 
 import { icon } from '../components/icon/icon.js';
+import { reportScriptErrors } from './script-errors.js';
 import { loadAgentSidebar, syncAgentSidebar, agentRows, filterButton, wireAgentSidebar } from './agent-sidebar.js';
 import { agentColor, agentInitial } from '../components/agent-avatar/agent-avatar.js';
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
@@ -1022,6 +1023,7 @@ async function boot() {
   const chatShellConfig = loadChatShellConfig();
   const agentsLoad = signedOut ? null : loadAgents();
   state.me = await loadMe();
+  void reportScriptErrors(signedOut ? null : state.me);
   installLayoutDebug(state.me?.user);
   syncTimeZone(state.me);
   // Notifications on this device (web/push/device.js): kept current for a person, paused for a guest.

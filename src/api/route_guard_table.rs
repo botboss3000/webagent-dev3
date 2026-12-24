@@ -311,6 +311,7 @@ POST /api/v3/core/vault/{sid}/{name}
 POST /api/v3/core/webhooks/{id}/token
 POST /api/v3/core/webhooks/{id}/token/show
 POST /api/v3/diagnostics/background/events
+POST /api/v3/diagnostics/script-errors
 POST /api/v3/diagnostics/ui-trace/events
 POST /api/v3/embed/authorize
 POST /api/v3/feedback

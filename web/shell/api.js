@@ -8,7 +8,7 @@ let token = null;
 window.addEventListener('v3-csrf-changed', (event) => { token = Promise.resolve(event.detail.token); });
 
 // The CSRF token, read once and kept only when the read returned one.
-async function csrf() {
+export async function csrf() {
   if (!token) {
     const read = fetch('/api/v3/auth/me', { credentials: 'same-origin', cache: 'no-store' })
       .then((response) => (response.ok ? response.json() : {}))

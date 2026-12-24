@@ -105,6 +105,12 @@ pub(super) fn write_call<'a>(call: Call<'a>, run: &'a Value) -> Result<Call<'a>>
         ..call
     })
 }
+/// Whether the conversation is private to the person whose webhook store it uses: only then
+/// may the webhook tools run, so someone acting in another person's store (a shared chat's
+/// participant) never reaches that person's webhooks, whatever approvals they grant themselves.
+fn owner_private(actor: &str, store_user: &str) -> bool {
+    !actor.is_empty() && actor == store_user
+}
 /// Registers, lists, revokes or reads the actor's private webhooks.
 pub async fn execute(
     host: &dyn NativeHost,
@@ -115,7 +121,7 @@ pub async fn execute(
 ) -> Result<Value> {
     let run = host.authorize(call, name, args, &cancel).await?;
     let store = host.store();
-    if host.actor() != store.current_user_id() {
+    if !owner_private(host.actor(), store.current_user_id()) {
         return Err(anyhow!(
             "Use an owner-private conversation for webhook records"
         ));

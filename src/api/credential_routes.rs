@@ -234,6 +234,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/issues/manage"),
     none("/api/v3/admin/issues/write"),
     none("/api/v3/admin/issues/{id}"),
+    // A signed-in page's own script errors; not for widgets or agent browsers.
+    none("/api/v3/diagnostics/script-errors"),
     none("/api/v3/admin/models/catalog/history"),
     none("/api/v3/admin/models/catalog/local-models"),
     none("/api/v3/admin/models/catalog/preview"),
