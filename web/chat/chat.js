@@ -480,14 +480,24 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   if (window.requestIdleCallback) requestIdleCallback(prefetchShelf, { timeout: 5000 });
   else setTimeout(prefetchShelf, 2000);
   if (!transport) watchConfig(host, { mount, agent, configAgent, profile, signal, transport, current: () => row || (host.dataset.session ? { id: host.dataset.session } : null) });
+  // The app's own colours follow this chat (shell/app-palette.js), but not a corner chat, a preview
+  // or a website widget. A mount still looking for its session waits: that may be another agent's.
+  // One told to open none (a phone's hidden column) is not the open chat and says nothing.
+  const announceColours = () => {
+    if (transport || host.dataset.chatSecondary || host.dataset.chatPreview || host.dataset.chatMount !== identity) return;
+    document.dispatchEvent(new CustomEvent('chat:look-applied', { detail: { agent: configAgent, config } }));
+  };
+  if (opening) announceColours();
   if (opening) void attach(opening);
   else if (transport?.connect !== false && !skipOpenSession) void requestedSession(!transport).then((session) => {
     if (session?.unavailable) {
       void import('../shell/open-chat.js').then(({ showUnavailable }) => showUnavailable(host));
+      announceColours();
     } else if (session?.agent_id && session.agent_id !== agentId) {
       // Another agent's session: that agent's own name and avatar are read for its chat.
       void mountChat(host, mount, session.agent_id, transport, session);
     } else {
+      announceColours();
       attach(session);
     }
   });

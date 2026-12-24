@@ -64,10 +64,14 @@
 [data-theme-mode="dark"] {
   /* Native controls (scrollbars, select lists, form fields) follow the theme. */
   color-scheme: dark;
-  /* Base colours — dark theme */
-  --bg-0: #0d0d0d;
-  --fg-1: #ffffff;
-  --brand: #ffffff;
+  /* Base colours — dark theme. The --own-* values stay readable where the open chat's colours
+     replace the bases (shell/app-palette.js). */
+  --own-bg-0: #0d0d0d;
+  --own-ink: #ffffff;
+  --own-ink-rgb: 255, 255, 255;
+  --bg-0: var(--own-bg-0);
+  --fg-1: var(--own-ink);
+  --brand: var(--own-ink);
 
   /* Mix strengths (oklab). Raised surfaces lift toward white; tints and borders move
      toward the text colour; muted text moves toward the page. */
@@ -125,9 +129,12 @@ body.light-mode,
 [data-theme-mode="light"] {
   color-scheme: light;
   /* Base colours — light theme */
-  --bg-0: #f5f5f5;
-  --fg-1: #000000;
-  --brand: #000000;
+  --own-bg-0: #f5f5f5;
+  --own-ink: #000000;
+  --own-ink-rgb: 0, 0, 0;
+  --bg-0: var(--own-bg-0);
+  --fg-1: var(--own-ink);
+  --brand: var(--own-ink);
 
   --palette-lift: 80%;
   --palette-tint: 4%;
@@ -172,11 +179,13 @@ body.light-mode,
 }
 
 /* PALETTE: computed colours. Declared on :root, body (where the light theme sets its bases)
-   and every [data-palette] scope, so each recomputes from its own base colours. */
+   and every [data-palette] scope, so each recomputes from its own base colours. A chat mount is
+   one too while the app wears a chat's colours (below). */
 :root,
 body,
 [data-palette],
-[data-theme-mode] {
+[data-theme-mode],
+:where([data-app-palette]) [data-chat-mount] {
   --bg-elev: color-mix(in oklab, var(--bg-0), white var(--palette-lift));
   --bg-tint: color-mix(in oklab, var(--bg-0), var(--fg-1) var(--palette-tint));
   --border: color-mix(in oklab, var(--bg-0), var(--fg-1) var(--palette-border));
@@ -195,6 +204,8 @@ body,
   --brand-strong: color-mix(in oklab, var(--brand), var(--bg-0) var(--palette-brand-strong));
   --accent: var(--brand);
   --accent-hover: var(--brand-strong);
+  /* Text and icons on an accent fill. */
+  --on-accent: var(--bg-0);
   --accent-soft: color-mix(in oklab, var(--brand) var(--palette-accent-soft), transparent);
   --accent-mid: color-mix(in oklab, var(--brand) var(--palette-accent-mid), transparent);
   --accent-line: color-mix(in oklab, var(--brand) var(--palette-accent-line), transparent);
@@ -203,6 +214,16 @@ body,
   --user-bubble-border: var(--border);
   --agent-bubble-border: var(--border);
   --chat-pill-border: var(--border);
+}
+
+/* The app wears the open chat's colours (shell/app-palette.js sets the bases on <body>). Every chat
+   on the page keeps its own look, computed from the app's plain bases as on a website. */
+:where([data-app-palette]) [data-chat-mount]:where(:not([data-palette])) {
+  --bg-0: var(--own-bg-0);
+  --fg-1: var(--own-ink);
+  --brand: var(--own-ink);
+  --brand-rgb: var(--own-ink-rgb);
+  color: var(--fg-1);
 }
 
 /* Base page: palette-driven glow over the base surface, same as the current app. */

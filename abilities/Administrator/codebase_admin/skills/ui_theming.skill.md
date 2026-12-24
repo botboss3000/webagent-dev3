@@ -32,6 +32,13 @@ pair; there are no preset themes such as Ocean/Amber).
 3. **A new theme-sensitive colour goes in the PALETTE block of BOTH theme blocks** (+ `-rgb` triple if alpha needed) — never sprinkled through feature code.
 4. **Verify before pushing:** toggle `body.light-mode` and confirm legibility in both modes.
 
+### The app wears the open chat's colours
+
+The base colours on `<body>` follow the agent open in the chat panel (`web/shell/app-palette.js`,
+`docs/web-chat-config.md` "The app follows the chat"), so any hue can sit behind a page, not only
+grey. Use tokens for every colour, and `--on-accent` for text or icons on an accent or brand fill
+(never `#fff` or `--bg-0`). Check a coloured agent as well as the default one.
+
 ### Backgrounds are boot-only
 
 Backgrounds live under `web/boot/background/` (`_engine/` plus `aurora`,

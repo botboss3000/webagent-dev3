@@ -79,7 +79,7 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.agent-look .look-stat.is-accent { background: var(--accent); color: var(--bg-0); }
+.agent-look .look-stat.is-accent { background: var(--accent); color: var(--on-accent); }
 .agent-look .look-stat.is-warning { background: var(--warning-soft); color: var(--warning); }
 .agent-look .look-stat.is-danger { background: var(--danger-soft); color: var(--danger); }
 .agent-look .look-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

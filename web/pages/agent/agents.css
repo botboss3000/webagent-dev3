@@ -138,7 +138,7 @@ body {
 .agent-select-box:hover { border-color: var(--brand); }
 .agent-select-box > svg { width: 13px; height: 13px; pointer-events: none; }
 .agent-row.selected .agent-select-box {
-  background: var(--brand); border-color: var(--brand); color: #fff;
+  background: var(--brand); border-color: var(--brand); color: var(--on-accent);
 }
 .agent-row.selected .agent-card { border-color: var(--brand); }
 
@@ -3893,7 +3893,7 @@ body.light-mode .agent-card-mock .agent-card-name {
   height: 40px;
   flex-shrink: 0;
   background: var(--brand);
-  color: var(--bg-0);
+  color: var(--on-accent);
   border: none;
   border-radius: 10px;
   cursor: pointer;
@@ -3955,7 +3955,7 @@ body.light-mode .agent-card-mock .agent-card-name {
 }
 .agent-create-registration-actions .agent-create-registration-open {
   border-color: var(--brand);
-  color: var(--bg-0);
+  color: var(--on-accent);
   background: var(--brand);
 }
 
@@ -3991,8 +3991,8 @@ body.light-mode .agent-card-mock .agent-card-name {
 }
 .agent-mock-type-seg-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
 .agent-mock-type-seg-btn:hover { color: var(--fg-1); background: rgba(var(--brand-rgb), 0.08); }
-.agent-mock-type-seg-btn.active { color: var(--bg-0); background: var(--brand); }
-.agent-mock-type-seg-btn.active:hover { color: var(--bg-0); filter: brightness(1.05); }
+.agent-mock-type-seg-btn.active { color: var(--on-accent); background: var(--brand); }
+.agent-mock-type-seg-btn.active:hover { color: var(--on-accent); filter: brightness(1.05); }
 
 /* Small "Claude Code" tag on the open card's name row. */
 .agent-card-claude-tag {
@@ -4043,7 +4043,7 @@ body.light-mode .agent-card-mock .agent-card-name {
   gap: 6px;
   font-size: 12px;
   font-weight: 600;
-  color: #fff;
+  color: var(--on-accent);
   background: var(--accent);
   border: none;
   border-radius: 8px;

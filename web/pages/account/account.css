@@ -113,7 +113,7 @@
 .account-btn-primary {
     background: var(--brand);
     border-color: var(--brand);
-    color: var(--bg-0);
+    color: var(--on-accent);
     font-weight: 700;
   }
 .account-btn-primary:hover {
@@ -168,7 +168,7 @@ body.light-mode .account-btn:hover {
 body.light-mode .account-btn-primary {
     background: var(--brand);
     border-color: var(--brand);
-    color: var(--bg-0);
+    color: var(--on-accent);
   }
 body.light-mode .account-status { color: var(--fg-2); }
 /* Linked browsers: rows wrap so the buttons drop below the text on phones. */

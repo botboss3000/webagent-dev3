@@ -12,6 +12,7 @@ import { agentColor, agentInitial } from '../components/agent-avatar/agent-avata
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
 import { answerBack, consumeBack, installEscapeClose, pushBackHandler } from './history-back.js';
 import { legacyRoute, startHash } from './legacy-url.js';
+import { installAppPalette } from './app-palette.js';
 import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
@@ -784,6 +785,7 @@ async function boot() {
   // Fetch the style recipes before any surface mounts, so a recipe never lands a frame late.
   void loadSharedStyles();
   applyTheme();
+  installAppPalette();
   applyCollapse();
   void readSystemBarColour();
 

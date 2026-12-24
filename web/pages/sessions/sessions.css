@@ -497,7 +497,7 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
 .sessions-check-cell.checked {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 /* ── Child rows (spawns / optimizer Closer) — indented under their parent ── */

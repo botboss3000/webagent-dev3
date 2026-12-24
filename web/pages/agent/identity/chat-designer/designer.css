@@ -352,7 +352,7 @@ body.light-mode .cd-pop { color-scheme: light; }
 /* A chip that only names a stored control stands as the pressable ones do. */
 .cd-content .cd-chip.is-stored { display: inline-flex; align-items: center; }
 .cd-empty { font-size: 11px; color: var(--fg-3); }
-.cd-new { margin-left: 6px; padding: 0 5px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-fg, #fff); font-size: 10px; }
+.cd-new { margin-left: 6px; padding: 0 5px; border-radius: var(--r-pill); background: var(--accent); color: var(--on-accent); font-size: 10px; }
 .cd-warehouse { position: sticky; top: 8px; display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-md, 12px); background: var(--bg-elev); }
 .cd-warehouse-toggle { padding: 0; border: 0; background: none; color: var(--fg-1); font: inherit; font-size: 13px; font-weight: 650; text-align: left; pointer-events: none; -webkit-tap-highlight-color: transparent; }
 .cd-warehouse-body { display: grid; gap: 10px; }

@@ -510,7 +510,7 @@ button, input, select, textarea {font:inherit}
 #agent-models-page .ac-model-table .ac-model-cfg-control {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #agent-models-page .ac-model-table input {min-width:210px;background:var(--bg-1);color:var(--fg-1);border:var(--border-width) solid var(--border);border-radius:var(--r-sm);padding:8px}
 #agent-models-page .ac-model-table button {background:var(--bg-1);color:var(--fg-1);border:var(--border-width) solid var(--border);border-radius:var(--r-sm);padding:8px 12px;cursor:pointer}
-#agent-models-page .ac-model-table .ac-btn-primary {background:var(--accent);color:var(--bg-0)}
+#agent-models-page .ac-model-table .ac-btn-primary {background:var(--accent);color:var(--on-accent)}
 #agent-models-page a {color:var(--accent)}
 #device:empty {display:none}
 #rules label {display:flex;justify-content:space-between;gap:10px;margin:8px 0}

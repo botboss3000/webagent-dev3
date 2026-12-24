@@ -23,6 +23,6 @@
 .cpp-option-hint { flex: 1 0 100%; font-size: 11px; color: var(--fg-3); padding-left: 22px; }
 .cpp-buttons { display: flex; gap: 8px; }
 .cpp-buttons > .action-button { flex: 1 1 0; }
-.cpp-save:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-fg, #fff); }
+.cpp-save:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
 .cpp-control > .ctl-select { width: 100%; box-sizing: border-box; }

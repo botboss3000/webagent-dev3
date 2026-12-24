@@ -20,4 +20,5 @@ The WebAgent UI. It stands alone: nothing in `web/` loads files from the retired
   `--fg-1`, `--brand`) and mix strengths; every other surface, border, text and accent
   colour is computed from them. Only the status hues and shadow ink are fixed. Use the
   tokens, never a hex value. An element with `data-palette` that sets its own base
-  colours recomputes the whole palette inside it.
+  colours recomputes the whole palette inside it. `shell/app-palette.js` sets the bases on
+  `<body>` from the open chat's look; text on an accent fill is `--on-accent`.

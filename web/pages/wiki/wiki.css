@@ -432,7 +432,7 @@
 .wiki-btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--bg-0);
+  color: var(--on-accent);
   font-weight: 600;
 }
 .wiki-btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
@@ -454,7 +454,7 @@
   justify-content: center;
   border: none;
   background: var(--accent);
-  color: var(--bg-0);
+  color: var(--on-accent);
   cursor: pointer;
   box-shadow: var(--shadow-lg);
   z-index: 30;

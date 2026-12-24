@@ -91,6 +91,20 @@ radius. The
 widget keeps the plain frame but now has a 33 px clipped corner radius, so its content is clipped to rounded corners; the widget window still shows through the transparent surround. Agents override any of these per layout
 (Chat configurator frame rows; overlay keys `frame.<layer>.surface.*` and
 `frame.<layer>.surround.background` / `.clip`).
+**The app follows the chat.** The sidebar, cards, pages and highlights take the colours of the
+agent open in the chat panel (the desktop column, or the phone's chat page). When a chat finishes
+painting, `web/chat/chat.js` announces its resolved `chat-shell.json` (`chat:look-applied`) and
+`web/shell/app-palette.js` writes the palette's base colours onto `<body>`: the panel colour
+(sidebar and cards) is `appearance.theme.base`, else `theme.colour`, else the card's `surface.fill`;
+the page is one lightness step below it; the accent is `appearance.theme.accent`, else
+`theme.brand`, moved toward the text colour when it would not read on the page (contrast below 3).
+Text is black or white, whichever reads better. A tone name or null leaves the app's own value for
+that theme, so `shared_default` shows what the app files say. Borders' width, shadows, corners,
+fonts and images are not taken over. Corner chats, previews and website widgets never change the
+app, and every chat on the page keeps its own look: its mount recomputes the palette from the app's
+plain bases (`web/shell/tokens.css`). The last colours are remembered per browser so a reload opens
+in them.
+
 The header and the composer sit on the card absolutely, so they would ignore its padding. The
 card therefore publishes one value, `--card-inset` (`setCardInset` in `appearance.js`): the larger
 of its `padding_px` and the reach of an inward outline (negative `offset_px`: the outline's width plus

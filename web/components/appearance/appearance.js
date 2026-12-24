@@ -418,7 +418,9 @@ const surrounds = new WeakMap();
 function paintSurround(host, surround) {
   surrounds.set(host, surround);
   host.dataset.frameSurround = '';
-  host.style.backgroundColor = colour(surround.background) || '';
+  // `page` is the app's page, which may follow the chat's colours while the mount keeps its own tokens.
+  const background = colour(surround.background);
+  host.style.backgroundColor = background === 'var(--bg-0)' ? 'var(--app-page, var(--bg-0))' : background || '';
   if (surround.clip === true) host.dataset.frameClip = '';
   else delete host.dataset.frameClip;
 }
