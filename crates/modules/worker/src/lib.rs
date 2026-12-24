@@ -750,7 +750,9 @@ async fn protocol(roots: &files::Roots, output: Value) -> Value {
     .await;
     match admitted {
         Ok(Ok(true)) => json!({"status":"success","output":output}),
-        Ok(Ok(false)) => json!({"status":"failed","output":"execution disabled"}),
+        Ok(Ok(false)) => {
+            json!({"status":"failed","error_kind":"execution_disabled","output":"execution disabled"})
+        }
         Ok(Err(error)) => json!({"status":"failed","output":error.to_string()}),
         Err(_) => json!({"status":"failed","output":"Protocol admission failed"}),
     }
@@ -1188,7 +1190,7 @@ mod tests {
         let disabled = call(&fixture.socket, request).await;
         assert_eq!(
             disabled["result"],
-            json!({"status":"failed","output":"execution disabled"})
+            json!({"status":"failed","error_kind":"execution_disabled","output":"execution disabled"})
         );
     }
 

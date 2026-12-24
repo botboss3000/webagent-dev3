@@ -9,10 +9,14 @@ function makeServer() {
   const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://localhost');
     if(url.pathname==='/api/v3/auth/me'){res.setHeader('content-type','application/json');res.end(JSON.stringify({is_admin:true,csrf_token:'fixture'}));return;}
-    if(url.pathname==='/admin/performance'){
+    if(url.pathname==='/api/v3/admin/performance'){
       const days=Number(url.searchParams.get('window_days')||30);
       res.setHeader('content-type','application/json');
-      res.end(JSON.stringify({window_days:days,totals:{},problems:{},tests:{},builders:[],auditors:[],audits:[],summary:null}));
+      res.end(JSON.stringify({window_days:days,totals:{},problems:{},tests:{},builders:[],auditors:[],audits:[],summary:null,
+        auto_plus:{would_move_up:4,error_triggers:2,near_repeats:1,ended_by_success:2,ended_early:1,ended_by_call_limit:1,ended_untried:1,would_stop:1,dropped:0,
+          tools:[{name:'shell',count:3},{name:'python',count:1}],classes:[{name:'rustc:E0308',count:2},{name:'',count:2}],
+          rows:[{kind:'would_move_up',trigger:'error',outcome:'near',count:1,average_calls:0,within_one_call:1},
+            {kind:'would_end',trigger:'step',outcome:'step_succeeded',count:2,average_calls:3,within_one_call:1}]}}));
       return;
     }
     if(url.pathname==='/fixture'){
@@ -45,6 +49,18 @@ try{
     await page.waitForFunction(()=>document.querySelector('.pt-window')!==null);
     assert.equal(await page.locator('.pt-window').inputValue(),'30');
     assert.deepEqual(errors,[]);
+    // Auto-plus: tiles with their shares, the measurement rows and the triggering tools.
+    const plus=page.locator('.pt-section',{has:page.locator('.pt-title',{hasText:'Auto-plus'})});
+    await plus.waitFor();
+    const tile=(label)=>plus.locator('.pt-tile',{has:page.locator('.pt-tile-label',{hasText:label})});
+    assert.equal(await tile('Would move up').locator('.pt-tile-value').textContent(),'4');
+    assert.match(await tile('Near repeats').getAttribute('title'),/^50% of error triggers/);
+    assert.match(await tile('Ended early').getAttribute('title'),/^25% of moves/);
+    assert.match(await tile('Step not tried again').getAttribute('title'),/^25% of moves: the calls went to other work/);
+    const text=await plus.textContent();
+    assert.match(text,/would move up/);
+    assert.match(text,/rustc:E0308/);
+    assert.equal(await plus.locator('table').nth(2).locator('tr').count(),2,'empty classes are left out');
     await context.close();
   }
   // A stored valid window is selected on mount.

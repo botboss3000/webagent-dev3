@@ -80,6 +80,8 @@ pub fn plane_for(key: &str) -> Plane {
         || key.starts_with("receipt:shared_help:")
         || key.starts_with("receipt:participation:")
         || key.starts_with("session_mode:")
+        // A chat's Auto-plus counts and moves (docs/auto-plus.md), beside its mode.
+        || key.starts_with("auto_plus:")
         || key.starts_with("session_checkpoint:")
         || key.starts_with("session_stopped:")
         || key.starts_with("session_chat_controls:")
@@ -192,6 +194,13 @@ impl<'a> Planes<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chat's Auto-plus record belongs to the conversation's owner, beside its mode.
+    #[test]
+    fn auto_plus_records_are_user_owned() {
+        assert_eq!(plane_for("auto_plus:s"), Plane::User);
+        assert_eq!(plane_for("session_mode:s"), Plane::User);
+    }
 
     /// Fold requests, compaction panels and panel notes belong to the conversation's owner.
     #[test]

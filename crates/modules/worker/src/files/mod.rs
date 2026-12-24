@@ -256,12 +256,15 @@ pub(crate) fn admit<'a>(
     let lock = File::open(roots.control.join("dispatch.lock"))?;
     flock(&lock, FlockOperation::LockExclusive)?;
     if std::fs::read_to_string(roots.control.join("shutoff"))?.trim() != "0" {
-        return Err(rejected("execution disabled"));
+        return Err(rejected_kind("execution_disabled", "execution disabled"));
     }
+    // The workspace is the app's, never the model's argument: its problems have their own
+    // kind, so they are not counted as the agent's mistakes (docs/auto-plus.md).
     let workspace = request
         .get("workspace")
-        .ok_or_else(|| rejected("'workspace'"))?;
-    let base = workspace_path(roots, workspace)?;
+        .ok_or_else(|| rejected_kind("workspace_missing", "'workspace'"))?;
+    let base = workspace_path(roots, workspace)
+        .map_err(|failure| rejected_kind("workspace_missing", &failure.to_string()))?;
     let name = request["name"].as_str().unwrap_or_default();
     // An absent argument object is an empty one.
     let args = request.get("arguments").unwrap_or(&EMPTY_OBJECT);

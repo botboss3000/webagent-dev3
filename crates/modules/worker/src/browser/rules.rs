@@ -2,6 +2,7 @@
 //! before any browser effect: ported rule for rule (and message for message) from the
 //! Python Browser Control adapter.
 use super::url::{parse_qsl, urlencode, urlsplit, urlunsplit, Invalid};
+use super::SITE_NOT_ALLOWED;
 use super::{now, Fault, KEYS, MAX_READ_OFFSET, MAX_SCROLL, MAX_SITE_COOKIES, MAX_STEPS};
 use super::{COLOR_SCHEMES, REDUCED_MOTION, VIEWPORTS};
 use serde_json::{Map, Value};
@@ -534,14 +535,18 @@ pub fn validate_url(url: &Value, scope: &Scope<'_>, origin: &str) -> Result<Stri
         return Err(internal());
     }
     if host_matches(host, &sites.block) {
-        return Err(Fault::rejected(format!(
-            "This agent's site policy blocks {host}"
-        )));
+        return Err(Fault::refused(
+            SITE_NOT_ALLOWED,
+            format!("This agent's site policy blocks {host}"),
+        ));
     }
     // Only the agent's saved sites and sites approved for this conversation open; an empty
     // list opens nothing, the app's own address included.
     if !host_matches(host, &sites.allow) {
-        return Err(Fault::rejected(not_allowed(host, &sites.allow)));
+        return Err(Fault::refused(
+            SITE_NOT_ALLOWED,
+            not_allowed(host, &sites.allow),
+        ));
     }
     // The app opens only signed in, where its page rules apply; signed out it would offer
     // its sign-in page to whatever credentials the agent can type.

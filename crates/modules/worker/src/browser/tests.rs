@@ -5,7 +5,7 @@ use super::rules::{
 };
 use super::service::{read_artifact, Limits, Service};
 use super::webdriver::{Driver, Factory, Fut, Launch};
-use super::{scripts, Fault, Settings};
+use super::{scripts, Fault, Settings, PAGE_UNREACHABLE, SITE_NOT_ALLOWED};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -1169,8 +1169,16 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
         ("https://dev.webagent.live/app", "no allowed sites"),
     ] {
         let result = validate_url(&json!(url), &Scope::SignedOut { sites: &sites }, ORIGIN);
+        // A site outside the policy has a kind of its own: retrying never opens it.
+        let site = matches!(reason, "blocks" | "no allowed sites");
         assert!(
-            matches!(&result, Err(Fault::Rejected(message)) if message.contains(reason)),
+            match &result {
+                Err(Fault::Rejected(message)) => !site && message.contains(reason),
+                Err(Fault::Refused { kind, message }) => {
+                    site && *kind == SITE_NOT_ALLOWED && message.contains(reason)
+                }
+                _ => false,
+            },
             "{url} {result:?}"
         );
     }
@@ -1185,7 +1193,8 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
     );
     assert!(matches!(
         validate_url(&json!("https://other.test/"), &scope, ORIGIN),
-        Err(Fault::Rejected(message)) if message.contains("may only open: example.com")
+        Err(Fault::Refused { kind, message })
+            if kind == SITE_NOT_ALLOWED && message.contains("may only open: example.com")
     ));
     let bad = f.signed_out(json!({"sites":{"allow":["Bad Host"],"block":[]}}));
     assert!(validate_trusted(&f.base, &bad).is_err());
@@ -1221,6 +1230,13 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
         .await;
     assert!(
         output(&blocked).contains("Blocked: refused.test"),
+        "{blocked}"
+    );
+    assert_eq!(blocked["error_kind"], PAGE_UNREACHABLE, "{blocked}");
+    // Only the kind is new: status and text read to the model as before Auto-plus A.
+    assert_eq!(blocked["status"], "error", "{blocked}");
+    assert!(
+        output(&blocked).starts_with("Private browser request rejected: Blocked: refused.test"),
         "{blocked}"
     );
     let read = f

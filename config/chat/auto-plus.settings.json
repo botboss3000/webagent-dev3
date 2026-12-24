@@ -1,0 +1,202 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults. Auto-plus is described in docs/auto-plus.md.",
+  "settings": [
+    {
+      "id": "chat.auto_plus.step_failures",
+      "description": "How many counted failures of the same step (the same command, file or call) within one chat move it up to Auto-plus.",
+      "type": "integer",
+      "pointer": "/step_failures",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "move up only after four failures of the same step",
+        "react sooner to a step that keeps failing"
+      ],
+      "areas": [
+        "models",
+        "auto_plus",
+        "reliability"
+      ],
+      "unit": "failures",
+      "min": 2,
+      "max": 10,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.auto_plus.error_repeats",
+      "description": "How many times the same error must come back, within repeat_calls model calls of its first failure, to move the chat up to Auto-plus.",
+      "type": "integer",
+      "pointer": "/error_repeats",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "move up only when an error comes back three times",
+        "react to the second repeat of an error"
+      ],
+      "areas": [
+        "models",
+        "auto_plus",
+        "reliability"
+      ],
+      "unit": "repeats",
+      "min": 2,
+      "max": 10,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.auto_plus.repeat_calls",
+      "description": "Model calls after an error's first failure within which a repeat of that error still counts; later, counting that error starts again.",
+      "type": "integer",
+      "pointer": "/repeat_calls",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "only count an error that comes back within ten calls",
+        "count repeats over a longer stretch"
+      ],
+      "areas": [
+        "models",
+        "auto_plus",
+        "reliability"
+      ],
+      "unit": "model calls",
+      "min": 2,
+      "max": 200,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.auto_plus.cross_step_calls",
+      "description": "Model calls after an error's first failure within which the same error from a different step still counts as a repeat; later, counting that error starts again.",
+      "type": "integer",
+      "pointer": "/cross_step_calls",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "count the same error on another step only in the very next call",
+        "allow a cross-step repeat a few calls later"
+      ],
+      "areas": [
+        "models",
+        "auto_plus",
+        "reliability"
+      ],
+      "unit": "model calls",
+      "min": 1,
+      "max": 200,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.auto_plus.max_calls",
+      "description": "Model calls on Auto-plus after which the chat goes back to Auto even if the failing step has not succeeded.",
+      "type": "integer",
+      "pointer": "/max_calls",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "stay on the stronger model for at most five calls",
+        "give Auto-plus more calls before going back"
+      ],
+      "areas": [
+        "models",
+        "auto_plus",
+        "reliability"
+      ],
+      "unit": "model calls",
+      "min": 1,
+      "max": 50,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.auto_plus.max_idle_minutes",
+      "description": "Minutes without a model call after which the chat goes back to Auto; also how long failure counts and a waiting move last after their latest failure.",
+      "type": "integer",
+      "pointer": "/max_idle_minutes",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "forget failures after half an hour",
+        "keep counts for two hours"
+      ],
+      "areas": [
+        "models",
+        "auto_plus",
+        "reliability"
+      ],
+      "unit": "minutes",
+      "min": 5,
+      "max": 1440,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.auto_plus.moves_per_task",
+      "description": "Moves up per task (one typed request and the work it starts); after that the agent stops and reports. 0 turns Auto-plus off for the whole app.",
+      "type": "integer",
+      "pointer": "/moves_per_task",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow only one move up per request",
+        "turn Auto-plus off everywhere"
+      ],
+      "areas": [
+        "models",
+        "auto_plus",
+        "reliability"
+      ],
+      "unit": "moves",
+      "min": 0,
+      "max": 5,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.auto_plus.moves_per_hour",
+      "description": "Moves up per chat in any 60 minutes, whatever the task.",
+      "type": "integer",
+      "pointer": "/moves_per_hour",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "at most two moves an hour in a chat",
+        "allow more moves per hour"
+      ],
+      "areas": [
+        "models",
+        "auto_plus",
+        "reliability"
+      ],
+      "unit": "moves",
+      "min": 1,
+      "max": 20,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.auto_plus.shadow",
+      "description": "Count failures and record when a chat would have moved up, without moving it, where the agent has no Auto-plus model (Release A measures only).",
+      "type": "boolean",
+      "pointer": "/shadow",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "stop recording would-be moves",
+        "measure Auto-plus without using it"
+      ],
+      "areas": [
+        "models",
+        "auto_plus",
+        "reliability"
+      ]
+    }
+  ],
+  "excluded": {
+    "/schema_version": "File format version; not a setting."
+  }
+}

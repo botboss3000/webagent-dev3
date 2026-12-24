@@ -223,6 +223,33 @@ export async function mountPerformance(host) {
       ['Bytes kept', (row) => pct(row.kept_bytes, row.source_bytes)],
     ], scout.rows || [], 'No Scout calls in this window.'));
 
+    const plus = data.auto_plus || {};
+    const plusBox = section('Auto-plus', 'When chats would have moved up to the stronger Auto-plus model after repeated failures, and how those moves would have ended. Measured without moving (docs/auto-plus.md); counted by the app.');
+    plusBox.append(tiles([
+      ['Would move up', plus.would_move_up],
+      ['Near repeats', plus.near_repeats, pct(plus.near_repeats || 0, plus.error_triggers) + ' of error triggers: the repeated error differed in detail'],
+      ['Ended early', plus.ended_early, pct(plus.ended_early || 0, plus.would_move_up) + ' of moves: the step succeeded within one model call'],
+      ['Ended by success', plus.ended_by_success],
+      ['Ended by call limit', plus.ended_by_call_limit],
+      ['Step not tried again', plus.ended_untried, pct(plus.ended_untried || 0, plus.would_move_up) + ' of moves: the calls went to other work'],
+      ['Would stop', plus.would_stop, 'The task used its moves, or the chat its moves this hour'],
+    ]));
+    plusBox.append(table([
+      ['Measured', (row) => row.kind.replaceAll('_', ' ')],
+      ['Trigger', (row) => row.trigger],
+      ['Outcome', (row) => row.outcome.replaceAll('_', ' ')],
+      ['Count', (row) => row.count],
+      ['Average calls', (row) => (row.kind === 'would_end' ? row.average_calls : '')],
+    ], plus.rows || [], 'No Auto-plus measurements in this window.'));
+    plusBox.append(table([
+      ['Triggering tool', (row) => row.name],
+      ['Moves', (row) => row.count],
+    ], plus.tools || [], 'No moves in this window.'));
+    plusBox.append(table([
+      ['Error class', (row) => row.name],
+      ['Moves', (row) => row.count],
+    ], (plus.classes || []).filter((row) => row.name), 'No repeated error classes in this window.'));
+
     const summary = section('Summary', 'Written by an auditor agent from the numbers above. Writing a new one starts a chat with that agent.');
     const write = button('Write summary', async () => {
       write.disabled = true;
@@ -239,7 +266,7 @@ export async function mountPerformance(host) {
       }
     });
     summary.append(write);
-    body.replaceChildren(overview, sorts, testBox, builders, auditors, recent, scoutBox, summary);
+    body.replaceChildren(overview, sorts, testBox, builders, auditors, recent, scoutBox, plusBox, summary);
     showSummary(summary, data.summary);
   }
 

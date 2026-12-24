@@ -1,0 +1,15 @@
+[package]
+name = "webagent-auto-plus"
+version = "0.1.0"
+edition = "2021"
+
+# Auto-plus bookkeeping (docs/auto-plus.md): the chat's record, the changes runs stage on it,
+# the step, error and task keys, which tool results count, and the live settings. Pure.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+
+[lints]
+workspace = true

@@ -100,6 +100,9 @@ pub(crate) use webagent_storage_host::open_pool;
 
 // The storage core (StoreExt and the port impls) lives in `webagent-store-host`.
 #[cfg(test)]
+#[path = "moved_tests/auto_plus.rs"]
+mod auto_plus_moved_tests;
+#[cfg(test)]
 #[path = "moved_tests/background_tasks.rs"]
 mod background_tasks_moved_tests;
 #[cfg(test)]

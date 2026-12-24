@@ -217,6 +217,11 @@ pub struct OwnerLimits {
     /// administrator) wins. Absent means allowed. Own models are never affected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog_models: Option<bool>,
+    /// Whether the owner's agents may move a chat up to Auto-plus (docs/auto-plus.md). Absent
+    /// means not included; administrator owners are always included
+    /// ([`crate::LiveAccess::owner_auto_plus`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_plus: Option<bool>,
     /// Whether the owner's agents may have website chat widgets (`widget_trial`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub widgets: Option<widget_trial::Widgets>,
@@ -311,6 +316,12 @@ impl OwnerLimits {
             automations: run_limits::lower(self.automations, upper.automations),
             // A default, not a ceiling: each tier keeps its own.
             catalog_models: self.catalog_models,
+            // Each tier keeps its own, except that a tier above which excludes Auto-plus
+            // excludes it for every tier below.
+            auto_plus: match upper.auto_plus {
+                Some(false) => Some(false),
+                _ => self.auto_plus,
+            },
             widgets: match (self.widgets, upper.widgets) {
                 (None, None) => None,
                 _ => Some(self.widgets().min(upper.widgets())),
@@ -863,6 +874,33 @@ mod tests {
         assert!(
             serde_json::to_value(OwnerLimits::default()).unwrap()["guest_retention_days"].is_null()
         );
+    }
+    #[test]
+    fn auto_plus_is_each_tiers_own_unless_a_tier_above_excludes_it() {
+        let on = OwnerLimits {
+            auto_plus: Some(true),
+            ..OwnerLimits::default()
+        };
+        let off = OwnerLimits {
+            auto_plus: Some(false),
+            ..OwnerLimits::default()
+        };
+        let unset = OwnerLimits::default();
+        assert_eq!(on.within(&unset).auto_plus, Some(true));
+        assert_eq!(
+            unset.within(&on).auto_plus,
+            None,
+            "a tier above grants nothing"
+        );
+        assert_eq!(on.within(&off).auto_plus, Some(false));
+        assert_eq!(on.within(&on).auto_plus, Some(true));
+        // The key reads from policy JSON and stays out of a tier that does not set it.
+        let read: OwnerLimits = serde_json::from_value(json!({"auto_plus": true})).unwrap();
+        assert_eq!(read, on);
+        assert!(serde_json::to_value(unset)
+            .unwrap()
+            .get("auto_plus")
+            .is_none());
     }
     #[test]
     fn run_limits_of_a_plan_are_bounded_capped_by_the_tier_above_and_met_with_the_agents() {

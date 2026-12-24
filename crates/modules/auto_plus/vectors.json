@@ -1,0 +1,3197 @@
+{
+ "command_error_line": [
+  [
+   "   Compiling webagent-engine v0.1.0\nwarning: unused variable: `x`\n  --> src/b.rs:1:1\nerror[E0308]: mismatched types\n  --> crates/modules/engine/src/a.rs:10:5\n   |\nerror: could not compile `webagent-engine` (lib) due to 1 previous error\n",
+   "error[E0308]: mismatched types --> crates/modules/engine/src/a.rs:10:5"
+  ],
+  [
+   "running 3 tests\ntest a ... ok\ntest b ... FAILED\ntest c ... ok\n\nfailures:\n\n---- b stdout ----\nthread 'b' panicked at src/lib.rs:7:5:\nassertion failed\ntest result: FAILED. 2 passed; 1 failed; 0 ignored\n",
+   "test b ... FAILED"
+  ],
+  [
+   "running 3 tests\ntest a ... ok\ntest result: ok. 3 passed; 0 failed; 0 ignored\n",
+   null
+  ],
+  [
+   "Traceback (most recent call last):\n  File \"/tmp/s.py\", line 3, in <module>\n    d[\"x\"]\nKeyError: 'x'\n",
+   "KeyError: 'x'"
+  ],
+  [
+   "F\n======================================================================\nFAIL: test_x (t.T)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"t.py\", line 5, in test_x\n    self.assertEqual(1, 2)\nAssertionError: 1 != 2\n\n----------------------------------------------------------------------\nRan 1 test in 0.001s\n\nFAILED (failures=1)\n",
+   "AssertionError: 1 != 2"
+  ],
+  [
+   "fatal: not a git repository (or any of the parent directories): .git\n",
+   "fatal: not a git repository (or any of the parent directories): .git"
+  ],
+  [
+   "warning: unused import\n",
+   null
+  ],
+  [
+   "error: could not compile `x` due to 2 previous errors\n",
+   "error: could not compile `x` due to 2 previous errors"
+  ],
+  [
+   "error: this expression creates a reference which is immediately dereferenced\n",
+   "error: this expression creates a reference which is immediately dereferenced"
+  ],
+  [
+   "Error: ENOENT: no such file or directory, open 'a.json'\n",
+   "Error: ENOENT: no such file or directory, open 'a.json'"
+  ],
+  [
+   "{\"error\": null, \"ok\": true}\n",
+   null
+  ]
+ ],
+ "jobs": [
+  {
+   "args": {
+    "action": "check",
+    "check": "test:engine"
+   },
+   "op": {
+    "count_step": true,
+    "error": {
+     "class": "panic",
+     "exact": "7995af5f1ad84b28",
+     "key": "62dcad5af07a5b49"
+    },
+    "job": "j1",
+    "op": "failure",
+    "step": "job|check|test:engine",
+    "task": "req:1"
+   },
+   "output": {
+    "failing_tests": [
+     "runtime::x::y"
+    ],
+    "failure_kind": "test",
+    "failure_line": "thread 'runtime::x::y' panicked at src/x.rs:9:9:",
+    "job_id": "j1",
+    "status": "failed"
+   }
+  },
+  {
+   "args": {
+    "action": "check",
+    "check": "default"
+   },
+   "op": null,
+   "output": {
+    "failure_kind": "contract",
+    "failure_line": "x",
+    "job_id": "j2",
+    "status": "failed"
+   }
+  },
+  {
+   "args": {
+    "action": "finish"
+   },
+   "op": null,
+   "output": {
+    "job_id": "j3",
+    "status": "failed"
+   }
+  },
+  {
+   "args": {
+    "action": "finish"
+   },
+   "op": {
+    "job": "j4",
+    "op": "success",
+    "step": "job|build|"
+   },
+   "output": {
+    "job_id": "j4",
+    "status": "completed"
+   }
+  },
+  {
+   "args": {
+    "action": "wait"
+   },
+   "op": null,
+   "output": {
+    "job_id": "j5",
+    "status": "stalled"
+   }
+  },
+  {
+   "args": {
+    "action": "check",
+    "check": "default"
+   },
+   "op": {
+    "count_step": true,
+    "error": {
+     "class": "rustc:E0425",
+     "exact": "9a03eecb4a8f15c3",
+     "key": "9a03eecb4a8f15c3"
+    },
+    "job": "j6",
+    "op": "failure",
+    "step": "job|check|default",
+    "task": "req:1"
+   },
+   "output": {
+    "failure_kind": "compile",
+    "failure_line": "error[E0425]: cannot find value `x` in this scope",
+    "job_id": "j6",
+    "status": "failed"
+   }
+  }
+ ],
+ "normalize": [
+  [
+   "src/a.rs:10:5: took 0.52s",
+   "src/a.rs:#:#: took #s"
+  ],
+  [
+   "thread 'tests::parse_v2' panicked at src/lib.rs:44:9:",
+   "thread 'tests::parse_v2' panicked at src/lib.rs:#:#:"
+  ],
+  [
+   "File \"/code/x.py\", line 12, in f",
+   "File \"/code/x.py\", line #, in f"
+  ],
+  [
+   "id 550e8400-e29b-41d4-a716-446655440000 pid 123456 /tmp/abc/def.txt",
+   "id <id> pid # <tmp>"
+  ],
+  [
+   "error[E0308]: mismatched types --> src/a.rs:3:7",
+   "error[E0308]: mismatched types --> src/a.rs:#:#"
+  ],
+  [
+   "finished in 12ms, 5min, 3h and 1.5 seconds: 10 failed",
+   "finished in #ms, #min, #h and # seconds: 10 failed"
+  ],
+  [
+   "test_v2_case_12 ... FAILED",
+   "test_v2_case_12 ... FAILED"
+  ],
+  [
+   "target/debug/deps/webagent_engine-1a2b3c4d5e6f7a8b",
+   "target/debug/deps/webagent_engine-<id>"
+  ],
+  [
+   "deadbeefcafe 1234567890ab 2026-12-23T10:11:12Z",
+   "deadbeefcafe <id> 2026-12-23T10:#:#Z"
+  ],
+  [
+   "",
+   ""
+  ]
+ ],
+ "results": [
+  {
+   "args": {
+    "command": "cargo test -p webagent-engine"
+   },
+   "counted": "failure:",
+   "error": {
+    "class": "test_failed",
+    "exact": "045038c2b52149de",
+    "key": "045038c2b52149de"
+   },
+   "result": {
+    "exit_code": 101,
+    "output": "running 3 tests\ntest a ... ok\ntest b ... FAILED\ntest c ... ok\n\nfailures:\n\n---- b stdout ----\nthread 'b' panicked at src/lib.rs:7:5:\nassertion failed\ntest result: FAILED. 2 passed; 1 failed; 0 ignored\n",
+    "status": "failed"
+   },
+   "sig": [
+    857887533,
+    2676412545,
+    1450473924,
+    1264045905
+   ],
+   "step": "shell||cargo test -p webagent-engine",
+   "tool": "shell"
+  },
+  {
+   "args": {
+    "command": "cargo test 2>&1 | tail -5"
+   },
+   "counted": "failure:",
+   "error": {
+    "class": "test_failed",
+    "exact": "045038c2b52149de",
+    "key": "045038c2b52149de"
+   },
+   "result": {
+    "output": "running 3 tests\ntest a ... ok\ntest b ... FAILED\ntest c ... ok\n\nfailures:\n\n---- b stdout ----\nthread 'b' panicked at src/lib.rs:7:5:\nassertion failed\ntest result: FAILED. 2 passed; 1 failed; 0 ignored\n",
+    "status": "success"
+   },
+   "sig": [
+    857887533,
+    2676412545,
+    641906134,
+    3420835807,
+    207812726,
+    933895375
+   ],
+   "step": "shell||cargo test #>&# | tail -#",
+   "tool": "shell"
+  },
+  {
+   "args": {
+    "command": "ls | head"
+   },
+   "counted": null,
+   "error": null,
+   "result": {
+    "output": "a\nb\n",
+    "status": "success"
+   },
+   "sig": [
+    3350629059,
+    3420835807,
+    2670619955
+   ],
+   "step": "shell||ls | head",
+   "tool": "shell"
+  },
+  {
+   "args": {
+    "command": "grep x a; echo done"
+   },
+   "counted": null,
+   "error": null,
+   "result": {
+    "output": "done\n",
+    "status": "failed"
+   },
+   "sig": [
+    4210015167,
+    762385986,
+    3199546206,
+    153909736,
+    2764303620
+   ],
+   "step": "shell||grep x a; echo done",
+   "tool": "shell"
+  },
+  {
+   "args": {
+    "code": "import json\nd = json.load(open('a.json'))\nprint(d['x'])\n"
+   },
+   "counted": "failure:",
+   "error": {
+    "class": "exception:KeyError",
+    "exact": "1eb02b8945ed803b",
+    "key": "1eb02b8945ed803b"
+   },
+   "result": {
+    "output": "Traceback (most recent call last):\n  File \"/tmp/s.py\", line 3, in <module>\n    d[\"x\"]\nKeyError: 'x'\n",
+    "status": "failed"
+   },
+   "sig": [
+    4282273101,
+    3728695562,
+    3619047488
+   ],
+   "step": "python||code:1cf00bc95686",
+   "tool": "python"
+  },
+  {
+   "args": {
+    "new_text": "y",
+    "old_text": "x",
+    "path": "/code/src/a.rs"
+   },
+   "counted": "failure:ambiguous_match",
+   "error": {
+    "class": "kind:ambiguous_match",
+    "exact": "8f92f875edaca827",
+    "key": "8f92f875edaca827"
+   },
+   "result": {
+    "error_kind": "ambiguous_match",
+    "output": "old_text must match exactly once but matched 0 times; no edit was applied. Closest is line 4: let x = 1;.",
+    "status": "rejected"
+   },
+   "sig": [],
+   "step": "file_edit||src/a.rs",
+   "tool": "file_edit"
+  },
+  {
+   "args": {
+    "focus": "fn main",
+    "path": "/code/src/a.rs"
+   },
+   "counted": "success",
+   "error": null,
+   "result": {
+    "output": "...",
+    "status": "success"
+   },
+   "sig": [],
+   "step": "file_read||src/a.rs",
+   "tool": "file_read"
+  },
+  {
+   "args": {
+    "path": "src/missing.rs"
+   },
+   "counted": "failure:not_found",
+   "error": null,
+   "result": {
+    "error_kind": "not_found",
+    "output": "No such file: src/missing.rs",
+    "status": "failed"
+   },
+   "sig": [],
+   "step": "file_read||src/missing.rs",
+   "tool": "file_read"
+  },
+  {
+   "args": {
+    "url": "https://example.com/a?b=1"
+   },
+   "counted": null,
+   "error": null,
+   "result": {
+    "error_kind": "browser_page_unreachable",
+    "output": "x",
+    "status": "error"
+   },
+   "sig": [],
+   "step": "browser_navigate||https://example.com/a",
+   "tool": "browser_navigate"
+  },
+  {
+   "args": {
+    "url": "https://example.com/a"
+   },
+   "counted": "failure:browser_invalid_request",
+   "error": {
+    "class": "kind:browser_invalid_request",
+    "exact": "c9964c9ca5fb10ee",
+    "key": "c9964c9ca5fb10ee"
+   },
+   "result": {
+    "error_kind": "browser_invalid_request",
+    "output": "Private browser request rejected: URLs with a user name or password are not allowed",
+    "status": "error"
+   },
+   "sig": [],
+   "step": "browser_navigate||https://example.com/a",
+   "tool": "browser_navigate"
+  },
+  {
+   "args": {
+    "tool": "search"
+   },
+   "counted": "failure:",
+   "error": null,
+   "result": {
+    "output": {
+     "content": [],
+     "isError": true
+    },
+    "status": "success"
+   },
+   "sig": [],
+   "step": "mcp_call_tool||search",
+   "tool": "mcp_call_tool"
+  },
+  {
+   "args": {
+    "command": "cargo test"
+   },
+   "counted": "held",
+   "error": null,
+   "result": {
+    "error_kind": "possible_duplicate",
+    "output": "Possible duplicate",
+    "status": "held"
+   },
+   "sig": [
+    857887533,
+    2676412545
+   ],
+   "step": "shell||cargo test",
+   "tool": "shell"
+  },
+  {
+   "args": {
+    "url": "https://x.test"
+   },
+   "counted": "failure:arguments_unparseable",
+   "error": {
+    "class": "kind:arguments_unparseable",
+    "exact": "94cbfa46b84af8d4",
+    "key": "94cbfa46b84af8d4"
+   },
+   "result": {
+    "error_kind": "arguments_unparseable",
+    "output": "Tool invocation denied: arguments must be a JSON object",
+    "status": "denied"
+   },
+   "sig": [],
+   "step": "web_fetch||https://x.test",
+   "tool": "web_fetch"
+  },
+  {
+   "args": {
+    "url": "https://x.test"
+   },
+   "counted": null,
+   "error": null,
+   "result": {
+    "output": "Tool invocation denied: the user denied this call",
+    "status": "denied"
+   },
+   "sig": [],
+   "step": "web_fetch||https://x.test",
+   "tool": "web_fetch"
+  },
+  {
+   "args": {
+    "path": "a"
+   },
+   "counted": "failure:invalid_arguments",
+   "error": {
+    "class": "kind:invalid_arguments",
+    "exact": "7ff63c3a4b1f065e",
+    "key": "7ff63c3a4b1f065e"
+   },
+   "result": {
+    "error_kind": "invalid_arguments",
+    "no_effect": true,
+    "output": "path must be relative",
+    "status": "rejected"
+   },
+   "sig": [],
+   "step": "file_write||a",
+   "tool": "file_write"
+  },
+  {
+   "args": {
+    "path": "a"
+   },
+   "counted": null,
+   "error": null,
+   "result": {
+    "error_kind": "busy",
+    "no_effect": true,
+    "output": "busy",
+    "status": "rejected"
+   },
+   "sig": [],
+   "step": "file_write||a",
+   "tool": "file_write"
+  },
+  {
+   "args": {
+    "tool": "x"
+   },
+   "counted": null,
+   "error": null,
+   "result": {
+    "error_code": "rate_limited",
+    "output": "slow down",
+    "status": "failed"
+   },
+   "sig": [],
+   "step": "plugin_call||x",
+   "tool": "plugin_call"
+  },
+  {
+   "args": {
+    "path": "b"
+   },
+   "counted": "success",
+   "error": null,
+   "result": {
+    "output": "written",
+    "status": "success"
+   },
+   "sig": [],
+   "step": "file_write||b",
+   "tool": "file_write"
+  },
+  {
+   "args": {
+    "action": "status"
+   },
+   "counted": null,
+   "error": null,
+   "result": {
+    "output": "x",
+    "status": "failed"
+   },
+   "sig": [],
+   "step": "build_work|status|",
+   "tool": "build_work"
+  },
+  {
+   "args": {
+    "command": "make"
+   },
+   "counted": null,
+   "error": null,
+   "result": {
+    "error_kind": "execution_disabled",
+    "output": "execution disabled",
+    "status": "failed"
+   },
+   "sig": [
+    3495600801
+   ],
+   "step": "sandbox_shell||make",
+   "tool": "sandbox_shell"
+  },
+  {
+   "args": {},
+   "counted": "failure:",
+   "error": {
+    "class": "line",
+    "exact": "ca929bcc1cc973be",
+    "key": "ca929bcc1cc973be"
+   },
+   "result": {
+    "output": {
+     "steps": [
+      {
+       "result": {
+        "status": "success"
+       }
+      },
+      {
+       "result": {
+        "error": "Selector not found: #go\nmore",
+        "status": "failed"
+       }
+      }
+     ],
+     "stopped_at_step": 2
+    },
+    "status": "failed"
+   },
+   "sig": [],
+   "step": "script||",
+   "tool": "script"
+  }
+ ],
+ "sequences": [
+  {
+   "events": [
+    [
+     "would_move_up",
+     "step",
+     false,
+     "shell",
+     "rustc:E0277"
+    ],
+    [
+     "would_end",
+     "step",
+     "step_succeeded",
+     1,
+     "shell"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0425]: cannot find value `a`\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0599]: no method named `b`\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0277]: the trait bound is not satisfied\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     4
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "ok\n",
+      "status": "success"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1040,
+     5
+    ]
+   ],
+   "name": "three_step_failures_trigger_and_a_quick_success_ends_the_window",
+   "record": {
+    "calls": 3,
+    "due": null,
+    "errors": [],
+    "shadow": null,
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     true,
+     "shell",
+     "rustc:E0308"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo check"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:12:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ]
+   ],
+   "name": "the_same_error_twice_triggers_and_a_moved_line_is_a_near_repeat",
+   "record": {
+    "calls": 2,
+    "due": null,
+    "errors": [],
+    "shadow": "shell||cargo check",
+    "steps": {
+     "shell||cargo build": 1
+    },
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ]
+   ],
+   "name": "an_identical_line_is_an_exact_repeat_and_one_turn_counts_once",
+   "record": {
+    "calls": 2,
+    "due": null,
+    "errors": [],
+    "shadow": "shell||cargo build",
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1002,
+     2
+    ],
+    [
+     "step",
+     "req:1",
+     1003,
+     3
+    ],
+    [
+     "step",
+     "req:1",
+     1004,
+     4
+    ],
+    [
+     "step",
+     "req:1",
+     1005,
+     5
+    ],
+    [
+     "step",
+     "req:1",
+     1006,
+     6
+    ],
+    [
+     "step",
+     "req:1",
+     1007,
+     7
+    ],
+    [
+     "step",
+     "req:1",
+     1008,
+     8
+    ],
+    [
+     "step",
+     "req:1",
+     1009,
+     9
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     10
+    ],
+    [
+     "step",
+     "req:1",
+     1011,
+     11
+    ],
+    [
+     "step",
+     "req:1",
+     1012,
+     12
+    ],
+    [
+     "step",
+     "req:1",
+     1013,
+     13
+    ],
+    [
+     "step",
+     "req:1",
+     1014,
+     14
+    ],
+    [
+     "step",
+     "req:1",
+     1015,
+     15
+    ],
+    [
+     "step",
+     "req:1",
+     1016,
+     16
+    ],
+    [
+     "step",
+     "req:1",
+     1017,
+     17
+    ],
+    [
+     "step",
+     "req:1",
+     1018,
+     18
+    ],
+    [
+     "step",
+     "req:1",
+     1019,
+     19
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     20
+    ],
+    [
+     "step",
+     "req:1",
+     1021,
+     21
+    ],
+    [
+     "step",
+     "req:1",
+     1022,
+     22
+    ],
+    [
+     "step",
+     "req:1",
+     1023,
+     23
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1100,
+     24
+    ]
+   ],
+   "name": "a_repeat_after_more_than_repeat_calls_starts_again",
+   "record": {
+    "calls": 23,
+    "due": null,
+    "errors": [
+     [
+      1,
+      false,
+      "rustc:E0308"
+     ]
+    ],
+    "shadow": null,
+    "steps": {
+     "shell||cargo build": 2
+    },
+    "tasks": {}
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "step",
+     false,
+     "shell",
+     "rustc:E0277"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0425]: cannot find value `a`\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0599]: no method named `b`\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:2",
+     1100,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0277]: the trait bound is not satisfied\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:2",
+     1110,
+     2
+    ]
+   ],
+   "name": "counts_keep_across_a_typed_message",
+   "record": {
+    "calls": 3,
+    "due": null,
+    "errors": [
+     [
+      1,
+      false,
+      "rustc:E0277"
+     ],
+     [
+      1,
+      false,
+      "rustc:E0425"
+     ],
+     [
+      1,
+      false,
+      "rustc:E0599"
+     ]
+    ],
+    "shadow": "shell||make",
+    "steps": {},
+    "tasks": {
+     "req:2": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [
+    [
+     "dropped",
+     "error",
+     "other_task",
+     "shell"
+    ],
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:2",
+     1100,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:2",
+     1110,
+     2
+    ]
+   ],
+   "name": "a_trigger_of_another_task_is_dropped_and_the_next_failure_triggers_again",
+   "record": {
+    "calls": 3,
+    "due": null,
+    "errors": [],
+    "shadow": "shell||make",
+    "steps": {},
+    "tasks": {
+     "req:2": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [
+    [
+     "dropped",
+     "error",
+     "stale",
+     "shell"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     4611,
+     3
+    ]
+   ],
+   "name": "an_old_trigger_is_dropped",
+   "record": {
+    "calls": 1,
+    "due": null,
+    "errors": [],
+    "shadow": null,
+    "steps": {},
+    "tasks": {}
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_end",
+     "error",
+     "call_limit_untried",
+     10,
+     "shell"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "step",
+     "req:1",
+     1021,
+     4
+    ],
+    [
+     "step",
+     "req:1",
+     1022,
+     5
+    ],
+    [
+     "step",
+     "req:1",
+     1023,
+     6
+    ],
+    [
+     "step",
+     "req:1",
+     1024,
+     7
+    ],
+    [
+     "step",
+     "req:1",
+     1025,
+     8
+    ],
+    [
+     "step",
+     "req:1",
+     1026,
+     9
+    ],
+    [
+     "step",
+     "req:1",
+     1027,
+     10
+    ],
+    [
+     "step",
+     "req:1",
+     1028,
+     11
+    ],
+    [
+     "step",
+     "req:1",
+     1029,
+     12
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     13
+    ],
+    [
+     "step",
+     "req:1",
+     1031,
+     14
+    ]
+   ],
+   "name": "a_window_ends_after_max_calls",
+   "record": {
+    "calls": 11,
+    "due": null,
+    "errors": [],
+    "shadow": null,
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_end",
+     "error",
+     "call_limit",
+     10,
+     "shell"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     4
+    ],
+    [
+     "step",
+     "req:1",
+     1031,
+     5
+    ],
+    [
+     "step",
+     "req:1",
+     1032,
+     6
+    ],
+    [
+     "step",
+     "req:1",
+     1033,
+     7
+    ],
+    [
+     "step",
+     "req:1",
+     1034,
+     8
+    ],
+    [
+     "step",
+     "req:1",
+     1035,
+     9
+    ],
+    [
+     "step",
+     "req:1",
+     1036,
+     10
+    ],
+    [
+     "step",
+     "req:1",
+     1037,
+     11
+    ],
+    [
+     "step",
+     "req:1",
+     1038,
+     12
+    ],
+    [
+     "step",
+     "req:1",
+     1039,
+     13
+    ],
+    [
+     "step",
+     "req:1",
+     1040,
+     14
+    ]
+   ],
+   "name": "a_window_whose_step_failed_again_ends_tried",
+   "record": {
+    "calls": 13,
+    "due": null,
+    "errors": [
+     [
+      1,
+      false,
+      "rustc:E0308"
+     ]
+    ],
+    "shadow": null,
+    "steps": {
+     "shell||make": 1
+    },
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make all"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ]
+   ],
+   "name": "the_same_error_from_another_step_in_the_next_call_triggers",
+   "record": {
+    "calls": 2,
+    "due": null,
+    "errors": [],
+    "shadow": "shell||make all",
+    "steps": {
+     "shell||make": 1
+    },
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "step",
+     "req:1",
+     1015,
+     3
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make all"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     4
+    ]
+   ],
+   "name": "the_same_error_from_another_step_two_calls_later_starts_again",
+   "record": {
+    "calls": 3,
+    "due": null,
+    "errors": [
+     [
+      1,
+      false,
+      "rustc:E0308"
+     ]
+    ],
+    "shadow": null,
+    "steps": {
+     "shell||make": 1,
+     "shell||make all": 1
+    },
+    "tasks": {}
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_end",
+     "error",
+     "call_limit_untried",
+     1,
+     "shell"
+    ],
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_end",
+     "error",
+     "call_limit_untried",
+     1,
+     "shell"
+    ],
+    [
+     "would_stop",
+     "error",
+     "task_budget",
+     "shell",
+     "rustc:E0308"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     4
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1040,
+     5
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1050,
+     6
+    ],
+    [
+     "step",
+     "req:1",
+     1060,
+     7
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1070,
+     8
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1080,
+     9
+    ]
+   ],
+   "name": "a_task_stops_after_its_moves",
+   "record": {
+    "calls": 5,
+    "due": null,
+    "errors": [],
+    "shadow": null,
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      2,
+      true
+     ]
+    }
+   },
+   "settings": {
+    "max_calls": 1
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_end",
+     "error",
+     "call_limit_untried",
+     1,
+     "shell"
+    ],
+    [
+     "would_stop",
+     "error",
+     "task_budget",
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     4
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1040,
+     5
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1050,
+     6
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1060,
+     7
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1070,
+     8
+    ],
+    [
+     "step",
+     "req:2",
+     1080,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:2",
+     1090,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:2",
+     1100,
+     3
+    ]
+   ],
+   "name": "a_stopped_task_reports_its_stop_once",
+   "record": {
+    "calls": 6,
+    "due": null,
+    "errors": [],
+    "shadow": "shell||make",
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      1,
+      true
+     ],
+     "req:2": [
+      1,
+      false
+     ]
+    }
+   },
+   "settings": {
+    "max_calls": 1,
+    "moves_per_task": 1
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_end",
+     "error",
+     "call_limit_untried",
+     1,
+     "shell"
+    ],
+    [
+     "would_stop",
+     "error",
+     "hour_cap",
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_end",
+     "error",
+     "call_limit_untried",
+     1,
+     "shell"
+    ],
+    [
+     "would_stop",
+     "error",
+     "task_budget",
+     "shell",
+     "rustc:E0308"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     4
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1040,
+     5
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1050,
+     6
+    ],
+    [
+     "step",
+     "req:1",
+     4700,
+     7
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     4710,
+     8
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     4720,
+     9
+    ],
+    [
+     "step",
+     "req:1",
+     4730,
+     10
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     4740,
+     11
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     4750,
+     12
+    ]
+   ],
+   "name": "a_new_move_up_reports_the_next_stop",
+   "record": {
+    "calls": 6,
+    "due": null,
+    "errors": [],
+    "shadow": null,
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      2,
+      true
+     ]
+    }
+   },
+   "settings": {
+    "max_calls": 1,
+    "moves_per_hour": 1
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_end",
+     "error",
+     "call_limit_untried",
+     1,
+     "shell"
+    ],
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_end",
+     "error",
+     "call_limit_untried",
+     1,
+     "shell"
+    ],
+    [
+     "would_stop",
+     "step",
+     "task_budget_other_step",
+     "shell",
+     "rustc:E0277"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     4
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1040,
+     5
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1050,
+     6
+    ],
+    [
+     "step",
+     "req:1",
+     1060,
+     7
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0425]: cannot find value `a`\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1070,
+     8
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0599]: no method named `b`\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1080,
+     9
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo build"
+     },
+     {
+      "output": "error[E0277]: the trait bound is not satisfied\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1090,
+     10
+    ]
+   ],
+   "name": "a_new_step_past_the_moves_is_told_apart",
+   "record": {
+    "calls": 7,
+    "due": null,
+    "errors": [
+     [
+      1,
+      false,
+      "rustc:E0277"
+     ],
+     [
+      1,
+      false,
+      "rustc:E0425"
+     ],
+     [
+      1,
+      false,
+      "rustc:E0599"
+     ]
+    ],
+    "shadow": null,
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      2,
+      true
+     ]
+    }
+   },
+   "settings": {
+    "max_calls": 1
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "rustc:E0308"
+    ],
+    [
+     "would_end",
+     "error",
+     "call_limit_untried",
+     1,
+     "shell"
+    ],
+    [
+     "would_stop",
+     "error",
+     "hour_cap",
+     "shell",
+     "rustc:E0308"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     4
+    ],
+    [
+     "step",
+     "req:2",
+     1040,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:2",
+     1050,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "make"
+     },
+     {
+      "output": "error[E0308]: mismatched types\n --> src/a.rs:10:5\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:2",
+     1060,
+     3
+    ]
+   ],
+   "name": "the_hourly_cap_stops_a_second_task",
+   "record": {
+    "calls": 3,
+    "due": null,
+    "errors": [],
+    "shadow": null,
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ],
+     "req:2": [
+      0,
+      true
+     ]
+    }
+   },
+   "settings": {
+    "max_calls": 1,
+    "moves_per_hour": 1
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "python",
+     "exception:KeyError"
+    ],
+    [
+     "would_end",
+     "error",
+     "step_succeeded",
+     1,
+     "python"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "python",
+     {
+      "code": "import json\nd = json.load(open('a.json'))\nprint(d['x'])\n"
+     },
+     {
+      "output": "Traceback (most recent call last):\n  File \"/tmp/s.py\", line 3, in <module>\n    d[\"x\"]\nKeyError: 'x'\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "python",
+     {
+      "code": "import json\nd = json.load(open('a.json'))\nprint(d['x'])\n"
+     },
+     {
+      "output": "Traceback (most recent call last):\n  File \"/tmp/s.py\", line 3, in <module>\n    d[\"x\"]\nKeyError: 'x'\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "result",
+     "python",
+     {
+      "code": "print('hello')\n"
+     },
+     {
+      "output": "hello",
+      "status": "success"
+     }
+    ],
+    [
+     "result",
+     "python",
+     {
+      "code": "import json\nd = json.load(open('a.json'))\nprint(d.get('x'))\n"
+     },
+     {
+      "output": "None",
+      "status": "success"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     4
+    ]
+   ],
+   "name": "a_similar_script_success_ends_the_window",
+   "record": {
+    "calls": 2,
+    "due": null,
+    "errors": [],
+    "shadow": null,
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "file_edit",
+     "kind:ambiguous_match"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "file_edit",
+     {
+      "new_text": "y",
+      "old_text": "x",
+      "path": "src/a.rs"
+     },
+     {
+      "error_kind": "ambiguous_match",
+      "output": "matched 0 times. Closest is line 3: z.",
+      "status": "rejected"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "file_edit",
+     {
+      "locate": "fn x",
+      "path": "src/a.rs"
+     },
+     {
+      "output": "lines 3-9",
+      "status": "success"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "result",
+     "file_edit",
+     {
+      "new_text": "y",
+      "old_text": "x",
+      "path": "src/a.rs"
+     },
+     {
+      "error_kind": "ambiguous_match",
+      "output": "matched 0 times. Closest is line 3: z.",
+      "status": "rejected"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     4
+    ],
+    [
+     "result",
+     "file_edit",
+     {
+      "locate": "fn x",
+      "path": "src/a.rs"
+     },
+     {
+      "output": "lines 3-9",
+      "status": "success"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1040,
+     5
+    ]
+   ],
+   "name": "a_locate_does_not_count_as_the_edits_success",
+   "record": {
+    "calls": 4,
+    "due": null,
+    "errors": [],
+    "shadow": "file_edit||src/a.rs",
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "job",
+     "panic"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "job",
+     {
+      "action": "check",
+      "check": "test:engine"
+     },
+     {
+      "failing_tests": [
+       "runtime::x::y"
+      ],
+      "failure_kind": "test",
+      "failure_line": "thread 'runtime::x::y' panicked at src/x.rs:9:9:",
+      "job_id": "j1",
+      "status": "failed"
+     }
+    ],
+    [
+     "job",
+     {
+      "action": "check",
+      "check": "test:engine"
+     },
+     {
+      "failing_tests": [
+       "runtime::x::y"
+      ],
+      "failure_kind": "test",
+      "failure_line": "thread 'runtime::x::y' panicked at src/x.rs:9:9:",
+      "job_id": "j1",
+      "status": "failed"
+     }
+    ],
+    [
+     "detached_job",
+     {
+      "action": "check",
+      "check": "test:engine"
+     },
+     {
+      "failing_tests": [
+       "runtime::x::y"
+      ],
+      "failure_kind": "test",
+      "failure_line": "thread 'runtime::x::y' panicked at src/x.rs:9:9:",
+      "job_id": "j7",
+      "status": "failed"
+     },
+     "req:1"
+    ],
+    [
+     "step",
+     "req:1",
+     2000,
+     2
+    ],
+    [
+     "detached_job",
+     {
+      "action": "check",
+      "check": "test:engine"
+     },
+     {
+      "failing_tests": [
+       "runtime::x::y"
+      ],
+      "failure_kind": "test",
+      "failure_line": "thread 'runtime::x::y' panicked at src/x.rs:9:9:",
+      "job_id": "j8",
+      "status": "failed"
+     },
+     "req:1"
+    ],
+    [
+     "detached_job",
+     {
+      "action": "check",
+      "check": "test:engine"
+     },
+     {
+      "failing_tests": [
+       "runtime::x::y"
+      ],
+      "failure_kind": "test",
+      "failure_line": "thread 'runtime::x::y' panicked at src/x.rs:9:9:",
+      "job_id": "j9",
+      "status": "failed"
+     },
+     "req:1"
+    ],
+    [
+     "step",
+     "req:1",
+     2100,
+     3
+    ]
+   ],
+   "name": "a_job_counts_once_and_a_detached_end_belongs_to_its_task",
+   "record": {
+    "calls": 2,
+    "due": null,
+    "errors": [
+     [
+      2,
+      false,
+      "panic"
+     ]
+    ],
+    "shadow": "job|check|test:engine",
+    "steps": {
+     "job|check|test:engine": 2
+    },
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "step",
+     false,
+     "shell",
+     ""
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo test"
+     },
+     {
+      "output": "error[E0425]: cannot find value `a`\n",
+      "status": "failed"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo test"
+     },
+     {
+      "error_kind": "possible_duplicate",
+      "output": "Possible duplicate",
+      "status": "held"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo test"
+     },
+     {
+      "error_kind": "possible_duplicate",
+      "output": "Possible duplicate",
+      "status": "held"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     4
+    ]
+   ],
+   "name": "a_held_repeat_of_a_failed_step_counts",
+   "record": {
+    "calls": 3,
+    "due": null,
+    "errors": [
+     [
+      1,
+      false,
+      "rustc:E0425"
+     ]
+    ],
+    "shadow": "shell||cargo test",
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "events": [
+    [
+     "would_move_up",
+     "error",
+     false,
+     "shell",
+     "test_failed"
+    ]
+   ],
+   "inputs": [
+    [
+     "step",
+     "req:1",
+     1000,
+     1
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo test | tail"
+     },
+     {
+      "output": "running 3 tests\ntest a ... ok\ntest b ... FAILED\ntest c ... ok\n\nfailures:\n\n---- b stdout ----\nthread 'b' panicked at src/lib.rs:7:5:\nassertion failed\ntest result: FAILED. 2 passed; 1 failed; 0 ignored\n",
+      "status": "success"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1010,
+     2
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo test | tail"
+     },
+     {
+      "output": "running 3 tests\ntest a ... ok\ntest b ... FAILED\ntest c ... ok\n\nfailures:\n\n---- b stdout ----\nthread 'b' panicked at src/lib.rs:7:5:\nassertion failed\ntest result: FAILED. 2 passed; 1 failed; 0 ignored\n",
+      "status": "success"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1020,
+     3
+    ],
+    [
+     "result",
+     "shell",
+     {
+      "command": "cargo test | tail"
+     },
+     {
+      "output": "running 3 tests\ntest a ... ok\ntest result: ok. 3 passed; 0 failed; 0 ignored\n",
+      "status": "success"
+     }
+    ],
+    [
+     "step",
+     "req:1",
+     1030,
+     4
+    ]
+   ],
+   "name": "a_piped_failure_counts_only_with_a_summary",
+   "record": {
+    "calls": 3,
+    "due": null,
+    "errors": [],
+    "shadow": "shell||cargo test | tail",
+    "steps": {},
+    "tasks": {
+     "req:1": [
+      1,
+      false
+     ]
+    }
+   }
+  }
+ ]
+}

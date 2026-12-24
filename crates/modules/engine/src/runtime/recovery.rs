@@ -126,6 +126,8 @@ impl<
         {
             bail!("No pending external build result");
         }
+        // The job's end counts for Auto-plus while the pending call still names it.
+        super::auto_plus::observe_job_end(run, result);
         Self::append_tool(run, result)?;
         run["status"] = json!("queued");
         run["error"] = Value::Null;
@@ -363,6 +365,13 @@ impl<
                     app.store
                         .background_delivered(&task, "background_notice")
                         .await?;
+                    crate::send_future(super::auto_plus::job_ended(
+                        app.store.records(),
+                        &task,
+                        &follow["pending"],
+                        &result,
+                    ))
+                    .await;
                     if task["quiet"] == true {
                         continue;
                     }
@@ -1538,7 +1547,9 @@ fn ended_output(
     let mut output = json!({"task_id":task,"job_id":job_id,"status":state,
     "phase":job["phase"],"reason":job["reason"],"log":job["log"],"synchronization":job["synchronization"],
     "stages":progress,"closeout":job["rebuild_closeout"]});
-    for key in ["next_step", "failing_tests", "failure_line"] {
+    // `failure_kind` tells the agent's next step (`next_step`) and Auto-plus counting
+    // (docs/auto-plus.md) whether the agent caused the failure.
+    for key in ["next_step", "failing_tests", "failure_line", "failure_kind"] {
         if !job[key].is_null() {
             output[key] = job[key].clone();
         }
@@ -2433,6 +2444,20 @@ mod tests {
         assert_eq!(finish_task(&run), Some("broker-abc"));
         assert_eq!(finish_task(&named(json!({"broker_id":"new"}))), None);
         assert_eq!(finish_task(&named(json!({}))), None);
+    }
+
+    /// A dependency failure the broker reports reaches the agent's result, so its next step
+    /// says no test ran instead of asking it to fix failing tests (live since Auto-plus A).
+    #[test]
+    fn a_dependency_failure_reaches_the_agent_and_its_next_step() {
+        let job = json!({"failure_kind":"dependency","reason":"no vendored crates"});
+        let output = ended_output(Some("t"), "j", "failed", &job, None);
+        assert_eq!(output["failure_kind"], "dependency");
+        let follow = json!({"pending":{"arguments":{"action":"check","check":"test"}}});
+        let next = next_step(&follow, &output).unwrap();
+        assert!(next.contains("never compiled") && !next.contains("failing_tests"));
+        let plain = ended_output(Some("t"), "j", "failed", &json!({}), None);
+        assert!(plain.get("failure_kind").is_none());
     }
 
     #[test]

@@ -315,6 +315,8 @@ fn shutoff_stops_every_call() {
     std::fs::write(fixture.roots.control.join("shutoff"), "1").expect("shutoff");
     let result = fixture.call("file_list", json!({"path":"."}));
     assert_eq!(result["output"], "execution disabled");
+    // Its own kind: not the agent's mistake (Auto-plus never counts it).
+    assert_eq!(result["error_kind"], "execution_disabled");
     assert!(result.get("implementation_version").is_none());
 }
 
@@ -326,11 +328,13 @@ fn workspace_identifiers_must_be_canonical_uuids() {
         &json!({"name":"file_list","workspace":SESSION.to_uppercase(),"arguments":{}}),
     );
     assert_eq!(upper["output"], "invalid workspace identifier");
+    assert_eq!(upper["error_kind"], "workspace_missing");
     let junk = call(
         &fixture.roots,
         &json!({"name":"file_list","workspace":"../etc","arguments":{}}),
     );
     assert_eq!(junk["output"], "badly formed hexadecimal UUID string");
+    assert_eq!(junk["error_kind"], "workspace_missing");
 }
 
 #[test]

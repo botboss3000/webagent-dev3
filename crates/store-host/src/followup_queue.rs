@@ -547,6 +547,18 @@ impl FollowupQueueStoreExt for Store {
         if picked.iter().any(|e| e["agent_message"].is_object()) {
             next["received_agent_message"] = json!(true);
         }
+        // Auto-plus (docs/auto-plus.md): a message the person typed starts a task of its own;
+        // a background notice or another agent's message continues the current one, also
+        // when it starts a new run (which copies the current run, its typed mark included).
+        let typed = picked
+            .iter()
+            .rev()
+            .find(|e| e["platform_notice"].is_null() && !e["agent_message"].is_object());
+        match typed {
+            Some(entry) => next["auto_plus"]["typed_request"] = entry["id"].clone(),
+            None if choice != "steer" => next["auto_plus"]["typed_request"] = Value::Null,
+            None => {}
+        }
         if choice == "steer" {
             next["input"]
                 .as_array_mut()

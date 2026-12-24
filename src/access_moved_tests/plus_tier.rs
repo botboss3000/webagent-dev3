@@ -653,3 +653,45 @@ async fn a_lower_tier_lets_runs_finish_and_disabling_the_account_stops_them() {
     );
     assert_eq!(status(owner_store, rid).await, "stopped");
 }
+
+#[tokio::test]
+async fn auto_plus_follows_the_owners_plan_for_owners_and_added_members_only() {
+    let (_root, app) = fixture().await;
+    add_tier(&app, "plus").await;
+    let owner = member(&app, "ap-owner", "plus").await;
+    let agent = owned_agent(&app, &owner).await;
+    let added = member(&app, "ap-added", "free").await;
+    app.store
+        .set_agent_membership(&added, &agent, crate::access::Relationship::Member, 0)
+        .await
+        .unwrap();
+    let signed_in = member(&app, "ap-signed-in", "free").await;
+    // Not in the owner's plan yet: nobody has it.
+    let live = app.store.live_access(&owner, &agent).await.unwrap();
+    assert_eq!(live.membership_origin.as_deref(), Some("owner"));
+    assert!(!live.owner_auto_plus() && !live.auto_plus_eligible());
+    // The plan key, read from the owner's tier at every use.
+    let mut policy = app.store.read_access_policy().unwrap();
+    policy["tiers"]["plus"]["owner_limits"]["auto_plus"] = json!(true);
+    policy["revision"] = json!(policy["revision"].as_u64().unwrap() + 1);
+    app.store.write_access_policy(&policy).unwrap();
+    let live = app.store.live_access(&owner, &agent).await.unwrap();
+    assert!(live.auto_plus_eligible());
+    // A member the owner added gets it on the owner's plan, whatever their own tier.
+    let live = app.store.live_access(&added, &agent).await.unwrap();
+    assert_eq!(live.membership_origin.as_deref(), Some("explicit"));
+    assert!(live.auto_plus_eligible());
+    // A member only because every signed-in account may chat with the agent does not.
+    let live = app.store.live_access(&signed_in, &agent).await.unwrap();
+    assert_eq!(live.membership_origin.as_deref(), Some("app_login"));
+    assert!(live.owner_auto_plus() && !live.auto_plus_eligible());
+    // A Free owner's agent never has it.
+    let free_owner = member(&app, "ap-free-owner", "free").await;
+    let free_agent = owned_agent(&app, &free_owner).await;
+    let live = app
+        .store
+        .live_access(&free_owner, &free_agent)
+        .await
+        .unwrap();
+    assert!(!live.owner_auto_plus() && !live.auto_plus_eligible());
+}

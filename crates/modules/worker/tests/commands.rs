@@ -587,6 +587,7 @@ async fn shutoff_stops_commands_before_they_start() {
         .call("shell", json!({"command":"touch forbidden"}), 30)
         .await;
     assert_eq!(result["output"], "execution disabled");
+    assert_eq!(result["error_kind"], "execution_disabled");
     assert!(!worker.workspace().join("forbidden").exists());
 }
 

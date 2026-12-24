@@ -11,6 +11,7 @@
 .pt-tile-value { font-size: 20px; font-weight: 600; color: var(--fg-1); font-variant-numeric: tabular-nums; }
 .pt-tile-label { font-size: 11px; color: var(--fg-3); overflow-wrap: anywhere; }
 .pt-th { padding: 6px 8px; font-weight: 600; color: var(--fg-2); white-space: nowrap; }
+.pt-section .dt-wrap + .dt-wrap { margin-top: 8px; }
 .pt-summary-text {
   margin: 8px 0; padding: 12px 14px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
   border: var(--border-width) solid var(--border); border-radius: 8px; background: var(--bg-1); color: var(--fg-1);

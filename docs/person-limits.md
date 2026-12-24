@@ -105,6 +105,7 @@ level has none):
 | `new_guests_per_agent_per_day` (0–1,000,000) | 10 | 200 | New guests one of the owner's agents admits per day; the owner may set a lower number per agent. Enforced. |
 | `visitor_daily_turns` | 30 | 100 | Enforced (above). |
 | `guest_retention_days` (1–3650) | 30 | 365 | Days a guest's chats with the owner's agents are kept after last use, and how long the guest stays signed in (renewed with use). Enforced. |
+| `auto_plus` (true/false) | unset | unset | Whether the owner's agents may move chats up to Auto-plus (`docs/auto-plus.md`). Read since Auto-plus Release A; no shipped plan sets it yet, so only administrators' agents count (an administrator needs no key). `false` on a tier excludes the tiers below; `true` grants only its own tier. Planned: `true` on Plus with Auto-plus B2. |
 
 An agent's daily cap is the lower of its owner's `new_guests_per_agent_per_day` and the agent's own
 **New guests per day** (Agents → Identity → Website chat widget, `config.new_guests_per_day`,

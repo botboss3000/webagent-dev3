@@ -2720,6 +2720,7 @@ impl<
                 _ if run["pending"]["decision"] == "deny" => {
                     json!({"status":"denied","error_kind":"user_denied","output":message})
                 }
+                _ if args.get("invalid_arguments").is_some() => super::batch::unparseable(&message),
                 _ => json!({"status":"denied","output":message}),
             };
             Self::append_tool(&mut run, &result)?;
@@ -3639,6 +3640,14 @@ impl<
                     &access,
                 )
                 .await;
+            // Auto-plus counting (docs/auto-plus.md) from the access and mode just read.
+            crate::send_future(super::auto_plus::at_step(
+                app.store.records(),
+                &mut run,
+                &access,
+                call_context.as_ref(),
+            ))
+            .await;
             // Without a starting point this step (skipped, or no context) the run's older one
             // is dropped, so no check compares against it.
             let shadow_baseline = super::revision_shadow::step_baseline(
@@ -7627,6 +7636,7 @@ pub fn append_tool(
     crate::tool_output::record(run, result)?;
     super::health::record_result(run, result);
     friction_observe(run, result);
+    super::auto_plus::observe(run, result);
     // Tool work this run did, for the turn-end task check; the core basics (task list,
     // skills, time, mode) are not work.
     if run["pending"]["name"]

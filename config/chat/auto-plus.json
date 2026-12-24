@@ -1,0 +1,12 @@
+{
+  "cross_step_calls": 1,
+  "error_repeats": 2,
+  "max_calls": 10,
+  "max_idle_minutes": 60,
+  "moves_per_hour": 4,
+  "moves_per_task": 2,
+  "repeat_calls": 20,
+  "schema_version": 1,
+  "shadow": true,
+  "step_failures": 3
+}

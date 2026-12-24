@@ -375,7 +375,8 @@ impl<
         let task = json!({"id":id,"user_id":app.store.current_user_id(),"agent_id":run["agent_id"],
         "session_id":run["session_id"],"run_id":rid,"call_id":call_id,"name":pending["name"],
         "arguments":args,"detached":true,"external_pending":external,"parked_approval":run["parked"] == true,"status":"running","revision":0,
-        "created_at":now(),"created_at_ms":timestamp_ms(),"lease_until":now()+30});
+        "created_at":now(),"created_at_ms":timestamp_ms(),"lease_until":now()+30,
+        "auto_plus":super::auto_plus::detach_tag(run)});
         if !app.store.background_cas(&task, None).await? {
             return Ok(None);
         }
@@ -509,6 +510,11 @@ impl<
         self.store
             .background_delivered(&task, NOTICE_DELIVERY)
             .await?;
+        crate::send_future(super::auto_plus::background_ended(
+            self.store.records(),
+            &task,
+        ))
+        .await;
         let sid = task["session_id"].as_str().unwrap_or("").to_owned();
         let id = task["id"].as_str().unwrap_or("").to_owned();
         let reply = text_of(&task["result"]);

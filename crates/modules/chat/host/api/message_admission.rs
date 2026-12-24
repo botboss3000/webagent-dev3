@@ -238,7 +238,7 @@ pub(crate) async fn send_message(
         let result = crate::followup_queue::submit(&app, &id, &body).await?;
         return Ok((StatusCode::ACCEPTED, Json(result)));
     }
-    let prepared = match prepare_message(&app, &id, &body, None).await {
+    let mut prepared = match prepare_message(&app, &id, &body, None).await {
         Ok(prepared) => prepared,
         Err(error)
             if legacy
@@ -254,6 +254,7 @@ pub(crate) async fn send_message(
         }
         Err(error) => return Err(error),
     };
+    mark_typed(&mut prepared);
     let mut docs = prepared.docs;
     docs.push((
         receipt_key,
@@ -409,6 +410,22 @@ pub(crate) struct PreparedMessage {
     pub message: Value,
     pub result: Value,
 }
+
+/// Auto-plus (docs/auto-plus.md, "Tasks"): a message the person typed in the chat starts a task
+/// of its own. Only the message endpoint marks it. Automations, extensions, other agents and
+/// direct messages admit through [`prepare_message`] without the mark and carry on the chat's
+/// current task, so a firing never starts a fresh move budget.
+fn mark_typed(prepared: &mut PreparedMessage) {
+    let id = prepared.message["run_id"].clone();
+    for (key, record) in &mut prepared.docs {
+        if key.starts_with("run:") {
+            record["auto_plus"]["typed_request"] = id.clone();
+        } else if key.starts_with("manager_review:") {
+            record["run"]["auto_plus"]["typed_request"] = id.clone();
+        }
+    }
+}
+
 pub(super) fn admission_error(error: anyhow::Error) -> ApiError {
     if error.to_string() == "Participation revision changed" {
         conflict("Participation revision changed; resend against the current agent state")
@@ -1012,6 +1029,12 @@ async fn prepare_message_inner_body(
     }
     // The run status call summarises against this request, not the hydrated input's last item.
     run["request_text"] = json!(text);
+    // Auto-plus (docs/auto-plus.md): an auditor chat never counts, since a move up mid-audit
+    // would change the model the broker recorded for it. Only the chat's message endpoint marks
+    // a message as typed ([`mark_typed`]).
+    if session["audit_id"].is_string() || session["audit_builder_session_id"].is_string() {
+        run["auto_plus"] = json!({"audit": true});
+    }
     // PEOPLE-LINE: a run a website page event started does not make its person count in the
     // agent's people line (requester_quota `page_event`); judged here, on the kept text.
     if webagent_chat::is_page_event(text) {
@@ -1161,6 +1184,41 @@ mod failed_run_note_tests {
         ] {
             assert_eq!(failed_run_note(&quiet), None, "{quiet}");
         }
+    }
+}
+
+#[cfg(test)]
+mod mark_typed_tests {
+    use super::{mark_typed, PreparedMessage};
+    use serde_json::json;
+
+    /// The run, or the run a manager review holds, gets the mark; other records do not, and an
+    /// auditor chat's mark stays.
+    #[test]
+    fn the_run_and_a_held_run_are_marked() {
+        let mut prepared = PreparedMessage {
+            docs: vec![
+                (
+                    "run:r1".into(),
+                    json!({"id":"r1","auto_plus":{"audit":true}}),
+                ),
+                ("manager_review:r1".into(), json!({"run":{"id":"r1"}})),
+                ("manager_pending:s1".into(), json!({"id":"r1"})),
+            ],
+            kind: "message",
+            message: json!({"run_id":"r1"}),
+            result: json!({}),
+        };
+        mark_typed(&mut prepared);
+        assert_eq!(
+            prepared.docs[0].1["auto_plus"],
+            json!({"audit":true,"typed_request":"r1"})
+        );
+        assert_eq!(
+            prepared.docs[1].1["run"]["auto_plus"]["typed_request"],
+            "r1"
+        );
+        assert_eq!(prepared.docs[2].1, json!({"id":"r1"}));
     }
 }
 

@@ -14,6 +14,10 @@
       "descriptors": "config/chat/model-backup.settings.json"
     },
     {
+      "config": "config/chat/auto-plus.json",
+      "descriptors": "config/chat/auto-plus.settings.json"
+    },
+    {
       "config": "config/webapp/app-settings.json",
       "descriptors": "config/webapp/app-settings.settings.json"
     },

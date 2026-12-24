@@ -93,6 +93,34 @@ mod tests {
         assert!(!s.followup_consume("s", "next_run", &mut r).await.unwrap());
         assert!(s.context("s").await.unwrap().is_empty());
     }
+    /// Auto-plus (docs/auto-plus.md): only a message the person typed starts a task; a
+    /// background notice continues the current one, even when it starts a new run whose
+    /// template was prepared as a typed message.
+    #[tokio::test]
+    async fn a_notice_starting_a_run_does_not_start_an_auto_plus_task() {
+        let (_root, s) = fixture().await;
+        let mut notice = entry("n", "build ended", "steer");
+        notice["platform_notice"] = json!({"label":"Background update","notices":[]});
+        s.followup_submit("s", notice, vec![], "n", "n", &json!({"submission_id":"n"}))
+            .await
+            .unwrap();
+        let mut r = run("from-notice");
+        r["auto_plus"] = json!({"typed_request":"from-notice","audit":true});
+        assert!(s.followup_consume("s", "next_run", &mut r).await.unwrap());
+        assert!(r["auto_plus"]["typed_request"].is_null());
+        assert_eq!(r["auto_plus"]["audit"], true, "only the request changes");
+    }
+    #[tokio::test]
+    async fn a_message_typed_while_a_run_works_starts_an_auto_plus_task() {
+        let (_root, s) = fixture().await;
+        let mut live = run("active");
+        live["status"] = json!("running");
+        live["auto_plus"] = json!({"typed_request":"m0"});
+        s.put("run:active", &live).await.unwrap();
+        submit(&s, "t", "also fix the docs", "steer").await;
+        assert!(s.followup_consume("s", "steer", &mut live).await.unwrap());
+        assert_eq!(live["auto_plus"]["typed_request"], "t");
+    }
     #[tokio::test]
     async fn steering_fences_terminal_and_preserves_private_input() {
         let (_root, s) = fixture().await;

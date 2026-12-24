@@ -950,8 +950,12 @@ impl<
                 .as_str()
                 .ok_or_else(|| anyhow!("Run has no id"))?
                 .to_owned();
+            // Auto-plus (`runtime::auto_plus`): the record changes this save carries leave the
+            // run first, so no fence below compares them and the run never stores them.
+            let mut auto_plus = crate::runtime::auto_plus::take_staged(run);
             if kind == "model_output" {
                 count_model_calls(run, payload);
+                crate::runtime::auto_plus::note_call(run, &mut auto_plus);
             }
             let _context_guard = if reshapes_context(kind) {
                 Some(crate::send_future(self.records.context_gate().write()).await)
@@ -1101,6 +1105,14 @@ impl<
             // Stage computation happened before writer admission. Ledger CAS and the
             // successful result checkpoint now share every existing run ownership fence.
             crate::send_future(self.apply_context_assets_write(&mut tx, run)).await?;
+            // The chat's Auto-plus record, likewise after every fence: it commits with the run.
+            crate::send_future(crate::runtime::auto_plus::apply_in(
+                self.records,
+                &mut tx,
+                run["session_id"].as_str().unwrap_or_default(),
+                &auto_plus,
+            ))
+            .await;
             if reshapes_context(kind) {
                 crate::send_future(
                     self.reset_context_asset_layouts(&mut tx, run["session_id"].as_str().unwrap()),

@@ -69,21 +69,34 @@ const server = createServer(async (request, response) => {
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
-test.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
+// No step may wait for ever: a page or browser call outlives Playwright's default timeouts when a
+// passkey request is still open, and the server's runner then stops the whole stage unnamed.
+const within = (promise, ms, what) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} took over ${ms} ms`)), ms).unref())]);
+// End any open passkey request (leaving the page cancels it), then close the page, bounded.
+const closePage = async (page) => {
+  await within(page.goto('about:blank'), 5000, 'leaving the page').catch(() => {});
+  await within(page.close(), 5000, 'closing the page').catch(() => {});
+};
+const LIMIT = { timeout: 30000 };
+test.after(async () => {
+  await within(browser.close(), 10000, 'closing the browser').catch(() => {});
+  server.closeAllConnections();
+  await within(new Promise((resolve) => server.close(resolve)), 5000, 'closing the server').catch(() => {});
+});
 
 // A shared WebAgent link names its agent: the shell opens that agent's chat (the server decides access).
-test('a shared /app#/chat/<agent> link opens that agent\'s chat', async () => {
+test('a shared /app#/chat/<agent> link opens that agent\'s chat', LIMIT, async () => {
   guest = false;
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(8000);
   await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-shared`);
   await page.locator('#boot-curtain').waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.__webagentChatAgent), 'agent-shared');
-  await page.close();
+  await closePage(page);
 });
 
 for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 720 }]) {
-  test(`open mode, signed out at ${viewport.name} width: member app, sign-in form in the account section, guest made on first send`, async () => {
+  test(`open mode, signed out at ${viewport.name} width: member app, sign-in form in the account section, guest made on first send`, LIMIT, async () => {
     guest = false;
     apiCalls.length = 0;
     const page = await browser.newPage({ viewport });
@@ -159,7 +172,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await form.locator('.account-sign-in-toggle').click();
     assert.equal(await form.locator('.cfr-stage').getAttribute('aria-label'), 'Sign in');
     assert.equal(await page.locator('#app-restricted-overlay').count(), 0, 'signing in never opens the full-page screen');
-    if (viewport.name === 'phone') { await page.close(); return; }
+    if (viewport.name === 'phone') { await closePage(page); return; }
     const field = page.locator('#chat-panel .composer-input').first();
     await field.waitFor();
     assert.equal(apiCalls.includes('POST /api/v3/auth/guest-login'), false, 'opening the app makes no guest');
@@ -169,13 +182,13 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     // The sidebar refreshes for the new guest without a reload.
     await page.waitForFunction(() => document.getElementById('account-role')?.textContent === 'Guest account');
     assert.equal(apiCalls.filter((call) => call === 'POST /api/v3/auth/guest-login').length, 1, 'the first send makes one guest');
-    await page.close();
+    await closePage(page);
   });
 }
 
 // The passkey button signs in too, so its first press only warns that guest chats stay behind,
 // and sends nothing; the second press asks for the challenge.
-test('the sidebar passkey button warns first and asks nothing on page open', async () => {
+test('the sidebar passkey button warns first and asks nothing on page open', LIMIT, async () => {
   guest = false;
   apiCalls.length = 0;
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -184,7 +197,7 @@ test('the sidebar passkey button warns first and asks nothing on page open', asy
   await page.locator('#boot-curtain').waitFor({ state: 'detached' });
   const form = page.locator('#account-panel .account-sign-in');
   const passkey = form.locator('.account-sign-in-passkey');
-  if (!(await passkey.isVisible())) { await page.close(); return; }
+  if (!(await passkey.isVisible())) { await closePage(page); return; }
   const options = 'POST /api/v3/auth/passkeys/login/options';
   assert.equal(apiCalls.includes(options), false, 'no passkey request on page open');
   await passkey.click();
@@ -193,12 +206,13 @@ test('the sidebar passkey button warns first and asks nothing on page open', asy
   await passkey.click();
   await page.waitForFunction(() => !document.querySelector('.account-sign-in-passkey')?.disabled);
   assert.equal(apiCalls.filter((call) => call === options).length, 1, 'the second press asks once');
-  await page.close();
+  // The second press left a passkey request open (no authenticator here): leave the page first.
+  await closePage(page);
 });
 
 // Password, then a passkey as the second step, in Chromium with a virtual authenticator. Chrome and
 // Edge allow one passkey request per page, so no background passkey request may be open here.
-test('a password sign-in finishes with a passkey as the second step', async () => {
+test('a password sign-in finishes with a passkey as the second step', LIMIT, async () => {
   guest = false;
   apiCalls.length = 0;
   secondSteps.length = 0;
@@ -225,13 +239,15 @@ test('a password sign-in finishes with a passkey as the second step', async () =
   assert.equal(secondSteps[0].step, 'step-1');
   assert.equal(secondSteps[0].assertion?.rawId, b64url(CREDENTIAL), 'signed with the registered passkey');
   assert.equal(apiCalls.includes('POST /api/v3/auth/passkeys/login/options'), false, 'no background passkey request');
-  await page.close();
+  await within(cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId }), 5000, 'removing the authenticator').catch(() => {});
+  await within(cdp.detach(), 5000, 'detaching').catch(() => {});
+  await closePage(page);
 });
 
 // An agent at its daily guest cap: the first send shows the server's busy message in the chat, makes
 // no guest and does not open Create account (that is for the app's own caps).
 for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 720 }]) {
-  test(`a busy agent's first send says "This agent is busy, try later" at ${viewport.name} width`, async () => {
+  test(`a busy agent's first send says "This agent is busy, try later" at ${viewport.name} width`, LIMIT, async () => {
     guest = false;
     guestBodies.length = 0;
     const page = await browser.newPage({ viewport });
@@ -247,6 +263,6 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.equal(await page.evaluate(() => window.__webagentSignedOut !== null), true, 'no guest was made');
     assert.equal(await page.evaluate(() => window.__guestCap === true), false, 'Create account is not opened');
     assert.equal(await field.inputValue(), 'Hello', 'the message stays in the composer');
-    await page.close();
+    await closePage(page);
   });
 }

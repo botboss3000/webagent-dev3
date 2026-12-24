@@ -2627,6 +2627,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-auto-plus"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "webagent-background-contracts"
 version = "0.1.0"
 dependencies = [
@@ -2927,6 +2937,7 @@ dependencies = [
  "webagent-abilities",
  "webagent-access",
  "webagent-assets-contracts",
+ "webagent-auto-plus",
  "webagent-background-contracts",
  "webagent-background-dispatch",
  "webagent-boot-contracts",

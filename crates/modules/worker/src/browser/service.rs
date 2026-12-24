@@ -19,7 +19,7 @@ use super::rules::{
 };
 use super::url::{parse_qsl, quote, urlsplit, urlunsplit};
 use super::webdriver::{self as wd, Driver, Element, Factory, Launch};
-use super::{now, png, scripts, totp, Fault, Settings};
+use super::{now, png, scripts, totp, Fault, Settings, PAGE_UNREACHABLE};
 use super::{COLOR_SCHEMES, KEYS, REDUCED_MOTION, VIEWPORTS};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1608,11 +1608,16 @@ impl Service {
                 if !current.starts_with("http://") && !current.starts_with("https://") {
                     let host = urlsplit(&url)?.hostname().unwrap_or_default();
                     let reason = self.egress.get().and_then(|guard| guard.reason(&host));
-                    return Err(Fault::rejected(match reason {
-                        Some(reason) => format!("Blocked: {host} \u{2014} {reason}"),
-                        None => "The page could not be loaded (blocked, unreachable or not found)"
-                            .into(),
-                    }));
+                    return Err(Fault::refused(
+                        PAGE_UNREACHABLE,
+                        match reason {
+                            Some(reason) => format!("Blocked: {host} \u{2014} {reason}"),
+                            None => {
+                                "The page could not be loaded (blocked, unreachable or not found)"
+                                    .into()
+                            }
+                        },
+                    ));
                 }
                 let mut result = json!({"url":self.safe_url(state).await?,"signed_in":false});
                 state.steps.clear();
@@ -2535,6 +2540,9 @@ impl Service {
             // text.
             Ok(Err(Fault::Rejected(message))) => json!({"status":"error",
                 "error_kind":"browser_invalid_request",
+                "output":format!("Private browser request rejected: {message}")}),
+            Ok(Err(Fault::Refused { kind, message })) => json!({"status":"error",
+                "error_kind":kind,
                 "output":format!("Private browser request rejected: {message}")}),
             // WebDriver messages can echo page text, so only the failure's type name and a
             // fixed crash test are used.

@@ -77,12 +77,21 @@ pub(crate) const COLOR_SCHEMES: [(&str, &str); 3] =
     [("light", "light"), ("dark", "dark"), ("default", "")];
 pub(crate) const REDUCED_MOTION: [(&str, &str); 2] = [("reduce", "reduce"), ("default", "")];
 
+/// The kind of a refused site (blocked, or not on the agent's allowed sites).
+pub const SITE_NOT_ALLOWED: &str = "browser_site_not_allowed";
+/// The kind of a page that did not load (blocked by the egress guard, unreachable, not found).
+pub const PAGE_UNREACHABLE: &str = "browser_page_unreachable";
+
 /// Why a browser call did not succeed. Messages are fixed strings, never page or
 /// credential text.
 #[derive(Debug)]
 pub enum Fault {
     /// The request broke a rule; reported as `browser_invalid_request`.
     Rejected(String),
+    /// The site may not be opened (`browser_site_not_allowed`) or the page did not load
+    /// (`browser_page_unreachable`): no retry or stronger model changes that, so it is not
+    /// counted as the agent's mistake (docs/auto-plus.md).
+    Refused { kind: &'static str, message: String },
     /// An effect may have happened; the browser is closed and nothing is replayed.
     Uncertain(String),
     /// The page is one agent browsers may not use; the browser is closed. Reported as
@@ -108,6 +117,15 @@ pub enum Fault {
 impl Fault {
     pub(crate) fn rejected(message: impl Into<String>) -> Self {
         Self::Rejected(message.into())
+    }
+
+    /// A site outside the agent's site policy (`SITE_NOT_ALLOWED`) or a page that did not
+    /// load (`PAGE_UNREACHABLE`).
+    pub(crate) fn refused(kind: &'static str, message: impl Into<String>) -> Self {
+        Self::Refused {
+            kind,
+            message: message.into(),
+        }
     }
 
     pub(crate) fn backend(name: &str) -> Self {

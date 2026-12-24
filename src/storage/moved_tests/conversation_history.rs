@@ -401,6 +401,13 @@ mod tests {
             .unwrap();
         store
             .put(
+                "auto_plus:s",
+                &json!({"schema_version":1,"request":"req:r1"}),
+            )
+            .await
+            .unwrap();
+        store
+            .put(
                 "base_tasks:s:labels",
                 &json!({"schema_version":1,"session_id":"s","requests":{"next":2,"items":[
             {"id":"u1","message":"user:r1","text":"question r1","at":1},
@@ -465,6 +472,8 @@ mod tests {
         );
         let forked = store.get("session:child").await.unwrap().unwrap();
         assert_eq!(forked["cache_key"], "s");
+        // Auto-plus starts afresh in a fork (docs/auto-plus.md).
+        assert!(store.get("auto_plus:child").await.unwrap().is_none());
         assert!(forked["checkpoint_through"].as_i64().unwrap() > 0);
         assert_eq!(
             store.context("child").await.unwrap()[0]["content"],
@@ -514,6 +523,7 @@ mod tests {
             (Some("undo"), Some(false))
         );
         assert!(store.get("keep_alive_request:s").await.unwrap().is_none());
+        assert!(store.get("auto_plus:s").await.unwrap().is_none());
         let labels = store.task_requests("s").await.unwrap();
         assert_eq!(
             labels

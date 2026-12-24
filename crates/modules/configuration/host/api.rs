@@ -8,7 +8,7 @@ use crate::store::StoreRootExt;
 use anyhow::Context;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_configuration::{digest, read};
-const IDS: [&str; 21] = [
+const IDS: [&str; 22] = [
     "app_settings",
     "build_audit",
     "app_ui",
@@ -30,6 +30,7 @@ const IDS: [&str; 21] = [
     "billing",
     "mail",
     "push",
+    "auto_plus",
 ];
 /// Live files (checkout-relative, listed in `live-files.json`) for configuration edited in place.
 pub(crate) fn live(id: &str) -> Option<&'static str> {
@@ -48,6 +49,7 @@ pub(crate) fn live(id: &str) -> Option<&'static str> {
         "billing" => crate::access::billing::LIVE,
         "mail" => webagent_notifications::mail::settings::LIVE,
         "push" => webagent_notifications::push::settings::LIVE,
+        "auto_plus" => webagent_engine::runtime::auto_plus::FILE,
         "build_audit" => "config/system/build-audit.json",
         #[cfg(feature = "local-worker")]
         "command_limits" => webagent_worker::limits::LIVE_LIMITS,
@@ -139,6 +141,9 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
         }
         "model_backup" => {
             webagent_models::backup_policy::BackupPolicy::parse(&serde_json::to_vec(value)?)?;
+        }
+        "auto_plus" => {
+            webagent_engine::runtime::auto_plus::validate_file(&serde_json::to_string(value)?)?;
         }
         "billing" => {
             crate::access::billing::Config::parse(&serde_json::to_vec(value)?)?;

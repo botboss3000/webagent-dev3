@@ -46,6 +46,12 @@ fn denied(message: &str) -> Value {
     json!({"status":"denied","output":message})
 }
 
+/// The denial of a call whose arguments are not a JSON object. Its kind lets Auto-plus count
+/// a model that keeps sending unreadable arguments (docs/auto-plus.md).
+pub(crate) fn unparseable(message: &str) -> Value {
+    json!({"status":"denied","error_kind":webagent_auto_plus::UNPARSEABLE,"output":message})
+}
+
 /// The result text for a read whose invocation failed: the cause, on one bounded line.
 fn interrupted_text(error: &impl std::fmt::Display) -> String {
     let text = error.to_string();
@@ -543,13 +549,10 @@ impl<
                 .for_execution_mode(&execution_mode);
             // Whether the policy itself asks: only then may a saved approval answer for the user.
             let policy_asks = effective.permission == access::Permission::Ask;
-            let mut result = if args.get("invalid_arguments").is_some()
-                || effective.permission == access::Permission::Off
-            {
-                Some(denied(&denial_message(
-                    effective.reason,
-                    args.get("invalid_arguments").is_some(),
-                )))
+            let mut result = if args.get("invalid_arguments").is_some() {
+                Some(unparseable(&denial_message(effective.reason, true)))
+            } else if effective.permission == access::Permission::Off {
+                Some(denied(&denial_message(effective.reason, false)))
             } else {
                 None
             };
@@ -1257,5 +1260,12 @@ mod denial_tests {
         );
         assert!(denial_message(access::Reason::RoleDenied, true)
             .contains("arguments must be a JSON object"));
+    }
+
+    #[test]
+    fn unreadable_arguments_are_denied_with_their_own_kind() {
+        let result = unparseable("Tool invocation denied: arguments must be a JSON object");
+        assert_eq!(result["status"], "denied");
+        assert_eq!(result["error_kind"], webagent_auto_plus::UNPARSEABLE);
     }
 }

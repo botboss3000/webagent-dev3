@@ -23,8 +23,9 @@ pub use webagent_chat::session::{
 const PURGE_BATCH: usize = 20;
 
 /// Per-session documents keyed `{prefix}:{sid}` that go with their session.
-const SESSION_OWNED_PREFIXES: [&str; 14] = [
+const SESSION_OWNED_PREFIXES: [&str; 15] = [
     "session_mode",
+    "auto_plus",
     "session_checkpoint",
     "core_spawn_origin",
     "session_ability_state",

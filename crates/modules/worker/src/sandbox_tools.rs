@@ -173,7 +173,7 @@ pub async fn call(roots: &Roots, runner: &[String], request: &Value) -> Value {
     };
     let (scratch, name, args, limits, used) = match admitted {
         Ok(Ok(admitted)) => admitted,
-        Ok(Err(output)) => return json!({"status":"failed","output":output}),
+        Ok(Err(failed)) => return failed,
         Err(_) => return json!({"status":"failed","output":"Sandbox admission failed"}),
     };
     let mut result = if name == "sandbox_file" {
@@ -342,17 +342,20 @@ fn element(roots: &Roots, request: &Value) -> Result<Value, String> {
     }
 }
 
-fn admit(roots: &Roots, request: &Value) -> Result<Admitted, String> {
-    let limits = Limits::from_request(request)?;
-    let (base, name, args) = files::admit(roots, request).map_err(|f| f.to_string())?;
+/// The call's sandbox folder and limits, or its failed result. A refusal of the shared
+/// admission keeps its kind (`execution_disabled`, `workspace_missing`), as file tools' do.
+fn admit(roots: &Roots, request: &Value) -> Result<Admitted, Value> {
+    let failed = |output: String| json!({"status":"failed","output":output});
+    let limits = Limits::from_request(request).map_err(failed)?;
+    let (base, name, args) = files::admit(roots, request).map_err(|f| files::failed(&f))?;
     let scratch = base.join("sandbox");
     match std::fs::DirBuilder::new().mode(0o770).create(&scratch) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        result => result.map_err(|error| error.to_string())?,
+        result => result.map_err(|error| failed(error.to_string()))?,
     }
-    let meta = std::fs::symlink_metadata(&scratch).map_err(|error| error.to_string())?;
+    let meta = std::fs::symlink_metadata(&scratch).map_err(|error| failed(error.to_string()))?;
     if !meta.is_dir() {
-        return Err("Invalid sandbox folder".into());
+        return Err(failed("Invalid sandbox folder".into()));
     }
     let used = folder_bytes(&scratch);
     Ok((scratch, name.to_owned(), args.clone(), limits, used))

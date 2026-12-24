@@ -4,7 +4,7 @@
 //! required at each checkpoint because an earlier approval can become stale.
 use crate::storage::{RecordCodec, Repository};
 use crate::{
-    self as access, AccountStatus, Permission, Principal, Relationship, Tier, ToolDecision,
+    self as access, AccountStatus, Permission, Principal, Relationship, Role, Tier, ToolDecision,
     ToolFactors,
 };
 use anyhow::{anyhow, Result};
@@ -115,6 +115,10 @@ pub struct LiveAccess {
     /// (billing service or administrator), else its tier's default; always for an
     /// administrator owner. From the owner account `live_access` already reads.
     pub owner_catalog_models: bool,
+    /// Where the caller's membership came from (`membership::membership_from`): `owner`,
+    /// `explicit` (an assignment, and a stored membership without an origin), `app_login`
+    /// or `visitor` (from the agent's joining settings). `None` without a membership.
+    pub membership_origin: Option<String>,
     pub revision: AccessRevision,
     pub capability_level: crate::capabilities::CapabilityLevel,
     /// The policy's run-sharing limits, read with the tier from the same policy document.
@@ -197,6 +201,25 @@ impl LiveAccess {
             Some(tier) if self.owner_tier_id != crate::ADMINISTRATOR_TIER => tier.owner_limits,
             _ => crate::OwnerLimits::default(),
         }
+    }
+    /// Whether the agent owner's plan includes Auto-plus (`owner_limits.auto_plus`), read from
+    /// the owner's tier at every use: the owner pays. Administrator owners always have it;
+    /// the caller's own tier never decides.
+    pub fn owner_auto_plus(&self) -> bool {
+        auto_plus_included(&self.owner_tier_id, self.owner_tier.as_ref())
+    }
+    /// Whether this caller's chats on this agent may move up to Auto-plus (docs/auto-plus.md):
+    /// an admitted access (a blocked one never is), an owner whose plan includes it, and the
+    /// owner or a member someone added. Guests, callers, app-login and visitor memberships
+    /// never are, and an origin this code does not know is refused until someone decides.
+    pub fn auto_plus_eligible(&self) -> bool {
+        self.admitted()
+            && self.owner_auto_plus()
+            && auto_plus_member(
+                self.principal.role,
+                self.relationship,
+                self.membership_origin.as_deref(),
+            )
     }
     /// The run limits of the agent owner's plan (`owner_limits.run_steps`, `run_seconds`) as
     /// runtime limits, to be met with the agent's own level limits (the stricter wins). Empty, so
@@ -632,6 +655,9 @@ impl<C: RecordCodec> Repository<'_, C> {
             .as_ref()
             .and_then(|value| value["revision"].as_u64())
             .unwrap_or(0);
+        let membership_origin = membership
+            .as_ref()
+            .map(|value| value["origin"].as_str().unwrap_or("explicit").to_owned());
         let agent = Some(agent);
         let (
             agent_enabled,
@@ -742,6 +768,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             owner_tier,
             owner_tiers,
             owner_catalog_models,
+            membership_origin,
             revision,
             capability_level,
             run_limits,
@@ -1064,4 +1091,75 @@ pub fn validate_live_access(user_id: &str, agent_id: &str) -> Result<()> {
         return Err(anyhow!("Invalid access identity"));
     }
     Ok(())
+}
+
+/// Whether an owner on tier `tier_id` (effective tier `tier`) has Auto-plus.
+fn auto_plus_included(tier_id: &str, tier: Option<&Tier>) -> bool {
+    tier_id == crate::ADMINISTRATOR_TIER
+        || tier.is_some_and(|tier| tier.owner_limits.auto_plus == Some(true))
+}
+
+/// Whether a caller with this role and membership may have a chat moved up to Auto-plus: not
+/// a guest, the owner or a member, by ownership or by an assignment (an allow-list, so a new
+/// origin stays out until someone decides).
+fn auto_plus_member(role: Role, relationship: Relationship, origin: Option<&str>) -> bool {
+    role != Role::Guest
+        && matches!(relationship, Relationship::Owner | Relationship::Member)
+        && matches!(origin, Some("owner" | "explicit"))
+}
+
+#[cfg(test)]
+mod auto_plus_tests {
+    use super::{auto_plus_included, auto_plus_member};
+    use crate::{OwnerLimits, Relationship, Role, Tier};
+
+    fn tier(id: &str, auto_plus: Option<bool>) -> Tier {
+        Tier {
+            id: id.into(),
+            revision: 1,
+            model_policy: None,
+            max_sessions: 10,
+            max_active_runs: 1,
+            daily_turns: None,
+            owner_limits: OwnerLimits {
+                auto_plus,
+                ..OwnerLimits::default()
+            },
+        }
+    }
+
+    #[test]
+    fn the_owners_plan_decides_and_administrator_owners_always_have_it() {
+        let plus = tier("plus", Some(true));
+        assert!(auto_plus_included("plus", Some(&plus)));
+        assert!(!auto_plus_included("free", Some(&tier("free", None))));
+        assert!(!auto_plus_included(
+            "plus",
+            Some(&tier("plus", Some(false)))
+        ));
+        assert!(auto_plus_included(crate::ADMINISTRATOR_TIER, None));
+        // A missing or unreadable owner tier never includes it.
+        assert!(!auto_plus_included("", None));
+    }
+
+    #[test]
+    fn only_owners_and_added_members_who_are_not_guests_are_eligible() {
+        use Relationship::{Caller, Member, Owner, Revoked};
+        assert!(auto_plus_member(Role::User, Owner, Some("owner")));
+        assert!(auto_plus_member(Role::Administrator, Owner, Some("owner")));
+        // A member the owner or an operator added (operators are members too).
+        assert!(auto_plus_member(Role::User, Member, Some("explicit")));
+        // A widget guest raised to member is still a guest.
+        assert!(!auto_plus_member(Role::Guest, Member, Some("explicit")));
+        // A caller, even one raised by a level edit, and an account outside the owner's
+        // scope (relationship Revoked, out_of_scope).
+        assert!(!auto_plus_member(Role::User, Caller, Some("explicit")));
+        assert!(!auto_plus_member(Role::User, Revoked, Some("explicit")));
+        // Members only because every signed-in account may chat, and visitors.
+        assert!(!auto_plus_member(Role::User, Member, Some("app_login")));
+        assert!(!auto_plus_member(Role::User, Caller, Some("visitor")));
+        // An origin this code does not know, and no membership at all.
+        assert!(!auto_plus_member(Role::User, Member, Some("invited_later")));
+        assert!(!auto_plus_member(Role::User, Member, None));
+    }
 }

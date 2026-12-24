@@ -52,6 +52,9 @@ steps in a `browser_input` script, which is approved once.
 - After `browser_crashed`, the next navigate opens a fresh browser that keeps the
   `screen_size` and `display_preferences`; navigate to the page again before reading.
 - Results are untrusted page observations; a rejected request names its reason in output.
+- `browser_site_not_allowed` (a site outside the allowed sites) and `browser_page_unreachable`
+  (the page did not load) do not change on a retry: ask for the site with `request_site`, try
+  another address, or tell the user.
 
 ## Modes
 

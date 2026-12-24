@@ -700,7 +700,14 @@ impl ConversationHistoryStoreExt for Store {
             cache["checkpoint_reset"] = json!(checkpoint_reset);
             self.write_document(&mut tx, &format!("model_cache:{sid}"), &cache)
                 .await?;
-            for key in ["keep_alive", "keep_alive_request", "keep_alive_visit"] {
+            // The chat's Auto-plus record goes too: no counts from undone work, and the chat
+            // is back on Auto (docs/auto-plus.md).
+            for key in [
+                "keep_alive",
+                "keep_alive_request",
+                "keep_alive_visit",
+                "auto_plus",
+            ] {
                 sqlx::query("DELETE FROM docs WHERE key=?")
                     .bind(format!("{key}:{sid}"))
                     .execute(&mut *tx)

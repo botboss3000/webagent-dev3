@@ -91,6 +91,10 @@ pub(crate) async fn read(State(app): State<App>, Query(query): Query<Window>) ->
     snapshot["scout"] = webagent_engine::scout_stats::summary(pool, days as i64)
         .await
         .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    // Auto-plus (docs/auto-plus.md, "Measurement"): would-be moves, counted by the engine.
+    snapshot["auto_plus"] = webagent_engine::auto_plus_stats::summary(pool, days as i64)
+        .await
+        .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     Ok(Json(snapshot))
 }
 

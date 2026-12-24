@@ -37,6 +37,7 @@ webagent-configuration = {path="../configuration"}
 webagent-context = {path="../context",default-features=false}
 webagent-context-contracts = {path="../../context-contracts"}
 webagent-improvement-reports = {path="../improvement_reports"}
+webagent-auto-plus = {path="../auto_plus"}
 webagent-issue-reporting = {path="../issue_reporting"}
 webagent-background-contracts = {path="../../background-contracts"}
 webagent-boot-contracts = {path="../../boot-contracts"}

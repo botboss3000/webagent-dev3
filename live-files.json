@@ -26,6 +26,7 @@
     "config/chat/*.settings.json",
     "config/chat/chat-preferences.json",
     "config/chat/agent-output.json",
+    "config/chat/auto-plus.json",
     "config/chat/model-backup.json",
     "config/configuration/prompts/*.json",
     "config/configuration/prompts/*.md",
