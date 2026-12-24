@@ -173,7 +173,16 @@ impl StorageStore {
                         .bind(agent)
                         .fetch_optional(&self.app_pool)
                         .await?;
-                let mode = if registered.is_some() {
+                // A stopped agent's policy cannot be read: the stricter mode is kept for good.
+                let mode = if registered.is_some()
+                    && self
+                        .agent_stop(agent)
+                        .await
+                        .with_context(|| {
+                            format!("The stop mark of agent {agent} could not be read")
+                        })?
+                        .is_none()
+                {
                     let policy = shared_chat_policy(self, agent)
                         .await
                         .with_context(|| format!("Agent {agent} could not be read"))?;

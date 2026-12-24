@@ -971,7 +971,11 @@ impl StorageStore {
         holder: &str,
         capacity: webagent_engine::ports::Capacity,
     ) -> Result<bool> {
-        let access = self.reserve_requester_slot(run).await?;
+        let access = match self.reserve_requester_slot(run).await {
+            // #519: let through like a blocked agent below; the scheduler ends the run stopped.
+            Err(error) if webagent_storage::agent_stop::is_stopped(&error) => return Ok(true),
+            other => other?,
+        };
         // #432: no place to wait for; see `reserve_counted_body`.
         if access.blocked.is_some() {
             return Ok(true);

@@ -569,6 +569,10 @@ impl AdministrationHost for Host<'_> {
             }
             let mut opted_in = std::collections::HashSet::new();
             for agent in agents {
+                // A stopped agent takes no notices.
+                if app.store.agent_stop(&agent).await?.is_some() {
+                    continue;
+                }
                 // Any agent that cannot be read makes the whole answer unknown (look at all).
                 if app
                     .store

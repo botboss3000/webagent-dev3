@@ -561,3 +561,91 @@ async fn row_damage_that_keeps_the_counter_is_refused_at_the_next_fresh_read() {
     let error = started.get("run:r").await.unwrap_err().to_string();
     assert!(error.contains("manifest mismatch"), "{error}");
 }
+
+/// #519 step 2: the model catalog's way to an agent database, which reuses an open one
+/// without asking the application database, refuses a stopped agent too.
+#[tokio::test]
+async fn the_model_catalog_cannot_reuse_a_stopped_agents_database() {
+    use webagent_models::storage::RuntimeStorage;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    sqlx::query("INSERT INTO agent_directory(id,owner_id) VALUES('agent_x','admin')")
+        .execute(&store.app_pool)
+        .await
+        .unwrap();
+    RuntimeStorage::agent_pool(&store, "agent_x").await.unwrap();
+    // Set beside this handle, as another process does: its open pool is still registered.
+    let root = dir.path();
+    webagent_storage::agent_stop::stop(&store.app_pool, root, "agent_x", "fixture")
+        .await
+        .unwrap();
+    assert!(store.agent_states.read().await.contains_key("agent_x"));
+    let refused = RuntimeStorage::agent_pool(&store, "agent_x")
+        .await
+        .unwrap_err();
+    assert!(webagent_storage::agent_stop::is_stopped(&refused));
+}
+
+/// #519: the ways past the stop mark have one caller each, the full check. A new caller is a
+/// way around the safety check.
+#[test]
+fn only_the_full_check_goes_past_the_stop_mark() {
+    fn count(folder: &std::path::Path, call: &str, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if entry.file_name() != "target" {
+                    count(&path, call, found);
+                }
+            } else if path.extension().is_some_and(|kind| kind == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let code = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+                for line in code.lines() {
+                    let line = line.trim_start();
+                    if line.contains(call) && !line.contains("fn ") && !line.starts_with("//") {
+                        found.push(path.file_name().unwrap().to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (call, only) in [
+        (
+            concat!("open_stopped_agent", "_for_check("),
+            "agent_plane.rs",
+        ),
+        (concat!(".stopped_agent", "_for_check("), "lib.rs"),
+        (concat!("clear_after", "_check("), "lib.rs"),
+    ] {
+        let mut found = Vec::new();
+        for folder in ["src", "crates", "abilities"] {
+            count(&root.join(folder), call, &mut found);
+        }
+        assert_eq!(found, [only], "{call}");
+    }
+}
+
+/// #519: a stopped agent does not take its owner's model catalog, or their other agents, away.
+#[tokio::test]
+async fn a_stopped_agent_leaves_its_owners_model_catalog_working() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    sqlx::query("INSERT INTO agent_directory(id,owner_id) VALUES('agent_x','admin')")
+        .execute(&store.app_pool)
+        .await
+        .unwrap();
+    store.stop_agent("agent_x", "fixture").await.unwrap();
+    store
+        .models_repository()
+        .model_catalog_of("admin")
+        .await
+        .unwrap();
+    let named = store
+        .models_repository()
+        .agent_model_catalog("agent_x")
+        .await;
+    assert!(webagent_storage::agent_stop::is_stopped(
+        &named.err().unwrap()
+    ));
+}

@@ -167,6 +167,7 @@ Encrypted content and sensitive metadata follow the sensitivity noted above.
 | `user_accounts`, `user_profiles` | App; canonical identity/profile | Private | Revisioned account lifecycle |
 | `agent_memberships` | App; canonical caller relationships (tiers live in `config/access/policy.json`) | Private security configuration | Revisioned; changes rotate account generation and recheck running work |
 | `agent_directory` | App; canonical agent ID and owner index | Private identity metadata | Add after validated agent storage; check each referenced agent file |
+| `agent_stops`, `agent_stop_removals` (and the files `db/agent_stops/<agent>`) | App; canonical mark of agents stopped by the safety check, and memberships to remove before they return | Private security state | Set by the check; removed only after a passed full check |
 | `agents`, `agent_connections`, `agent_prompts` | Agent; canonical configuration | Private | Revisioned agent lifecycle; nondefault agents use separate validated files |
 | `prompt_slots` | Agent; legacy compatibility source | Private | Retain for rollback; active reads use `agent_prompts` |
 | `chat` | User; canonical accepted publication | Private content | Append once per accepted message |
@@ -238,6 +239,21 @@ fail on changed legacy source rows, missing agent databases, ownership conflicts
 foreign rows, or malformed encrypted records rather than silently choosing one
 copy. When one agent is the cause, the start error names its ID and the reason.
 This migration never opens or copies user session databases.
+
+### An agent stopped by the safety check
+
+An agent can carry a mark that closes its database (`crates/modules/storage/src/agent_stop.rs`). The mark is
+kept outside that database and has two parts: a row in `agent_stops` in `app.db` (reason and time) and the file
+`db/agent_stops/<agent>`. Either part alone closes the agent, and a mark that cannot be read counts as set.
+`StorageStore::for_agent` refuses a marked agent, and every connection to an agent database looks for the file when
+it is opened and each time it is taken from its pool, so a mark set by one process also stops databases other
+processes hold open. A statement or transaction already running ends normally.
+After a return, pools and keys from before the stop are dropped (`db/agent_returns/<agent>`), because the file
+may have been replaced. A queued run ends stopped, and a stopped agent cannot be deleted. The agent's pictures and saved
+elements are refused as well. Work over all agents skips it; memberships of accounts deleted meanwhile are recorded
+in `agent_stop_removals` and removed before the agent returns. A restart keeps the mark. Only
+`recheck_stopped_agent` removes it, after the full check passed; it never creates a missing database. The default
+agent is never marked. Nothing sets the mark yet: a failed check at start still stops the start.
 
 ## Acceptance evidence
 

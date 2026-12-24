@@ -1131,11 +1131,16 @@ impl<
                                     run["session_id"].as_str().unwrap_or(""),
                                     run["agent_id"].as_str().unwrap_or("shared_default"),
                                 ))
-                                .await
-                                .ok();
-                                if refused
+                                .await;
+                                // #519: the safety check stopped the agent.
+                                let agent_stopped = refused
                                     .as_ref()
-                                    .is_some_and(|access| access.blocked.is_some())
+                                    .is_err_and(webagent_storage::agent_stop::is_stopped);
+                                let refused = refused.ok();
+                                if agent_stopped
+                                    || refused
+                                        .as_ref()
+                                        .is_some_and(|access| access.blocked.is_some())
                                 {
                                     // #432: the agent's owner is restricted. The run ends stopped
                                     // with the plain notice now, so it cannot start by surprise

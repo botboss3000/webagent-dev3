@@ -367,6 +367,16 @@ impl AccessRepositoryStore for StorageStore {
         webagent_boundary::future(async move {
             let mut removed = 0;
             for agent in self.agent_ids().await? {
+                // A stopped agent's database stays shut: the membership goes before it returns.
+                if self.agent_stop(&agent).await?.is_some() {
+                    webagent_storage::agent_stop::remove_member_later(
+                        &self.app_pool,
+                        &agent,
+                        user_id,
+                    )
+                    .await?;
+                    continue;
+                }
                 let view = self.for_agent(&agent).await?;
                 if view
                     .access_repository()

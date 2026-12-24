@@ -135,13 +135,24 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         }
         Ok(partition)
     }
+    /// Every agent `owner` owns whose roster can be read: one stopped by the safety check keeps
+    /// its roster unseen and unchanged instead of failing the owner's whole catalog.
+    async fn readable_agents(&self, owner: &str) -> Result<BTreeSet<String>> {
+        let mut agents = BTreeSet::new();
+        for agent in self.owned_agents(owner).await? {
+            if !self.storage.agent_stopped(&agent).await? {
+                agents.insert(agent);
+            }
+        }
+        Ok(agents)
+    }
     /// `owner`'s own models: their partition and the rosters of every agent they own.
     pub async fn model_catalog_of(&self, owner: &str) -> Result<Catalog> {
         let db = self.user_models(owner).await?;
         let mut connection = db.pool.acquire().await?;
         let partition = self.read_partition_in(&db, &mut connection).await?;
         drop(connection);
-        let agents = self.owned_agents(owner).await?;
+        let agents = self.readable_agents(owner).await?;
         self.with_rosters(partition, agents).await
     }
     /// The models one agent can use: its owner's partition and this agent's roster only. Runs,
@@ -170,7 +181,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         let partition = self.read_partition_in(&db, &mut tx).await?;
         let agents = match agents {
             Some(agents) => agents,
-            None => self.owned_agents(owner).await?,
+            None => self.readable_agents(owner).await?,
         };
         let previous = self.with_rosters(partition, agents).await?;
         Ok(LockedPartition { db, tx, previous })

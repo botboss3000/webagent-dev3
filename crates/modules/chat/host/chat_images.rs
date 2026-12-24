@@ -198,6 +198,10 @@ pub(crate) async fn serve(
     let kind = Kind::of_file(&file)
         .filter(|_| webagent_access::valid_agent_id(&agent))
         .ok_or_else(missing)?;
+    // This route reads no database, so it looks for a stopped agent's mark itself.
+    if webagent_storage::agent_stop::closed(&app.store.root, &agent) {
+        return Err(missing());
+    }
     let path = folder(&app, &agent).join(&file);
     let bytes = tokio::fs::read(path).await.map_err(|_| missing())?;
     let mut response = bytes.into_response();

@@ -307,6 +307,7 @@ impl StoreExt for Store {
                 codec,
                 agent_cipher: None,
                 agent_keys: AgentKeys::default(),
+                agent_returns: Arc::default(),
                 context_cache: admin_state.context_cache,
                 context_gate: admin_state.context_gate,
                 plane_use: None,
@@ -345,7 +346,7 @@ impl StoreExt for Store {
         store.ensure_default_agent_directory().await?;
         store.initialize_agent_encryption().await?;
         // Complete the bounded authority conversion before either API or loop can serve work.
-        for agent in store.agent_ids().await? {
+        for agent in store.open_agent_ids().await? {
             // Name the agent: a failure here stops the start.
             async {
                 let view = store.for_agent(&agent).await?;
@@ -1408,11 +1409,21 @@ impl webagent_models::storage::RuntimeStorage for Store {
                 return Err(anyhow!("Invalid agent identity"));
             }
             // Catalog transactions already hold an app connection; initialized handles avoid pool reentry.
-            if let Some(pool) = self.agent_states.read().await.get(agent).cloned() {
+            // This handle's key belongs to its own pool, not to one opened after a return.
+            if self.agent_id == agent && self.agent_pool.is_closed() {
+                return Err(anyhow!("The agent was closed meanwhile; open it again"));
+            }
+            if let Some(pool) = self.ready_agent_pool(agent).await? {
                 return Ok(pool);
             }
             Ok(self.for_agent(agent).await?.agent_pool.clone())
         }
+    }
+    fn agent_stopped<'a>(
+        &'a self,
+        agent: &'a str,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
+        async move { Ok(self.agent_stop(agent).await?.is_some()) }
     }
     fn user_pool<'a>(
         &'a self,

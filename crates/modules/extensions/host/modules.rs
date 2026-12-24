@@ -849,8 +849,12 @@ async fn definition_scope(app: &App, agent: &str) -> Result<Option<Value>> {
     }
 }
 /// Refusals for one agent that the next tick would repeat: the Automation ability is off or
-/// unavailable to the person, the agent is gone, or its owner record disagrees.
+/// unavailable to the person, the agent is gone or stopped by the safety check, or its owner
+/// record disagrees.
 fn is_lasting_refusal(error: &anyhow::Error) -> bool {
+    if webagent_storage::agent_stop::is_stopped(error) {
+        return true;
+    }
     let text = error.to_string();
     [
         "Automation ability",
@@ -1578,6 +1582,9 @@ pub(crate) async fn tick_package(app: &App, id: &str, startup: bool) -> Result<(
     if id == "automation" {
         let mut loaded = None;
         for agent in app.store.main_chat_agent_ids().await? {
+            if app.store.agent_stop(&agent).await?.is_some() {
+                continue;
+            }
             let notes = app.store.for_agent(&agent).await?.main_chat_state().await?;
             if notes["settings"]["enabled"] == true {
                 if let Some(sid) = notes["session_id"].as_str() {

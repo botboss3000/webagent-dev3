@@ -77,6 +77,13 @@ pub trait RuntimeStorage: RecordCodec + Clone + Send + Sync + 'static {
         &'a self,
         agent: &'a str,
     ) -> impl Future<Output = Result<SqlitePool>> + Send + 'a;
+    /// Whether the safety check stopped `agent`, so its database cannot be read (#519).
+    fn agent_stopped<'a>(
+        &'a self,
+        _agent: &'a str,
+    ) -> impl Future<Output = Result<bool>> + Send + 'a {
+        async { Ok(false) }
+    }
     /// The named account's own database.
     fn user_pool<'a>(
         &'a self,

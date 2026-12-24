@@ -41,6 +41,9 @@ pub struct StoreCore {
     // Store views share immutable expanded keys instead of copying large key schedules into futures.
     pub agent_cipher: Option<AgentCipher>,
     pub agent_keys: AgentKeys,
+    /// The return after a stop (`webagent_storage::agent_stop::returned`) each open agent's pool
+    /// and key belong to; both go when it changes.
+    pub agent_returns: Arc<Mutex<HashMap<String, Option<String>>>>,
     pub context_cache: Arc<Mutex<ContextCache>>,
     pub context_gate: Arc<RwLock<()>>,
     /// API-SLOT-WAIT: the account plane's use, shared by its handles (`None` for the

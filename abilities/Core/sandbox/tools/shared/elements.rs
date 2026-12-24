@@ -156,6 +156,10 @@ fn base(root: &Path, agent: &str) -> Result<PathBuf> {
     if !agent_ok(agent) {
         bail!("Invalid agent");
     }
+    // Some callers read no agent database, which would refuse a stopped agent.
+    if webagent_host_core::agent_stop::closed(root, agent) {
+        bail!("This agent is unavailable");
+    }
     Ok(root.join("agent_data").join(agent).join("ui_elements"))
 }
 

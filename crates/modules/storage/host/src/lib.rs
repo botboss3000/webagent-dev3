@@ -9,6 +9,7 @@ use anyhow::Result;
 use serde_json::Value;
 use std::ops::{Deref, DerefMut};
 use webagent_host_core::StoreCore;
+pub use webagent_storage::agent_stop;
 
 pub mod account_levels;
 pub mod activity;

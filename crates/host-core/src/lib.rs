@@ -15,6 +15,8 @@ pub use error::{
 };
 pub use store::StoreCore;
 pub use webagent_configuration::digest;
+// For crates that see the storage handle but not the storage crate.
+pub use webagent_storage::agent_stop;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

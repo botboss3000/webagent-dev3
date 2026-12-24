@@ -113,9 +113,42 @@ pub fn connect_pool(
     events: bool,
     runs: bool,
 ) -> impl std::future::Future<Output = Result<SqlitePool>> + Send + '_ {
-    webagent_boundary::future(connect_pool_body(path, events, runs))
+    webagent_boundary::future(async move {
+        let gate = crate::agent_stop::Gate::of(path)?;
+        connect_pool_body(path, events, runs, gate).await
+    })
 }
-async fn connect_pool_body(path: &Path, events: bool, runs: bool) -> Result<SqlitePool> {
+/// Open an existing agent database past its stop mark, for the full safety check alone. Never
+/// creates the file: a missing database fails, so that a copy can be put back.
+pub async fn open_stopped_agent_for_check(path: &Path) -> Result<SqlitePool> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| anyhow!("Database path has no parent"))?;
+    if !std::fs::symlink_metadata(folder)?.is_dir() || !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(anyhow!("Agent database is not a file in its own folder"));
+    }
+    set_up_schema(
+        connect_pool_body(path, false, false, None).await?,
+        false,
+        false,
+    )
+    .await
+}
+
+/// `gate`: the stop mark that closes this database (`agent_stop`), looked for before anything is
+/// created and each time a connection is opened or taken from the pool.
+async fn connect_pool_body(
+    path: &Path,
+    events: bool,
+    runs: bool,
+    gate: Option<crate::agent_stop::Gate>,
+) -> Result<SqlitePool> {
+    if gate.as_ref().is_some_and(crate::agent_stop::Gate::shut) {
+        return Err(crate::agent_stop::Stopped.into());
+    }
+    let gated = gate.is_some();
+    let gate = gate.map(Arc::new);
+    let shut = move || gate.as_ref().is_some_and(|gate| gate.shut());
     let parent = path
         .parent()
         .ok_or_else(|| anyhow!("Database path has no parent"))?;
@@ -132,8 +165,11 @@ async fn connect_pool_body(path: &Path, events: bool, runs: bool) -> Result<Sqli
         parent,
         std::fs::Permissions::from_mode(if private_profile { 0o700 } else { 0o770 }),
     )?;
+    // An agent's own database has a gate; without one it is the full check, on an existing file.
+    let agent = gated || (private_profile && family == Some(std::ffi::OsStr::new("agent_data")));
+    let create = gated || !agent;
     let options = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))?
-        .create_if_missing(true)
+        .create_if_missing(create)
         .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Full)
@@ -170,19 +206,53 @@ async fn connect_pool_body(path: &Path, events: bool, runs: bool) -> Result<Sqli
         .to_string()
         .into();
     let mut pool = sqlx::sqlite::SqlitePoolOptions::new();
-    if crate::held_writes::backtraces() {
-        pool = pool
-            .before_acquire(|connection, _| Box::pin(crate::held_writes::note_taken(connection)));
+    let backtraces = crate::held_writes::backtraces();
+    if backtraces || agent {
+        let shut = shut.clone();
+        pool = pool.before_acquire(move |connection, _| {
+            let shut = shut();
+            Box::pin(async move {
+                if shut {
+                    return Ok(false);
+                }
+                if backtraces {
+                    return crate::held_writes::note_taken(connection).await;
+                }
+                Ok(true)
+            })
+        });
     }
+    let connected_shut = shut.clone();
+    // Set once a connection was refused below: such a connection never goes back to the pool,
+    // even when the refusal came from a read error that has passed.
+    let refused = Arc::new(AtomicBool::new(false));
+    let refusing = Arc::clone(&refused);
     let pool = pool
         .after_connect(move |connection, _| {
             let database = Arc::clone(&database);
+            let shut = connected_shut();
+            if shut {
+                refusing.store(true, Ordering::Release);
+            }
             Box::pin(async move {
+                if shut {
+                    // An error here would make sqlx connect again until the acquire timeout, with
+                    // a log line each time. A handler that always interrupts fails every
+                    // statement at once instead.
+                    connection
+                        .lock_handle()
+                        .await?
+                        .set_progress_handler(1, || false);
+                    return Ok(());
+                }
                 crate::held_writes::attach(connection, &database).await;
                 Ok(())
             })
         })
-        .after_release(|connection, _| Box::pin(crate::held_writes::may_keep(connection)))
+        .after_release(move |connection, _| {
+            let shut = refused.load(Ordering::Acquire) || shut();
+            Box::pin(async move { Ok(crate::held_writes::may_keep(connection).await? && !shut) })
+        })
         // IDLE-POOL-BOUND: release idle connections without closing pools that
         // active Store clones still use. Each connection holds an OS thread, and scans visit
         // every account every 30 s, so user and agent connections must close within 5 s: at
@@ -196,8 +266,12 @@ async fn connect_pool_body(path: &Path, events: bool, runs: bool) -> Result<Sqli
         } else {
             SHARED_CONNECTIONS
         })
-        .connect_with(options)
+        .connect_with(options.clone())
         .await?;
+    if agent {
+        // A connection opened later never creates the file: it may have been set aside.
+        pool.set_connect_options(options.create_if_missing(false));
+    }
     std::fs::set_permissions(
         path,
         std::fs::Permissions::from_mode(if private_profile { 0o600 } else { 0o660 }),

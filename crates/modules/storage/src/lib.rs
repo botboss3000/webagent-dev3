@@ -7,6 +7,7 @@
 use anyhow::Result;
 use serde_json::Value;
 
+pub mod agent_stop;
 pub mod cache;
 pub mod checkpoint;
 pub mod codec;

@@ -2682,6 +2682,17 @@ async fn a_suspended_owner_stops_a_members_run_inside_its_loop() {
 /// server run place and run slot.
 #[tokio::test]
 async fn a_suspended_owner_stops_a_members_queued_run_at_dispatch() {
+    refused_at_dispatch(false).await;
+}
+
+/// #519: the same when the safety check stopped the agent, whose database then cannot say who
+/// may use it.
+#[tokio::test]
+async fn a_stopped_agent_ends_a_members_queued_run_at_dispatch() {
+    refused_at_dispatch(true).await;
+}
+
+async fn refused_at_dispatch(stopped_by_check: bool) {
     use webagent_access_host_storage::AccessRepositoryStore;
     use webagent_accounts_host::AccountsStore;
     let (_root, app) = fixture().await;
@@ -2802,15 +2813,19 @@ async fn a_suspended_owner_stops_a_members_queued_run_at_dispatch() {
     let revision = app.store.account_by_id(&owner).await.unwrap().unwrap()["access_revision"]
         .as_u64()
         .unwrap();
-    app.store
-        .update_account_access(
-            &owner,
-            revision,
-            crate::access::AccountStatus::Suspended,
-            "plus",
-        )
-        .await
-        .unwrap();
+    if stopped_by_check {
+        app.store.stop_agent(&agent, "fixture").await.unwrap();
+    } else {
+        app.store
+            .update_account_access(
+                &owner,
+                revision,
+                crate::access::AccountStatus::Suspended,
+                "plus",
+            )
+            .await
+            .unwrap();
+    }
 
     let slots = app.slots.available_permits();
     let task = tokio::spawn(scheduler(app.clone()));

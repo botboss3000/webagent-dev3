@@ -130,12 +130,14 @@ impl ModuleRecordsStoreExt for Store {
             }
             let mut payload = payload;
             if row.get::<String, _>("type") == "main_notes.updated" {
-                if let Some(version) = payload["status"].as_str() {
-                    payload = self
-                        .for_agent(&row.get::<String, _>("agent_id"))
-                        .await?
-                        .main_chat_state()
-                        .await?["changes"][version]
+                let agent = row.get::<String, _>("agent_id");
+                if self.agent_stop(&agent).await?.is_some() {
+                    // Its automations are refused meanwhile, so nobody misses the change; the
+                    // person's other agents' events go on.
+                    payload = Value::Null;
+                } else if let Some(version) = payload["status"].as_str() {
+                    payload = self.for_agent(&agent).await?.main_chat_state().await?["changes"]
+                        [version]
                         .clone();
                 }
             }

@@ -50,7 +50,7 @@ pub async fn has_issue_reporting(
         if !counted(account, &owner) {
             continue;
         }
-        if owner_level_on(store, &agent).await? {
+        if store.agent_stop(&agent).await?.is_none() && owner_level_on(store, &agent).await? {
             return Ok(true);
         }
     }

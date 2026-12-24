@@ -157,6 +157,7 @@ impl StorageStore {
                 codec: self.codec.clone(),
                 agent_cipher: self.agent_cipher.clone(),
                 agent_keys: self.agent_keys.clone(),
+                agent_returns: self.agent_returns.clone(),
                 context_cache: state.context_cache,
                 context_gate: state.context_gate,
                 plane_use,

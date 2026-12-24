@@ -11,10 +11,13 @@ use webagent_access as access;
 #[cfg(test)]
 use webagent_access_host_storage::AccessPolicyStore;
 #[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
+#[cfg(test)]
 use webagent_access_host_storage::AccountsInit;
 #[cfg(test)]
 use webagent_access_host_storage::CapabilityStore;
 use webagent_accounts_host::AccountsStore;
+use webagent_storage_host::agent_stop;
 use webagent_store_host::store::StoreExt;
 use webagent_store_host::Store;
 
@@ -410,17 +413,93 @@ async fn finish_agent_deletions(app_pool: &SqlitePool, root: &Path) -> Result<()
     Ok(())
 }
 
+/// What [`AgentStorageStoreExt::recheck_stopped_agent`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Recheck {
+    /// The agent is not stopped (any more).
+    Open,
+    /// Still stopped, and why: never content of its database.
+    Refused(String),
+}
+
+/// The full check of a stopped agent, on a view only the check holds.
+/// Returns the accounts whose memberships it removed.
+async fn check_stopped(store: &Store, view: &Store, id: &str, owner: &str) -> Result<Vec<String>> {
+    let pool = &view.agent_pool;
+    // Before and after the work the agent missed while it was stopped.
+    validate_destination(view, pool, id, owner).await?;
+    view.import_agent_memberships().await?;
+    view.migrate_mode_names().await?;
+    let removed = agent_stop::members_to_remove(&store.app_pool, id).await?;
+    for user in &removed {
+        view.access_repository()
+            .remove_agent_membership(user, id)
+            .await?;
+    }
+    validate_destination(view, pool, id, owner).await?;
+    Ok(removed)
+}
+
+/// Why a check refused, in words that can be shown: this file's own refusals as they are, and
+/// a fixed text for errors of the database, the disk or the records' decoding.
+fn refusal(error: &anyhow::Error) -> String {
+    let foreign = error.chain().any(|cause| {
+        cause.is::<sqlx::Error>() || cause.is::<std::io::Error>() || cause.is::<serde_json::Error>()
+    });
+    if foreign {
+        "The agent's database is missing or cannot be read".to_owned()
+    } else {
+        error.root_cause().to_string()
+    }
+}
+
+/// One check at a time in this process: a second one waits and then finds the agent open.
+static CHECKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
 #[allow(async_fn_in_trait)]
 pub trait AgentStorageStoreExt {
     async fn migrate_agent_storage(&self, root: &Path) -> Result<()>;
+    /// Run the full safety check on a stopped agent and let it return only when it passes.
+    /// The one way a stop mark is removed; the caller must already have checked that an
+    /// administrator asks.
+    async fn recheck_stopped_agent(&self, id: &str) -> Result<Recheck>;
     async fn register_agent(&self, id: &str, owner: &str) -> Result<()>;
     async fn unregister_agent(&self, id: &str) -> Result<()>;
     /// Remove the files of an agent [`Self::unregister_agent`] took out of the directory.
     async fn remove_agent_files(&self, id: &str) -> Result<()>;
 }
 impl AgentStorageStoreExt for Store {
+    async fn recheck_stopped_agent(&self, id: &str) -> Result<Recheck> {
+        let _one = CHECKING.lock().await;
+        let Some(stop) = self.agent_stop(id).await? else {
+            return Ok(Recheck::Open);
+        };
+        let owner: String = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+            .bind(id)
+            .fetch_optional(&self.app_pool)
+            .await?
+            .ok_or_else(|| anyhow!("Agent not found"))?;
+        let view = match self.stopped_agent_for_check(id).await {
+            Ok(view) => Store(view),
+            Err(error) => return Ok(Recheck::Refused(refusal(&error))),
+        };
+        let checked = check_stopped(self, &view, id, &owner).await;
+        view.agent_pool.close().await;
+        let removed = match checked {
+            Ok(removed) => removed,
+            Err(error) => return Ok(Recheck::Refused(refusal(&error))),
+        };
+        if agent_stop::clear_after_check(&self.app_pool, &self.root, &stop, &removed).await? {
+            Ok(Recheck::Open)
+        } else {
+            Ok(Recheck::Refused(
+                "Stopped again during the check".to_owned(),
+            ))
+        }
+    }
+
     async fn migrate_agent_storage(&self, root: &Path) -> Result<()> {
         finish_agent_deletions(&self.app_pool, root).await?;
         self.ensure_default_agent_directory().await?;
@@ -449,6 +528,16 @@ impl AgentStorageStoreExt for Store {
         }
         for source in &sources {
             let id = &source.agent.id;
+            // A restart neither checks nor clears a stopped agent.
+            if marker.is_some()
+                && self
+                    .agent_stop(id)
+                    .await
+                    .with_context(|| refused(id))?
+                    .is_some()
+            {
+                continue;
+            }
             async {
                 let metadata: Value = self.unseal(&source.agent.metadata)?;
                 let owner = metadata["owner_id"]
@@ -506,7 +595,13 @@ impl AgentStorageStoreExt for Store {
             bail!("Agent directory is incomplete");
         }
         for id in actual {
-            if id == "shared_default" {
+            if id == "shared_default"
+                || self
+                    .agent_stop(&id)
+                    .await
+                    .with_context(|| refused(&id))?
+                    .is_some()
+            {
                 continue;
             }
             let owner: String =
@@ -581,6 +676,16 @@ impl AgentStorageStoreExt for Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        // A stopped agent is kept for repair. Setting a mark writes first as well, so none can
+        // appear between this look and the commit.
+        let marked: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_stops WHERE agent_id=?)")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if marked || agent_stop::closed(&self.root, id) {
+            return Err(agent_stop::Stopped.into());
+        }
         sqlx::query("DELETE FROM agent_memberships WHERE agent_id=?")
             .bind(id)
             .execute(&mut *tx)
@@ -591,6 +696,9 @@ impl AgentStorageStoreExt for Store {
     async fn remove_agent_files(&self, id: &str) -> Result<()> {
         if id == "shared_default" || !access::valid_agent_id(id) {
             bail!("Invalid agent identity");
+        }
+        if agent_stop::closed(&self.root, id) {
+            return Err(agent_stop::Stopped.into());
         }
         let pool = self.agent_states.write().await.remove(id);
         if let Some(pool) = pool {
@@ -1006,5 +1114,149 @@ mod tests {
         retry.close().await;
         store.migrate_agent_storage(dir.path()).await.unwrap();
         assert!(store.get(MARKER).await.unwrap().is_some());
+    }
+
+    /// A store with agent `agent_stop_test`, made after the split and past the start check.
+    async fn with_agent(root: &Path) -> Store {
+        let store = Store::open(root).await.unwrap();
+        store
+            .create_admin_account("admin", "fixture-hash", "generation")
+            .await
+            .unwrap();
+        store.migrate_agent_storage(root).await.unwrap();
+        let pool = open_agent_pool(root, STOPPED).await.unwrap();
+        sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES(?,'New','','openai_subscription','gpt-6-luna','active',?,1,1,1)")
+            .bind(STOPPED)
+            .bind(store.seal(&json!({"owner_id":"admin"})).unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        store.register_agent(STOPPED, "admin").await.unwrap();
+        store
+    }
+    const STOPPED: &str = "agent_stop_test";
+    fn stopped<T>(result: Result<T>) -> bool {
+        result.is_err_and(|error| agent_stop::is_stopped(&error))
+    }
+
+    /// #519 step 2: every way to a stopped agent's database is refused, in this process and in
+    /// another one that already had it open; a restart keeps the mark and starts.
+    #[tokio::test]
+    async fn a_stopped_agent_cannot_be_opened_anywhere_and_a_restart_keeps_it_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = with_agent(dir.path()).await;
+        let other = Store::open(dir.path()).await.unwrap();
+        let held = store.for_agent(STOPPED).await.unwrap();
+        let elsewhere = other.for_agent(STOPPED).await.unwrap();
+        for view in [&held, &elsewhere] {
+            sqlx::query("SELECT 1")
+                .execute(&view.agent_pool)
+                .await
+                .unwrap();
+        }
+        store.stop_agent(STOPPED, "fixture").await.unwrap();
+        for handle in [&store, &held, &other, &elsewhere] {
+            assert!(stopped(handle.for_agent(STOPPED).await));
+        }
+        assert!(stopped(open_agent_pool(dir.path(), STOPPED).await));
+        assert!(stopped(store.register_agent(STOPPED, "admin").await));
+        assert!(stopped(store.unregister_agent(STOPPED).await));
+        assert!(stopped(store.remove_agent_files(STOPPED).await));
+        assert!(store
+            .open_agent_ids()
+            .await
+            .unwrap()
+            .iter()
+            .all(|id| id != STOPPED));
+        for view in [&held, &elsewhere] {
+            assert!(sqlx::query("SELECT 1")
+                .execute(&view.agent_pool)
+                .await
+                .is_err());
+        }
+        assert!(store.for_agent("shared_default").await.is_ok());
+        let restarted = Store::open(dir.path()).await.unwrap();
+        restarted.migrate_agent_storage(dir.path()).await.unwrap();
+        assert!(stopped(restarted.for_agent(STOPPED).await));
+        assert_eq!(
+            restarted.agent_stop(STOPPED).await.unwrap().unwrap().reason,
+            "fixture"
+        );
+        // A mark that cannot be read refuses.
+        sqlx::query("ALTER TABLE agent_stops RENAME TO gone")
+            .execute(&store.app_pool)
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(dir.path().join("db/agent_stops")).unwrap();
+        assert!(restarted.for_agent(STOPPED).await.is_err());
+    }
+
+    /// #519 step 2: only a passed full check lets the agent return, and a missing database is
+    /// refused without being created.
+    #[tokio::test]
+    async fn only_a_passed_check_lets_a_stopped_agent_return() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = with_agent(dir.path()).await;
+        // Another process that has it open and looks at nothing until the agent is back.
+        let idle = Store::open(dir.path()).await.unwrap();
+        let idle_view = idle.for_agent(STOPPED).await.unwrap();
+        let view = store.for_agent(STOPPED).await.unwrap();
+        sqlx::query("INSERT INTO docs(key,value) VALUES('foreign:document',x'00')")
+            .execute(&view.agent_pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO agent_memberships(user_id,agent_id,value) VALUES('guest_1',?,x'00')",
+        )
+        .bind(STOPPED)
+        .execute(&view.agent_pool)
+        .await
+        .unwrap();
+        store.stop_agent(STOPPED, "fixture").await.unwrap();
+        store.remove_account_memberships("guest_1").await.unwrap();
+        assert_eq!(
+            store.recheck_stopped_agent(STOPPED).await.unwrap(),
+            Recheck::Refused("Agent database contains foreign rows".into())
+        );
+        assert!(stopped(store.for_agent(STOPPED).await));
+        let folder = dir.path().join("agent_data").join(STOPPED);
+        let aside = dir.path().join("aside");
+        std::fs::rename(&folder, &aside).unwrap();
+        assert!(matches!(
+            store.recheck_stopped_agent(STOPPED).await.unwrap(),
+            Recheck::Refused(_)
+        ));
+        assert!(!folder.exists());
+        std::fs::rename(&aside, &folder).unwrap();
+        let repair = store.stopped_agent_for_check(STOPPED).await.unwrap();
+        sqlx::query("DELETE FROM docs WHERE key='foreign:document'")
+            .execute(&repair.agent_pool)
+            .await
+            .unwrap();
+        repair.agent_pool.close().await;
+        assert_eq!(
+            store.recheck_stopped_agent(STOPPED).await.unwrap(),
+            Recheck::Open
+        );
+        let view = store.for_agent(STOPPED).await.unwrap();
+        let members: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM agent_memberships WHERE user_id='guest_1'")
+                .fetch_one(&view.agent_pool)
+                .await
+                .unwrap();
+        assert_eq!(members, 0, "the deleted account's membership went first");
+        // The pool from before the stop stays shut; asking again gives that process a new one.
+        assert!(sqlx::query("SELECT 1")
+            .execute(&idle_view.agent_pool)
+            .await
+            .is_err());
+        for handle in [&idle_view, &idle] {
+            let again = handle.for_agent(STOPPED).await.unwrap();
+            sqlx::query("SELECT 1")
+                .execute(&again.agent_pool)
+                .await
+                .unwrap();
+        }
     }
 }
