@@ -306,7 +306,11 @@ class UIPublication:
                 budget=getattr(self.broker.runner,"ui_test_timeout",lambda tests:900)(failed)
                 job["lease_until"]=max(job.get("lease_until",0),time.time()+budget+120)
                 # A second failure propagates with its own output.
-                again=self.broker.runner.validate_selected_tests(job["job_id"],folder,{**arguments,"tests":failed})
+                try:again=self.broker.runner.validate_selected_tests(job["job_id"],folder,{**arguments,"tests":failed})
+                except TimeoutError as unadmitted:
+                    # The rerun never got its turn (#567): the first failure stands.
+                    if getattr(unadmitted,"recoverable_admission",False):raise error from unadmitted
+                    raise
                 result={**again,"status":"passed","tests":arguments["tests"],"rerun":True,"rerun_files":failed,"first_failure":self.scrub(str(error))[-4000:]}
             return {**result,"partial":True,"skipped_tests":skipped}if files else result
         finally:shutil.rmtree(folder,ignore_errors=True)

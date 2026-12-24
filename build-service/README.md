@@ -291,6 +291,9 @@ the live checkout or containers by hand. All commands below run **on the server*
    between the helper's lookup and its `cpu.max` write, which leaves no cgroup: `FileNotFoundError`); the
    starting phase's own missing container is retried once and then fails it (12-20: release aba506b0 failed
    after 23 min over a finished check's container).
+   The resource helper serves four calls at once and lets a fifth wait up to 1 s before closing it. A connection it
+   drops is tried twice more for calls that read or set the same value again (`RESOURCE_REPEATABLE`), never for the
+   others (#571: one reset connection failed release 1e30c0b2 after its tests had passed).
 7. `finish TASK --expected DIGEST` (add `--sync-decision ... --sync-digest ...` only
    when preflight lists drift). Record the job ID it returns; never submit finish
    twice to recover a lookup, use `job JOB_ID`.
@@ -446,7 +449,7 @@ compare stage times. The build-speed keys:
 | `phase_pids_limit` | 1024 | 256–16384 | `--pids-limit` (processes and threads) of every build phase container. The suite at 8 test threads peaked at 254–256 of the former 256 and failed with os error 11; the dependency compile also reached 256. 1024 matches the API container. |
 | `test_threads` | 8 | 1–64 | `--test-threads` for the full suite and retained-test replays. Part of the test fingerprint, so a change runs the suite once instead of reusing its result. |
 | `suite_side_threads` | 3 | 0–64 | `--test-threads` of the suite's side lane (doctests and every executable but the top-level package's, which keeps `test_threads`); 0 runs the suite in one lane. Both machines have 12 threads, so 8 + 3 stays below them. Part of the test fingerprint. |
-| `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process. Above 1 the reuse recipe gains `:test-concurrency=N` (a one-time rerun) and memory is measured as its own profile. |
+| `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. Above 1 the reuse recipe gains `:test-concurrency=N` (a one-time rerun) and memory is measured as its own profile. |
 
 How the split works: each running step gets its floor, and the rest of the budget
 is divided by weight (weight × (1 + priority + up to 2 for steps running past
@@ -4029,3 +4032,11 @@ out may still finish, and its name made the next tries fail at once (job 722ab49
 `container_create_retries` with a safe `reason` (`create timed out`, `name in use` or `docker create failed`), never
 Docker's own text. When no container ever started, the check is queued again once (`container_requeued`, reason "the
 build container did not start; check queued again once"); a second time it fails.
+
+## A check the build server has no room for (#567)
+
+A check whose compile or tests are not admitted within its time limit (memory, a release compile ahead) proves
+nothing about the change. It is not a failure: a combined check marks those parts `not_run`, keeps the parts that
+passed (they are `reused` next time), and the check is queued again, up to `ADMISSION_REQUEUES` (3) times
+(`admission_requeues`; the reason names what it waited for). After that it ends `cancelled` with a reason that begins
+its last line with "Not run". A real failure stands whatever else had no turn, also when only its repeat alone had none.

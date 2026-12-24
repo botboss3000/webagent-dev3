@@ -97,6 +97,12 @@ class EngineTests(unittest.TestCase):
             else:
                 self.assertIn("progress",result.exception.log);self.assertNotIn("fixture-sensitive-marker",result.exception.log)
                 self.assertIn("last test reported: runtime::slow",str(result.exception))
+    def test_command_timeout_names_the_last_finished_page_test(self):
+        # #598: page tests had reported 25 passes and the failure still said "no test reported yet".
+        import test_admin_build as fixtures
+        runner=fixtures.host.Runner()
+        argv=["python3","-u","-c","print('\u2714 the sidebar opens (12.5ms)',flush=True);import time;time.sleep(5)"]
+        with self.assertRaisesRegex(TimeoutError,"last test reported: the sidebar opens"):runner.command(argv,timeout=1)
     def test_command_timeout_names_the_last_unittest_test(self):
         import test_admin_build as fixtures
         runner=fixtures.host.Runner();runner.secrets=[]

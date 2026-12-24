@@ -1,5 +1,8 @@
 """A UI fixture whose reads the import graph cannot bound reuses its pass while every file it read is unchanged."""
 import json
+import os
+import shutil
+import subprocess
 import tempfile
 import types
 import unittest
@@ -168,6 +171,27 @@ class TracedFixtureReuseTests(unittest.TestCase):
         plain = host.release.web_unstamper(self.root / "v3/web")
         self.assertEqual(plain("vendor/lib.js", b"import './x.js?v=cccccccccccc';"), b"import './x.js?v=cccccccccccc';", "vendor stays as shipped")
         self.assertEqual(plain("shell/version.js", (self.root / "v3/web/shell/version.js").read_bytes()), b"export const WEB_ASSET_VERSION='dev';")
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class HungPageTestFileTests(unittest.TestCase):
+    def test_a_file_that_never_ends_is_stopped_and_named_and_the_others_finish(self):
+        # #598: an open browser held the whole run for its 404 s and no file was named.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.assertIn("}, 240000).unref();", host.UI_TRACER)
+            (root / "trace.cjs").write_text(host.UI_TRACER.replace("240000", "1500").replace("'/candidate/'", json.dumps(folder + "/"))
+                                            .replace("/tmp/ui-trace", folder + "/traces"))
+            (root / "open.test.mjs").write_text("import test from 'node:test';test('done',()=>{});setInterval(()=>{},1000);")
+            (root / "late.test.mjs").write_text("import test from 'node:test';test('a',()=>{});await new Promise(r=>setTimeout(r,300));test('late',()=>{});")
+            env = {k: v for k, v in os.environ.items() if k != "NODE_TEST_CONTEXT"}
+            done = subprocess.run(["node", "--test", "--test-reporter=spec", str(root / "open.test.mjs"), str(root / "late.test.mjs")],
+                                  env={**env, "NODE_OPTIONS": "--require=" + str(root / "trace.cjs")}, capture_output=True, text=True, timeout=60)
+            self.assertEqual(1, done.returncode, done.stdout + done.stderr)
+            self.assertIn("late (", done.stdout)
+            failed = done.stdout.rsplit("failing tests:", 1)[1]
+            self.assertIn("open.test.mjs", failed)
+            self.assertNotIn("late.test.mjs", failed)
 
 
 class ParallelFixtureFilesTests(unittest.TestCase):

@@ -295,6 +295,15 @@ class CheckRerunTests(unittest.TestCase):
             except RuntimeError as error:
                 return error, broker.runner.calls
 
+    def test_a_rerun_that_got_no_turn_leaves_the_first_failure_standing(self):
+        # #567 review: "no room" must not replace page tests that failed.
+        no_room = TimeoutError("Resource admission timed out: headroom")
+        no_room.recoverable_admission = True
+        first = failure(A)
+        result, calls = self.run_check([first, no_room])
+        self.assertIs(result, first)
+        self.assertEqual(calls, [[A, B], [A]])
+
     def test_check_reruns_only_failing_files_once_and_marks_flaky(self):
         result, calls = self.run_check([failure(A), {"status": "passed"}])
         self.assertEqual(calls, [[A, B], [A]])

@@ -58,13 +58,19 @@ def test_summary(output,limit=10):
     """One closing line for a test check: run, passed and failed counts and the tests that ran.
 
     Notices keep only the end of the log, so this line is what shows a filtered test passed."""
-    rows=re.findall(r"^test (\S+) \.\.\. (ok|FAILED|ignored)\s*$",output,re.M)
+    rows=re.findall(r"^test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\s*$",output,re.M)
     ran=[(name,result)for name,result in rows if result!="ignored"]
-    if not ran:return "Tests: 0 run; the filter matched no test.\n"
-    passed=sum(result=="ok"for _,result in ran)
+    passed=sum(result=="ok"for _,result in ran);count=len(ran)
     names=[name for name,_ in ran]
+    # A test that prints (eprintln, or a panic in its own thread) puts that text between its name and its "ok", so its
+    # line is not read above (#572, #621). libtest's own totals count it; its name is the line without a verdict.
+    totals=re.findall(r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; \d+ ignored; \d+ measured; \d+ filtered out",output,re.M)
+    if sum(int(a)+int(b)for a,b in totals)>count:
+        passed=sum(int(a)for a,_ in totals);count=sum(int(a)+int(b)for a,b in totals)
+        names+=[name for name in re.findall(r"^test (\S+)(?: - should panic)? \.\.\. (?!(?:ok|FAILED)\s*$|ignored)",output,re.M)if name not in names]
+    if not count:return "Tests: 0 run; the filter matched no test.\n"
     shown=", ".join(names[:limit])+(" (+%d more)"%(len(names)-limit)if len(names)>limit else"")
-    return "Tests: %d run, %d passed, %d failed: %s\n"%(len(ran),passed,len(ran)-passed,shown)
+    return "Tests: %d run, %d passed, %d failed: %s\n"%(count,passed,count-passed,shown)
 def check_argv(task,profile=None):
     """Preserve default check/test commands and expose live compilation as a standalone check.
 
@@ -2271,7 +2277,10 @@ class Executor:
                 # Tests run side by side can disturb each other (shared statics); a failure counts
                 # only if it also fails alone, so rerun just those, one at a time, once.
                 budget=max(left(),60)
-                log+=self.phase(job,"test","test",application,output,test_run_argv(selected,1,failed),"engine:rust1.90:test",budget)
+                try:log+=self.phase(job,"test","test",application,output,test_run_argv(selected,1,failed),"engine:rust1.90:test",budget)
+                except TimeoutError as again:
+                    if self.no_turn(again):raise error from again  # no turn for the run alone: the first failure stands
+                    raise
                 job["rerun_passed_alone"]=failed
         if self.runner.execution_source_digest(source)!=before:raise ValueError("Check changed its captured application inputs")
         self.record_check_result(job,binding,key,log)
@@ -2321,7 +2330,7 @@ class Executor:
         except PermissionError:raise
         except Exception as error:
             for part in parts:
-                if part=="dependencies":mark(part,"failed",started,reason=str(error)[:300])
+                if part=="dependencies":mark(part,"not_run"if self.no_turn(error)else"failed",started,reason=str(error)[:300])
                 elif pending(part):rows[part].update(status="not_run",reason="the dependency step failed")
             raise
         if "dependencies"in rows:mark("dependencies","passed",started)
@@ -2332,6 +2341,9 @@ class Executor:
             # Still held here only on an unexpected end: kept only after a compile error (warm_trusted_failure).
             self.warm_check_return(job,error);raise
         finally:self.warm_check_return(job,None)
+    def no_turn(self,error):
+        """Whether a step never started because the build server had no room for it (#567): not a failed step."""
+        return isinstance(error,getattr(self.resources,"AdmissionTimeout",()))
     def combined_compiles_and_tests(self,job,parts,rows,tests,pending,mark,logs,part_logs,bindings,application,output,source,before,build_argv,left):
         """combined_check after its dependency step. With a kept check folder (warm_check_take) every server compile
         runs first and is audited, the folder goes back, then the test filters run the copied executables; without one
@@ -2352,7 +2364,12 @@ class Executor:
                 except Exception as error:done[part]=(None,error,started)
             return done
         side=self.background(beside,"combined-side")if side_parts else None
-        build_ok=None
+        build_ok=None;unadmitted=None;code_failed=False
+        def ended(part,error,started,**fields):
+            """A step that failed, or never got its turn: then not_run, and the check is queued again if nothing else failed."""
+            nonlocal unadmitted
+            if self.no_turn(error):unadmitted=unadmitted or error;mark(part,"not_run",started,reason=str(error)[-300:])
+            else:mark(part,"failed",started,reason=str(error)[-300:],**fields)
         if tests:
             started=time.monotonic()
             try:
@@ -2361,14 +2378,16 @@ class Executor:
             except PermissionError:raise
             except Exception as error:
                 build_ok=False;build_log=str(error);logs.append(build_log)
+                if self.no_turn(error):unadmitted=error
+                else:code_failed=True
             covers=test_build_covers_default(build_argv)
-            job["combined_test_build"]={"status":"passed"if build_ok else"failed","seconds":round(time.monotonic()-started,1),"covers_default":covers}
+            job["combined_test_build"]={"status":"passed"if build_ok else"failed"if code_failed else"not_run","seconds":round(time.monotonic()-started,1),"covers_default":covers}
             for part in tests:
-                if not build_ok:rows[part].update(status="not_run",reason="the test build failed")
+                if not build_ok:rows[part].update(status="not_run",reason="the test build failed"if code_failed else build_log[-300:])
             if pending("compile:default")and covers:
                 # The whole-workspace test build type-checked every target a default compile check does.
-                mark("compile:default","passed"if build_ok else"failed",started,covered_by="test build",tests_compiled=bool(build_ok),
-                     **({}if build_ok else{"reason":"the test build failed"}))
+                mark("compile:default","passed"if build_ok else"failed"if code_failed else"not_run",started,covered_by="test build",tests_compiled=bool(build_ok),
+                     **({}if build_ok else{"reason":"the test build failed"if code_failed else build_log[-300:]}))
                 part_logs["compile:default"]=COMBINED_COVERED+"\n"+build_log[-4000:]
         def run_tests(run_argv):
             for part in tests if build_ok else[]:
@@ -2377,13 +2396,18 @@ class Executor:
                 try:
                     text=self.phase(job,"test","test",application,output,run_argv(argv),"engine:rust1.90:test",left())
                 except PermissionError:raise
+                except TimeoutError as error:
+                    if not self.no_turn(error):raise
+                    ended(part,error,started);logs.append(str(error));continue
                 except RuntimeError as error:
                     failed=[name for name in(getattr(error,"failed_tests",None)or[])if any(item in name for item in listed)]
                     if len(listed)<2 or not failed:
                         mark(part,"failed",started,failing_tests=list(getattr(error,"failed_tests",None)or[])[:20],reason=str(error)[-300:]);logs.append(str(error));continue
                     # As a single check: side-by-side names count as failed only if they also fail alone.
                     try:text=str(error)+self.phase(job,"test","test",application,output,run_argv(test_run_argv(selected,1,failed)),"engine:rust1.90:test",left())
-                    except RuntimeError as again:
+                    except (RuntimeError,TimeoutError)as again:
+                        if self.no_turn(again):again=error  # the run alone got no turn: the first failure stands
+                        elif isinstance(again,TimeoutError):raise
                         mark(part,"failed",started,failing_tests=list(getattr(again,"failed_tests",None)or failed)[:20],reason=str(again)[-300:]);logs.append(str(again));continue
                     rows[part]["rerun_passed_alone"]=failed
                 summary=test_summary(text)
@@ -2395,7 +2419,7 @@ class Executor:
                 argv=check_argv("check","default");started=time.monotonic()
                 try:text=self.warm_check_compile(job,application,output,argv,"engine:rust1.90:check","compile_default",left())
                 except PermissionError:raise
-                except Exception as error:mark("compile:default","failed",started,reason=str(error)[-300:],tests_compiled=False);logs.append(str(error))
+                except Exception as error:ended("compile:default",error,started,tests_compiled=False);logs.append(str(error))
                 else:mark("compile:default","passed",started,tests_compiled="--tests"in argv);part_logs["compile:default"]=text;logs.append(text)
         def finish_side():
             for part,(remote,error,started)in(side.result()if side is not None else{}).items():
@@ -2404,7 +2428,7 @@ class Executor:
                 if remote is None:
                     try:remote=self.warm_check_compile(job,application,output,argv,recipe,part.replace(":","_"),left())
                     except PermissionError:raise
-                    except Exception as error:mark(part,"failed",started,reason=str(error)[-300:],tests_compiled=False,where="server");logs.append(str(error));continue
+                    except Exception as error:ended(part,error,started,tests_compiled=False,where="server");logs.append(str(error));continue
                     rows[part]["where"]="server"
                 else:rows[part]["where"]="sidekick"
                 mark(part,"passed",started,tests_compiled="--tests"in argv);part_logs[part]=remote;logs.append(remote)
@@ -2423,6 +2447,8 @@ class Executor:
             if rows[part]["status"]=="passed":self.record_check_result(job,binding,key,part_logs.get(part,""))
         log="\n".join(logs)+"\n"+self.parts_summary(job)
         bad=[row for row in job["check_parts_result"]if row["status"]in("failed","not_run")]
+        if unadmitted is not None and not code_failed and all(row["status"]=="not_run"for row in bad):
+            raise type(unadmitted)(str(unadmitted)+"\n"+self.parts_summary(job))from unadmitted
         if bad:
             error=RuntimeError(failure_log_excerpt(log)+"\nFailed parts: "+", ".join(row["part"]+" ("+row["status"]+")"for row in bad))
             error.failed_tests=[name for row in bad for name in row.get("failing_tests",[])]
@@ -2507,7 +2533,15 @@ class Executor:
         logs="";claimed=self.sidekick_for_check(job);sidekick,state=claimed if claimed else(None,{})
         if not claimed and(job.get("sidekick")or{}).get("reason"):
             logs+="Broker sidekick not used ("+job["sidekick"]["reason"][:200]+"); the check tests here.\n"
-        suite=None;checks=[]
+        suite=None;checks=[];unadmitted=None
+        def rest_here():
+            """check_rest_here; when it gets no turn (#567), a compile error the sidekick already found is the result."""
+            try:return self.check_rest_here(job,blob,application,output,state)
+            except TimeoutError as error:
+                found=next((value[1]for value in(state.get("core"),state.get("live"))
+                            if value and value[1]is not None and Executor.compiler_failure(value[1])),None)
+                if self.no_turn(error)and found is not None:raise found from error
+                raise
         if sidekick:
             try:suite=self.sidekick_test_half(job,blob,application,output,sidekick,state)
             except PermissionError:
@@ -2515,7 +2549,7 @@ class Executor:
                     self.sidekick_release(sidekick,job,"cancelled");raise
                 error=SidekickDeclined("pre-empted by release "+self.preempted.pop(job["job_id"]))
                 logs+=self.check_preempted(job,sidekick,error,state)
-                suite=self.check_rest_here(job,blob,application,output,state)
+                suite=rest_here()
             except Exception as error:
                 if self.preempted.get(job["job_id"]):
                     logs+=self.check_preempted(job,sidekick,SidekickDeclined("pre-empted by release "+self.preempted.pop(job["job_id"])),state)
@@ -2523,7 +2557,7 @@ class Executor:
                     step="suite"if state.get("selection")else"compile"
                     final=self.sidekick_note(job,sidekick,error,state,step,failed_step=step);self.sidekick_release(sidekick,job,"fallback")
                     if final and not self.sidekick_recheck(job,application,output,state):raise
-                suite=self.check_rest_here(job,blob,application,output,state)
+                suite=rest_here()
             else:
                 self.sidekick_outcome(sidekick);self.sidekick_release(sidekick,job,"passed")
             logs+=state.pop("logs","")
@@ -2547,13 +2581,21 @@ class Executor:
             try:
                 try:suite=running.result()
                 except Exception as error:
-                    if not Executor.suite_test_failure(error)or not steps:raise
-                    failure=error
+                    if self.no_turn(error):unadmitted=error
+                    elif not Executor.suite_test_failure(error)or not steps:raise
+                    else:failure=error
             finally:checks=[handle.result()for handle in handles]
-            if failure is not None:suite=self.local_recheck(job,application,output,selection,steps,failure)
-        for check_log,error in checks:
-            if error is not None:raise error
-            logs+=check_log
+            if failure is not None:
+                try:suite=self.local_recheck(job,application,output,selection,steps,failure)
+                except TimeoutError as again:
+                    # The failing tests passed alone; only the steps after them got no turn.
+                    if not self.no_turn(again):raise
+                    unadmitted=again
+        # A real error first: a step that only got no turn (#567) must not hide it.
+        errors=sorted((error for _,error in checks if error is not None),key=self.no_turn)
+        if unadmitted is not None:errors.append(unadmitted);errors.sort(key=self.no_turn)
+        if errors:raise errors[0]
+        logs+="".join(check_log for check_log,_ in checks)
         if self.runner.execution_source_digest(source)!=before:raise ValueError("Tests changed captured application inputs")
         counts=Executor.suite_totals(suite)
         if not any(counts):raise ValueError("Suite executed no tests")

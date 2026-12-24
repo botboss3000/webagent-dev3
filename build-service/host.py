@@ -193,6 +193,12 @@ if (process.env.NODE_TEST_CONTEXT && file.startsWith(ROOT)) {
   const Worker = workers.Worker;
   workers.Worker = class extends Worker { constructor(...args) { unsafe = 'worker'; super(...args); } };
   builtins.syncBuiltinESMExports();
+  // A test or an open browser that never ends would otherwise hold the whole run until its shared time limit, naming
+  // no file (#598). Stopping this file alone names it, lets the other files finish and allows its usual rerun.
+  setTimeout(() => {
+    console.error('Page test file stopped after 240 s: a test or an open browser never ended');
+    process.exit(1);
+  }, 240000).unref();
   process.on('exit', () => {
     try {
       mkdir('/tmp/ui-trace', {recursive: true});
@@ -876,6 +882,10 @@ STEP_FAULTS = ("Protected resource operation", "Resource control unavailable", "
                "Scheduler container unavailable", "No such container", "no active session", "failed to get session",
                "rpc error: code = Unavailable", "transport is closing", "connection reset by peer")
 STEP_FAULT_ATTEMPTS = 3
+# Resource helper calls that read, or set the same value again: repeated after a dropped connection.
+RESOURCE_REPEATABLE = {"identity", "stats", "memory_policy", "retention_status", "cpu"}
+# How often a check whose compile or tests never got their turn is queued again before it ends as not run (#567).
+ADMISSION_REQUEUES = 3
 STEP_FAULT_PAUSE_SECONDS = 10
 # Where a parked release rejoins the queue once its audit decides: "next" before other queued work, "end" after it.
 RESUME_POSITION = "next"
@@ -2684,12 +2694,19 @@ class Runner:
         if getattr(self,"retention_enabled",False):
             return self.resource_request({"operation":"retention_pin","image":image,"job_id":job_id})
     def resource_request(self,args,wait=120):
-        """Wait while the Docker cleaner holds its lock (one image removal can take a minute) instead of failing the job."""
-        deadline=time.monotonic()+wait
+        """Wait while the Docker cleaner holds its lock (one image removal can take a minute) instead of failing the job.
+        A dropped connection (#571) leaves unknown whether the helper acted, so only a call that reads, or sets the
+        same value again, is repeated, twice."""
+        deadline=time.monotonic()+wait;drops=0
         while True:
             try:return self.resource_call(args)
-            except RuntimeError as error:
-                if "Cleanup busy" not in str(error)or time.monotonic()>=deadline:raise
+            except (RuntimeError,ConnectionError)as error:
+                dropped=isinstance(error,ConnectionError)or str(error)=="Protected resource helper unavailable"
+                if dropped and args.get("operation")in RESOURCE_REPEATABLE:
+                    drops+=1
+                    if drops>2:raise
+                elif "Cleanup busy" not in str(error):raise
+                if time.monotonic()>=deadline:raise
                 time.sleep(.5)
     def preflight_runtime_mounts(self,job,previous,publication_id=None):
         """Check exact proposed source mounts as runtime users, without state, sockets or activation."""
@@ -2900,7 +2917,8 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                         error=TimeoutError("fixed build task timeout")
                         error.log=""if private_raw else scrub(bytes(output).decode("utf-8","replace"),self.secrets)
                         # Name the last test started: Rust `test name ... ` or unittest -v `test_x (mod.Class.test_x) ... `.
-                        last=[a or b for a,b in re.findall(r"(?m)^(?:test (\S+)|test\w* \((\S+?)\)) \.\.\. ",error.log[-MAX_LOG:])]
+                        # Page tests: node's `\u2714 name (1.2ms)`, printed when a test finishes.
+                        last=[a or b or c for a,b,c in re.findall(r"(?m)^(?:test (\S+) \.\.\. |test\w* \((\S+?)\) \.\.\. |[\u2714\u2716] (.{1,256}) \([0-9.]+ms\)$)",error.log[-MAX_LOG:])]
                         hint=("; use check=test with test_filter for a focused test, or finish to run the full release suite"
                               if job and job.get("operation")=="check" and job.get("check_task")=="test"
                               and not job.get("test_filter") else "")
@@ -3479,8 +3497,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
 
     @staticmethod
     def ui_test_timeout(tests):
-        """Bound the serial aggregate by selected fixture count, retaining every required fixture."""
-        return min(900,max(300,45*len(tests)))
+        """Bound the serial aggregate by selected fixture count, retaining every required fixture, plus the 240 s after
+        which one file that never ends stops itself (UI_TRACER), so it is named. From 15 files on the 900 s cap leaves less
+        room: a file that starts in the last 240 s and never ends is then not named."""
+        return min(900,max(300,45*len(tests))+240)
 
     @staticmethod
     def ui_summary_complete(text):
@@ -15956,8 +15976,18 @@ class Broker:
             if(status=="failed"and isinstance(error,executor_module.ContainerNotStarted)and not job.get("container_requeued")
                and not job.get("revoked")and not job.get("cancel_request")and not self.stopping
                and job.get("lease_until",0)>time.time()):status="requeue";job["container_requeued"]=True
+            # #567: the build server had no room for it within the check's time limit. That says nothing about the
+            # change: queue it again (parts that passed are reused), a bounded number of times, then end it as not run.
+            unadmitted=(status=="failed"and isinstance(error,self.resources.AdmissionTimeout)
+                        and not any(row.get("status")=="failed"for row in job.get("check_parts_result")or[]))
+            if unadmitted:
+                if(job.get("admission_requeues",0)<ADMISSION_REQUEUES and not job.get("revoked")and not job.get("cancel_request")
+                   and not self.stopping and job.get("lease_until",0)>time.time()):
+                    status="requeue";job["admission_requeues"]=job.get("admission_requeues",0)+1
+                else:
+                    status="cancelled";log+="\nNot run: the build server had no room for this check in %d tries; nothing failed. Run the check again."%(job.get("admission_requeues",0)+1)
             # Every failed check records its cause (compile and clippy errors as well as failed tests).
-            job.update({key:(scrub(value,self.runner.secrets)if isinstance(value,str)else[scrub(name,self.runner.secrets)for name in value])
+            if not unadmitted:job.update({key:(scrub(value,self.runner.secrets)if isinstance(value,str)else[scrub(name,self.runner.secrets)for name in value])
                         for key,value in failure_fields(error).items()})
             if root is not None and log.startswith(executor_module.DEPENDENCY_MISS):
                 job["failure_kind"]="dependency"
@@ -15980,7 +16010,10 @@ class Broker:
                     by=job.pop("preempt_requeue",None)
                     # The stopped run's cause is not this check's result: a later pass must not show it (#527 review).
                     for key in ("failure_kind","failing_tests","failure_line"):job.pop(key,None)
-                    if by is None and job.get("container_requeued"):
+                    if by is None and unadmitted:
+                        job.update(status="queued",phase="queued_check",reason="no room on the build server within the check's time limit (%s); check queued again, %d of %d"%(
+                            (job.get("last_resource_wait")or{}).get("reason","headroom"),job["admission_requeues"],ADMISSION_REQUEUES))
+                    elif by is None and job.get("container_requeued"):
                         job.update(status="queued",phase="queued_check",reason="the build container did not start; check queued again once")
                     else:
                         by=by or{}
@@ -15993,7 +16026,8 @@ class Broker:
                     self.active_jobs.discard(job_id);self.active=next(iter(self.active_jobs),None)
                     self._start_next()
                 return None
-            status="cancelled"; log=(log+("\nIts build container did not start and what was left could not be removed; ended instead."
+            status="cancelled"; log=(log+("\nIt got no room on the build server and what was left could not be removed; ended instead."if unadmitted else
+                "\nIts build container did not start and what was left could not be removed; ended instead."
                 if job.get("container_requeued")and not job.get("preempt_requeue")else
                 "\nPre-empted by a release, but its containers could not be removed; ended instead."))[-MAX_LOG:]
         with self.lock:

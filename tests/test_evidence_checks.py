@@ -63,6 +63,43 @@ class EvidenceTestTests(unittest.TestCase):
         for recipe in (executor.LIVE_CHECK_RECIPE,executor.CORE_CHECK_RECIPE):
             worker,_=self.worker(fail=[(recipe,RuntimeError("compile failed: "+recipe))])
             with self.assertRaisesRegex(RuntimeError,recipe):self.run_test(worker)
+    def test_a_step_without_a_turn_never_hides_a_real_failure(self):
+        class NoRoom(TimeoutError):pass
+        no_room=NoRoom("Resource admission timed out: headroom")
+        def run(fail):
+            worker,_=self.worker(fail=fail);worker.resources=types.SimpleNamespace(AdmissionTimeout=NoRoom)
+            with self.assertRaises(Exception)as raised:self.run_test(worker)
+            return raised.exception
+        live=RuntimeError("live does not compile")
+        for blocked in ("test",executor.CORE_CHECK_RECIPE):
+            self.assertIs(run([(blocked,no_room),(executor.LIVE_CHECK_RECIPE,live)]),live)
+            self.assertIs(run([(blocked,no_room)]),no_room)
+        failed=RuntimeError("x")
+        failed.log=("@@sidekick-step-passed doctests\n@@sidekick-step-passed tests/a-fedcba9876543210\n"
+                    "test policy::tests::a ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n")
+        self.assertIs(run([("test",failed),("recheck",no_room)]),failed)
+        # The failing test passed alone and only the steps after it got no turn: no failure.
+        worker,_=self.worker(fail=[("test",failed)]);worker.resources=types.SimpleNamespace(AdmissionTimeout=NoRoom)
+        plain,suites=worker.phase,[]
+        def phase(job,name,kind,source,output,argv,*args,**kwargs):
+            if name=="test"and"--exact"not in" ".join(argv):
+                suites.append(argv)
+                if len(suites)==2:raise no_room
+            return plain(job,name,kind,source,output,argv,*args,**kwargs)
+        worker.phase=phase
+        with self.assertRaises(NoRoom):self.run_test(worker)
+        self.assertEqual(len(suites),2)
+        # The sidekick's core compile failed on the code, then its suite was lost and got no turn here.
+        code=RuntimeError("error[E0308]: mismatched types")
+        for core,expected in ((code,code),(None,no_room)):
+            worker,_=self.worker(sidekick=True);worker.resources=types.SimpleNamespace(AdmissionTimeout=NoRoom)
+            worker.sidekick_for_check=lambda job:({"host":"h"},{"held":True})
+            worker.sidekick_note=Mock(return_value=False);worker.sidekick_release=Mock();worker.check_rest_here=Mock(side_effect=no_room)
+            def lost(job,blob,application,output,settings,state):
+                state.update(core=("",core));raise ConnectionError("sidekick lost")
+            worker.sidekick_test_half=lost
+            with self.assertRaises(Exception)as raised:self.run_test(worker)
+            self.assertIs(raised.exception,expected)
     def test_a_suite_failure_is_reported_first_and_a_flake_gets_its_one_rerun(self):
         failed=RuntimeError("x")
         failed.log=("@@sidekick-step-passed doctests\n@@sidekick-step-passed tests/a-fedcba9876543210\n"

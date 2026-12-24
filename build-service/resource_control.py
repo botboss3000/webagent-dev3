@@ -340,6 +340,8 @@ def serve(listener,stopping,config):
             try:connection,_=listener.accept()
             except socket.timeout:continue
             except OSError:break
-            if not slots.acquire(blocking=False):connection.close();continue
+            # All four busy (disk admission can hold one for seconds): the next caller waits in line briefly. Closing it
+            # at once reset its connection and failed a whole release (#571).
+            if not slots.acquire(timeout=1):connection.close();continue
             pool.submit(client,connection)
     finally:pool.shutdown(wait=False,cancel_futures=False)

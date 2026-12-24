@@ -13,6 +13,10 @@ module = base.module
 FULL_BUILD = ["cargo", "test", "--locked", "--offline", "--no-run"]
 
 
+class NoRoom(TimeoutError):
+    """Stands for resources.AdmissionTimeout."""
+
+
 class Phases:
     """Records every phase; fail= {phase name: error} raises for the first matching call."""
     def __init__(self, fail=None):
@@ -58,7 +62,7 @@ class CombinedCheckTests(unittest.TestCase):
             try:
                 log = self.worker.combined_check(job, b"snapshot", 600, extract, build_argv=build_argv)
                 error = None
-            except RuntimeError as raised:
+            except (RuntimeError, TimeoutError) as raised:
                 log, error = None, raised
         return job, phases, log, error
 
@@ -131,6 +135,55 @@ class CombinedCheckTests(unittest.TestCase):
         job, phases, log, _ = self.run_parts(["test:storage", "test:attachment"])
         self.assertEqual([], phases.calls)
         self.assertIn("no compiler or tests executed", log)
+
+    def no_room(self):
+        """What resources.enter raises when a phase is never admitted (#567)."""
+        self.worker.resources = types.SimpleNamespace(AdmissionTimeout=NoRoom)
+        return NoRoom("Resource admission timed out: release_compile_ahead")
+
+    def test_a_step_that_never_got_its_turn_is_not_run_and_ends_as_no_room(self):
+        # e1f52811: four parts not_run, reported as a failed check though nothing had compiled.
+        job, _, _, error = self.run_parts(["test:storage", "compile:default"], Phases({"compile_test": self.no_room()}))
+        rows = self.rows(job)
+        self.assertEqual({"not_run"}, {row["status"] for row in rows.values()})
+        self.assertIn("admission timed out", rows["test:storage"]["reason"])
+        self.assertIsInstance(error, NoRoom)
+
+    def test_parts_that_passed_before_the_server_was_full_are_kept(self):
+        job, _, _, error = self.run_parts(["test:storage", "test:attachment"], Phases({"test:attachment": self.no_room()}))
+        rows = self.rows(job)
+        self.assertEqual(("passed", "not_run"), (rows["test:storage"]["status"], rows["test:attachment"]["status"]))
+        self.assertIsInstance(error, NoRoom)
+        self.assertEqual(["test|default|storage"], self.recorded)
+
+    def test_a_real_failure_beside_a_step_without_a_turn_stays_a_failure(self):
+        failing = RuntimeError("test tests::storage_quota ... FAILED")
+        failing.failed_tests = ["tests::storage_quota"]
+        _, _, _, error = self.run_parts(["test:storage", "test:attachment"],
+                                        Phases({"test:storage": failing, "test:attachment": self.no_room()}))
+        self.assertIsInstance(error, RuntimeError)
+        self.no_room()
+        # A test build that does not compile is a failure, whatever its test parts say.
+        job, _, _, error = self.run_parts(["test:storage", "compile:live"],
+                                          Phases({"compile_test": RuntimeError("error[E0308]: mismatched types")}))
+        self.assertIsInstance(error, RuntimeError)
+        self.assertEqual("the test build failed", self.rows(job)["test:storage"]["reason"])
+
+    def test_a_failure_whose_run_alone_got_no_turn_stays_a_failure_and_the_other_parts_finish(self):
+        failing = RuntimeError("test tests::foo ... FAILED")
+        failing.failed_tests = ["tests::foo"]
+        no_room = self.no_room()
+        class Rerun(Phases):
+            def __call__(self, job, phase, kind, source, output, argv, *args, **kwargs):
+                if phase == "test" and "tests::foo" in argv:
+                    raise no_room
+                return super().__call__(job, phase, kind, source, output, argv, *args, **kwargs)
+        job, _, _, error = self.run_parts(["test:foo,bar", "test:attachment"], Rerun({"test": failing}))
+        rows = self.rows(job)
+        self.assertEqual(("failed", "passed"), (rows["test:foo,bar"]["status"], rows["test:attachment"]["status"]))
+        self.assertEqual(["tests::foo"], rows["test:foo,bar"]["failing_tests"])
+        self.assertIsInstance(error, RuntimeError)
+        self.assertEqual(["test|default|attachment"], self.recorded)
 
     def test_a_filter_that_matches_nothing_fails_its_part(self):
         class Empty(Phases):

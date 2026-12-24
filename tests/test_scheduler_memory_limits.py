@@ -445,3 +445,28 @@ class RootSwapSealTests(unittest.TestCase):
         for change in [{"memory_max":6*G},{"swap_max":None},{"swap_max":1}]:
             with patch.object(self.c,"stats",side_effect=[self.stats,{**self.stats,**change}]):
                 with self.assertRaises(PermissionError):self.c.handle(self.args)
+
+
+class HelperQueueTests(unittest.TestCase):
+    def test_a_fifth_caller_waits_for_a_place_instead_of_being_reset(self):
+        # #571: four busy places closed the next connection at once, and the reset failed a whole release.
+        import os,socket
+        stopping,inside,release=threading.Event(),threading.Semaphore(0),threading.Event()
+        class Busy:
+            def __init__(self,config):pass
+            def handle(self,args):inside.release();release.wait(5);return args
+        with tempfile.TemporaryDirectory()as folder:
+            listener=socket.socket(socket.AF_UNIX);listener.bind(folder+"/s");listener.listen(16);replies=[]
+            def call():
+                with socket.socket(socket.AF_UNIX)as c:
+                    c.settimeout(5);c.connect(folder+"/s");c.sendall(b'{"operation":"stats"}\n');replies.append(json.loads(c.recv(4096))["status"])
+            with patch.object(control,"Control",Busy):
+                server=threading.Thread(target=control.serve,args=(listener,stopping,{"service_uid":os.getuid()}));server.start()
+                try:
+                    callers=[threading.Thread(target=call)for _ in range(5)]
+                    for c in callers[:4]:c.start()
+                    for _ in range(4):self.assertTrue(inside.acquire(timeout=5))
+                    callers[4].start();time.sleep(.2);release.set()
+                    for c in callers:c.join(8)
+                finally:release.set();stopping.set();server.join(5);listener.close()
+        self.assertEqual(["success"]*5,replies)

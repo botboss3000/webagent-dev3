@@ -151,6 +151,7 @@ class History:
 
 class Resources:
     EarlyDeferred=EarlyDeferred
+    AdmissionTimeout=AdmissionTimeout
     """Control only broker-created container identities; ownership and execution authority remain separate."""
     def __init__(self,state,runner,policy=None,clock=time.monotonic,sampler=host_sample):
         """Restore measured history and fence unfinished phases for explicit recovery."""

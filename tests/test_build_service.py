@@ -2042,6 +2042,36 @@ class FeatureProfileBrokerTests(unittest.TestCase):
                 self.broker._execute_check(*call)
             self.assertEqual("failed",job["status"])
 
+    def test_a_check_the_server_had_no_room_for_is_queued_again_then_ends_as_not_run(self):
+        """#567 (job e1f52811): 45 minutes in line, nothing compiled, reported as a failed check."""
+        item,args=self.request();self.broker.resources.enabled=True
+        with patch.object(self.broker,"_start_next"):
+            queued=self.call("build_work",args)
+            job=self.broker.jobs[queued["job_id"]]
+            call=self.broker.check_runs[queued["job_id"]]
+            no_room=self.broker.resources.AdmissionTimeout("Resource admission timed out: headroom")
+            for attempt in range(1,fixtures.host.ADMISSION_REQUEUES+1):
+                with patch.object(self.runner.executor,"check",side_effect=no_room), \
+                        patch.object(self.broker,"_remove_job_containers",return_value=True):
+                    self.broker._execute_check(*call)
+                self.assertEqual(("queued",attempt),(job["status"],job["admission_requeues"]))
+                self.assertIn("queued again",job["reason"]);self.assertNotIn("failure_kind",job);self.assertNotIn("preemptions",job)
+                job.update(status="running",phase="checking_source")
+            with patch.object(self.runner.executor,"check",side_effect=no_room), \
+                    patch.object(self.broker,"_remove_job_containers",return_value=True):
+                self.broker._execute_check(*call)
+        self.assertEqual("cancelled",job["status"]);self.assertIn("Not run",job["reason"]);self.assertNotIn("failure_kind",job)
+
+    def test_no_room_never_hides_a_part_that_failed(self):
+        item,args=self.request();self.broker.resources.enabled=True
+        with patch.object(self.broker,"_start_next"):
+            queued=self.call("build_work",args)
+            job=self.broker.jobs[queued["job_id"]]
+            job["check_parts_result"]=[{"part":"test:storage","status":"failed"},{"part":"test:other","status":"pending"}]
+            with patch.object(self.runner.executor,"check",side_effect=self.broker.resources.AdmissionTimeout("Resource admission timed out: headroom")):
+                self.broker._execute_check(*self.broker.check_runs[queued["job_id"]])
+        self.assertEqual("failed",job["status"]);self.assertNotIn("admission_requeues",job)
+
     def test_a_check_preempted_for_a_release_is_queued_again_not_ended(self):
         # README "Release priority": a release waiting for memory stops a running check, which is queued again.
         item,args=self.request();self.broker.resources.enabled=True
@@ -2817,8 +2847,8 @@ class AutomaticBrokerIdentityTests(unittest.TestCase):
 
 class FrontendAggregateBudgetTests(unittest.TestCase):
  def test_selected_serial_fixture_budget_is_bounded(self):
-  self.assertEqual(fixtures.host.Runner.ui_test_timeout([]),300)
-  self.assertEqual(fixtures.host.Runner.ui_test_timeout(["fixture"]*16),720)
+  self.assertEqual(fixtures.host.Runner.ui_test_timeout([]),540)
+  self.assertEqual(fixtures.host.Runner.ui_test_timeout(["fixture"]*10),690)
   self.assertEqual(fixtures.host.Runner.ui_test_timeout(["fixture"]*256),900)
 
 class PublicationWaitUnitTests(unittest.TestCase):

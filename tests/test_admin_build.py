@@ -3005,6 +3005,22 @@ class BuildTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Cleanup busy"):
                 host.Runner.resource_request(runner, {}, wait=0)
 
+    def test_resource_request_repeats_a_dropped_connection_only_when_repeating_is_safe(self):
+        # #571 (job 1e30c0b2): one reset connection on a read failed a release whose tests had all passed.
+        reset, closed = ConnectionResetError(104, "Connection reset by peer"), RuntimeError("Protected resource helper unavailable")
+        with patch.object(host.time, "sleep"):
+            runner = SimpleNamespace(resource_call=Mock(side_effect=[reset, closed, {"state": "created"}]))
+            self.assertEqual({"state": "created"}, host.Runner.resource_request(runner, {"operation": "identity"}))
+            runner.resource_call = Mock(side_effect=reset)
+            with self.assertRaises(ConnectionResetError):
+                host.Runner.resource_request(runner, {"operation": "stats"})
+            self.assertEqual(3, runner.resource_call.call_count)
+            for operation in ("memory", "seal", "freeze", "reclaim", "disk_admit", "initialize"):
+                runner.resource_call = Mock(side_effect=reset)
+                with self.assertRaises(ConnectionResetError):
+                    host.Runner.resource_request(runner, {"operation": operation})
+                self.assertEqual(1, runner.resource_call.call_count, operation)
+
     def test_leftover_install_reminders_do_not_stop_the_start(self):
         self.broker.shutdown()
         leftover = self.state / "install-reminders.json"

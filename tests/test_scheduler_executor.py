@@ -895,8 +895,18 @@ class FailedTestReportTests(unittest.TestCase):
         out="test a::one ... ok\ntest a::two ... FAILED\ntest a::skip ... ignored\n"
         self.assertEqual(module.test_summary(out),"Tests: 2 run, 1 passed, 1 failed: a::one, a::two\n")
         self.assertIn("matched no test",module.test_summary("running 0 tests\n"))
+        self.assertIn("matched no test",module.test_summary("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s\n"))
         many="".join("test t%d ... ok\n"%i for i in range(12))
         self.assertTrue(module.test_summary(many).endswith("(+2 more)\n"))
+    def test_summary_counts_a_test_whose_output_splits_its_line(self):
+        # #572 (counting_costs prints before its ok) and #621 (a panic in the test's own thread): both had passed.
+        done="test result: ok. %d passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.10s\n"
+        printed="running 1 test\ntest a::counting_costs ... AUTO_PLUS_STEP_COST reads=1\nok\n\n"+done%1
+        self.assertEqual("Tests: 1 run, 1 passed, 0 failed: a::counting_costs\n",module.test_summary(printed))
+        panic=("running 2 tests\ntest a::reader_places ... \nthread '<unnamed>' panicked at src/a.rs:9:5:\nboom\nok\ntest a::two ... ok\n\n"+done%2)
+        self.assertEqual("Tests: 2 run, 2 passed, 0 failed: a::two, a::reader_places\n",module.test_summary(panic))
+        ignored="test a::x ... ignored, needs docker\ntest a::y - should panic ... ok\ntest a::z ... note\nok\n"+done%2
+        self.assertEqual("Tests: 2 run, 2 passed, 0 failed: a::y, a::z\n",module.test_summary(ignored))
     def test_lint_findings_say_when_they_are_cut_and_where(self):
         # Each file's diff is bounded on its own, so a long file never hides a short one.
         out="".join("Diff in /build/src/a.rs:%d:\n"%i for i in range(401))+"Diff in /build/src/b.rs:1:\n"
