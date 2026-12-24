@@ -36,6 +36,9 @@
 .broker-summary, .broker-note, .broker-stale { color: var(--fg-2); margin: 2px 0; }
 .broker-card p { margin: 4px 0; }
 
+/* The question of a card whose build auditor gave no verdict. */
+.broker-audit { margin: 4px 0 10px; }
+
 .broker-stages { display: grid; gap: 1px; margin: 6px 0; }
 .broker-stage {
   display: grid;

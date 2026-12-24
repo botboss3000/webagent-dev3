@@ -482,6 +482,7 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/sessions/{sid}/background-tasks/{task_id}"),
     none("/api/v3/sessions/{sid}/build-tasks/clear"),
     read("/api/v3/sessions/{sid}/build-tasks"),
+    none("/api/v3/sessions/{sid}/build-tasks/{task_id}/audit-rerun"),
     none("/api/v3/sessions/{sid}/build-tasks/{task_id}/cancel"),
     none("/api/v3/sessions/{sid}/build-tasks/{task_id}/clear"),
     read("/api/v3/sessions/{sid}/build-tasks/{task_id}"),

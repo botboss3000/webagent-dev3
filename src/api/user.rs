@@ -723,6 +723,17 @@ async fn build_task_cancel(
         Err(error) => error.into_response(),
     }
 }
+async fn build_task_audit_rerun(
+    Extension(app): Extension<App>,
+    Path((sid, task_id)): Path<(String, String)>,
+) -> Response {
+    match chip_app(app, &sid, true).await {
+        Ok(app) => crate::api::build_tasks::audit_rerun(&app, &sid, &task_id)
+            .await
+            .into_response(),
+        Err(error) => error.into_response(),
+    }
+}
 async fn build_job_stop(
     Extension(app): Extension<App>,
     Path((sid, task_id, job_id)): Path<(String, String, String)>,
@@ -1251,6 +1262,10 @@ pub(crate) fn router() -> Router<App> {
         .route(
             "/sessions/{sid}/build-tasks/{task_id}/cancel",
             post(build_task_cancel),
+        )
+        .route(
+            "/sessions/{sid}/build-tasks/{task_id}/audit-rerun",
+            post(build_task_audit_rerun),
         )
         .route(
             "/sessions/{sid}/build-tasks/{task_id}/jobs/{job_id}/stop",

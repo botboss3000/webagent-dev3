@@ -9,8 +9,9 @@ use crate::tools::administrator::{host_fingerprint, Host};
 use tokio_util::sync::CancellationToken;
 use webagent_engine::runtime::build_tasks::record_key;
 
-/// Job states in which the broker still runs, or may still run, the job.
-const ACTIVE: &[&str] = &["queued", "running", "needs_decision"];
+/// Job states in which the broker still runs, or may still run, the job; `parked` is a built
+/// release that waits for its audit.
+const ACTIVE: &[&str] = &["queued", "running", "needs_decision", "parked"];
 /// An active job's snapshot older than this is read again from the broker. A job the
 /// engine is not following (its agent was woken and has not waited again) only refreshes
 /// this way.
@@ -165,7 +166,8 @@ fn find<'a>(record: &'a Value, task_id: &str) -> Result<&'a Value, ApiError> {
 }
 
 /// One task with its jobs (newest first) and stage snapshots, and whether the caller may
-/// stop or cancel them. `now` lets the card count from the server's clock.
+/// stop or cancel them; `audit_rerun` says its auditor gave no verdict and can run again.
+/// `now` lets the card count from the server's clock.
 pub(crate) async fn detail(app: &App, sid: &str, task_id: &str, can_write: bool) -> Api {
     let mut record = record(app, sid).await?;
     find(&record, task_id)?;
@@ -174,7 +176,19 @@ pub(crate) async fn detail(app: &App, sid: &str, task_id: &str, can_write: bool)
     }
     let task = find(&record, task_id)?;
     let run_id = task["run_id"].as_str().unwrap_or_default();
-    let can_control = can_write && identity(app, sid, run_id).await.is_some();
+    let trusted = if can_write {
+        identity(app, sid, run_id).await
+    } else {
+        None
+    };
+    let can_control = trusted.is_some();
+    #[cfg(feature = "administrator")]
+    let audit_rerun = match trusted {
+        Some(trusted) => crate::api::audit_rerun::waiting(app, sid, task_id, trusted).await,
+        None => false,
+    };
+    #[cfg(not(feature = "administrator"))]
+    let audit_rerun = false;
     let mut view = summary(task);
     let mut list: Vec<Value> = jobs(task).to_vec();
     list.reverse();
@@ -188,7 +202,7 @@ pub(crate) async fn detail(app: &App, sid: &str, task_id: &str, can_write: bool)
     }
     view["jobs"] = json!(list);
     Ok(Json(
-        json!({"task":view,"can_control":can_control,"now":now()}),
+        json!({"task":view,"can_control":can_control,"audit_rerun":audit_rerun,"now":now()}),
     ))
 }
 
@@ -239,7 +253,7 @@ fn answer(reply: Result<Value>) -> Api {
 }
 
 #[cfg(feature = "administrator")]
-const DENIED: &str = "Stopping broker work needs Administrator ability permissions here";
+const DENIED: &str = "Changing broker work needs Administrator ability permissions here";
 
 /// Stop one job and keep its task, so it can be reopened and fixed.
 #[cfg(feature = "administrator")]
@@ -309,6 +323,26 @@ pub(crate) async fn cancel(app: &App, sid: &str, task_id: &str) -> Api {
     answer(reply)
 }
 
+/// Run the task's build auditor again after it gave no verdict. The task must be one this
+/// session ran, and the broker checks that it is the caller's own; its refusal is the answer.
+#[cfg(feature = "administrator")]
+pub(crate) async fn audit_rerun(app: &App, sid: &str, task_id: &str) -> Api {
+    let record = record(app, sid).await?;
+    let run_id = find(&record, task_id)?["run_id"]
+        .as_str()
+        .unwrap_or_default();
+    let Some(trusted) = identity(app, sid, run_id).await else {
+        return Err(ApiError(StatusCode::FORBIDDEN, DENIED.into()));
+    };
+    answer(crate::api::audit_rerun::rerun(app, sid, task_id, trusted).await)
+}
+
+/// Without the Administrator tier there is no build auditor.
+#[cfg(not(feature = "administrator"))]
+pub(crate) async fn audit_rerun(_: &App, _: &str, _: &str) -> Api {
+    Err(no_broker())
+}
+
 /// Without the Administrator tier there is no broker work to stop.
 #[cfg(not(feature = "administrator"))]
 pub(crate) async fn stop(_: &App, _: &str, _: &str, _: &str) -> Api {
@@ -346,6 +380,9 @@ mod tests {
         let mut silent = task.clone();
         silent["jobs"][1]["broker"] = json!("unresponsive");
         assert_eq!(summary(&silent)["warning"], "broker_unresponsive");
+        // A release waiting for its audit is still read again; one that ended is not.
+        assert!(active(&json!({"status":"parked"})));
+        assert!(!active(&json!({"status":"completed"})));
         let record = json!({"tasks":[
             {"task_id":"old","updated_at":1},{"task_id":"new","updated_at":9},
             {"task_id":"gone","updated_at":20,"cleared":true}]});

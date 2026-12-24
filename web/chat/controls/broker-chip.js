@@ -3,12 +3,13 @@
 // the job (crates/modules/engine/src/runtime/build_tasks.rs); the chip loads the task list
 // on session open and on build events. The list is an expand-list (web/components/expand-list): each
 // task is a row whose card loads only when that row is opened, under it. While a card is
-// open its counters tick in the browser and a live one re-reads the task every 15 s.
+// open its counters tick in the browser and it re-reads the task every 15 s.
 import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
 import {createExpandList} from '../../components/expand-list/expand-list.js';
 import {idlePaused} from '../core/idle-pause.js';
 
-const ACTIVE = ['queued','running','needs_decision'];
+// 'parked': built, and waiting for its build audit.
+const ACTIVE = ['queued','running','needs_decision','parked'];
 const FAILED = ['failed','stale','cancelled','uncertain','interrupted','needs_decision'];
 const PAGE = 10, REFRESH_MS = 15000, HOLD_MS = 500, STALE_SECONDS = 60;
 
@@ -63,7 +64,7 @@ export function remaining(range, elapsedSinceSnapshot) {
 }
 
 const ICONS = {running:'loader-circle', done:'circle-check', error:'circle-alert', warning:'triangle-alert', idle:'circle-dashed'};
-const LABELS = {queued:'Queued', running:'Running', needs_decision:'Needs a decision', completed:'Completed', failed:'Failed',
+const LABELS = {queued:'Queued', running:'Running', needs_decision:'Needs a decision', parked:'Waiting for its audit', completed:'Completed', failed:'Failed',
   stale:'Stale', cancelled:'Cancelled', uncertain:'Uncertain — needs reconciliation', interrupted:'Interrupted'};
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -155,12 +156,29 @@ function beforeRelease(jobs, hold) {
   return box;
 }
 
+/** The question on a card whose build auditor gave no verdict: run it again. `rerun` resolves
+ * once the broker agreed; its refusal is shown here in its own words. */
+export function auditAgain(rerun) {
+  const box = el('div', 'broker-audit');
+  box.append(el('p', '', 'The build auditor gave no verdict, so nobody has checked this release against your request.'));
+  const button = el('button', 'ac-btn ac-btn-primary ac-btn-sm', 'Run the auditor again'); button.type = 'button';
+  const refusal = el('p', 'broker-blocker'); refusal.setAttribute('role', 'alert'); refusal.hidden = true;
+  button.onclick = async e => {
+    e.stopPropagation();
+    button.disabled = true; refusal.hidden = true;
+    try { await rerun(); } catch (error) { refusal.textContent = error.message; refusal.hidden = false; button.disabled = false; }
+  };
+  box.append(button, refusal);
+  return box;
+}
+
 /** One task's card: its newest build (or newest job) with stages and Background, and the
  * other jobs under Advanced. `hold(job)` opens a job's menu on long-press; `pageLink` adds a
  * link to the job on the Builds page; `inline` renders it inside a
- * list row instead of as its own popup, without the title the row already shows. Returns
+ * list row instead of as its own popup, without the title the row already shows; `audit` is
+ * the auditAgain question, if its auditor gave no verdict. Returns
  * the element, a `tick` that recomputes the counters, and whether the job is still active. */
-export function renderCard(task, detail, hold = () => {}, {pageLink = false, inline = false} = {}) {
+export function renderCard(task, detail, hold = () => {}, {pageLink = false, inline = false, audit = null} = {}) {
   const box = el('div', inline ? 'broker-card broker-card-inline' : 'sub-chip-menu broker-card wa-scroll-gutter');
   if (!inline) box.setAttribute('role', 'dialog');
   box.setAttribute('aria-label', 'Broker task ' + (task.name || task.task_id));
@@ -174,6 +192,7 @@ export function renderCard(task, detail, hold = () => {}, {pageLink = false, inl
   if (task.name) heading.append(el('small', 'broker-card-label', task.task_id));
   head.append(icon(taskIcon(detail.task)), heading);
   box.append(head);
+  if (audit) box.append(audit);
   if (!main) { box.append(el('p', 'broker-note', 'No job yet.')); return {box, tick() {}}; }
   const snapshot = main.snapshot || {}, live = ACTIVE.includes(main.status);
   const age = live ? liveSeconds(0, main.snapshot_at, offset) : 0;
@@ -218,7 +237,8 @@ export function renderCard(task, detail, hold = () => {}, {pageLink = false, inl
     const parts = [];
     if (snapshot.job_seconds != null) parts.push('Elapsed ' + minutes(snapshot.job_seconds + since) + ' min');
     if (snapshot.job_normal) parts.push('normal ' + minutes(snapshot.job_normal[0]) + '–' + minutes(snapshot.job_normal[1]));
-    const left = live ? remaining(snapshot.remaining_seconds, since) : null; if (left) parts.push(left);
+    // The wait for an audit has no usual length.
+    const left = live && main.status !== 'parked' ? remaining(snapshot.remaining_seconds, since) : null; if (left) parts.push(left);
     line.textContent = parts.join(' · ');
     for (const [stage, row] of slow) {
       const seconds = (stage.seconds || 0) + since;
@@ -242,6 +262,7 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
   chip.type = 'button'; chip.id = 'chat-broker-chip'; chip.className = 'sub-chip chip-broker';
   chip.setAttribute('aria-haspopup', 'dialog'); chip.setAttribute('aria-expanded', 'false');
   let sid = '', tasks = [], popup = null, epoch = 0, pending = null, plan = null, shown = 0;
+  let loads = 0; // numbers each load of a card
   const cards = new Map(); // task_id -> timers of an open card
 
   const path = (id, rest = '') => '/sessions/' + encodeURIComponent(id) + '/build-tasks' + rest;
@@ -361,13 +382,24 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
       pill: LABELS[task.status] || task.status || 'Waiting', badges: task.spawn ? [task.spawn] : []};
   }
 
-  /** Fills an opened row's slot with its card; a live card re-reads every REFRESH_MS. */
+  /** Fills an opened row's slot with its card, re-read every REFRESH_MS while open. */
   async function loadCard(task, slot) {
     const opened = sid, id = task.task_id, url = path(task.sid, '/' + encodeURIComponent(id));
+    const load = slot.dataset.load = String(++loads);
     slot.replaceChildren(el('p', 'broker-note', 'Loading…'));
-    const put = detail => {
+    // One element for as long as the question is open, so a refusal outlives the card's re-reads.
+    let audit = null;
+    const again = async () => {
+      await request(url + '/audit-rerun', 'POST', {});
+      note('The auditor runs again');
+      audit = null;
+      if (cards.has(id) && slot.isConnected) put({...detail, audit_rerun: false});
+    };
+    const put = next => {
+      detail = next;
+      audit = detail.audit_rerun ? audit || auditAgain(again) : null;
       const keep = slot.querySelector('details')?.open;
-      const view = renderCard(task, detail, job => jobMenu(task, job, detail.can_control), {pageLink: detail.can_control, inline: true});
+      const view = renderCard(task, detail, job => jobMenu(task, job, detail.can_control), {pageLink: detail.can_control, inline: true, audit});
       if (keep) view.box.querySelector('details')?.setAttribute('open', '');
       slot.replaceChildren(view.box); draw();
       const timers = cards.get(id) || {}; clearInterval(timers.tick);
@@ -376,15 +408,21 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
     };
     let detail;
     try { detail = await request(url); } catch (error) { slot.replaceChildren(el('p', 'broker-note', error.message)); delete slot.dataset.loaded; return; }
-    if (sid !== opened || !slot.isConnected) return;
-    if (!put(detail)) return;
-    cards.get(id).refresh = setInterval(async () => {
+    // Closed, or closed and opened again, while it was read: the newer load draws it.
+    if (sid !== opened || !slot.isConnected || slot.dataset.load !== load) return;
+    // An open card keeps re-reading: a built release waits, or went live, before its auditor fails.
+    let live = put(detail), reading = false;
+    const timer = cards.get(id).refresh = setInterval(async () => {
+      if (cards.get(id)?.refresh !== timer) return clearInterval(timer);
       if (!slot.isConnected) return stopCard(id);
-      if (idlePaused()) return;
+      if (reading || idlePaused()) return;
+      reading = true;
       try {
         const next = await request(url);
-        if (cards.has(id) && slot.isConnected && !put(next)) { clearInterval(cards.get(id).refresh); void refresh(); }
-      } catch {}
+        if (cards.get(id)?.refresh !== timer || !slot.isConnected) return;
+        const was = live; live = put(next);
+        if (was && !live) void refresh();
+      } catch {} finally { reading = false; }
     }, REFRESH_MS);
   }
 
@@ -398,7 +436,7 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
       onExpand: (row, open, slot) => {
         if (open) return void loadCard(row.task, slot);
         // Closed: stop its timers and load it fresh when reopened.
-        stopCard(row.id); delete slot.dataset.loaded; slot.replaceChildren();
+        stopCard(row.id); delete slot.dataset.loaded; delete slot.dataset.load; slot.replaceChildren();
       }
     });
     // A host scrolls as a whole, so it lists every task at once.

@@ -78,6 +78,8 @@ mod build_dashboard {
 }
 #[cfg(test)]
 mod admission_tests;
+#[path = "../../crates/modules/administration/host/api/audit_rerun.rs"]
+pub(crate) mod audit_rerun;
 pub(crate) mod build_tasks;
 pub(crate) mod chat;
 #[path = "../../crates/modules/chat/host/api/chat_controls.rs"]

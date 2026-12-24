@@ -14,6 +14,7 @@ test('times read as minutes with one decimal, counting a tenth every 6 s', () =>
 test('the chip icon follows the newest job and warns before anything else', () => {
   assert.equal(taskIcon({status: 'running'}), 'running');
   assert.equal(taskIcon({status: 'queued'}), 'running');
+  assert.equal(taskIcon({status: 'parked'}), 'running');
   assert.equal(taskIcon({status: 'completed'}), 'done');
   for (const status of ['failed', 'uncertain', 'cancelled', 'needs_decision']) assert.equal(taskIcon({status}), 'error');
   assert.equal(taskIcon({status: 'running', warning: 'stalled'}), 'warning');

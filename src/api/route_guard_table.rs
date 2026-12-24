@@ -372,6 +372,7 @@ POST /api/v3/sessions/{id}/voice/reply
 POST /api/v3/sessions/{sid}/actions/{id}/resolve
 POST /api/v3/sessions/{sid}/administrator/notices/{id}/review
 POST /api/v3/sessions/{sid}/build-tasks/clear
+POST /api/v3/sessions/{sid}/build-tasks/{task_id}/audit-rerun
 POST /api/v3/sessions/{sid}/build-tasks/{task_id}/cancel
 POST /api/v3/sessions/{sid}/build-tasks/{task_id}/clear
 POST /api/v3/sessions/{sid}/build-tasks/{task_id}/jobs/{job_id}/stop
