@@ -435,6 +435,26 @@ class CacheTests(unittest.TestCase):
             self.assertEqual("test_reuse"in job,reuse)
             self.assertEqual(self.worker.artifact_hashes(artifacts),hashes)
 
+    def test_a_replay_without_ripgrep_resumes_but_is_tested_again_by_the_next_job(self):
+        from unittest.mock import patch
+        stable=self.artifacts/"stable";stable.mkdir()
+        for name in ("smoke.json","mode-equivalence.json","linker-proof.json"):(stable/name).write_text("{}")
+        self.worker.runner=types.SimpleNamespace(**{name:getattr(fixtures.host.Runner,name)for name in
+            ("execution_entries","execution_application_blob","execution_source_digest","execution_source_digest_blob")},compiler_runtime=lambda *args:{"image":"sha256:"+"7"*64})
+        passed="test result: ok. 2 passed; 0 failed\n"
+        self.worker.retain_engine(self.job,self.blob,{"src/main.rs","config/embedded.json"},self.worker.artifact_hashes(self.artifacts),passed)
+        blob=self.candidate({"v3/config/runtime-fixture.json":"changed"})
+        def run(job,missing):
+            def phase(job,*args,**kwargs):
+                if missing:job["test_rg_missing"]=True
+                return passed
+            with patch.object(self.worker,"validate_compiler_recipe",return_value=False),patch.object(self.worker,"phase",side_effect=phase)as calls:
+                self.worker.engine(job,blob,lambda p,b:fixtures.host.release.extract(p,b,fixtures.host.context_digest),lambda data:fixtures.host.context_digest(data)[0])
+            return calls.call_count
+        first={"job_id":str(uuid.uuid4())}
+        self.assertEqual(run(first,True),2);self.assertEqual(run(first,True),0)  # the same job resumes from its receipt
+        self.assertEqual(run({"job_id":str(uuid.uuid4())},False),2)              # the next one tests again, now in full
+        self.assertEqual(run({"job_id":str(uuid.uuid4())},False),0)              # and that pass is reused
     def test_deferred_replay_writes_the_receipt_only_when_joined(self):
         from unittest.mock import patch
         import threading
@@ -976,13 +996,33 @@ class FailedTestReportTests(unittest.TestCase):
             compiler_runtime=MagicMock(return_value={"image":"img"}),
             resource_request=MagicMock(return_value={"container_id":"a"*64,"state":"created","phase":"test"}))
         worker.resources=MagicMock(enter=MagicMock(side_effect=lambda *a,**k:time.sleep(.3)))
-        worker.config={"instance":"t","service_uid":1,"service_gid":1}
+        worker.config={"instance":"t","service_uid":1,"service_gid":1};worker.test_rg=lambda:Path("/tools/rg")
         for name in ("pids_limit_args","test_stack_env","test_tmpfs_args","cpu_weight_args"):setattr(worker,name,MagicMock(return_value=[]))
         worker.tuning=MagicMock(return_value=1);worker.incremental=MagicMock(return_value="0")
         worker.persist_phase_log=MagicMock();worker.finish_phase=MagicMock();worker.job_lock=MagicMock()
         with tempfile.TemporaryDirectory()as folder:
             worker._phase_workload({"job_id":str(uuid.uuid4())},"test","test",Path(folder),Path(folder)/"out",["cargo","test"],"recipe",timeout=5)
         self.assertEqual(timeouts,[5])
+    def test_only_the_test_step_mounts_ripgrep_and_an_app_image_runs_without_its_entrypoint(self):
+        import types,uuid
+        from unittest.mock import MagicMock
+        def start(phase,rg,**fields):
+            seen=[];job={"job_id":str(uuid.uuid4()),**fields};worker=module.Executor(types.SimpleNamespace(),None,{"instance":"t","service_uid":1,"service_gid":1})
+            worker.runner=MagicMock(command=MagicMock(side_effect=lambda argv,**k:seen.append(argv)or"output\n"if argv[1]!="ps"else""),
+                job_context=types.SimpleNamespace(),compiler_runtime=MagicMock(return_value={"image":"compiler"}),
+                resource_request=MagicMock(return_value={"container_id":"a"*64,"state":"created","phase":phase}))
+            worker.resources=MagicMock();worker.finish_phase=MagicMock();worker.job_lock=MagicMock();worker.test_rg=lambda:rg
+            with tempfile.TemporaryDirectory()as folder:
+                logs=worker._phase_workload(job,phase,"test",Path(folder),Path(folder)/"out",["x"],"recipe",timeout=5)
+            self.assertEqual(job.get("test_rg_missing",False),phase=="test"and rg is None)
+            return next(argv for argv in seen if argv[1]=="create"),logs
+        mount="type=bind,src=/tools/rg,dst=/usr/local/bin/rg,readonly"
+        create,logs=start("test",Path("/tools/rg"));self.assertIn(mount,create);self.assertIn("compiler",create);self.assertNotIn(module.TEST_RG_MISSING,logs)
+        create,logs=start("test",None);self.assertFalse([a for a in create if"/usr/local/bin/rg"in a]);self.assertTrue(logs.startswith(module.TEST_RG_MISSING))
+        create,logs=start("dependency",Path("/tools/rg"),test_app_image="app");self.assertNotIn(mount,create);self.assertIn("compiler",create)
+        create,logs=start("test",Path("/tools/rg"),test_app_image="app");self.assertNotIn(mount,create);self.assertNotIn("compiler",create)
+        self.assertEqual(create[create.index("--entrypoint")+1],"");self.assertIn("--no-healthcheck",create)
+        self.assertEqual(create[-3:],["app","sleep","infinity"]);self.assertEqual(create[create.index("--network")+1],"none")
     def create_retry_run(self,create_errors,exec_error=None,listed=0):
         """Runs the real _phase_workload with a fake docker: each `docker create` raises the next listed error
         (None = works); returns (calls, job, raised error)."""
@@ -1005,7 +1045,7 @@ class FailedTestReportTests(unittest.TestCase):
             compiler_runtime=MagicMock(return_value={"image":"img"}),
             resource_request=MagicMock(return_value={"container_id":"a"*64,"state":"created","phase":"test"}))
         worker.resources=MagicMock()
-        worker.config={"instance":"t","service_uid":1,"service_gid":1}
+        worker.config={"instance":"t","service_uid":1,"service_gid":1};worker.test_rg=lambda:Path("/tools/rg")
         for name in ("pids_limit_args","test_stack_env","test_tmpfs_args","cpu_weight_args"):setattr(worker,name,MagicMock(return_value=[]))
         worker.tuning=MagicMock(return_value=1);worker.incremental=MagicMock(return_value="0")
         worker.persist_phase_log=MagicMock();worker.finish_phase=MagicMock();worker.job_lock=MagicMock()
@@ -1067,7 +1107,7 @@ class FailedTestReportTests(unittest.TestCase):
             compiler_runtime=MagicMock(return_value={"image":"img"}),
             resource_request=MagicMock(return_value={"container_id":"a"*64,"state":"created","phase":"test"}))
         worker.resources=MagicMock(enter=MagicMock(side_effect=lambda *a,**k:time.sleep(.3)))
-        worker.config={"instance":"t","service_uid":1,"service_gid":1}
+        worker.config={"instance":"t","service_uid":1,"service_gid":1};worker.test_rg=lambda:Path("/tools/rg")
         for name in ("pids_limit_args","test_stack_env","test_tmpfs_args","cpu_weight_args"):setattr(worker,name,MagicMock(return_value=[]))
         worker.tuning=MagicMock(return_value=1);worker.incremental=MagicMock(return_value="0")
         worker.persist_phase_log=MagicMock();worker.finish_phase=MagicMock()

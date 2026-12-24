@@ -4745,6 +4745,9 @@ _TREE_AHEAD = threading.local()
 _TREE_AHEAD_SLOTS = threading.BoundedSemaphore(4)
 # The checkout as this thread's preflight read it before the lock, for its advisory reports (Broker._preflight_checkout).
 _PREFLIGHT_LOCAL = threading.local()
+_AUDIT_VIEW = threading.local()  # this thread's auditor view as worked out before the lock (Broker._audit_view_ahead)
+_AUDIT_VIEW_SLOTS = threading.BoundedSemaphore(2)  # auditors opening files at once; the next one waits, without the lock
+AUDIT_VIEWS_KEPT = 16  # results, each one file's diff (at most AUDIT_FULL_DIFF_BYTES characters) or one file list
 _REBASE_AHEAD = threading.local()  # this thread's rebase as worked out before the lock (Broker._rebase_ahead)
 _PREFLIGHT_TREE_SLOTS = threading.BoundedSemaphore(2)  # a preflight's draft read-ahead; the four above stay for the rest
 _PREFLIGHT_SLOTS = threading.BoundedSemaphore(2)  # its own, so waiting preflights never take a closeout's read-ahead
@@ -16942,6 +16945,21 @@ class Broker:
         if item is None:
             raise ValueError("the audited task is no longer open")
         about = {} if store is self.audit else {"item": item}  # a report-only audit is not named on its task
+        ahead = getattr(_AUDIT_VIEW, "value", None)
+        _AUDIT_VIEW.failed = None
+        if (ahead is not None and ahead["for"] == self._audit_view_of(launch, item, path) and ahead["fingerprint"]
+                == self._draft_fingerprint(ahead["folder"], time.time() - TREE_SETTLE_SECONDS)):
+            shown = {"diff": self._audit_page(ahead["result"], path, offset)} if path else {"files": ahead["result"]}
+        elif path:
+            shown = {"diff": self._audit_diff_page(launch["audit_id"], path, offset, **about)}
+        else:
+            shown = {"files": self._audit_files(launch["audit_id"], **about)}
+        if _AUDIT_VIEW.failed:  # an empty diff or list would look like an unchanged task
+            shown = {"unreadable": "This task's draft could not be read (" + _AUDIT_VIEW.failed + "). That does not mean nothing "
+                     "changed. A finished task's draft may be gone: read the released file in the checkout. Otherwise ask "
+                     "again, and if it stays so, say that you could not check it."}
+        elif "files" in shown:
+            shown["next"] = "open a file's diff with path; files in the brief marked trimmed are cut there"
         jobs = sorted((j for j in self.jobs.values() if j.get("task_id") == item.get("task_id")),
                       key=lambda j: j.get("created_at", 0), reverse=True)[:8]
         fields = ("job_id", "operation", "check", "status", "phase", "inputs_sha256", "reason", "created_at")
@@ -16950,10 +16968,79 @@ class Broker:
                 "jobs": [{key: job.get(key) for key in fields} for job in jobs],
                 # #472: without path the changed files with their line counts (no diff text; it passed 32 KB on
                 # mid-sized tasks), with path that file's diff, bounded per call with a stated cut and offset.
-                **({"diff": self._audit_diff_page(launch["audit_id"], path, offset, **about)} if path
-                   else {"files": self._audit_files(launch["audit_id"], **about),
-                         "next": "open a file's diff with path; files in the brief marked trimmed are cut there"}),
+                **shown,
                 "evidence": store.snapshot(launch["audit_id"]).get("evidence") or []}
+
+    @staticmethod
+    def _audit_view_of(launch, item, path):
+        """What a view worked out before the lock was made for; the locked step uses it for exactly that only."""
+        return launch["id"], launch["audit_id"], item.get("task_id"), item.get("workspace_path"), path
+
+    def _audit_view_ahead(self, request):
+        """Before the broker lock (#563; one diff held it 22.4 s on 12-24, for every page again): the file list or diff
+        an auditor's task_view asks for. Whose task it is, is decided under the lock here and again by the locked step,
+        which uses the result only for the same launch and a draft nobody has written to since; reading and comparing
+        need no lock. Results are kept by the bytes read. None: the locked step works it out itself."""
+        args = request.get("arguments") if isinstance(request, dict) else None
+        if (not isinstance(args, dict) or request.get("name") != "v3_build_audit" or args.get("action") != "task_view"
+                or args.get("file") is not None or getattr(self.lock, "holder_ident", None) == threading.get_ident()):
+            return None
+        path, offset = args.get("path"), args.get("offset", 0)
+        try:
+            if (not self.administrator(request.get("trusted") or {}) or set(args) - {"action", "session_id", "path", "offset"}
+                    or type(offset) is not int or offset < 0 or (offset and path is None)
+                    or path is not None and (not isinstance(path, str) or not path.strip() or len(path) > 400)):
+                return None  # it will be refused
+            path = path.strip() if path else None
+            with self.lock:
+                launch, item = self._audit_viewed(args.get("session_id"))
+                if launch is None or item is None or not item.get("workspace_path"):
+                    return None
+                view, folder = {"for": self._audit_view_of(launch, item, path)}, Path(item["workspace_path"]).parent
+            if not folder.is_dir():
+                return None  # a finished task's draft is gone: nothing to wait for
+            with _AUDIT_VIEW_SLOTS:
+                started, read, written = time.monotonic(), *_process_io()
+                for last in (False, True):
+                    # None while a write is under way or just ended: then once more, after it has settled.
+                    seen = self._draft_fingerprint(folder, time.time() - TREE_SETTLE_SECONDS)
+                    if seen is not None:
+                        with contextlib.suppress(OSError, ValueError, tarfile.TarError):
+                            blobs = ((folder / "baseline.tar").read_bytes(),
+                                     release.snapshot(folder, TASK_CONTEXT, context_digest))
+                            if self._draft_fingerprint(folder, time.time() - TREE_SETTLE_SECONDS) == seen:
+                                break
+                    if last:
+                        return None
+                    time.sleep(max(0, TREE_SETTLE_SECONDS))
+                key = (*self._start_inputs(*blobs), path)
+                with self.lock:
+                    kept = self.__dict__.setdefault("_audit_views", {})
+                    result = kept.get(key)
+                if result is None:
+                    changes = self._audit_compare(*blobs)
+                    result = audit_sibling().bounded_diff(changes, path=path) if path else self._audit_line_counts(changes)
+                    with self.lock:
+                        kept[key] = result
+                        while len(kept) > AUDIT_VIEWS_KEPT:
+                            kept.pop(next(iter(kept)))
+                _record_step("audit_view_ahead", started, read, written)
+            return {**view, "result": result, "folder": folder, "fingerprint": seen}
+        except Exception as error:  # noqa: BLE001 - a head start only; the locked step reads the draft and says what fails
+            broker_log("auditor view not worked out before the lock: " + type(error).__name__)
+            return None
+
+    def _audit_viewed(self, session):
+        """The launch of an auditor's chat and the task it judges, as the locked step finds them: report-only first."""
+        try:
+            launch = self.report_audit.launch_for_session(session)
+        except ValueError:
+            launch = None
+        if launch is not None:
+            task = self.report_audit.snapshot(launch["audit_id"])["task_id"]
+            return launch, next((i for i in self.work.values() if i.get("task_id") == task), None)
+        launch = self.audit.launch_for_session(session)
+        return launch, launch and next((i for i in self.work.values() if i.get("audit_id") == launch["audit_id"]), None)
 
     def _audit_wake_queue(self):
         """Start work that waited for an audit decision, without waiting for the next queue tick."""
@@ -17069,8 +17156,12 @@ class Broker:
     def _audit_files(self, audit_id, item=None):
         """The audited task's changed files with added and removed line counts, no text (#472)."""
         item = item or next((i for i in self.work.values() if i.get("audit_id") == audit_id), None)
+        return Broker._audit_line_counts(self._audit_changes(item or {}))
+
+    @staticmethod
+    def _audit_line_counts(changes):
         rows = []
-        for name, before, after in self._audit_changes(item or {}):
+        for name, before, after in changes:
             added = removed = 0
             for line in difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=0):
                 if line.startswith("+") and not line.startswith("+++"):
@@ -17083,7 +17174,11 @@ class Broker:
     def _audit_diff_page(self, audit_id, path, offset, **about):
         """One file's diff from line `offset`, at most AUDIT_PAGE_BYTES, with a cut note naming the next offset (#472):
         an auditor must never take a cut diff for the whole file."""
-        lines = self._audit_diff(audit_id, path, **about).splitlines()
+        return Broker._audit_page(self._audit_diff(audit_id, path, **about), path, offset)
+
+    @staticmethod
+    def _audit_page(diff, path, offset):
+        lines = diff.splitlines()
         page, size = [], 0
         for line in lines[offset:]:
             if page and size + len(line) + 1 > AUDIT_PAGE_BYTES:
@@ -17111,18 +17206,23 @@ class Broker:
             return []
         try:
             folder = Path(item["workspace_path"]).parent
-            baseline = release.entries((folder / "baseline.tar").read_bytes(), context_digest)
-            current = release.entries(release.snapshot(folder, TASK_CONTEXT, context_digest), context_digest)
-            files = []
-            for name in sorted(set(baseline) | set(current)):
-                if not release.source_differs(baseline.get(name), current.get(name)) or release.inspection_path(name):
-                    continue
-                files.append((name, baseline.get(name, (0, b""))[1].decode("utf-8", "replace"),
-                              current.get(name, (0, b""))[1].decode("utf-8", "replace")))
-            return files
+            return self._audit_compare((folder / "baseline.tar").read_bytes(), release.snapshot(folder, TASK_CONTEXT, context_digest))
         except Exception as error:
             broker_log("audited changes not read: " + type(error).__name__)
+            _AUDIT_VIEW.failed = type(error).__name__  # _audit_task_view says it
             return []
+
+    @staticmethod
+    def _audit_compare(baseline, current):
+        """Each source file that differs between a draft's baseline and its files, as (name, text before, text after)."""
+        baseline, current = release.entries(baseline, context_digest), release.entries(current, context_digest)
+        files = []
+        for name in sorted(set(baseline) | set(current)):
+            if not release.source_differs(baseline.get(name), current.get(name)) or release.inspection_path(name):
+                continue
+            files.append((name, baseline.get(name, (0, b""))[1].decode("utf-8", "replace"),
+                          current.get(name, (0, b""))[1].decode("utf-8", "replace")))
+        return files
 
     def _audit_advance(self, audit_id):
         """Move a deployed audit toward its post-build and second-auditor launches."""
@@ -17784,6 +17884,9 @@ class Broker:
         rebase = self._rebase_ahead(request, _TREE_AHEAD.value) if ahead is None else None
         if rebase is not None:
             _REBASE_AHEAD.value = rebase
+        view = self._audit_view_ahead(request)
+        if view is not None:
+            _AUDIT_VIEW.value = view
         if ahead is None:
             _TREE_AHEAD.used = False  # only the locked step's use counts
         try:
@@ -17800,6 +17903,8 @@ class Broker:
                 _REBASE_AHEAD.value = None
                 if rebase["staged"]:
                     shutil.rmtree(rebase["staged"], ignore_errors=True)  # renamed away when it was used
+            if view is not None:
+                _AUDIT_VIEW.value = None
             if checkout:
                 _PREFLIGHT_LOCAL.checkout = None
                 _PREFLIGHT_SLOTS.release()

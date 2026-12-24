@@ -28,7 +28,7 @@ AHEAD=OUTPUT/"ahead"  # compile ahead's own warm release target and lists (fetch
 BINARIES=STATE/"binaries"
 INSTALLER_SOURCE=WORK/"installer-source";INSTALLER_CACHE=STATE/"installer-cache"
 LOCK=STATE/"job.lock";STATUS=STATE/"status.json";PRUNE=STATE/"prune.json";ACCEPTING=STATE/"accepting.json"
-VERSION=6
+VERSION=7
 TAG="broker-sidekick-compiler";INSTALLER_TAG="broker-sidekick-installer";LABEL="broker-sidekick.job"
 JOB=re.compile(r"[a-f0-9-]{36}");IMAGE=re.compile(r"sha256:[a-f0-9]{64}");KEY=re.compile(r"[a-f0-9]{64}")
 PHASES={"compile_test","test","installers","compile_release"}
@@ -350,6 +350,14 @@ def cmd_run(args):
     if not(isinstance(argv,list)and argv and all(isinstance(a,str)for a in argv))or not IMAGE.fullmatch(image)or(key is not None and not KEY.fullmatch(key))or incremental not in {"0","1"}:fail("request")
     if not image_present(image):fail("compiler image missing",3)
     if phase=="installers":return run_installers(job,request,int(timeout))
+    # The test step's own programs (name -> sha256), held beside the test executables.
+    tools=request.get("tools")or{}
+    if not isinstance(tools,dict)or not all(re.fullmatch(r"[a-z]{1,20}",n)and KEY.fullmatch(str(sha))for n,sha in tools.items()):fail("test tools")
+    for sha in tools.values():
+        held=BINARIES/sha
+        if not held.is_file():fail("test tool not held: "+sha[:12],3)
+        if hashlib.sha256(held.read_bytes()).hexdigest()!=sha:held.unlink();fail("test tool changed: "+sha[:12],3)
+        os.utime(held)
     keep_image(image)
     if key is not None and not (CARGO/key/"complete").is_file():fail("cargo registry missing",3)
     cfg=settings();name="broker-sidekick-"+job.replace("-","")+"-"+phase+"-"+os.urandom(4).hex()
@@ -358,7 +366,8 @@ def cmd_run(args):
     create=["docker","create","--ulimit","core=0","--name",name,"--label",LABEL+"="+job,"--cap-drop","ALL","--security-opt","no-new-privileges",
         "--pids-limit",str(pids_limit(cfg)),"--user","%d:%d"%(cfg["uid"],cfg["gid"]),"--network","none","--memory",str(cfg["memory_bytes"]),"--memory-swap",str(cfg["memory_bytes"]),
         "--mount","type=bind,src=%s,dst=/build%s"%(SOURCE/"v3",""if phase=="test"else",readonly"),
-        "--mount","type=bind,src=%s,dst=/output"%folder,*(["--mount","type=bind,src=%s,dst=/output/cargo"%(CARGO/key)]if key else[]),"-w","/build",
+        "--mount","type=bind,src=%s,dst=/output"%folder,*(["--mount","type=bind,src=%s,dst=/output/cargo"%(CARGO/key)]if key else[]),
+        *[part for name,sha in tools.items()for part in("--mount","type=bind,src=%s,dst=/usr/local/bin/%s,readonly"%(BINARIES/sha,name))],"-w","/build",
         "-e","CARGO_HOME=/output/cargo","-e","CARGO_TARGET_DIR=/output/target","-e","CARGO_BUILD_JOBS=%d"%cfg["cargo_build_jobs"],
         "-e","CARGO_INCREMENTAL="+incremental,"--env","RUSTFLAGS="+RUSTFLAGS,"-e","CARGO_PROFILE_DEV_DEBUG=0","-e","CARGO_PROFILE_TEST_DEBUG=0","-e","CARGO_PROFILE_RELEASE_DEBUG=0",
         *(["-e","RUST_MIN_STACK=33554432","--tmpfs","/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777"]if phase=="test"else[]),

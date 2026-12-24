@@ -121,7 +121,7 @@ class EvidenceTests(unittest.TestCase):
         proof = self.worker.test_proof
         for field in ("executor_sha256", "kernel", "toolchain", "test_threads", "sidekick_program_sha256"):
             self.keep_again()
-            with patch.object(self.worker, "test_proof", lambda blob, field=field: {**proof(blob), field: "changed"}):
+            with patch.object(self.worker, "test_proof", lambda blob, job=None, field=field: {**proof(blob), field: "changed"}):
                 self.assertNotIn("test_reuse", self.release(self.blob()), field)
 
     def test_changed_rust_file_recompiles(self):

@@ -236,6 +236,7 @@ class SettingsTests(unittest.TestCase):
         w=executor.Executor(runner,None,{"scheduler":{"sidekick":SETTINGS},"state_root":tempfile.mkdtemp(dir=STATE.name)})
         self.assertEqual(w.sidekick_json(SETTINGS,"status"),{"version":3});self.assertTrue(seen[-1]["private_raw"])
         w.persist_phase_log=lambda job,logs:None
+        w.sidekick_send_rg=lambda job,settings:{"rg":"a"*64}
         w._sidekick_workload({"job_id":"j"},"test",["x"],"engine:rust1.90:test",60,{"settings":SETTINGS,"image":"i","cargo_key":"k"})
         self.assertNotIn("private_raw",seen[-1])
     def test_ssh_pins_the_host_key_and_uses_only_the_broker_key(self):
@@ -293,6 +294,34 @@ class InstallerPhaseTests(unittest.TestCase):
         for bad in (255,16385,"2048",True,None):self.assertEqual(helper.pids_limit({**helper.DEFAULTS,"pids_limit":bad}),1024)
         source=(SERVICE/"sidekick.py").read_text()
         self.assertIn('"--pids-limit",str(pids_limit(cfg)),"--user"',source);self.assertNotIn('"--pids-limit","256"',source)
+    def test_the_test_phase_mounts_the_requested_tools_and_refuses_a_missing_one(self):
+        sha=hashlib.sha256(b"rg").hexdigest();create=[]
+        def run(argv,timeout=60,**kwargs):
+            if argv[:2]==["docker","create"]:create.append(argv)
+            return types.SimpleNamespace(returncode=0,stdout="0",stderr="")
+        saved={name:getattr(helper,name)for name in ("run","require","image_present","keep_image","status","LOCK","BINARIES","OUTPUT")}
+        folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup)
+        lock=Path(folder.name)/"lock";lock.write_text('{"at":1}');helper.BINARIES=Path(folder.name)/"binaries";helper.OUTPUT=Path(folder.name)/"output"
+        held=helper.BINARIES/sha;stdin,popen=helper.sys.stdin,helper.subprocess.Popen
+        helper.run=run;helper.LOCK=lock;helper.image_present=lambda image:True
+        helper.require=helper.keep_image=lambda *a:None;helper.status=lambda **k:None
+        helper.subprocess.Popen=lambda *a,**k:types.SimpleNamespace(poll=lambda:0)
+        def start(tools):
+            body=json.dumps({"argv":["x"],"image":"sha256:"+"8"*64,"cargo_key":None,"incremental":"0","tools":tools}).encode()
+            helper.sys.stdin=types.SimpleNamespace(buffer=io.BytesIO(body))
+            with self.assertRaises(SystemExit)as done:helper.cmd_run(["1"*36,"test","60"])
+            return done.exception.code
+        try:
+            self.assertEqual(start({"rg":sha}),3);self.assertEqual(create,[])  # not held: the server takes over
+            for bad in ({"../rg":sha},{"rg":"../x"},["rg"]):self.assertEqual(start(bad),2)
+            held.parent.mkdir();held.write_bytes(b"")
+            self.assertEqual(start({"rg":sha}),3);self.assertFalse(held.exists())  # emptied by a power loss: sent again
+            held.write_bytes(b"rg")
+            self.assertEqual(start({"rg":sha}),0)
+        finally:
+            for name,value in saved.items():setattr(helper,name,value)
+            helper.sys.stdin,helper.subprocess.Popen=stdin,popen
+        self.assertIn("type=bind,src=%s,dst=/usr/local/bin/rg,readonly"%held,create[0])
     def test_installers_phase_has_network_and_its_own_mounts(self):
         helper.INSTALLER_SOURCE.mkdir(parents=True);calls=[]
         def run(argv,timeout=60,**kwargs):

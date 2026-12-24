@@ -1,7 +1,12 @@
 """Opt-in test groups: the listed-group check mode, its admission, results, nightly run and timer."""
+import hashlib
 import importlib.util
 import json
+import io
 import os
+import subprocess
+import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -63,6 +68,23 @@ class GroupListTests(unittest.TestCase):
                          ["cargo", "test", "--locked", "--offline", "--bin", "webagent-v3", "multi_loop", "--",
                           "--test-threads=1", "--ignored"])
         self.assertEqual(executor.test_group_argv("multi_loop", compile_only=True)[-1], "--no-run")
+
+    def test_an_app_image_group_runs_only_its_built_executable(self):
+        self.assertEqual(executor.test_group_argv("browser", compile_only=True),
+                         ["cargo", "test", "--locked", "--offline", "-p", "webagent-worker", "--test", "browser", "--no-run"])
+        with tempfile.TemporaryDirectory() as folder:
+            deps = Path(folder) / "deps"
+            deps.mkdir()
+            (deps / "browser-0123456789abcded.d").write_text("not a program")
+            program = deps / "browser-0123456789abcded"
+            # Python runs the file its argument names; the check's own /tmp allows no programs, only a link to one.
+            program.symlink_to(sys.executable)
+            (Path(folder) / "a_real_browser").write_text("print('ran the browser test')")
+            argv = executor.test_group_argv("browser")
+            argv[2] = argv[2].replace("/output/target/debug/deps", str(deps))
+            self.assertEqual(subprocess.run(argv, capture_output=True, text=True, cwd=folder).stdout, "ran the browser test\n")
+            program.unlink()
+            self.assertNotEqual(subprocess.run(argv).returncode, 0)
 
     def test_group_runs_take_the_lowest_cpu_weight(self):
         worker = executor.Executor(None, None, {})
@@ -177,6 +199,112 @@ class ExecutorTests(unittest.TestCase):
             job = {"job_id": str(uuid.uuid4()), "test_group": "multi_loop", "check_task": "test_group"}
             with self.assertRaises(RuntimeError):
                 worker.test_group(job, b"blob", lambda path, blob: (path / "v3").mkdir(parents=True))
+
+
+class TestToolTests(unittest.TestCase):
+    """#659: the test step has rg on every route, and the browser group runs where Chromium is."""
+
+    def worker(self, folder, command):
+        runner = types.SimpleNamespace(command=command, job_context=types.SimpleNamespace(event=None),
+                                       plugin_build_lock=lambda name: threading.Lock(),
+                                       execution_application_blob=lambda blob: blob, execution_source_digest=lambda source: "same")
+        return executor.Executor(runner, None, {"state_root": folder, "api_container": "app"})
+
+    def curl(self, body, calls):
+        def run(argv, **kwargs):
+            calls.append(argv)
+            if body is None:
+                raise subprocess.CalledProcessError(6, argv)
+            with tarfile.open(argv[argv.index("--output") + 1], "w:gz") as tar:
+                member = tarfile.TarInfo(executor.TEST_RG_MEMBER)
+                member.size = len(body)
+                tar.addfile(member, io.BytesIO(body))
+        return patch.object(executor.subprocess, "run", run)
+
+    def fetched(self):
+        for thread in threading.enumerate():
+            if thread.name == "fetch-test-rg":
+                thread.join(10)
+
+    def test_ripgrep_is_fetched_in_the_background_once_and_repaired_when_changed(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+                executor, "TEST_RG_SHA256", hashlib.sha256(b"program").hexdigest()):
+            calls = []
+            worker = self.worker(folder, None)
+            with self.curl(b"program", calls):
+                self.assertIsNone(worker.test_rg())
+                self.fetched()
+                path = worker.test_rg()
+                self.assertEqual((path.read_bytes(), path.stat().st_mode & 0o777), (b"program", 0o555))
+                self.assertEqual(len(calls), 1)
+                path.chmod(0o755)
+                path.write_bytes(b"changed")
+                self.assertIsNone(worker.test_rg())
+                self.fetched()
+                self.assertEqual(worker.test_rg().read_bytes(), b"program")
+                self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
+
+    def test_a_failed_or_wrong_download_is_never_used_and_tried_again(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(executor.sys, "stderr", io.StringIO()) as said:
+            worker, calls = self.worker(folder, None), []
+            for body in (None, b"other"):
+                with self.curl(body, calls):
+                    self.assertIsNone(worker.test_rg())
+                    self.fetched()
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(list((Path(folder) / "test-tools").iterdir()), [])
+            self.assertIn("pinned checksum", said.getvalue())
+
+    def test_the_sidekick_gets_ripgrep_only_when_it_lacks_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            worker = self.worker(folder, None)
+            (Path(folder) / "rg").write_bytes(b"program")
+            worker.test_rg = lambda: Path(folder) / "rg"
+            sent = []
+            worker.sidekick_call = lambda settings, *words, stdin=None, timeout=0: sent.append((words, stdin))
+            for missing in ([], [executor.TEST_RG_SHA256]):
+                worker.sidekick_json = lambda settings, *words, stdin=None: missing
+                self.assertEqual(worker.sidekick_send_rg({"job_id": "j"}, {}), {"rg": executor.TEST_RG_SHA256})
+            self.assertEqual([words for words, _ in sent], [("put-binaries", "j")])
+            with tarfile.open(fileobj=io.BytesIO(sent[0][1])) as tar:
+                self.assertEqual(tar.extractfile(executor.TEST_RG_SHA256).read(), b"program")
+            worker.test_rg = lambda: None
+            self.assertEqual(worker.sidekick_send_rg({"job_id": "j"}, {}), {})
+
+    def test_a_run_without_ripgrep_is_never_kept_as_a_full_pass(self):
+        with tempfile.TemporaryDirectory() as folder:
+            worker = self.worker(folder, None)
+            worker.verification_source = lambda blob: "source"
+            worker.compiler_recipe = lambda: {}
+            worker.ahead_program_sha256 = lambda: "program"
+            ledger = Path(folder) / "test-pass-ledger"
+            ledger.mkdir()
+            selection = {"run": [{"key": "k", "file": "worker"}]}
+            for missing in (True, False):
+                job = {"job_id": "j", **({"test_rg_missing": True} if missing else {})}
+                worker.record_test_passes(job, selection)
+                worker.record_check_result(job, {}, "c", "log")
+                self.assertEqual((ledger / "k.json").exists(), not missing)
+                self.assertEqual((Path(folder) / "verification-certificates/c.json").exists(), not missing)
+                self.assertEqual(worker.test_proof(b"", job) == worker.test_proof(b""), not missing)
+
+    def run_browser(self, outcome):
+        with tempfile.TemporaryDirectory() as folder:
+            worker = self.worker(folder, lambda argv, **kwargs: "sha256:" + "c" * 64 + "\n")
+            worker.dependencies = lambda *a, **k: ""
+            worker.phase = lambda job, name, *a, **k: "" if name == "compile_test" else "test a_real_browser ... " + outcome + "\n"
+            job = {"job_id": str(uuid.uuid4()), "test_group": "browser", "check_task": "test_group"}
+            try:
+                worker.test_group(job, b"blob", lambda path, blob: (path / "v3").mkdir(parents=True))
+            except RuntimeError:
+                pass
+            return job
+
+    def test_the_browser_group_uses_the_running_apps_image_and_a_skip_is_a_failure(self):
+        job = self.run_browser("ok")
+        self.assertEqual(job["test_app_image"], "sha256:" + "c" * 64)
+        self.assertEqual(job["test_group_result"]["passed_runs"], 1)
+        self.assertEqual(self.run_browser("ignored, /usr/bin/chromedriver is absent")["test_group_result"]["failed_runs"], 1)
 
 
 class BrokerTests(unittest.TestCase):

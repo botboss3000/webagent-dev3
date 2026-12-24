@@ -645,7 +645,18 @@ Some tests are too slow or too sensitive to load for every release's suite (they
 entry fixes the whole cargo command, so a caller can only name a group, never pass arguments.
 First entry: `multi_loop`, the five two-process agent-loop tests of the `webagent-v3` binary
 (`cargo test --bin webagent-v3 multi_loop -- --test-threads=1 --ignored`, 1800 s per run).
+Second entry: `browser`, the tool worker's journey through a real Chromium (300 s per run). Its
+executable is compiled as usual, then run in the image of the running app, because the compiler
+image has no browser (`"app_image": True`). A run in which no test passed, for example because the
+test skipped itself, counts as failed.
 To add a group, add one entry there (a broker-only task and install).
+
+The test step that runs the app's Rust tests, here and on the sidekick, has ripgrep at
+`/usr/local/bin/rg`: the static build of the version the app image installs, pinned by checksum
+(`TEST_RG_SHA256` in `executor.py`), kept in `build-jobs/test-tools`, checked on every use and
+mounted read-only. While it is missing, the broker fetches it in the background and the step runs
+without it: its log starts with "ripgrep is missing in this test step", and tests that need it skip
+themselves. Such a job is marked `test_rg_missing`, and its result is not reused as a pass by later jobs. It is not part of the compiler image, so changing it recompiles nothing.
 
 ```bash
 buildctl test-group multi_loop --repeat 20                       # published source
@@ -3518,6 +3529,13 @@ it reads the live release, the checkout and the draft's base again, takes the dr
 in only if all of them and the named files are the ones it was built from; otherwise it does the whole rebase there as
 before. A preflight takes the draft through the same read-ahead (#474), with slots of its own; a draft written less than
 `TREE_SETTLE_SECONDS` (2) ago is still read under the lock. A request that will be refused builds nothing. Folders left by a stop are removed at start-up.
+
+Auditor views before the lock (12-24, #563): `task_view` works out a task's file list or one file's diff before the
+broker lock (`_audit_view_ahead`, step `audit_view_ahead`), at most two at once. The lock is taken only to find the
+auditor's own launch and task, before and again after. The last `AUDIT_VIEWS_KEPT` (16) results are kept by the bytes
+they were made from, so the next page of a diff compares nothing again. A result is used only when the draft's
+fingerprint is still the same under the lock; a draft being written is tried once more after `TREE_SETTLE_SECONDS`, then
+read under the lock as before. A draft that cannot be read is answered with `unreadable` instead of `files` or `diff`.
 
 Prepared starts (12-24, #468): starting one release alone (its candidate, drift report and about 3,000 unpacked, synced
 files) took 6-9 s under the broker lock, inside whichever call ran the queue (a finish or a closeout, up to 15.6 s). The

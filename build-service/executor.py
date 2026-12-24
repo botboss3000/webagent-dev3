@@ -141,7 +141,7 @@ def fetch_allowed(job):
 # (2026-10-28: 15+ different flaky tests); lower these again on a smaller host.
 TEST_THREADS=8
 CARGO_BUILD_JOBS="10"
-SIDEKICK_PROTOCOL=4  # sidekick.py VERSION this broker requires
+SIDEKICK_PROTOCOL=7  # sidekick.py VERSION this broker requires
 SUITE_MARK="@@sidekick-step-passed "
 # Suite lanes (B2): the top-level package's test executable alone takes about 145 s of a 222 s suite and is not
 # CPU-bound (147 s on the server beside a full release compile). It runs in its own lane from the start with the
@@ -223,7 +223,7 @@ SHADOW_INDEX_KEEP=2000
 # The narrow key's test-environment version, in place of the executor's own hash (which changes at every broker
 # install). Raise it with any change to how a test executable runs: container flags, mounts, tmpfs, stack,
 # environment, the trace shim or the suite script.
-SHADOW_ENV_VERSION=1
+SHADOW_ENV_VERSION=2
 SHADOW_TRACE_BYTES=256*1024*1024
 # The Core tier (desktop and phone installers, crates/app-shell/package.py) builds the root without the
 # Administrator pack or the local worker. Checking it in every Rust release keeps those feature gates from
@@ -320,6 +320,13 @@ def snapshot_compiles(boundaries=False):
 # Cargo profile and target directory of the deployed live binary: stable releases use the
 # root's [profile.stable] (thin LTO, opt-level 3); dev releases keep the release profile.
 def live_profile(stable=False):return "stable"if stable else"release"
+# The test step's own programs, which the compiler image lacks (#659): the static build of the ripgrep version the app
+# image installs. Mounted as a file, so the compiler image and every result kept for it stay as they are.
+TEST_RG_URL="https://github.com/BurntSushi/ripgrep/releases/download/13.0.0/ripgrep-13.0.0-x86_64-unknown-linux-musl.tar.gz"
+TEST_RG_MEMBER="ripgrep-13.0.0-x86_64-unknown-linux-musl/rg"
+TEST_RG_LOCK=threading.Lock()
+TEST_RG_MISSING="ripgrep is missing in this test step (the broker is fetching it); tests that need it skip themselves.\n"
+TEST_RG_SHA256="4ef156371199b3ddac1bf584e0e52b1828279af82e4ea864b4d9c816adb5db40"
 MOLD_VERSION="1.10.1+dfsg-1"
 MOLD_SHA256="f85b0102cabeaee34b76ab195aacfa9ff9442d670948c88f6f353dd666ea5b64"
 MOLD_COMPILER_DOCKERFILE_SHA256="9efba3943ef7e5d9ee4ca90913cc9710572e927444e1d3e458985f42434cf9dd"
@@ -401,6 +408,9 @@ OPT_IN_TEST_GROUPS={
  # The two-process loop tests (src/multi_loop_tests.rs) start real loop processes; ignored in the
  # release suite since 8de753f and run one at a time.
  "multi_loop":{"bin":"webagent-v3","filter":"multi_loop","ignored":True,"test_threads":1,"run_timeout_seconds":1800},
+ # The worker's journey through a real Chromium (#659). The compiler image has no browser, so the test executable
+ # runs in the image of the running app, which has Chromium and chromedriver.
+ "browser":{"package":"webagent-worker","test":"browser","filter":"a_real_browser","app_image":True,"run_timeout_seconds":300},
 }
 MAX_TEST_GROUP_REPEAT=30
 # Kept in the receipt for a failed test run: which tests failed and the end of their captured output.
@@ -489,6 +499,10 @@ def test_group_request(group,repeat=None,run_timeout=None):
     return group,repeat,run_timeout
 def test_group_argv(group,compile_only=False):
     entry=OPT_IN_TEST_GROUPS[group]
+    if entry.get("app_image"):
+        if compile_only:return ["cargo","test","--locked","--offline","-p",entry["package"],"--test",entry["test"],"--no-run"]
+        # The app image has no Cargo: run the one executable the compile step left (its .d file lies beside it).
+        return ["sh","-c",'for f in /output/target/debug/deps/"$1"-*;do case "$f" in *.d);;*)exec "$f" "$2";;esac;done;exit 1',"sh",entry["test"],entry["filter"]]
     if compile_only:return ["cargo","test","--locked","--offline","--bin",entry["bin"],"--no-run"]
     return ["cargo","test","--locked","--offline","--bin",entry["bin"],entry["filter"],"--","--test-threads="+str(entry["test_threads"]),*(["--ignored"]if entry["ignored"]else[])]
 def test_run_report(output):
@@ -791,6 +805,30 @@ class Executor:
             except (TimeoutError,RuntimeError):pass
             if time.monotonic()>=deadline:return False
             time.sleep(2)
+    def test_rg(self):
+        """The pinned ripgrep of the test step, checked against its checksum on every use; None while it is missing.
+        A missing one is fetched in the background, so no job waits for the network or fails because of it."""
+        target=Path(self.config["state_root"])/"test-tools"/("rg-"+TEST_RG_SHA256)
+        if target.is_file()and not target.is_symlink()and hashlib.sha256(target.read_bytes()).hexdigest()==TEST_RG_SHA256:return target
+        with TEST_RG_LOCK:
+            if not any(t.name=="fetch-test-rg"for t in threading.enumerate()):
+                threading.Thread(target=self.fetch_test_rg,args=(target,),name="fetch-test-rg",daemon=True).start()
+        return None
+    @staticmethod
+    def fetch_test_rg(target):
+        """Download, check and place the pinned ripgrep. A failure is printed to the broker's journal; the next test step tries again."""
+        token=uuid.uuid4().hex;archive=target.with_name(token+".tar.gz");fresh=target.with_name(token+".new")
+        try:
+            if target.parent.is_symlink():raise ValueError("Test tools directory symlink")
+            target.parent.mkdir(mode=0o755,parents=True,exist_ok=True)
+            subprocess.run(["curl","--fail","--silent","--show-error","--location","--proto","=https","--proto-redir","=https",
+                "--max-time","300","--output",str(archive),TEST_RG_URL],check=True,capture_output=True,timeout=330)
+            with tarfile.open(archive)as tar:body=tar.extractfile(TEST_RG_MEMBER).read()
+            if hashlib.sha256(body).hexdigest()!=TEST_RG_SHA256:raise ValueError("Downloaded ripgrep differs from its pinned checksum")
+            fresh.write_bytes(body);fresh.chmod(0o555);os.replace(fresh,target)
+        except Exception as error:print("test ripgrep not fetched: "+type(error).__name__+": "+str(error)[:300],file=sys.stderr,flush=True)
+        finally:
+            archive.unlink(missing_ok=True);fresh.unlink(missing_ok=True)
     def _phase_workload(self,job,phase,kind,source,output,argv,profile,timeout=3600,network=False,cargo_home=None):
         """Launch one identified container and preserve counters before removing a terminal container."""
         # Where a phase's seconds go outside its container (RELEASE CRITICAL PATH items 5-7, 12-20: 25-100 s per
@@ -798,7 +836,12 @@ class Executor:
         entered=time.monotonic();marks={"at":round(time.time(),3)}
         def mark(name):marks[name]=round(time.monotonic()-entered,2)
         self.runner.job_context.phase_marks=marks
-        image=self.runner.compiler_runtime(job)["image"];mark("runtime")
+        # A listed test group may run its executable in the running app's image (test_group sets it).
+        app_image=job.get("test_app_image")if phase=="test"else None
+        image=app_image or self.runner.compiler_runtime(job)["image"];mark("runtime")
+        rg=self.test_rg()if phase=="test"and not app_image else None
+        if phase=="test"and not app_image and rg is None:job["test_rg_missing"]=True
+        extra=["--no-healthcheck","--entrypoint",""]if app_image else["--mount","type=bind,src="+str(rg)+",dst=/usr/local/bin/rg,readonly"]if rg else[]
         jobhex=uuid.UUID(job["job_id"]).hex
         name="webagent-build-"+self.config["instance"]+"-"+jobhex+"-"+phase+"-"+uuid.uuid4().hex[:8]
         output.mkdir(parents=True,exist_ok=True)
@@ -820,7 +863,7 @@ class Executor:
         create=["docker","create","--name",name,"--cgroup-parent",parent,"--label","webagent.scheduler.instance="+self.config["instance"],"--label","webagent.scheduler.job="+jobhex,"--label","webagent.scheduler.phase="+phase,
             *(["--label","webagent.scheduler.early=1"]if early else[]),"--cap-drop","ALL","--security-opt","no-new-privileges",*self.pids_limit_args(),"--user",str(self.config["service_uid"])+":"+str(self.config["service_gid"]),
             "--network","bridge"if network else"none","--mount","type=bind,src="+str(source)+",dst=/build"+(""if phase=="test"else",readonly"),
-            "--mount","type=bind,src="+str(output)+",dst=/output",*(["--mount","type=bind,src="+str(cargo_home)+",dst=/output/cargo"]if cargo_home else[]),"-w","/build",
+            "--mount","type=bind,src="+str(output)+",dst=/output",*(["--mount","type=bind,src="+str(cargo_home)+",dst=/output/cargo"]if cargo_home else[]),*extra,"-w","/build",
             "-e","CARGO_HOME=/output/cargo","-e","CARGO_TARGET_DIR=/output/target","-e","CARGO_BUILD_JOBS="+str(self.tuning("early_confined_jobs",4)if early else self.tuning("cargo_build_jobs",int(CARGO_BUILD_JOBS))),"-e","CARGO_INCREMENTAL="+self.incremental(job,profile),"--env","RUSTFLAGS="+RUSTFLAGS,
             "-e","CARGO_PROFILE_DEV_DEBUG=0","-e","CARGO_PROFILE_TEST_DEBUG=0","-e","CARGO_PROFILE_RELEASE_DEBUG=0",*self.test_stack_env(phase),*self.test_tmpfs_args(phase),*self.cpu_weight_args(phase,job),*self.oom_args(job),image,"sleep","infinity"]
         if cap is not None:create[create.index(image):create.index(image)]=["--memory",str(cap),"--memory-swap",str(cap)]
@@ -850,6 +893,7 @@ class Executor:
             self.runner.job_context.last_observation=None
             try:
                 mark("exec");logs=self.runner.command(["docker","exec",name,*argv],timeout=timeout)
+                if phase=="test"and not app_image and rg is None:logs=TEST_RG_MISSING+logs
             finally:
                 mark("exited");self.runner.job_context.observation_scope=None
                 # This thread's own observation: a concurrent phase of the job may own the shared one.
@@ -1148,12 +1192,24 @@ class Executor:
         return self.runner.command(self.sidekick_argv(settings,*words),stdin=stdin,timeout=timeout,output_file=output_file,private_raw=output_file is None)
     def sidekick_json(self,settings,*words,**kwargs):
         return json.loads(self.sidekick_call(settings,*words,**kwargs))
+    def sidekick_send_rg(self,job,settings):
+        """The tools of a sidekick test step: ripgrep, sent once and kept there by checksum; {} while it is missing here."""
+        rg=self.test_rg()
+        if rg is None:return {}
+        if self.sidekick_json(settings,"have",stdin=json.dumps([TEST_RG_SHA256]).encode()):
+            body=io.BytesIO()
+            with tarfile.open(fileobj=body,mode="w")as tar:tar.add(rg,arcname=TEST_RG_SHA256,recursive=False)
+            self.sidekick_call(settings,"put-binaries",job["job_id"],stdin=body.getvalue(),timeout=300)
+        return {"rg":TEST_RG_SHA256}
     def _sidekick_workload(self,job,phase,argv,profile,timeout,remote):
-        """One phase on the sidekick: the same image, recipe and incremental setting as a local phase."""
+        """One phase on the sidekick: the same image, recipe, test tools and incremental setting as a local phase."""
+        tools=self.sidekick_send_rg(job,remote["settings"])if phase=="test"else{}
+        if phase=="test"and not tools:job["test_rg_missing"]=True
         request=json.dumps({"argv":argv,"image":remote["image"],"cargo_key":remote["cargo_key"],"incremental":self.incremental(job,profile),
-            "output":remote.get("output","compile")}).encode()
+            "output":remote.get("output","compile"),"tools":tools}).encode()
         # Phase output is a log: it keeps the scrubbed, observed path of a local phase.
         logs=self.runner.command(self.sidekick_argv(remote["settings"],"run",job["job_id"],phase,str(int(timeout))),stdin=request,timeout=int(timeout)+120)
+        if phase=="test"and not tools:logs=TEST_RG_MISSING+logs
         self.persist_phase_log(job,logs);return logs
     @staticmethod
     def sidekick_program():
@@ -2078,7 +2134,9 @@ class Executor:
         files=self.runner.execution_entries(blob)
         return hashlib.sha256(json.dumps([(name,mode,hashlib.sha256(body).hexdigest())for name,(mode,body)in sorted(files.items())],separators=(",",":")).encode()).hexdigest()
 
-    def test_proof(self,blob):
+    def test_proof(self,blob,job=None):
+        """What a kept test result was made from. With its job, a suite that ran without ripgrep says so, so that no
+        later job (which compares without a job) takes it as a full pass."""
         import platform
         return {"policy":"exact-source-tests-v1","source_sha256":self.verification_source(blob),"toolchain":RUST,
             "compiler_recipe":self.compiler_recipe(),"architecture":platform.machine(),"kernel":platform.release(),"executor_sha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -2086,7 +2144,8 @@ class Executor:
             # The suite may have run on the sidekick: its program sets that container's flags and environment.
             "sidekick_program_sha256":self.ahead_program_sha256(),
             # The configured thread counts are part of how the suite ran.
-            "test_threads":self.tuning("test_threads",TEST_THREADS),"suite_side_threads":self.tuning("suite_side_threads",SUITE_SIDE_THREADS)}
+            "test_threads":self.tuning("test_threads",TEST_THREADS),"suite_side_threads":self.tuning("suite_side_threads",SUITE_SIDE_THREADS),
+            **({"ripgrep":"missing"}if job and job.get("test_rg_missing")else{})}
 
     def verification_binding(self,job,blob,task,profile):
         return {**self.test_proof(blob),"task":task,"feature_profile":profile,"test_filter":job.get("test_filter"),"lint_paths":job.get("lint_paths"),
@@ -2113,6 +2172,7 @@ class Executor:
         return key,value
 
     def record_check_result(self,job,binding,key,log):
+        if job.get("test_rg_missing"):return  # tests that need ripgrep skipped themselves: run the next one in full
         folder=Path(self.config["state_root"])/"verification-certificates"
         if folder.is_symlink():raise ValueError("Verification certificate directory symlink")
         folder.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -2945,6 +3005,14 @@ class Executor:
         log+=self.phase(job,"compile_test","engine",application,output,test_group_argv(group,compile_only=True),"engine:rust1.90:compile_test",3600)
         result={"group":group,"repeat":repeat,"run_timeout_seconds":run_timeout,"runs":[],"passed_runs":0,"failed_runs":0}
         job["test_group_result"]=result
+        if OPT_IN_TEST_GROUPS[group].get("app_image"):
+            for wait in (10,20,0):  # a release may be swapping the container right now
+                try:found=self.runner.command(["docker","inspect","--format","{{.Image}}",self.config["api_container"]],timeout=30,private_raw=True).strip();break
+                except RuntimeError:
+                    if not wait:raise
+                    time.sleep(wait)
+            if not re.fullmatch(r"sha256:[a-f0-9]{64}",found):raise ValueError("Image of the running app unavailable")
+            job["test_app_image"]=found
         event=getattr(getattr(self.runner,"job_context",None),"event",None)
         for number in range(1,repeat+1):
             if event is not None and event.is_set():raise PermissionError("Test group cancelled")
@@ -2953,8 +3021,8 @@ class Executor:
             except TimeoutError as error:status="timed_out";out=getattr(error,"log","")or""
             except RuntimeError as error:status="failed";out=str(error).removeprefix("fixed command failed: ")
             report=test_run_report(out)
-            # A run that reports no test, or any failed test, proves nothing passed.
-            if status=="passed"and(not report["tests"]or "failed"in report["tests"].values()):status="failed"
+            # A run that reports no passed test (none ran, or all skipped themselves), or any failed test, proves nothing.
+            if status=="passed"and("passed"not in report["tests"].values()or "failed"in report["tests"].values()):status="failed"
             row={"repetition":number,"status":status,"seconds":round(time.monotonic()-started,3),"tests":report["tests"]}
             if status!="passed":
                 row["failure_output"]=report["failure_output"]
@@ -4425,7 +4493,7 @@ class Executor:
                 inputs[relative]=hashlib.sha256(files[relative][1]).hexdigest()
         value={"recipe":self.compiler_recipe(),"rust_inputs":self.rust_inputs(files),"compiled_inputs":inputs,
             "artifacts":hashes,"job_id":job["job_id"],"release_mode":job.get("release_mode","dev")}
-        if log is not None:value.update(test_proof=self.test_proof(blob),test_log=log[-1024*1024:])
+        if log is not None:value.update(test_proof=self.test_proof(blob,job),test_log=log[-1024*1024:])
         if not inputs:raise ValueError("Compiled input closure missing")
         key=hashlib.sha256(json.dumps({k:v for k,v in value.items()if k not in {"job_id","artifacts","test_proof","test_log"}},sort_keys=True).encode()).hexdigest()
         cache=Path(self.config["state_root"])/"engine-artifacts";cache.mkdir(mode=0o700,exist_ok=True)
@@ -4700,7 +4768,7 @@ class Executor:
         return job["test_skip_shadow_on"]
     def record_test_skip_shadow(self,job,blob,application,output,selection,manifest,text,first_done,passed):
         """test_skip_shadow when it is on for this job; any error is recorded on the job and nothing else changes."""
-        if not self.shadow_on(job)or not selection or selection["argv"][:2]!=["sh","-c"]or not manifest:return None
+        if not self.shadow_on(job)or job.get("test_rg_missing")or not selection or selection["argv"][:2]!=["sh","-c"]or not manifest:return None
         try:return self.test_skip_shadow(job,blob,application,output,selection,manifest,text,first_done,passed)
         except PermissionError:raise
         except Exception as error:
@@ -4708,6 +4776,7 @@ class Executor:
 
     def record_test_passes(self,job,selection):
         """After the whole suite passed, remember each executable that ran so an identical one is skipped."""
+        if job.get("test_rg_missing"):return
         ledger=Path(self.config["state_root"])/"test-pass-ledger"
         for entry in selection["run"]:
             path=ledger/(entry["key"]+".json")
@@ -4995,7 +5064,7 @@ exit 0
             receipt=json.loads((root/"verified.json").read_text())
             if receipt["inputs_sha256"]!=digest(blob):raise ValueError("Artifact source changed")
             if self.artifact_hashes(output/"artifacts")!=receipt["artifacts"]:raise ValueError("Retained artifact changed")
-            if receipt.get("test_proof")!=self.test_proof(blob):raise ValueError("Retained verification recipe/environment changed; reconcile through a successor")
+            if receipt.get("test_proof")!=self.test_proof(blob,job):raise ValueError("Retained verification recipe/environment changed; reconcile through a successor")
             return output/"artifacts",(Executor.finished(receipt["log"])if defer_tests else receipt["log"])
         job.pop("compile_reused",None)  # from an earlier run of this job; this one may compile (#567)
         job["compiler_recipe"]=self.compiler_recipe()
@@ -5047,7 +5116,7 @@ exit 0
                 logs=logs.replace("locked Rust tests previously passed on identical compiled inputs.","current candidate ran retained tests from identical compiled inputs.")
                 if self.artifact_hashes(artifacts)!=old["artifacts"]:raise ValueError("Retained test run changed verified compiler artifacts")
                 if not reused_tests:self.retain_engine(job,blob,[name.removeprefix("v3/")for name in old["compiled_inputs"]],old["artifacts"],logs)
-                receipt={"inputs_sha256":digest(blob),"artifacts":old["artifacts"],"log":logs,"reused_from":old["job_id"],"test_proof":self.test_proof(blob)}
+                receipt={"inputs_sha256":digest(blob),"artifacts":old["artifacts"],"log":logs,"reused_from":old["job_id"],"test_proof":self.test_proof(blob,job)}
                 temporary=root/"verified.new";temporary.write_text(json.dumps(receipt));os.replace(temporary,root/"verified.json")
                 if not (artifacts/"stable/smoke.json").is_file():raise ValueError("Retained optimized linked smoke proof missing")
                 job["linked_stable"]=json.loads((artifacts/"stable/smoke.json").read_text())
@@ -5394,7 +5463,7 @@ exit 0
             self.retain_engine(job,blob,dependencies,hashes,logs)
             # This build passed; older targets that can no longer seed a build are dead weight (4+ GB each).
             self.prune_execution_targets(job)
-            receipt={"inputs_sha256":inputs,"artifacts":hashes,"log":logs,"test_proof":self.test_proof(blob)}
+            receipt={"inputs_sha256":inputs,"artifacts":hashes,"log":logs,"test_proof":self.test_proof(blob,job)}
             temporary=root/"verified.new";temporary.write_text(json.dumps(receipt));os.replace(temporary,root/"verified.json")
             return logs
         if early is not None:return early[0],self.background(settle,"engine-tests")
