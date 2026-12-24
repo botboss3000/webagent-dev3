@@ -8,6 +8,7 @@ import { sendStarter, starterList } from '../chat/messages/welcome.js';
 import { isLightTheme, seedChatConfig, themed } from '../components/chat-config/chat-config.js';
 import { watchAuthorization } from './auth-handoff.js';
 import { openSignInPanel } from '../chat/core/sign-in-panel.js';
+import { guestNoticeText, widgetShowsGuestNotice } from '../chat/core/guest-notice.js';
 import { createFetchStream } from '../chat/core/fetch-stream.js';
 import { createWikiReader } from './wiki-reader.js';
 import { vibrationConfigReady, getVibrationConfig } from '../components/vibrate/vibrate.js';
@@ -207,6 +208,11 @@ const transport = {
 await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
 // The chat's sample messages are for the app's preview; the widget starts empty.
 root.querySelector('#chat-messages')?.showTranscript?.([]);
+// Visitors who would chat as guests are told how long the chats are kept, and about the archive.
+const guestNotice = guestNoticeText(descriptor.guest_notice, descriptor.agent.name || 'this agent');
+if (guestNotice && widgetShowsGuestNotice({ credential, expires, identity, now: Date.now() / 1000 })) {
+  root.querySelector('#chat-messages')?.showStatus?.(guestNotice);
+}
 document.title = descriptor.agent.name || 'WebAgent';
 const label = root.querySelector('.chat-session-title-label');
 if (label) label.textContent = descriptor.agent.name || 'WebAgent';

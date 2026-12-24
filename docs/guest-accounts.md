@@ -1,7 +1,7 @@
 ---
 status: spec
-covers: crates/modules/accounts/src/guest_*.rs, crates/modules/accounts/src/widget_trial.rs
-summary: Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit, ended sign-in sweep) and the creation log (persistent daily caps, refusals, pruning to daily counts, Users page view)
+covers: crates/modules/accounts/src/guest_*.rs, crates/modules/accounts/src/widget_trial.rs, crates/modules/access/app/src/guest_archive.rs, crates/modules/storage/host/src/guest_archives.rs, web/pages/agent/guest-archive/, web/chat/core/guest-notice.js
+summary: Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit, ended sign-in sweep), the guest archive (expired chats kept for the agent owner, the guest notice, owner-only page, archive space, yearly clean-up) and the creation log (persistent daily caps, refusals, pruning to daily counts, Users page view)
 ---
 
 # Guest accounts
@@ -223,12 +223,71 @@ columns: username equal to the id, not a test account). The API's minute schedul
   missing `created_at` (guests from before 2026-12-14 start their clock at their first visit).
   Absent or false means delete.
 
+## Guest archive
+
+Before the pass deletes an expired guest chat, it copies it into the guest archive of the chat's
+agent's owner (`archive_chat` in `crates/modules/access/app/src/guest_archive.rs`; rules in
+`crates/modules/accounts/src/guest_archive.rs`). The owner can read, download and delete it for
+`request_limits.guest_archive_days` (365; 0 archives nothing), then it is deleted for good.
+
+- **What is kept.** One archive per expired top-level chat: the agent's id and name, the chat's
+  title and creation time, a guest label ("Guest" and the first 6 characters of the guest id) and
+  what the guest and the agent said, in order (role, text, time; only the roles `user` and
+  `assistant`, an allowlist: notices such as run failures stay out). A guest message's attachments are kept only as name,
+  type and size (`kept: false`); the files are not. Nothing else: no runs, tool calls, context,
+  approvals, memories, sub-agent chats, folders or account data. An archive holds at most 16 MiB of
+  JSON; past it the oldest messages are left out and counted (`omitted`).
+- **Who is archived.** Only guests created after archiving began: the first pass of the release that
+  tells guests writes `guest_archive_since` in the application database once, and a guest's
+  server-side creation time is compared with it, never a chat's time. Older guests were told their
+  chats are deleted, so theirs are. Chats a guest deleted, and chats of a guest who signed up, never
+  reach the pass.
+- **Where and how.** In the owner's own store: the file `user_data/<owner>/guest-archives/<id>.bin`
+  (the JSON, zstd-compressed, sealed with the installation key; the associated data
+  `guest-archive:v1:<owner>:<id>` binds it to the owner and the id) and one `guest_archives` row in
+  `<owner>.db` (agent, guest label, sealed title and times, messages, archived at, delete after,
+  bytes). `id` is a SHA-256 of the guest and chat ids, so a retry writes the same archive. Order:
+  the owner's clean-up row is set to at most a day ahead, the file is written to a temporary name,
+  fsynced, renamed and its folder fsynced, then the row is inserted (`ON CONFLICT DO NOTHING`), then
+  the chat is deleted. A retry that finds the row goes straight to the delete; any failure keeps the
+  chat for the next visit. An agent or owner that is gone means no archive (the audit says why).
+- **Archive space.** Archive bytes count in the owner's storage (`StorageInputs::guest_archives`).
+  They have their own cap, `request_limits.guest_archive_percent` (10) of the owner's storage limit:
+  under it an archive is written even when the owner is over the limit; past it the chat is deleted
+  without a copy, counted in `guest_archive_skipped` and shown on the page. Older archives are never
+  dropped to make room.
+- **Telling guests.** Where a visitor starts chatting as a guest (the app's signed-out chat and the
+  website widget) a line says "Guest chats are kept for N days after their last use. After that, the
+  owner of <agent> keeps a copy for 1 year and can read it." (`web/chat/core/guest-notice.js`; the
+  numbers come from `guest_notice` in `GET /auth/access-mode` and the widget descriptor). The owner's
+  Member access page names the archive days too.
+- **Only the owner.** `GET /guest-archives?agent_id=`, `GET /guest-archives/{id}` (a page of 50
+  messages), `GET /guest-archives/{id}/download` (Markdown, `Content-Disposition: attachment`,
+  `nosniff`) and `POST /guest-archives/delete` (`ids`) read the caller's own store only, so another
+  account, an Operator or an administrator finds nothing (404); guests and restricted credentials
+  are refused. The page is the agent's owner view Guest archive
+  (`/app?tab=agents&agent=<id>&agentView=guest-archive`): one group per guest, Open shows the
+  messages as plain text (guest text is untrusted, never rendered as HTML), Download, and Delete
+  that asks once more. Audit: `guest_archive_deleted`.
+- **Clean-up.** Each owner with archives has one `account_due` row of kind `guest_archive_expiry` at
+  its earliest delete-after. After each (not dry-run) guest pass, `clean_up` visits at most 25 due
+  owners: it deletes expired archives (file, then row), removes files older than a day that have no
+  row (a crash between file and row), audits `guest_archives_expired` and moves the row on or removes
+  it. Deleting an agent also deletes its guests' archives; a deleted owner account takes them with
+  its folder. Nothing moves an agent to another owner today; whatever adds that must delete the
+  agent's archives in the old owner's store, never re-seal them for someone else.
+
 ## Tests
 
 Retention: `crates/modules/accounts/src/guest_retention.rs` tests expiry by tier, rolling use, the
 account going only after its last chat and chatless guests; `crates/modules/accounts/src/tests.rs`
 `a_guest_sign_in_rolls_forward_once_a_day_of_it_is_used` and
 `only_plain_guests_can_be_deleted_and_upgraded_or_test_accounts_never`;
+`crates/modules/accounts/src/guest_archive.rs` tests the archive's id, label, who is archived, the
+space, what a message keeps, the size bound and the download; `src/api/accounts/guest_retention.rs`
+`expired_guest_chats_are_archived_for_the_agent_owner_only` archives a chat, leaves an older guest's
+unarchived, proves the owner-only routes, the download headers and the yearly clean-up;
+`web/pages/agent/guest-archive/guest-archive.browser.test.mjs` the page at phone and desktop width.
 `src/api/accounts/guest_retention.rs` runs the pass end to end (dry run, a chat expiring while a
 newer one keeps the guest, the guest and its sign-in going with its last chat, upgraded and test
 accounts untouched, the backfill, the health skip and a Plus owner's 365 days).

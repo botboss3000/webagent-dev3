@@ -217,6 +217,12 @@ pub struct RequestLimits {
     /// The guest retention pass only reports what it would delete (in the API log and the
     /// `guest_expiry_dry_run` audit event) and deletes nothing.
     pub guest_expiry_dry_run: bool,
+    /// Days an expired guest chat is kept in its agent owner's guest archive before it is
+    /// deleted for good; 0 archives nothing (the chats are deleted as before).
+    pub guest_archive_days: u32,
+    /// The owner's guest archive space, in percent of their storage limit: past it an expired
+    /// guest chat is deleted without a copy (`crate::guest_archive::space`).
+    pub guest_archive_percent: u32,
 }
 impl Default for RequestLimits {
     fn default() -> Self {
@@ -233,6 +239,8 @@ impl Default for RequestLimits {
             guest_log_count_days: 730,
             default_guest_retention_days: 30,
             guest_expiry_dry_run: false,
+            guest_archive_days: 365,
+            guest_archive_percent: 10,
         }
     }
 }
@@ -291,6 +299,12 @@ impl RequestLimits {
             if !(1..=100_000).contains(&value) {
                 bail!("request_limits.{name} must be 1..=100000");
             }
+        }
+        if limits.guest_archive_days > 3_650 {
+            bail!("request_limits.guest_archive_days must be 0..=3650");
+        }
+        if !(1..=100).contains(&limits.guest_archive_percent) {
+            bail!("request_limits.guest_archive_percent must be 1..=100");
         }
         Ok(limits)
     }
@@ -1253,6 +1267,13 @@ mod tests {
         assert_eq!(defaults.guest_log_count_days, 730);
         assert_eq!(defaults.default_guest_retention_days, 30);
         assert!(!defaults.guest_expiry_dry_run);
+        assert_eq!(defaults.guest_archive_days, 365);
+        assert_eq!(defaults.guest_archive_percent, 10);
+        let archive = RequestLimits::from_policy(&serde_json::json!({"request_limits":{
+            "guest_archive_days":0,"guest_archive_percent":100}}))
+        .unwrap();
+        assert_eq!(archive.guest_archive_days, 0);
+        assert_eq!(archive.guest_archive_percent, 100);
         let guests = RequestLimits::from_policy(&serde_json::json!({"request_limits":{
             "guests_per_browser_per_day":9,"default_guest_retention_days":7,
             "guest_expiry_dry_run":true}}))
@@ -1277,6 +1298,9 @@ mod tests {
             serde_json::json!({"guest_log_count_days":0}),
             serde_json::json!({"default_guest_retention_days":0}),
             serde_json::json!({"guest_expiry_dry_run":1}),
+            serde_json::json!({"guest_archive_days":3651}),
+            serde_json::json!({"guest_archive_percent":0}),
+            serde_json::json!({"guest_archive_percent":101}),
             serde_json::json!({"widget_resume_days":30}),
             serde_json::json!({"per_address_per_minute":{"unknown":1}}),
         ] {

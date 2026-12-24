@@ -64,7 +64,8 @@ impl StorageLimitsStoreExt for StorageStore {
 
     /// What fills this account's storage, in bytes: `history` (sessions' history, messages
     /// and events), `files` (attachments), `folders` (browser and Sandbox folders),
-    /// `ui_elements` (saved UI elements) and `other`: the rest of the database's live pages
+    /// `ui_elements` (saved UI elements), `guest_archives` (archived chats of the account's
+    /// agents' guests, `docs/guest-accounts.md`) and `other`: the rest of the database's live pages
     /// (run records, Main Notes, settings, indexes and page overhead; row lengths are stored
     /// payload bytes, so page overhead lands here too). The parts add up to
     /// [`AttachmentStoreExt::storage_used`]'s sum of the same inputs.
@@ -93,6 +94,7 @@ impl StorageLimitsStoreExt for StorageStore {
             "files": inputs.files,
             "folders": folders,
             "ui_elements": ui_elements,
+            "guest_archives": inputs.guest_archives,
             "other": inputs.database - history,
         }))
     }

@@ -20,6 +20,7 @@ pub mod app_pages;
 pub mod base_task;
 pub mod chat_reads;
 pub mod execution_metadata;
+pub mod guest_archives;
 pub mod mode_names;
 pub mod own_skills;
 pub mod prompt_slots;

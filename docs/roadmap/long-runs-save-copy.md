@@ -7,6 +7,8 @@ summary: Long runs - drop the per-save whole-run copy by using the held copy as 
 
 **Scheduled 2026-12-23** (roadmap build agreed with the user). Only after the long-chat measurements (long-runs-incremental stage 0).
 
+**Measured 2026-12-23: stays parked.** The tester level L0 (`long-runs-incremental.md`) puts this copy at most a few percent of the loop gate's hold time; the waits come from bursts and from the number of saves per step.
+
 Every run save builds `persisted = finished_record(run)` (`crates/modules/engine/src/repository.rs`,
 in the save, near "let mut persisted"): a copy of the whole run record, which on a long chat
 includes the whole input history. It happens on every save, 4-5 times per model call and about

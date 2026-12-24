@@ -264,7 +264,8 @@ async fn new_guests(app: &App, agent: &str) -> Value {
         return Value::Null;
     };
     json!({"per_day":target.daily_cap(&limits),"plan_limit":target.tier_ceiling,"own_limit":target.own_cap,
-        "last_24_hours":today,"retention_days":target.retention_days})
+        "last_24_hours":today,"retention_days":target.retention_days,
+        "archive_days":limits.guest_archive_days})
 }
 /// The agent owner's tier limits on people and visitors, read through `caller`'s access
 /// (`None`: owner or tier unreadable).
@@ -2358,6 +2359,22 @@ mod tests {
         );
         assert_eq!(app.store.model_catalog_of(&owner_id).await.unwrap(), before);
 
+        // Its guests' archived chats in the owner's store go with it; another agent's stay.
+        let owner_store = app.store.for_user(&owner_id).await.unwrap();
+        let (gone, kept) = ("a".repeat(64), "b".repeat(64));
+        for (archive, agent) in [(&gone, id.as_str()), (&kept, "shared_default")] {
+            let bytes = owner_store
+                .write_guest_archive(archive, &json!({"messages":[]}))
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO guest_archives(id,agent_id,guest,summary,messages,archived_at,delete_after,bytes) VALUES(?,?,'Guest 1',x'00',0,1,2,?)")
+                .bind(archive)
+                .bind(agent)
+                .bind(i64::try_from(bytes).unwrap())
+                .execute(&owner_store.pool)
+                .await
+                .unwrap();
+        }
         // Allowed: the owner. The roster and its grants go; other agents' records stay.
         // Adding the member and the visitor moved the agent's revision.
         let Json(deleted) = delete_agent(
@@ -2371,6 +2388,19 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(deleted["deleted"], true);
+        assert!(!owner_store.has_guest_archive(&gone).await.unwrap());
+        let folder = owner_store
+            .root
+            .join("user_data")
+            .join(&owner_id)
+            .join("guest-archives");
+        assert!(!folder.join(format!("{gone}.bin")).exists());
+        assert!(owner_store.has_guest_archive(&kept).await.unwrap());
+        assert!(owner_store
+            .read_guest_archive(&kept)
+            .await
+            .unwrap()
+            .is_some());
         let after = app.store.model_catalog_of(&owner_id).await.unwrap();
         assert_eq!(after.revision, before.revision + 1);
         assert!(!after.agent_models.contains_key(&id));

@@ -652,6 +652,12 @@ pub(super) async fn descriptor(
         },
         "widget": widget,
         "web_chat": web_chat,
+        // What a visitor is told before chatting as a guest (docs/guest-accounts.md).
+        "guest_notice": if config["config"]["guest_access"] == true {
+            webagent_app_access::guest_archive::guest_notice(&app, &id).await?
+        } else {
+            Value::Null
+        },
     }))
     .into_response();
     response.headers_mut().insert(

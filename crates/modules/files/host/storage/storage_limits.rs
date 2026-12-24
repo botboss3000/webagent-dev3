@@ -121,15 +121,28 @@ mod tests {
             .join("card");
         std::fs::create_dir_all(&elements).unwrap();
         std::fs::write(elements.join("element.html"), vec![b'x'; 777]).unwrap();
+        sqlx::query("INSERT INTO guest_archives(id,agent_id,guest,summary,messages,archived_at,delete_after,bytes) VALUES(?,'shared_default','Guest 1',x'00',1,1,2,555)")
+            .bind("c".repeat(64))
+            .execute(&store.pool)
+            .await
+            .unwrap();
         let parts = store.storage_breakdown().await.unwrap();
-        let sum: u64 = ["history", "files", "folders", "ui_elements", "other"]
-            .iter()
-            .map(|key| parts[*key].as_u64().unwrap())
-            .sum();
+        let sum: u64 = [
+            "history",
+            "files",
+            "folders",
+            "ui_elements",
+            "guest_archives",
+            "other",
+        ]
+        .iter()
+        .map(|key| parts[*key].as_u64().unwrap())
+        .sum();
         assert_eq!(sum, store.storage_used().await.unwrap(), "{parts}");
         assert!(parts["history"].as_u64().unwrap() >= 8 * 1024, "{parts}");
         assert_eq!(parts["files"], 4321);
         assert_eq!(parts["ui_elements"], 777);
+        assert_eq!(parts["guest_archives"], 555);
     }
 
     #[tokio::test]

@@ -15,6 +15,7 @@ import { renderAbilities } from './abilities/page.js';
 import { renderMembers } from './members/page.js';
 import { renderArtifacts } from './artifacts/page.js';
 import { renderPermissionsActions } from './permissions-actions/page.js';
+import { renderGuestArchive } from './guest-archive/page.js';
 import { renderAgentDirectory } from './config/page.js';
 
 export const meta = { title: 'Agent' };
@@ -22,6 +23,7 @@ export const meta = { title: 'Agent' };
 const SHARED = '../../components/';
 const CSS = [
   'agent-page.css', 'agents.css', 'identity/identity.css', 'abilities/ability-table.css', 'dashboard/dashboard.css',
+  'guest-archive/guest-archive.css',
   'settings-look/settings-look.css',
   ...['config-controls/config-controls.css', 'config-rows/config-rows.css', 'subpage-list/subpage-list.css', 'page-search/page-search.css', 'option-list/option-list.css',
     'skeleton/skeleton.css', 'plan-panel/plan-panel.css', 'models/models-base.css', 'models/model-table.css',
@@ -37,6 +39,7 @@ const VIEWS = {
   members: (host, agentId) => renderMembers(host, api, { agentId }),
   artifacts: (host, agentId) => renderArtifacts(host, api, { agentId }),
   'permissions-actions': (host, agentId) => renderPermissionsActions(host, api, { agentId }),
+  'guest-archive': (host, agentId) => renderGuestArchive(host, api, { agentId }),
 };
 
 // The table the Models page mounts keeps listeners; it is destroyed when another page opens.

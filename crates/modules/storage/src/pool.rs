@@ -322,6 +322,12 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
         // How far each session's tool calls are trimmed to their tools' retention.
         sqlx::query("CREATE TABLE IF NOT EXISTS retention_marks(session_id TEXT PRIMARY KEY,through INTEGER NOT NULL)")
             .execute(&pool).await?;
+        // The owner's guest archive (`docs/guest-accounts.md`, "Guest archive"): one row per
+        // archived guest chat; the sealed file is `guest-archives/<id>.bin` beside this database.
+        sqlx::raw_sql("CREATE TABLE IF NOT EXISTS guest_archives(id TEXT PRIMARY KEY,agent_id TEXT NOT NULL,guest TEXT NOT NULL,summary BLOB NOT NULL,messages INTEGER NOT NULL,archived_at INTEGER NOT NULL,delete_after INTEGER NOT NULL,bytes INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS guest_archives_agent ON guest_archives(agent_id,archived_at);
+            CREATE TABLE IF NOT EXISTS guest_archive_skipped(singleton INTEGER PRIMARY KEY CHECK(singleton=1),chats INTEGER NOT NULL,since INTEGER NOT NULL);")
+            .execute(&pool).await?;
         let interaction_columns = sqlx::query("PRAGMA table_info(interactions)")
             .fetch_all(&pool)
             .await?;

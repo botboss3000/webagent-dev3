@@ -16,6 +16,8 @@ pub struct StorageInputs {
     pub database: u64,
     /// Session keys whose folders count.
     pub ids: Vec<String>,
+    /// Bytes of the account's guest archive files (the `guest_archives` rows' sum).
+    pub guest_archives: u64,
 }
 
 /// Bytes of a database's live pages: `(page_count - freelist_count) * page_size`. The three
@@ -208,6 +210,12 @@ impl AttachmentStoreExt for StorageStore {
             files,
             database: self.database_live_bytes().await?,
             ids: self.session_keys().await?,
+            guest_archives: sqlx::query_scalar::<_, i64>(
+                "SELECT COALESCE(SUM(bytes),0) FROM guest_archives",
+            )
+            .fetch_one(&self.pool)
+            .await
+            .map_or(0, |bytes| u64::try_from(bytes).unwrap_or(0)),
         })
     }
     /// [`Self::storage_used`] from inputs read earlier and the files on disk; reads no
@@ -226,6 +234,7 @@ impl AttachmentStoreExt for StorageStore {
         Ok(inputs
             .files
             .saturating_add(inputs.database)
+            .saturating_add(inputs.guest_archives)
             .saturating_add(folders)
             .saturating_add({
                 let (root, user) = (root.to_path_buf(), user.to_owned());

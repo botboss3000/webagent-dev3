@@ -58,7 +58,8 @@ export function renderMemberAccess(host,agent,persist,request,{agentId,reload}) 
     const facts=node('div','','member-new-guests');
     for(const text of ['New guests per day: '+guests.per_day+' ('+capSource+').','New guests in the last 24 hours: '+guests.last_24_hours+'.',
       'Messages per visitor per 24 hours: '+(visitorTurns.length?Math.min(...visitorTurns)+' (the Visitor level below'+(plan.visitor_daily_turns!=null?', capped by the owner\'s plan at '+plan.visitor_daily_turns:'')+')':'no limit from this agent (set one on the Visitor level below)')+'.',
-      'Guest chats are kept '+guests.retention_days+' days after their last use, then deleted ('+(plan.guest_retention_days!=null?'the owner\'s plan':'the app\'s default')+').'])facts.append(node('p',text));
+      'Guest chats are kept '+guests.retention_days+' days after their last use ('+(plan.guest_retention_days!=null?'the owner\'s plan':'the app\'s default')+'), then '
+        +(guests.archive_days>0?'kept for the owner '+guests.archive_days+' more days in the Guest archive, then deleted.':'deleted.')])facts.append(node('p',text));
     body.append(node('h4','Visitors and guests'),facts,node('p','Signed-out visitors become guests with their first message, through the app link and the website widget together; the Access policy above allows or refuses them. When the day\'s new guests are used up, new visitors see "This agent is busy, try later" until the last 24 hours\' count drops. Set the agent\'s own number under Website chat widget; the owner\'s plan caps it.','ac-hint'));
   }
   createSelectRow(createConfigList(body,{label:'Conversation privacy setting'}),{title:'Conversation privacy',value:settings.conversation_privacy,disabled:!agent.can_manage,

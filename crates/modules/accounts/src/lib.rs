@@ -8,6 +8,7 @@ mod address_lookup;
 mod auth_ceremonies;
 mod authentication;
 mod cbor;
+pub mod guest_archive;
 pub mod guest_log;
 pub mod guest_retention;
 mod repository;

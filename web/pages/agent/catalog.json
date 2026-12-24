@@ -83,6 +83,16 @@
       "type": "agent_configuration"
     },
     {
+      "id": "guest-archive",
+      "owner": true,
+      "title": "Guest archive",
+      "description": "Chats of this agent's expired guests, kept for you to read, download or delete.",
+      "order": 29,
+      "panelId": "guest-archive-page",
+      "icon": "box",
+      "type": "agent_configuration"
+    },
+    {
       "id": "sessions",
       "title": "Sessions",
       "description": "Browse your conversations across agents.",

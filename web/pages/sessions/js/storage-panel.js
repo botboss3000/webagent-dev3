@@ -8,6 +8,8 @@ const PARTS = [
   {key: 'history', label: 'Chats and history'},
   {key: 'files', label: 'Attached files'},
   {key: 'folders', label: 'Browser and Sandbox folders'},
+  {key: 'guest_archives', label: 'Guest archive',
+    help: "Your agents' guests' chats. Delete them on the agent's Guest archive page."},
   {key: 'ui_elements', label: 'Saved UI elements', help: 'Not removed here.'},
   {key: 'other', label: 'Other account data', help: 'Records of past answers, notes and settings. A chat\'s records go when you delete the chat.'},
 ];

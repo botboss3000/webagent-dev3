@@ -6,6 +6,7 @@ pub mod account_management;
 // The outgoing billing connection: Unix server builds only (absent from Core, Windows, Android).
 #[cfg(all(unix, feature = "server-bins"))]
 pub mod billing;
+pub mod guest_archive;
 pub mod guest_rules;
 pub mod owner_dashboard;
 pub mod phase3_api;

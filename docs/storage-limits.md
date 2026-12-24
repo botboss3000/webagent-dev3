@@ -24,7 +24,11 @@ summary: Per-user storage limit - what is counted, levels and notices, the stora
   call or purge updates one. A restarted worker starts from the last published
   `browser-usage.json`, so its first purge keeps the other folders' sizes;
 - saved UI elements in every agent's `ui_elements/users/<id>/`
-  (`webagent_native_tools::sandbox::elements::user_bytes`).
+  (`webagent_native_tools::sandbox::elements::user_bytes`);
+- the owner's guest archive files, the sum of the `guest_archives` rows' `bytes`
+  (`docs/guest-accounts.md`, "Guest archive"; capped separately at
+  `request_limits.guest_archive_percent` of the limit). The storage panel's "What uses your
+  storage" shows them as their own part, Guest archive, deleted on each agent's Guest archive page.
 
 Not counted: the rest of `/workspaces` (administrator app development only), per-account
 compression dictionaries, own skills (per-agent records in the agent's database), and
@@ -88,7 +92,8 @@ hourly clean-up of push release 3 deletes them after 30 days; `docs/push-notific
 
 `removable()` in `storage_cleanup.rs`: pinned sessions, Main Chats and already-deleted
 sessions; and everything that is not a session's chat, files or folders (Main Notes,
-agents, own skills, settings, credentials, saved UI elements).
+agents, own skills, settings, credentials, saved UI elements, guest archives: only the owner
+deletes those, or their year runs out).
 
 ## How session sizes are computed
 

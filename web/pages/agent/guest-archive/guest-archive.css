@@ -1,0 +1,24 @@
+/* Guest archive page (page.js): a table per guest on desktop, stacked cards on a phone. */
+.ga-group .members-section-header { gap: 8px; flex-wrap: wrap; align-items: center; }
+.ga-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ga-actions .ac-btn, .ga-group .members-section-header .ac-btn { min-height: 32px; text-decoration: none; }
+.ga-warning { color: var(--danger); font-size: 13px; }
+.ga-open-top { display: flex; align-items: center; gap: 10px; }
+.ga-open-top h2 { margin: 0; overflow-wrap: anywhere; }
+.ga-messages { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
+.ga-message { padding: 8px 10px; border: var(--border-width) solid var(--border); border-radius: 8px; background: var(--bg-elev); }
+.ga-guest { border-left: 3px solid var(--accent); }
+.ga-notice { opacity: 0.8; }
+.ga-who { font-size: 11px; color: var(--fg-2); margin-bottom: 4px; }
+.ga-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.ga-file { margin: 4px 0 0; font-size: 12px; color: var(--fg-2); }
+@media (max-width: 640px) {
+  .ga-table thead { display: none; }
+  .ga-table, .ga-table tbody, .ga-table tr, .ga-table td { display: block; width: 100%; box-sizing: border-box; }
+  .ga-table tr { padding: 8px 10px; border-bottom: var(--border-width) solid var(--border); }
+  .ga-table td { padding: 2px 0; border: 0; }
+  .ga-table td[data-label]::before { content: attr(data-label) ': '; color: var(--fg-2); }
+  .ga-actions { justify-content: stretch; margin-top: 6px; }
+  .ga-actions .ac-btn { flex: 1 1 0; min-height: 44px; justify-content: center; display: inline-flex; align-items: center; }
+  .ga-group .members-section-header .ac-btn { width: 100%; min-height: 44px; justify-content: center; }
+}

@@ -148,6 +148,11 @@ pub(crate) const ROUTES: &[Route] = &[
     // The agent owner's Dashboard and the Plan panel's tier: people only.
     none("/api/v3/agents/{id}/dashboard"),
     none("/api/v3/plan"),
+    // The agent owner's Guest archive: the owner's own store only, people only.
+    none("/api/v3/guest-archives"),
+    none("/api/v3/guest-archives/delete"),
+    none("/api/v3/guest-archives/{id}"),
+    none("/api/v3/guest-archives/{id}/download"),
     none("/api/v3/admin/access/accounts/{id}/email"),
     none("/api/v3/admin/access/accounts/{id}/password-reset"),
     none("/api/v3/admin/access/accounts/{id}/second-factors"),

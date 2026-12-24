@@ -6,6 +6,7 @@
 import { api } from '../../shell/api.js';
 import { mountWelcome } from '../messages/welcome.js';
 import { createChatClient } from '../core/client.js';
+import { guestNoticeText } from '../core/guest-notice.js';
 import { mountProgress } from './progress.js';
 import { mountPanels } from '../panels/panels.js';
 import { mountAttachments } from './attachments.js';
@@ -108,6 +109,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     await Promise.all(LIBRARIES.map(loadScript));
     delete surface.dataset.session;
     transcript.showTranscript([]);
+    const notice = guestNoticeText(window.__webagentSignedOut.notice, 'this agent');
+    if (notice) transcript.showStatus(notice);
     return armNewSession({ surface, composer, agentId, request, before: () => signInAsGuest(agentId),
       attach: (item) => surface.attachChat(item), note: (message) => transcript.showStatus(message) });
   }

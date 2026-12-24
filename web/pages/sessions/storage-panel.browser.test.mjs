@@ -36,5 +36,25 @@ let browser;try{
   assert.deepEqual(errors,[]);
   await page.close();
  }
+ // The owner's guest archive is its own row, with where to delete it.
+ {
+  const page=await browser.newPage({viewport:{width:390,height:850}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('http://127.0.0.1:'+server.address().port+'/web/pages/sessions/sessions.html');
+  const rows=await page.evaluate(async MIB=>{
+   document.body.innerHTML='';
+   const request=async url=>{
+    if(url==='/storage')return {used_bytes:3*MIB,limit_bytes:100*MIB,warning_percent:80,full:false,auto_cleanup:null};
+    if(url==='/storage/sessions')return {sessions:[],breakdown:{history:2*MIB,guest_archives:MIB}};
+    throw Error('Unexpected '+url);
+   };
+   const {openStoragePanel}=await import('/web/pages/sessions/js/storage-panel.js');
+   openStoragePanel({request});
+   await new Promise(r=>setTimeout(r,300));
+   return [...document.querySelectorAll('.storage-panel-use')].map(row=>[row.querySelector('dt').firstChild.textContent,row.querySelector('dd').textContent,row.querySelector('dt .storage-panel-help')?.textContent||'']);
+  },MIB);
+  assert.deepEqual(rows,[['Chats and history','2 MB',''],['Guest archive','1 MB',"Your agents' guests' chats. Delete them on the agent's Guest archive page."]]);
+  assert.deepEqual(errors,[]);
+  await page.close();
+ }
  console.log('storage panel breakdown: ok');
 }finally{await browser?.close();server.close();}

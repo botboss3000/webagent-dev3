@@ -154,6 +154,9 @@ GET /api/v3/diagnostics/background/config
 GET /api/v3/diagnostics/ui-trace/config
 GET /api/v3/embed/challenges/{id}
 GET /api/v3/git-hosts/grants
+GET /api/v3/guest-archives
+GET /api/v3/guest-archives/{id}
+GET /api/v3/guest-archives/{id}/download
 GET /api/v3/models/agents
 GET /api/v3/models/agents/{id}/credentials
 GET /api/v3/models/agents/{id}/identity
@@ -317,6 +320,7 @@ POST /api/v3/git-hosts/credentials/{name}
 POST /api/v3/git-hosts/credentials/{name}/check
 POST /api/v3/git-hosts/grants
 POST /api/v3/git-hosts/grants/dismiss
+POST /api/v3/guest-archives/delete
 POST /api/v3/messages
 POST /api/v3/models/agents
 POST /api/v3/models/agents/{agent}/main-notes/proposals/{id}

@@ -30,6 +30,8 @@
   "request_limits": {
     "app_guests_per_day": 500,
     "default_guest_retention_days": 30,
+    "guest_archive_days": 365,
+    "guest_archive_percent": 10,
     "guest_expiry_dry_run": false,
     "guest_log_days": 90,
     "guests_per_address_per_day": 20,

@@ -86,6 +86,8 @@ pub(crate) async fn pass(app: &App, now: u64) -> anyhow::Result<()> {
             }
         }
     }
+    // Guests created from the first pass of this release on were told about the archive.
+    webagent_app_access::guest_archive::since(app, now).await?;
     prune(app, now).await;
     let dry_run = crate::request_limits::limits(app).guest_expiry_dry_run;
     if dry_run {
@@ -98,7 +100,11 @@ pub(crate) async fn pass(app: &App, now: u64) -> anyhow::Result<()> {
         }
         LAST_DRY_RUN.store(now, Ordering::Release);
     }
-    run(app, now, dry_run, true).await.map(|_| ())
+    run(app, now, dry_run, true).await?;
+    if !dry_run {
+        webagent_app_access::guest_archive::clean_up(app, now).await?;
+    }
+    Ok(())
 }
 
 /// The pass's bounded clean-up (`docs/guest-accounts.md`, "Creation log"): one batch of the
@@ -285,8 +291,20 @@ async fn visit(
     let mut scoped = app.clone();
     scoped.store = store;
     let mut deleted = Vec::new();
+    let mut archive: HashMap<&'static str, usize> = HashMap::new();
     for at in &plan.expired {
         let sid = &chats[*at].0;
+        // Copied into the owner's guest archive first; an error keeps the chat for a retry.
+        let outcome = webagent_app_access::guest_archive::archive_chat(
+            app,
+            &scoped.store,
+            guest,
+            created_at,
+            sid,
+            now,
+        )
+        .await?;
+        *archive.entry(outcome).or_default() += 1;
         crate::api::storage_cleanup::delete_session(&scoped, sid)
             .await
             .map_err(|error| anyhow::anyhow!("Chat not deleted: {}", error.1))?;
@@ -298,7 +316,8 @@ async fn visit(
         report.chat_guests.push(guest.to_owned());
         repo.audit_guest_retention(
             "guest_chats_expired",
-            &json!({"user_id":guest,"chats":deleted.len(),"session_ids":deleted}),
+            &json!({"user_id":guest,"chats":deleted.len(),"session_ids":deleted,
+                "archive":archive}),
         )
         .await?;
     }
@@ -534,5 +553,353 @@ mod tests {
         let owner = member(&app, "retention-owner", "plus").await;
         let agent = owned_agent(&app, &owner).await;
         assert_eq!(days(agent).await, 365);
+    }
+
+    /// A chat of `user` with a guest message, a reply and a notice at `at`, sealed as the app
+    /// stores them.
+    async fn sealed_chat_at(app: &App, user: &str, at: u64) -> String {
+        let mut scoped = app.clone();
+        scoped.store = app.store.for_user(user).await.unwrap();
+        let sid = crate::runtime_tests::conversation(&scoped).await;
+        for (role, text) in [
+            ("user", "When are you open?"),
+            ("assistant", "From 9 to 5."),
+            ("notice", "Run failed: provider error 401"),
+        ] {
+            sqlx::query(
+                "INSERT INTO chat(id,session_id,run_id,role,content,created_at) \
+                 VALUES(?,?,'r',?,?,?)",
+            )
+            .bind(uuid())
+            .bind(&sid)
+            .bind(role)
+            .bind(scoped.store.encode_user_record(&json!(text)).unwrap())
+            .bind(i64::try_from(at).unwrap())
+            .execute(&scoped.store.pool)
+            .await
+            .unwrap();
+        }
+        sid
+    }
+
+    /// One signed-in request through the app's router: status, headers and body.
+    async fn call(
+        app: &App,
+        user: &str,
+        method: &str,
+        uri: &str,
+        body: &str,
+    ) -> (axum::http::StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        use tower::ServiceExt;
+        let account = app.store.account_by_id(user).await.unwrap().unwrap();
+        let token = uuid();
+        app.store
+            .put(
+                &format!("auth:{}", digest(&json!(token))),
+                &json!({"user_id":user,"expires":now()+3600,
+                    "generation":account["generation"],"csrf":"fixture"}),
+            )
+            .await
+            .unwrap();
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("cookie", format!("v3_session={token}"))
+            .header("x-csrf-token", "fixture")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_owned()))
+            .unwrap();
+        let response = crate::router(app.clone()).oneshot(request).await.unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, headers, bytes.to_vec())
+    }
+
+    #[tokio::test]
+    async fn expired_guest_chats_are_archived_for_the_agent_owner_only() {
+        use webagent_accounts::guest_archive as archive;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        let start = now();
+        // Archiving "began" after both guests were created: their chats are deleted as before.
+        webagent_app_access::guest_archive::since(&app, start + 1_000)
+            .await
+            .unwrap();
+        let (before, _) = new_guest(&app).await;
+        let (after, _) = new_guest(&app).await;
+        let early = sealed_chat_at(&app, &before, start - 10 * DAY).await;
+        let late = sealed_chat_at(&app, &after, start).await;
+        run(&app, start + 21 * DAY, false, false).await.unwrap();
+        let owner = app.store.for_user("admin").await.unwrap();
+        assert!(!owner
+            .has_guest_archive(&archive::archive_id(&before, &early))
+            .await
+            .unwrap());
+        // From here on guests count as told (the creation time decides, never a chat's time).
+        sqlx::query("UPDATE guest_archive_since SET since=0")
+            .execute(&app.store.app_pool)
+            .await
+            .unwrap();
+        run(&app, start + 31 * DAY, false, false).await.unwrap();
+        let id = archive::archive_id(&after, &late);
+        let document = owner.read_guest_archive(&id).await.unwrap().unwrap();
+        let texts: Vec<&str> = document["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["text"].as_str().unwrap())
+            .collect();
+        // Only what the guest and the agent said: the notice is left out.
+        assert_eq!(texts, ["When are you open?", "From 9 to 5."]);
+        assert_eq!(document["guest"], archive::guest_label(&after));
+        // The guest and its chat are gone; the copy is the owner's.
+        assert!(!exists(&app, &after).await);
+        assert!(webagent_engine::due::all(&app.store.app_pool)
+            .await
+            .unwrap()
+            .iter()
+            .any(|(user, kind, _)| user == "admin" && kind == archive::GUEST_ARCHIVE_DUE));
+        // The owner lists, opens and downloads it.
+        let (status, _, body) = call(
+            &app,
+            "admin",
+            "GET",
+            "/api/v3/guest-archives?agent_id=shared_default",
+            "",
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        let list: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(list["archives"][0]["id"], id);
+        assert_eq!(list["archives"][0]["messages"], 2);
+        assert!(list["used_bytes"].as_u64().unwrap() > 0);
+        let (status, _, body) = call(
+            &app,
+            "admin",
+            "GET",
+            &format!("/api/v3/guest-archives/{id}"),
+            "",
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["total"], 2);
+        let (status, headers, body) = call(
+            &app,
+            "admin",
+            "GET",
+            &format!("/api/v3/guest-archives/{id}/download"),
+            "",
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(headers["content-type"], "text/markdown; charset=utf-8");
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert!(headers["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment;"));
+        assert!(String::from_utf8(body).unwrap().contains("## Guest ("));
+        // An id that is not 64 lowercase hex characters names no archive and builds no path.
+        for bad in [
+            "..%2F..%2Fadmin.db".to_owned(),
+            id.to_uppercase(),
+            id[..12].to_owned(),
+        ] {
+            for suffix in ["", "/download"] {
+                let uri = format!("/api/v3/guest-archives/{bad}{suffix}");
+                let (status, _, _) = call(&app, "admin", "GET", &uri, "").await;
+                assert_eq!(status, axum::http::StatusCode::NOT_FOUND, "{uri}");
+            }
+        }
+        // Nobody else reaches it: another account sees none, a guest is refused.
+        let other = crate::plus_tier_moved_tests::member(&app, "archive-other", "free").await;
+        let (status, _, _) = call(
+            &app,
+            &other,
+            "GET",
+            &format!("/api/v3/guest-archives/{id}"),
+            "",
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+        let (_, _, body) = call(
+            &app,
+            &other,
+            "GET",
+            "/api/v3/guest-archives?agent_id=shared_default",
+            "",
+        )
+        .await;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["archives"],
+            json!([])
+        );
+        let ids = json!({"ids":[id]}).to_string();
+        let (_, _, body) = call(&app, &other, "POST", "/api/v3/guest-archives/delete", &ids).await;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["deleted"],
+            0
+        );
+        assert!(owner.has_guest_archive(&id).await.unwrap());
+        let (guest, _) = new_guest(&app).await;
+        let (status, _, _) = call(
+            &app,
+            &guest,
+            "GET",
+            "/api/v3/guest-archives?agent_id=shared_default",
+            "",
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
+        // After its year the clean-up deletes it and the owner's clean-up row goes.
+        webagent_app_access::guest_archive::clean_up(&app, start + 31 * DAY + 366 * DAY)
+            .await
+            .unwrap();
+        assert!(owner.read_guest_archive(&id).await.unwrap().is_none());
+        assert!(!webagent_engine::due::all(&app.store.app_pool)
+            .await
+            .unwrap()
+            .iter()
+            .any(|(user, kind, _)| user == "admin" && kind == archive::GUEST_ARCHIVE_DUE));
+    }
+
+    #[tokio::test]
+    async fn a_failed_or_partial_archive_keeps_or_repairs_and_a_full_space_deletes_without_a_copy()
+    {
+        use webagent_accounts::guest_archive as archive;
+        use webagent_app_access::guest_archive::{archive_chat, ARCHIVED};
+        use webagent_files_host_storage::AttachmentStoreExt;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        webagent_app_access::guest_archive::since(&app, 0)
+            .await
+            .unwrap();
+        let start = now();
+        let owner = app.store.for_user("admin").await.unwrap();
+        let folder = owner
+            .root
+            .join("user_data")
+            .join("admin")
+            .join("guest-archives");
+        let rows = |id: String| {
+            let owner = owner.clone();
+            async move {
+                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM guest_archives WHERE id=?")
+                    .bind(id)
+                    .fetch_one(&owner.pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        // Writing the archive fails (its folder cannot be made): the chat and the guest stay.
+        let (first, _) = new_guest(&app).await;
+        let first_chat = sealed_chat_at(&app, &first, start).await;
+        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        std::fs::write(&folder, b"not a folder").unwrap();
+        let _ = run(&app, start + 31 * DAY, false, false).await;
+        let guest_store = app.store.for_user(&first).await.unwrap();
+        assert!(guest_store
+            .get(&format!("session:{first_chat}"))
+            .await
+            .unwrap()
+            .is_some());
+        let first_id = archive::archive_id(&first, &first_chat);
+        assert_eq!(rows(first_id.clone()).await, 0);
+        // The retry an hour later archives it, then deletes the chat.
+        std::fs::remove_file(&folder).unwrap();
+        run(&app, start + 31 * DAY + 2 * 3600, false, false)
+            .await
+            .unwrap();
+        assert_eq!(rows(first_id.clone()).await, 1);
+        assert!(!exists(&app, &first).await);
+        // The file is sealed: the guest's words are not in it in the clear.
+        let sealed = std::fs::read(folder.join(format!("{first_id}.bin"))).unwrap();
+        let words = b"When are you open?";
+        assert!(!sealed.windows(words.len()).any(|window| window == words));
+        // A crash between the file and its row: the next try leaves one row and a readable
+        // archive; a try that finds the row (the chat was not deleted) writes no second one.
+        let (second, _) = new_guest(&app).await;
+        let second_chat = sealed_chat_at(&app, &second, start).await;
+        let second_store = app.store.for_user(&second).await.unwrap();
+        let second_id = archive::archive_id(&second, &second_chat);
+        let try_second = || {
+            archive_chat(
+                &app,
+                &second_store,
+                &second,
+                start,
+                &second_chat,
+                start + DAY,
+            )
+        };
+        assert_eq!(try_second().await.unwrap(), ARCHIVED);
+        sqlx::query("DELETE FROM guest_archives WHERE id=?")
+            .bind(&second_id)
+            .execute(&owner.pool)
+            .await
+            .unwrap();
+        assert_eq!(try_second().await.unwrap(), ARCHIVED);
+        assert_eq!(try_second().await.unwrap(), ARCHIVED);
+        assert_eq!(rows(second_id.clone()).await, 1);
+        assert!(owner
+            .read_guest_archive(&second_id)
+            .await
+            .unwrap()
+            .is_some());
+        // The pass then deletes the chat (and the guest) and writes no second archive.
+        run(&app, start + 31 * DAY + 4 * 3600, false, false)
+            .await
+            .unwrap();
+        assert!(!exists(&app, &second).await);
+        assert_eq!(rows(second_id.clone()).await, 1);
+        // Archive bytes count in the owner's storage, and leave it with the archive.
+        let total = |owner: Store| async move {
+            sqlx::query_scalar::<_, i64>("SELECT COALESCE(SUM(bytes),0) FROM guest_archives")
+                .fetch_one(&owner.pool)
+                .await
+                .unwrap()
+        };
+        let before = owner.storage_inputs().await.unwrap().guest_archives;
+        assert_eq!(i64::try_from(before).unwrap(), total(owner.clone()).await);
+        assert!(before > 0);
+        let ids = json!({"ids":[second_id]}).to_string();
+        let (status, _, body) =
+            call(&app, "admin", "POST", "/api/v3/guest-archives/delete", &ids).await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["deleted"],
+            1
+        );
+        assert_eq!(rows(second_id.clone()).await, 0);
+        assert!(!folder.join(format!("{second_id}.bin")).exists());
+        let after = owner.storage_inputs().await.unwrap().guest_archives;
+        assert!(after < before);
+        assert_eq!(i64::try_from(after).unwrap(), total(owner.clone()).await);
+        // A full archive space (10 % of the administrator's 20 GiB): the chat goes without a
+        // copy, the page's count rises, and no older archive is dropped to make room.
+        let full = "f".repeat(64);
+        sqlx::query("INSERT INTO guest_archives(id,agent_id,guest,summary,messages,archived_at,delete_after,bytes) VALUES(?,'shared_default','Guest older',x'00',1,1,?,?)")
+            .bind(&full)
+            .bind(i64::try_from(start + 365 * DAY).unwrap())
+            .bind(3_i64 << 30)
+            .execute(&owner.pool)
+            .await
+            .unwrap();
+        let (third, _) = new_guest(&app).await;
+        let third_chat = sealed_chat_at(&app, &third, start).await;
+        let third_store = app.store.for_user(&third).await.unwrap();
+        let outcome = archive_chat(&app, &third_store, &third, start, &third_chat, start + DAY)
+            .await
+            .unwrap();
+        assert_eq!(outcome, "not archived: archive space full");
+        let skipped: i64 = sqlx::query_scalar("SELECT chats FROM guest_archive_skipped")
+            .fetch_one(&owner.pool)
+            .await
+            .unwrap();
+        assert_eq!(skipped, 1);
+        assert_eq!(rows(full).await, 1);
+        assert_eq!(rows(archive::archive_id(&third, &third_chat)).await, 0);
     }
 }

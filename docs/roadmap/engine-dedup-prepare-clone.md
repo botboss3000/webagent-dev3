@@ -7,6 +7,8 @@ summary: dedup_prepare copies the whole input once per model call (parked 2026-1
 
 **Scheduled 2026-12-23** (roadmap build agreed with the user). Only after the long-chat measurements (long-runs-incremental stage 0).
 
+**Measured 2026-12-23: stays parked.** The tester level L0 (`long-runs-incremental.md`) puts this copy at most a few percent of the loop gate's hold time; the waits come from bursts and from the number of saves per step.
+
 `dedup_prepare` in `crates/modules/context/src/retention.rs` clones the run's input into the
 projected input it returns, on every model call. The clone is the one the model's input is built
 from, so it is not a spare copy; the long-run copy study left it as is

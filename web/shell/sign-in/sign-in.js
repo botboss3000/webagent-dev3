@@ -205,7 +205,7 @@ export async function gate() {
     // creates the guest account (chat/session/session.js). Restricted mode keeps this screen.
     const policy = await call('/auth/access-mode').catch(() => ({}));
     if (policy.guest_access && policy.onboarding_agent) {
-      window.__webagentSignedOut = { agent: policy.onboarding_agent };
+      window.__webagentSignedOut = { agent: policy.onboarding_agent, notice: policy.guest_notice };
       return false;
     }
     await showSignIn();

@@ -11,9 +11,13 @@ pub async fn mode(app: &App) -> Result<String> {
     )
 }
 pub async fn access_mode(State(app): State<App>) -> Api {
-    webagent_accounts::registration_api::access_mode(AccountsHost::of(&app))
-        .await
-        .map_err(Into::into)
+    let Json(mut mode) =
+        webagent_accounts::registration_api::access_mode(AccountsHost::of(&app)).await?;
+    // Signed-out visitors are told how long guest chats are kept, and about the guest archive.
+    if let Some(agent) = mode["onboarding_agent"].as_str().map(str::to_owned) {
+        mode["guest_notice"] = crate::guest_archive::guest_notice(&app, &agent).await?;
+    }
+    Ok(Json(mode))
 }
 pub async fn set_mode(
     State(app): State<App>,

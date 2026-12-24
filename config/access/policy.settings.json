@@ -685,6 +685,52 @@
       "notes": "Absent or false: expired guest chats and guests are deleted. A dry run reports at most hourly."
     },
     {
+      "id": "access.request_limits.guest_archive_days",
+      "description": "Days an expired guest chat is kept, compressed and encrypted, in the guest archive of its agent's owner before it is deleted for good. 0 archives nothing: expired guest chats are deleted as before.",
+      "type": "integer",
+      "pointer": "/request_limits/guest_archive_days",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "keep expired guest chats for a year",
+        "guest archive length",
+        "stop archiving guest chats"
+      ],
+      "areas": [
+        "guests",
+        "retention",
+        "storage"
+      ],
+      "unit": "days",
+      "min": 0,
+      "max": 3650,
+      "bounds": "validator",
+      "notes": "Only guests created after archiving started are archived (docs/guest-accounts.md, Guest archive); guests are told where they start chatting."
+    },
+    {
+      "id": "access.request_limits.guest_archive_percent",
+      "description": "The most an agent owner's guest archives may take, in percent of the owner's storage limit. Past it an expired guest chat is deleted without a copy, and the owner's Guest archive page says how many.",
+      "type": "integer",
+      "pointer": "/request_limits/guest_archive_percent",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "guest archive space",
+        "limit how much room guest archives take"
+      ],
+      "areas": [
+        "guests",
+        "storage"
+      ],
+      "unit": "percent",
+      "min": 1,
+      "max": 100,
+      "bounds": "validator",
+      "notes": "Older archives are never dropped to make room. A plan without a storage limit has no archive limit."
+    },
+    {
       "id": "access.tier_names",
       "description": "Display name of an account level.",
       "type": "string",

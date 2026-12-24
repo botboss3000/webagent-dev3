@@ -188,6 +188,8 @@ impl webagent_agents::service::Effects for Bridge<'_> {
                 caller.store.delete_agent_session(sid).await?;
                 crate::phase3_api::purge_browser_folder(&caller, sid).await;
             }
+            // Its guests' archived chats, kept in its owner's store (`docs/guest-accounts.md`).
+            caller.store.remove_agent_guest_archives(agent).await?;
         }
         store.shared_schema().await?;
         // Read-then-write: take the write lock first, so a concurrent writer makes this wait
