@@ -76,7 +76,7 @@ impl Loop {
             .env_remove("V3_TEST_LOOP_FILTER_OFF")
             .stdin(Stdio::null())
             .stdout(log(root, index))
-            .stderr(Stdio::inherit());
+            .stderr(log(root, index));
         if filter_off {
             command.env("V3_TEST_LOOP_FILTER_OFF", "1");
         }
@@ -138,7 +138,11 @@ async fn start_loops(
             .unwrap_or(0)
                 == 1
         };
-        assert!(eventually(PATIENCE, serving).await, "loop {index} serves");
+        assert!(
+            eventually(PATIENCE, serving).await,
+            "loop {index} serves; its log:\n{}",
+            problems(root, index)
+        );
     }
     started
 }
@@ -420,6 +424,20 @@ fn checkout_with_ceiling(root: &FsPath, ceiling: usize, reserved: u32) -> PathBu
     let path = code.join("config/access/policy.json");
     let mut policy: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     policy["run_limits"]["reserved_admin_runs"] = json!(reserved);
+    // A policy that lets a level run more at once than the server is refused, and the loop with it.
+    for tier in policy["tiers"].as_object_mut().unwrap().values_mut() {
+        for name in [
+            "/max_active_runs",
+            "/owner_limits/runs_at_once",
+            "/owner_limits/agent_users_at_once",
+        ] {
+            if let Some(value) = tier.pointer_mut(name) {
+                if value.as_u64().is_some_and(|value| value > ceiling as u64) {
+                    *value = json!(ceiling);
+                }
+            }
+        }
+    }
     std::fs::write(&path, serde_json::to_vec_pretty(&policy).unwrap()).unwrap();
     code
 }

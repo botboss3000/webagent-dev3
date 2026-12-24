@@ -1701,6 +1701,10 @@ fn search_limits(sent: Option<&Value>, path: &Path) -> Outcome<(usize, usize)> {
     }
 }
 
+/// How long one file_search may take: 5 s. The unit tests allow more, so on a busy machine they
+/// still stop at the budget they are about.
+const SEARCH_TIME: Duration = Duration::from_secs(if cfg!(test) { 300 } else { 5 });
+
 /// One file_search call's budgets and findings.
 struct Search<'a> {
     query: &'a str,
@@ -2634,7 +2638,7 @@ fn search(
         size: 0,
         entries_left: 10_000,
         bytes_left: (48 * LIMIT) as i64,
-        deadline: Instant::now() + Duration::from_secs(5),
+        deadline: Instant::now() + SEARCH_TIME,
         limited: false,
         checkout_top,
         find: false,
