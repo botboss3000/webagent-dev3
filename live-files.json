@@ -50,6 +50,7 @@
     "config/models/providers/*.json",
     "config/notifications/*.settings.json",
     "config/notifications/admin-alerts.json",
+    "config/notifications/callbacks.json",
     "config/notifications/mail.json",
     "config/notifications/push.json",
     "config/storage/storage-settings.json",
