@@ -8,6 +8,8 @@ use super::{config, Runtime};
 use crate::ports::{AdmissionEffects, ChatEffects, NotificationEffects, UsageEffects};
 use anyhow::anyhow;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use webagent_models::model_selection::{
@@ -44,6 +46,41 @@ impl From<anyhow::Error> for LaneError {
 const SESSION_NOT_FOUND: &str = "Session not found";
 const DEADLINE: Duration = Duration::from_secs(90);
 const MAX_ANSWER_BYTES: usize = 32768;
+
+/// The bridge sessions this process's lane calls run in now.
+static IN_FLIGHT: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// The bridge session of one lane call, its own while the call runs (#658): in the chat's session
+/// the harness would lose the chat's state and the tool calls of a reply in progress. Calls of
+/// one chat can overlap (voice, attachments, Scout, the critical guard), so each takes the
+/// lowest free number; later calls reuse the few names, as a harness may keep a server per
+/// session. The name is a folder on the bridge computer, so it has no `:`.
+struct SideSession(String);
+
+impl SideSession {
+    fn take(sid: &str) -> Self {
+        // The API and the account's loop each count their own calls.
+        let process = crate::partition::own().map_or("api", |_| "loop");
+        let mut taken = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = 0_usize;
+        loop {
+            let name = format!("{sid}-side-{process}-{slot}");
+            if taken.insert(name.clone()) {
+                return Self(name);
+            }
+            slot += 1;
+        }
+    }
+}
+
+impl Drop for SideSession {
+    fn drop(&mut self) {
+        IN_FLIGHT
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
 
 impl<
         S: ScopedStorage
@@ -217,6 +254,11 @@ impl<
             let (tx, mut rx) = mpsc::channel(16);
             let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
             let cancel = self.stop.child_token();
+            // Elsewhere the chat's id stays the prompt cache key.
+            let side = selection
+                .provider
+                .is_bridge()
+                .then(|| SideSession::take(sid));
             let call = async {
                 // Component IPC completes before the final session/model authority check.
                 let engine_revision = crate::components::catalog()?.revision.clone();
@@ -225,9 +267,10 @@ impl<
                     &selection,
                     input,
                     vec![],
-                    sid,
+                    side.as_ref().map_or(sid, |side| side.0.as_str()),
                     instructions,
                 )
+                .with_history(None, super::block_compaction::summary_history())
                 .prepare(root, &cancel)
                 .await?;
                 let dispatch_guard = if gate_held {

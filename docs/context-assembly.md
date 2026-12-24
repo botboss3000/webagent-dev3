@@ -245,7 +245,9 @@ harness session, which it resumes while the history only grows.
   from a throwaway fork on Claude, OpenCode and Codex while that model's cache is warm, and
   otherwise by the Compaction model ([compaction.md, Summarizer](compaction.md#summarizer)); the run status call is answered by the
   Run status model in its own session on every route. See **Run status (flag and note) stays out of
-  context**.
+  context**. Voice, image description, attachment, Scout and critical guard calls (`engine/src/runtime/lane.rs`)
+  run in side sessions on a bridge (`<chat id>-side-<process>-<number>`): calls at once each have
+  their own, later calls reuse the names, and each call starts a fresh harness session.
 - Every WebAgent tool reaches the harness model as a full native tool definition, so it can
   call any listed tool and load its skill by name. OpenCode runs its tool server with code
   mode off (`"codemode": false` in `opencode_config`); Claude runs with tool search off

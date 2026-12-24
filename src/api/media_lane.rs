@@ -1,6 +1,6 @@
 //! Bounded ephemeral specialized-model calls. No audio or quick answers enter durable chat.
-use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
+use crate::model_selection::ModelSelectionStoreExt;
 #[cfg(test)]
 use crate::store::StoreRootExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -258,6 +258,83 @@ mod tests {
         assert!(app.store.context(&sid).await.unwrap().is_empty());
         assert!(app.store.active_runs().await.unwrap().is_empty());
         server.abort();
+    }
+
+    /// #658: a bridge answers media calls in sessions of their own: in the chat's session its
+    /// harness would lose the chat's state. Two calls at once never share one, and a later call
+    /// reuses a name but starts fresh.
+    #[tokio::test]
+    async fn media_calls_on_a_bridge_never_run_in_the_chats_session() {
+        use webagent_models::transport::{BridgeCall, BridgeQueue};
+        type Seen = Vec<(String, Value)>;
+        struct Bridge(std::sync::Mutex<Seen>, tokio::sync::Barrier);
+        impl BridgeQueue for Bridge {
+            fn exchange(
+                &self,
+                call: BridgeCall,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = anyhow::Result<Value>> + Send + '_>,
+            > {
+                let first_two = {
+                    let mut seen = self.0.lock().unwrap();
+                    let revision = call.body["webagent_history"]["revision"].clone();
+                    seen.push((call.session, revision));
+                    seen.len() <= 2
+                };
+                Box::pin(async move {
+                    if first_two {
+                        // Both calls are in flight here.
+                        self.1.wait().await;
+                    }
+                    Ok(json!({"message":{"role":"assistant","content":"Answer"}}))
+                })
+            }
+        }
+        let (_root, mut app) = crate::runtime_tests::fixture().await;
+        app.store
+            .put_model_credential("admin", "credential:link", &json!({"api_key":"link"}))
+            .await
+            .unwrap();
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+        let connection = catalog.connections.get_mut("default-subscription").unwrap();
+        connection.transport = model_selection::Transport::ClaudeBridge;
+        connection.credential_ref = "credential:link".into();
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        let bridge = std::sync::Arc::new(Bridge(
+            std::sync::Mutex::new(Vec::new()),
+            tokio::sync::Barrier::new(2),
+        ));
+        app.provider = provider::Provider::new().with_bridge(bridge.clone());
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let run = lane_run(&app, &sid, model_selection::ModelRole::Standard)
+            .await
+            .unwrap();
+        let ask = || {
+            let input = vec![json!({"role":"user","content":"The same question"})];
+            lane_answer(&app, &run, input, "Answer briefly.")
+        };
+        let (one, two) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            tokio::join!(ask(), ask())
+        })
+        .await
+        .expect("two calls of one chat run at once");
+        assert_eq!(
+            (one.unwrap(), two.unwrap()),
+            ("Answer".into(), "Answer".into())
+        );
+        assert_eq!(ask().await.unwrap(), "Answer");
+        let seen = bridge.0.lock().unwrap().clone();
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        for (session, revision) in &seen {
+            assert_ne!(*session, sid, "in the chat's session: {seen:?}");
+            assert!(!session.contains(':') && revision.is_string(), "{seen:?}");
+        }
+        assert_ne!(seen[0].0, seen[1].0, "two calls at once share a session");
+        assert!(seen[..2].iter().any(|(session, _)| *session == seen[2].0));
+        assert!(seen[0].1 != seen[2].1 && seen[1].1 != seen[2].1 && seen[0].1 != seen[1].1);
     }
 
     /// A voice call whose model fails once is retried by the backup policy and still answers.

@@ -128,7 +128,8 @@ async fn generate(app: &App, original: &Value) -> Result<String> {
                 let (sender, mut receiver) = tokio::sync::mpsc::channel(32);
                 let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
                 let cancel = app.stop.child_token();
-                let request_session = format!("{sid}:title");
+                // A folder name on a bridge computer, so it has no `:`.
+                let request_session = format!("{sid}-title");
                 let operation = async {
                     let selection = &selection;
                     let tokens = &tokens;
@@ -144,6 +145,9 @@ async fn generate(app: &App, original: &Value) -> Result<String> {
                         &request_session,
                         &settings.prompt,
                     )
+                    // A bridge starts fresh on each call: a title asked again in the same harness
+                    // session would count as nothing new and reach the model empty.
+                    .with_history(None, json!({"revision": uuid(), "fold": 0}))
                     .prepare(&app.store.root, &cancel)
                     .await?;
                     let dispatch_guard = app.gate.lock().await;
@@ -783,6 +787,63 @@ mod acceptance_tests {
     }
 
     use crate::runtime_tests::fixture;
+    /// On a bridge a title asked again after a blank answer starts a fresh harness session, in a
+    /// session of its own whose name can be a folder on every system.
+    #[tokio::test]
+    async fn a_title_asked_again_on_a_bridge_starts_fresh() {
+        use webagent_models::transport::{BridgeCall, BridgeQueue};
+        struct Bridge(std::sync::Mutex<Vec<(String, Value)>>);
+        impl BridgeQueue for Bridge {
+            fn exchange(
+                &self,
+                call: BridgeCall,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = anyhow::Result<Value>> + Send + '_>,
+            > {
+                let mut seen = self.0.lock().unwrap();
+                let revision = call.body["webagent_history"]["revision"].clone();
+                seen.push((call.session, revision));
+                // Quotes alone are cleaned to a blank title.
+                let text = if seen.len() == 1 {
+                    "\"\""
+                } else {
+                    "Bridge title"
+                };
+                Box::pin(async move { Ok(json!({"message":{"role":"assistant","content":text}})) })
+            }
+        }
+        let (root, mut app) = fixture().await;
+        app.store
+            .put_model_credential("admin", "credential:link", &json!({"api_key":"link"}))
+            .await
+            .unwrap();
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+        let connection = catalog.connections.get_mut("default-subscription").unwrap();
+        connection.transport = model_selection::Transport::ClaudeBridge;
+        connection.credential_ref = "credential:link".into();
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        let bridge = Arc::new(Bridge(std::sync::Mutex::new(Vec::new())));
+        app.provider = provider::Provider::new().with_bridge(bridge.clone());
+        let mut settings = config::defaults().unwrap();
+        settings.attempts_per_job = 2;
+        settings.retry_delay_ms = 0;
+        write_settings(root.path(), &settings);
+        let sid = create(&app, None).await;
+        let mut run = accept(&app, &sid, "Name this chat").await;
+        finish(&app, &mut run).await;
+        work(app.clone(), sid.clone(), false).await.unwrap();
+        assert_eq!(saved(&app, &sid).await["title"], "Bridge title");
+        let seen = bridge.0.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        for (session, revision) in &seen {
+            assert!(*session != sid && !session.contains(':'), "{seen:?}");
+            assert!(revision.is_string(), "{seen:?}");
+        }
+        assert_ne!(seen[0].1, seen[1].1);
+    }
     /// Create a private test session through the real session API with an optional initial title.
     async fn create(app: &App, title: Option<Value>) -> String {
         let mut body = json!({"client_request_id":uuid()});
