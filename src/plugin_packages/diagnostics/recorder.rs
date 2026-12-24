@@ -115,11 +115,6 @@ pub fn settings<S: SnapshotStore>(recorder: Option<&Recorder<S>>) -> Option<Sett
 }
 
 pub fn permits(settings: &Settings, category: &str) -> bool {
-    if category == "app_background" {
-        return settings.error.is_none()
-            && settings.config.active()
-            && settings.config.background_issues.enabled;
-    }
     if category == "ui_trace" {
         return settings.error.is_none()
             && settings.config.active()
@@ -789,7 +784,7 @@ pub fn status_value<S: SnapshotStore>(r: &Recorder<S>) -> Value {
         error: Some("configuration_lock_unavailable"),
     });
     json!({"role":r.role,"capture_scope":"fixed_admin","enabled":s.config.active() && bridge::available(),"plugin_available":bridge::available(),"config_digest":s.digest,"configuration_error":s.error,
-  "background_issues":s.config.background_issues,"categories":s.config.categories,"assembly_successes":s.config.assembly_successes,"full_context":s.config.full_context,
+  "categories":s.config.categories,"assembly_successes":s.config.assembly_successes,"full_context":s.config.full_context,
   "retention":s.config.retention,"queue_depth":r.tx.max_capacity()-r.tx.capacity(),
   "snapshot_queue_depth":r.snapshots.max_capacity()-r.snapshots.capacity(),"snapshot_queue_estimated_bytes":SNAPSHOT_QUEUE_BYTES-r.budget.available_permits(),
   "dropped":r.dropped.load(Ordering::Relaxed),"write_errors":r.write_errors.load(Ordering::Relaxed),"skipped_snapshots":r.skipped.load(Ordering::Relaxed)})
@@ -817,13 +812,7 @@ pub async fn read<S: SnapshotStore>(
     if filter.category.as_deref().is_some_and(|c| {
         !matches!(
             c,
-            "provider"
-                | "context_assembly"
-                | "run"
-                | "tool"
-                | "recovery"
-                | "app_background"
-                | "ui_trace"
+            "provider" | "context_assembly" | "run" | "tool" | "recovery" | "ui_trace"
         )
     }) || filter
         .level

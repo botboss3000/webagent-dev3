@@ -1426,21 +1426,29 @@ impl<H: Host> Catalog<H> {
         let ability = self
             .abilities
             .iter()
-            .find(|a| a.id == ability_id)
-            .filter(|a| {
-                Self::available(a, visibility, state)
-                    && allow_ability(ability_id)
-                    && a.tools.iter().any(|tool| {
-                        self.installed_with(tool, &presence)
-                            && Self::tool_mode(visibility, tool) != "off"
-                            && allow_tool(tool)
-                    })
+            .find(|a| a.id == ability_id && allow_ability(ability_id));
+        let has_tool = |a: &Ability| {
+            a.tools.iter().any(|tool| {
+                self.installed_with(tool, &presence)
+                    && Self::tool_mode(visibility, tool) != "off"
+                    && allow_tool(tool)
             })
-            .with_context(|| {
-                format!(
-                    "Bundled skills unavailable under current access: ability `{ability_id}` is unknown, off for this agent, or has no installed tool this agent may use. Pass an ability id from your instructions' ability guidance (for example codebase_admin); a tool's skill loads with load_skill by tool name"
-                )
-            })?;
+        };
+        // The first two read the same, so the answer does not tell that an ability exists which
+        // this user may not use.
+        let reason = match ability {
+            None => "is unknown, or this user's access does not include it",
+            Some(a) if !Self::executable(a) => "has no working code in this app",
+            Some(a) if Self::suppressed(state, &a.id) => "is switched off in this chat",
+            Some(a) if !Self::available(a, visibility, state) => "is off for this agent",
+            Some(a) if !has_tool(a) => {
+                "has no tool this agent may use: each is off, not installed or not allowed for this user"
+            }
+            Some(_) => "",
+        };
+        let Some(ability) = ability.filter(|_| reason.is_empty()) else {
+            bail!("Bundled skills unavailable under current access: ability `{ability_id}` {reason}. Pass an ability id from your instructions' ability guidance (for example codebase_admin); a tool's skill loads with load_skill by tool name");
+        };
         let mut assets = Vec::new();
         if Self::skill_mode(visibility, ability) != "off" {
             if let Some(text) = Self::core_skill(ability) {
@@ -1583,6 +1591,33 @@ impl<H: Host> Catalog<H> {
         self.abilities
             .iter()
             .any(|ability| ability.id == id && Self::present(ability))
+    }
+
+    /// The connected services that are only listed (pending or placeholder, no tool the app can
+    /// run) and so cannot be switched on, as id and name. The abilities page has the same rule
+    /// (`notYetAvailable` in `web/pages/agent/abilities/policy.js`): entries of other groups can
+    /// be pending while the engine itself does the work.
+    pub fn not_yet_available(&self) -> impl Iterator<Item = (&str, &str)> {
+        const SERVICE_GROUPS: [&str; 7] = [
+            "Commerce",
+            "Communication",
+            "CRM",
+            "Developer",
+            "Payments",
+            "Productivity",
+            "Social",
+        ];
+        self.abilities
+            .iter()
+            .filter(move |ability| {
+                SERVICE_GROUPS.contains(&ability.group.as_str())
+                    && matches!(
+                        ability.readiness,
+                        Readiness::Pending | Readiness::Placeholder
+                    )
+                    && !ability.tools.iter().any(|tool| self.installed(tool))
+            })
+            .map(|ability| (ability.id.as_str(), ability.name.as_str()))
     }
 
     /// Optional package configuration is editable independently of installation.
@@ -2914,9 +2949,27 @@ pub mod registered_tests {
                     |tool| tool == "file_read"
                 )
                 .is_err());
-            assert!(catalog
-                .bundled_skill_list("codebase_admin", &visible, &active, |_| false, |_| true)
-                .is_err());
+            // #596: a refusal says which case it is; an ability the user may not use reads like
+            // an unknown one.
+            let refused = |id: &str, visible: &Value, ability: bool, tool: bool| {
+                catalog
+                    .bundled_skill_list(id, visible, &active, |_| ability, |_| tool)
+                    .unwrap_err()
+                    .to_string()
+            };
+            assert_eq!(
+                refused("codebase_admin", &visible, false, true).replacen(
+                    "codebase_admin",
+                    "no_such_ability",
+                    1
+                ),
+                refused("no_such_ability", &visible, true, true)
+            );
+            let switched_off = json!({"visibility":{"codebase_admin":"off"}});
+            assert!(refused("codebase_admin", &switched_off, true, true)
+                .contains("is off for this agent"));
+            assert!(refused("codebase_admin", &visible, true, false)
+                .contains("has no tool this agent may use"));
             let off = json!({"visibility":{"codebase_admin":"loaded"},"skill_visibility":{"codebase_admin":"off"}});
             let without_root = catalog
                 .bundled_skill_list(
@@ -3502,6 +3555,21 @@ pub mod registered_tests {
                     .visible_guidance(&vis, &Value::Null)
                     .contains("Unsafe v2"));
             }
+            // #531: only a listed service without working code cannot be switched on.
+            let shop = root.path().join("Commerce/shop");
+            fs::create_dir_all(&shop).unwrap();
+            fs::write(
+                shop.join("shop.json"),
+                serde_json::to_vec(&json!({"display_name":"Shop","description":"Shop",
+                    "kind":"ability","readiness":"pending","tools":[],"config":{"settings":[]}}))
+                .unwrap(),
+            )
+            .unwrap();
+            let catalog = Catalog::<H>::load(root.path()).unwrap();
+            assert_eq!(
+                catalog.not_yet_available().collect::<Vec<_>>(),
+                [("shop", "Shop")]
+            );
         }
 
         pub fn installed_tool_ownership_and_identifiers_fail_closed<H: crate::TestHost>() {

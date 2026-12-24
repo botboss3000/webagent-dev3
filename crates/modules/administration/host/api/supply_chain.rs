@@ -186,7 +186,13 @@ async fn check_broker_failures(app: &App) -> anyhow::Result<()> {
             (item.into_iter().collect(), next)
         }
     };
-    for Item { place, cause, high } in items {
+    for Item {
+        place,
+        cause,
+        high,
+        meta,
+    } in items
+    {
         webagent_issue_reporting::system::report(webagent_issue_reporting::system::Report {
             source: "a host check",
             feature: "Broker",
@@ -194,10 +200,11 @@ async fn check_broker_failures(app: &App) -> anyhow::Result<()> {
             priority: if high { "high" } else { "normal" },
             place,
             cause,
-            meta: serde_json::json!({}),
+            // Each job is its own occurrence.
+            sighting: meta["job_id"].as_str().unwrap_or("").to_owned(),
+            meta,
             owner: webagent_issue_reporting::system::Owner::System,
             open: webagent_issue_reporting::Open::AtOnce,
-            sighting: String::new(),
         });
     }
     // The reports are queued in memory before this row is written; a failed write files them again next time.

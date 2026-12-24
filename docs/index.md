@@ -28,7 +28,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Live model-call context](context-assembly.md) | What goes into each model call: placement, per-step guidance (with the requester's local time), task list in context, provider projection, dedup | living |
 | [Controlled V3 builds and source ownership](controlled-build-scheduler.md) | Build scheduler actions and policy, including the 12-21 lock, check-reuse and pressure settings | runbook |
 | [Desktop and Android app](desktop-app.md) | Desktop app packaging and bridges | spec |
-| [Background issue diagnostics and toast recovery](diagnostics-background-issues.md) | Background-issue capture. Live - the server routes and archive. Planned (issue #463) - the browser tracker this page describes, which is not in the current web pages. | planned |
+| [Diagnostics settings, and the retired background-issue reports](diagnostics-background-issues.md) | Diagnostics settings and package lifecycle, and why browser background-issue reports were removed (script-error reports replaced them). | current |
 | [Single-call first-message API](direct-messages.md) | Direct-message contract (limits, 409 reuse) | contract |
 | [dispatch_work: one row per piece of scheduler work](dispatch-work.md) | The per-account dispatch_work table (one plain row per piece of scheduler work, kept in the same transaction by triggers); release 1 writes and compares it; release 2 adds the read switch, off by default (the plain read still decides); removal of the old reads is planned | wip |
 | [Drop-in abilities and live publication](drop-in-abilities.md) | Plugin/ability package contract, publication lane | contract |

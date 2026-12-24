@@ -114,7 +114,9 @@ each built-in role (`operator`, `member`, `visitor`). The only values are `loade
 A capability level with no saved choice for an ability (and no `*`) uses the default for the
 first rung it names (the level, then the levels below it); an ability or role without a
 declared default is off, so a new ability stays off for existing agents until an owner
-enables it on a level. Base is always loaded. A level's saved choice lives in its
+enables it on a level. A connected service that is only listed (`readiness` pending or
+placeholder, no tool the app can run) can be switched off but not on: the save is refused with
+"not available yet". Base is always loaded. A level's saved choice lives in its
 `ability_exposure` and is capped by the saved choices of the levels above it, so an upper
 level can hold an ability off without rewriting the levels below. The Abilities page shows
 the resolved availability for the viewed level; turning an ability on or off saves that

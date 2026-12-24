@@ -211,6 +211,8 @@
     "arguments": {
       "section": "An object, never a string: {\"title\":\"...\"} starts a new section (title required, 3-120 characters); {\"id\":\"s2\"} changes an existing one. notes at most 1200 characters (decisions plus one Resume: line; rewrite, do not append). steps go beside section at the top level, not inside it.",
       "steps": "Top-level list beside section. Each step's status is one of open, pending, in_progress, blocked, done, cancelled; blocked and cancelled need an outcome.",
+      "docs": "A list of {\"path\",\"scope\",\"decision\",\"reason\"}; reason at most 200 characters.",
+      "set_aside": "A list of {\"request\":\"u3\",\"reason\"}; reason 3 to 200 characters.",
       "fold_focus": "At most 300 characters naming what the fold summary must keep."
     }
   }

@@ -412,11 +412,13 @@ mod tests {
     async fn guests_expire_after_their_last_chat_and_others_are_never_touched() {
         let (root, app) = crate::runtime_tests::fixture().await;
         app.store.set_registration_policy("open").unwrap();
-        let start = now();
+        let before = now();
         // The cookie lasts the onboarding agent's retention (the app default, 30 days).
         let (idle, cookie) = new_guest(&app).await;
         assert!(cookie.contains("Max-Age=2592000"), "{cookie}");
-        assert_eq!(due_at(&app, &idle).await, Some(start + DAY));
+        // The guest's own creation time: the clock may pass a second meanwhile (#575).
+        let start = due_at(&app, &idle).await.unwrap() - DAY;
+        assert!((before..=now()).contains(&start));
         let (active, _) = new_guest(&app).await;
         let (chatless, _) = new_guest(&app).await;
         let (upgraded, _) = new_guest(&app).await;

@@ -409,6 +409,26 @@ pub(crate) async fn level_set(
     let main_notes_before = levels
         .effective("operator")
         .is_ok_and(|level| level.ability_availability(crate::main_chat::ABILITY) != Exposure::Off);
+    // A listed service without working code can be switched off, not on (#531). Compared as
+    // resolved, so a `*` counts too. "On" is also a stored choice that an upper level holds off.
+    let on = |level: &CapabilityLevel, id: &str| level.ability_availability(id) != Exposure::Off;
+    let after = {
+        let mut probe = levels.clone();
+        probe.levels.insert(level.clone(), body.level.clone());
+        // A new level is not in the order yet: its own choices.
+        probe.effective(&level).unwrap_or(body.level.clone())
+    };
+    let stored = levels.levels.get(&level);
+    let before = levels.effective(&level).ok();
+    if let Some((_, name)) = app.abilities.not_yet_available().find(|(id, _)| {
+        on(&after, id)
+            && !stored.is_some_and(|level| on(level, id))
+            && !before.as_ref().is_some_and(|level| on(level, id))
+    }) {
+        return Err(bad(&format!(
+            "{name} is not available yet: WebAgent cannot use it, so it cannot be switched on"
+        )));
+    }
     let previous = levels
         .levels
         .get(&level)

@@ -2194,6 +2194,24 @@ async fn phase3_nondefault_agent_admin_routes_use_its_store_and_filter_denied_ab
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    // #629: a new agent without a model says so instead of failing.
+    crate::runtime_tests::admin_agent(&app, "agent-no-model").await;
+    let response = router(app.clone())
+        .oneshot(request(
+            "GET",
+            "/api/v3/agents/agent-no-model/model",
+            Value::Null,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"id":"agent-no-model","provider":null,"model":null})
+    );
     let response = router(app.clone())
         .oneshot(request(
             "PUT",

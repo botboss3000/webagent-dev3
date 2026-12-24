@@ -55,7 +55,6 @@ async fn handle(mut stream: UnixStream, pool: SqlitePool, settings: &Path) -> Re
                 Some("run") => c.categories.run,
                 Some("tool") => c.categories.tool,
                 Some("recovery") => c.categories.recovery,
-                Some("app_background") => c.background_issues.enabled,
                 Some("ui_trace") => c.ui_traces.enabled,
                 _ => false,
             };
@@ -162,7 +161,6 @@ async fn open(root: &Path) -> anyhow::Result<SqlitePool> {
   "CREATE INDEX IF NOT EXISTS diagnostics_ts ON diagnostics(ts)",
   "CREATE INDEX IF NOT EXISTS diagnostics_run ON diagnostics(run_id,id)",
   "CREATE INDEX IF NOT EXISTS diagnostics_session ON diagnostics(session_id,id)",
-  "CREATE UNIQUE INDEX IF NOT EXISTS diagnostics_background_event ON diagnostics(json_extract(payload,'$.issue_id'),json_extract(payload,'$.event')) WHERE category='app_background'",
   "CREATE TABLE IF NOT EXISTS context_snapshots(attempt_id TEXT PRIMARY KEY,ts INTEGER NOT NULL,expires_at INTEGER NOT NULL,session_id TEXT NOT NULL,run_id TEXT NOT NULL,bytes INTEGER NOT NULL,sealed BLOB NOT NULL)",
   "CREATE INDEX IF NOT EXISTS context_snapshots_age ON context_snapshots(ts)",
   "CREATE TABLE IF NOT EXISTS diagnostic_processes(role TEXT PRIMARY KEY,ts INTEGER NOT NULL,payload TEXT NOT NULL)",
@@ -228,14 +226,17 @@ mod tests {
         assert!(task.await.unwrap().is_err());
     }
 
-    async fn submit_background(pool: &SqlitePool, root: &Path, digest: &str, event: &str) -> bool {
+    async fn submit(pool: &SqlitePool, root: &Path, digest: &str) -> bool {
         let (mut client, server) = UnixStream::pair().unwrap();
         let p = pool.clone();
         let path = root.join("diagnostics.json");
         let task = tokio::spawn(async move { handle(server, p, &path).await });
-        let bytes=serde_json::to_vec(&serde_json::json!({"version":1,"operation":"event","event":{
-            "owner":"admin","category":"app_background","config_digest":digest,"issue_id":"retry-fixture","event":event
-        }})).unwrap();
+        let bytes = serde_json::to_vec(
+            &serde_json::json!({"version":1,"operation":"event","event":{
+                "owner":"admin","category":"provider","config_digest":digest
+            }}),
+        )
+        .unwrap();
         client.write_u32(bytes.len() as u32).await.unwrap();
         client.write_all(&bytes).await.unwrap();
         let accepted = task.await.unwrap().is_ok();
@@ -245,44 +246,28 @@ mod tests {
         accepted
     }
     #[tokio::test]
-    async fn background_protocol_is_retry_safe_and_visibility_independent() {
+    async fn a_stale_digest_or_a_switched_off_category_is_refused() {
         let root = tempfile::tempdir().unwrap();
         let pool = open(root.path()).await.unwrap();
         let mut c = config::Config::disabled();
         c.enabled = true;
-        c.background_issues.show_toasts = false;
         let path = root.path().join("diagnostics.json");
         std::fs::write(&path, serde_json::to_vec(&c).unwrap()).unwrap();
         let (_, digest) = config::Config::read(&path).unwrap();
-        for event in [
-            "issue_opened",
-            "issue_opened",
-            "issue_resolved",
-            "issue_resolved",
-        ] {
-            assert!(submit_background(&pool, root.path(), &digest, event).await);
+        assert!(submit(&pool, root.path(), &digest).await);
+        assert!(!submit(&pool, root.path(), "stale-digest").await);
+        for (enabled, provider) in [(false, true), (true, false)] {
+            c.enabled = enabled;
+            c.categories.provider = provider;
+            std::fs::write(&path, serde_json::to_vec(&c).unwrap()).unwrap();
+            let (_, digest) = config::Config::read(&path).unwrap();
+            assert!(!submit(&pool, root.path(), &digest).await);
         }
-        let count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM diagnostics WHERE category='app_background'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(count, 2);
-        assert!(!submit_background(&pool, root.path(), "stale-digest", "issue_opened").await);
-        c.enabled = false;
-        std::fs::write(&path, serde_json::to_vec(&c).unwrap()).unwrap();
-        let (_, digest) = config::Config::read(&path).unwrap();
-        assert!(!submit_background(&pool, root.path(), &digest, "issue_opened").await);
-        c.enabled = true;
-        c.background_issues.enabled = false;
-        std::fs::write(&path, serde_json::to_vec(&c).unwrap()).unwrap();
-        let (_, digest) = config::Config::read(&path).unwrap();
-        assert!(!submit_background(&pool, root.path(), &digest, "issue_opened").await);
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM diagnostics")
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(count, 2);
+        assert_eq!(count, 1);
     }
 
     #[tokio::test]
@@ -294,19 +279,19 @@ mod tests {
         config.enabled = true;
         std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
         let (_, first) = config::Config::read(&path).unwrap();
-        assert!(submit_background(&pool, root.path(), &first, "issue_opened").await);
-        config.background_issues.show_toasts = false;
+        assert!(submit(&pool, root.path(), &first).await);
+        config.assembly_successes = true;
         let next = path.with_extension("next");
         std::fs::write(&next, serde_json::to_vec(&config).unwrap()).unwrap();
         std::fs::rename(next, &path).unwrap();
         let (_, second) = config::Config::read(&path).unwrap();
         assert_ne!(first, second);
-        assert!(!submit_background(&pool, root.path(), &first, "issue_resolved").await);
-        assert!(submit_background(&pool, root.path(), &second, "issue_resolved").await);
+        assert!(!submit(&pool, root.path(), &first).await);
+        assert!(submit(&pool, root.path(), &second).await);
         std::fs::write(&path, b"{bad}").unwrap();
-        assert!(!submit_background(&pool, root.path(), &second, "issue_opened").await);
+        assert!(!submit(&pool, root.path(), &second).await);
         std::fs::remove_file(&path).unwrap();
-        assert!(!submit_background(&pool, root.path(), &second, "issue_opened").await);
+        assert!(!submit(&pool, root.path(), &second).await);
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM diagnostics")
             .fetch_one(&pool)
             .await

@@ -114,6 +114,38 @@ pub fn database_stop(run: &mut Value, error: &anyhow::Error, status: &str) -> bo
     true
 }
 
+/// Why a model counted as unavailable, for the filed issue: one fixed phrase per cause, never the
+/// failure's own text, so different causes get separate entries (#498).
+fn unavailable_reason(failure: Option<&provider::ProviderFailure>) -> &'static str {
+    let Some(failure) = failure else {
+        return "";
+    };
+    if failure.offline {
+        return "no bridge client online";
+    }
+    let text = failure.to_string();
+    for (start, reason) in [
+        (
+            "No bridge client for this model can fork",
+            "no bridge client can fork",
+        ),
+        ("No sandboxed bridge client", "no sandboxed bridge client"),
+        ("Bridge is unavailable here", "no bridge in this process"),
+        (
+            "Selected model is unavailable",
+            "model refused for this account",
+        ),
+    ] {
+        if text.starts_with(start) {
+            return reason;
+        }
+    }
+    match failure.http_status {
+        Some(404) => "model not found",
+        _ => "another reason",
+    }
+}
+
 pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     use model_selection::{FailoverState, FailureKind, NextAction};
     // Not the model's failure. Whether the call had been sent is unknown here, so no retry.
@@ -164,6 +196,10 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
             webagent_issue_reporting::system::report_provider(
                 &failed_provider,
                 filed,
+                match kind {
+                    FailureKind::ModelUnavailable => unavailable_reason(failure),
+                    _ => "",
+                },
                 run["id"].as_str().unwrap_or(""),
                 crate::now(),
                 owner,

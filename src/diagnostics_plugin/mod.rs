@@ -7,7 +7,6 @@ use webagent_diagnostics::{self as package, Recorder};
 // The recorder keeps an owned store only inside a captured snapshot (`DiagStore`); every other
 // call reads through the caller's borrowed store (`DiagRef`), so no call makes a copy.
 static RECORDER: OnceLock<Recorder<DiagStore>> = OnceLock::new();
-mod background;
 #[cfg(test)]
 mod tests;
 mod ui_trace;
@@ -238,8 +237,8 @@ pub(crate) fn router() -> Router<crate::App> {
         .route("/admin/diagnostics/issues", get(issues))
         .layer(axum::middleware::map_response(no_store))
 }
-pub(crate) fn background_router() -> Router<crate::App> {
-    background::router().merge(ui_trace::router())
+pub(crate) fn ui_trace_router() -> Router<crate::App> {
+    ui_trace::router()
 }
 fn scope(store: &Store) -> bool {
     package::scope(&DiagRef(store))
@@ -254,7 +253,7 @@ use package::bridge;
 use package::config;
 #[cfg(test)]
 use package::test_support::{
-    assembled_instructions, event_allowed, insert_snapshot, measure, open, permits, prune, seed,
+    assembled_instructions, event_allowed, insert_snapshot, measure, open, prune, seed,
     snapshot_allowed, Capture, Config, Settings,
 };
 #[cfg(test)]

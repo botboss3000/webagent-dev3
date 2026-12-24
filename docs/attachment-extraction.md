@@ -49,7 +49,7 @@ are never used.
   (how Office stores a password-protected file) is `encrypted`; an .xls is OLE by design and is read.
 - XML: DTDs and custom entities are never expanded; only the five predefined entities and character references.
 - PDF: every FlateDecode stream (the filter as one name or in an array), except pictures, is inflated once with a 32 MiB per-stream and 100 MiB total cap before text is
-  read; at most 1,000 pages. The memory limit is the backstop for anything else.
+  read; at most 1,000 pages. Text drawn with the `'` and `"` operators is read like `Tj` text, one line each. The memory limit is the backstop for anything else.
 - Spreadsheets: at most 200,000 cells.
 - Output: 2 MiB, cut with `[truncated]`.
 

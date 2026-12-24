@@ -426,6 +426,7 @@ impl<
             let member = crate::partition::own().unwrap_or_default();
             let heartbeat = tokio::spawn(webagent_issue_reporting::system::system_task(
                 async move {
+                    let mut last_beat = tokio::time::Instant::now();
                     loop {
                         if heartbeat_app.stop.is_cancelled() {
                             break;
@@ -437,7 +438,7 @@ impl<
                         ))
                         .await
                         {
-                            Ok(true) => {}
+                            Ok(true) => last_beat = tokio::time::Instant::now(),
                             // A loop started with another count is alive: stop serving at once so
                             // no account is served by two loops; the supervisor restarts this one
                             // and the fence holds it until the count agrees.
@@ -449,6 +450,10 @@ impl<
                                 );
                                 heartbeat_app.stop.cancel();
                                 break;
+                            }
+                            // This loop still counts as live; the next beat comes in two seconds.
+                            Err(error) if beat_in_time(last_beat.elapsed()) => {
+                                tracing::warn!("Loop heartbeat late: {error}");
                             }
                             Err(error) => tracing::error!("Loop heartbeat failed: {error}"),
                         }
@@ -1781,6 +1786,13 @@ fn note_interrupt(run: &mut Value, error: &str) -> bool {
         ));
     }
     true
+}
+
+/// Whether a loop whose last written heartbeat is `since` old still counts as live
+/// ([`crate::repository::MEMBER_FRESH_SECONDS`]), so a write refused by a busy database is only
+/// late (#515, #620).
+fn beat_in_time(since: Duration) -> bool {
+    since.as_secs() < crate::repository::MEMBER_FRESH_SECONDS.unsigned_abs()
 }
 
 /// How long after its last successful renewal a run survives failed renewals. The lease

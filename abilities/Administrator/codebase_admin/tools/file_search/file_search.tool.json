@@ -9,7 +9,7 @@
       },
       "query": {
         "type": "string",
-        "maxLength": 200
+        "maxLength": 500
       },
       "find": {
         "type": "boolean"
@@ -56,7 +56,7 @@
   "hints": {
     "arguments": {
       "path": "A file or folder to search: source-relative (crates/modules/worker/src) or in this session's workspace; omit to search from the root. A path that does not exist is refused with what its nearest existing folder contains. Other container paths, including runtime data, are refused.",
-      "query": "The text to find, at most 200 characters (120 for a broker draft): literal and case-sensitive unless regex is true, except that on published source a query containing | is always a regex. With find: true, a plain-language question. Only comments_only on one file may omit it.",
+      "query": "The text to find, at most 500 characters: literal and case-sensitive unless regex is true, except that on published source a query containing | is always a regex. With find: true, a plain-language question. Only comments_only on one file may omit it.",
       "find": "true or false. true treats query as a plain-language question and returns the best-matching named blocks with line ranges; no regex or comments_only; published source only, so omit broker_id.",
       "regex": "true or false. Regex syntax is ripgrep (Rust regex), case-sensitive and matched one line at a time: . * + ? {n,m} [a-z] [^x] ^ $ \\b \\d \\s \\w (a|b); start with (?i) to ignore case; put \\ before ( ) [ ] { } . * + ? ^ $ | \\ to match them literally; \\\" and \\/ are accepted as plain \" and /; no look-around or backreferences. Works on published source and on a broker draft (a draft search stops after 10 seconds; narrow path or simplify the pattern if it does).",
       "file_glob": "Searches only files whose name or path matches: * ? [seq] [!seq], case-sensitive, where * also crosses /, for example *.rs or crates/*/src/*.rs; a path pattern may also be relative to path, and dir/**/*.rs includes files directly in dir; {a,b} braces are expanded (one pattern per alternative), on published source with a warning. Works on published source and on a broker draft (at most 200 characters there).",

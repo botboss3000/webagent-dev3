@@ -1747,6 +1747,8 @@ const READ_MAX_LINES: i64 = 200;
 const MAX_ALTERNATIVES: usize = 64;
 /// Characters one glob holds: a search filter, and a file_list pattern naming several files.
 const MAX_GLOB: usize = 200;
+/// Characters one search query holds (#583).
+const MAX_QUERY: usize = 500;
 const MAX_LIST_PATTERN: usize = 1000;
 
 /// Expands `{a,b}` braces in a glob into one pattern per alternative. It stops one past
@@ -2510,7 +2512,9 @@ fn search(
     let text = |key: &str| match args.get(key) {
         None | Some(Value::Null) => Some(""),
         Some(value) => value.as_str().filter(|text| {
-            let most = if key == "file_glob" && args.get("names_only") == Some(&json!(true)) {
+            let most = if key == "query" {
+                MAX_QUERY
+            } else if args.get("names_only") == Some(&json!(true)) {
                 MAX_LIST_PATTERN
             } else {
                 MAX_GLOB
@@ -2557,8 +2561,9 @@ fn search(
             .filter(|key| text(key).is_none())
             .map(|key| match args.get(key) {
                 Some(Value::String(long)) => format!(
-                    "{key} is {} characters, at most 200 (search for fewer alternatives per call)",
-                    long.chars().count()
+                    "{key} is {} characters, at most {} (search for fewer alternatives per call)",
+                    long.chars().count(),
+                    if key == "query" { MAX_QUERY } else { MAX_GLOB }
                 ),
                 Some(other) => format!("{key} must be text, not {}", kind(other)),
                 None => format!("{key} must be text"),

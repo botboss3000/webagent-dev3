@@ -135,6 +135,27 @@ fn pdf_pages_are_marked() {
     );
 }
 
+/// #626: text drawn with the quote operators, one line each.
+#[test]
+fn pdf_quote_operators_are_text() {
+    let text = extract(
+        Kind::Pdf,
+        &pdf_with(b"BT /F1 12 Tf 14 TL 10 100 Td (First line) ' 1 2 (Second line) \" ET"),
+    )
+    .unwrap();
+    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(lines, ["[page 1]", "First line", "Second line"], "{text}");
+}
+
+/// Rewriting a page for its quote operators keeps the text after an inline image.
+#[test]
+fn pdf_text_after_an_inline_image_is_kept() {
+    let page = b"BT /F1 12 Tf (Before) ' ET BI /W 2 /H 1 /BPC 8 /CS /Gray ID \xff\xfe EI BT /F1 12 Tf (After) Tj ET";
+    let text = extract(Kind::Pdf, &pdf_with(page)).unwrap();
+    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(lines, ["[page 1]", "Before", "After"], "{text}");
+}
+
 #[test]
 fn scan_without_text_says_so() {
     assert_eq!(

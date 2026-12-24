@@ -32,6 +32,10 @@ pub struct Release {
     pub operation: String,
     pub phase: String,
     pub kind: String,
+    /// The broker task the job belongs to, when the row names it.
+    pub task: Option<String>,
+    /// Where the broker failed, `<ExceptionType> at <file>.py:<line>`, when it is known.
+    pub reason: Option<String>,
 }
 
 /// The parsed block; rows that do not fit the bounds are dropped.
@@ -57,6 +61,29 @@ fn label(value: &Value) -> Option<String> {
         t.len() <= 60
             && t.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    })
+}
+
+/// `<ExceptionType> at <file>.py:<line>` (build-service/README.md "Broker failures"); anything else
+/// is dropped.
+fn reason(value: &Value) -> Option<String> {
+    let word = |t: &str, extra: &str| {
+        (1..=60).contains(&t.len())
+            && t.chars()
+                .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+    };
+    text(value).filter(|t| {
+        let Some((kind, place)) = t.split_once(" at ") else {
+            return false;
+        };
+        let Some((file, line)) = place.split_once(".py:") else {
+            return false;
+        };
+        kind.starts_with(|c: char| c.is_ascii_uppercase())
+            && word(kind, "_")
+            && word(file, "_.-")
+            && (1..=6).contains(&line.len())
+            && line.bytes().all(|b| b.is_ascii_digit())
     })
 }
 
@@ -105,6 +132,12 @@ pub fn parse(value: &Value) -> Failures {
                 operation: label(&row["operation"])?,
                 phase: label(&row["phase"]).unwrap_or_else(|| "unknown".to_owned()),
                 kind: label(&row["kind"])?,
+                task: text(&row["task"]).filter(|t| {
+                    t.len() <= 80
+                        && t.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+                }),
+                reason: reason(&row["reason"]),
             })
         })
         .collect();
@@ -154,6 +187,8 @@ pub struct Item {
     pub place: String,
     pub cause: String,
     pub high: bool,
+    /// What this occurrence was (job, task, code line): kept with it, not part of the key.
+    pub meta: Value,
 }
 
 /// The items not filed before, and the memory to store after filing them. A read that answered ends a failed-read run.
@@ -192,6 +227,7 @@ pub fn decide(failures: &Failures, memory: &Memory) -> (Vec<Item>, Memory) {
                 kinds.join(", ")
             ),
             high: true,
+            meta: json!({}),
         });
         next.filed.push(id);
     }
@@ -201,12 +237,21 @@ pub fn decide(failures: &Failures, memory: &Memory) -> (Vec<Item>, Memory) {
             continue;
         }
         items.push(Item {
-            place: format!(
-                "broker release failed: {} at {}",
-                release.operation, release.phase
-            ),
+            // The fault without its line, which every broker release moves. In the place: the
+            // tracker masks a file name in a cause.
+            place: match release.reason.as_deref().and_then(|r| r.rsplit_once(':')) {
+                Some((fault, _line)) => format!(
+                    "broker release failed: {} at {}: {fault}",
+                    release.operation, release.phase
+                ),
+                None => format!(
+                    "broker release failed: {} at {}",
+                    release.operation, release.phase
+                ),
+            },
             cause: release.kind.clone(),
             high: false,
+            meta: json!({"job_id":release.job_id,"task_id":release.task,"reason":release.reason}),
         });
         next.filed.push(id);
     }
@@ -232,6 +277,7 @@ pub fn unanswered(memory: &Memory) -> (Option<Item>, Memory) {
                 CHECK_SECONDS / 60
             ),
             high: true,
+            meta: json!({}),
         };
         return (Some(item), next);
     }
@@ -277,6 +323,41 @@ mod tests {
         let restored = Memory::from_value(Some(&memory.to_value()));
         assert_eq!(restored, memory);
         assert!(decide(&failures, &restored).0.is_empty());
+    }
+
+    #[test]
+    fn a_release_is_keyed_by_what_failed_and_keeps_its_job() {
+        let row = |job: u8, reason: &str| {
+            json!({"job_id":format!("0d28dda7-0000-4000-8000-00000000000{job}"),"task":"some-task",
+                "operation":"build_deploy","phase":"failed","kind":"contract","reason":reason})
+        };
+        let failures = parse(&json!({"releases":[
+            row(1, "AdmissionTimeout at resources.py:433"),
+            row(2, "AdmissionTimeout at resources.py:440"),
+            row(3, "KeyError at host.py:12"),
+            row(4, "message with a secret at x"),
+        ]}));
+        let seeded = Memory {
+            seeded: true,
+            ..Memory::default()
+        };
+        let (items, _) = decide(&failures, &seeded);
+        assert_eq!(
+            items.iter().map(|i| i.place.as_str()).collect::<Vec<_>>(),
+            [
+                "broker release failed: build_deploy at failed: AdmissionTimeout at resources.py",
+                "broker release failed: build_deploy at failed: AdmissionTimeout at resources.py",
+                "broker release failed: build_deploy at failed: KeyError at host.py",
+                "broker release failed: build_deploy at failed",
+            ]
+        );
+        assert!(items.iter().all(|item| item.cause == "contract"));
+        assert_eq!(
+            items[1].meta,
+            json!({"job_id":"0d28dda7-0000-4000-8000-000000000002","task_id":"some-task",
+                "reason":"AdmissionTimeout at resources.py:440"})
+        );
+        assert!(items[3].meta["reason"].is_null());
     }
 
     #[test]

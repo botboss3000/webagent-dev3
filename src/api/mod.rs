@@ -392,7 +392,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/wiki/articles/{slug}/history", get(wiki::history))
         .route("/wiki/articles/{slug}/backlinks", get(wiki::backlinks))
         .route("/wiki/revisions/{id}", get(wiki::revision))
-        .merge(diagnostics::background_router())
+        .merge(diagnostics::ui_trace_router())
         .route(
             "/modules/{id}/assets/{asset}",
             get(crate::ui_pages::module_asset),

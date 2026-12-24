@@ -108,6 +108,8 @@ impl Watch {
         if starts_with_word(text, b"BEGIN") {
             *lock(&self.statements) = (0, Vec::new());
             self.since.store(now_ms().max(1), Ordering::Release);
+            // Two transactions can begin within one millisecond (#569).
+            self.reported.store(0, Ordering::Release);
         } else if starts_with_word(text, b"COMMIT")
             || starts_with_word(text, b"END")
             || (starts_with_word(text, b"ROLLBACK") && !starts_with_word(text, b"ROLLBACK TO"))
@@ -438,6 +440,20 @@ mod tests {
         );
         tx.commit().await.unwrap();
         assert!(mine(held(Duration::ZERO)).is_none());
+    }
+
+    /// #569: a transaction that begins in the same millisecond as the last one is a new one.
+    #[test]
+    fn a_new_transaction_is_never_taken_for_the_reported_one() {
+        let watch = Watch {
+            database: "same".into(),
+            since: AtomicU64::new(0),
+            reported: AtomicU64::new(5),
+            statements: Mutex::default(),
+            taken_by: Mutex::new(None),
+        };
+        watch.note(b"BEGIN");
+        assert_eq!(watch.reported.load(Ordering::Acquire), 0);
     }
 
     /// The backtrace `database`'s one connection keeps.

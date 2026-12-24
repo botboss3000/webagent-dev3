@@ -71,7 +71,7 @@ pub(crate) fn summary(
 }
 
 #[cfg(not(diagnostics_plugin))]
-pub(crate) fn background_router() -> axum::Router<crate::App> {
+pub(crate) fn ui_trace_router() -> axum::Router<crate::App> {
     axum::Router::new()
 }
 

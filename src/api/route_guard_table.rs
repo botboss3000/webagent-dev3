@@ -150,7 +150,6 @@ GET /api/v3/browser/sites
 GET /api/v3/builds/tasks/{task_id}
 GET /api/v3/config/settings
 GET /api/v3/core/webhooks/{id}/setup
-GET /api/v3/diagnostics/background/config
 GET /api/v3/diagnostics/ui-trace/config
 GET /api/v3/embed/challenges/{id}
 GET /api/v3/git-hosts/grants
@@ -310,7 +309,6 @@ POST /api/v3/config/propose
 POST /api/v3/core/vault/{sid}/{name}
 POST /api/v3/core/webhooks/{id}/token
 POST /api/v3/core/webhooks/{id}/token/show
-POST /api/v3/diagnostics/background/events
 POST /api/v3/diagnostics/script-errors
 POST /api/v3/diagnostics/ui-trace/events
 POST /api/v3/embed/authorize

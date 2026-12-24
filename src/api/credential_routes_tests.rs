@@ -92,12 +92,6 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         true,
     ),
     (
-        "src/diagnostics_plugin/background.rs",
-        "fn router()",
-        Some("/api/v3"),
-        true,
-    ),
-    (
         "crates/modules/chat/host/api/shared_chat.rs",
         "pub fn router()",
         Some("/api/v3"),

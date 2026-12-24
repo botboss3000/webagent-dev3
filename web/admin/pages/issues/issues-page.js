@@ -165,7 +165,7 @@ export async function mountIssues(host) {
       // Pointers, not copies: the facts name the call; the chat link opens only for someone
       // the chat's own permissions allow.
       const meta = item.meta || {};
-      const facts = ['tool', 'action', 'error_kind', 'task_id', 'broker_id', 'job_id', 'run_id', 'call_id']
+      const facts = ['tool', 'action', 'error_kind', 'task_id', 'broker_id', 'job_id', 'run_id', 'call_id', 'reason']
         .filter((key) => meta[key]).map((key) => key + '=' + meta[key]);
       if (meta.elapsed_ms != null) facts.push(Math.round(meta.elapsed_ms / 1000) + 's');
       const row = el('p', 'it-item', date(item.created_at) + ' · ' + (item.note || '') + (facts.length ? ' · ' + facts.join(' ') : '') + ' · ');

@@ -46,7 +46,11 @@ pub(crate) use webagent_app_state::admin_agent_view;
 pub(crate) async fn agent_model(State(app): State<App>, Path(id): Path<String>) -> Api {
     require_agent_operator(&app, &id).await?;
     let app = admin_agent_view(&app, &id).await?;
-    let mut value = app.selection().await?.value();
+    // A new agent has no model of its own yet: no fault (#629).
+    let mut value = match app.store.agent_model().await? {
+        stored if stored["model"] == "" => json!({"provider":null,"model":null}),
+        _ => app.selection().await?.value(),
+    };
     value["id"] = json!(id);
     Ok(Json(value))
 }

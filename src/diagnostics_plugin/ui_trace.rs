@@ -4,6 +4,10 @@ use super::*;
 use crate::store::StoreRootExt;
 use axum::{extract::DefaultBodyLimit, routing::post};
 use package::ui_trace::Trace;
+#[cfg(test)]
+use webagent_access_host_storage::AccessRepositoryStore;
+#[cfg(test)]
+use webagent_accounts_host::AccountsStore;
 async fn configuration(Extension(app): Extension<crate::App>) -> crate::Api {
     Ok(Json(package::ui_trace::configuration(
         RECORDER.get(),
@@ -65,11 +69,44 @@ mod tests {
             send(Some("fixture"), body.clone()).await.unwrap().status(),
             StatusCode::OK
         );
-        let mut invalid = body;
+        let mut invalid = body.clone();
         invalid["entries"][0]["kind"] = json!("typed_text");
         assert_eq!(
             send(Some("fixture"), invalid).await.unwrap().status(),
             StatusCode::BAD_REQUEST
         );
+        // Without a sign-in, and as another signed-in account.
+        let account = app
+            .store
+            .create_user_account("traceobserver", "fixture-only-password-hash")
+            .await
+            .unwrap();
+        let uid = account["user_id"].as_str().unwrap();
+        app.store
+            .update_account_access(uid, 1, crate::access::AccountStatus::Active, "free")
+            .await
+            .unwrap();
+        let foreign = app.store.account_by_id(uid).await.unwrap().unwrap();
+        let other = uuid::Uuid::new_v4().to_string();
+        app.store.put(&format!("auth:{}",crate::digest(&json!(other))),
+            &json!({"user_id":uid,"csrf":"fixture","expires":crate::now()+3600,"generation":foreign["generation"]})).await.unwrap();
+        for (cookie, status) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some(other), StatusCode::FORBIDDEN),
+        ] {
+            let mut r = Request::builder()
+                .method("POST")
+                .uri("/api/v3/diagnostics/ui-trace/events")
+                .header("content-type", "application/json")
+                .header("x-csrf-token", "fixture");
+            if let Some(cookie) = cookie {
+                r = r.header("cookie", format!("v3_session={cookie}"));
+            }
+            let response = crate::api::router(app.clone())
+                .oneshot(r.body(Body::from(body.to_string())).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+        }
     }
 }

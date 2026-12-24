@@ -1,5 +1,4 @@
 //! Optional Diagnostics recorder/server; no root App or Store dependency.
-pub mod background;
 pub mod bridge;
 pub mod config;
 mod recorder;
