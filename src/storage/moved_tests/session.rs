@@ -254,6 +254,116 @@ mod tests {
         assert_eq!(store.get("session:z").await.unwrap().unwrap()["id"], "z");
     }
 
+    /// The owners are read before the deletion takes its locks. A record written after that is
+    /// erased too, and so is a run that left the index, with its recovery input. A record that
+    /// can't be read stops the deletion instead of being left behind.
+    #[tokio::test]
+    async fn deletion_erases_records_written_after_the_owners_were_read() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        for sid in ["x", "other"] {
+            store
+                .put(&format!("session:{sid}"), &json!({"id":sid}))
+                .await
+                .unwrap();
+        }
+        for (key, value) in [
+            ("reply_attachments:early", json!({"session_id":"x"})),
+            ("reply_attachments:moved", json!({"session_id":"other"})),
+            ("reply_attachments:kept", json!({"session_id":"other"})),
+            ("run:undone", json!({"id":"undone","session_id":"x"})),
+            ("run:kept", json!({"id":"kept","session_id":"other"})),
+        ] {
+            store.put(key, &value).await.unwrap();
+        }
+        sqlx::query("DELETE FROM run_index WHERE id='undone'")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        for run in ["undone", "kept"] {
+            sqlx::query("INSERT INTO recovery_input(run_id,ordinal,item) VALUES(?,99,x'00')")
+                .bind(run)
+                .execute(&store.pool)
+                .await
+                .unwrap();
+        }
+        store
+            .lifecycle_session("x", &lifecycle("archive-x", 0), false)
+            .await
+            .unwrap();
+        store.record_missing_owners().await.unwrap();
+        let missing: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM docs WHERE key NOT IN (SELECT key FROM doc_owner)",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(missing, 0);
+        // Another chat's run is not read again: this one can't be, and the deletion goes on.
+        let mut connection = store.pool.acquire().await.unwrap();
+        sqlx::query("UPDATE docs SET value=x'00' WHERE key='run:kept'")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        webagent_storage::revisions::record_document_owners(
+            &mut connection,
+            "run:kept",
+            r#"{"s":["other"]}"#,
+        )
+        .await
+        .unwrap();
+        drop(connection);
+        // Written in between: a new record and one that now belongs to the chat.
+        for key in ["reply_attachments:late", "reply_attachments:moved"] {
+            store.put(key, &json!({"session_id":"x"})).await.unwrap();
+        }
+        // An unreadable record may be the chat's: nothing is deleted.
+        sqlx::query("INSERT INTO docs(key,value) VALUES('reply_attachments:broken',x'00')")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        store.record_missing_owners().await.unwrap();
+        assert!(store
+            .delete_session("x", &lifecycle("delete-broken", 1))
+            .await
+            .is_err());
+        assert!(store
+            .get("reply_attachments:early")
+            .await
+            .unwrap()
+            .is_some());
+        sqlx::query("DELETE FROM docs WHERE key='reply_attachments:broken'")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        for key in ["reply_attachments:late", "reply_attachments:moved"] {
+            store
+                .put(key, &json!({"session_id":"x","again":true}))
+                .await
+                .unwrap();
+        }
+        assert!(matches!(
+            store
+                .delete_session("x", &lifecycle("delete-x", 1))
+                .await
+                .unwrap(),
+            SessionPatchOutcome::Saved(_)
+        ));
+        let left: Vec<String> = sqlx::query_scalar(
+            "SELECT key FROM docs WHERE key LIKE 'reply_attachments:%' OR key LIKE 'run:%' ORDER BY key",
+        )
+        .fetch_all(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(left, ["reply_attachments:kept", "run:kept"]);
+        let inputs: Vec<String> =
+            sqlx::query_scalar("SELECT run_id FROM recovery_input WHERE ordinal=99")
+                .fetch_all(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(inputs, vec!["kept".to_owned()]);
+    }
+
     /// #599: deleting a chat of an account that has a chat deleted longer ago than the
     /// retention time ends (it used to wait for the lock it held itself), and that older
     /// chat's leftovers stay.

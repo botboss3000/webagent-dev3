@@ -219,6 +219,9 @@ impl webagent_agents::service::Effects for Bridge<'_> {
             let Some(caller) = existing_account(store, &account.user).await? else {
                 continue;
             };
+            if !account.sessions.is_empty() {
+                caller.record_missing_owners().await?;
+            }
             for sid in &account.sessions {
                 caller.delete_agent_session(sid).await?;
             }

@@ -8,6 +8,7 @@ pub use super::main_notes::MainNotesStoreExt;
 pub use super::naming::SessionNamingStoreExt;
 pub use super::session_messaging::SessionMessagingStoreExt;
 use super::*;
+use std::collections::HashSet;
 use webagent_files_host_storage::AttachmentStoreExt;
 
 pub use webagent_chat::session::with_session_metadata;
@@ -54,6 +55,9 @@ const SESSION_OWNED_RECEIPTS: [&str; 12] = [
     "receipt:session_mode",
     "administrator_receipt",
 ];
+
+/// Key prefix of the action ledger, whose records are no session's.
+const ACTION_LEDGER: &str = "action:";
 
 /// The ids that decide which session a document belongs to (as plain text, `doc_owner`):
 /// its `session_id`, `session.id`, `result.session.id` and `result.session_id`; its
@@ -183,6 +187,7 @@ pub trait ChatSessionStoreExt {
         sid: &str,
         body: &SessionLifecycle,
     ) -> Result<SessionPatchOutcome>;
+    async fn record_missing_owners(&self) -> Result<()>;
     async fn erase_sessions_idle_before(&self, before: i64) -> Result<u64>;
     async fn delete_agent_session(&self, sid: &str) -> Result<()>;
     async fn erase_session(
@@ -325,7 +330,7 @@ impl ChatSessionStoreExt for Store {
             return Ok(summaries);
         }
         let listed: Vec<&str> = summaries.iter().filter_map(|s| s["id"].as_str()).collect();
-        let with_content: std::collections::HashSet<String> = sqlx::query_scalar(
+        let with_content: HashSet<String> = sqlx::query_scalar(
             "SELECT DISTINCT session_id FROM chat WHERE role IN ('user','assistant')
             AND session_id IN (SELECT value FROM json_each(?))",
         )
@@ -981,6 +986,46 @@ impl ChatSessionStoreExt for Store {
         self.erase_session(sid, body, Erase::Archived).await
     }
 
+    /// Call it before a chat is deleted, without holding a lock: records the plain ownership ids
+    /// of every document that has none, so the deletion itself decrypts only what was written
+    /// since. One that can't be read stays without them: the deletion reads it again and fails.
+    async fn record_missing_owners(&self) -> Result<()> {
+        let mut connection = self.pool.acquire().await?;
+        let mut missing = webagent_storage::revisions::document_owners(&mut connection).await?;
+        drop(connection);
+        missing.retain(|(key, owners)| owners.is_none() && !key.starts_with(ACTION_LEDGER));
+        for keys in missing.chunks(50) {
+            let mut read = Vec::with_capacity(keys.len());
+            for (key, _) in keys {
+                let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+                    .bind(key)
+                    .fetch_optional(&self.pool)
+                    .await?;
+                let Some(raw) = raw else { continue };
+                match self.unseal(&raw) {
+                    Ok(value) => {
+                        read.push((key, raw, serde_json::to_string(&DocOwners::of(&value))?))
+                    }
+                    Err(error) => tracing::warn!(%error, %key, "A record's chat could not be read"),
+                }
+                // Decrypting is work for the processor: let other tasks run in between.
+                tokio::task::yield_now().await;
+            }
+            // Under the account's lock, as every chat write, so none that reads first fails
+            // on this commit; other writers get their turn between two of these.
+            let _guard = self.context_gate.write().await;
+            let mut tx = self.pool.begin().await?;
+            for (key, raw, owners) in &read {
+                webagent_storage::revisions::record_unchanged_document_owners(
+                    &mut tx, key, raw, owners,
+                )
+                .await?;
+            }
+            tx.commit().await?;
+        }
+        Ok(())
+    }
+
     /// Test-account retention: erases every session whose last message is older than
     /// `before` (Unix seconds), in any status, as an agent deletion would. Plain columns
     /// only decide which (no decryption). Returns how many were erased.
@@ -991,6 +1036,9 @@ impl ChatSessionStoreExt for Store {
         .bind(before)
         .fetch_all(&self.pool)
         .await?;
+        if !idle.is_empty() {
+            self.record_missing_owners().await?;
+        }
         let mut erased = 0;
         for sid in idle {
             if self.get(&format!("session:{sid}")).await?.is_some() {
@@ -1087,13 +1135,51 @@ impl ChatSessionStoreExt for Store {
                 .bind(sid)
                 .fetch_all(&mut *tx)
                 .await?;
+        let message_ids: Vec<String> =
+            sqlx::query_scalar("SELECT run_id FROM chat WHERE session_id=? AND role='user'")
+                .bind(sid)
+                .fetch_all(&mut *tx)
+                .await?;
+        // Explicit key namespaces plus sealed ownership; never substring-match an ID. The
+        // ownership ids of a document are kept in plain form (`doc_owner`), dropped by any later
+        // write of it. `record_missing_owners` read most of them before the caller took a lock,
+        // so only documents written since are decrypted here.
+        let mut documents = Vec::new();
+        for (candidate, stored) in webagent_storage::revisions::document_owners(&mut tx).await? {
+            // Action ledger records outlive their session: they document what was done.
+            if candidate == key || candidate.starts_with(ACTION_LEDGER) {
+                continue;
+            }
+            let owners = match stored.and_then(|text| serde_json::from_str::<DocOwners>(&text).ok())
+            {
+                Some(owners) => owners,
+                None => {
+                    let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+                        .bind(&candidate)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                    let owners = DocOwners::of(&self.unseal(&raw)?);
+                    webagent_storage::revisions::record_document_owners(
+                        &mut tx,
+                        &candidate,
+                        &serde_json::to_string(&owners)?,
+                    )
+                    .await?;
+                    owners
+                }
+            };
+            documents.push((candidate, owners));
+        }
         // Undo retains audited runs outside the active index. Delete their recovery data too.
-        let archived_runs = sqlx::query("SELECT value FROM docs WHERE substr(key,1,4)=?")
-            .bind("run:")
-            .fetch_all(&mut *tx)
-            .await?;
-        for row in archived_runs {
-            let record = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
+        for (candidate, owners) in &documents {
+            if !candidate.starts_with("run:") || !owners.sessions.iter().any(|owner| owner == sid) {
+                continue;
+            }
+            let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+                .bind(candidate)
+                .fetch_one(&mut *tx)
+                .await?;
+            let record = self.unseal(&raw)?;
             if record["session_id"] == sid {
                 if let Some(id) = record["id"].as_str() {
                     if !ids.iter().any(|known| known == id) {
@@ -1115,91 +1201,45 @@ impl ChatSessionStoreExt for Store {
                     .await?;
             }
         }
-        let message_ids: Vec<String> =
-            sqlx::query_scalar("SELECT run_id FROM chat WHERE session_id=? AND role='user'")
-                .bind(sid)
-                .fetch_all(&mut *tx)
-                .await?;
-        // Explicit key namespaces plus sealed ownership; never substring-match an ID. The
-        // ownership ids of a document are recorded in plain form (`doc_owner`) the first time
-        // a deletion decrypts it and dropped by any later write of it, so only documents
-        // written since the last deletion are decrypted here.
-        let rows = webagent_storage::revisions::document_owners(&mut tx).await?;
+        let run_ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let mut named: HashSet<String> = SESSION_OWNED_PREFIXES
+            .iter()
+            .map(|prefix| format!("{prefix}:{sid}"))
+            .collect();
+        for id in &message_ids {
+            named.insert(format!("message_attachments:{id}"));
+            named.insert(format!("message_meta:{id}"));
+        }
+        for id in &ids {
+            named
+                .extend(["message_meta", "run", "run_view"].map(|prefix| format!("{prefix}:{id}")));
+        }
+        let mut receipts: Vec<String> = SESSION_OWNED_RECEIPTS
+            .iter()
+            .map(|prefix| format!("{prefix}:{sid}:"))
+            .collect();
+        receipts.extend(ids.iter().map(|id| format!("receipt:run:{id}:")));
         let mut uncertain_effects = Vec::new();
         let mut removed = Vec::new();
         let mut upload_bytes = 0u64;
-        for (candidate, stored) in rows {
-            if candidate == key {
-                continue;
-            }
-            // Action ledger records outlive their session: they document what was done.
-            if candidate.starts_with("action:") {
-                continue;
-            }
-            let mut record = None;
-            let owners = match stored.and_then(|text| serde_json::from_str::<DocOwners>(&text).ok())
-            {
-                Some(owners) => owners,
-                None => {
-                    let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-                        .bind(&candidate)
-                        .fetch_one(&mut *tx)
-                        .await?;
-                    let value = self.unseal(&raw)?;
-                    let owners = DocOwners::of(&value);
-                    webagent_storage::revisions::record_document_owners(
-                        &mut tx,
-                        &candidate,
-                        &serde_json::to_string(&owners)?,
-                    )
-                    .await?;
-                    record = Some(value);
-                    owners
-                }
-            };
+        for (candidate, owners) in documents {
+            let of_run = |id: &Option<String>| id.as_deref().is_some_and(|id| run_ids.contains(id));
             let owned = owners.sessions.iter().any(|owner| owner == sid)
                 || (candidate.starts_with("receipt:session:")
                     && owners.result_id.as_deref() == Some(sid))
-                || SESSION_OWNED_PREFIXES
-                    .iter()
-                    .any(|prefix| candidate == format!("{prefix}:{sid}"))
-                || SESSION_OWNED_RECEIPTS
-                    .iter()
-                    .any(|prefix| candidate.starts_with(&format!("{prefix}:{sid}:")))
-                || message_ids.iter().any(|id| {
-                    candidate == format!("message_attachments:{id}")
-                        || candidate == format!("message_meta:{id}")
-                })
-                || ids
-                    .iter()
-                    .any(|id| candidate == format!("message_meta:{id}"))
-                || ["run", "run_view"]
-                    .iter()
-                    .any(|prefix| ids.iter().any(|id| candidate == format!("{prefix}:{id}")))
-                || ids
-                    .iter()
-                    .any(|id| candidate.starts_with(&format!("receipt:run:{id}:")))
-                || ids.iter().any(|id| {
-                    owners.result_run_id.as_deref() == Some(id.as_str())
-                        || (candidate.starts_with("receipt:")
-                            && owners.result_id.as_deref() == Some(id.as_str()))
-                });
-            let owned = owned
+                || named.contains(&candidate)
+                || receipts.iter().any(|prefix| candidate.starts_with(prefix))
+                || of_run(&owners.result_run_id)
+                || (candidate.starts_with("receipt:") && of_run(&owners.result_id))
                 || (candidate.starts_with("messaging_route:")
                     && owners.route_sessions.iter().any(|owner| owner == sid));
             if owned {
                 if candidate.starts_with("run:") || candidate.starts_with("attachment:") {
-                    let record = match record {
-                        Some(record) => record,
-                        None => {
-                            let raw: Vec<u8> =
-                                sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-                                    .bind(&candidate)
-                                    .fetch_one(&mut *tx)
-                                    .await?;
-                            self.unseal(&raw)?
-                        }
-                    };
+                    let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+                        .bind(&candidate)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                    let record = self.unseal(&raw)?;
                     if candidate.starts_with("run:") && record["uncertain"] == true {
                         uncertain_effects.push(json!({"run_id":record["id"],"pending":record["pending"],"batch":record["batch"]}));
                     }

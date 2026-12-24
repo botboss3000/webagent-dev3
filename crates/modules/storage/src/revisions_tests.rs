@@ -660,6 +660,26 @@ async fn document_owners_drop_with_any_write_of_the_document() {
         .all(|(_, o)| o.is_none()));
 }
 
+/// Owners read outside a write transaction are recorded only while the document still has the
+/// value they came from.
+#[tokio::test]
+async fn owners_of_a_document_changed_since_are_not_recorded() {
+    let root = tempfile::tempdir().unwrap();
+    let user = pool(root.path(), "user.db").await;
+    install_user(&user).await.unwrap();
+    run(&user, "INSERT INTO docs VALUES('a',x'01')").await;
+    let mut connection = user.acquire().await.unwrap();
+    run(&user, "UPDATE docs SET value=x'02' WHERE key='a'").await;
+    let old = record_unchanged_document_owners(&mut connection, "a", &[1], "{}").await;
+    assert!(!old.unwrap());
+    assert_eq!(document_owners(&mut connection).await.unwrap()[0].1, None);
+    let current = record_unchanged_document_owners(&mut connection, "a", &[2], "{}").await;
+    assert!(current.unwrap());
+    run(&user, "DELETE FROM docs WHERE key='a'").await;
+    let gone = record_unchanged_document_owners(&mut connection, "a", &[2], "{}").await;
+    assert!(!gone.unwrap());
+}
+
 /// B6: session facts are decrypted once per record counter; a write from another
 /// connection, a deletion or a missing counter reads that record again, and the time a
 /// record was first seen deleted is kept.

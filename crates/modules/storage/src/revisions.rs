@@ -19,7 +19,7 @@
 //!   input included, can be reused while it stands. `session_index`: plain session facts
 //!   (status, agent, parent, flags, times) kept beside the `record` counter they were read at.
 //!   `doc_owner`: the plain ownership ids of a document (which session or run it belongs to),
-//!   recorded by a session deletion that decrypted it; every write or delete of the document
+//!   recorded by a session deletion, most of them before it takes any lock; every write or delete of the document
 //!   removes the row in the writing statement, so a row exists only for an unchanged document.
 //! - User database: `run_changes`, one row per run whose view (`run_view:`) was written since
 //!   these triggers were installed; every write of the view deletes and re-inserts the run's
@@ -848,6 +848,26 @@ pub async fn record_document_owners(
     .execute(connection)
     .await?;
     Ok(())
+}
+
+/// As [`record_document_owners`], outside such a transaction: only while the document still has
+/// the `value` they were read from. Returns whether they were recorded.
+pub async fn record_unchanged_document_owners(
+    connection: &mut sqlx::SqliteConnection,
+    key: &str,
+    value: &[u8],
+    owners: &str,
+) -> anyhow::Result<bool> {
+    let recorded = sqlx::query(
+        "INSERT INTO doc_owner(key,owners) SELECT key,? FROM docs WHERE key=? AND value=?
+         ON CONFLICT(key) DO UPDATE SET owners=excluded.owners",
+    )
+    .bind(owners)
+    .bind(key)
+    .bind(value)
+    .execute(connection)
+    .await?;
+    Ok(recorded.rows_affected() != 0)
 }
 
 /// Whether `user` is a shared participant of session `sid` (`shared_participants`, application

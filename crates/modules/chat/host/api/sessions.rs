@@ -1410,6 +1410,8 @@ async fn delete_one(app: App, id: String, body: crate::store::session::SessionLi
         }
         crate::api::voice::drop_dictation(&app, &id).await;
         crate::phase3_api::stop_session_runs(&app, &id).await?;
+        // The slow part of finding the chat's records, before the gate.
+        app.store.record_missing_owners().await?;
     }
     // The gate is held only for the deletion, which checks again that the chat is archived and
     // unchanged: what surrounds it can wait seconds for the tool worker (#644).
