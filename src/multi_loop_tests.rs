@@ -6,8 +6,8 @@
 //! ([`loop_child_process`]), with the same code the loop container runs. A debug-build hook
 //! (`V3_TEST_LOOP_FILTER_OFF`) lets two loops visit the same accounts, so the claim, lease and
 //! recovery fences are shown to keep every run executing once even when the partition fails.
-use crate::model_selection::ModelSelectionStoreExt;
 use super::*;
+use crate::model_selection::ModelSelectionStoreExt;
 use crate::runtime_tests::{conversation, fixture};
 use crate::store::StoreRootExt;
 use std::path::{Path as FsPath, PathBuf};
@@ -558,4 +558,89 @@ async fn the_servers_run_ceiling_and_reserved_slot_hold_across_two_loops() {
     }
     assert_eq!(served_by(app.clone(), admin_run.clone()).await, 0);
     assert!(eventually(PATIENCE, || async { going().await == 0 }).await);
+}
+
+/// QUEUE-LEVELS: each loop process starts its own queued runs in the order of their level, read
+/// from the shared slot table (Administrator, Plus, Free, guest-owned), whatever order they
+/// arrived in. One place on the server (ceiling 1), held by a long run while three runs from
+/// three people queue on each loop; their levels are set in reverse of their arrival.
+#[tokio::test]
+#[ignore = "starts real loop processes; run on its own: cargo test --bin webagent-v3 multi_loop -- --ignored"]
+async fn each_loop_starts_its_queued_runs_in_level_order() {
+    let _serial = PROCESSES.lock().await;
+    let (root, app) = fixture().await;
+    scripted_model(&app).await;
+    let code = checkout_with_ceiling(root.path(), 1, 0);
+    let policy = app.store.access_repository().access_policy_path();
+    std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
+    std::fs::copy(code.join("config/access/policy.json"), policy).unwrap();
+    let _loops = start_loops(&app, root.path(), &code, 2, false).await;
+    assert!(eventually(PATIENCE, || async { ready(&app).await == Some(2) }).await);
+    let holder = account_on(&app, 0, "holder").await;
+    let held = message(&holder, "THINK 8000\nREPLY done").await;
+    assert!(
+        eventually(PATIENCE, || async {
+            status(&holder, &held).await == "running"
+        })
+        .await,
+        "the long run holds the one place"
+    );
+    // Per loop: arrivals first, second, third get levels 2, 1, 0, so the expected start order
+    // is third, second, first. The queued people are administrators: on one agent the built-in
+    // per-agent cap would otherwise admit them in arrival order (in use, every run on one agent
+    // has the same level, its owner's), so here only the level and the one place decide.
+    let mut queued = Vec::new();
+    for index in 0..2 {
+        for (name, level) in [("first", 2), ("second", 1), ("third", 0)] {
+            let user = account_on(&app, index, &format!("{name}{index}-")).await;
+            app.store
+                .update_account_access(
+                    user.store.current_user_id(),
+                    2,
+                    crate::access::AccountStatus::Active,
+                    "administrator",
+                )
+                .await
+                .unwrap();
+            let run = message(&user, "THINK 1500\nREPLY done").await;
+            sqlx::query("UPDATE requester_run_slots SET queue_level=? WHERE run_id=?")
+                .bind(level)
+                .bind(&run)
+                .execute(&app.store.app_pool)
+                .await
+                .unwrap();
+            queued.push((index, level, user, run));
+        }
+    }
+    assert_eq!(
+        status(&holder, &held).await,
+        "running",
+        "every run queued while the place was held"
+    );
+    // Note when each run leaves the queue, until all are done.
+    let mut started: Vec<Option<Instant>> = vec![None; queued.len()];
+    let begin = Instant::now();
+    while begin.elapsed() < PATIENCE && started.iter().any(Option::is_none) {
+        for (slot, (_, _, user, run)) in started.iter_mut().zip(&queued) {
+            if slot.is_none() && status(user, run).await != "queued" {
+                *slot = Some(Instant::now());
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(started.iter().all(Option::is_some), "every run started");
+    for index in 0..2 {
+        let mut mine: Vec<(Instant, i64)> = queued
+            .iter()
+            .zip(&started)
+            .filter(|((loop_index, _, _, _), _)| *loop_index == index)
+            .map(|((_, level, _, _), at)| (at.unwrap(), *level))
+            .collect();
+        mine.sort();
+        assert_eq!(
+            mine.iter().map(|(_, level)| *level).collect::<Vec<_>>(),
+            [0, 1, 2],
+            "loop {index} starts its runs by level"
+        );
+    }
 }

@@ -6,6 +6,16 @@ import {createTranscriptRow,patchTranscriptRow} from '../elements/mini-transcrip
 import {isLive,PHASE} from '../controls/session-dropdown/row.js';
 // A queued run waits its turn (the agent's people or runs at once are in use); the reader is told it will start.
 const WAITING='Waiting for the agent - your reply will start soon';
+// Past this place the note says "more than" (the server sends one more than it), so the number never measures an owner's traffic.
+const LINE_SHOWN=20;
+/** English ordinal of a place: 1st, 2nd, 3rd, 4th, 11th-13th, 21st, 22nd... */
+export function ordinal(n){const tens=n%100,last=n%10;return n+(tens>=11&&tens<=13?'th':last===1?'st':last===2?'nd':last===3?'rd':'th');}
+/** The queued note for a place in the agent's people-at-once line (null: today's sentence). */
+export function queuedText(place){
+  if(!Number.isInteger(place)||place<1)return WAITING;
+  if(place>LINE_SHOWN)return 'More than '+LINE_SHOWN+' people are ahead of you - your reply will start soon';
+  return place===1?'You are next in line - your reply will start soon':'You are '+ordinal(place)+' in line - your reply will start soon';
+}
 // Mount the profile-positioned progress control; its activity details are read-only.
 export function mountComposerProgress({host,isAdmin}) {
   const wrap=document.createElement('div');wrap.className='chat-activity-wrapper';wrap.dataset.presentation='progress-note';
@@ -14,7 +24,7 @@ export function mountComposerProgress({host,isAdmin}) {
   const text=document.createElement('span');text.className='chat-activity-text';text.setAttribute('aria-live','polite');text.setAttribute('aria-atomic','true');
   const chevron=document.createElement('span');chevron.className='chat-activity-chevron';chevron.textContent='›';chevron.setAttribute('aria-hidden','true');bar.append(text,chevron);wrap.append(panel,bar);host.prepend(wrap);
   const css=document.createElement('link');css.rel='stylesheet';css.href=new URL('./composer-progress.css',import.meta.url).href;document.head.append(css);
-  let session='',run=null,label='',started=0,stop=null,events=[],disposed=false,optimistic='',generation=0,held=null,watched=null,retry=null;
+  let session='',run=null,label='',started=0,stop=null,events=[],disposed=false,optimistic='',generation=0,held=null,watched=null,retry=null,linePlace=null;
   // Close the details panel and remove expanded styling.
   function close(){panel.hidden=true;bar.setAttribute('aria-expanded','false');host.classList.remove('expanded');}
   // Toggle only when there are tool rows to display.
@@ -38,7 +48,7 @@ export function mountComposerProgress({host,isAdmin}) {
     // A held stop notice may carry extra lines (broker tasks still building).
     text.classList.toggle('multiline',!!held&&label.includes('\n'));
     // The waiting note wraps on a phone rather than losing its end to the ellipsis.
-    text.classList.toggle('wrap',label===WAITING);
+    text.classList.toggle('wrap',label===WAITING||label.startsWith('You are ')||label.startsWith('More than '));
     host.classList.toggle('thinking',!!run);
   }
   // Reset the elapsed-time origin only when the visible label changes.
@@ -73,10 +83,10 @@ export function mountComposerProgress({host,isAdmin}) {
     // Everyone else has no run log: a queued run carrying an error is waiting to retry its model call.
     const retrying=run?.status!=='queued'?'':retry?retry.phrase:last?.retry?(last.autoResume?'Recovering…':/database/.test(run.error||'')?'The app\'s database is busy; retrying…':'Retrying connection…'):/database/.test(run.error||'')?'The app\'s database is busy; retrying…':run.error?'The model is unreachable; retrying…':'';
     const compacting=compaction?compaction.events.length===1:run?.phase==='compacting';
-    setLabel(held?.label||optimistic||(run?(retrying||run.status!=='running'?retrying||(run.status==='queued'?WAITING:PHASE[run.status]):compacting?'Compacting…':pending?'Calling '+pending.events[0].payload.tool+'…':'Working…'):''));
+    setLabel(held?.label||optimistic||(run?(retrying||run.status!=='running'?retrying||(run.status==='queued'?queuedText(linePlace):PHASE[run.status]):compacting?'Compacting…':pending?'Calling '+pending.events[0].payload.tool+'…':'Working…'):''));
   }
   // Invalidate stale callbacks, stop the prior watch, and clear session-specific progress state.
-  function reset(id=''){++generation;stop?.();stop=null;watched=null;session=id;run=null;events=[];optimistic='';held=null;retry=null;panel.replaceChildren();close();setLabel('');}
+  function reset(id=''){++generation;stop?.();stop=null;watched=null;session=id;run=null;events=[];optimistic='';held=null;retry=null;linePlace=null;panel.replaceChildren();close();setLabel('');}
   // Start a fresh session; private activity is watched only for an active run.
   function open(id){reset(id);setLabel('Assessing…');}
   // Watches only the active run's log (administrators only), so no earlier history is downloaded; stops when no run is active.
@@ -101,6 +111,8 @@ export function mountComposerProgress({host,isAdmin}) {
   // Tick the elapsed seconds only while a label is showing; a hidden control needs no repaint.
   const timer=setInterval(()=>{if(label)render();},1000);
   return {open,update,
+    // The reader's place in the agent's people-at-once line while their run waits there (null: none).
+    line(place){const next=Number.isInteger(place)&&place>0?place:null;if(next!==linePlace){linePlace=next;details();}},
     // Surface an optimistic action label until the next run update or reset.
     note(value){optimistic=value;setLabel(value);},reset,
     // Freeze progress on a stopped note until a run other than `runId` starts.

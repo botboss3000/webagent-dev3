@@ -2711,6 +2711,9 @@ impl<
                     args.get("invalid_arguments").is_some(),
                 )
             };
+            if run["pending"]["decision"] == "deny" {
+                tools::retry_guard::count_declined(&mut run);
+            }
             let result = match tools::retry_guard::declined(&run["pending"]) {
                 Some(result) if run["pending"]["decision"] == "deny" => result,
                 // The user's own denial is a decision, not friction (improvement_reports).
@@ -3779,27 +3782,19 @@ impl<
                 .await?;
                 // The run limits and the daily usage check are decided under the gate.
                 regain_or_restart!(app, Preparation);
-                // The requester's capability level sets the run limits (unset: no limit).
+                // The requester's capability level sets the run limits (unset: no limit), met
+                // with the agent owner's plan limits: the stricter of each applies.
                 let runtime = &access.capability_level.runtime;
                 let attempts = run["attempt"].as_u64().expect("run counters are numbers");
-                if let Some(turn_limit) = runtime.max_steps {
-                    if run["turns"].as_u64().expect("run counters are numbers")
-                        >= u64::from(turn_limit)
-                    {
-                        run["status"] = json!("paused");
-                        run["error"] =
-                            json!(format!("This run reached its limit of {turn_limit} steps"));
-                        app.save(&mut run).await?;
-                        return Ok(());
-                    }
-                }
-                if let Some(seconds) =
-                    crate::workflow::clock_exceeded(&mut run, runtime.max_run_seconds, crate::now())
-                {
+                if let Some(reason) = crate::workflow::run_limit_pause(
+                    &mut run,
+                    runtime,
+                    &access.run_limits_of_plan(),
+                    &access.owner_tier_id,
+                    crate::now(),
+                ) {
                     run["status"] = json!("paused");
-                    run["error"] = json!(format!(
-                        "This run reached its time limit of {seconds} seconds; continue it to start a new time budget"
-                    ));
+                    run["error"] = json!(reason);
                     app.save(&mut run).await?;
                     return Ok(());
                 }

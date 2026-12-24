@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/engine/src/runtime/policy.rs, crates/modules/engine/src/runtime/critical_guard.rs, crates/modules/actions/src/**
+covers: crates/modules/engine/src/runtime/policy.rs, crates/modules/engine/src/runtime/critical_guard.rs, crates/modules/actions/src/**, crates/modules/storage/src/tool_use.rs, crates/modules/chat/host/api/tool_use_totals.rs
 summary: Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design)
 ---
 
@@ -100,13 +100,38 @@ occurrences by the argument and rule rather than by the tool name.
 - *Old routes.* `remember_messaging_route` is still accepted but no longer offered. Existing
   messaging routes stay delivery checks for queued messages and are not converted.
 
-**Tool-use counters** (`tool_use` table in each user's store: agent, tool, calls, asked,
-saved, last used). A run counts in its own record (`_tool_use`): its model-issued calls, once
-per model turn (`count_model_calls` in `repository.rs`); approvals it asked for; and calls a
-saved approval let through (`runtime::policy::count_tool_use`). The save that first ends the
-run adds them in one statement. There is no statement per call or per model call, and a
-crashed run's counts are lost. `GET /agents/{id}/tool-use` returns the caller's own rows for
-the page's Tool use section.
+**Tool-use counters** (`crates/modules/storage/src/tool_use.rs`). Each user's store keeps a
+lifetime row per agent and tool (`tool_use`: the counters in `TOOL_USE_COUNTERS`, last used) and
+a row per day, agent and tool for the last 30 days (`tool_use_days`). A run counts in its own
+record (`_tool_use`): its model-issued calls, once per model turn (`count_model_calls` in
+`repository.rs`); approvals it asked for; calls a saved approval let through
+(`runtime::policy::count_tool_use`); and the repeat guard's events (section 5): `repeat_held`,
+`repeat_low` (a low-risk repeat ran), `repeat_asked`, `repeat_approved`, and from the denial
+path `repeat_declined` or `repeat_expired` (`count_declined` in `tools/retry_guard.rs`; any other
+denial counts nothing). The save that first ends the run adds them to both rows and drops
+day rows older than 30 days (`add_run`), inside the run-end transaction. There is no
+statement per call or per model call, and a crashed run's counts are lost. Older stores get
+the repeat columns added with zeros when they open.
+
+`GET /agents/{id}/tool-use` returns the caller's own lifetime rows, each with `repeats`
+(`held`, `low`, `asked`, `approved`, `declined`, `expired`), for the page's Tool use section
+and the Abilities page's Advanced policies. For an administrator it also returns `all_users`:
+per window (`"7"`, `"30"`: the whole UTC days before today; today is left out) and tool, every
+user's counters summed plus `people`, the number of accounts, and `updated_at`, when the last
+pass finished. Those come from `tool_use_people` in the application database, which the API
+fills hourly (`crates/modules/chat/host/api/tool_use_totals.rs`): it copies the day rows of each
+account whose database changed since its last pass (`changed_user_ids`), so the read never
+opens an account's database. The wait counts from the last recorded pass, not from the API's
+start, so frequent releases do not hold it back: a due pass runs 5 minutes after a start. An
+account that cannot be read is logged and tried again at the next pass; the pass still records
+its finish, with the number of such accounts (`failed_accounts`), so one damaged account does
+not freeze the totals.
+Privacy (`totals` and `shown` in `tool_use.rs`): a total shows only when the accounts in it
+other than the viewer's are none or at least three, so the viewer cannot subtract their own
+counts and see one or two other people's. The 7-day total is also hidden when one or two other
+accounts used the tool in the 30-day window's earlier days, which the difference of the two
+totals would show. Remaining limit: an administrator who compares the totals day by day can
+see one day's change; the counts carry no names, chats or arguments.
 
 ### When a settings or access change takes effect (decided 2026-12-11)
 
@@ -195,7 +220,13 @@ failed inside the tool stay an unknown outcome.
 accepted for an earlier action of the same tool that is recorded as failed; naming any other
 action is refused with its own message, and the `_action.id` stays unused.
 The Abilities page shows each write tool's repeat risk in its tool menu (Advanced
-policies); agent managers also see its agent hint and approval warning.
+policies); agent managers also see its agent hint and approval warning. For a low- or
+high-risk tool it also shows the viewer's own repeat counts and, for an administrator, every
+user's totals of the last 7 and 30 days (section 3, "Tool-use counters"). From 5 approved,
+declined or expired repeats on it adds one piece of advice, from every user's 30 days when
+shown, else the viewer's own counts: every repeat approved suggests Low risk may fit; more
+declined or expired than approved suggests a clearer hint (`repeatLines` in
+`web/pages/agent/abilities/ability-row-controls/advanced-policies.js`).
 The repeat guard (`repeat_guard`, writes default to high risk) holds or asks for an
 identical repeat within one run. "Identical" compares the tool name and its arguments
 after removing the runtime's reserved fields and canonicalizing a copy for identity only:

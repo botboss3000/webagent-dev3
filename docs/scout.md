@@ -1,7 +1,7 @@
 ---
 status: living
-covers: crates/modules/engine/src/runtime/scout.rs, crates/modules/engine/src/scout_stats.rs
-summary: Scout narrows a focused file_read, file_search, web_read, shell or build_work log result (and file_edit locate) to the matching lines using search, the Scout decision model and the Helper text model
+covers: crates/modules/engine/src/runtime/scout.rs, crates/modules/engine/src/scout_stats.rs, crates/modules/engine/src/scout_cache.rs
+summary: Scout narrows a focused file_read, file_search, web_read, shell or build_work log result (and file_edit locate) to the matching lines using search, the Scout decision model (with a second line-level pass, or a text model standing in) and the Helper text model
 ---
 
 # Scout
@@ -44,6 +44,18 @@ model calls: `crates/modules/engine/src/runtime/scout.rs`; hook: `Runtime::call`
    sections (most focus words first), each offered as its line range and label with 600
    characters of its text; a `local` model (Laya) gets only ranges and labels. 20 s limit. A
    pick under confidence 0.5 goes on to step 3.
+   - **Second pass** (`scout.refine_lines`, 12; `scout.refine_min_lines`, 24). When the pick is
+     a plain-text chunk (not a `file_read` block) of at least 24 lines, the same model gets one
+     more question, with its own 20 s limit, over 12-line pieces of that chunk, and the winning
+     piece is kept (`scout.refined_from` names the chunk). An error, a timeout or a pick under
+     the confidence bar keeps the whole chunk; a `local` model gets no second pass.
+   - **Text stand-in** (`scout.text_fallback`, on). When neither a Scout model nor a Decision
+     default resolves for the agent, its Helper text model (step 3's) gets the same sections
+     in one message and answers one line, `s<index>` and high, medium or low. Only `high`
+     naming an offered section counts (`picked_by: "text"`; like a Helper pick, a focused
+     `file_read`'s hint tells the agent to read the lines again before editing); anything else,
+     a timeout (20 s) or an error goes on to step 3. A decision model that exists but fails or is unsure still goes
+     to step 3, not here. Rules: `text_pick_prompt` and `text_pick_answer` in `tools::scout`.
 3. **Helper** (`ModelRole::Helper`, else the System default). One bounded lane call with the
    focus and up to 120,000 characters of numbered text; it answers JSON with a summary and at
    most 3 line ranges. Each range is checked against the source (inside it, cut to 200
@@ -70,9 +82,10 @@ refused: Scout narrows only foreground results.
 ## Result
 
 `output` holds the kept lines (several ranges are separated by `--- lines a-b ---`).
-`scout` holds `focus`, `kept_lines`, `total_lines`, `picked_by` (search, decision, helper or
-none), the `model` and `confidence` of a decision pick, a helper's `summary_unchecked`, and
-up to 60 `other_sections` by line range. A `file_read` result's `offset` and `limit` describe
+`scout` holds `focus`, `kept_lines`, `total_lines`, `picked_by` (search, decision, text, helper
+or none), `cached` for a remembered pick (Pick memory), `refined_from` after a second pass, the
+`model` (and a decision pick's `confidence`), a helper's `summary_unchecked`, and up to 60
+`other_sections` by line range. A `file_read` result's `offset` and `limit` describe
 the first kept range, so the agent can read neighbouring lines by offset.
 
 ## Hints toward `focus`
@@ -104,8 +117,33 @@ days are deleted by each day's first write. `GET /api/v3/admin/performance` adds
 (totals plus one row per tool and pick for the window), shown in the Performance tracker's
 Scout section.
 
+## Live settings
+
+The limits above (the decision model's confidence bar, 0.5; plain-text chunks, 60 lines; file
+windows, 120 lines; the Helper's 120,000 characters; the 20 s and 60 s model limits; the second
+pass's 12-line pieces and 24-line minimum; the text stand-in switch) and the pick memory's size and
+age are the `scout` section of `config/engine/loop-runtime.json`, read at each
+Scout call (`tools::scout::Limits`, descriptors `loop.scout.*` in All Settings). A missing section
+or a failed read keeps the defaults; a value out of range is refused when saved
+(`Limits::validate`). The section builders get the call's chunk and window sizes and the Helper its
+text size through `tools::scout::with_limits`, which sets them for one synchronous call only.
+
+## Pick memory
+
+Each loop process remembers recent model picks (`scout_cache`): the line ranges and how they were
+chosen, by who asked, the agent, the tool, the focus (case and spacing ignored), the SHA-256 of
+the exact text Scout splits, the settings that shape a pick (chunk and window sizes, the Helper's
+text size, the confidence bar, the second pass, the text stand-in) and the models that would pick
+now (`scout_cache::models`: the Scout model and the Helper's, each as entry, entry revision and
+upstream model, read from the agent's model catalog once per call). A repeated focused read of unchanged text uses the remembered ranges
+on the fresh text instead of asking a model; the result adds `scout.cached: true` and keeps the
+`picked_by` of the step that first made the pick (a Helper pick still says to read the lines again
+before editing), and the Performance tracker counts it as `cache`. Changed text, settings or models
+give another key and miss, so a pick is never applied to text it was not made on and an
+administrator's change of model takes effect at once. Free search picks
+and failed steps are not remembered. Settings: `scout.cache_entries` (256; 0 turns the memory off) and
+`scout.cache_minutes` (30). Memory only: nothing is written to disk, and a restart forgets it.
+
 ## Planned
 
 - Scout without `focus`, automatically above a size limit (roadmap).
-- A text model standing in when no decision model is assigned (roadmap).
-- Scout limits and the confidence bar as live settings.

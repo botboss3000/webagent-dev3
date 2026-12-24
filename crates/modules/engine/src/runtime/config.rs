@@ -389,6 +389,9 @@ pub struct Config<C: SchemaCatalog = UnboundSchemas> {
     /// A missing section takes the defaults (every diagnostic off).
     #[serde(default)]
     pub diagnostics: Diagnostics,
+    /// Scout's limits; a missing section takes the defaults (`docs/scout.md`, Live settings).
+    #[serde(default)]
+    pub scout: crate::tools::scout::Limits,
 }
 // Bootstrap only. Once present, the validated data file is the sole authority.
 impl<C: SchemaCatalog> Default for Config<C> {
@@ -434,6 +437,7 @@ impl<C: SchemaCatalog> Default for Config<C> {
             },
             revision_shadow: RevisionShadow::default(),
             diagnostics: Diagnostics::default(),
+            scout: crate::tools::scout::Limits::default(),
         }
     }
 }
@@ -465,6 +469,9 @@ impl<C: SchemaCatalog> Config<C> {
         }
         if !self.revision_shadow.valid() {
             bail!("Invalid revision shadow sampling");
+        }
+        if let Err(what) = self.scout.validate() {
+            bail!("Invalid Scout setting: {what}");
         }
         // MODEL-PROFILE-VALIDATION: reject invalid estimates before any provider call.
         for (key, p) in &self.context.model_profiles {

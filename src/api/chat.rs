@@ -730,6 +730,10 @@ pub(crate) async fn command(
             run["error"] = Value::Null;
             run["attempt"] = json!(0);
             run["turns"] = json!(0);
+            // Continuing starts a new time budget as well as new steps (run limits).
+            if let Some(map) = run.as_object_mut() {
+                map.remove("clock_started");
+            }
             if run["pending"]["state"] == "executing" && !external {
                 run["pending"]["state"] = json!("requested");
             }

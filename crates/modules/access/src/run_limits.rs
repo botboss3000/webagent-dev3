@@ -131,6 +131,35 @@ impl RunLimits {
     }
 }
 
+/// QUEUE-LEVELS: where a queued run stands in the scheduler's line, by the plan of the agent's
+/// owner, along the account ladder (`tier_order`): 0 an administrator's own run on an
+/// administrator's agent, 1 a tier ranked above Free (Plus), 2 Free and anyone else's run on an
+/// administrator's agent (its visitors and members wait behind Plus, user decision 2026-12-23),
+/// 3 a tier below Free (a guest's) or an unknown one. `owner_tiers` is the owner's tier and every
+/// tier ranked below it (`LiveAccess::owner_tiers`); `administrator_caller` is whether the run's
+/// requester is an administrator. A run that has waited `free_max_wait_seconds` counts as
+/// [`PROMOTED_LEVEL`] (the scheduler's `queue_levels`).
+#[must_use]
+pub fn queue_level(owner_tier: &str, owner_tiers: &[String], administrator_caller: bool) -> i64 {
+    if owner_tier == crate::ADMINISTRATOR_TIER {
+        if administrator_caller {
+            0
+        } else {
+            2
+        }
+    } else if !owner_tiers.iter().any(|tier| tier == crate::FREE_TIER) {
+        3
+    } else if owner_tier == crate::FREE_TIER {
+        2
+    } else {
+        1
+    }
+}
+
+/// The level a Free or guest-owned run moves up to once it has waited `free_max_wait_seconds`:
+/// Plus's, behind Administrator, so nobody waits for ever.
+pub const PROMOTED_LEVEL: i64 = 1;
+
 /// Refuse a policy whose tier values ask for more runs at once than the server can hold
 /// (plus tier spec 8.2): every tier but Administrator's `max_active_runs` and owner limits'
 /// `runs_at_once` and `agent_users_at_once` must be at most `ceiling`, the loop's
@@ -191,6 +220,26 @@ pub fn daily_refusal(used: u64, turns: Option<u32>, whose: &str) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_levels_follow_the_owners_place_on_the_ladder() {
+        let tiers = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let ladder = ["administrator", "plus", "free", "anonymous"];
+        assert_eq!(queue_level("administrator", &tiers(&ladder), true), 0);
+        // Anyone else on an administrator's agent waits behind Plus, at Free's level.
+        assert_eq!(queue_level("administrator", &tiers(&ladder), false), 2);
+        assert_eq!(queue_level("plus", &tiers(&ladder[1..]), false), 1);
+        // An administrator on someone else's agent stands where that owner's plan puts it.
+        assert_eq!(queue_level("plus", &tiers(&ladder[1..]), true), 1);
+        assert_eq!(queue_level("free", &tiers(&ladder[2..]), false), 2);
+        assert_eq!(queue_level("anonymous", &tiers(&ladder[3..]), false), 3);
+        // A custom tier between Plus and Free is paid; an unknown one is last.
+        assert_eq!(
+            queue_level("team", &tiers(&["team", "free", "anonymous"]), false),
+            1
+        );
+        assert_eq!(queue_level("gone", &[], false), 3);
+    }
     use serde_json::json;
 
     #[test]
@@ -208,7 +257,9 @@ mod tests {
         .unwrap();
         // The retired per-agent caps still parse from an unsaved live file but set nothing.
         assert_eq!(
-            serde_json::to_value(set).unwrap().get("max_active_runs_per_agent"),
+            serde_json::to_value(set)
+                .unwrap()
+                .get("max_active_runs_per_agent"),
             None
         );
         assert_eq!(set.ordinary_ceiling(10), Some(8));

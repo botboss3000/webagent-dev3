@@ -140,6 +140,8 @@ pub(crate) mod storage_cleanup;
 #[path = "../../crates/modules/administration/host/api/supply_chain.rs"]
 pub(crate) mod supply_chain;
 mod system;
+#[path = "../../crates/modules/chat/host/api/tool_use_totals.rs"]
+pub(crate) mod tool_use_totals;
 pub(crate) use system::{release_memory_automatically, watch_memory};
 #[path = "../../crates/modules/chat/host/api/task_list.rs"]
 pub(crate) mod task_list;

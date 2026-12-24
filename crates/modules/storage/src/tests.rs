@@ -326,6 +326,17 @@ async fn pools_create_plane_schema_with_profile_permissions() {
     ] {
         assert!(columns.iter().any(|c| c == column));
     }
+    // The run-end counter statement writes every `TOOL_USE_COUNTERS` column.
+    let tool_use: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('tool_use')")
+            .fetch_all(&private)
+            .await
+            .unwrap();
+    for column in crate::tool_use::TOOL_USE_COUNTERS {
+        assert!(tool_use.iter().any(|c| c == column), "{column}");
+    }
+    assert!(app_tables.iter().any(|t| t == "tool_use_people"));
+    assert!(user_tables.iter().any(|t| t == "tool_use_days"));
     // Reopening an existing database is idempotent.
     drop(admin);
     pool::open_pool(&root.path().join("user_data/admin/admin.db"), true, true)

@@ -485,6 +485,105 @@ async fn snapshot_names_held_notices_the_chat_no_longer_has() {
     assert_eq!(body["removed_notices"], json!(many[..50]));
 }
 
+/// PEOPLE-LINE: of two readers of one shared chat who both ask (`line=1`), only the one whose own
+/// run waits in the agent's people line is told a place; the other gets none.
+#[tokio::test]
+async fn only_the_waiting_reader_of_a_shared_chat_is_told_their_place_in_line() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    // An agent of the administrator's that serves one person at once.
+    let agent = "agent-line";
+    let pool = crate::agent_storage::open_agent_pool(&app.store.root, agent)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES(?,?,'','openai_subscription','','active',?,1,1,1)")
+        .bind(agent)
+        .bind(agent)
+        .bind(app.store.seal(&json!({"owner_id":"admin","member_access":{"max_users_at_once":1}})).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    app.store.register_agent(agent, "admin").await.unwrap();
+    let mut readers = Vec::new();
+    for name in ["served", "waiting"] {
+        let account = app
+            .store
+            .create_user_account(name, "long-hash-placeholder")
+            .await
+            .unwrap();
+        let id = account["user_id"].as_str().unwrap().to_owned();
+        app.store
+            .update_account_access(&id, 1, crate::access::AccountStatus::Active, "free")
+            .await
+            .unwrap();
+        app.store
+            .set_agent_membership(&id, agent, crate::access::Relationship::Member, 0)
+            .await
+            .unwrap();
+        readers.push(id);
+    }
+    // "served" holds the one place (in another chat); "waiting" waits in this chat.
+    app.store.requester_slots_schema().await.unwrap();
+    for (sequence, (run, reader, session)) in [
+        ("run-served", &readers[0], "other-chat"),
+        ("run-waiting", &readers[1], sid.as_str()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query("INSERT INTO requester_run_slots(run_id,requester_id,owner_id,session_id,sequence,agent_id,admin,agent_owner) VALUES(?,?,'admin',?,?,?,0,'admin')")
+            .bind(run)
+            .bind(reader)
+            .bind(session)
+            .bind(sequence as i64 + 1)
+            .bind(agent)
+            .execute(&app.store.app_pool)
+            .await
+            .unwrap();
+    }
+    let read = |reader: &str| {
+        let mut caller = app.clone();
+        caller.chat_actor = Some(reader.into());
+        caller.chat_access = Some(crate::shared_chat::SessionAccess {
+            actor_id: reader.into(),
+            owner_id: app.store.current_user_id().into(),
+            session_id: sid.clone(),
+            agent_id: "shared_default".into(),
+            kind: crate::shared_chat::AccessKind::Participant,
+        });
+        let sid = sid.clone();
+        async move {
+            let args = SnapshotArgs {
+                line: Some(1),
+                ..SnapshotArgs::default()
+            };
+            let Json(body) = snapshot_query(State(caller), Path(sid), Query(args))
+                .await
+                .unwrap();
+            body
+        }
+    };
+    assert_eq!(
+        read(&readers[1]).await["line_place"],
+        1,
+        "the waiting reader is next"
+    );
+    assert!(
+        read(&readers[0]).await.get("line_place").is_none(),
+        "the other reader of the same chat is told nothing"
+    );
+    // Without asking, nobody is told.
+    let Json(body) = snapshot_query(
+        State(app.clone()),
+        Path(sid.clone()),
+        Query(SnapshotArgs::default()),
+    )
+    .await
+    .unwrap();
+    assert!(body.get("line_place").is_none());
+}
+
 async fn read_json(app: &App, path: &str, cookie: Option<&str>) -> (StatusCode, Value) {
     let mut builder = Request::builder().uri(path);
     if let Some(cookie) = cookie {

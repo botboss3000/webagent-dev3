@@ -1012,6 +1012,11 @@ async fn prepare_message_inner_body(
     }
     // The run status call summarises against this request, not the hydrated input's last item.
     run["request_text"] = json!(text);
+    // PEOPLE-LINE: a run a website page event started does not make its person count in the
+    // agent's people line (requester_quota `page_event`); judged here, on the kept text.
+    if webagent_chat::is_page_event(text) {
+        run["page_event"] = json!(true);
+    }
     if body["compaction_only"] == true {
         run["compaction_only"] = json!(true);
     }

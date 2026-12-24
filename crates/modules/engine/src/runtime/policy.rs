@@ -510,9 +510,10 @@ pub fn approve_by_saved(run: &mut Value, pending: &mut Value, entry: &Value) {
     count_tool_use(run, pending["name"].as_str().unwrap_or(""), "saved");
 }
 
-/// Count an approval the run asked for (`asked`) or a saved approval it used (`saved`) for
-/// `tool`. The run's first terminal save adds these, with its tool calls, to the owner's
-/// tool-use counters (`Repository::save_run`).
+/// Count an approval the run asked for (`asked`), a saved approval it used (`saved`) or a
+/// repeat-guard event (`repeat_*`, from `tools::retry_guard`) for `tool`. The run's first
+/// terminal save adds these, with its tool calls, to the owner's tool-use counters
+/// (`Repository::save_run`; columns in `webagent_storage::tool_use::TOOL_USE_COUNTERS`).
 pub fn count_tool_use(run: &mut Value, tool: &str, field: &str) {
     if tool.is_empty() {
         return;

@@ -152,6 +152,7 @@ async fn saved_approval_lets_matching_calls_run_without_asking() {
     assert_eq!(
         counted,
         vec![json!({"tool":"get_time","calls":4,"asked":1,"saved":3,
+            "repeats":{"held":0,"low":0,"asked":0,"approved":0,"declined":0,"expired":0},
             "last_used_at":counted[0]["last_used_at"]})]
     );
     assert!(counted[0]["last_used_at"].as_i64().unwrap() > 0);

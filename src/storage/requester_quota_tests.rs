@@ -710,6 +710,150 @@ mod tests {
         assert!(ready(&p3, &r3).await);
     }
 
+    /// PEOPLE-LINE: a waiting person is told their own place in the agent's people-at-once line
+    /// (1 is next), from the same count the claim uses; someone being served, the owner, and a
+    /// chat with no held slot get none, and places count down as the line moves.
+    #[tokio::test]
+    async fn a_waiting_person_is_told_their_place_in_the_people_line() {
+        let (_root, store) = opened().await;
+        let accounts = free_accounts(&store, &["owner", "p1", "p2", "p3"]).await;
+        let agent = owned_agent(&store, &accounts[0], None, json!({"max_users_at_once":1})).await;
+        join(&store, &accounts[1..], &agent).await;
+        let id = |i: usize| accounts[i].current_user_id().to_owned();
+        let mut runs = Vec::new();
+        for (i, rid) in [(1, "line-1"), (2, "line-2"), (3, "line-3")] {
+            let run = run_on(rid, &id(i), &agent);
+            accounts[i].put(&format!("run:{rid}"), &run).await.unwrap();
+            accounts[i].reserve_requester_run(&run).await.unwrap();
+            runs.push(run);
+        }
+        let place = |i: usize| {
+            let (store, actor) = (store.clone(), id(i));
+            async move { store.people_line_place("s", &actor).await.unwrap() }
+        };
+        assert_eq!(
+            (place(1).await, place(2).await, place(3).await),
+            (None, Some(1), Some(2)),
+            "p1 is served, p2 next, p3 second"
+        );
+        assert_eq!(
+            place(0).await,
+            None,
+            "the owner holds no slot here and is never in line"
+        );
+        // The claim agrees: only p1 may start.
+        assert!(accounts[1]
+            .requester_claim_ready_within(&runs[0], "loop-test", capacity(10))
+            .await
+            .unwrap());
+        assert!(!accounts[2]
+            .requester_claim_ready_within(&runs[1], "loop-test", capacity(10))
+            .await
+            .unwrap());
+        // p1 finishes: everyone moves up one place.
+        let mut done = runs[0].clone();
+        done["status"] = json!("completed");
+        accounts[1].put("run:line-1", &done).await.unwrap();
+        accounts[1].reconcile_requester_slots().await.unwrap();
+        assert_eq!((place(2).await, place(3).await), (None, Some(1)));
+        // An agent without a people limit shows no place.
+        let open_agent = owned_agent(&store, &accounts[3], None, json!({})).await;
+        let free = free_accounts(&store, &["solo"]).await;
+        join(&store, &free, &open_agent).await;
+        let solo = run_on("solo-1", free[0].current_user_id(), &open_agent);
+        free[0].reserve_requester_run(&solo).await.unwrap();
+        assert_eq!(
+            store
+                .people_line_place("s", free[0].current_user_id())
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    /// PEOPLE-LINE (real visitors): a run a website page event started does not make its person
+    /// count in the people line, never overtakes a typed person admitted before it, and a person
+    /// runs at most one page-event run at a time on the agent; a typed "[Page event] " message is
+    /// marked the same way at admission and gets exactly this, nothing more.
+    #[tokio::test]
+    async fn page_event_runs_take_no_place_never_overtake_and_run_one_at_a_time() {
+        let (_root, store) = opened().await;
+        let accounts = free_accounts(&store, &["owner", "typed-a", "typed-b", "visitor"]).await;
+        let agent = owned_agent(&store, &accounts[0], None, json!({"max_users_at_once":1})).await;
+        join(&store, &accounts[1..], &agent).await;
+        let id = |i: usize| accounts[i].current_user_id().to_owned();
+        let queue = |i: usize, rid: &'static str, page_event: bool| {
+            let account = &accounts[i];
+            let mut run = run_on(rid, &id(i), &agent);
+            if page_event {
+                run["page_event"] = json!(true);
+            }
+            async move {
+                account.put(&format!("run:{rid}"), &run).await.unwrap();
+                account.reserve_requester_run(&run).await.unwrap();
+                run
+            }
+        };
+        let ready = |i: usize, run: &Value| {
+            let (store, run) = (accounts[i].clone(), run.clone());
+            async move {
+                store
+                    .requester_claim_ready_within(&run, "loop-test", capacity(10))
+                    .await
+                    .unwrap()
+            }
+        };
+        let done = |i: usize, run: &Value| {
+            let (store, mut run) = (accounts[i].clone(), run.clone());
+            async move {
+                run["status"] = json!("completed");
+                let key = format!("run:{}", run["id"].as_str().unwrap());
+                store.put(&key, &run).await.unwrap();
+                store.reconcile_requester_slots().await.unwrap();
+            }
+        };
+        // A typed person is served; a page-event run of a visitor who never typed starts beside
+        // them (it takes no place) and is not counted as a person.
+        let a = queue(1, "typed-a-1", false).await;
+        assert!(ready(1, &a).await);
+        let p1 = queue(3, "page-1", true).await;
+        assert!(ready(3, &p1).await, "a page-event run takes no place");
+        let (_, people, _) = store.dashboard_counts(&agent, &id(0)).await.unwrap();
+        assert_eq!(
+            people, 1,
+            "only the typed person counts as a person at once"
+        );
+        // A second page-event run of the same visitor waits until the first ends.
+        let p2 = queue(3, "page-2", true).await;
+        assert!(!ready(3, &p2).await, "one page-event run at a time");
+        done(3, &p1).await;
+        assert!(ready(3, &p2).await);
+        done(3, &p2).await;
+        // A typed person admitted first is never overtaken: B waits behind A, and a later page
+        // event waits behind B, until A ends; then B starts and the page event after it.
+        let b = queue(2, "typed-b-1", false).await;
+        let p3 = queue(3, "page-3", true).await;
+        assert!(!ready(2, &b).await);
+        assert!(
+            !ready(3, &p3).await,
+            "a page event does not jump a waiting typed person"
+        );
+        assert_eq!(
+            store.people_line_place("s", &id(3)).await.unwrap(),
+            Some(1),
+            "the page-event run waits right behind B"
+        );
+        done(1, &a).await;
+        assert!(ready(2, &b).await);
+        assert!(ready(3, &p3).await);
+        // Once the visitor types, they count as a person like everyone else.
+        let typed = queue(3, "visitor-typed", false).await;
+        assert!(
+            !ready(3, &typed).await,
+            "B is served; the visitor now waits as a person"
+        );
+    }
+
     #[tokio::test]
     async fn an_administrators_run_starts_with_every_ordinary_slot_full() {
         let (_root, store) = opened().await;
@@ -1241,18 +1385,17 @@ mod tests {
             .requester_claim_ready_within(fifth_run, "loop-test", capacity(10))
             .await
             .unwrap());
-        // The paid owner's run is not held back, and it goes first in the scheduler's line.
+        // The paid owner's run is not held back. In the scheduler's line it stands at Plus's
+        // level, ahead of the Free accounts' runs on the administrator's default agent: anyone
+        // but an administrator waits there at Free's level (queue levels).
         assert!(accounts[6]
             .requester_claim_ready_within(&paid, "loop-test", capacity(10))
             .await
             .unwrap());
         let ids = ["free-0", "free-4", "paid-1"];
-        let first = webagent_engine::runtime::scheduler::first_in_line(&store.app_pool, &ids).await;
-        assert_eq!(
-            first,
-            std::collections::HashSet::from(["paid-1".to_owned()])
-        );
-        // Past its longest wait the Free run goes first too and is no longer held back.
+        let levels = webagent_engine::runtime::scheduler::queue_levels(&store.app_pool, &ids).await;
+        assert_eq!((levels["free-0"], levels["paid-1"]), (2, 1));
+        // Past its longest wait the Free run is no longer held back.
         sqlx::query("UPDATE requester_run_slots SET first_at=0 WHERE run_id='free-4'")
             .execute(&store.app_pool)
             .await
@@ -1261,8 +1404,81 @@ mod tests {
             .requester_claim_ready_within(fifth_run, "loop-test", capacity(10))
             .await
             .unwrap());
-        let first = webagent_engine::runtime::scheduler::first_in_line(&store.app_pool, &ids).await;
-        assert!(first.contains("free-4") && !first.contains("free-0"));
+    }
+
+    /// QUEUE-LEVELS: each run's level is its agent owner's plan when the slot was taken
+    /// (Administrator 0, Plus 1, Free 2, guest-owned 3; on an administrator's agent only an
+    /// administrator's own run is 0, anyone else's stands at Free's 2, behind Plus), and a run at
+    /// Free's level or below moves up to Plus's level past its longest wait, behind the
+    /// administrator's.
+    #[tokio::test]
+    async fn queue_levels_follow_the_agent_owners_plan_and_a_long_wait_moves_up_to_plus() {
+        let (_root, store) = opened().await;
+        owner_tiers(&store, json!({}), json!({}));
+        set_run_limits(
+            &store,
+            json!({"max_active_runs_per_agent":100,"free_max_wait_seconds":3600}),
+        );
+        let mut accounts = free_accounts(&store, &["plus", "free", "member"]).await;
+        set_tier(&store, &accounts[0], "plus").await;
+        // Only a visitor who is not signed in holds the anonymous tier: a real guest account,
+        // which may run only while registration is open.
+        let mut policy = store.read_access_policy().unwrap();
+        policy["registration"] = json!("open");
+        policy["revision"] = json!(policy["revision"].as_u64().unwrap_or(0) + 1);
+        store.write_access_policy(&policy).unwrap();
+        let guest = store.create_guest_account().await.unwrap();
+        let guest = store
+            .for_user(guest["user_id"].as_str().unwrap())
+            .await
+            .unwrap();
+        guest
+            .put(
+                "session:s",
+                &json!({"id":"s","agent_id":"shared_default","status":"active"}),
+            )
+            .await
+            .unwrap();
+        accounts.insert(2, guest);
+        // Each owner runs their own agent; the member runs the administrator's default agent.
+        for (account, rid) in accounts[..3].iter().zip(["plus-1", "free-1", "guest-1"]) {
+            let agent = owned_agent(&store, account, None, json!({})).await;
+            account
+                .reserve_requester_run(&run_on(rid, account.current_user_id(), &agent))
+                .await
+                .unwrap();
+        }
+        accounts[3]
+            .reserve_requester_run(&run_on(
+                "member-1",
+                accounts[3].current_user_id(),
+                "shared_default",
+            ))
+            .await
+            .unwrap();
+        store
+            .reserve_requester_run(&run_on(
+                "admin-1",
+                store.current_user_id(),
+                "shared_default",
+            ))
+            .await
+            .unwrap();
+        let ids = ["guest-1", "free-1", "member-1", "plus-1", "admin-1"];
+        let read = || webagent_engine::runtime::scheduler::queue_levels(&store.app_pool, &ids);
+        let levels = read().await;
+        assert_eq!(
+            ids.map(|id| levels[id]),
+            [3, 2, 2, 1, 0],
+            "guest-owned, Free, a member on the administrator's agent, Plus, the administrator"
+        );
+        // Past the longest wait: everyone stands with Plus, the administrator's own run ahead.
+        sqlx::query("UPDATE requester_run_slots SET first_at=0")
+            .execute(&store.app_pool)
+            .await
+            .unwrap();
+        let levels = read().await;
+        assert_eq!(ids.map(|id| levels[id]), [1, 1, 1, 1, 0]);
     }
 
     #[tokio::test]

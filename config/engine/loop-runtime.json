@@ -66,5 +66,18 @@
         "closing_status"
       ]
     }
+  },
+  "scout": {
+    "cache_entries": 256,
+    "cache_minutes": 30,
+    "chunk_lines": 60,
+    "decision_seconds": 20,
+    "helper_chars": 120000,
+    "helper_seconds": 60,
+    "min_confidence": 0.5,
+    "refine_lines": 12,
+    "refine_min_lines": 24,
+    "text_fallback": true,
+    "window_lines": 120
   }
 }

@@ -103,6 +103,9 @@ data]`. The chat draws it as a quiet "Page event: …" line, not a visitor bubbl
 from the website and its data is untrusted. Agent-written suggestion text (`text: agent`) still
 uses the template; it arrives in a later release.
 
+An auto-run's run does not make the visitor count in the agent's people at once until they type
+(and a visitor runs one page-event run at a time); `docs/person-limits.md`, People at once.
+
 ## The closed launcher after a run
 
 When a run finishes while the widget is closed, the widget page reads the session's flag and

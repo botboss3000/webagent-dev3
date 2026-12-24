@@ -524,6 +524,9 @@ pub(crate) struct SnapshotArgs {
     /// answer's `removed_notices` names those this chat no longer has (at most
     /// [`held_notices::HELD_NOTICES_MAX`] are read; other ids are ignored).
     pub notices: Option<String>,
+    /// `line=1`: the reader shows a queued run of theirs; the answer's `line_place` is their place
+    /// in the agent's people-at-once line when that line holds it (absent otherwise).
+    pub line: Option<u8>,
 }
 /// The newest runs a snapshot carries; a cursor read sends only those written since.
 const SNAPSHOT_RUNS: usize = 100;
@@ -754,6 +757,20 @@ pub(crate) async fn snapshot_query(
     }
     if let Some(cut) = cut {
         body["history_cut"] = json!(cut);
+    }
+    // PEOPLE-LINE: a reader showing a queued run asks (`line=1`) and is told their own place in
+    // the agent's people-at-once line (a count only, of their own slot; never who else waits).
+    // Decoration only: a failed lookup is logged and leaves the place out, never the read.
+    if args.line == Some(1) {
+        match app
+            .store
+            .people_line_place(&id, crate::shared_chat::actor(&app))
+            .await
+        {
+            Ok(Some(place)) => body["line_place"] = json!(place),
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, session = %id, "People line place not read"),
+        }
     }
     // A notice is deleted without a message announcing it (a run resumed, a loop serves again):
     // a reader that names the cards it holds learns which are gone. Without held notice ids the

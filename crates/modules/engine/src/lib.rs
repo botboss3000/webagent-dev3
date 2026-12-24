@@ -16,6 +16,7 @@ pub mod ports;
 pub mod publication;
 pub mod repository;
 pub mod runtime;
+pub mod scout_cache;
 pub mod scout_stats;
 pub mod usage_ledger;
 pub mod usage_writer;

@@ -520,6 +520,265 @@
       "max": 60000,
       "bounds": "validator",
       "notes": "10000 when left out. Read live. Only logs: the step is never cancelled; the loop watchdog still restarts a loop stalled for 180 s."
+    },
+    {
+      "id": "loop.scout.min_confidence",
+      "description": "How sure Scout's decision model must be (0 to 1) for its pick of a section to be used; below it the Helper model is asked instead.",
+      "type": "number",
+      "pointer": "/scout/min_confidence",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "make Scout trust its first pick more often",
+        "scout picks the wrong part, be stricter",
+        "scout confidence threshold"
+      ],
+      "areas": [
+        "agents",
+        "scout",
+        "performance"
+      ],
+      "unit": "fraction",
+      "min": 0,
+      "max": 1,
+      "bounds": "validator",
+      "notes": "Read at each Scout call (docs/scout.md, Live settings); a value out of range is refused when saved."
+    },
+    {
+      "id": "loop.scout.chunk_lines",
+      "description": "Lines in one section of plain text Scout chooses from (shell output, search results, web pages, build logs).",
+      "type": "integer",
+      "pointer": "/scout/chunk_lines",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "smaller scout sections for logs",
+        "scout returns too much of a shell output",
+        "scout chunk size"
+      ],
+      "areas": [
+        "agents",
+        "scout",
+        "performance"
+      ],
+      "unit": "lines",
+      "min": 12,
+      "max": 200,
+      "bounds": "validator",
+      "notes": "Read at each Scout call (docs/scout.md, Live settings); a value out of range is refused when saved."
+    },
+    {
+      "id": "loop.scout.window_lines",
+      "description": "Lines in one section of a file that no named block (function, heading) covers.",
+      "type": "integer",
+      "pointer": "/scout/window_lines",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "scout file windows smaller",
+        "scout picks too much of a file",
+        "scout window size"
+      ],
+      "areas": [
+        "agents",
+        "scout",
+        "performance"
+      ],
+      "unit": "lines",
+      "min": 20,
+      "max": 200,
+      "bounds": "validator",
+      "notes": "Read at each Scout call (docs/scout.md, Live settings); a value out of range is refused when saved."
+    },
+    {
+      "id": "loop.scout.helper_chars",
+      "description": "Characters of numbered text Scout's Helper model is sent when the decision model is unsure.",
+      "type": "integer",
+      "pointer": "/scout/helper_chars",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "send the scout helper less text",
+        "scout helper input size",
+        "cheaper scout helper calls"
+      ],
+      "areas": [
+        "agents",
+        "scout",
+        "performance"
+      ],
+      "unit": "characters",
+      "min": 10000,
+      "max": 400000,
+      "bounds": "validator",
+      "notes": "Read at each Scout call (docs/scout.md, Live settings); a value out of range is refused when saved."
+    },
+    {
+      "id": "loop.scout.decision_seconds",
+      "description": "Seconds Scout's decision model gets before the Helper is asked instead.",
+      "type": "integer",
+      "pointer": "/scout/decision_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "scout decision times out too often",
+        "give the scout model more time",
+        "scout decision timeout"
+      ],
+      "areas": [
+        "agents",
+        "scout",
+        "performance"
+      ],
+      "unit": "seconds",
+      "min": 5,
+      "max": 120,
+      "bounds": "validator",
+      "notes": "Read at each Scout call (docs/scout.md, Live settings); a value out of range is refused when saved."
+    },
+    {
+      "id": "loop.scout.helper_seconds",
+      "description": "Seconds Scout's Helper model gets before the tool's normal result is returned.",
+      "type": "integer",
+      "pointer": "/scout/helper_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "scout helper times out",
+        "give the scout helper more time",
+        "scout helper timeout"
+      ],
+      "areas": [
+        "agents",
+        "scout",
+        "performance"
+      ],
+      "unit": "seconds",
+      "min": 10,
+      "max": 300,
+      "bounds": "validator",
+      "notes": "Read at each Scout call (docs/scout.md, Live settings); a value out of range is refused when saved."
+    },
+    {
+      "id": "loop.scout.cache_entries",
+      "description": "How many recent Scout picks each loop process remembers, so a repeated focused read of unchanged text skips the model call; 0 turns the memory off.",
+      "type": "integer",
+      "pointer": "/scout/cache_entries",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "turn off the scout memory",
+        "remember more scout picks",
+        "scout cache size"
+      ],
+      "areas": [
+        "agents",
+        "scout",
+        "performance"
+      ],
+      "unit": "picks",
+      "min": 0,
+      "max": 4096,
+      "bounds": "validator",
+      "notes": "Kept in memory per loop process only, by the text's SHA-256: changed text never reuses a pick (docs/scout.md, Pick memory)."
+    },
+    {
+      "id": "loop.scout.cache_minutes",
+      "description": "Minutes a remembered Scout pick stays usable.",
+      "type": "integer",
+      "pointer": "/scout/cache_minutes",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "keep scout picks longer",
+        "scout cache lifetime",
+        "forget scout picks sooner"
+      ],
+      "areas": [
+        "agents",
+        "scout",
+        "performance"
+      ],
+      "unit": "minutes",
+      "min": 1,
+      "max": 1440,
+      "bounds": "validator",
+      "notes": "docs/scout.md, Pick memory."
+    },
+    {
+      "id": "loop.scout.refine_lines",
+      "description": "Size, in lines, of the pieces Scout offers in a second pass inside a plain-text chunk the decision model already chose; 0 turns the second pass off.",
+      "type": "integer",
+      "pointer": "/scout/refine_lines",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "scout keeps too many lines of a log",
+        "turn off the scout second pass",
+        "scout line-level picks"
+      ],
+      "areas": [
+        "agents",
+        "scout",
+        "performance"
+      ],
+      "unit": "lines",
+      "min": 0,
+      "max": 60,
+      "bounds": "validator",
+      "notes": "0, or 3-60. One more decision-model call per long plain-text pick; a failed or unsure pass keeps the whole chunk (docs/scout.md, Steps)."
+    },
+    {
+      "id": "loop.scout.refine_min_lines",
+      "description": "A chosen plain-text chunk gets Scout's second pass only from this many lines.",
+      "type": "integer",
+      "pointer": "/scout/refine_min_lines",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "scout second pass only for long chunks",
+        "minimum chunk for the scout second pass"
+      ],
+      "areas": [
+        "agents",
+        "scout",
+        "performance"
+      ],
+      "unit": "lines",
+      "min": 6,
+      "max": 200,
+      "bounds": "validator",
+      "notes": "Read at each Scout call (docs/scout.md, Live settings); a value out of range is refused when saved."
+    },
+    {
+      "id": "loop.scout.text_fallback",
+      "description": "When an agent has no Scout model and no Decision default, its Helper's text model first answers Scout's short section question; off sends such agents straight to the long Helper read.",
+      "type": "boolean",
+      "pointer": "/scout/text_fallback",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "scout without a decision model",
+        "stop the text model picking scout sections",
+        "turn the scout text stand-in back on"
+      ],
+      "areas": [
+        "agents",
+        "scout",
+        "performance"
+      ],
+      "notes": "Only a sure (high) answer counts; anything else goes to the Helper as before (docs/scout.md, Steps)."
     }
   ],
   "excluded": {

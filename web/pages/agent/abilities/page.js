@@ -79,11 +79,18 @@ export async function renderAbilities(host, request, options) {
   effectiveRead?.catch(() => {});
   const reads = [managed('/slots', { slots: [] }), managed('/context-composition', { tokens: 0 }),
     managed('/repository-connections', { load_failed: true }), managed('/source-control/sites', { load_failed: true })];
+  // The viewer's own repeat counts per tool and, for an administrator, every user's totals
+  // (`all_users`), for each tool's Advanced policies; none on failure.
+  const repeatsRead = request(scope + '/tool-use').then(
+    (use) => ({ own: new Map((use.tools || []).map((row) => [row.tool, row.repeats])),
+      everyone: use.all_users || null }),
+    () => ({ own: new Map(), everyone: null }));
   const data = await request(scope + '/abilities');
   const canManage = data.authority?.can_manage === true;
   const [slotsResult, compositionResult, repository, sourceSites] = canManage
     ? await Promise.all(reads) : [{ slots: [] }, { tokens: 0 }, null, null];
   const effective = canManage && effectiveRead ? await effectiveRead : data;
+  const repeatsByTool = await repeatsRead;
   if (host._abilityGeneration !== generation) return;
   const effectiveAbilities = effective.abilities || [];
   const projection = ability => effectiveAbilities.find(item => item.id === ability.id) || ability;
@@ -429,6 +436,13 @@ export async function renderAbilities(host, request, options) {
         ...tool,
         description: tool.description || '',
         callCount: tool.call_count,
+        repeats: repeatsByTool.own.get(tool.name),
+        everyone: repeatsByTool.everyone && {
+          7: repeatsByTool.everyone['7']?.[tool.name] || null,
+          30: repeatsByTool.everyone['30']?.[tool.name] || null,
+          updated_at: repeatsByTool.everyone.updated_at ?? null,
+          failed_accounts: repeatsByTool.everyone.failed_accounts ?? 0,
+        },
         // The control edits the agent's configured layer (the selected level when
         // one exists, as saveToolPermission writes). Effective access can still be
         // Deny because of the account tier, visibility or port status.

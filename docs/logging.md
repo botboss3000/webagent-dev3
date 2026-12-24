@@ -103,7 +103,7 @@ The account has work when any of these holds:
 
 A failed read counts as work. An account with none of these is not gated, runs none of the steps
 and offers no candidates; its `Loop dispatch pass` line lists only `dispatch_work`. Claims, their
-order (paid tier first, then in turn over requesters) and every claim check are unchanged.
+order (by the level of the agent owner's plan, then in turn over requesters; `docs/capacity.md` 2.2) and every claim check are unchanged.
 
 The run statuses in this read and in the walk's run read come from one list
 (`scheduler_statuses!` in the engine repository), and the key prefixes are the writers' own

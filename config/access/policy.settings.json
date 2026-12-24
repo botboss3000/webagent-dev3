@@ -482,6 +482,68 @@
       "notes": "Also sets how long the guest stays signed in (the app cookie and widget resume tokens, renewed with use). The minute guest retention pass deletes expired chats and then the guest (docs/guest-accounts.md, Retention)."
     },
     {
+      "id": "access.tier.owner_limits.run_steps",
+      "description": "Model steps one run may take on agents owned by an account at this level before it pauses. The agent's own Steps per run limit still applies; the stricter wins. Absent means no plan limit; the administrator level has none.",
+      "type": "integer",
+      "pointer": "/tiers/{tier}/owner_limits/run_steps",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "free agents stop after 100 steps per run",
+        "let plus runs take 500 steps",
+        "how many steps can a run take on my plan"
+      ],
+      "areas": [
+        "agents",
+        "limits",
+        "runs"
+      ],
+      "unit": "steps",
+      "min": 1,
+      "max": 100000,
+      "parameters": {
+        "tier": [
+          "plus",
+          "free",
+          "anonymous"
+        ]
+      },
+      "bounds": "validator",
+      "notes": "A run at the limit pauses with a message naming the plan; continuing it gives it this many steps again (docs/recovery-policy.md, run limits)."
+    },
+    {
+      "id": "access.tier.owner_limits.run_seconds",
+      "description": "Seconds one run may work on agents owned by an account at this level before it pauses. Time waiting for a person (an approval) does not count, and continuing a run starts a new budget. The agent's own Run time limit still applies; the stricter wins. Absent means no plan limit; the administrator level has none.",
+      "type": "integer",
+      "pointer": "/tiers/{tier}/owner_limits/run_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "free runs pause after 30 minutes",
+        "give plus runs four hours",
+        "how long can one run work on my plan"
+      ],
+      "areas": [
+        "agents",
+        "limits",
+        "runs"
+      ],
+      "unit": "seconds",
+      "min": 1,
+      "max": 604800,
+      "parameters": {
+        "tier": [
+          "plus",
+          "free",
+          "anonymous"
+        ]
+      },
+      "bounds": "validator",
+      "notes": "Counted from the run's first step after it starts or is continued (docs/recovery-policy.md, run limits)."
+    },
+    {
       "id": "access.request_limits.guests_per_address_per_day",
       "description": "Most new guests one client address group may create per day, over all agents and the app.",
       "type": "integer",

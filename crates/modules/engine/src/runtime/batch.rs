@@ -725,6 +725,7 @@ impl<
                                 &run["batch"][idx]["pending"],
                             )
                             .await?;
+                        tools::retry_guard::count_declined(&mut run);
                         run["batch"][idx]["result"] = tools::retry_guard::declined(&run["pending"])
                             .unwrap_or_else(|| denied("Tool approval denied"));
                         run["batch"][idx]["state"] = json!("done");

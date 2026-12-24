@@ -358,7 +358,7 @@ function _buildToolStateControl(toolMeta, opts) {
       out.push({ info: true, label: 'Uses the Identity policy. Every call executes and saves its original output; only successful exact repeats can become references. Does not grant permission or skip actions.' });
     }
     const policies = toolMeta.advanced_policies;
-    const policiesItem = advancedPolicyItem(policies);
+    const policiesItem = advancedPolicyItem(policies, toolMeta.repeats, toolMeta.everyone);
     if (policiesItem) {
       out.push({ separator: true });
       out.push(policiesItem);

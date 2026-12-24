@@ -241,6 +241,14 @@ pub struct OwnerLimits {
     /// `request_limits.default_guest_retention_days`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guest_retention_days: Option<u32>,
+    /// Model steps one run on the owner's agents may take before it pauses (absent: no plan
+    /// limit); the agent's own level limit still applies, the stricter wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_steps: Option<u32>,
+    /// Seconds one run on the owner's agents may work before it pauses (absent: no plan limit);
+    /// time waiting for a person does not count and continuing starts a new budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_seconds: Option<u32>,
 }
 impl OwnerLimits {
     pub fn unlimited(&self) -> bool {
@@ -268,6 +276,8 @@ impl OwnerLimits {
             && self
                 .guest_retention_days
                 .is_none_or(|n| (1..=3650).contains(&n))
+            && self.run_steps.is_none_or(|n| (1..=100_000).contains(&n))
+            && self.run_seconds.is_none_or(|n| (1..=604_800).contains(&n))
             && (self.widgets != Some(widget_trial::Widgets::Trial)
                 || self.widget_trial_days.is_some())
     }
@@ -325,6 +335,8 @@ impl OwnerLimits {
                 self.guest_retention_days,
                 upper.guest_retention_days,
             ),
+            run_steps: run_limits::lower(self.run_steps, upper.run_steps),
+            run_seconds: run_limits::lower(self.run_seconds, upper.run_seconds),
         }
     }
 }
@@ -850,6 +862,55 @@ mod tests {
         assert_eq!(read, free);
         assert!(
             serde_json::to_value(OwnerLimits::default()).unwrap()["guest_retention_days"].is_null()
+        );
+    }
+    #[test]
+    fn run_limits_of_a_plan_are_bounded_capped_by_the_tier_above_and_met_with_the_agents() {
+        let limits = |steps, seconds| OwnerLimits {
+            run_steps: steps,
+            run_seconds: seconds,
+            ..Default::default()
+        };
+        let tier = |owner_limits| Tier {
+            id: "free".into(),
+            revision: 1,
+            model_policy: None,
+            max_sessions: 10,
+            max_active_runs: 2,
+            daily_turns: None,
+            owner_limits,
+        };
+        tier(limits(Some(100), Some(1800))).validate().unwrap();
+        assert!(tier(limits(Some(0), None)).validate().is_err());
+        assert!(tier(limits(None, Some(604_801))).validate().is_err());
+        // A lower tier never gets more than the tier above; absent means no ceiling.
+        let plus = limits(Some(500), Some(14_400));
+        let free = limits(Some(100), Some(1800));
+        assert_eq!(free.within(&plus), free);
+        assert_eq!(limits(Some(900), None).within(&plus), plus);
+        assert_eq!(free.within(&OwnerLimits::default()), free);
+        // Met with an agent's level limits: the stricter of each, absent = none on either side.
+        let plan = runtime::RuntimeLimits {
+            max_steps: free.run_steps,
+            max_run_seconds: free.run_seconds,
+            ..Default::default()
+        };
+        let agent = runtime::RuntimeLimits {
+            max_steps: Some(20),
+            ..Default::default()
+        };
+        let met = agent.meet(&plan);
+        assert_eq!((met.max_steps, met.max_run_seconds), (Some(20), Some(1800)));
+        let none = runtime::RuntimeLimits::default();
+        assert_eq!(
+            none.meet(&none),
+            none,
+            "no plan and no agent limit: unlimited"
+        );
+        assert_eq!(
+            agent.meet(&none),
+            agent,
+            "an administrator's empty plan leaves the agent's"
         );
     }
     #[test]

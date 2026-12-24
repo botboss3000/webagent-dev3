@@ -1,7 +1,7 @@
 ---
 status: living
 covers: crates/modules/engine/src/runtime/recovery.rs, crates/modules/engine/src/runtime/failure.rs, crates/modules/engine/src/runtime/resume.rs
-summary: Failure classes, retries, bridge route model detection and timers, and a build finish that got no broker reply
+summary: Failure classes, retries, run limits by agent level and owner's plan, bridge route model detection and timers, and a build finish that got no broker reply
 ---
 
 # Recovery policy
@@ -75,10 +75,11 @@ Other limits on model calls:
 | `response_start_seconds` | 60 | `config/chat/model-backup.json` | A provider that has not started answering by then counts as a temporary failure |
 | `streaming.stall_seconds` | 120 | `config/models/models-runtime.json` | A stream with no new data for this long counts as a temporary failure |
 | Attempts per step (`runtime.max_attempts`) | 3 (1–10) | Agent abilities page → Runtime, per capability level | Model calls allowed within one turn; reaching it pauses the run: after failed calls the chat shows "The model is unreachable" (with the agent administrator's contact email from Identity → Profile, when set) and administrators get a `model_unreachable` activity row with the model, provider, recovery tried and last error |
-| Steps per run (`runtime.max_steps`) | no limit | Agent abilities page → Runtime, per capability level | Turns allowed in one run; reaching it pauses the run with "This run reached its limit of N steps" |
-| Run time (`runtime.max_run_seconds`) | no limit | Agent abilities page → Runtime, per capability level | Wall-clock seconds from the run's first step; reaching it pauses the run, and continuing it starts a new time budget |
+| Steps per run (`runtime.max_steps`) | no limit | Agent abilities page → Runtime, per capability level | Turns allowed in one run since it started or was continued; reaching it pauses the run with "This run reached its limit of N steps" |
+| Run time (`runtime.max_run_seconds`) | no limit | Agent abilities page → Runtime, per capability level | Seconds from the run's first step since it started or was continued; time waiting for a person (an approval) does not count; reaching it pauses the run, and continuing it starts a new time budget |
+| Plan steps and time (`tiers.<tier>.owner_limits.run_steps`, `run_seconds`) | Free 100 / 1,800 s, Plus 500 / 14,400 s, guest-owned 40 / 600 s, Administrator none | `config/access/policy.json`, by the plan of the agent's owner | Met with the agent's own limits: the stricter of each applies (`RuntimeLimits::meet`, absent = no limit). A run at the plan's limit pauses with "This run reached the N-step limit of the agent owner's Free plan; continue it to run up to N more steps" (or the N-minute time limit). Runs by an administrator and on an administrator's agents have no plan limit |
 
-Runtime settings live on each capability level (`CapabilityLevel.runtime`, `crates/modules/access/src/runtime.rs`). A lower level follows an upper level's reductions; a raise never flows down, and the save returns `kept_lower` so the page offers "Update lower levels". The same settings turn the repeat guard and the tool (critical) guard to warn only: a held repeat runs with a `repeat_warning`, and a failing guard verdict is recorded but does not hold the call. There are no admin-wide step or attempt limits.
+Runtime settings live on each capability level (`CapabilityLevel.runtime`, `crates/modules/access/src/runtime.rs`). A lower level follows an upper level's reductions; a raise never flows down, and the save returns `kept_lower` so the page offers "Update lower levels". The same settings turn the repeat guard and the tool (critical) guard to warn only: a held repeat runs with a `repeat_warning`, and a failing guard verdict is recorded but does not hold the call. There are no admin-wide step or attempt limits; the plan limits above follow the agent owner's plan, read at every step (`LiveAccess::run_limits_of_plan`, the run's check in `workflow::run_limit_pause`). Continuing a run resets its steps and its clock (the resume route), and a run leaving an approval wait moves its clock's start on by the time waited (`workflow::skip_person_wait`, in the run save). An approval is the only wait for a person inside a run: an answer to a choice or form panel arrives as a new message, so it starts a new run with a fresh clock, and `waiting_external` (a broker build job) is a machine wait that counts.
 
 Run errors shown in chat are split by reader (`failure::public_error`). Chat users read
 the action they can take; setup, policy and internal errors read "This agent needs its

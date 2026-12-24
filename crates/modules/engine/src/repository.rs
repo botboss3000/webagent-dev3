@@ -223,10 +223,12 @@ mod session_flag_tests {
         }
     }
 }
+// The tool-use counters a run adds as it ends (tables and SQL owned by the storage crate).
 /// The `run_index` statuses the scheduler's pass acts on, as one SQL list, shared with the
 /// `dispatch_work` triggers in the storage crate: [`Repository::scheduler_runs`],
 /// [`Repository::scheduler_has_work`] and the triggers cannot drift apart.
 use webagent_storage::scheduler_statuses;
+use webagent_storage::tool_use::{self, TOOL_USE_COUNTERS};
 
 pub struct Repository<'a, R, H, Q, N, U> {
     pub(crate) root: &'a std::path::Path,
@@ -1058,6 +1060,8 @@ impl<
                 if previous == *run && run["status"] == "completed" {
                     return Ok(None);
                 }
+                // RUN LIMITS: time a run spent waiting for a person does not use its clock.
+                crate::workflow::skip_person_wait(run, &previous, crate::now());
                 if !allow_expired
                     && previous["status"] == "running"
                     && previous["lease_epoch"].as_i64().unwrap_or(0) > 0
@@ -1632,8 +1636,9 @@ impl<
 
     /// Save the run's newest input item when it is a tool result, with its metadata.
     /// Add one ended run's tool use (`_tool_use`: its model-issued calls, the approvals it asked
-    /// for and the saved approvals it used) to the owner's `tool_use` counters in one statement.
-    /// No statement per call or per model call.
+    /// for, the saved approvals it used and its repeat-guard events) to the owner's lifetime and
+    /// per-day counters (`webagent_storage::tool_use::add_run`). No statement per call or per
+    /// model call.
     fn count_tool_use<'s, 'tx>(
         &'s self,
         tx: &'s mut sqlx::Transaction<'tx, sqlx::Sqlite>,
@@ -1643,39 +1648,18 @@ impl<
         'tx: 's,
     {
         async move {
-            let mut counts: std::collections::BTreeMap<String, [i64; 3]> = Default::default();
+            let mut counts = tool_use::Counts::new();
             for (name, used) in run["_tool_use"].as_object().into_iter().flatten() {
                 let entry = counts.entry(name.clone()).or_default();
-                entry[0] += used["calls"].as_i64().unwrap_or(0);
-                entry[1] += used["asked"].as_i64().unwrap_or(0);
-                entry[2] += used["saved"].as_i64().unwrap_or(0);
-            }
-            if counts.is_empty() {
-                return Ok(());
+                for (slot, field) in entry.iter_mut().zip(TOOL_USE_COUNTERS) {
+                    *slot += used[field].as_i64().unwrap_or(0);
+                }
             }
             let agent = run["agent_id"].as_str().unwrap_or("shared_default");
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_secs() as i64;
-            let sql = format!(
-                "INSERT INTO tool_use(agent_id,tool,calls,asked,saved,last_used_at) VALUES {} \
-                 ON CONFLICT(agent_id,tool) DO UPDATE SET calls=calls+excluded.calls,\
-                 asked=asked+excluded.asked,saved=saved+excluded.saved,\
-                 last_used_at=excluded.last_used_at",
-                vec!["(?,?,?,?,?,?)"; counts.len()].join(",")
-            );
-            let mut query = sqlx::query(&sql);
-            for (name, [calls, asked, saved]) in &counts {
-                query = query
-                    .bind(agent)
-                    .bind(name)
-                    .bind(calls)
-                    .bind(asked)
-                    .bind(saved)
-                    .bind(now);
-            }
-            query.execute(&mut **tx).await?;
-            Ok(())
+            tool_use::add_run(&mut **tx, agent, &counts, now).await
         }
     }
     fn insert_tool_output<'s, 'tx>(

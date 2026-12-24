@@ -5,7 +5,7 @@ summary: Scheduler P2 (deferred 2026-12-23, replaced by run queue levels) - visi
 
 # Scheduler: visit the just-accepted account first (P2, parked 2026-12-03)
 
-**Deferred 2026-12-23** (roadmap triage with the user). Postponed and replaced: the run queue levels (`docs/roadmap/run-queue-levels.md`) change the same admission order first. What would bring it back: accepted-to-claimed above about 2 s after the queue levels ship.
+**Deferred 2026-12-23** (roadmap triage with the user). Postponed and replaced: the run queue levels (shipped: `docs/capacity.md` 2.2, Queue order by plan) change the same admission order first. What would bring it back: accepted-to-claimed above about 2 s after the queue levels ship.
 
 Spec: `work/unified-plan/claim-delay/note.md` in the control project (section 3, "P2"). The
 agent loop's pass (`crates/modules/engine/src/runtime/scheduler.rs`) walks every owned account
@@ -15,7 +15,7 @@ pass does not read which accounts were named: `named_since` in `crates/modules/e
 exists and the scheduler does not call it.
 
 - **At the start of a pass, visit the accounts named since the last pass first, run the claim
-  section for their candidates with the same `first_in_line`, `fair_order` and
+  section for their candidates with the same `queue_levels`, `level_order` and
   `claim_run_within`, then walk the rest.**
   - Benefit: accepted-to-claimed becomes about one account visit and one claim instead of up to
     a pass and more.

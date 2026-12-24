@@ -25,6 +25,7 @@ pub mod settings;
 pub mod statement_trace;
 #[cfg(test)]
 mod tests;
+pub mod tool_use;
 
 /// Record codec of one bound storage handle. The handle selects the agent key
 /// for agent envelopes and applies the administrator plaintext policy to its

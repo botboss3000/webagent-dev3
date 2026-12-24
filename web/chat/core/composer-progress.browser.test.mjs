@@ -99,6 +99,42 @@ test('the waiting note shows whole at phone and desktop widths', async () => {
   }
 });
 
+test('a queued run waiting in the people line shows its place, capped, and wraps whole at phone and desktop widths', async () => {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1200, height: 900 }]) {
+    const page = await browser.newPage({ viewport });
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const texts = await page.evaluate(async () => {
+      const { mountComposerProgress, ordinal } = await import('/web/chat/core/composer-progress.js');
+      const progress = mountComposerProgress({ host: document.getElementById('root'), isAdmin: () => false });
+      progress.open('s1');
+      progress.update([{ id: 'r1', session_id: 's1', status: 'queued', error: null }]);
+      const text = () => document.querySelector('.chat-activity-text').textContent.replace(/ · \d+s$/, '');
+      const seen = {};
+      for (const place of [3, 1, 21, null]) { progress.line(place); seen[place] = text(); }
+      progress.line(21);
+      return { seen, ordinals: [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].map(ordinal) };
+    });
+    assert.equal(texts.seen[3], 'You are 3rd in line - your reply will start soon');
+    assert.equal(texts.seen[1], 'You are next in line - your reply will start soon');
+    assert.equal(texts.seen[21], 'More than 20 people are ahead of you - your reply will start soon');
+    assert.equal(texts.seen[null], 'Waiting for the agent - your reply will start soon');
+    assert.deepEqual(texts.ordinals, ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd', '101st', '111th']);
+    // The longest note, with its elapsed counter, stays whole on screen.
+    await page.waitForFunction(() => / · \d+s$/.test(document.querySelector('.chat-activity-text')?.textContent || ''), null, { timeout: 10000 });
+    const shown = await page.evaluate(() => {
+      const text = document.querySelector('.chat-activity-text');
+      const box = text.getBoundingClientRect();
+      return { wraps: text.classList.contains('wrap'), clipped: text.scrollWidth > text.clientWidth + 1,
+        inside: box.left >= 0 && box.right <= innerWidth, overflow: document.documentElement.scrollWidth > innerWidth };
+    });
+    assert.equal(shown.wraps, true);
+    assert.equal(shown.clipped, false, `clipped at ${viewport.width}px`);
+    assert.equal(shown.inside, true, `outside the screen at ${viewport.width}px`);
+    assert.equal(shown.overflow, false);
+    await page.close();
+  }
+});
+
 test('an approval card in the notices strip takes the place of the composer above band', async () => {
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`);

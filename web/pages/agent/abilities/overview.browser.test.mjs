@@ -80,6 +80,7 @@ const request = async (url, method = 'GET', body) => {
     if (path.endsWith('/slots')) return {slots:[{slot_name:'system',content:'Configured prompt'}]};
     if (path.endsWith('/repository-connections')) return {load_failed:true};
     if (path.endsWith('/source-control/sites')) return {load_failed:true};
+    if (path.endsWith('/tool-use')) return {tools:[]};
     if (path.endsWith('/tools/get_weather/skill-content')) return {content:'Use the weather tool for forecasts.',
       definition:{type:'function',name:'get_weather',description:'Weather',
         parameters:{type:'object',properties:{city:{type:'string',description:'City name'}},required:['city']}}};

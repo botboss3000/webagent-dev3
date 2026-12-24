@@ -1,5 +1,9 @@
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {mountActions} from '../../../components/actions/actions-list.js';
+
+// A tool's repeat-guard counts in one phrase, or '' when it has none.
+export function repeatText(r){if(!r)return '';const parts=[['held',r.held],['approved',r.approved],['declined',r.declined],['expired',r.expired],['low-risk',r.low]].filter(([,n])=>n>0).map(([word,n])=>n+' '+word);return parts.length?'repeats: '+parts.join(', '):'';}
+
 const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
 const when=ms=>ms?new Date(ms).toLocaleString([], {dateStyle:'short',timeStyle:'short'}):'';
 /**
@@ -29,12 +33,12 @@ async function renderToolUse(part,request,agentId,current){
   if(!current())return;
   const tools=data.tools||[];
   part.count.textContent=String(tools.length);
-  status.textContent='Counted as each of your runs ends: calls the agent made, approvals it asked you for, and calls a saved approval let through.';
+  status.textContent='Counted as each of your runs ends: calls the agent made, approvals it asked you for, calls a saved approval let through, and repeats of an identical call (held by the repeat guard, or sent for your approval).';
   if(!tools.length){part.box.append(node('div','No tool use counted yet.','members-empty'));return;}
   const list=node('ul','','permissions-tool-use');
   for(const tool of tools){
     const item=node('li');
-    item.append(node('span',tool.tool,'artifacts-script-name'),node('span',[tool.calls+(tool.calls===1?' call':' calls'),tool.asked?'asked '+tool.asked:'',tool.saved?'saved approval '+tool.saved:'',tool.last_used_at?'last '+new Date(tool.last_used_at*1000).toLocaleString([], {dateStyle:'short',timeStyle:'short'}):''].filter(Boolean).join(' · '),'artifacts-meta'));
+    item.append(node('span',tool.tool,'artifacts-script-name'),node('span',[tool.calls+(tool.calls===1?' call':' calls'),tool.asked?'asked '+tool.asked:'',tool.saved?'saved approval '+tool.saved:'',repeatText(tool.repeats),tool.last_used_at?'last '+new Date(tool.last_used_at*1000).toLocaleString([], {dateStyle:'short',timeStyle:'short'}):''].filter(Boolean).join(' · '),'artifacts-meta'));
     list.append(item);
   }
   part.box.append(list);

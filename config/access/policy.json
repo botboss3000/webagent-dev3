@@ -50,7 +50,7 @@
       "upload": 30
     }
   },
-  "revision": 77,
+  "revision": 78,
   "run_limits": {
     "command_cpu_seconds_per_run": 3600,
     "command_cpu_seconds_per_user_day": 14400,
@@ -137,6 +137,8 @@
       "model_policy": null,
       "owner_limits": {
         "public_visitors": false,
+        "run_seconds": 600,
+        "run_steps": 40,
         "widgets": "no"
       },
       "revision": 10
@@ -155,6 +157,8 @@
         "guest_retention_days": 30,
         "new_guests_per_agent_per_day": 10,
         "public_visitors": true,
+        "run_seconds": 1800,
+        "run_steps": 100,
         "runs_at_once": 2,
         "visitor_daily_turns": 30,
         "widget_trial_days": 30,
@@ -176,6 +180,8 @@
         "guest_retention_days": 365,
         "new_guests_per_agent_per_day": 200,
         "public_visitors": true,
+        "run_seconds": 14400,
+        "run_steps": 500,
         "runs_at_once": 9,
         "visitor_daily_turns": 100,
         "widgets": "yes"

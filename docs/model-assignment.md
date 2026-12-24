@@ -41,7 +41,7 @@ Roles (`ModelRole`) and the capability each needs:
 | Manager | text | Manager runtime and scheduler. |
 | Decision ("Critical guard") | decision | Critical tool guard, `decide_with_jev`. |
 | Scout | decision | Picks the parts of a large file, search or log that match a tool call's `focus`. |
-| Helper | text | Writes the short Scout summary with line references. |
+| Helper | text | Writes the short Scout summary with line references; also answers Scout's pick for an agent with no Scout model or Decision default. |
 | Image ("Image generation") | image | Image generation tool. |
 | Voice | voice | Voice conversation lane. |
 | Dictation | transcription | Reserved; no caller resolves it yet, and dictation runs on the local recognizer. |
@@ -166,6 +166,13 @@ and its aliases, or with neither the System default (else the Modes default) and
 skipped; each plan holds one model (no failover inside a plan). Each model gets
 `guard.model_seconds`, all together `guard.total_seconds` (details:
 [tool-policy.md](tool-policy.md)). `decide_with_jev` uses `resolve_role(Decision)`.
+
+**Scout.** `engine/src/runtime/scout.rs` reads the agent's catalog once per call.
+`resolve_role(Scout)` (one model, pinned) answers the pick and, for a long plain-text pick, a
+second question over its pieces; when it does not resolve, `resolve_role(Helper)` answers the same
+question in one line (`scout.text_fallback`), and `resolve_role(Helper)` serves the Helper read.
+Both resolved models are part of Scout's pick memory key, so a model change takes effect at once
+([scout.md](scout.md)).
 
 **Image generation and Voice (media lane).** `lane_run(session, role)`
 (`engine/src/runtime/lane.rs`) resolves the role and pins the plan to the session's

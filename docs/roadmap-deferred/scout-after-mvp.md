@@ -5,8 +5,8 @@ summary: Scout items postponed 2026-12-23 - automatic Scout above a size limit, 
 
 # Scout: postponed items
 
-**Deferred 2026-12-23** (roadmap triage with the user). These have no ready build package; the scheduled Scout items are
-in `docs/roadmap/scout-after-mvp.md`. Background calls stay refused by design (not pursued). What would bring them back:
+**Deferred 2026-12-23** (roadmap triage with the user). These have no ready build package; the scheduled Scout items
+shipped (live settings, pick memory, line-level picks, text stand-in: `docs/scout.md`). Background calls stay refused by design (not pursued). What would bring them back:
 Scout measurements showing large unfocused results, or build-log reads cut at 1 MiB missing the cause of a failure.
 
 - **Automatic Scout above a size limit.** Scout runs only when the call carries `focus`. Run

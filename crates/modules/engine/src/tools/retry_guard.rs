@@ -352,6 +352,22 @@ pub fn require_approval(pending: &mut Value, args: &Value, retry: &Retry) {
     }
 }
 
+/// Count a repeat approval the user declined or let expire into the tool's durable repeat
+/// counts; any other denial counts nothing.
+pub fn count_declined(run: &mut Value) {
+    let pending = &run["pending"];
+    if pending["repeat_of"].is_null() {
+        return;
+    }
+    let counter = if pending["expired"] == true {
+        "repeat_expired"
+    } else {
+        "repeat_declined"
+    };
+    let tool = pending["name"].as_str().unwrap_or_default().to_owned();
+    crate::runtime::policy::count_tool_use(run, &tool, counter);
+}
+
 /// The tool result for a repeat the user declined or let expire.
 #[must_use]
 pub fn declined(pending: &Value) -> Option<Value> {
@@ -476,6 +492,17 @@ pub fn outcome_unknown(retry: &Retry) -> Value {
 }
 
 fn decide(run: &mut Value, tool: &str, call_id: &str, prior: &str, risk: Risk, decision: &str) {
+    // The tool's durable repeat counts (`tool_use`, added as the run ends) get the same decision.
+    let counter = match decision {
+        "held" => Some("repeat_held"),
+        "repeat" => Some("repeat_low"),
+        "approval_required" => Some("repeat_asked"),
+        "approved" => Some("repeat_approved"),
+        _ => None,
+    };
+    if let Some(counter) = counter {
+        crate::runtime::policy::count_tool_use(run, tool, counter);
+    }
     if !run["retry_guard"].is_object() {
         run["retry_guard"] = json!({"actions":{},"decisions":[]});
     }
@@ -942,6 +969,56 @@ mod tests {
             warn_only(Admission::Approve, false),
             (Admission::Approve, None)
         ));
+    }
+
+    #[test]
+    fn repeat_decisions_add_to_the_tools_durable_counts() {
+        let args = json!({"path":"a.txt"});
+        let mut run = json!({"retry_guard":{"actions":{
+            key("file_write", &args): {"call_id":"c1","state":"completed"}}}});
+        let counts = |run: &Value| run["_tool_use"]["file_write"].clone();
+        // A repeat without `_repeat_of` is held.
+        assert!(matches!(
+            admit(&mut run, "file_write", &args, "c2", &high(), None),
+            Admission::Held(_)
+        ));
+        // A named, reasoned high-risk repeat asks for approval; approved, it runs.
+        let mut named = args.clone();
+        named["_repeat_of"] = json!("c1");
+        named["_repeat_reason"] = json!("the read-back shows no file");
+        assert_eq!(
+            admit(&mut run, "file_write", &named, "c3", &high(), None),
+            Admission::Approve
+        );
+        run["pending"] = json!({"decision":"approve"});
+        assert_eq!(
+            admit(&mut run, "file_write", &named, "c3", &high(), None),
+            Admission::Run
+        );
+        assert_eq!(
+            counts(&run),
+            json!({"repeat_held":1,"repeat_asked":1,"repeat_approved":1})
+        );
+        // A declined repeat and an expired one count apart; another denial counts nothing.
+        run["pending"] = json!({"name":"file_write","repeat_of":"c1","decision":"deny"});
+        count_declined(&mut run);
+        run["pending"]["expired"] = json!(true);
+        count_declined(&mut run);
+        run["pending"] = json!({"name":"file_write","decision":"deny"});
+        count_declined(&mut run);
+        assert_eq!(counts(&run)["repeat_declined"], 1);
+        assert_eq!(counts(&run)["repeat_expired"], 1);
+        // A low-risk repeat counts as one run without approval.
+        let occurrence = json!({"action":"occurrence","entry":1,"note":"again"});
+        run["retry_guard"]["actions"][key("issue_write", &occurrence)] =
+            json!({"call_id":"c9","state":"uncertain"});
+        let mut repeat = occurrence.clone();
+        repeat["_repeat_of"] = json!("c9");
+        assert_eq!(
+            admit(&mut run, "issue_write", &repeat, "c10", &high(), None),
+            Admission::Run
+        );
+        assert_eq!(run["_tool_use"]["issue_write"], json!({"repeat_low":1}));
     }
 
     #[test]

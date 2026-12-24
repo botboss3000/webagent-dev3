@@ -128,7 +128,9 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
     // An unused tab asks the server for nothing; it polls again after the next input.
     if (idlePaused()) { schedule(); return; }
     try {
-      const data = await client.poll(sessionId);
+      // A queued run of this tab asks for the reader's place in the agent's people line.
+      const data = await client.poll(sessionId, { line: latest.some((run) => run.status === 'queued') });
+      progress.line?.(Number.isInteger(data.line_place) ? data.line_place : null);
       runs(data.runs || []);
       onSnapshot(data);
     } catch { schedule(); }

@@ -970,28 +970,28 @@ impl<
                     // server's ceiling over every loop, slots kept for administrators); this
                     // loop's own runs reaching the ceiling still stop the pass.
                     let mut waiting = std::collections::HashSet::new();
-                    // Paid-tier priority (plus tier spec 8.3): runs whose slot goes first now
-                    // (paid owners' agents, Free runs past their longest wait) are served
-                    // before the others, each group in turn over requesters.
-                    let first = match candidates.first() {
+                    // QUEUE-LEVELS: runs are served by the level of their agent owner's plan
+                    // (Administrator, Plus, Free, guest-owned; a run past its longest wait
+                    // moves up to Plus's), each level in turn over requesters.
+                    let levels = match candidates.first() {
                         Some((_, (user_app, _, _))) => {
                             let ids: Vec<&str> = candidates
                                 .iter()
                                 .map(|(_, (_, id, _))| id.as_str())
                                 .collect();
-                            crate::send_future(first_in_line(
+                            crate::send_future(queue_levels(
                                 ScopedStorage::application_pool(user_app.store.records()),
                                 &ids,
                             ))
                             .await
                         }
-                        None => std::collections::HashSet::new(),
+                        None => std::collections::HashMap::new(),
                     };
-                    let (ahead, behind): (Vec<_>, Vec<_>) = candidates
-                        .into_iter()
-                        .partition(|(_, (_, id, _))| first.contains(id));
-                    let mut ordered = fair_order(ahead, last_served.as_deref());
-                    ordered.extend(fair_order(behind, last_served.as_deref()));
+                    let ordered = level_order(
+                        candidates,
+                        |(_, id, _)| levels.get(id).copied(),
+                        last_served.as_deref(),
+                    );
                     for (requester_key, (user_app, id, mut run)) in ordered {
                         if waiting.contains(&requester_key) {
                             continue;
@@ -1294,15 +1294,41 @@ pub fn fair_order<T>(items: Vec<(String, T)>, last: Option<&str>) -> Vec<(String
     }
 }
 
-/// Of the queued runs `ids`, those whose run slot goes first now: a paid owner's agent's,
-/// or a Free run past its longest wait (`first_at` on admission's slot table). A failed read
-/// puts every run in one group, as before priority existed.
-pub async fn first_in_line(
+/// QUEUE-LEVELS: `items` in the order the scheduler serves them: by level (`level_of`), lowest
+/// number first, and inside each level in turn over requesters ([`fair_order`]). A run with no
+/// level (no held slot row, or every run after a failed read) counts as Free's, the neutral place
+/// such runs had before levels; only a guest-owned run's own row puts it last.
+pub fn level_order<T>(
+    items: Vec<(String, T)>,
+    level_of: impl Fn(&T) -> Option<i64>,
+    last: Option<&str>,
+) -> Vec<(String, T)> {
+    let mut levels: std::collections::BTreeMap<i64, Vec<(String, T)>> =
+        std::collections::BTreeMap::new();
+    for (requester, item) in items {
+        let level = level_of(&item).unwrap_or(UNREAD_LEVEL);
+        levels.entry(level).or_default().push((requester, item));
+    }
+    levels
+        .into_values()
+        .flat_map(|level| fair_order(level, last))
+        .collect()
+}
+
+/// The level of a queued run whose level was not read: Free's.
+const UNREAD_LEVEL: i64 = 2;
+
+/// QUEUE-LEVELS: the level of each queued run in `ids` whose slot is held, from admission's slot
+/// table: `queue_level` (the agent owner's plan when the slot was taken), or Plus's
+/// ([`webagent_access::run_limits::PROMOTED_LEVEL`]) for a lower level once the run is past its
+/// longest wait (`first_at`). A failed read gives no levels: every run is one group, as before
+/// priority existed. One indexed query, as the paid-tier priority read before it.
+pub async fn queue_levels(
     pool: &sqlx::SqlitePool,
     ids: &[&str],
-) -> std::collections::HashSet<String> {
+) -> std::collections::HashMap<String, i64> {
     if ids.is_empty() {
-        return std::collections::HashSet::new();
+        return std::collections::HashMap::new();
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1310,16 +1336,17 @@ pub async fn first_in_line(
             i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
         });
     let list = serde_json::to_string(ids).unwrap_or_else(|_| "[]".into());
-    match sqlx::query_scalar::<_, String>("SELECT run_id FROM requester_run_slots WHERE released=0 AND first_at<=? AND run_id IN (SELECT value FROM json_each(?))")
+    match sqlx::query_as::<_, (String, i64)>("SELECT run_id,CASE WHEN first_at<=?1 AND queue_level>?2 THEN ?2 ELSE queue_level END FROM requester_run_slots WHERE released=0 AND run_id IN (SELECT value FROM json_each(?3))")
         .bind(now)
+        .bind(webagent_access::run_limits::PROMOTED_LEVEL)
         .bind(list)
         .fetch_all(pool)
         .await
     {
-        Ok(first) => first.into_iter().collect(),
+        Ok(levels) => levels.into_iter().collect(),
         Err(error) => {
-            tracing::warn!("Run priority not read: {error}");
-            std::collections::HashSet::new()
+            tracing::warn!("Run queue levels not read: {error}");
+            std::collections::HashMap::new()
         }
     }
 }
@@ -1798,7 +1825,7 @@ mod interrupt_tests {
 
 #[cfg(test)]
 mod dispatch_work_tests {
-    use super::{expiry_settled, visit_account};
+    use super::{expiry_settled, level_order, visit_account};
     use std::time::{Duration, Instant};
 
     /// P1 fallback: an idle account is first given a spread last visit, falls due once the
@@ -1971,6 +1998,40 @@ mod dispatch_work_tests {
             &Err(anyhow::anyhow!("database is locked"))
         ));
         assert!(visit_account(false, &Ok(false)));
+    }
+
+    /// QUEUE-LEVELS: levels first (Administrator 0 before Plus 1, Free 2, guest-owned 3), and
+    /// inside each level the requesters take turns; no level read means one group.
+    #[test]
+    fn runs_are_served_by_level_and_in_turn_inside_a_level() {
+        let item = |requester: &str, run: &str, level: Option<i64>| {
+            (requester.to_owned(), (run.to_owned(), level))
+        };
+        let runs = vec![
+            item("g", "guest-1", Some(3)),
+            item("a", "free-a1", Some(2)),
+            item("a", "free-a2", Some(2)),
+            item("b", "free-b1", Some(2)),
+            item("p", "plus-1", Some(1)),
+            item("x", "admin-1", Some(0)),
+            item("n", "unread", None),
+        ];
+        let order = |runs: Vec<(String, (String, Option<i64>))>, levels: bool| {
+            level_order(runs, |(_, level)| level.filter(|_| levels), None)
+                .into_iter()
+                .map(|(_, (run, _))| run)
+                .collect::<Vec<_>>()
+        };
+        // A run with no level read stands with Free (its neutral place before levels).
+        assert_eq!(
+            order(runs.clone(), true),
+            ["admin-1", "plus-1", "free-a1", "free-b1", "unread", "free-a2", "guest-1"]
+        );
+        // A failed read gives no levels: one group, in turn over requesters as before.
+        assert_eq!(
+            order(runs, false),
+            ["free-a1", "free-b1", "guest-1", "unread", "plus-1", "admin-1", "free-a2"]
+        );
     }
 
     /// P1: an approval expiry this process has not stored as none (after a restart, or while a

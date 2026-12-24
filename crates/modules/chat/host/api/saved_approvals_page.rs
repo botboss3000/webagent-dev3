@@ -110,14 +110,30 @@ pub async fn change(
 }
 
 /// GET: the caller's tool-use counters for one agent (calls, approvals asked, saved approvals
-/// used, last used), written once as each run ends.
+/// used, repeat-guard counts, last used), written once as each run ends. An administrator also
+/// gets `all_users`: every user's totals of the last 7 and 30 days, read from the application
+/// database only (`api::tool_use_totals` copies them in hourly), with a tool used by fewer
+/// than three people hidden unless the administrator alone used it.
 pub async fn tool_use(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(agent): Path<String>,
 ) -> Api {
+    use webagent_accounts_host::AccountsStore;
     let store = crate::tools::core_scripts::page_store(&app, &identity, &agent).await?;
-    Ok(Json(
-        json!({"agent_id":agent,"tools":store.tool_use(&agent).await?}),
-    ))
+    let mut body = json!({"agent_id":agent,"tools":store.tool_use(&agent).await?});
+    let viewer = identity["_user_id"].as_str().unwrap_or("");
+    let administrator = app
+        .store
+        .account_by_id(viewer)
+        .await?
+        .is_some_and(|account| {
+            access::Principal::from_account(&account).is_ok_and(|p| p.administrator())
+        });
+    if administrator {
+        let today = webagent_storage::tool_use::day(now() as i64);
+        body["all_users"] =
+            webagent_storage::tool_use::totals(&app.store.app_pool, &agent, viewer, today).await?;
+    }
+    Ok(Json(body))
 }

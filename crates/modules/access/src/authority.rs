@@ -179,6 +179,16 @@ impl LiveAccess {
             && self.owner_tier_id != crate::ADMINISTRATOR_TIER
             && self.owner_tiers.iter().any(|tier| tier == crate::FREE_TIER)
     }
+    /// QUEUE-LEVELS: this run's level in the scheduler's line, by the agent owner's plan and,
+    /// on an administrator's agent, whether the caller is an administrator
+    /// ([`crate::run_limits::queue_level`]).
+    pub fn queue_level(&self) -> i64 {
+        crate::run_limits::queue_level(
+            &self.owner_tier_id,
+            &self.owner_tiers,
+            self.principal.administrator(),
+        )
+    }
     /// The owner's limits shared across all their agents that apply to this caller: none for
     /// an administrator caller or on an administrator's agents (unlimited).
     pub fn owner_totals(&self) -> crate::OwnerLimits {
@@ -186,6 +196,18 @@ impl LiveAccess {
             _ if self.principal.administrator() => crate::OwnerLimits::default(),
             Some(tier) if self.owner_tier_id != crate::ADMINISTRATOR_TIER => tier.owner_limits,
             _ => crate::OwnerLimits::default(),
+        }
+    }
+    /// The run limits of the agent owner's plan (`owner_limits.run_steps`, `run_seconds`) as
+    /// runtime limits, to be met with the agent's own level limits (the stricter wins). Empty, so
+    /// no limit, for an administrator caller and on an administrator's agents, like
+    /// [`Self::owner_totals`].
+    pub fn run_limits_of_plan(&self) -> crate::runtime::RuntimeLimits {
+        let plan = self.owner_totals();
+        crate::runtime::RuntimeLimits {
+            max_steps: plan.run_steps,
+            max_run_seconds: plan.run_seconds,
+            ..Default::default()
         }
     }
     /// The owner's-tier half of [`Self::model_allowed`], for model administration, which

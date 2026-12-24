@@ -40,7 +40,7 @@ function numberField(spec, value) {
 export function buildRuntimeCard({ data, levelId, scope, request }) {
   const card = el('section', 'look-card v3-runtime-card');
   card.append(el('h2', null, 'Runtime'));
-  card.append(el('p', 'look-card-hint', 'Limits and guards for this level. Lower levels follow reductions; raises stay here unless you update them.'));
+  card.append(el('p', 'look-card-hint', 'Limits and guards for this level. Lower levels follow reductions; raises stay here unless you update them. The agent owner\'s plan can also limit steps and run time; the stricter applies. Run time does not count time waiting for a person, and continuing a run starts new steps and time.'));
   const runtime = data.capability_levels?.levels?.[levelId]?.runtime || {};
   const backup = runtime.model_backup || {};
   const readers = {};

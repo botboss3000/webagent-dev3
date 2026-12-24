@@ -724,7 +724,7 @@ pub enum ModelRole {
     Decision,
     /// The Decision default: the decision model every decision job without its own model uses.
     /// Optional; with none, decision jobs fall back as each job documents (the guard to the
-    /// System default, Scout skips its picking step).
+    /// System default, Scout has the Helper's text model answer its pick).
     DecisionDefault,
     /// Scout: picks the parts of a large file, search or log that match the caller's focus.
     Scout,
