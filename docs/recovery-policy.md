@@ -48,8 +48,8 @@ The order of steps for one call:
    uncertain (section 4).
 
 **An offline bridge client has its own resume schedule.** A bridge model whose paired client is
-offline (the model call never left the server) skips the same-model retries and the alias switch
-by design: no client can take the call on any alias. Instead the run resumes on
+offline (the model call never left the server) skips the same-model retries and switches to the
+backup model at once. With no backup left, the run resumes on
 `offline_resume_delays_seconds` = 30 s, 2 min, 5 min, up to `offline_resume_attempts` = 3 times
 per run, counted separately from the generic auto-resume. The activity row reads "No client for
 this model · waiting for a paired client to return · attempt N of 3 · retrying in 30 s", the
@@ -130,7 +130,7 @@ Two consequences:
 - With keep-alive switched on, the cache never times out, so the chat stays on the backup until its
   tools change or keep-alive ends.
 - The Message admission model (run field `system_selection_plan`) and the Compaction model each keep their own separate backup state and
-  does not stay on a backup between runs.
+  do not stay on a backup between runs.
 
 ## 2. Bridge models (Claude, OpenCode, Muse, Codex, Antigravity, Gemini, Grok and Copilot Bridges)
 
@@ -183,10 +183,10 @@ bridge call as the link owner's own chat only when its requester owns the link (
 requester is not). Each client reports with every poll which providers it runs inside its sandbox
 (`harness-bridge.py` `SANDBOXED`: OpenCode, Codex, Antigravity, Grok and Copilot under bubblewrap, own tools off; it refuses
 to start without a working sandbox unless started with `--personal-own-tools`). Someone else's chat
-is offered only to a client that reported the sandbox for that provider within
-`client_online_seconds`; with none online it fails at once as "model unavailable" (so it moves to
+is offered only to a client that, within `client_online_seconds`, reported the sandbox for that
+provider or a route its owner added as running without one (`"sandbox": "off-acknowledged"`); with none online it fails at once as "model unavailable" (so it moves to
 the backup model). The link owner's own chats go to any client. Claude, Gemini and Muse clients
-never report a sandbox, so they answer only their owner's chats.
+never report a sandbox, so they answer only their owner's chats unless their route is acknowledged that way.
 
 What the sandbox does not cover (residual risks):
 - It shares the computer's network: services listening on localhost, the local network and the
@@ -261,7 +261,8 @@ Not implemented; no setting exists for it yet.
 | A read was running when the app restarted | Run again from the start | Nothing |
 | A write and a read of the same turn were running when the app restarted | The write as below; the read runs again from the start | The run continues |
 | A message arrived during parallel calls and the list of 256 background calls filled up while they were being moved there (when it is full before that, the message waits for the calls) | The call that found no room is stopped: a read is reported as stopped, a write as outcome unknown | The agent's next turn |
-| A write was running when the app restarted | Not run again. The action ledger marks it interrupted and the agent receives an "outcome unknown" result naming the cause (planned restart, restart for a deploy, unexpected restart), telling it to check for a partial change instead of resending | The run continues; the uncertain action shows in the Actions panel, where the user can mark it done or failed |
+| A single file, shell, Python, Git or terminal write (`RESUMABLE` in `runtime/resume.rs`; not `commit_and_push` or another tool the action ledger protects) was running when the app restarted | Not run again. The next step asks the tool worker for the saved outcome: the call's real result, or "The tool did not start" (no effect). If the worker cannot say, the outcome is unknown, as in the next row | The run continues |
+| Any other write, or a write of a parallel step, was running when the app restarted | Not run again. The action ledger marks it interrupted and the agent receives an "outcome unknown" result naming the cause (planned restart, restart for a deploy, unexpected restart), telling it to check for a partial change instead of resending | The run continues; the uncertain action shows in the Actions panel, where the user can mark it done or failed |
 | The user pressed Stop, or the global shutoff came on, during a write | The run goes to `recovery` and holds the chat's queued follow-up messages | Recovery panel: Run again, Use my result, End run |
 | An identical write is repeated later in the same run | Held as "Possible duplicate, not run" unless the agent says it is a deliberate repeat; high-risk tools then also need the user's approval | An approval request for high-risk tools |
 | A background (detached) tool call lost its owner in a restart | Never re-run: a read is reported as failed, a write as outcome unknown | The agent's next turn |
@@ -323,7 +324,7 @@ stopped runs never hide one that needs taking back (`recovery.rs`, broker task
 | Queued | Stays queued and runs when its retry wait has passed |
 | Running, between steps or mid model call | Queued again; the interrupted model call is simply sent again |
 | Running a read | The read is reset and the run queued |
-| Running a write | Settled as outcome unknown (section 4) and queued |
+| Running a write | Queued; the outcome comes from the tool worker or is settled as unknown (section 4) |
 | Waiting for a build (`waiting_external`) | Follows its build job again |
 | Paused because the restart interrupted context preparation (within 24 h) | Queued again, "Recovered after interruption" |
 | Waiting for approval | Stays waiting. An approval past `tools.approval_expiry_seconds` = 86400 counts as denied; a changed authorization stops the run; in Auto mode a plain approval is queued |
@@ -378,8 +379,8 @@ account, and keeps waiting ([logging.md](logging.md)). `/health/ready` and the l
 and all live rows agree on `n`.
 
 While no loop is serving, the API process applies the same rule every 10 seconds and, after 30
-seconds without a live loop, writes one stall notice to every chat with a running run: "Agent loop
-not responding — The agent loop is not responding", with the action to wait for the restart. The
+seconds without a live loop, writes one stall notice to every chat with a running run: "Stalled —
+The agent loop is not responding", with the action to wait for the restart. The
 notice uses the engine's own chat row (`notice:<run>`, `status: "stalled"`): a run that later
 pauses has it replaced by the pause notice, a run that settles removes it, and the sweep deletes
 the stall notice it wrote as soon as a loop serves again (by its exact bytes, so a pause notice
@@ -391,14 +392,14 @@ next open. A loop that starts but
 never reports a serving row also keeps the stall notice until its recovery finishes. `src/api/loop_stall.rs` holds the sweep; a restart or drain shorter than the
 30-second grace writes nothing.
 
-**Several loop processes.** Loop `k` of `n` (`V3_LOOP_INDEX`, `V3_LOOPS`; one loop by default)
+**Several loop processes.** Loop `k` of `n` (`V3_LOOP_INDEX`, `V3_LOOPS`)
 serves only the accounts whose id hashes to it (`webagent_engine::partition`; the administrator is
 always loop 0, with board notes and the local model warm-up). It keeps its own lock
 (`loop-k.lock`), wake socket (`dispatch-wake-k.sock`) and restart mark (`restart-cause-k.json`);
 loop 0 keeps the single-loop names. A loop does not start while a live loop of another index runs
 with a different `n`, and stops when one appears.
 
-`scheduler.loops` in `config/engine/loop-runtime.json` (1 to 16, absent means 1) sets `n`. It is
+`scheduler.loops` in `config/engine/loop-runtime.json` (1 to 16, absent means 1; the shipped file sets 2) sets `n`. It is
 read when the loop container starts: with `n` above 1 its program supervises `n` loop processes of
 itself, forwards a stop (SIGTERM) to each and waits for their drains, restarts a loop that exits
 on its own (or cannot be started) after 1, 2, 4 and 8 seconds, and exits (Docker then restarts the container) after a
@@ -460,5 +461,25 @@ longer stopped, so the notice no longer qualifies); sending a new message instea
 row but folds it into the run's activity group as a system row "Stopped — <the notice's
 public text>", with no card between the messages. Model context never included notice rows;
 this only changes what the page draws.
+
+## Where the code is
+
+- `crates/modules/engine/src/runtime/failure.rs`: `model_failure`, `retry_busy_database`, `database_stop`, `public_error`, `public_note`, `refused_run`
+- `crates/modules/engine/src/runtime/recovery.rs`: `recover_with`, `cancelled_context_pause`, `not_submitted_reason`
+- `crates/modules/engine/src/runtime/resume.rs`: `RESUMABLE`, `mark`, `settle`, `resume_cut_off`
+- `crates/modules/engine/src/runtime/batch.rs`: `settle_cut_off_writes`, `requeue_cut_off_reads`, `cut_off_result`
+- `crates/modules/engine/src/runtime/scheduler.rs`: `lease_lost`, `note_interrupt`
+- `crates/modules/engine/src/runtime/mod.rs`: `access_unreadable`
+- `crates/modules/engine/src/runtime/watchdog.rs`: `WARN_AFTER`, `EXIT_AFTER`
+- `crates/modules/engine/src/workflow.rs`: `run_limit_pause`, `skip_person_wait`
+- `crates/modules/engine/src/tools/retry_guard.rs`: `admit`
+- `crates/modules/engine/src/repository.rs`: `RUN_LEASE_SECONDS`, `renew_run_lease`, `beat_loop_member`, `loops_ready`
+- `crates/modules/engine/src/partition.rs`, `crates/modules/engine/src/supervisor.rs`: several loop processes
+- `crates/modules/access/src/runtime.rs`: `RuntimeLimits`
+- `crates/modules/models/src/selection.rs`: `FailoverState::failed`; `crates/modules/models/src/backup_policy.rs`: `BackupPolicy`
+- `crates/modules/models/host/harness_bridge.rs`: `may_take`, `BUSY_DATABASE`; `tools/harness-bridge/harness-bridge.py`: `SANDBOXED`, `SLOW_PROBES`
+- `src/api/loop_stall.rs`: the stall notice
+- `web/chat/core/client.js`, `web/chat/core/activity.js`, `web/chat/core/recovery-details.js`, `web/chat/core/composer-progress.js`: the chat page
+- `config/chat/model-backup.json`, `config/models/models-runtime.json`, `config/engine/loop-runtime.json`, `config/access/policy.json`: the numbers
 
 Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

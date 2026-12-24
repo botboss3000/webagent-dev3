@@ -10,14 +10,14 @@ When a `file_read`, `file_search`, `web_read`, `shell` or `build_work` (`status`
 what the agent needs, 3–300 characters), its result keeps only the matching lines, word for
 word, instead of a page or the whole text. Rules: `crates/modules/engine/src/tools/scout.rs`;
 model calls: `crates/modules/engine/src/runtime/scout.rs`; hook: `Runtime::call` in
-`crates/modules/engine/src/tools/dispatch.rs`. Verified against the code on 2026-12-19.
+`crates/modules/engine/src/tools/dispatch.rs`. Verified against the code on 2026-12-24.
 
 ## Source and sections
 
 - `file_read`: the worker (`crates/modules/worker/src/files/mod.rs`, `scout_source`) adds
   the whole file (up to 2 MiB) and its named blocks from the outline scanner to a `focus`
-  read. Only a foreground `file_read` passes `focus` to the worker; other tools and
-  background calls have it removed in `call_inner` (`build_work` also keeps it; see below). Sections are the named blocks that fit a
+  read. Only a foreground `file_read` passes `focus` to the worker; other tools have it
+  removed in `call_foreground_inner` (`build_work` also keeps it; see below). Sections are the named blocks that fit a
   page (under 200 lines) and hold no other fitting block (so a Markdown title or an `impl`
   does not swallow its sections), plus 120-line windows over
   every line no such block covers.
@@ -56,7 +56,7 @@ model calls: `crates/modules/engine/src/runtime/scout.rs`; hook: `Runtime::call`
      `file_read`'s hint tells the agent to read the lines again before editing); anything else,
      a timeout (20 s) or an error goes on to step 3. A decision model that exists but fails or is unsure still goes
      to step 3, not here. Rules: `text_pick_prompt` and `text_pick_answer` in `tools::scout`.
-3. **Helper** (`ModelRole::Helper`, else the System default). One bounded lane call with the
+3. **Helper** (`ModelRole::Helper`, else the System default, then the Modes default). One bounded lane call with the
    focus and up to 120,000 characters of numbered text; it answers JSON with a summary and at
    most 3 line ranges. Each range is checked against the source (inside it, cut to 200
    lines) and its lines are copied from the source, never from the answer. 60 s limit.

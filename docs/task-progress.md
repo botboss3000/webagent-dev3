@@ -14,7 +14,7 @@ is the feature's scope and requirements. Mechanics live where they are used:
 | Topic | Where |
 | --- | --- |
 | Rules for the list (sections, steps, docs, the closeout step, filing, settling, the turn-end check) | `crates/modules/chat/src/task_list.rs` |
-| Storage, the gate's filing and the turn-end settle | `crates/modules/chat/host/storage/task_list.rs` |
+| Storage, the gate's filing and the turn-end settle | `crates/modules/chat/host-storage/src/task_list.rs` |
 | The turn-end nudge and the run status override | `crates/modules/engine/src/runtime/run.rs` (`task_turn_end`, `task_turn_end_tasks`, `task_left_flag`) |
 | Recording `docs/` files an agent opens or changes | `src/engine/tools/administrator.rs` (`record_doc`) |
 | Admin-only settings (hidden and kept on save) | `src/api/ability_admin.rs` (`catalog`, `settings_set`) |

@@ -287,8 +287,9 @@ full arguments, the result, and the user requests it answers (`requests`, `reque
 
 - `cited`: the requests the in-progress task step cites (its section's when the step cites
   none). Request labels (`u1`, `u2`, ...) are counted whatever the task gate setting.
-- `inferred`: no step cites one, so every request labelled since the session's previous
-  ledger record (`action_link:{sid}`).
+- `inferred`: no step cites one, so the requests labelled since the session's previous
+  ledger record (`action_link:{sid}`), the newest 16; a session's first record takes only its
+  newest request.
 - `none`: no request to link; the Actions panel flags the record.
 - `automated`: the run was started by an automation or another agent, not a user message.
 - `guard`: the critical tool guard (section 8) matched the call to this request.
@@ -356,7 +357,8 @@ asked for this action and which of their messages did
   call (`pending.guard`) and in the ledger record (`guard`, `request_link: guard`).
 - **Mode:** the agent's Task Progress setting `critical_guard`: `enforce` (default),
   `record` (checked and recorded, never held) or `off`. It is changed by whoever may change
-  the agent's ability settings.
+  the agent's ability settings. When the caller's capability level turns the guard off,
+  `enforce` acts as `record`.
 - **Settings:** the `guard` section of `config/access/policy.json` (defaults: 0.85, 12
   messages, 300 characters each, 120 characters per argument, 5 s per model, 10 s in total).
 

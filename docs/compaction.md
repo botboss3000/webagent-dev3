@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/context/src/compaction.rs, crates/modules/engine/src/runtime/*compaction.rs, crates/modules/models/src/compaction.rs
+covers: crates/context-contracts/src/compaction*, crates/modules/context/src/compaction.rs, crates/modules/engine/src/runtime/*compaction.rs, crates/modules/models/src/compaction.rs
 summary: Model limits (agent-wide ceiling), folds, merges, block compaction, summary retries, major reorders, summarizer, task folds, keep-alive
 ---
 
@@ -249,8 +249,8 @@ an app-wide bound; agents have no summary input limit. A source that does not fi
 summarizing model's window, or cannot be rendered within it, goes to block compaction
 instead of pausing the run.
 
-**Summary retries.** A single-call summary longer than `max_summary_bytes` is not refused at
-once: the next summary call for the same source continues that conversation, with the
+**Summary retries.** A single-call summary longer than its limit (the smaller of
+`max_summary_bytes` and `summary_reserve_bytes`) is not refused at once: the next summary call for the same source continues that conversation, with the
 model's previous attempt as the assistant turn and a request to shorten it under the limit
 (`note_summary_retry`, `summary_retry_input` in `run.rs`), up to `SUMMARY_RETRIES` (2) more
 times. A summary still too long after that fails
@@ -265,7 +265,7 @@ user turns, else between tool exchanges; a single step larger than a block is tr
 the middle, unless it holds a critical tool call. Four blocks are summarized at once, each
 on the Compaction model and its backups in order; blocks they all failed are re-blocked to
 the running model's window and sent to it. The block summaries are merged in order (up to
-three rounds until the result fits the summary allowance), on the Compaction models, then
+`MAX_MERGE_ROUNDS` = 3 rounds until the result is within `max_summary_bytes`), on the Compaction models, then
 the running model. If the running model fails too, the run pauses (`COMPACTION_FAILED`).
 
 ## Compaction layout and cache reuse
@@ -450,5 +450,18 @@ the cache is warm it earns the next ping even past the limit or in a switched-of
 dismissed flag stops pings for good. Nothing pings once the cache is gone; stopping marks
 the record stopped and empties the saved request. Each ping logs `keep-alive ping` with
 its input and cached tokens.
+
+## Where the code is
+
+- `crates/modules/models/src/compaction.rs`: `limits`, `tail_tokens`, `raise_trigger`, `publish_problems`
+- `crates/modules/context/src/compaction.rs`: `AgentThresholds`
+- `crates/context-contracts/src/compaction.rs`: `Config`, `plan_command`, `plan_whole`, `task_fold_cut`, `apply_summary`, `retained_rows`
+- `crates/context-contracts/src/compaction/blocks.rs`: `split`, `MAX_MERGE_ROUNDS`
+- `crates/modules/engine/src/runtime/run.rs`: `output_allowance_within`, `context_limit_foldable`, `start_background_compaction`, `start_chunked_whole`, `note_summary_retry`
+- `crates/modules/engine/src/runtime/block_compaction.rs`: `block_fold`
+- `crates/modules/engine/src/runtime/background_compaction.rs`: `requested_plan`, `fork_message`
+- `crates/modules/engine/src/runtime/cache_estimate.rs`: `decide`, `history_change`
+- `crates/modules/engine/src/runtime/keep_alive.rs`: `LEAD`, `TICK`
+- `config/context/context-compaction.json`: the app-wide settings; `config/models/providers/`: cache timeouts
 
 Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.

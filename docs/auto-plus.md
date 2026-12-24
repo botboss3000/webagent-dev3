@@ -1,19 +1,19 @@
 ---
-status: wip
+status: living
 covers: crates/modules/auto_plus/**, crates/modules/engine/src/runtime/auto_plus.rs, crates/modules/engine/src/auto_plus_stats.rs
-summary: Auto-plus - Release A counts repeated failures per chat and measures when a chat would have moved up to a stronger model and back (nothing moves yet); moves, tools and the plan key are planned
+summary: Auto-plus - Release A counts repeated failures per chat and measures when a chat would have moved up to a stronger model and back (nothing moves yet); moves, tools and Plus plan access are planned
 ---
 
 # Auto-plus
 
-Auto-plus is an execution mode with Auto's permissions and a stronger model. The app moves a chat
-up to it after repeated failures and back to Auto when the step succeeds. Decisions:
+Auto-plus is a planned execution mode with Auto's permissions and a stronger model. The app will
+move a chat up to it after repeated failures and back to Auto when the step succeeds. Decisions:
 `docs/roadmap/auto-plus.md`.
 
-**In progress (broker task `auto-plus-a`): Release A.** It counts failures and records when a chat
+**Shipped: Release A.** It counts failures and records when a chat
 *would* have moved up, stopped or come back. Nothing moves, no model changes and nothing new shows
-in the chat. Moving for real, the move tools, the Model page field and the plan key are planned
-(below).
+in the chat. Moving for real, the move tools, the Model page field and the plan key on the Plus
+plan are planned (below).
 
 ## Who counts
 
@@ -45,24 +45,24 @@ The rules are in the `webagent_auto_plus` crate (`classify.rs`, `keys.rs`):
   `task_list_*`, `load_skill`, `build_work` calls, and others). A build counts when its **job ends**:
   a failed test or compile (`failure_kind` `test` or `compile`, now passed through to the app) is a
   failure, a completed job a success, and each job id counts once.
-- A piped shell command (`cargo test | tail`) counts only when its output shows a failure summary
-  (`test result: FAILED`, a traceback, `error[E…`).
+- A shell command with a pipe or `;` (`cargo test | tail`) counts only when its output shows a
+  failure summary (`test result: FAILED`, a traceback, `error[E…`).
 - A `file_edit` that only locates counts as the `file_read` it is.
 - An identical repeat held as a possible duplicate counts as another failure of a step already
   counted.
 
 Each failure has a **step key** (tool, action and the normalized command, path or URL) and, where
 the output names one, an **error line**: the compiler diagnostic with its file, the failing test,
-the exception line or the first error mark. Numbers, ids, hashes and temporary paths in the line
-are normalized, so the same error on another line of the same file has the same key. Its exact
-line is also kept, to tell an exact repeat from a near one. One model turn counts a step and an
+the exception line or the first error mark. Line numbers, durations, long numbers, ids, hashes and
+temporary paths in the line are normalized, so the same error on another line of the same file has
+the same key. Its exact line is also kept, to tell an exact repeat from a near one. One model turn counts a step and an
 error at most once, so a parallel batch that repeats a call counts once.
 
 ## Triggers, tasks and windows
 
 - **Step trigger**: the same step fails `step_failures` (3) times. **Error trigger**: the same
-  error comes back `error_repeats` (2) times within `repeat_calls` (20) model calls of its first
-  failure; from a different step it counts only within `cross_step_calls` (1), so the same error
+  error is seen `error_repeats` (2) times, the first included, within `repeat_calls` (20) model
+  calls of its first failure; from a different step it counts only within `cross_step_calls` (1), so the same error
   on another target a few calls later starts the count again (in the replay of 12-23 those were
   never the right moment). The error trigger wins when both are reached at once.
 - **Tasks.** A message the person typed in the chat starts a task (`run.auto_plus.typed_request`,
@@ -123,7 +123,7 @@ refused at release and on edit, and the app uses the defaults while one cannot b
 | Setting | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `step_failures` | 3 | 2–10 | Failures of one step that make a trigger |
-| `error_repeats` | 2 | 2–10 | Repeats of one error that make a trigger |
+| `error_repeats` | 2 | 2–10 | Times one error is seen, the first included, that make a trigger |
 | `repeat_calls` | 20 | 2–200 | Model calls after an error's first failure within which a repeat counts |
 | `cross_step_calls` | 1 | 1–200 | The same, for a repeat that comes from a different step |
 | `max_calls` | 10 | 1–50 | Model calls on Auto-plus before going back to Auto |
@@ -132,7 +132,7 @@ refused at release and on edit, and the app uses the defaults while one cannot b
 | `moves_per_hour` | 4 | 1–20 | Moves up per chat in any 60 minutes |
 | `shadow` | true | | Count and measure without moving |
 
-## Other changes in this release
+## Other changes in Release A
 
 - A build check that failed on its dependencies now shows `failure_kind` in the result the agent
   receives, so its next step says that no test ran (rerun after the reason's step) instead of
@@ -144,7 +144,7 @@ refused at release and on edit, and the app uses the defaults while one cannot b
 
 ## Usage
 
-Nothing changes in this release: a chat stays on Auto, so usage and billing are as before.
+Release A changes nothing here: a chat stays on Auto, so usage and billing are as before.
 Planned for B1: each main model call booked under the model that served it (`main_usage`).
 
 ## Planned

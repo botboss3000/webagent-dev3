@@ -6,7 +6,7 @@ summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its 
 
 # Issue Reporting
 
-Status: living · Last updated: 2026-12-23
+Status: living · Last updated: 2026-12-24
 
 The Issue Reporting ability lets any agent record a bug, an improvement or a friction in one
 shared tracker, and lets administrators search, resolve, merge and curate it. Entries
@@ -15,7 +15,7 @@ fixes it and to later sessions.
 
 ## Turn-end reminder
 
-At turn end, `issue_nudge` in `crates/modules/engine/src/runtime/build_tasks.rs` looks at the run's tool trail, which `note_tool_call` (called from the tool-result handler in `crates/modules/engine/src/runtime/run.rs`) records for each finished call: the tool name, a hash of its arguments and whether it failed. The trail keeps only the last 200 calls, so long runs do not grow the run record. A call counts as failed when its result status is `failed`, `error`, `denied`, `rejected`, `refused` or `held` (the statuses engine tool results use for errors and refusals). An event is a failed call; a call of a tool right after that same tool failed; or a call repeated with the same arguments from its third time on. Ordinary repeated use with different arguments does not count. When the run had at least one event and made no `issue_write` call, `task_turn_end` in `run.rs` continues the turn once with a reminder giving the count and the tool names, asking the agent to file the cause with `issue_write` (or add an occurrence) or to reply 'none worth filing'. The reminder fires at most once per run. When the turn ends on an unanswered `ask_user_form` panel it still fires, and adds that the agent files the issue, writes one short line, then ends the turn without restating the form. It never fires for guests, with Issue Reporting off for the agent, or in a turn that is not an administrator's own (see Consent before filing): `run.rs` sets `issue_nudge_off` on each step from `ability_on`, the caller's role and `task_admin`. A failing turn never files a report by itself. Auditor chats are not excluded from the reminder (not scheduled).
+At turn end, `issue_nudge` in `crates/modules/engine/src/runtime/build_tasks.rs` looks at the run's tool trail, which `note_tool_call` (called from the tool-result handler in `crates/modules/engine/src/runtime/run.rs`) records for each call that ran on its own and returned a result: the tool name, a hash of its arguments and whether it failed. Calls that ran together in a parallel batch, calls refused before they started and calls that ended in an error instead of a result are not recorded. The trail keeps only the last 200 calls, so long runs do not grow the run record. A call counts as failed when its result status is `failed`, `error`, `denied`, `rejected`, `refused` or `held` (the statuses engine tool results use for errors and refusals). An event is a failed call; a call of a tool right after that same tool failed; or a call repeated with the same arguments from its third time on. Ordinary repeated use with different arguments does not count. When the run had at least one event and made no `issue_write` call, `task_turn_end` in `run.rs` continues the turn once with a reminder giving the count and the tool names, asking the agent to file the cause with `issue_write` (or add an occurrence) or to reply 'none worth filing'. The reminder fires at most once per run. When the turn ends on an unanswered `ask_user_form` panel it still fires, and adds that the agent files the issue, writes one short line, then ends the turn without restating the form. It never fires for guests, with Issue Reporting off for the agent, or in a turn that is not an administrator's own (see Consent before filing): `run.rs` sets `issue_nudge_off` on each step from `ability_on`, the caller's role and `task_admin`. A failing turn never files a report by itself. Auditor chats are not excluded from the reminder (not scheduled).
 
 ## Storage
 
@@ -90,7 +90,7 @@ kind)` and `links(related_id, kind)`.
 | --- | --- | --- |
 | `issue_write` | `submit`, `occurrence`, `comment` | any caller but a guest; outside an administrator's own turn only `submit`, which waits for the person's Send |
 | `issue_read` | `search`, `get`, `calibration` | administrator only |
-| `issue_manage` | `claim`, `revise`, `resolve`, `relate`, `unlink`, `verify`, `set_status`, `merge`, `feature_rename`, `feature_merge`, `set_priority`, `resolve_cause` | administrator only |
+| `issue_manage` | `claim`, `revise`, `resolve`, `relate`, `unlink`, `verify`, `set_status`, `merge`, `feature_rename`, `feature_merge`, `set_priority`, `resolve_cause`, `clear_tool_text` | administrator only |
 
 The three tools are declared with `owner_tier` in the ability's tool JSON, and the adapter
 rechecks the caller's live access (`session_access(...).principal.administrator()`) before
@@ -251,9 +251,9 @@ takes one entry plus any of `title`, `body`, `detail`,
 `error_signature`, `feature` (moves that one entry; a new name is created) and `kind`,
 replaces them, and stores each replaced text as an append-only comment
 (each previous value capped at 3,600 characters so a trail with several large fields still
-fits one comment), so correcting an entry never erases what it said before. A closed row
-keeps its text (`resolve` and `merge` own it) and can only be refiled with `feature` or
-`kind`; a text field on a closed row returns `revised: false` with the reason.
+fits one comment), so correcting an entry never erases what it said before. Only
+an `open` or `in_progress` row's text can change; any other row can only be refiled with
+`feature` or `kind`, and a text field on it returns `revised: false` with the reason.
 
 ## Causes
 
@@ -283,7 +283,7 @@ occurrences, with Fixed and Expected controls on each open or came-back cause.
 ## Clearing old tool text
 
 Older intake rules kept tool output text in some app-filed entries. `issue_manage`
-`clear_tool_text` (`entries`; `Tracker::clear_tool_text`) replaces their detail and the
+`clear_tool_text` (`entries`; `Issues::clear_tool_text`) replaces their detail and the
 occurrence notes the app wrote with `[tool output removed]` (`TOOL_TEXT_REMOVED`). A note a
 person or agent added with `issue_write` (an occurrence with empty `meta`, or a sent report's
 `consent_item`) stays as written. Occurrences carry pointers only since release baab974a
@@ -322,7 +322,7 @@ report steps enter its context, and nothing holds a turn or a task section open.
 
 - After each tool result the engine notes friction events (`events` in
   `crates/modules/improvement_reports`, the detection rules): refused, failed, held or denied
-  calls; a cut result paged back; a large `file_write` that changes little; 3 empty searches
+  calls; the same cut result paged back 3 times in one run; a large `file_write` that changes little; 3 empty searches
   in a row; a call over 60 s; and a result over 32 KB. A user's own choice (a denial, a
   skipped call) is not friction. Neither are plain measurements: corrected calls (a clamped
   limit), paging, rereads, results cut short, long steps, or a `shell` command's own non-zero
@@ -334,9 +334,10 @@ report steps enter its context, and nothing holds a turn or a task section open.
   kind, priority, place, cause text, evidence and pointers (`Detected`); friction uses the
   feature `Agent tools` and the kind `friction`.
 - **Key.** An entry's `error_signature` is the place (`file_read: not_found`) plus the cause,
-  the result's error text through the Causes rule above, so one entry is one cause. A result
-  with no error text, a failed command's own output, or an MCP server's text adds no cause: it
-  can hold user content and is kept only as the occurrence's evidence. Values the call sent
+  the result's error text through the Causes rule above, so one entry is one cause. Tool output
+  is never read. A result with no error text adds no cause. Neither does error text from a `failed`
+  result without an error kind or from an MCP server's tool: it can hold user content and is kept
+  only as the occurrence's evidence. Values the call sent
   are masked in the cause for the same reason.
 - **When an entry opens** (`Open`, the intake rules). Below its line a hit is only a
   content-free sighting (key, chat, day) in `sightings`, kept at most 7 days; the entry's first
@@ -344,7 +345,7 @@ report steps enter its context, and nothing holds a turn or a task section open.
 
   | Rule | Opens | Used for |
   |---|---|---|
-  | `AtOnce` | the first hit | `outcome_unknown` (`high`), `read_failed`, `too_large`, a result over 32 KB (`low`), and every System failures source except log errors |
+  | `AtOnce` | the first hit | `outcome_unknown` (`high`), `read_failed`, `too_large`, a result over 32 KB (`low`), and every System failures source except log errors and browser script errors |
   | `FRICTION` | 5 hits from 3 chats within 7 days | other failed tool results, empty-search streaks, slow calls, a build's background notice |
   | `ACROSS_CHATS` | the same refusal in 5 different chats within one UTC day | a tool result with status `rejected`: the refusal already tells the agent what to do, so only many chats making the same mistake point at the tool's description or hints, which the entry names as the likely cause |
   | `ON_REPEAT` | the second sighting within 7 days, from any chat; the System failures queue files a key once per 5-minute pass, so repeats inside one pass are one sighting | an error log line (and browser script errors, Issue fix 5) |
@@ -388,7 +389,7 @@ One task per process (API and each loop, `system::spawn`) wakes every 5 minutes,
 once per owner, groups the queue by key and files each key once, with its count as evidence
 (at most 50 keys a pass; the rest wait). Lines logged by the filing task itself are not counted,
 and a failed filing is dropped. Every key opens an entry at once (`AtOnce`), except an error log
-line, which opens on its second sighting within 7 days (`ON_REPEAT`); repeats count on it as above.
+line or a browser script error, which opens on its second sighting within 7 days (`ON_REPEAT`); repeats count on it as above.
 
 | Source | Where it is noticed | Key | Priority |
 |---|---|---|---|
@@ -409,10 +410,10 @@ line, which opens on its second sighting within 7 days (`ON_REPEAT`); repeats co
 a request (its signed-in account), a run (`system::with_owner` around each run's task in the
 loop scheduler, named again at each step) or a system service (`system::system_task`). Marked
 system services: the loop heartbeat, slot counters and memory release; the API's storage
-cleanup, loop stall watch, host and production watches, build audit watch, supply-chain watch,
+cleanup, tool-use totals, loop stall watch, host and production watches, build audit watch, supply-chain watch,
 memory watch and release, browser folder sweep and the administrator watch. Unmarked, so their
 lines are not counted: the API's notification relay, mail, tier-end, widget-trial and billing
-services; the loop's naming, manager, modules, background and keep-alive services, and tasks a
+services; the loop's naming, reasoning cleanup, manager, modules, background and keep-alive services, and tasks a
 run spawns for itself (its lease watcher included).
 
 Cancelled, stopped and paused runs, quota errors, a check's own failing tests and compile
@@ -485,3 +486,18 @@ Ideas carried over from the retired Improvement Reports roadmap, not scheduled:
 
 - Storage ownership and the record map: [workflow-foundation.md](workflow-foundation.md).
 - Document index: [index.md](index.md).
+
+## Where the code is
+
+- `crates/modules/issue_reporting/src/lib.rs`: the tracker, `Issues` (`open`, `submit`, `submit_sent`, `file_detected`, `manage`, `resolve_cause`, `clear_tool_text`, `table`); `check_write`, `check_manage`, `strip_invisible`, `cause_key`, `reporter_answer`, `Open`, `MATCH_SCORE`, `DAILY_DETECTED`
+- `crates/modules/issue_reporting/src/consent.rs`: the waiting list and `DAILY_WRITES`, `DAILY_WRITES_ADMINISTRATOR`
+- `crates/modules/issue_reporting/src/system.rs`: `counts`, `report`, `spawn`, `with_owner`, `system_task`, `LogCounter`
+- `crates/modules/issue_reporting/host/api.rs`: the routes, `consent_answer`, `report_run`
+- `abilities/Core/issue_reporting/tools/shared/issue_reporting.rs`: `execute`, `outside_own_turn`, `wait_for_send`
+- `crates/modules/improvement_reports/src/lib.rs`: `events`, `hits`, `facts`
+- `crates/modules/engine/src/runtime/run.rs`: `improvement_flush`, `task_turn_end`, `own_admin_turn`; `build_tasks.rs` beside it: `note_tool_call`, `issue_nudge`
+- `crates/store-host/src/history_retention.rs`: the 7-day drop of waiting reports
+- `web/chat/core/chat-action-panel.js`: `showReports`, the Send card
+- `web/chat/gutter/debug-rows.js`: the Report an issue button
+- `web/shell/script-errors.js`: `reportScriptErrors`
+- `web/admin/pages/issues/`: the tracker page

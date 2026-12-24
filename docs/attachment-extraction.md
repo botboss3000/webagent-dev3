@@ -11,7 +11,7 @@ covers: crates/modules/extract/src/lib.rs, crates/modules/extract/src/child.rs, 
 | Upload | Text |
 | --- | --- |
 | PDF | `[page N]` before each page's text |
-| Word (.docx), OpenDocument text (.odt) | paragraphs; Word headings start with `# ` |
+| Word (.docx), OpenDocument text (.odt) | paragraphs; headings start with `# ` |
 | Excel (.xlsx, .xls), OpenDocument sheet (.ods) | `[sheet Name]`, then one tab-separated line per row |
 
 The text is stored once as the attachment record's `text` (with `extracted_by: "document_reader"`), so the
@@ -63,10 +63,22 @@ At most 2 readers run at once per process (`isolated::AT_ONCE`, a constant; each
 per uploader account: a person's next document waits for their previous one (holding no place while it
 waits), so several files attached together are read one after another. Two accounts together can still
 fill both places. Signed-out widget visitors each get their own guest account
-(`api/embed.rs`), so they count separately. A further upload waits up to 20 s for a free reader and its own turn, then is stored with `extraction: busy`, and the agent's line asks the
+(`guest` in `src/api/embed.rs`), so they count separately. A further upload waits up to 20 s for a free reader and its own turn, then is stored with `extraction: busy`, and the agent's line asks the
 person to attach it again.
 
 ## Tests
 
 `crates/modules/extract/tests/child.rs` runs its own test binary as the reader under the real filter and
 limits: one .docx, .odt, .xlsx and .pdf are read correctly, and a file open inside the confined child kills it.
+
+## Where the code is
+
+- `crates/modules/extract/src/lib.rs`: `extract`, `Kind`, `Failure` and the limits inside the reader
+- `crates/modules/extract/src/isolated.rs`: `run`, `run_program`, `place`, `AT_ONCE`, `QUEUE_WAIT`
+- `crates/modules/extract/src/child.rs`: `run`, `confine`
+- `src/main.rs`: the `--extract` start
+- `crates/modules/files/host/api/uploads.rs`: `upload`, `upload_with`, `upload_checks`
+- `crates/modules/files/src/uploads.rs`: `extract_kind`, `extraction_line`, `sent_view`
+- `crates/modules/files/src/attachments.rs`: `claim_upload` and `EXCERPT_CHARS`, the message excerpt
+- `abilities/Core/base/tools/read_attachment/read_attachment.rs`: paging the text
+- `web/chat/controls/composer-media.js`: `inferMedia`, `allowedFile`

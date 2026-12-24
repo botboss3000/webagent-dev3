@@ -17,7 +17,8 @@ Two routes write the same store:
 
 - The Agent Management tool `manage_agent_skills` (actions `list`, `read`, `save`, `remove`).
   It is a critical tool, and every action requires agent administration of the named agent
-  (`can_manage`); otherwise it is refused with "Agent administration required".
+  (`can_manage`), and that agent's owner must be within the current agent's reach
+  (`agent_in_reach`); otherwise it is refused with "Agent administration required".
 - The Self Editing tools `save_own_skill` and `remove_own_skill`, both critical, for the agent
   of the current chat. They refuse a caller who does not own the chat and a run that does not
   belong to that chat and agent (`abilities/Core/self_editing/tools/shared/self_edit.rs`).
@@ -34,11 +35,12 @@ Rules for each saved skill:
   underscores. A name over 64 characters is rejected as invalid arguments before the tool
   runs, and so is a `save_own_skill` name with any other character. `manage_agent_skills`
   refuses a character other than ASCII letters, digits, `_` or `-` with "Invalid identifier"
-  (the tool's own argument check). Any other wrong name is refused with "Own skill names start
-  with own_ and continue with 1 to 58 lowercase letters, digits or underscores". The store
-  checks this (`mutate_own_skill`), so it holds on both routes. A skill saved earlier without
-  the prefix still loads and can be changed or removed; to rename it, save it under a new name
-  and remove the old one.
+  (the tool's own argument check), and an uppercase letter or `-` with "Invalid own-skill
+  selector or revision". A new skill's name without the prefix, or with nothing after it, is
+  refused with "Own skill names start with own_ and continue with 1 to 58 lowercase letters,
+  digits or underscores". The store checks this (`mutate_own_skill`), so it holds on both
+  routes. A skill saved earlier without the prefix still loads and can be changed or removed;
+  to rename it, save it under a new name and remove the old one.
 - **Revision:** each own skill has its own `revision`. `save` and `remove` require
   `expected_revision`, the named skill's current revision (0 to create it). A value that
   does not match is refused with "Own-skill revision mismatch", so two writers cannot
@@ -58,7 +60,7 @@ agent, not to the person who saved them.
 ## Finding and loading
 
 `list_skills` lists the agent's own skills, with ability `base` and kind `own`, only when
-it is called with ability_id `base`; each row gives the `skill` id to pass on. `load_skill` takes only `{"skill": "<id>"}`.
+it is called with ability_id `base`; each row's `skill_id` is the id to pass on. `load_skill` takes only `{"skill": "<id>"}`.
 `resolve_skill` tests the id against a visible tool's skill, every visible ability and
 selectable skill, and this agent's own skills, each through the normal access gates:
 

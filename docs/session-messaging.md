@@ -66,7 +66,7 @@ sender title. Model context uses the attributed envelope from context(), saying
 that delivery is owner-authorized agent content, not a direct human instruction
 or a permission grant. Acknowledgement instead of following the body is allowed.
 No automatic transcript merge, reply routing, side-agent loop, or inferred
-message_main_chat behavior is implemented by these two tools.
+message_main_chat behavior is implemented by these tools.
 
 ## Authority and approval
 
@@ -76,24 +76,23 @@ admin-view/admin-join agents and participant-bearing shared sessions. Live acces
 mode, capability catalog and session lifecycle revisions bind the approval and
 remembered route. A changed binding invalidates approval; it does not silently
 broaden the old grant. Ordinary ability/tool visibility and explicit Deny remain
-in force. The dedicated read-only sender exception applies only to these two
-write-classified tools; it grants no other write tool.
+in force.
 
 Approval follows the ordinary tool policy and session mode: Auto proceeds, and a
 tool set to Ask asks in Ask mode. When asked, the approval card displays source,
-destination, delivery and recipient mode. Its opt-in checkbox remembers only
-eligible steer routes; a remembered route binds later sends to its
-revocation. Polling preserves the explicit checkbox choice; now,
-new-session and onward requests cannot grant a reusable route.
+destination, delivery and recipient mode. Its opt-in checkbox saves the approval
+(see Owner routes and UI connections); polling preserves the checkbox choice.
+Only a steer to an existing session can grant a reusable route: now, new-session
+and onward requests cannot. A remembered route binds later sends to its revocation.
 
 Config: the Agent Management ability (abilities/Core/agent_management) holds the tool folders and settings.
 Tool schemas are the ability `tools/*.tool.json` folders; the message adapter in
 `crates/modules/chat/host/session_messaging.rs` defines the argument types
 (`ARGUMENT_TYPES`). Discovery is filtered by live
 ability access and policy. Agent policy rules and runtime access assignments are
-revisioned host state, not a new source JSON switch. policy_defaults fills absent
-rules without replacing explicit denials. These existing policy defaults are not
-an authority bypass or a migration requirement for future work.
+revisioned host state, not a new source JSON switch. Each tool's shipped default is
+`default_policy` in its `tool.json`: message_session, start_session and start_spawn
+are allowed for operators and members and ask for visitors; delegate_to_agent asks for every role.
 
 Config: config/chat/chat-preferences.json -> /chat_limits/attachments/max_per_message
 bounds combined queue attachments; combined context is capped at 65536 bytes.
@@ -147,21 +146,22 @@ this approval" (saved approvals, docs/tool-policy.md), which fixes the target an
 delivery but not the text, and is never offered or used in a run an agent message
 started. Existing routes stay delivery checks for queued messages and stay revocable.
 
-panel mounts mountMessagingRoutes in the notification host, opens it only for
-owner-manageable sessions, disconnects before switching sessions and destroys it
-with the panel. load ignores stale generation/session responses. Revoke retains
-one request ID across transport failure and removes it only after confirmed
-success. chat-action-panel shows the approval binding and the Remember picker;
-message-view renders the agent-origin label rather than calling the sender You.
+`web/chat/core/chat-action-panel.js` shows the approval binding and the Remember
+picker. It also holds a Messaging permissions card listing remembered routes with
+Revoke (`messagingRoutes`), but the chat page never opens it (only the options-shelf
+lab does), so today routes are listed and revoked through the API. `loadRoutes` ignores
+stale generation/session responses. Revoke retains one request ID across transport
+failure and removes it only after confirmed success. `web/chat/messages/bubble.js`
+labels an agent message with its sender rather than calling the sender You.
 These views do not grant authority; the API always rechecks it.
 
 ## Function guide
 
 | Source and symbols | Purpose / important constraint |
 | --- | --- |
-| session_messaging::owns, schemas | Native dispatch membership and exact model-facing argument contracts. |
-| policy_defaults, queue, checked_text, stable_id | Preserve explicit policy rules, default delivery, reject blank/control/oversize bodies, derive stable per-call identities. |
-| AuthorityChanged::fmt, authority_changed | Type confirmed revocation separately from transient errors. |
+| messaging::owns, starts; session_messaging::ARGUMENT_TYPES | Native dispatch membership and argument types; the model-facing schemas are the tool.json files. |
+| messaging::steer, checked_text, stable_id | Default delivery, reject blank/control/oversize bodies, derive stable per-call identities. |
+| messaging::AuthorityChanged, authority_changed | Type confirmed revocation separately from transient errors. |
 | private_session, recipient_capabilities, binding | Resolve private owner access and capture exact source/recipient/mode/catalog authority without effects. |
 | route_key, route_scope, route_for | Identify directed grants and require exact saved authority scope equality. |
 | preflight, preflight_inner | Heap-back the security checkpoint, invalidate stale decisions and calculate exact approval/remember eligibility. |
@@ -173,13 +173,13 @@ These views do not grant authority; the API always rechecks it.
 | Store::cancel_agent_delivery, revoke_messaging_route | Revision-fenced authority withdrawal and durable revocation retry. |
 | followup_queue::prepared_entry, submit, scheduler_tick | Share queue construction, retain ordinary human admission, revalidate before scheduler consumption. |
 | Store::legacy_message_meta, followup_consume, followup_choice | Preserve origin, batch eligibility and owner choice; consumed agent entries mark the run as agent-origin. |
-| live_tool_decision, filter_ability_entry, effective_policy_for_mode | Keep ordinary policy/visibility checks while allowing only the dedicated read-only delegation exception. |
-| execute_run_inner; execute_parallel_batch; call_raw_inner; native_schemas | Apply the same preflight in single/batch paths, bind call-scoped delegation guidance and execute the native adapter. |
-| api/chat::approval; shared_projection::messages | Recheck the recipient binding and expose durable origin to public transcript projection. |
+| live_tool_decision, filter_ability_entry (engine `runtime/policy.rs`) | Ordinary policy and visibility checks; messaging tools have no exception here. |
+| execute_run_inner; execute_parallel_batch; `crates/modules/engine/host/native.rs` | Apply the same preflight in single/batch paths and execute the native adapter. |
+| api/tool_approval::approval; shared_projection::messages | Recheck the recipient binding and expose durable origin to public transcript projection. |
 | Store::action_origin, conversation_history, delete_session | Exclude agent input as human authority; preserve fork evidence and remove session-owned messaging state on deletion. |
-| mountMessagingRoutes; load; open/disconnect/destroy | Mount disclosure, fence late reads, reset session state and dispose UI callbacks. |
-| mountChatActionPanel; showTool; destroy | Display exact destination/approval, retain eligible explicit remember choice across polling and clear it on disposal. |
-| createMessage; panel::open, runs, disconnect, destroy | Show origin labels and connect owner route UI and approval callbacks to selected-session lifecycle. |
+| messagingRoutes (open, refresh, disconnect, destroy); loadRoutes | Remembered-routes card: fence late reads, reset session state and dispose UI callbacks. |
+| mountChatActionPanel; showTool; destroy | Display exact destination/approval and retain the Remember choice across polling. |
+| kindOf (`web/chat/messages/row-kinds.js`), bubble.js; mountPanels (`web/chat/panels/panels.js`) | Show origin labels; connect approval cards to the open chat. |
 
 ## Verification and limits
 

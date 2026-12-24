@@ -1,6 +1,6 @@
 ---
 status: living
-covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, abilities/Administrator/postbuild_audit/**, abilities/Administrator/docs_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json
+covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, abilities/Administrator/postbuild_audit/**, abilities/Administrator/docs_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json, config/system/build-audit.settings.json
 summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder and the performance tracker; a stage with no auditor assigned (None) is skipped and recorded as skipped; the audit judges the requests the task list cites, later chat messages re-judge ask cards, and ask cards carry the auditor's own question and choices
 ---
 
@@ -741,4 +741,5 @@ Tests: `tests/test_build_audit_wiring.py` (`ReportOnlyTests`).
 - `abilities/Administrator/docs_audit/runner.py`: `respond`, `check`
 - `crates/modules/configuration/src/build_audit.rs`: `ROLES`, `DOCS_AUDITOR_MODEL`, `validate`
 - `config/system/build-audit.json`: the auditor assignments, including the `docs` role
+- `config/system/build-audit.settings.json`: the setting descriptors of the four roles (section 8.1)
 - `web/admin/pages/builds/builds.js`: the Auditors section of the Builds page

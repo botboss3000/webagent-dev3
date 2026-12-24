@@ -6,7 +6,7 @@ summary: Auto-plus (scheduled 2026-12-23) - an execution mode with Auto's permis
 # Auto-plus
 
 Decided with the user on 2026-12-23. Replaces Part 3 (escalation) of
-`docs/roadmap/small-model-support.md`. In progress: Release A (counting and measurement only,
+`docs/roadmap/small-model-support.md`. Shipped: Release A (counting and measurement only,
 nothing moves) is described in `docs/auto-plus.md`; the rest below is planned.
 
 - **The mode.** A new execution mode with Auto's permissions, its own stronger model and a higher reasoning effort,

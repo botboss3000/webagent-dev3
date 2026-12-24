@@ -84,8 +84,8 @@ Context limit, output maximum and input limit (`max_input`, the largest request 
 smaller than the context limit, from models.dev `limit.input`): reported, then public, then file;
 bridges take their margin off the context and input limits. Effort levels: the file's
 own row, then reported, then public, and only for a provider whose file shows effort control.
-Image input: reported, then file, then public. Names and measured values
-(`characters_per_token`, cache timeout): the file.
+Image input: reported, then file, then public. Names: the file, then reported, then public.
+Measured values (`characters_per_token`, cache timeout): the file.
 
 | Source | Saved as (under `state/model-facts/`) | Written when |
 | --- | --- | --- |
@@ -142,8 +142,9 @@ Compaction appointment, else the System default, else the Modes default. Per run
 `self_within_cache` (default) lets the running model summarize itself only while its cache
 is warm (it made the chat's last call within its cache timeout: row value, else the
 provider file's) and it can fork (non-bridge, or a bridge whose harness forks);
-`compaction` always uses the Compaction model. The Compaction model also takes: every fold
-at the hard limit, every fold when the cache was lost, the provider context-limit
+`compaction` always uses the Compaction model. The Compaction model also takes: a fold at
+the hard limit when the running model may not write it, is past its own limit, could not
+start its fork or failed its last own summary, every fold when the cache was lost, the provider context-limit
 emergency fold, a bridge summary after repeated failed forks, and a self-summary that would
 not fit under the ceiling. Effort: the candidate's default, else the provider's. All
 candidates failing pauses the run (`COMPACTION_FAILED`, resume retries from the first);
@@ -231,13 +232,14 @@ is ignored), then the caller's capability level `runtime.model_backup` (agent ab
 ## Changes during a run
 
 Applied at the next model call (`chat/host/api/chat_controls.rs`):
-- a changed backup policy is copied into the chat, admission and compaction plans;
-- a new catalog revision re-resolves Message admission and Compaction; a removed
-  appointment clears that plan, and a resolution that fails keeps the pinned one;
+- a changed backup policy is copied into the chat, admission, compaction and run status plans;
+- a new catalog revision re-resolves Message admission, Compaction and Run status; a
+  removed appointment falls back to the defaults (no plan when none resolves), and an
+  appointment that cannot be resolved keeps the pinned plan;
 - a mode change or a composer pick re-resolves the chat plan; the chat's own pick
   outranks mode and role changes;
-- every re-pin resets its failover cursor; a run admitted before Compaction had its own
-  plan pins one at its next call.
+- every re-pin resets its failover cursor; a run admitted before Compaction or Run status had
+  its own plan pins one at its next call.
 
 ## Claude API wire format
 
@@ -249,5 +251,19 @@ breakpoint on the system prompt (caching the tool list and instructions) and aut
 caching of the history, so each step reads the previous one's prefix from cache. Cache reads
 and writes are reported as `cached_tokens` / `cache_write_tokens`. Thinking blocks are not
 replayed into later calls.
+
+## Where the code is
+
+- `crates/modules/models/src/selection.rs`: `ModelRole`, `resolve_role`, `resolve_roster`, `resolve_mode`, `resolve_custom`, `resolve_guard`, `backup_order`, `authorize_candidate`, `FailoverState`
+- `crates/modules/models/src/agent_rosters.rs`: `PARTITION_KEY`
+- `crates/modules/models/src/levels.rs`: `allowed`, `Allowed::narrow`
+- `crates/modules/models/src/model_draft.rs`: `default_first_model`; `crates/modules/models/src/compaction.rs`: `publish_problems`
+- `crates/modules/models/src/providers.rs`: `merged`; `crates/modules/models/src/facts.rs`: `save_reported`, `save_public`
+- `crates/modules/models/src/runtime.rs`: `pin_model_plan`, `backup_policy_for`
+- `crates/modules/models/src/backup_policy.rs`: `BackupPolicy`
+- `crates/modules/models/host/harness_bridge.rs`: `save_facts`
+- `crates/modules/models/src/transport/anthropic.rs`: the Claude API request
+- `crates/modules/engine/src/runtime/models.rs`: `ModelServices`; `crates/modules/engine/src/runtime/lane.rs`: `lane_run`, `lane_answer_gated`
+- `crates/modules/chat/host/api/message_admission.rs`: `resume_model_plans`; `crates/modules/chat/host/api/chat_controls.rs`: `role_plan`, `refresh_role_plans`, `apply_chat_model_preference`
 
 Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.
