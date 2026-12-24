@@ -441,6 +441,17 @@ def test_failure_report(output):
         if capturing:blocks.append(line)
     names=list(dict.fromkeys(name[:FAILED_TEST_NAME_CHARS]for name in names))[:FAILED_TESTS_LIMIT]
     if not names:return {}
+    if not blocks:
+        # --nocapture prints test output live, so no stdout block exists: keep each panic line,
+        # the line before it and its assertion lines up to the first blank or note: line.
+        lines=output.splitlines()
+        for index,line in enumerate(lines):
+            if "panicked at" not in line:continue
+            blocks+=lines[max(0,index-1):index+1]
+            for following in lines[index+1:index+8]:
+                if not following.strip()or following.startswith("note:"):break
+                blocks.append(following)
+            blocks.append("")
     return {"failed_tests":names,"failure_excerpt":"\n".join(blocks).strip()[-FAILURE_EXCERPT_CHARS:]}
 def test_failure_reason(report,text):
     """A bounded reason: the failed tests first, then the first panic with its assertion lines, then the end of the output."""

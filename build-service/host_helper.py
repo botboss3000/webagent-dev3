@@ -801,7 +801,9 @@ class Helper:
             folder.mkdir(parents=True, mode=0o700)
             (folder / "launcher").write_bytes(old)
             (folder / "launcher.json").write_bytes(old_receipt)
-            new_receipt = (json.dumps({**receipt, "sha256": source["sha256"], "release_id": source["release_id"]}) + "\n").encode()
+            # `stable` and `stable_sha256` named a fallback launcher nothing reads; the snapshot above keeps them for a revert.
+            kept = {key: value for key, value in receipt.items() if key not in ("stable", "stable_sha256")}
+            new_receipt = (json.dumps({**kept, "sha256": source["sha256"], "release_id": source["release_id"]}) + "\n").encode()
             marker = self.boot_marker(request_id, folder)
             try:
                 self.boot_swap(home, data, new_receipt)

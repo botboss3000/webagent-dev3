@@ -3913,7 +3913,8 @@ class LiveFileRoutingTests(unittest.TestCase):
   if evidence is False:self.runner.core_compile_inputs=lambda:(_ for _ in()).throw(ValueError("manifest unavailable"))
   else:self.runner.core_compile_inputs=lambda:evidence
   task=self.call("v3_build_work",{"action":"begin","task_id":"live-route-"+uuid.uuid4().hex,"summary":"Live file fixture","mode":"isolated"})
-  for name,body in files.items():Path(task["workspace_path"],name).write_text(body)
+  for name,body in files.items():
+   Path(task["workspace_path"],name).parent.mkdir(parents=True,exist_ok=True);Path(task["workspace_path"],name).write_text(body)
   return self.call("v3_build_work",{"action":"preflight","task_id":task["task_id"]})["release_plan"]
  def test_live_only_change_publishes_without_core_build(self):
   plan=self.plan({"crates/modules/context/policy.json":'{"a":1}',"crates/modules/context/prompts/summary.md":"new"})
@@ -3954,6 +3955,11 @@ class LiveFileRoutingTests(unittest.TestCase):
    with self.subTest(sample=sample[:12]):self.assertEqual(fixtures.host.release.possible_credentials(sample),expected)
  def test_unparseable_live_json_is_refused(self):
   self.assertIn("Live JSON file does not parse: crates/modules/context/policy.json",self.plan({"crates/modules/context/policy.json":"{"})["refusal"])
+ def test_invalid_ability_files_are_refused_by_name(self):
+  refusal=self.plan({"abilities/Core/demo/skills/extra.skill.md":"no front matter\n"})["refusal"]
+  self.assertEqual(refusal,"Ability file is invalid: abilities/Core/demo/skills/extra.skill.md: front matter missing: the file must start with a line containing only ---")
+  good="---\nid: extra\ntitle: Extra\nwhen_to_use: Use it.\ndefault_mode: on_request\n---\nBody.\n"
+  self.assertIsNone(self.plan({"abilities/Core/demo/skills/extra.skill.md":good})["refusal"])
 
 class CommandObservationTests(unittest.TestCase):
  def test_stream_redaction_all_byte_boundaries(self):
@@ -4707,6 +4713,24 @@ class WorkerContainerTests(unittest.TestCase):
         limits=fixtures.host.capacity_limits("worker")
         self.assertEqual((host["Memory"],host["PidsLimit"],host["CpuShares"]),(limits["memory_bytes"],limits["pids_limit"],config.cpu_shares(50)))
         self.assertEqual(body["Cmd"],["/usr/local/bin/webagent-v3","--tool-worker"])
+    def test_worker_ephemeral_ports_are_narrow_and_clear_of_previews(self):
+        # The command sandbox builds one connect rule per port of this range and refuses to start a
+        # command when the range reaches the preview ports (20000-29999).
+        with tempfile.TemporaryDirectory() as folder:
+            body=fixtures.host.worker_container_body(self.api(folder),"sha256:"+"2"*64)
+        low,high=map(int,body["HostConfig"]["Sysctls"]["net.ipv4.ip_local_port_range"].split())
+        self.assertEqual((low,high-low+1),(32768,4096));self.assertGreater(low,29999)
+        self.assertNotEqual(low%2,high%2)  # the kernel's advice: ends of different parity
+    def test_worker_turns_off_multipath_tcp(self):
+        # Commands use plain TCP only.
+        with tempfile.TemporaryDirectory() as folder:
+            body=fixtures.host.worker_container_body(self.api(folder),"sha256:"+"2"*64)
+        self.assertEqual(body["HostConfig"]["Sysctls"]["net.mptcp.enabled"],"0")
+    def test_worker_turns_off_fast_open_and_ping_sockets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            body=fixtures.host.worker_container_body(self.api(folder),"sha256:"+"2"*64)
+        sysctls=body["HostConfig"]["Sysctls"]
+        self.assertEqual((sysctls["net.ipv4.tcp_fastopen"],sysctls["net.ipv4.ping_group_range"]),("0","1 0"))
     def test_releases_use_the_external_layout_only_when_switched_on_and_ready(self):
         env=lambda name,ready:fixtures.host.external_worker_env(["A=1","V3_TOOL_SOCKET=/old","V3_EXTERNAL_WORKER=1"],name,ready)
         api,loop=fixtures.host.TARGETS

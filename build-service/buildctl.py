@@ -941,6 +941,27 @@ def production_watch(release_id):
         time.sleep(15)
 
 
+def sidekick_wait(timeout,poll=10,status=None,clock=time.monotonic,sleep=time.sleep):
+    """After switching the sidekick off: wait until the job lock on the sidekick is gone (a job already
+    there keeps running; nothing new starts). 0 when empty or not configured, 1 on timeout naming the job."""
+    status=status or(lambda:call("build_service_sidekick",{"action":"status"}))
+    deadline=clock()+timeout
+    while True:
+        live=(status()or{}).get("sidekick")
+        if live is None:print("sidekick not configured: nothing to wait for");return 0
+        if not live.get("reachable"):print("sidekick unreachable: "+str(live.get("error",""))[:200]+"; waiting")
+        elif not live.get("busy"):print("sidekick empty");return 0
+        if clock()>=deadline:
+            if not live.get("reachable"):
+                print("timeout: sidekick unreachable ("+str(live.get("error",""))[:200]+"); whether a job still runs there is unknown")
+                return 1
+            busy=live.get("busy")or{}
+            print("timeout: sidekick still runs job "+str(busy.get("job_id")if isinstance(busy,dict)else busy)
+                  +(" ("+str(busy.get("kind"))+")"if isinstance(busy,dict)and busy.get("kind")else""))
+            return 1
+        sleep(poll)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Coordinate V3 development builds with WebAgent")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1063,6 +1084,9 @@ def main():
                                "checks-task TASK: only that task's checks (measurements before it goes on)")
     sidekick.add_argument("task",nargs="?")
     sidekick.add_argument("--reason",default="")
+    sidekick.add_argument("--wait",action="store_true",help="off/checks-off: return only when no broker job still runs on the sidekick "
+                          "(exit 0 empty, 1 on --timeout naming the job still running)")
+    sidekick.add_argument("--timeout",type=int,default=1800,help="seconds --wait waits, 1-7200 (default 1800)")
     prod=commands.add_parser("production",help="production releases: request one (approved on the Builds page), list, status, "
         "or watch one (exits 0 published, 1 failed/denied/interrupted, 4 on an alert: slow stage, sidekick fallback, installers failed)")
     prod.add_argument("action",choices=("request","list","status","watch"))
@@ -1217,7 +1241,10 @@ def main():
         if args.action=="watch":return production_watch(args.release_id)
         print(json.dumps(call("v3_production",body),indent=1,sort_keys=True));return 0
     if args.command=="sidekick":
-        print(json.dumps(call("build_service_sidekick",{"action":args.action,**({"reason":args.reason}if args.reason else{}),**({"task":args.task}if args.task else{})}),sort_keys=True));return 0
+        if args.wait and args.action not in ("off","checks-off"):raise SystemExit("--wait goes with off or checks-off")
+        if not 1<=args.timeout<=7200:raise SystemExit("--timeout must be 1 to 7200 seconds")
+        print(json.dumps(call("build_service_sidekick",{"action":args.action,**({"reason":args.reason}if args.reason else{}),**({"task":args.task}if args.task else{})}),sort_keys=True))
+        return sidekick_wait(args.timeout)if args.wait else 0
     if args.command=="maintenance":
         print(json.dumps(call("build_service_maintenance",{"action":args.action,**({"task_id":args.task_id} if args.task_id else {})}),sort_keys=True));return 0
     if args.command == "_beat":

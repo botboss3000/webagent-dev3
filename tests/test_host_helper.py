@@ -1685,7 +1685,8 @@ class BootLauncherTests(unittest.TestCase):
                          (result["changed"], result["restored"], result["unit"], result["image"], result["job_id"]))
         data, receipt = self.pair()
         self.assertEqual(self.NEW, data)
-        self.assertEqual({**self.receipt, "sha256": self.sha(self.NEW), "release_id": "job-1"}, receipt)
+        # The unused fallback fields are dropped; the revert below brings the old receipt back whole.
+        self.assertEqual({"version": 1, "sha256": self.sha(self.NEW), "release_id": "job-1"}, receipt)
         self.assertEqual(0o555, (self.home / "launcher").stat().st_mode & 0o777)
         self.assertFalse((self.helper.state / helper_module.BOOT_MARKER).exists())
         record = self.helper.load("1"*32)

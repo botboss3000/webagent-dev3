@@ -271,11 +271,13 @@ class UIPublication:
             self.broker._save(job)
         return None
 
-    def prewarm(self,job,blob):
-        """Run the candidate's selected UI fixtures beside the Rust build.
+    def prewarm(self,job,blob,rerun=False):
+        """Run the candidate's selected UI fixtures beside the Rust build, or for a check ui_test.
 
         Passing fixtures are recorded by exact input hash, so the publication-time run reuses them
-        and reruns only fixtures whose inputs the later rebase changed. That run stays the gate."""
+        and reruns only fixtures whose inputs the later rebase changed. That run stays the gate.
+        rerun (check ui_test, not a probe): like the release stage, failing files run once more
+        alone; a pass then reads passed with rerun/rerun_files/first_failure (marked FLAKY)."""
         selection=job.get("ui_test_selection")or{}
         files=selection.get("files")or[]
         # An explicit check selection adds its files to the changed paths so they are selected with
@@ -294,7 +296,18 @@ class UIPublication:
             # modes (some owner-only), so make it readable as staged publication assets are.
             for path in [folder,*folder.rglob("*")]:
                 if not path.is_symlink():path.chmod(0o755 if path.is_dir()else path.stat().st_mode&0o777|0o444)
-            result=self.broker.runner.validate_selected_tests(job["job_id"],folder,{**evidence,"runtime_images":{},"ui_waivers":self.broker.task_ui_waivers(job)})
+            arguments={**evidence,"runtime_images":{},"ui_waivers":self.broker.task_ui_waivers(job)}
+            try:
+                result=self.broker.runner.validate_selected_tests(job["job_id"],folder,arguments)
+            except RuntimeError as error:
+                failed=failing_fixtures(str(error),arguments["tests"])if rerun else None
+                if failed is None:raise
+                # The check's lease covers one run; the rerun gets its own budget only when it starts.
+                budget=getattr(self.broker.runner,"ui_test_timeout",lambda tests:900)(failed)
+                job["lease_until"]=max(job.get("lease_until",0),time.time()+budget+120)
+                # A second failure propagates with its own output.
+                again=self.broker.runner.validate_selected_tests(job["job_id"],folder,{**arguments,"tests":failed})
+                result={**again,"status":"passed","tests":arguments["tests"],"rerun":True,"rerun_files":failed,"first_failure":self.scrub(str(error))[-4000:]}
             return {**result,"partial":True,"skipped_tests":skipped}if files else result
         finally:shutil.rmtree(folder,ignore_errors=True)
 

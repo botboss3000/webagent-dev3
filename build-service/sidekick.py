@@ -355,7 +355,7 @@ def cmd_run(args):
     cfg=settings();name="broker-sidekick-"+job.replace("-","")+"-"+phase+"-"+os.urandom(4).hex()
     status(state="running",job_id=job,stage=phase.replace("_"," "),started_at=json.loads(LOCK.read_text())["at"])
     (folder/"target").mkdir(parents=True,exist_ok=True)
-    create=["docker","create","--name",name,"--label",LABEL+"="+job,"--cap-drop","ALL","--security-opt","no-new-privileges",
+    create=["docker","create","--ulimit","core=0","--name",name,"--label",LABEL+"="+job,"--cap-drop","ALL","--security-opt","no-new-privileges",
         "--pids-limit",str(pids_limit(cfg)),"--user","%d:%d"%(cfg["uid"],cfg["gid"]),"--network","none","--memory",str(cfg["memory_bytes"]),"--memory-swap",str(cfg["memory_bytes"]),
         "--mount","type=bind,src=%s,dst=/build%s"%(SOURCE/"v3",""if phase=="test"else",readonly"),
         "--mount","type=bind,src=%s,dst=/output"%folder,*(["--mount","type=bind,src=%s,dst=/output/cargo"%(CARGO/key)]if key else[]),"-w","/build",
@@ -394,7 +394,7 @@ def run_installers(job,request,timeout):
     status(state="running",job_id=job,stage="installers",started_at=json.loads(LOCK.read_text())["at"])
     output=OUTPUT/"installers";output.mkdir(parents=True,exist_ok=True);INSTALLER_CACHE.mkdir(parents=True,exist_ok=True)
     if not INSTALLER_SOURCE.is_dir():fail("installer source missing",3)
-    create=["docker","create","--name",name,"--label",LABEL+"="+job,"--cap-drop","ALL","--security-opt","no-new-privileges",
+    create=["docker","create","--ulimit","core=0","--name",name,"--label",LABEL+"="+job,"--cap-drop","ALL","--security-opt","no-new-privileges",
         "--pids-limit","4096","--user","%d:%d"%(cfg["uid"],cfg["gid"]),
         *(["--memory",str(cfg["production_memory_bytes"]),"--memory-swap",str(cfg["production_memory_bytes"])]if cfg["production_memory_bytes"]else[]),
         "--mount","type=bind,src=%s,dst=/src"%INSTALLER_SOURCE,"--mount","type=bind,src=%s,dst=/output"%output,

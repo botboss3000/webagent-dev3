@@ -278,3 +278,55 @@ class PublicationOrderTests(unittest.TestCase):
         broker._batch_lease = lambda job: None
         started = time.monotonic(); ui.acquire(job)
         self.assertLess(time.monotonic() - started, 0.3); broker.deploy_lock.release()
+
+
+class CheckRerunTests(unittest.TestCase):
+    """check ui_test (prewarm with rerun=True) reruns failing files once, like the release stage."""
+
+    def run_check(self, outcomes, rerun=True):
+        broker = SimpleNamespace(runner=Runner(outcomes), task_ui_waivers=lambda job: [])
+        release = SimpleNamespace(entries=lambda blob, validate: [], extract=lambda folder, blob, validate: folder.mkdir(parents=True))
+        policy = SimpleNamespace(dependencies=lambda entries, paths: dict(EVIDENCE))
+        with tempfile.TemporaryDirectory() as assets:
+            ui = publication.UIPublication(broker, release, None, None, Path(assets), policy, scrub=lambda text: text.replace("secret", "[x]"))
+            job = self.job = {"job_id": "j", "changed_paths": [A], "lease_until": 0}
+            try:
+                return ui.prewarm(job, b"", rerun=rerun), broker.runner.calls
+            except RuntimeError as error:
+                return error, broker.runner.calls
+
+    def test_check_reruns_only_failing_files_once_and_marks_flaky(self):
+        result, calls = self.run_check([failure(A), {"status": "passed"}])
+        self.assertEqual(calls, [[A, B], [A]])
+        self.assertEqual((result["status"], result["rerun"], result["rerun_files"], result["tests"]), ("passed", True, [A], [A, B]))
+        self.assertIn(A.removeprefix("v3/"), result["first_failure"])
+        self.assertGreater(self.job["lease_until"], time.time() + 300)
+        self.assertTrue(fixtures.host.ui_check_summary(result).endswith("fix its timing or shared state)"))
+        self.assertIn("FLAKY: failed once, passed when rerun alone: " + A, fixtures.host.ui_check_summary(result))
+
+    def test_no_rerun_leaves_the_lease_alone(self):
+        result, _ = self.run_check([{"status": "passed"}])
+        self.assertEqual(("passed", 0), (result["status"], self.job["lease_until"]))
+
+    def test_check_rerun_that_fails_again_propagates_the_second_failure(self):
+        result, calls = self.run_check([failure(A), failure(A)])
+        self.assertIsInstance(result, RuntimeError); self.assertEqual(calls, [[A, B], [A]])
+
+    def test_probe_unparseable_and_outside_failures_are_not_rerun(self):
+        for outcomes, rerun in (([failure(A)], False), ([RuntimeError("fixed command failed: killed")], True),
+                                ([failure("v3/ui/other.browser.test.mjs")], True)):
+            result, calls = self.run_check(outcomes, rerun)
+            self.assertIsInstance(result, RuntimeError); self.assertEqual(calls, [[A, B]])
+
+    def test_summary_without_rerun_is_unchanged(self):
+        plain = {"status": "passed", "tests": [A], "executed_tests": [A]}
+        self.assertEqual(fixtures.host.ui_check_summary(plain), "UI fixtures passed: requested " + A + "; executed: " + A)
+
+    def test_rerun_report_counts_ui_reruns_in_release_lanes(self):
+        jobs = [{"operation": "build_deploy", "finished_at": 1, "ui_test_evidence": {"rerun_files": [A]}},
+                {"operation": "plugin_deploy", "finished_at": 2, "ui_test_evidence": {"rerun_files": [A]}},
+                {"operation": "ui_deploy", "finished_at": 3},
+                {"operation": "check", "finished_at": 4, "ui_test_result": {"rerun_files": [A]}}]
+        report = fixtures.host.rerun_report(jobs[-1], jobs)
+        self.assertEqual((report["tests"], report["releases"], report["counts"]), ([A], 3, {A: 2}))
+        self.assertIsNone(fixtures.host.rerun_report(jobs[2], jobs))

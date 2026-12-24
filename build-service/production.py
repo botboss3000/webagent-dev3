@@ -413,7 +413,7 @@ class Production:
                   "cargo build --locked --profile stable --features stable-abilities; "
                   "cargo test --locked --profile stable --features stable-abilities --no-run")
         settings = self.settings()
-        result = self.runner(["nice", "-n", "15", "docker", "run", "--rm", "--cpus", str(settings["server_cpus"]),
+        result = self.runner(["nice", "-n", "15", "docker", "run", "--rm", "--ulimit", "core=0", "--cpus", str(settings["server_cpus"]),
                               "--memory", str(settings["server_memory_bytes"]), "--user", f"{os.getuid()}:{os.getgid()}",
                               "-v", f"{tree}:/src:ro", "-v", f"{cache}:/cache", "-w", "/src",
                               self.rust_image, "sh", "-c", script],
@@ -620,7 +620,7 @@ class Production:
                   f"$tools/zipalign -f -p 4 /work/{source.name} /tmp/aligned.apk; "
                   "$tools/apksigner sign --ks /keys/keystore.jks --ks-pass file:/keys/pass "
                   f"--ks-key-alias webagent --out /work/{name} /tmp/aligned.apk")
-        signed = self.runner(["docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
+        signed = self.runner(["docker", "run", "--rm", "--ulimit", "core=0", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
                               "-v", f"{output}:/work", "-v", f"{KEYSTORE}:/keys/keystore.jks:ro",
                               "-v", f"{KEYSTORE_PASS}:/keys/pass:ro", image, "sh", "-c", script],
                              capture_output=True, text=True, timeout=600)

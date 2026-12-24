@@ -1,6 +1,6 @@
 ---
 status: planned
-summary: Roadmap, partly shipped - tool and guidance fixes so small models stop failing on routine build work. Shipped - file_edit line ranges and match fallbacks, tests naming an invalid shipped tool.json or skill file, assertion messages in failure lines. Scheduled 2026-12-23 - run-all-checks, skill file validation, Part 2 guidance; Part 3 replaced by Auto-plus
+summary: Roadmap, partly shipped - tool and guidance fixes so small models stop failing on routine build work. Shipped - file_edit line ranges and match fallbacks, invalid tool.json or skill files named by tests and refused at preflight, assertion and panic messages in failure lines. Not built - run-all-checks; Part 2 guidance; Part 3 replaced by Auto-plus
 ---
 
 # Small-model support and escalation (roadmap)
@@ -32,14 +32,14 @@ more expensive.
    matches, return the nearest matching line with the difference marked.
 2. Not built yet. One "run all checks" `build_work` action: apply rustfmt to the task's changed files, then
    compile, clippy and tests in order, with one combined report on one inputs digest.
-3. Partly shipped: a test fails naming an invalid shipped `tool.json`, and a test
+3. Shipped: a test fails naming an invalid shipped `tool.json`, and a test
    (`shipped_skill_files_all_valid`, broker task `skill-front-matter`) fails naming the file and key of a
-   selectable skill or `skill.json` the catalog would skip. In progress: the release preflight refusal, so
-   the fast lane (which runs no Rust tests) refuses the same files. Loud validation: a `tool.json` or skill file that fails its schema fails the check naming
+   selectable skill or `skill.json` the catalog would skip. Release preflight refuses the same files in any
+   lane, naming the file and key (`release.ability_file_problems`, broker task `broker-ability-files`; the
+   rules it mirrors are listed in `build-service/README.md`). Loud validation: a `tool.json` or skill file that fails its schema fails the check naming
    the key, instead of the tool quietly becoming unavailable.
-4. Partly shipped: a Rust failure line keeps both sides of an assertion. Test failures carry
-   their panic or assertion messages in the job result, not only the
-   test names (the full log is in the job receipt today).
+4. Shipped: a Rust failure line keeps both sides of an assertion, and a failing filtered check run with
+   `--nocapture` keeps its panic lines in the job's failure excerpt (broker task `broker-ability-files`).
 
 ## Part 2: guidance (build second)
 

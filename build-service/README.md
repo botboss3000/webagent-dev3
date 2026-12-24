@@ -581,6 +581,9 @@ its default:
 | `.pids_limit` | `null` (= `api_pids_limit`), `null`, 1024, 1024 | `null` or 256–65536 | Task limit. The loop's is raised to 512 per loop process. `api_pids_limit` is a top-level key of build-service.json (256–4096; an omitted key means 256; development sets 1024); `reconfigure.py` applies a change to the API alone from retained images. |
 | `builds.cpu_weight` | `"idle"` | `"idle"` or 1–10000 | Processor priority of `webagent.slice` and the build slices under it (they compete with `system.slice`, where the app containers run). `"idle"` is systemd `CPUWeight=idle` (cgroup `cpu.idle`): builds run only on processor time nothing else wants, so a waking app request never waits behind a compile. A number is an ordinary weight (20 was the earlier default). Set at the next build admission. |
 
+Every app container also gets core-file limit 0 (`Ulimits` core 0/0), so `tini`, `docker exec`
+processes and anything started outside the app's own `main` cannot write a core dump either.
+
 When it applies: every start of an app container by the broker (release, browser
 sync, rollback, restore) brings it to these values first, and a broker start updates
 the running containers live with `docker update` (no restart, no rebuild). So to
@@ -685,8 +688,42 @@ worker container on the API's image: user 1103 with group 1105 (`webagent-work`)
 all capabilities dropped, no `/state` mount and no app secrets, the checkout and release files
 read-only, `/workspaces`, `runtime/worker-c` as its `/runtime/worker`, the control files read-only
 and the browser socket folder; memory, tasks and processor weight from
-`container_capacity.worker` (2 GiB, 1024, weight 50: below the loops, above builds). A failure
-never fails the release: the previous worker container is restored and `worker_sync` records it.
+`container_capacity.worker` (2 GiB, 1024, weight 50: below the loops, above builds); and its own
+ephemeral port range of 4,096 ports (`net.ipv4.ip_local_port_range` 32768-36863,
+`WORKER_PORT_RANGE`, above the preview ports). Commands may connect to every port of that range
+(their test servers listen on port 0), one Landlock rule per port, so the narrow range keeps a
+command's start at about 5 ms instead of 25-38 ms. What commands lose: direct connections to
+outside hosts on ports 36864-60999, which the kernel's default range allowed by accident; such a
+connection now fails at once with "Permission denied" (EACCES). More than 4,096 connections to
+one outside address and port at once, or closed by the command within the last minute, fail with
+"Cannot assign requested address" (EADDRNOTAVAIL); other destinations keep working. The sandbox
+reads the range as each command starts, so a worker container created without it (an older one
+restored) still works, only slower. To undo only the range: delete the
+`"net.ipv4.ip_local_port_range": WORKER_PORT_RANGE` item from the worker's `Sysctls` (host.py
+`worker_container_body`) and the `WORKER_PORT_RANGE` constant, keeping the other three items, and
+install the broker; the worker gets the kernel's default range when it is next created (the next
+release with a new image), or at once by restoring the previous worker container.
+
+Three more `Sysctls` items keep the worker's commands on ordinary TCP and UDP, the traffic the
+command sandbox's network rules are written for (the rule: a command's network use goes through
+what those rules cover, nothing beside it). Each applies only in the worker container's own network
+namespace; the host and the other containers keep their settings.
+
+- `net.mptcp.enabled=0` (`WORKER_MPTCP`): multipath TCP is off. What commands lose: opening a
+  multipath socket fails with "Protocol not available" (ENOPROTOOPT); programs that try it fall
+  back to plain TCP, which works as before.
+- `net.ipv4.tcp_fastopen=0` (`WORKER_TCP_FASTOPEN`): no TCP Fast Open. What commands lose: data
+  sent with the connection request (`MSG_FASTOPEN`) fails with EOPNOTSUPP; an ordinary `connect`
+  then `send` is unchanged, a little slower only on the first round trip.
+- `net.ipv4.ping_group_range=1 0` (`WORKER_PING_GROUPS`): no unprivileged ping sockets. What
+  commands lose: `ping` and other ICMP echo tools fail; check a host with a TCP or HTTP request
+  instead.
+
+To undo one of them: delete only its item from `Sysctls` and its constant in host.py, keep the
+others, and install the broker; it takes effect when the worker container is next created, as
+above.
+A failure never fails the release: the previous worker container is restored and `worker_sync`
+records it.
 When the API runs without that layout (switch off, host not ready, or a rollback to an older
 release) the broker stops the worker container. The separate socket folder means a rollback to a
 release whose API starts its own worker (on `runtime/worker`) never puts two workers on one
@@ -1131,7 +1168,15 @@ A task that changes only listed files (plus other hot-lane paths) publishes as
 file, refuses a listed `.json` that does not parse, and runs the retained app image's
 `--validate-assets` over the candidate, as a full release does before activation. Both
 validation containers mount the candidate's `v3` tree read-only at `/code`, so
-relative live-file reads (gate manifests, provider files) see the candidate. A listed file the compiler reads, or unavailable evidence, takes
+relative live-file reads (gate manifests, provider files) see the candidate. Preflight of any
+task also refuses a changed ability file the app would skip without a word, naming the file and
+the key: a `.tool.json` with an unknown key (also under `hints`), a name other than its folder, no
+description, an `effect` other than `read` or `write`, an unknown `default_policy` role, a
+malformed `parameters` object or `required` list, or `hints` naming an argument or `action`
+value the tool does not have (or with empty or over-1000-character text); a selectable
+`.skill.md` without valid front matter; a bad `.skill.json`. Other rules of the app's tool
+loader (tier and role lists, repeat guards) are found later by `--validate-assets` ("Ability file is invalid: ...";
+`release.ability_file_problems`). A listed file the compiler reads, or unavailable evidence, takes
 `build_deploy`, as does a task that also changes code. A new task's tree takes listed files from the checkout, so it starts from their current
 bytes. Creating a file and listing it in the same task is an ordinary change. A rebuild keeps
 the released bytes of listed files. The broker's 60-second maintenance loop commits settled edits (no
@@ -1554,6 +1599,14 @@ earlier artifact.
 A failed UI fixture run reruns only its failing files once. If they fail again, a `build_deploy` or `ui_deploy` pauses before any deployment effect (`needs_decision`, phase `awaiting_ui_test_decision`, `ui_test_failure` with the files, output tail and recent pass/fail history); unparseable failures and other lanes still fail. The job view's `next_step` names the files and any that failed in two or more recent releases.
 The local operator may resume it with `buildctl decide JOB_ID --accept-ui-failure FILE [...] --reason "10-300 chars"`, naming exactly the failing files. The job's own agent may resume it with `build_work action=accept_ui_failure` (`job_id`, `paths`, `reason`) only when its changed paths include no file in a failing test file's own folder; the record then has `self_accepted: true` and the agent's user as `by`. The `ui_test_override` record stays in the receipt and binds to the job's `inputs_sha256`; any changed candidate reruns every fixture.
 Rust tests, compilation, health checks, promotion and every other decision cannot be overridden.
+
+`check --check ui_test` follows the same rule, so it predicts the release stage: failing files
+run once more alone, and a pass on that rerun is a pass whose log ends with `FLAKY: failed once,
+passed when rerun alone: <files>` (`ui_test_result` carries `rerun`, `rerun_files` and the
+scrubbed `first_failure`). After a rerun, `executed`/`files` list only the rerun files. A
+published-source probe never reruns. The job view's `passed_on_rerun` counts, per fixture, how
+many of the last 30 releases (`build_deploy`, `ui_deploy`, `plugin_deploy`) needed the rerun.
+A rerun extends the check's lease by its own time limit when it starts; a check that reruns nothing keeps its 15-minute lease.
 
 ## Per-test UI waivers
 
@@ -2010,7 +2063,9 @@ pinned Rust image at low priority with at most `server_cpus` CPUs and `server_me
 memory (raise them to build faster, at the cost of slowing dev builds beside it), and no
 installers are built (the release says so). The same fallback applies when the sidekick is
 not configured, is switched off (`buildctl sidekick off`, which also stops dev test halves
-there) or stays busy for 30 minutes. Edit the installed file with sudo and restart the broker
+there) or stays busy for 30 minutes. The switch stops only new starts; `buildctl sidekick off --wait`
+(or `checks-off --wait`) returns once no broker job holds the sidekick any more (exit 0), or after
+`--timeout` seconds (default 1800) with exit 1 and the job still running named. Edit the installed file with sudo and restart the broker
 while idle, as for the other tuning settings.
 
 On the sidekick a release gets every CPU and no memory cap. If the sidekick changes (fewer

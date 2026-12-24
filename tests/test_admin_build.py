@@ -1347,6 +1347,13 @@ class BuildTests(unittest.TestCase):
         for weight in (1, 20, 100, 400, 10000):
             self.assertEqual(weight, config.runc_cpu_weight(config.cpu_shares(weight)))
 
+    def test_every_broker_container_gets_core_limit_zero(self):
+        self.assertEqual(["docker", "run", "--ulimit", "core=0", "--rm", "img"], host.no_core_dumps(["docker", "run", "--rm", "img"]))
+        self.assertEqual(["docker", "create", "--ulimit", "core=0", "--ulimit", "nofile=1:2", "img"], host.no_core_dumps(["docker", "create", "--ulimit", "nofile=1:2", "img"]))
+        self.assertEqual(["docker", "run", "--ulimit", "core=0", "img", "core=1"], host.no_core_dumps(["docker", "run", "img", "core=1"]))
+        for argv in (["docker", "run", "--ulimit", "core=0", "img"], ["docker", "start", "x"], ["git", "run", "x"]):
+            self.assertEqual(argv, host.no_core_dumps(argv))
+
     def test_container_capacity_host_and_live_update(self):
         limits = {"cpu_weight": 400, "cpu_cap": None, "memory_bytes": 2 * 1024**3, "pids_limit": 1024}
         previous = {"NanoCpus": 4 * 10**9, "CpuShares": 0, "Memory": 2 * 1024**3, "MemorySwap": 3 * 1024**3,
@@ -1354,6 +1361,9 @@ class BuildTests(unittest.TestCase):
         created = host.capacity_host(previous, limits)
         self.assertEqual((0, host._config_module.cpu_shares(400), 3 * 1024**3), (created["NanoCpus"], created["CpuShares"], created["MemorySwap"]))
         self.assertEqual((True, ["ALL"]), (created["ReadonlyRootfs"], created["CapDrop"]))
+        self.assertEqual([{"Name": "core", "Soft": 0, "Hard": 0}], created["Ulimits"])
+        kept = host.capacity_host({**previous, "Ulimits": [{"Name": "nofile", "Soft": 1, "Hard": 2}, {"Name": "core", "Soft": -1, "Hard": -1}]}, limits)
+        self.assertEqual([{"Name": "nofile", "Soft": 1, "Hard": 2}, {"Name": "core", "Soft": 0, "Hard": 0}], kept["Ulimits"])
         self.assertEqual(4 * 10**9, previous["NanoCpus"])
         # Swap allowance kept when memory changes; none stays none.
         bigger = host.capacity_host(previous, {**limits, "memory_bytes": 4 * 1024**3})

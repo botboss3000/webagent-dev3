@@ -872,6 +872,14 @@ class FailedTestReportTests(unittest.TestCase):
         self.assertEqual(module.test_failure_report(text[text.rindex("\nfailures:"):])["failed_tests"],["a::one","b::two"])
         cut=text[:text.index("boom in a::one")+4]
         self.assertEqual(module.test_failure_report(cut)["failed_tests"],["a::one","b::two"])
+    def test_nocapture_output_keeps_panic_lines(self):
+        # --nocapture prints no "---- name stdout ----" block; the panic and its assertion lines stay.
+        text=("running 2 tests\nsetup chatter\nthread 'a::one' panicked at src/a.rs:9:5:\nassertion `left == right` failed\n  left: 1\n right: 2\n"
+              "note: run with `RUST_BACKTRACE=1`\ntest a::one ... FAILED\ntest b::two ... ok\n\nfailures:\n    a::one\n\ntest result: FAILED. 1 passed; 1 failed\n")
+        report=module.test_failure_report(text)
+        self.assertEqual(report["failed_tests"],["a::one"])
+        self.assertEqual(report["failure_excerpt"],"setup chatter\nthread 'a::one' panicked at src/a.rs:9:5:\nassertion `left == right` failed\n  left: 1\n right: 2")
+        reason=module.test_failure_reason(report,text);self.assertIn(" right: 2",reason)
     def test_reason_leads_with_names_and_ends_with_the_tail(self):
         text=libtest_output("a::one");reason=module.test_failure_reason(module.test_failure_report(text),text)
         self.assertTrue(reason.startswith("failing tests: a::one\n"));self.assertTrue(reason.endswith(text[-200:]))

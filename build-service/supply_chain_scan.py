@@ -64,7 +64,7 @@ def run(argv, **kw):
 def trivy(args, out, mounts):
     volumes = [a for src, dst in mounts for a in ("-v", f"{src}:{dst}:ro")]
     with open(out, "w") as f:
-        subprocess.run(["docker", "run", "--rm", "--network", "bridge", "--user", f"{os.getuid()}:{os.getgid()}",
+        subprocess.run(["docker", "run", "--rm", "--ulimit", "core=0", "--network", "bridge", "--user", f"{os.getuid()}:{os.getgid()}",
                         "-v", f"{ROOT}/cache:/cache", *volumes, TRIVY, *args, "--cache-dir", "/cache", "-q"],
                        check=True, stdout=f, timeout=1800)
 

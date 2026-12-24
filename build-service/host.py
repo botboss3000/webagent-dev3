@@ -408,6 +408,19 @@ BROWSER = CONFIG["api_container"] + "-browser"
 # puts two workers on one socket.
 WORKER = CONFIG["api_container"] + "-worker"
 WORKER_NETWORK = "webagent-worker"
+# The worker container's own ephemeral port range: 4,096 ports, above the workspace preview ports
+# (20000-29999). The command sandbox reads it as each command starts and lets the command connect to
+# every port in it (its test servers listen on port 0), one Landlock rule per port: the kernel's
+# default 28,232 ports cost about 25-38 ms per command, this range about 5. Commands bind only port 0
+# and their previews, so none loses a port it can listen on.
+WORKER_PORT_RANGE = "32768 36863"
+# Commands use plain TCP; multipath TCP stays off in the worker's network namespace (opening such a socket fails
+# with ENOPROTOOPT, and programs fall back to plain TCP).
+WORKER_MPTCP = "0"
+# Commands open ordinary connections only: no TCP Fast Open (MSG_FASTOPEN fails with EOPNOTSUPP, plain connect is
+# unchanged) and no unprivileged ping sockets (an empty group range).
+WORKER_TCP_FASTOPEN = "0"
+WORKER_PING_GROUPS = "1 0"
 WORKER_FIREWALL = Path("/etc/webagent") / CONFIG["instance"] / "worker" / "worker-firewall.sh"
 WORKER_SOCKET = "/runtime/worker-c/tools.sock"
 # Stream D5: with the external-worker layout the API and the loop mount only the socket folders of
@@ -699,6 +712,13 @@ def label_job_container(argv, job):
     if not job or not job.get("job_id") or len(argv) < 3 or argv[:2] not in (["docker", "run"], ["docker", "create"]):
         return argv
     return argv[:2] + ["--label", "webagent.job=" + job["job_id"]] + argv[2:]
+
+# Core-file limit 0 on every container the broker starts: a core dump of task or test code would write
+# its memory (environment, tokens fetched mid-run) to disk. App containers also get it in capacity_host.
+def no_core_dumps(argv):
+    if len(argv) < 3 or argv[:2] not in (["docker", "run"], ["docker", "create"]) or any(a == "--ulimit" and str(b).startswith("core=") for a, b in zip(argv, argv[1:])):
+        return argv
+    return argv[:2] + ["--ulimit", "core=0"] + argv[2:]
 
 def scrub(text, secrets=()):
     for value in sorted(set(secrets), key=len, reverse=True):
@@ -2121,7 +2141,7 @@ def worker_container_body(api, image):
     """The Docker create body of the worker container on `image`, from the running API's inspect:
     the worker's own identity and group, no `/state`, no app secrets, read-only checkout and
     release files, workspaces, its own socket folder and the control files (read-only), its own
-    network, memory, tasks and processor weight (`container_capacity.worker`)."""
+    network and ephemeral port range, memory, tasks and processor weight (`container_capacity.worker`)."""
     sources = {m.get("Destination"): m.get("Source") for m in api.get("Mounts") or []}
     # Since stream D5 an external-layout API mounts only socket folders; the runtime folder then
     # comes from the installation layout.
@@ -2140,6 +2160,9 @@ def worker_container_body(api, image):
     host = capacity_host({}, capacity_limits("worker"))
     host.update(ReadonlyRootfs=True, CapDrop=["ALL"], SecurityOpt=["no-new-privileges:true"],
                 NetworkMode=WORKER_NETWORK, RestartPolicy={"Name": "unless-stopped"},
+                Sysctls={"net.ipv4.ip_local_port_range": WORKER_PORT_RANGE,
+                         "net.mptcp.enabled": WORKER_MPTCP, "net.ipv4.tcp_fastopen": WORKER_TCP_FASTOPEN,
+                         "net.ipv4.ping_group_range": WORKER_PING_GROUPS},
                 Tmpfs={"/tmp": "rw,nosuid,nodev,size=64m", "/run": "rw,nosuid,nodev,size=16m"}, Mounts=mounts)
     return {"Image": image, "User": str(CONFIG["worker_uid"]) + ":" + str(WORK_GID), "Env": env,
             "Entrypoint": ["/usr/bin/tini", "--"], "Cmd": ["/usr/local/bin/webagent-v3", "--tool-worker"],
@@ -2162,8 +2185,12 @@ def external_worker_env(env, name, ready):
 
 def capacity_host(previous, limits):
     """HostConfig carrying `limits`: processor weight as Docker CPU shares, the cap as NanoCpus
-    (0 = none), memory and tasks. The container's own swap allowance is kept as it was."""
+    (0 = none), memory and tasks. The container's own swap allowance is kept as it was. Core
+    files are off for the whole container (tini, `docker exec` processes), not only for the
+    app's own roles, which also turn them off in `main`."""
     host = dict(previous)
+    host["Ulimits"] = [limit for limit in previous.get("Ulimits") or [] if limit.get("Name") != "core"] + [
+        {"Name": "core", "Soft": 0, "Hard": 0}]
     memory, swap = previous.get("Memory") or 0, previous.get("MemorySwap") or 0
     if swap > 0:
         # MemorySwap is memory plus swap; keep the swap part (none when they were equal).
@@ -2289,6 +2316,10 @@ def ui_check_summary(result):
     # A count, not the list: notices keep only the log's end, and a long skipped list hid the tests that ran.
     if result.get("skipped_tests"):log+="; skipped "+str(len(result["skipped_tests"]))+" other fixtures"
     for w in result.get("waived",()):log+="; waived "+w["test"]+"::"+w["name"]+" ("+w["outcome"]+"): "+w["reason"]
+    # Last, since notices keep the log's end. After a rerun, executed/files list only the rerun files.
+    if result.get("rerun_files"):
+        log+=("; FLAKY: failed once, passed when rerun alone: "+", ".join(result["rerun_files"][:5])
+              +" (the release stage would also pass it; the fixture is unreliable: fix its timing or shared state)")
     return log
 
 # Python's re can backtrack for a very long time on some patterns, so a draft regex search runs in a
@@ -2536,10 +2567,12 @@ def rerun_report(job,jobs,limit=30):
     releases needed that; None when no test needed it."""
     def passed(j):
         rows=[r for r in(j.get("test_rerun"),j.get("sidekick"))if isinstance(r,dict)and r.get("recheck")=="passed"]
-        return {t for r in rows for t in r.get("failing_tests")or()}
+        # UI fixtures that passed on their rerun: a release's UI stage, or a check ui_test.
+        ui=[r.get("rerun_files")for r in(j.get("ui_test_evidence"),j.get("ui_test_result"))if isinstance(r,dict)]
+        return {t for r in rows for t in r.get("failing_tests")or()}|{t for files in ui for t in files or()if isinstance(t,str)}
     tests=sorted(passed(job))
     if not tests:return None
-    recent=sorted((j for j in jobs if j.get("operation")=="build_deploy"and j.get("finished_at")),key=lambda j:j["finished_at"])[-limit:]
+    recent=sorted((j for j in jobs if j.get("operation")in("build_deploy","ui_deploy","plugin_deploy")and j.get("finished_at")),key=lambda j:j["finished_at"])[-limit:]
     return {"tests":tests,"releases":len(recent),"counts":{t:sum(t in passed(j)for j in recent)for t in tests}}
 
 class Runner:
@@ -2766,7 +2799,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def command(self, argv, stdin=None, timeout=3600, output_file=None, private_raw=False):
         # Explicit arguments only; the model never supplies argv. Environment
         # has no application tokens, cookies or provider credentials.
-        argv=label_job_container(list(argv),getattr(self.job_context,"job",None))
+        argv=no_core_dumps(label_job_container(list(argv),getattr(self.job_context,"job",None)))
         if getattr(self,"retention_enabled",False)and len(argv)>2 and argv[:2]in (["docker","create"],["docker","run"]):
             image=next((a for a in argv[2:]if isinstance(a,str)and(re.fullmatch(r"sha256:[a-f0-9]{64}",a)or "@sha256:"in a)),None)
             if image:
@@ -14529,6 +14562,11 @@ class Broker:
         broken=sorted(path for path in live_changed if path.endswith(".json")and malformed(path))
         if broken:
             refusal="Live JSON file does not parse: "+broken[0].removeprefix("v3/")
+        # The app skips an invalid skill or tool file without a word; name it here instead.
+        invalid=[p for path in sorted(all_changed) if path.startswith(ABILITY_ROOTS) and path in files
+                 for p in release.ability_file_problems(path.removeprefix("v3/"),files[path][1])]
+        if invalid and not refusal:
+            refusal="Ability file is invalid: "+"; ".join(invalid[:5])+(f" (+{len(invalid)-5} more)" if len(invalid)>5 else "")
         leaked=sorted((path,found)for path in all_changed if path in files for found in [release.credential_finding(files[path][1])]if found)
         # Broker code the installer runs; docs beside it need no install.
         broker_code=[p for p in broker_paths if p.endswith(".py") or p.rsplit("/",1)[-1] in ("scheduler-defaults.json","ui-test.Dockerfile","compiler.Dockerfile")]
@@ -15279,12 +15317,12 @@ class Broker:
                     published=self._current_release_blob()
                     candidate,overlaid=self._overlay_test_files(published,candidate,job.get("changed_paths",()))
                     job["ui_test_probe"]={"source":"published","overlaid_tests":overlaid}
-                result=self.ui_publication.prewarm(job,candidate)
+                result=self.ui_publication.prewarm(job,candidate,rerun=job.get("check_source")!="published")
                 log=ui_check_summary(result)
                 if job.get("check_source")=="published" and result:
                     log=("Published-source probe (check-only; not release evidence). ")+log
                     result={**result,"probe":True,"check_source":"published"}
-                if result:job["ui_test_result"]={k:result[k]for k in("status","tests","executed_tests","reused_tests","waived","partial","skipped_tests","test_names","file_results","probe","check_source")if k in result}
+                if result:job["ui_test_result"]={k:result[k]for k in("status","tests","executed_tests","reused_tests","waived","partial","skipped_tests","test_names","file_results","probe","check_source","rerun","rerun_files","first_failure")if k in result}
             elif task=="plugin":log=self._plugin_check(job,root)
             elif task=="python_test":
                 targets=job["python_test_selection"]

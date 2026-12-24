@@ -548,3 +548,59 @@ class WorkcopyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exists"):client.workcopy("t", copy, request)
         with patch.object(client, "credential_findings", lambda paths, folder: ["src/main.rs"]):
             with self.assertRaisesRegex(ValueError, "credential guard blocked"):client.make_patch("t", copy, request)
+
+
+class SidekickWaitTests(unittest.TestCase):
+    """buildctl sidekick off --wait: returns once no job holds the sidekick, or names it on timeout."""
+
+    def run_wait(self, replies, timeout=30):
+        replies, now, slept = list(replies), [0.0], []
+        def sleep(seconds):
+            slept.append(seconds)
+            now[0] += seconds
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = client.sidekick_wait(timeout, poll=10, status=lambda: replies.pop(0) if len(replies) > 1 else replies[0],
+                                        clock=lambda: now[0], sleep=sleep)
+        return code, out.getvalue(), slept
+
+    def test_returns_once_the_running_job_ends(self):
+        busy = {"sidekick": {"reachable": True, "busy": {"job_id": "abc", "kind": "check"}}}
+        code, out, slept = self.run_wait([busy, busy, {"sidekick": {"reachable": True, "busy": None}}])
+        self.assertEqual((0, [10, 10]), (code, slept))
+        self.assertIn("sidekick empty", out)
+
+    def test_timeout_names_the_job(self):
+        code, out, _ = self.run_wait([{"sidekick": {"reachable": True, "busy": {"job_id": "abc", "kind": "check"}}}], timeout=25)
+        self.assertEqual(1, code)
+        self.assertIn("timeout: sidekick still runs job abc (check)", out)
+
+    def test_an_unreachable_sidekick_at_the_deadline_is_called_unreachable(self):
+        code, out, _ = self.run_wait([{"sidekick": {"reachable": False, "error": "ssh timed out"}}], timeout=25)
+        self.assertEqual(1, code)
+        self.assertIn("timeout: sidekick unreachable (ssh timed out)", out)
+        self.assertNotIn("job None", out)
+
+    def test_the_brokers_own_status_reply_is_waited_on(self):
+        # The real build_service_sidekick status reply (host.Broker.sidekick_switch) with the sidekick's job lock.
+        import types
+        import test_admin_build
+        host = test_admin_build.host
+        locks = [{"job_id": "abc", "kind": "check"}, {"job_id": "abc", "kind": "check"}, None]
+        executor = types.SimpleNamespace(
+            sidekick_settings=lambda: {"enabled": True, "host": "h", "user": "u", "key": "k", "known_hosts": "n"},
+            sidekick_state=lambda: {}, sidekick_program=lambda: b"program",
+            sidekick_status=lambda settings, record, timeout: {"busy": locks.pop(0) if len(locks) > 1 else locks[0],
+                                                              "accepting": False, "free_bytes": 0})
+        broker = types.SimpleNamespace(runner=types.SimpleNamespace(executor=executor))
+        status = lambda: host.Broker.sidekick_switch(broker, {"local_caller": True}, {"action": "status"})
+        now = [0.0]
+        def sleep(seconds):
+            now[0] += seconds
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = client.sidekick_wait(60, poll=10, status=status, clock=lambda: now[0], sleep=sleep)
+        self.assertEqual(0, code, out.getvalue())
+        self.assertEqual(20, now[0])
+        self.assertIn("sidekick empty", out.getvalue())
+
+    def test_unconfigured_sidekick_needs_no_wait(self):
+        self.assertEqual(0, self.run_wait([{"sidekick": None}])[0])

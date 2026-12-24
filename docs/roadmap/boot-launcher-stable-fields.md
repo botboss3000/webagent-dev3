@@ -1,11 +1,14 @@
 ---
 status: planned
-summary: Remove the unused stable / stable_sha256 fields from the boot host's launcher.json
+summary: Partly shipped - the unused stable / stable_sha256 launcher.json fields go at the next launcher update; the stable file copy on the host remains
 ---
 
 # Unused stable launcher fields (parked 2026-12-22)
 
-**Scheduled 2026-12-23** (roadmap build agreed with the user). Grouped with the small broker fixes. The launcher itself is installed through a Host Admin request, which the user decides.
+**Partly shipped** (broker task `broker-ability-files`): the code no longer writes `stable` and
+`stable_sha256`, so the fields go at the next Host Admin `boot_launcher_update` or `supervisor_update`,
+which the user decides. **Remaining, not started:** the `stable` file copy on the host is not deleted;
+its removal is a later task of its own.
 
 `/var/lib/webagent/<instance>/boot-supervisor/launcher.json` carries `stable` and
 `stable_sha256` beside `sha256`, and a `stable` copy of an earlier launcher sits in the same

@@ -1457,3 +1457,152 @@ def proposal_patch(before_blob,after_blob,validate):
     patch="".join(patches)
     if len(patch.encode())>1024*1024:raise ValueError("Successor proposal exceeds checked patch byte bound")
     return patch
+
+
+# Ability files the app silently skips when malformed (a tool or skill quietly vanishes). The fast
+# release lane runs no Rust tests, so preflight refuses them by these rules: a mirror of the app's
+# loaders (crates/modules/abilities: ToolDefinition::parse, Catalog's selectable skill front matter,
+# SkillConfig), never stricter. tests/test_ability_files.py keeps TOOL_KEYS equal to the Rust struct.
+# Mirrored for .tool.json: unknown keys (also in hints), name = folder, a description, effect read or
+# write, default_policy roles, the parameters object shape with its required names, and hints naming
+# real arguments and action values with 1 to 1000 characters each. Not mirrored (the app image's
+# --validate-assets still finds them): owner_tier and role_access values, repeat_guard on read tools,
+# and the other rules of ToolDefinition::validate.
+TOOL_KEYS = ("name", "description", "strict", "parameters", "effect", "default_policy", "owner_tier",
+             "role_access", "core", "repeat_guard", "usage_hint", "hints", "match", "retention",
+             "duplicate_protection", "critical", "task", "guard")
+TOOL_HINT_KEYS = ("arguments", "actions")
+TOOL_EFFECTS = ("read", "write")  # tool_definitions.rs Effect
+TOOL_ROLES = ("operator", "member", "visitor")  # tool_definitions.rs ROLES
+SKILL_CONFIG_KEYS = ("core", "default_mode")
+
+
+def ability_file_problems(path, data):
+    """Problems that make the app skip ability file `path` (`abilities/<group>/<ability>/...`), each
+    `<path>: <what is wrong, naming the key>`. Checks `tools/<tool>/<tool>.tool.json`, selectable
+    skills `skills/<name>.skill.md` (not the ability's own) and `skills/<ability>.skill.json`;
+    every other path returns []. Never quotes file content beyond key names."""
+    parts = path.split("/")
+    if len(parts) == 6 and parts[0] == "abilities" and parts[3] == "tools" and parts[5] == parts[4] + ".tool.json":
+        found = _tool_json_problems(parts[4], data)
+    elif len(parts) == 5 and parts[0] == "abilities" and parts[3] == "skills" and parts[4] == parts[2] + ".skill.json":
+        found = _skill_json_problems(data)
+    elif len(parts) == 5 and parts[0] == "abilities" and parts[3] == "skills" and parts[4].endswith(".skill.md") and parts[4] != parts[2] + ".skill.md":
+        found = _skill_md_problems(parts[4].removesuffix(".skill.md"), data)
+    else:
+        return []
+    return [f"{path}: {problem}" for problem in found]
+
+
+def _json_object(data):
+    try:
+        value = json.loads(data)
+    except UnicodeDecodeError:
+        return None, ["not UTF-8 text"]
+    except ValueError as error:
+        return None, [f"JSON does not parse (line {getattr(error, 'lineno', '?')}, column {getattr(error, 'colno', '?')})"]
+    if not isinstance(value, dict):
+        return None, ["must be a JSON object"]
+    return value, []
+
+
+def _tool_json_problems(folder, data):
+    tool, problems = _json_object(data)
+    if tool is None:
+        return problems
+    problems += [f'key "{key}" is not allowed (allowed: {", ".join(TOOL_KEYS)})' for key in tool if key not in TOOL_KEYS]
+    hints = tool.get("hints")
+    if isinstance(hints, dict):
+        problems += [f'key "hints.{key}" is not allowed (hints take only arguments and actions)' for key in hints if key not in TOOL_HINT_KEYS]
+    if tool.get("name") != folder:
+        problems.append(f'key "name" must be "{folder}" (the tool folder name)')
+    description = tool.get("description")
+    if not isinstance(description, str) or not description.strip():
+        problems.append('key "description" is missing or empty')
+    if "effect" not in tool:
+        problems.append('key "effect" is missing')
+    elif tool["effect"] not in TOOL_EFFECTS:
+        problems.append('key "effect" must be read or write')
+    policy = tool.get("default_policy")
+    if isinstance(policy, dict):
+        problems += [f'key "default_policy.{role}" names an unknown role (roles: {", ".join(TOOL_ROLES)})' for role in policy if role not in TOOL_ROLES]
+    parameters = tool.get("parameters")
+    if not isinstance(parameters, dict):
+        problems.append('key "parameters" must be an object')
+    else:
+        properties, required = parameters.get("properties"), parameters.get("required")
+        if parameters.get("type") != "object":
+            problems.append('key "parameters.type" must be "object"')
+        if not isinstance(properties, dict):
+            problems.append('key "parameters.properties" must be an object')
+        if not isinstance(required, list):
+            problems.append('key "parameters.required" must be a list')
+        elif isinstance(properties, dict):
+            problems += [f'key "parameters.required" names "{name}", which is not in parameters.properties' for name in required if not isinstance(name, str) or name not in properties]
+        if not isinstance(parameters.get("additionalProperties"), bool):
+            problems.append('key "parameters.additionalProperties" must be true or false')
+    if isinstance(hints, dict):
+        # ToolHints::validate: every key names a real argument or action value, each text 1 to 1000 characters.
+        properties = parameters.get("properties") if isinstance(parameters, dict) else None
+        properties = properties if isinstance(properties, dict) else {}
+        action = properties.get("action")
+        actions = action.get("enum") if isinstance(action, dict) and isinstance(action.get("enum"), list) else []
+        for group, known, what in (("arguments", properties, "an argument in parameters.properties"),
+                                   ("actions", actions, "a value of the action enum")):
+            entries = hints.get(group)
+            if entries is None:
+                continue
+            if not isinstance(entries, dict):
+                problems.append(f'key "hints.{group}" must be an object')
+                continue
+            for key, text in entries.items():
+                if key not in known:
+                    problems.append(f'key "hints.{group}.{key}" is not {what}')
+                elif not isinstance(text, str) or not text.strip() or len(text.encode()) > 1000:
+                    problems.append(f'key "hints.{group}.{key}" must be text of 1 to 1000 characters')
+    return problems
+
+
+def _skill_json_problems(data):
+    config, problems = _json_object(data)
+    if config is None:
+        return problems
+    problems += [f'key "{key}" is not allowed (allowed: core, default_mode)' for key in config if key not in SKILL_CONFIG_KEYS]
+    if "core" in config and not isinstance(config["core"], bool):
+        problems.append('key "core" must be true or false')
+    mode = config.get("default_mode")
+    if mode is not None and mode not in ("loaded", "on_request", "off"):
+        problems.append('key "default_mode" must be loaded, on_request or off')
+    return problems
+
+
+def _skill_md_problems(name, data):
+    """The first problem, worded as the app's `selectable_problem` (catalog.rs) words it."""
+    try:
+        text = data if isinstance(data, str) else bytes(data).decode("utf-8")
+    except UnicodeDecodeError:
+        return ["not UTF-8 text"]
+    lines = [line.removesuffix("\r") for line in text.split("\n")]
+    if not lines or lines[0] != "---":
+        return ["front matter missing: the file must start with a line containing only ---"]
+    values, rest = {"default_mode": "on_request"}, None
+    for index, line in enumerate(lines[1:], 1):
+        if line == "---":
+            rest = lines[index + 1:]
+            break
+        key, colon, value = line.partition(":")
+        if colon and key.strip() in ("id", "title", "when_to_use", "default_mode"):
+            values[key.strip()] = value.strip().strip("'\"")
+    if rest is None:
+        return ["front matter not closed: add a closing --- line"]
+    if values.get("id") != name:
+        return [f'id: must be "{name}" (the file name), found "{values.get("id", "")}"']
+    if not values.get("title"):
+        return ["title: missing or empty"]
+    if not values.get("when_to_use"):
+        return ["when_to_use: missing or empty"]
+    if values["default_mode"] not in ("loaded", "on_request"):
+        return [f'default_mode: must be loaded or on_request, found "{values["default_mode"]}"']
+    if all(not line.strip() for line in rest):
+        return ["body: empty after the front matter"]
+    return []
