@@ -93,8 +93,18 @@ class StartFailureTests(unittest.TestCase):
              "failure_kind": "contract", "finished_at": 9.0},
             {"job_id": "j6", "operation": "build_deploy", "status": "completed", "failure_kind": "contract"},
         ]
+        jobs.append({"job_id": "j7", "operation": "build_deploy", "status": "failed", "phase": "frontend_tests",
+                     "failure_kind": "contract", "finished_at": 12.0, "task_id": "auditors-app-side",
+                     "failure_line": "AdmissionTimeout at resources.py:433 in enter: Resource admission timed out: secret"})
+        jobs.append({"job_id": "j8", "operation": "ui_deploy", "status": "failed", "phase": "deploying", "finished_at": 3.0})
         view = host.broker_failures(jobs, Path(self.folder.name) / install.START_FAILURES)
-        self.assertEqual([row["job_id"] for row in view["releases"]], ["j5", "j1"])
+        # #464 rule: listed only with a named exception (j7) or a missing or unknown kind (j8); input-drift (j1) and
+        # a policy refusal without an exception (j5) are outcomes the task's session already sees.
+        self.assertEqual([row["job_id"] for row in view["releases"]], ["j7", "j8"])
+        # #421: the fault's type and place, never its message.
+        self.assertEqual(view["releases"][0]["reason"], "AdmissionTimeout at resources.py:433")
+        self.assertEqual(view["releases"][0]["task"], "auditors-app-side")
+        self.assertEqual((view["releases"][1]["kind"], "reason" in view["releases"][1]), ("unknown", False))
         self.assertNotIn("secret", json.dumps(view))
         self.assertEqual(view["starts"][0]["id"], 100)
         self.assertEqual(host.broker_failures([], Path(self.folder.name) / "missing.json"), {"starts": [], "releases": []})

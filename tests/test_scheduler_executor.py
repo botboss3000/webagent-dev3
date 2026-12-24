@@ -1,5 +1,6 @@
 """Independent cache assertions: actual compiled inputs and complete artifact bytes govern reuse."""
-import hashlib,importlib.util,tempfile,types,unittest,unittest.mock,uuid
+import hashlib,importlib.util,json,tempfile,types,unittest,unittest.mock,uuid
+from unittest.mock import patch
 from pathlib import Path
 import test_admin_build as fixtures
 spec=importlib.util.spec_from_file_location("scheduler_executor",Path(__file__).parents[1]/"build-service/executor.py")
@@ -964,15 +965,19 @@ class FailedTestReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory()as folder:
             worker._phase_workload({"job_id":str(uuid.uuid4())},"test","test",Path(folder),Path(folder)/"out",["cargo","test"],"recipe",timeout=5)
         self.assertEqual(timeouts,[5])
-    def create_retry_run(self,create_errors,exec_error=None):
+    def create_retry_run(self,create_errors,exec_error=None,listed=0):
         """Runs the real _phase_workload with a fake docker: each `docker create` raises the next listed error
         (None = works); returns (calls, job, raised error)."""
         import types,uuid
         from unittest.mock import MagicMock
         worker=module.Executor(types.SimpleNamespace(),None,{"state_root":"/nonexistent"})
-        calls=[];errors=list(create_errors)
+        calls=[];errors=list(create_errors);still=[listed]
         def command(argv,timeout=None,**kwargs):
             calls.append((argv[1],timeout))
+            if argv[1]=="ps":
+                # #527: a timed-out create Docker is still finishing keeps the name listed for `listed` polls.
+                if still[0]>0:still[0]-=1;return "abc123\n"
+                return ""
             if argv[1]=="create"and errors:
                 error=errors.pop(0)
                 if error:raise error
@@ -987,7 +992,7 @@ class FailedTestReportTests(unittest.TestCase):
         worker.tuning=MagicMock(return_value=1);worker.incremental=MagicMock(return_value="0")
         worker.persist_phase_log=MagicMock();worker.finish_phase=MagicMock();worker.job_lock=MagicMock()
         job={"job_id":str(uuid.uuid4())};raised=None
-        with tempfile.TemporaryDirectory()as folder:
+        with tempfile.TemporaryDirectory()as folder,patch.object(module.time,"sleep"):
             try:worker._phase_workload(job,"test","test",Path(folder),Path(folder)/"out",["cargo","test"],"recipe",timeout=5)
             except BaseException as error:raised=error
         self.assertEqual(worker.resources.enter.call_count,1)  # one reservation, kept across tries
@@ -995,14 +1000,33 @@ class FailedTestReportTests(unittest.TestCase):
     def test_container_create_timeout_is_retried_once_then_runs(self):
         calls,job,raised=self.create_retry_run([TimeoutError("fixed build task timeout after 30s; stage checking_source")])
         self.assertIsNone(raised)
-        self.assertEqual(calls[:4],[("create",30),("rm",60),("create",90),("start",30)])
+        self.assertEqual([c[0]for c in calls[:5]],["create","rm","ps","create","start"])
+        self.assertEqual((calls[0],calls[3],calls[4]),(("create",30),("create",90),("start",30)))
+        # The name wait's calls stay within NAME_FREE_SECONDS in all (#527 review).
+        self.assertLessEqual(calls[1][1],60);self.assertLessEqual(calls[2][1],30)
+        self.assertEqual(job["container_create_retries"][0]["reason"],"create timed out")
         self.assertEqual([r["attempt"]for r in job["container_create_retries"]],[1])
         self.assertEqual([c for c in calls if c[0]=="exec"],[("exec",5)])
     def test_container_create_that_never_answers_names_the_real_step(self):
         calls,job,raised=self.create_retry_run([TimeoutError("t")]*3)
-        self.assertIsInstance(raised,RuntimeError);self.assertIn("starting the build container",str(raised))
+        self.assertIsInstance(raised,module.ContainerNotStarted);self.assertIn("starting the build container",str(raised))
         self.assertEqual([c for c in calls if c[0]=="create"],[("create",30),("create",90),("create",90)])
         self.assertFalse(any(c[0]in("start","exec")for c in calls));self.assertEqual(len(job["container_create_retries"]),3)
+    def test_a_retry_waits_until_the_timed_out_create_frees_its_name(self):
+        """#527 (job 722ab49b): the first create timed out while Docker went on making it, so tries 2 and 3 failed
+        at once on the name. The retry now removes and waits until the name is free, then creates once."""
+        conflict=RuntimeError("Conflict. The container name /webagent-build-x is already in use by container 0123abcd")
+        calls,job,raised=self.create_retry_run([TimeoutError("t"),conflict],listed=2)
+        self.assertIsNone(raised)
+        kinds=[c[0]for c in calls]
+        self.assertEqual(kinds[:kinds.index("start")],["create","rm","ps","rm","ps","rm","ps","create","rm","ps","create"])
+        self.assertEqual([r["reason"]for r in job["container_create_retries"]],["create timed out","name in use"])
+        self.assertNotIn("0123abcd",json.dumps(job),"Docker's own text is not kept")
+    def test_a_name_that_never_frees_ends_the_tries_as_not_started(self):
+        with patch.object(module.Executor,"NAME_FREE_SECONDS",0):
+            calls,job,raised=self.create_retry_run([TimeoutError("t")],listed=99)
+        self.assertIsInstance(raised,module.ContainerNotStarted);self.assertIn("name stayed in use",str(raised))
+        self.assertEqual([c[0]for c in calls].count("create"),1)
     def test_stop_request_during_container_create_is_not_retried(self):
         calls,job,raised=self.create_retry_run([PermissionError("host job stop requested")])
         self.assertIsInstance(raised,PermissionError);self.assertEqual([c[0]for c in calls],["create"])

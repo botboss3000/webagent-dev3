@@ -667,12 +667,17 @@ class DeployHoldTests(unittest.TestCase):
                          "created_at": 1, "log": "secret log"},
                   "j2": {"job_id": "j2", "task_id": "task-b", "operation": "check", "created_at": 2}},
             _audit_diff=lambda audit_id, path=None: "+draft line",
+            _audit_files=lambda audit_id: [{"path": "src/a.rs", "added": 1, "removed": 0}],
         )
         view = host.Broker.audit_request(fake, {}, {"action": "task_view", "session_id": "auditor-sess"}, {}, "w")
         self.assertEqual(view["task_id"], "task-a")
         self.assertEqual([job["job_id"] for job in view["jobs"]], ["j1"])
         self.assertNotIn("log", view["jobs"][0])
-        self.assertEqual(view["diff"], "+draft line")
+        # #472: without path the changed files with line counts, no diff text; with path that file's diff.
+        self.assertEqual((view["files"], "diff" in view), ([{"path": "src/a.rs", "added": 1, "removed": 0}], False))
+        fake._audit_diff_page = lambda audit_id, path, offset: host.Broker._audit_diff_page(fake, audit_id, path, offset)
+        one = host.Broker.audit_request(fake, {}, {"action": "task_view", "session_id": "auditor-sess", "path": "src/a.rs"}, {}, "w")
+        self.assertEqual(one["diff"], "+draft line")
         with self.assertRaisesRegex(PermissionError, "only for a launched auditor session"):
             host.Broker.audit_request(fake, {}, {"action": "task_view", "session_id": "builder-sess"}, {}, "w")
 

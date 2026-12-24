@@ -5332,8 +5332,15 @@ def dashboard_mark(job):
 
 # README "Broker failures": what the app's issue intake files. Release failures on the broker's own side only:
 # never compile, test, check or audit results, and no message text.
-BROKER_FAILURE_KINDS = ("contract", "input-drift", "authority", "dependency")
+# The failure kinds failure_fields and the check runner assign. A failed release is listed only when the broker names
+# the exception and code location that stopped it (a broker fault), or when its kind is missing or unknown (the broker
+# cannot say why: the worst case). Known outcomes without an exception are not: input-drift (the inputs moved, which
+# the task's session sees), policy refusals, authority, and the task's own compile and test results.
+KNOWN_FAILURE_KINDS = ("contract", "input-drift", "authority", "dependency", "compile", "test")
 BROKER_FAILURES_KEEP = 20
+# One page of an auditor's file diff (#472): under the 32 KB a tool result may carry, with room for the cut note.
+AUDIT_PAGE_BYTES = 28_000
+BROKER_FAILURE_WHERE = re.compile(r"([A-Z][A-Za-z0-9_]{0,59} at [A-Za-z0-9_.-]{1,60}\.py:[0-9]{1,6}) in ")
 
 
 def broker_failures(jobs, start_file=None):
@@ -5349,11 +5356,21 @@ def broker_failures(jobs, start_file=None):
         starts = []
     releases = []
     for job in sorted(jobs, key=lambda row: row.get("finished_at") or row.get("created_at") or 0, reverse=True):
-        if (job.get("operation") in (None, "check") or job.get("status") != "failed"
-                or job.get("failure_kind") not in BROKER_FAILURE_KINDS or "audit" in str(job.get("reason") or "")):
+        if job.get("operation") in (None, "check") or job.get("status") != "failed" or "audit" in str(job.get("reason") or ""):
             continue
-        releases.append({"job_id": job["job_id"], "operation": job["operation"], "phase": str(job.get("phase") or "")[:60],
-                         "kind": job["failure_kind"], "finished_at": job.get("finished_at")})
+        # Which broker fault (#421): the exception type and code location that failure_fields puts first in
+        # failure_line ("AdmissionTimeout at resources.py:433 in enter: ..."); the message text after it is never sent.
+        where = BROKER_FAILURE_WHERE.match(str(job.get("failure_line") or ""))
+        kind = job.get("failure_kind")
+        unknown = kind not in KNOWN_FAILURE_KINDS
+        if not where and not unknown:
+            continue
+        row = {"job_id": job["job_id"], "operation": job["operation"], "phase": str(job.get("phase") or "")[:60],
+               "kind": kind if isinstance(kind, str) and kind and len(kind) <= 60 else "unknown",
+               "finished_at": job.get("finished_at"), "task": job.get("task_id")}
+        if where:
+            row["reason"] = where.group(1)
+        releases.append(row)
         if len(releases) >= BROKER_FAILURES_KEEP:
             break
     return {"starts": starts, "releases": releases}
@@ -14958,8 +14975,11 @@ class Broker:
         task_id,task=args["task_id"],args["task"];expected=args["expected_inputs_sha256"];timeout=args.get("timeout_seconds",600)
         # Each refusal names the one argument at fault, so the corrected retry is the next call (issue 109).
         if not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id):raise ValueError("Bounded task ID required")
-        if task not in {"check","test","fmt","clippy","crate","ui_test","python_test","resource_probe","execution_probe","dependencies","runtime_readability","combined"}:
-            raise ValueError("Unknown check kind: check is one of check, test, fmt, clippy, crate, ui_test, python_test or combined")
+        if task not in {"check","test","fmt","clippy","crate","ui_test","python_test","resource_probe","execution_probe","dependencies","runtime_readability","combined","plugin"}:
+            raise ValueError("Unknown check kind: check is one of check, test, fmt, clippy, crate, ui_test, python_test, plugin or combined")
+        # #417: an ability with its own Cargo workspace is compiled and tested only by this kind (the release's own
+        # plugin_test and plugin_compile phases on the draft; nothing is published).
+        if task=="plugin"and not self.resources.enabled:raise PermissionError("check=plugin requires enforced resource admission")
         if not isinstance(expected,str)or not re.fullmatch(r"[a-f0-9]{64}",expected):
             raise ValueError("expected_inputs_sha256 "+("missing" if expected is None else "is not a 64-character lowercase hex digest")+
                 ": send the workspace_inputs_sha256 of your latest file write, or expected_inputs_sha256 from review, and edit nothing until the check ends")
@@ -14986,6 +15006,8 @@ class Broker:
         # An unfiltered test check covers the whole suite, so it gets the release suite's
         # time limit instead of the fixed 10-minute check timeout.
         if task=="test" and selected is None and timeout<=600:timeout=3600
+        # #417: each ability runs plugin_test and plugin_compile (600 s each) after its dependencies, one after another.
+        if task=="plugin" and timeout<=600:timeout=3600
         parts=None
         if task=="combined" or "parts" in args:
             # README "Combined checks": one job, one test build, one verdict per part.
@@ -15212,6 +15234,27 @@ class Broker:
         if superseded:job["supersedes"]=superseded
         return superseded
 
+    def _plugin_check(self,job,root):
+        """check=plugin (#417): the release's ability builds (plugin_test, plugin_compile) on a copy of the draft in the
+        check's own folder. Verified artifacts of unchanged abilities are reused as a release reuses them; nothing is
+        published. The log names each ability and whether it was built or reused."""
+        folder=self.state/"checks"/job["job_id"]/"plugin-source"
+        if folder.exists():shutil.rmtree(folder)
+        folder.parent.mkdir(parents=True,exist_ok=True)
+        try:
+            release.extract(folder,release.snapshot(root,CONTEXT,context_digest),context_digest)
+            job["release_root"]=str(folder.resolve())
+            outputs=self.runner.build_ability_artifacts(job["job_id"],source_root=folder.resolve())
+        finally:
+            # The copy is gone afterwards, so the job must not point at it (release_root is a release's field).
+            job.pop("release_root",None)
+            shutil.rmtree(folder.parent,ignore_errors=True)
+        if not outputs:raise ValueError("No ability in the draft has its own Cargo workspace (plugin.json with an executable entrypoint); "
+                                        "use check=check or check=test for workspace crates")
+        job["plugin_artifacts"]=outputs
+        return "".join("Ability %s: %s\n"%(row["package"],"reused its verified build (unchanged inputs)"if row.get("reused")
+                       else"tests passed and release build compiled")for row in outputs)
+
     def _execute_check(self,job,item,root,blob,before,task,timeout,event):
         """Execute a captured check outside coordination; interrupted jobs require an explicit new request."""
         job_id=job["job_id"];task_id=job["task_id"]
@@ -15242,6 +15285,7 @@ class Broker:
                     log=("Published-source probe (check-only; not release evidence). ")+log
                     result={**result,"probe":True,"check_source":"published"}
                 if result:job["ui_test_result"]={k:result[k]for k in("status","tests","executed_tests","reused_tests","waived","partial","skipped_tests","test_names","file_results","probe","check_source")if k in result}
+            elif task=="plugin":log=self._plugin_check(job,root)
             elif task=="python_test":
                 targets=job["python_test_selection"]
                 if targets==["gate"]:
@@ -15272,6 +15316,11 @@ class Broker:
             # Pre-empted for a release (README "Release priority"): queued again, never ended.
             if(job.get("preempt_requeue")and event.is_set()and not self.stopping and not job.get("revoked")
                and not job.get("cancel_request")and job.get("lease_until",0)>time.time()):status="requeue"
+            # #527: no build container ever started (Docker too slow to create it), so nothing was checked: queue the
+            # check again once instead of failing it as a contract fault.
+            if(status=="failed"and isinstance(error,executor_module.ContainerNotStarted)and not job.get("container_requeued")
+               and not job.get("revoked")and not job.get("cancel_request")and not self.stopping
+               and job.get("lease_until",0)>time.time()):status="requeue";job["container_requeued"]=True
             # Every failed check records its cause (compile and clippy errors as well as failed tests).
             job.update({key:(scrub(value,self.runner.secrets)if isinstance(value,str)else[scrub(name,self.runner.secrets)for name in value])
                         for key,value in failure_fields(error).items()})
@@ -15293,9 +15342,15 @@ class Broker:
             if self._remove_job_containers(job_id)and self._clear_check_scratch(job_id):
                 self.resources.release_dead(job_id,"Check pre-empted by a release; its containers were removed")
                 with self.lock:
-                    by=job.pop("preempt_requeue",None)or{}
-                    job.setdefault("preemptions",[]).append({**by,"phase":job.get("phase")})
-                    job.update(status="queued",phase="queued_check",reason="stopped for release %s (release priority); queued again"%str(by.get("by"))[:8])
+                    by=job.pop("preempt_requeue",None)
+                    # The stopped run's cause is not this check's result: a later pass must not show it (#527 review).
+                    for key in ("failure_kind","failing_tests","failure_line"):job.pop(key,None)
+                    if by is None and job.get("container_requeued"):
+                        job.update(status="queued",phase="queued_check",reason="the build container did not start; check queued again once")
+                    else:
+                        by=by or{}
+                        job.setdefault("preemptions",[]).append({**by,"phase":job.get("phase")})
+                        job.update(status="queued",phase="queued_check",reason="stopped for release %s (release priority); queued again"%str(by.get("by"))[:8])
                     self.job_cancellations.pop(job_id,None);self._save(job)
                     # #446: a queued check holds no build slot and no Rust check place, so it gives its place back here,
                     # before the next pass (which may start it again). Kept, it counted as running while it waited, and
@@ -15303,7 +15358,9 @@ class Broker:
                     self.active_jobs.discard(job_id);self.active=next(iter(self.active_jobs),None)
                     self._start_next()
                 return None
-            status="cancelled"; log=(log+"\nPre-empted by a release, but its containers could not be removed; ended instead.")[-MAX_LOG:]
+            status="cancelled"; log=(log+("\nIts build container did not start and what was left could not be removed; ended instead."
+                if job.get("container_requeued")and not job.get("preempt_requeue")else
+                "\nPre-empted by a release, but its containers could not be removed; ended instead."))[-MAX_LOG:]
         with self.lock:
             now=release.snapshot(root,TASK_CONTEXT,context_digest)if root is not None else None
             after=context_digest(now)[0]if root is not None else before
@@ -15747,6 +15804,35 @@ class Broker:
         return self.audit.enqueue_launch(
             audit_id, role, agent, message, kind="launch", timeout_seconds=timeout
         )
+
+    def _audit_files(self, audit_id):
+        """The audited task's changed files with added and removed line counts, no text (#472)."""
+        item = next((i for i in self.work.values() if i.get("audit_id") == audit_id), None)
+        rows = []
+        for name, before, after in self._audit_changes(item or {}):
+            added = removed = 0
+            for line in difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=0):
+                if line.startswith("+") and not line.startswith("+++"):
+                    added += 1
+                elif line.startswith("-") and not line.startswith("---"):
+                    removed += 1
+            rows.append({"path": name.removeprefix("v3/"), "added": added, "removed": removed})
+        return rows
+
+    def _audit_diff_page(self, audit_id, path, offset):
+        """One file's diff from line `offset`, at most AUDIT_PAGE_BYTES, with a cut note naming the next offset (#472):
+        an auditor must never take a cut diff for the whole file."""
+        lines = self._audit_diff(audit_id, path).splitlines()
+        page, size = [], 0
+        for line in lines[offset:]:
+            if page and size + len(line) + 1 > AUDIT_PAGE_BYTES:
+                break
+            page.append(line)
+            size += len(line) + 1
+        end = offset + len(page)
+        if end < len(lines):
+            page.append("[cut at line %d of %d of this diff; read on with path \"%s\" offset %d]" % (end, len(lines), path, end))
+        return "\n".join(page)
 
     def _audit_diff(self, audit_id, path=None):
         """The audited task's diff against its baseline for the auditor brief (each file trimmed to
@@ -16318,11 +16404,14 @@ class Broker:
             return {"verdict": self.audit.verdict_delivered(args.get("verdict_id"))}
         if action == "task_view":
             # An auditor's read-only view of the one task its own launch audits: recent jobs and the draft diff.
-            if set(args) - {"action", "session_id", "path"}:
-                raise ValueError("task_view takes session_id and an optional path")
+            if set(args) - {"action", "session_id", "path", "offset"}:
+                raise ValueError("task_view takes session_id, and optionally path and offset")
             path = args.get("path")
             if path is not None and (not isinstance(path, str) or not path.strip() or len(path) > 400):
                 raise ValueError("task_view path must be one changed file path")
+            offset = args.get("offset", 0)
+            if type(offset) is not int or offset < 0 or (offset and path is None):
+                raise ValueError("task_view offset is a line number from 0, used with path")
             launch = self.audit.launch_for_session(args.get("session_id"))
             if launch is None:
                 raise PermissionError("task_view is only for a launched auditor session")
@@ -16335,7 +16424,11 @@ class Broker:
             return {"task_id": item.get("task_id"), "audit_id": launch["audit_id"],
                     "inputs_sha256": item.get("inputs_sha256"),
                     "jobs": [{key: job.get(key) for key in fields} for job in jobs],
-                    "diff": self._audit_diff(launch["audit_id"], path.strip() if path else None),
+                    # #472: without path the changed files with their line counts (no diff text; it passed 32 KB on
+                    # mid-sized tasks), with path that file's diff, bounded per call with a stated cut and offset.
+                    **({"diff": self._audit_diff_page(launch["audit_id"], path.strip(), offset)} if path
+                       else {"files": self._audit_files(launch["audit_id"]),
+                             "next": "open a file's diff with path; files in the brief marked trimmed are cut there"}),
                     "evidence": self.audit.snapshot(launch["audit_id"]).get("evidence") or []}
         if action == "verdict":
             if set(args) - {"action", "session_id", "verdict", "findings"}:
@@ -16836,14 +16929,23 @@ class Broker:
                 width = DRAFT_SEARCH_FULL_LINE if full_lines else DRAFT_SEARCH_LINE
                 task_id, query = args["task_id"], args["query"]
                 limit, scope = args.get("limit", 30), args.get("path", "")
-                if (not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id)
-                        or not isinstance(query, str) or not 1 <= len(query) <= 120
-                        or any(ord(char) < 32 for char in query)
-                        or type(limit) is not int or not 1 <= limit <= 50
-                        or not isinstance(scope, str) or len(scope) > 240
+                # #449: each refusal names the argument and what is allowed; query has the app's 200-character limit.
+                if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
+                    raise ValueError("invalid search options: task_id must be the task label (8-80 letters, digits, _ or -)")
+                if not isinstance(query, str):
+                    raise ValueError("invalid search options: query must be text")
+                if not 1 <= len(query) <= 200:
+                    raise ValueError("invalid search options: query is %d characters, 1 to 200 allowed "
+                                     "(search for fewer alternatives per call)" % len(query))
+                if any(ord(char) < 32 for char in query):
+                    raise ValueError("invalid search options: query must be one line without control characters")
+                if type(limit) is not int or not 1 <= limit <= 50:
+                    raise ValueError("invalid search options: limit must be a whole number from 1 to 50")
+                if (not isinstance(scope, str) or len(scope) > 240
                         or (scope and (not re.fullmatch(r"[A-Za-z0-9_./-]+", scope)
                             or any(part in ("", ".", "..") for part in scope.split("/"))))):
-                    raise ValueError("bounded task search required")
+                    raise ValueError("invalid search options: path must be a relative path of at most 240 characters "
+                                     "(letters, digits, _ . / -, no empty, . or .. parts)")
                 key = hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest()
                 item = self.work.get(key)
                 if not self._draft_readable(item):

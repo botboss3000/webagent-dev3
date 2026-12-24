@@ -1113,7 +1113,7 @@ def main():
     check=commands.add_parser("check",help="Run a durable task-scoped compile check without deployment")
     check.add_argument("task_id");check.add_argument("--expected",required=True)
     check.add_argument("--request-id",required=True)
-    check.add_argument("--check",choices=("check","test","fmt","clippy","crate","ui_test","python_test","dependencies","combined"),default="check",help="crate compiles only the packages of the task's changed Rust files; ui_test runs the UI fixtures the task's changed paths select, without deploying")
+    check.add_argument("--check",choices=("check","test","fmt","clippy","crate","ui_test","python_test","dependencies","combined","plugin"),default="check",help="crate compiles only the packages of the task's changed Rust files; ui_test runs the UI fixtures the task's changed paths select, without deploying; plugin compiles and tests the abilities with their own Cargo workspace (abilities/*/*/plugin.json), without deploying")
     check.add_argument("--test-filter",help="check=test only: run the tests whose names contain this text")
     check.add_argument("--part",action="append",metavar="PART",help="check=combined (implied by --part), repeatable, 1-16: dependencies, compile:default, compile:live, compile:core, compile:stable or test:<filter>; one job, one test build, one verdict per part (README \"Combined checks\")")
     check.add_argument("--feature-profile",choices=("default","live","core","stable"))

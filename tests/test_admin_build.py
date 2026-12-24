@@ -1804,7 +1804,8 @@ class BuildTests(unittest.TestCase):
         single = self.call("v3_source_search", {"task_id": "search-task", "query": "needle",
             "path": "src/sample.rs"})
         self.assertEqual([1, 3], [entry["line"] for entry in single["matches"]])
-        with self.assertRaisesRegex(ValueError, "bounded"):
+        # A path leaving the source tree is still refused before anything is read (#449 names it).
+        with self.assertRaisesRegex(ValueError, "path must be a relative path"):
             self.call("v3_source_search", {"task_id": "search-task", "query": "needle", "path": "../x"})
         pattern = self.call("v3_source_search", {"task_id": "search-task", "query": r"needle (first|second)",
             "path": "src/sample.rs", "regex": True})

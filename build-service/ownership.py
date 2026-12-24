@@ -443,6 +443,12 @@ class Ownership:
         value=self.get(task)
         if value["owner"]!=owner or value["epoch"]!=epoch or value["state"]not in {"owned","validating"}:
             state=value["state"]
+            # #528: a task that never applied an edit waits with nothing requested and nothing held.
+            if state=="waiting" and not value["requested"] and not value["scopes"]:
+                error=PermissionError("Nothing changed: this task has no applied edit, so there is nothing to finish. "
+                                      "Apply an edit first, or abandon the task")
+                error.error_kind="nothing_changed";error.no_effect=True
+                raise error
             hint=("its heartbeat lapsed; its draft and claims are kept: call take_over with this task_id to resume it (do not begin a new task)" if state=="orphaned"
                   else "it is still waiting for claims; apply again once nothing blocks it" if state=="waiting"
                   else "a newer owner or epoch holds it; reread the task" if state in {"owned","validating"}

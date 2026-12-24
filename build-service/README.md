@@ -3824,9 +3824,12 @@ answer as `broker_failures`, the read the app's alert watch already makes; no me
   For "broker exited during startup" the kind comes from the child's last traceback in `broker-error.log`, read
   before the next start truncates it. At the next good start the pending count becomes one row of `recovered`
   (newest 20, `id` = first failure time in whole seconds). The dashboard shows the recovered rows.
-- `releases`: the newest 20 release jobs (not checks) that failed on the broker's own side: `failure_kind`
-  `contract`, `input-drift`, `authority` or `dependency`, except audit holds. Each row is `job_id`, `operation`, `phase`,
-  `kind` and `finished_at`, taken from the job registry. Compile and test failures are the author's own and are not listed.
+- `releases`: the newest 20 release jobs (not checks) that failed on the broker's own side, except audit holds: those
+  whose `failure_line` names the exception and code location that stopped them, and those whose `failure_kind` is
+  missing or unknown (`kind: "unknown"`; the broker cannot say why). Known outcomes without an exception (input-drift,
+  policy refusals, authority, the task's own compile and test results) are not listed: the task's session sees them. Each row is `job_id`, `operation`, `phase`,
+  `kind`, `finished_at` and `task`, taken from the job registry, plus `reason` (#421): the `<ExceptionType> at <file>.py:<line>`
+  that starts the job's `failure_line`, when it has that form, without the message after it. Compile and test failures are the author's own and are not listed.
 
 `buildctl monitor` shows the board notes already open when it first follows a job ("already open: ...") and does not
 wake on them. A note wake says that the job is still running and that the wake is not its outcome (12-22: three monitors
@@ -3859,3 +3862,21 @@ a private draft edit whose `old_text` matched nothing is `old_text_not_found`, o
 several times `ambiguous_match` (the Rust worker's own `file_edit` still names a zero match
 `ambiguous_match`). Otherwise the kind is read from the message and the answer carries
 `kind_guessed: true`, so readers may count it but should not key repeated errors on it.
+
+## Ability builds as a check (#417)
+
+`check=plugin` compiles and tests the abilities that have their own Cargo workspace (`abilities/*/*/plugin.json` with
+an executable entrypoint, for example `abilities/Core/automation`) on the task draft. It uses the release's own phases:
+`plugin_test` (`cargo test --locked --offline`) and `plugin_compile` (`cargo build --release`). It works on a copy of the
+draft in the check's folder and publishes nothing. An unchanged ability reuses its verified build, as a release does, and
+the log says which. It needs enforced resource admission. A `crate` or `test` check that reaches such a package is
+refused with the name of this check, instead of Cargo's "did not match any packages".
+
+## A build container that does not start (#527)
+
+`docker create` for a phase container is tried up to three times (30, 90 and 90 s). After a failed try the broker
+removes the name and waits, at most `NAME_FREE_SECONDS` (60 s), until Docker no longer lists it: a create that timed
+out may still finish, and its name made the next tries fail at once (job 722ab49b). Each try is kept in
+`container_create_retries` with a safe `reason` (`create timed out`, `name in use` or `docker create failed`), never
+Docker's own text. When no container ever started, the check is queued again once (`container_requeued`, reason "the
+build container did not start; check queued again once"); a second time it fails.

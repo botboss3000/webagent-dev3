@@ -38,6 +38,14 @@ def crate_packages(application,paths,unowned=None):
             if name:
                 try:relative=folder.relative_to(application).as_posix()
                 except ValueError:relative=""
+                # #417: an ability with its own Cargo workspace is no workspace member; name the check that builds it.
+                # Its native/, tools/ and tests/ files are compiled into the engine instead (host.py
+                # build_ability_artifacts skips them), so those keep the advice below.
+                inside=Path(path).relative_to(relative).parts[:1]if relative and str(path).startswith(relative+"/")else()
+                if relative and (folder/"plugin.json").is_file() and inside in (("native",),("tools",),("tests",)):
+                    raise ValueError(relative+"/"+inside[0]+" is compiled into the engine, not the ability's own build: use check=check and check=test")
+                if relative and (folder/"plugin.json").is_file():
+                    raise ValueError(relative+" is an ability with its own Cargo workspace (package "+name+"): use check=plugin to compile and test it")
                 if relative and any(relative==item.rstrip("/")or relative.startswith(item.rstrip("/")+"/")for item in excluded if isinstance(item,str)):
                     raise ValueError(relative+" is outside the workspace; use check=check and check=test")
                 if name not in names:names.append(name)
@@ -494,6 +502,18 @@ HOST_FOCUSED_REGISTRY=(
 )
 HOST_FOCUSED_POLICY_SHA256=hashlib.sha256(json.dumps({"version":HOST_FOCUSED_POLICY,"registry":HOST_FOCUSED_REGISTRY,"component_limit":3},sort_keys=True).encode()).hexdigest()
 
+
+class ContainerNotStarted(RuntimeError):
+    """No phase container ever ran (#527): the check is queued again once instead of failing for good."""
+
+
+def create_reason(error):
+    """A safe reason for a failed `docker create`, never Docker's own text (it can name paths and settings)."""
+    if isinstance(error,TimeoutError):return "create timed out"
+    text=str(error).lower()
+    if "already in use" in text or "conflict" in text:return "name in use"
+    return "docker create failed"
+
 class SidekickDeclined(ValueError):
     """The sidekick is busy or switched off; the job tests here without counting a failure."""
 
@@ -708,22 +728,44 @@ class Executor:
             for entry in reversed(job.get("execution_history")or[]):
                 if token and entry.get("verification_id")==token:entry["marks"]=dict(marks);break
     CREATE_LIMITS=(30,90,90)
+    # Seconds a retry waits for the failed try's name to be free again (#527: a create that timed out may still finish).
+    NAME_FREE_SECONDS=60
     def create_phase_container(self,job,name,create,mark):
         """`docker create` for a phase container, retried when it timed out or failed (12-21, check bf95b62f: no
         answer within 30 s while a release exported images). Nothing has run yet: the container is created with
         `sleep infinity` and never started, so before another try the half-made name is removed and the same name
-        (and with it the same resource reservation) is reused. A stop request (PermissionError) is never retried.
-        Each retry is kept in the receipt's `container_create_retries`; the final error names the real step."""
+        (and with it the same resource reservation) is reused, once Docker shows it free (#527: a timed-out create
+        that Docker was still finishing made the next tries fail at once on the name). A stop request
+        (PermissionError) is never retried. Each retry is kept in the receipt's `container_create_retries` with a
+        safe reason (`create_reason`), never Docker's own text; after the last try ContainerNotStarted says that no
+        container ever ran, so the check is queued again once instead of failing."""
         for attempt,limit in enumerate(self.CREATE_LIMITS,1):
             try:return self.runner.command(create,timeout=limit,private_raw=True)
             except (TimeoutError,RuntimeError)as error:
-                record={"container":name,"attempt":attempt,"limit_seconds":limit,"error":type(error).__name__,"at":round(time.time(),3)}
-                with self.job_lock():job.setdefault("container_create_retries",[]).append(record)
+                reason=create_reason(error)
+                record={"container":name,"attempt":attempt,"limit_seconds":limit,"error":type(error).__name__,"reason":reason,"at":round(time.time(),3)}
                 mark("create_failed_"+str(attempt))
-                try:self.runner.command(["docker","rm","-f",name],timeout=60)
-                except (TimeoutError,RuntimeError):pass
-                if attempt==len(self.CREATE_LIMITS):
-                    raise RuntimeError("starting the build container failed after %d tries (last: %s)"%(attempt,str(error).split(";")[0][:200]))from error
+                free=self.wait_name_free(name)
+                record["name_free"]=free
+                with self.job_lock():job.setdefault("container_create_retries",[]).append(record)
+                if attempt==len(self.CREATE_LIMITS)or not free:
+                    raise ContainerNotStarted("starting the build container failed after %d tries (last: %s%s)"
+                        %(attempt,reason,"" if free else "; its name stayed in use"))from None
+    def wait_name_free(self,name):
+        """Remove `name` and wait until Docker no longer lists it, at most NAME_FREE_SECONDS in all (each call's own
+        timeout is cut to the time left). True when free; False at the limit or when the job is stopped."""
+        deadline=time.monotonic()+self.NAME_FREE_SECONDS
+        stop=getattr(getattr(self.runner,"job_context",None),"event",None)
+        def left():return max(1,int(deadline-time.monotonic()))
+        while True:
+            if stop is not None and getattr(stop,"is_set",lambda:False)():return False
+            try:self.runner.command(["docker","rm","-f",name],timeout=min(60,left()))
+            except (TimeoutError,RuntimeError):pass
+            try:
+                if not self.runner.command(["docker","ps","-a","-q","--filter","name=^/"+re.escape(name)+"$"],timeout=min(30,left())).strip():return True
+            except (TimeoutError,RuntimeError):pass
+            if time.monotonic()>=deadline:return False
+            time.sleep(2)
     def _phase_workload(self,job,phase,kind,source,output,argv,profile,timeout=3600,network=False,cargo_home=None):
         """Launch one identified container and preserve counters before removing a terminal container."""
         # Where a phase's seconds go outside its container (RELEASE CRITICAL PATH items 5-7, 12-20: 25-100 s per

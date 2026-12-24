@@ -26,6 +26,18 @@ class OwnershipTests(unittest.TestCase):
         self.assertFalse(self.acquire(self.current(b),["module:engine"])["acquired"])
         self.store.complete(a["id"],a["owner"],a["revision"],a["epoch"],self.request())
         self.assertTrue(self.acquire(self.current(b),["module:engine"])["acquired"])
+    def test_a_task_with_no_edit_says_nothing_changed(self):
+        """#528: finishing a task that never applied an edit said "still waiting for claims"; it now names the cause."""
+        task=self.begin("no-edit")
+        self.assertEqual((task["state"],task["requested"],task["scopes"]),("waiting",[],[]))
+        with self.assertRaisesRegex(PermissionError,"Nothing changed.*Apply an edit first, or abandon the task")as caught:
+            self.store.assert_owned(task["id"],task["owner"],task["epoch"],[])
+        self.assertEqual(caught.exception.error_kind,"nothing_changed");self.assertTrue(caught.exception.no_effect)
+        # A task really waiting behind another's claim keeps the waiting text.
+        holder=self.acquire(self.begin("holder"),["module:engine"])["task"];blocked=self.begin("blocked")
+        self.assertFalse(self.acquire(blocked,["module:engine"])["acquired"])
+        with self.assertRaisesRegex(PermissionError,"still waiting for claims"):
+            self.store.assert_owned(blocked["id"],blocked["owner"],blocked["epoch"],[])
     def test_orphaned_release_names_ownership_not_generation(self):
         owner=self.acquire(self.begin("orphaned-release"),["module:engine"])["task"];self.time+=301;self.store.orphan()
         orphan=self.current(owner);self.assertEqual(orphan["state"],"orphaned")

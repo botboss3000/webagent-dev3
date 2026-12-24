@@ -2020,6 +2020,28 @@ class FeatureProfileBrokerTests(unittest.TestCase):
             self.assertEqual(self.broker._view(self.broker.jobs[live["job_id"]])["feature_profile"],"live")
         self.assertFalse(self.runner.calls)
         self.assertEqual(item["status"],"open");self.assertNotIn("job_id",item)
+    def test_a_check_whose_container_never_started_is_queued_again_once(self):
+        """#527 (job 722ab49b): Docker too slow to create the build container is not the change's fault. The check
+        is queued again once; a second time it fails, so a broken Docker cannot loop."""
+        item,args=self.request();self.broker.resources.enabled=True
+        executor_module=fixtures.host.executor_module
+        with patch.object(self.broker,"_start_next"):
+            queued=self.call("build_work",args)
+            job=self.broker.jobs[queued["job_id"]]
+            call=self.broker.check_runs[queued["job_id"]]
+            not_started=executor_module.ContainerNotStarted("starting the build container failed after 3 tries (last: create timed out)")
+            with patch.object(self.runner.executor,"check",side_effect=not_started), \
+                    patch.object(self.broker,"_remove_job_containers",return_value=True):
+                self.broker._execute_check(*call)
+            self.assertEqual(("queued","queued_check"),(job["status"],job["phase"]))
+            self.assertIn("did not start",job["reason"]);self.assertTrue(job["container_requeued"])
+            self.assertNotIn("preemptions",job)
+            job.update(status="running",phase="checking_source")
+            with patch.object(self.runner.executor,"check",side_effect=not_started), \
+                    patch.object(self.broker,"_remove_job_containers",return_value=True):
+                self.broker._execute_check(*call)
+            self.assertEqual("failed",job["status"])
+
     def test_a_check_preempted_for_a_release_is_queued_again_not_ended(self):
         # README "Release priority": a release waiting for memory stops a running check, which is queued again.
         item,args=self.request();self.broker.resources.enabled=True
