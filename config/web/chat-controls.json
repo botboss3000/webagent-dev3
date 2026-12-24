@@ -5,7 +5,7 @@
   "agent_setups": {
     "shared_default": "full"
   },
-  "website_actions": false,
+  "website_actions": true,
   "setups": {
     "full": {
       "title": "Everything",

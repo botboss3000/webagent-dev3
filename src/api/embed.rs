@@ -3570,6 +3570,103 @@ mod shared_scope_tests {
     /// The widget allowlist is enforced from the matched route before any handler runs: every
     /// registered route and method off the list is refused, every one on it passes the route
     /// check, and a disabled or unapproved guest is refused on every listed route.
+    /// The agent's design decides on a website as in the app (user decision 2026-12-23): a guest
+    /// renames their own chat, is refused what their level lacks, and reaches nobody else's.
+    #[tokio::test]
+    async fn a_website_guest_uses_what_their_level_has_on_their_own_chats_only() {
+        use tower::ServiceExt;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        let _ = config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"guest_access":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let sign_in = || async {
+            guest(
+                State(app.clone()),
+                Path("shared_default".into()),
+                None,
+                super::tests::widget_page(),
+                Json(json!({"origin":"https://example.com"})),
+            )
+            .await
+            .unwrap()
+            .0
+        };
+        let (first, second) = (sign_in().await, sign_in().await);
+        // A guest is a visitor: the public files already on screen are theirs.
+        assert!(first["web_chat"].is_null());
+        let routes = crate::api::router(app.clone());
+        let call = |who: &Value, method: &str, path: String, body: Value| {
+            let routes = routes.clone();
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(
+                    "authorization",
+                    format!("Bearer {}", who["token"].as_str().unwrap()),
+                )
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            async move {
+                let response = routes.oneshot(request).await.unwrap();
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
+                    .await
+                    .unwrap();
+                (
+                    status,
+                    serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+                )
+            }
+        };
+        let (status, made) = call(
+            &first,
+            "POST",
+            "/api/v3/sessions".into(),
+            json!({"client_request_id":"one","title":"Mine"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{made}");
+        let path = format!("/api/v3/sessions/{}", made["id"].as_str().unwrap());
+        let (_, summary) = call(&first, "GET", format!("{path}?view=summary"), json!({})).await;
+        let revision = summary["session"]["metadata_revision"].clone();
+        let rename =
+            json!({"client_request_id":"two","expected_revision":revision,"title":"Order"});
+        // Someone else's chat, whatever the level has.
+        let (status, _) = call(&second, "PATCH", path.clone(), rename.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = call(
+            &first,
+            "PATCH",
+            path.clone(),
+            json!(["two", revision, "Order", null, null, null]),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "only a named field is a change"
+        );
+        let (status, body) = call(&first, "PATCH", path.clone(), rename).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // Visitors have no Fork, sub-agents or Main Notes here; deleting is on no website.
+        for (method, tail, body) in [
+            ("POST", "/fork", json!({})),
+            ("GET", "/tree", json!({})),
+            ("POST", "/compact", json!({"client_request_id":"three"})),
+            ("DELETE", "", json!({})),
+        ] {
+            let (status, body) = call(&first, method, format!("{path}{tail}"), body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {tail} {body}");
+        }
+        let (status, _) = call(
+            &first,
+            "GET",
+            "/api/v3/models/agents/shared_default/main-notes".into(),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
     #[tokio::test]
     async fn widget_credentials_reach_only_allowlisted_routes() {
         use crate::api::credential_routes::{tests::registered, widget_may, ROUTES};

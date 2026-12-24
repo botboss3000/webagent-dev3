@@ -360,9 +360,26 @@ function adopt(value) {
   identity = { ...value.user, is_admin: false };
 }
 
+// The files the chat is drawn from now: the public ones are a visitor's.
+let drawnFor = '';
+/** Draws the chat again with the controls of the person who signed in, keeping what they typed. A
+ *  visitor's files are the ones already on screen, so signing in as a guest redraws nothing. */
+async function drawForLevel(files) {
+  const key = files ? JSON.stringify(files) : '';
+  if (key === drawnFor) return;
+  drawnFor = key;
+  const typed = root.querySelector('.composer-input')?.value || '';
+  seedChatConfig({ agent: agentId, profile: 'widget', docs: files || descriptor.web_chat });
+  root.dataset.chatMount = '';
+  await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
+  root.querySelector('#composer')?.prepend(strip);
+  if (typed) setDraft(typed);
+}
+
 async function connected(value) {
   clearAssets();
   adopt(value);
+  await drawForLevel(value.web_chat);
   // The visitor's own Main Chat with this agent (created the first time; none while the agent's
   // Main Notes is off): where returning visitors land and where routed page events go.
   const main = await request('/models/agents/' + encodeURIComponent(agentId) + '/main-chat/open', 'POST', {}).catch(() => null);

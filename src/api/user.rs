@@ -591,9 +591,42 @@ async fn actions_all(
 ) -> Response {
     match crate::actions::panel_list(&app.store, None, args.get("agent").map(String::as_str)).await
     {
-        Ok(actions) => Json(serde_json::json!({"actions": actions})).into_response(),
+        Ok(actions) => match held_actions(&app, actions).await {
+            Ok(actions) => Json(serde_json::json!({"actions": actions})).into_response(),
+            Err(error) => crate::ApiError::from(error).into_response(),
+        },
         Err(error) => crate::ApiError::from(error).into_response(),
     }
+}
+/// The caller's actions on the agents where their level has Recorded actions.
+async fn held_actions(app: &App, actions: Vec<Value>) -> anyhow::Result<Vec<Value>> {
+    let mut known: HashMap<String, bool> = HashMap::new();
+    let mut shown = Vec::with_capacity(actions.len());
+    for action in actions {
+        let agent = action["agent_id"].as_str().unwrap_or("shared_default");
+        let held = match known.get(agent) {
+            Some(held) => *held,
+            None => {
+                let held = match app
+                    .store
+                    .live_access(app.store.current_user_id(), agent)
+                    .await
+                {
+                    Ok(access) if access.admitted() => crate::chat_config::chat(&app.store, agent)
+                        .await?
+                        .held(&webagent_chat::controls::Viewer::of(&access))
+                        .allows(Action::Actions),
+                    _ => false,
+                };
+                known.insert(agent.to_owned(), held);
+                held
+            }
+        };
+        if held {
+            shown.push(action);
+        }
+    }
+    Ok(shown)
 }
 async fn actions_resolve_own(
     Extension(app): Extension<App>,
