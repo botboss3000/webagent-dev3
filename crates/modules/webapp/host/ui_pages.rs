@@ -87,8 +87,9 @@ pub(super) async fn live_ui(
     next.run(request).await
 }
 /// Whether a UI file request is answered from the release `web/` folder: no draft-preview
-/// cookie and live UI editing off. Only then may a `?v=`-stamped file be cached as immutable,
-/// because a preview or a live edit changes a file's bytes without changing its stamp.
+/// cookie, live UI editing off and not at the preview address. Only then may a `?v=`-stamped
+/// file be cached as immutable, because a preview or a live edit changes a file's bytes without
+/// changing its stamp.
 pub(super) fn release_files(headers: &HeaderMap) -> bool {
     !headers
         .get("cookie")
@@ -98,6 +99,7 @@ pub(super) fn release_files(headers: &HeaderMap) -> bool {
             &webagent_webapp::pages::checkout_web_root(),
         )
         .is_none()
+        && !address::requested(headers)
 }
 pub async fn catalog(
     State(app): State<crate::App>,
@@ -184,7 +186,7 @@ mod preview {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
     }
 
-    fn session_ok(sid: &str) -> bool {
+    pub(super) fn session_ok(sid: &str) -> bool {
         uuid::Uuid::parse_str(sid).is_ok_and(|id| id.hyphenated().to_string() == sid)
     }
 
@@ -212,7 +214,7 @@ mod preview {
         file.is_file().then_some(file)
     }
 
-    fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    pub(super) fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         headers
             .get(header::COOKIE)?
             .to_str()
@@ -345,11 +347,11 @@ mod preview {
     #[serde(deny_unknown_fields)]
     pub(crate) struct Choice {
         /// The variant to preview, or null to stop previewing.
-        variant: Option<String>,
+        pub(super) variant: Option<String>,
         /// The session whose workspace holds the variant: this chat (the default) or one of
         /// its sub-agent sessions, which keep their variants in their own workspaces.
         #[serde(default)]
-        source_session: Option<String>,
+        pub(super) source_session: Option<String>,
     }
 
     /// The conversation tree's root of session `sid`, from its spawn record (itself when it
@@ -370,6 +372,24 @@ mod preview {
         )
     }
 
+    /// The session whose workspace holds the variant: `sid`, or a sub-agent of this chat, never
+    /// another tree.
+    pub(super) async fn source(
+        app: &crate::App,
+        sid: &str,
+        named: Option<String>,
+    ) -> Result<String, Response> {
+        let source = named.unwrap_or_else(|| sid.to_owned());
+        if source != sid
+            && (!session_ok(&source) || tree_root(app, &source).await != tree_root(app, sid).await)
+        {
+            return Err(
+                (StatusCode::FORBIDDEN, "Not a session of this conversation").into_response(),
+            );
+        }
+        Ok(source)
+    }
+
     /// `POST /api/v3/sessions/{sid}/ui-preview` with `{"variant": name | null}` and an
     /// optional `source_session` (a sub-agent of this chat): what the start and off links do,
     /// for a page that then reloads itself in the same tab (a UI element's preview switch)
@@ -385,15 +405,10 @@ mod preview {
         if variant != "off" && !variant_ok(&variant) {
             return (StatusCode::BAD_REQUEST, "Invalid variant").into_response();
         }
-        // A card may preview a variant from a sub-agent of this chat, never another tree.
-        let source = choice.source_session.unwrap_or_else(|| sid.clone());
-        if source != sid
-            && (!session_ok(&source)
-                || tree_root(&app, &source).await != tree_root(&app, &sid).await)
-        {
-            return (StatusCode::FORBIDDEN, "Not a session of this conversation").into_response();
-        }
-        let sid = source;
+        let sid = match source(&app, &sid, choice.source_session).await {
+            Ok(source) => source,
+            Err(refusal) => return refusal,
+        };
         let mut response = apply(app, identity, sid.clone(), variant.clone(), headers).await;
         if response.status().is_redirection() {
             *response.status_mut() = StatusCode::OK;
@@ -625,6 +640,10 @@ mod preview {
         }
     }
 }
+#[path = "preview_address.rs"]
+mod address;
+pub(crate) use address::gate as preview_address_gate;
+pub(crate) use address::open as page_preview_open;
 pub(crate) use preview::set as ui_preview_set;
 pub(crate) use preview::start as ui_preview_start;
 pub(crate) use preview::status as ui_preview_status;

@@ -499,6 +499,7 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/sessions/{sid}/runs/{rid}/progress"),
     read("/api/v3/sessions/{sid}/ui-elements/{scope}/{name}/frame"),
     read("/api/v3/sessions/{sid}/ui-elements/{scope}/{name}"),
+    none("/api/v3/sessions/{sid}/page-preview"),
     none("/api/v3/sessions/{sid}/ui-preview"),
     read("/api/v3/sessions/{sid}/ui-preview/{variant}"),
     read("/api/v3/sessions/stats"),

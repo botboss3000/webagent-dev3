@@ -1,0 +1,818 @@
+{
+ "_instructions": "Sample answers of the preview address (docs/page-previews.md): API path to the whole JSON answer. A * stands for one part of a path; the query is ignored. Invented data only, never a real chat, account or agent. A read with no entry here is refused, and nothing can be saved.",
+ "answers": {
+  "/api/v3/auth/me": {
+   "user": "sample",
+   "user_id": "sample-user",
+   "display_name": "Sample Person",
+   "is_admin": false,
+   "role": "member",
+   "status": "active",
+   "tier_id": "free",
+   "time_zone": "UTC",
+   "time_zone_source": "browser",
+   "csrf_token": ""
+  },
+  "/api/v3/auth/ui-config": {
+   "app_ui": {
+    "feedback": {
+     "enabled": false
+    },
+    "pull_to_refresh": {
+     "start_zone_px": 50
+    }
+   }
+  },
+  "/api/v3/pages/catalog": {
+   "main": []
+  },
+  "/api/v3/models/agents": {
+   "agents": [
+    {
+     "id": "sample-agent",
+     "name": "Sample Agent",
+     "avatar_color": "#4338CA",
+     "description": "The agent of the sample chats",
+     "status": "active",
+     "is_owner": true,
+     "can_manage": true,
+     "revision": 1
+    },
+    {
+     "id": "sample-agent-2",
+     "name": "Second Agent",
+     "avatar_color": "#0F766E",
+     "description": "Another sample agent",
+     "status": "active",
+     "is_owner": true,
+     "can_manage": true,
+     "revision": 1
+    }
+   ],
+   "caller_id": "sample-user",
+   "can_create_agent": true
+  },
+  "/api/v3/user/agent-sidebar": {
+   "archived": [],
+   "configured": true,
+   "hide_unstarred": false,
+   "order": [
+    "sample-agent",
+    "sample-agent-2"
+   ],
+   "revision": 1,
+   "starred": [
+    "sample-agent",
+    "sample-agent-2"
+   ]
+  },
+  "/api/v3/user/status": {
+   "runs": [],
+   "shutoff": false
+  },
+  "/api/v3/sessions": {
+   "flags": [],
+   "next_offset": null,
+   "server_time": 1765400900,
+   "sessions": [
+    {
+     "id": "sample-chat-1",
+     "agent_id": "sample-agent",
+     "title": "Weekend trip plan",
+     "status": "active",
+     "main_chat": false,
+     "pinned": true,
+     "can_delete": true,
+     "created_at": 1765399940,
+     "last_active_at": 1765400840,
+     "archived_at": null,
+     "flag": "",
+     "flag_dismissed": false,
+     "flag_run_id": "",
+     "flag_set_at": 0,
+     "flag_source": "",
+     "history_revision": 1,
+     "metadata_revision": 1,
+     "metadata_schema_version": 1,
+     "notification": "",
+     "notification_pending": false,
+     "run_status": "completed"
+    },
+    {
+     "id": "sample-chat-2",
+     "agent_id": "sample-agent",
+     "title": "Compare two phone plans",
+     "status": "active",
+     "main_chat": false,
+     "pinned": false,
+     "can_delete": true,
+     "created_at": 1765392800,
+     "last_active_at": 1765393700,
+     "archived_at": null,
+     "flag": "",
+     "flag_dismissed": false,
+     "flag_run_id": "",
+     "flag_set_at": 0,
+     "flag_source": "",
+     "history_revision": 1,
+     "metadata_revision": 1,
+     "metadata_schema_version": 1,
+     "notification": "",
+     "notification_pending": false,
+     "run_status": "completed"
+    },
+    {
+     "id": "sample-chat-3",
+     "agent_id": "sample-agent",
+     "title": "A sample chat with a much longer title than fits on one line",
+     "status": "active",
+     "main_chat": false,
+     "pinned": false,
+     "can_delete": true,
+     "created_at": 1765310000,
+     "last_active_at": 1765310900,
+     "archived_at": null,
+     "flag": "",
+     "flag_dismissed": false,
+     "flag_run_id": "",
+     "flag_set_at": 0,
+     "flag_source": "",
+     "history_revision": 1,
+     "metadata_revision": 1,
+     "metadata_schema_version": 1,
+     "notification": "",
+     "notification_pending": false,
+     "run_status": "completed"
+    }
+   ]
+  },
+  "/api/v3/sessions/stats": {
+   "flags": [],
+   "next_offset": null,
+   "server_time": 1765400900,
+   "sessions": [
+    {
+     "id": "sample-chat-1",
+     "agent_id": "sample-agent",
+     "title": "Weekend trip plan",
+     "status": "active",
+     "main_chat": false,
+     "pinned": true,
+     "can_delete": true,
+     "created_at": 1765399940,
+     "last_active_at": 1765400840,
+     "archived_at": null,
+     "flag": "",
+     "flag_dismissed": false,
+     "flag_run_id": "",
+     "flag_set_at": 0,
+     "flag_source": "",
+     "history_revision": 1,
+     "metadata_revision": 1,
+     "metadata_schema_version": 1,
+     "notification": "",
+     "notification_pending": false,
+     "run_status": "completed",
+     "last_public_seq": 6,
+     "message_count": 6,
+     "usage": {
+      "cache_write_tokens": 0,
+      "cached_input_tokens": 9000,
+      "input_tokens": 24000,
+      "known_cost_usd": 0,
+      "output_tokens": 1900,
+      "reported_calls": 4,
+      "unknown_cache_calls": 0,
+      "unknown_cost_calls": 0,
+      "unreported_calls": 0
+     }
+    },
+    {
+     "id": "sample-chat-2",
+     "agent_id": "sample-agent",
+     "title": "Compare two phone plans",
+     "status": "active",
+     "main_chat": false,
+     "pinned": false,
+     "can_delete": true,
+     "created_at": 1765392800,
+     "last_active_at": 1765393700,
+     "archived_at": null,
+     "flag": "",
+     "flag_dismissed": false,
+     "flag_run_id": "",
+     "flag_set_at": 0,
+     "flag_source": "",
+     "history_revision": 1,
+     "metadata_revision": 1,
+     "metadata_schema_version": 1,
+     "notification": "",
+     "notification_pending": false,
+     "run_status": "completed",
+     "last_public_seq": 6,
+     "message_count": 2,
+     "usage": {
+      "cache_write_tokens": 0,
+      "cached_input_tokens": 0,
+      "input_tokens": 3100,
+      "known_cost_usd": 0,
+      "output_tokens": 240,
+      "reported_calls": 1,
+      "unknown_cache_calls": 0,
+      "unknown_cost_calls": 0,
+      "unreported_calls": 0
+     }
+    },
+    {
+     "id": "sample-chat-3",
+     "agent_id": "sample-agent",
+     "title": "A sample chat with a much longer title than fits on one line",
+     "status": "active",
+     "main_chat": false,
+     "pinned": false,
+     "can_delete": true,
+     "created_at": 1765310000,
+     "last_active_at": 1765310900,
+     "archived_at": null,
+     "flag": "",
+     "flag_dismissed": false,
+     "flag_run_id": "",
+     "flag_set_at": 0,
+     "flag_source": "",
+     "history_revision": 1,
+     "metadata_revision": 1,
+     "metadata_schema_version": 1,
+     "notification": "",
+     "notification_pending": false,
+     "run_status": "completed",
+     "last_public_seq": 6,
+     "message_count": 2,
+     "usage": {
+      "cache_write_tokens": 0,
+      "cached_input_tokens": 1200,
+      "input_tokens": 4800,
+      "known_cost_usd": 0,
+      "output_tokens": 310,
+      "reported_calls": 1,
+      "unknown_cache_calls": 0,
+      "unknown_cost_calls": 0,
+      "unreported_calls": 0
+     }
+    }
+   ]
+  },
+  "/api/v3/sessions/*": {
+   "session": {
+    "id": "sample-chat",
+    "agent_id": "sample-agent",
+    "title": "Sample chat",
+    "history_revision": 1
+   },
+   "messages": [
+    {
+     "id": "sample-chat-m1",
+     "seq": 1,
+     "role": "user",
+     "content": "What is this page?",
+     "created_at": 1765400300,
+     "turn_id": "sample-chat-t1"
+    },
+    {
+     "id": "sample-chat-m2",
+     "seq": 2,
+     "role": "assistant",
+     "content": "This is a preview with sample data.",
+     "created_at": 1765400330,
+     "turn_id": "sample-chat-t1",
+     "run_id": "sample-chat-r1"
+    }
+   ],
+   "first_seq": 1,
+   "last_seq": 2,
+   "runs": [
+    {
+     "id": "sample-chat-r1",
+     "session_id": "sample-chat",
+     "agent_id": "sample-agent",
+     "status": "completed"
+    }
+   ],
+   "run_cursor": "sample",
+   "components": [],
+   "component_revision": 1,
+   "app_view": null,
+   "look_version": "",
+   "live_update": null
+  },
+  "/api/v3/sessions/sample-chat-1": {
+   "session": {
+    "id": "sample-chat-1",
+    "agent_id": "sample-agent",
+    "title": "Weekend trip plan",
+    "history_revision": 1
+   },
+   "messages": [
+    {
+     "id": "pm1",
+     "seq": 1,
+     "role": "user",
+     "content": "This is your message bubble. It shows what the person types, like this question.",
+     "created_at": 1765400030,
+     "turn_id": "pt1",
+     "attachments": [
+      {
+       "id": "pa1",
+       "name": "screenshot.png",
+       "media_type": "image/png"
+      }
+     ]
+    },
+    {
+     "id": "pm2",
+     "seq": 2,
+     "role": "assistant",
+     "content": "This is the agent’s message bubble. The group above it holds the agent’s activity: thinking updates, tool calls (done and failed), a compaction and a model fallback. Tap it to open it.\n\n## A heading in a reply\n\nReplies can hold **bold** and *italic* text, `inline code`, [a link](#) and lists:\n\n- a first point\n- a second point\n\nA code block:\n\n```js\nconst look = \"this is a code block\";\n```\n\nAnd a table:\n\n| Element | Shows |\n|---|---|\n| Bubble | A message |\n| Card | A tool call |",
+     "created_at": 1765400060,
+     "turn_id": "pt1",
+     "run_id": "sample"
+    },
+    {
+     "id": "pm3",
+     "seq": 3,
+     "role": "assistant",
+     "content": "This message holds a large table, wider and longer than the bubble, so you can see how it scrolls sideways and how its rows read:\n\n| Region | Owner | Status | Opened | Updated | Priority | Estimate | Notes |\n|---|---|---|---|---|---|---|---|\n| Region 1 | Ada | Open | 2026-11-03 | 2026-12-01 | High | 1 days | A longer note that makes this column wrap or scroll |\n| Region 2 | Grace | In review | 2026-11-04 | 2026-12-02 | Medium | 2 days | Short note |\n| Region 3 | Linus | Blocked | 2026-11-05 | 2026-12-03 | Low | 3 days | Short note |\n| Region 4 | Ken | Done | 2026-11-06 | 2026-12-04 | High | 4 days | A longer note that makes this column wrap or scroll |\n| Region 5 | Ada | Open | 2026-11-07 | 2026-12-05 | Medium | 5 days | Short note |\n| Region 6 | Grace | In review | 2026-11-08 | 2026-12-06 | Low | 1 days | Short note |\n| Region 7 | Linus | Blocked | 2026-11-09 | 2026-12-07 | High | 2 days | A longer note that makes this column wrap or scroll |\n| Region 8 | Ken | Done | 2026-11-10 | 2026-12-08 | Medium | 3 days | Short note |\n| Region 9 | Ada | Open | 2026-11-11 | 2026-12-09 | Low | 4 days | Short note |\n| Region 10 | Grace | In review | 2026-11-12 | 2026-12-10 | High | 5 days | A longer note that makes this column wrap or scroll |\n| Region 11 | Linus | Blocked | 2026-11-13 | 2026-12-11 | Medium | 1 days | Short note |\n| Region 12 | Ken | Done | 2026-11-14 | 2026-12-12 | Low | 2 days | Short note |",
+     "created_at": 1765400090,
+     "turn_id": "pt2",
+     "run_id": "sample"
+    },
+    {
+     "id": "pm4",
+     "seq": 4,
+     "role": "user",
+     "content": "A longer message from you, to show how the bubble wraps when the text runs over several lines and keeps going for a while before it ends.",
+     "created_at": 1765400120,
+     "turn_id": "pt2"
+    },
+    {
+     "id": "pm5",
+     "seq": 5,
+     "role": "assistant",
+     "content": "This is a background update: a sub-agent or a build reporting back while the agent works.",
+     "created_at": 1765400150,
+     "turn_id": "pt3",
+     "run_id": "pr2",
+     "message_kind": "agent_message",
+     "author_name": "Build helper"
+    },
+    {
+     "id": "pm6",
+     "seq": 6,
+     "role": "system",
+     "content": "This is a system line, such as “Context compacted”.",
+     "created_at": 1765400150,
+     "turn_id": "pt3"
+    }
+   ],
+   "first_seq": 1,
+   "last_seq": 6,
+   "runs": [
+    {
+     "id": "sample",
+     "session_id": "sample-chat-1",
+     "agent_id": "sample-agent",
+     "status": "completed"
+    },
+    {
+     "id": "pr2",
+     "session_id": "sample-chat-1",
+     "agent_id": "sample-agent",
+     "status": "completed"
+    }
+   ],
+   "run_cursor": "preview",
+   "components": [
+    {
+     "revision": 1,
+     "run_id": "sample",
+     "created_at": 1765400000,
+     "after_seq": 2,
+     "component": {
+      "id": "p_tasks",
+      "lifecycle": {},
+      "type": "todo_list",
+      "authority": "display_only",
+      "title": "To-do list panel",
+      "data": {
+       "items": [
+        {
+         "label": "This is a finished task",
+         "done": true
+        },
+        {
+         "label": "This is a task still to do",
+         "done": false
+        }
+       ]
+      }
+     }
+    },
+    {
+     "revision": 1,
+     "run_id": "sample",
+     "created_at": 1765400000,
+     "after_seq": 2,
+     "component": {
+      "id": "p_status",
+      "lifecycle": {},
+      "type": "status",
+      "authority": "display_only",
+      "title": "Status panel",
+      "data": {
+       "sections": [
+        {
+         "label": "Compile",
+         "value": "passed"
+        },
+        {
+         "label": "Tests",
+         "value": "running"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "revision": 1,
+     "run_id": "sample",
+     "created_at": 1765400000,
+     "after_seq": 3,
+     "component": {
+      "id": "p_choice",
+      "lifecycle": {},
+      "type": "choice",
+      "authority": "user_reply",
+      "title": "Choice panel",
+      "data": {
+       "prompt": "This is a choice panel. When should the daily summary run?",
+       "options": [
+        {
+         "id": "a",
+         "label": "08:00 (Recommended)"
+        },
+        {
+         "id": "b",
+         "label": "07:00"
+        },
+        {
+         "id": "c",
+         "label": "09:30"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "revision": 1,
+     "run_id": "sample",
+     "created_at": 1765400000,
+     "after_seq": 3,
+     "component": {
+      "id": "p_choice_done",
+      "lifecycle": {
+       "user_state": "answered",
+       "answer": {
+        "option_id": "b"
+       }
+      },
+      "type": "choice",
+      "authority": "user_reply",
+      "title": "Choice panel: answered",
+      "data": {
+       "prompt": "This is a choice panel. When should the daily summary run?",
+       "options": [
+        {
+         "id": "a",
+         "label": "08:00 (Recommended)"
+        },
+        {
+         "id": "b",
+         "label": "07:00"
+        },
+        {
+         "id": "c",
+         "label": "09:30"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "revision": 1,
+     "run_id": "sample",
+     "created_at": 1765400000,
+     "after_seq": 4,
+     "component": {
+      "id": "p_form",
+      "lifecycle": {},
+      "type": "form",
+      "authority": "user_reply",
+      "title": "Form panel: every field type",
+      "data": {
+       "prompt": "This is a form panel with every kind of field.",
+       "fields": [
+        {
+         "name": "name",
+         "label": "Name",
+         "type": "text",
+         "hint": "As it appears on the booking.",
+         "required": true
+        },
+        {
+         "name": "notes",
+         "label": "Notes",
+         "type": "textarea",
+         "attach": true
+        },
+        {
+         "name": "email",
+         "label": "Email",
+         "type": "email"
+        },
+        {
+         "name": "nights",
+         "label": "Nights",
+         "type": "number"
+        },
+        {
+         "name": "room",
+         "label": "Room",
+         "type": "select",
+         "options": [
+          "Single",
+          "Double",
+          "Suite"
+         ]
+        },
+        {
+         "name": "meal",
+         "label": "Meal",
+         "type": "radio",
+         "options": [
+          "Breakfast (Recommended)",
+          "None"
+         ],
+         "other": true
+        },
+        {
+         "name": "extras",
+         "label": "Extras",
+         "type": "multi",
+         "options": [
+          "Parking",
+          "Late checkout",
+          "Airport pickup"
+         ],
+         "other": true
+        }
+       ]
+      }
+     }
+    },
+    {
+     "revision": 1,
+     "run_id": "sample",
+     "created_at": 1765400000,
+     "after_seq": 4,
+     "component": {
+      "id": "p_form_paged",
+      "lifecycle": {},
+      "type": "form",
+      "authority": "user_reply",
+      "title": "Form panel: paged",
+      "data": {
+       "prompt": "This form shows one question per page.",
+       "fields": [
+        {
+         "name": "name",
+         "label": "Name",
+         "type": "text",
+         "hint": "As it appears on the booking.",
+         "required": true
+        },
+        {
+         "name": "notes",
+         "label": "Notes",
+         "type": "textarea",
+         "attach": true
+        },
+        {
+         "name": "email",
+         "label": "Email",
+         "type": "email"
+        }
+       ],
+       "paged": true
+      }
+     }
+    },
+    {
+     "revision": 1,
+     "run_id": "sample",
+     "created_at": 1765400000,
+     "after_seq": 5,
+     "component": {
+      "id": "p_form_done",
+      "lifecycle": {
+       "user_state": "answered",
+       "answer": {
+        "values": {
+         "room": "Double",
+         "meal": "None"
+        },
+        "comments": {
+         "meal": "We eat out."
+        }
+       }
+      },
+      "type": "form",
+      "authority": "user_reply",
+      "title": "Form panel: answered with a comment",
+      "data": {
+       "prompt": "This form was answered.",
+       "fields": [
+        {
+         "name": "room",
+         "label": "Room",
+         "type": "select",
+         "options": [
+          "Single",
+          "Double",
+          "Suite"
+         ]
+        },
+        {
+         "name": "meal",
+         "label": "Meal",
+         "type": "radio",
+         "options": [
+          "Breakfast (Recommended)",
+          "None"
+         ],
+         "other": true
+        }
+       ]
+      }
+     }
+    },
+    {
+     "revision": 1,
+     "run_id": "sample",
+     "created_at": 1765400000,
+     "after_seq": 5,
+     "component": {
+      "id": "p_form_gone",
+      "lifecycle": {
+       "user_state": "dismissed"
+      },
+      "type": "form",
+      "authority": "user_reply",
+      "title": "Form panel: dismissed",
+      "data": {
+       "prompt": "This form was dismissed.",
+       "fields": [
+        {
+         "name": "name",
+         "label": "Name",
+         "type": "text",
+         "hint": "As it appears on the booking.",
+         "required": true
+        },
+        {
+         "name": "notes",
+         "label": "Notes",
+         "type": "textarea",
+         "attach": true
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "component_revision": 1,
+   "app_view": null,
+   "look_version": "",
+   "live_update": null
+  },
+  "/api/v3/sessions/sample-chat-2": {
+   "session": {
+    "id": "sample-chat-2",
+    "agent_id": "sample-agent",
+    "title": "Compare two phone plans",
+    "history_revision": 1
+   },
+   "messages": [
+    {
+     "id": "sample-chat-2-m1",
+     "seq": 1,
+     "role": "user",
+     "content": "Which of the two plans is cheaper for 20 GB a month?",
+     "created_at": 1765400300,
+     "turn_id": "sample-chat-2-t1"
+    },
+    {
+     "id": "sample-chat-2-m2",
+     "seq": 2,
+     "role": "assistant",
+     "content": "Plan B: 18 a month against 22, with the same coverage.",
+     "created_at": 1765400330,
+     "turn_id": "sample-chat-2-t1",
+     "run_id": "sample-chat-2-r1"
+    }
+   ],
+   "first_seq": 1,
+   "last_seq": 2,
+   "runs": [
+    {
+     "id": "sample-chat-2-r1",
+     "session_id": "sample-chat-2",
+     "agent_id": "sample-agent",
+     "status": "completed"
+    }
+   ],
+   "run_cursor": "sample",
+   "components": [],
+   "component_revision": 1,
+   "app_view": null,
+   "look_version": "",
+   "live_update": null
+  },
+  "/api/v3/sessions/sample-chat-3": {
+   "session": {
+    "id": "sample-chat-3",
+    "agent_id": "sample-agent",
+    "title": "A sample chat with a much longer title than fits on one line",
+    "history_revision": 1
+   },
+   "messages": [
+    {
+     "id": "sample-chat-3-m1",
+     "seq": 1,
+     "role": "user",
+     "content": "Write a two-line summary of the meeting.",
+     "created_at": 1765400300,
+     "turn_id": "sample-chat-3-t1"
+    },
+    {
+     "id": "sample-chat-3-m2",
+     "seq": 2,
+     "role": "assistant",
+     "content": "The team agreed on the date.\n\nAnna sends the invitation.",
+     "created_at": 1765400330,
+     "turn_id": "sample-chat-3-t1",
+     "run_id": "sample-chat-3-r1"
+    }
+   ],
+   "first_seq": 1,
+   "last_seq": 2,
+   "runs": [
+    {
+     "id": "sample-chat-3-r1",
+     "session_id": "sample-chat-3",
+     "agent_id": "sample-agent",
+     "status": "completed"
+    }
+   ],
+   "run_cursor": "sample",
+   "components": [],
+   "component_revision": 1,
+   "app_view": null,
+   "look_version": "",
+   "live_update": null
+  },
+  "/api/v3/auth/setup-status": {
+   "initialized": true
+  },
+  "/api/v3/agents/*/allowance": {
+   "limits": []
+  },
+  "/api/v3/agents/*/chat-config/welcome": {
+   "agent_id": "sample-agent",
+   "welcome": null
+  },
+  "/api/v3/storage": {
+   "auto_cleanup": null,
+   "critical_percent": 90,
+   "full": false,
+   "limit_bytes": 1073741824,
+   "near_limit": false,
+   "used_bytes": 268435456,
+   "warning_percent": 80
+  },
+  "/api/v3/sessions/*/administrator/notices": {
+   "notices": []
+  },
+  "/api/v3/sessions/*/tree": {
+   "sessions": []
+  }
+ }
+}

@@ -57,6 +57,7 @@ pub fn search_description(settings: &Value, page: &str) -> Result<Option<String>
 pub fn validate_app_settings(settings: &Value) -> Result<()> {
     pull_refresh_start_zone(settings)?;
     crate::feedback::settings(settings)?;
+    crate::preview_address::address(settings)?;
     for page in SEARCH_PAGES {
         search_description(settings, page)?;
     }

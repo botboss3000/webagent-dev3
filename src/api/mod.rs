@@ -19,7 +19,7 @@ mod push_route_tests;
 #[cfg(test)]
 mod request_state_tests;
 #[cfg(test)]
-mod route_guard_table;
+pub(crate) mod route_guard_table;
 #[cfg(test)]
 mod route_guard_tests;
 pub(crate) mod sessions;
@@ -411,6 +411,11 @@ pub(super) fn router(app: App) -> Router {
             post(crate::ui_pages::ui_preview_set),
         )
         .route("/ui-preview", get(crate::ui_pages::ui_preview_status))
+        // A one-time link that opens a preview at its separate address (docs/page-previews.md).
+        .route(
+            "/sessions/{sid}/page-preview",
+            post(crate::ui_pages::page_preview_open),
+        )
         .nest(
             "/models",
             model_selection_api::router().merge(crate::agents_api::router()),
@@ -778,6 +783,9 @@ pub(super) fn router(app: App) -> Router {
         // A body that sends nothing for 30 s ends (each received frame restarts the timer).
         .layer(tower_http::timeout::RequestBodyTimeoutLayer::new(std::time::Duration::from_secs(30)))
         .layer(middleware::from_fn_with_state(app.clone(), crate::request_limits::per_address))
+        // Outside every route: the preview address reaches none of them, and its page calls
+        // do not use up the person's own request allowance.
+        .layer(middleware::from_fn({let app=app.clone();move|request:Request,next:Next|ui_pages::preview_address_gate(app.clone(),request,next)}))
         .layer(middleware::from_fn(diagnostics::http_errors))
         // `secure` is the same switch that marks the session cookie Secure (V3_SECURE_COOKIE).
         .layer(middleware::from_fn({let secure=app.secure;move|request:Request,next:Next|async move{
