@@ -125,9 +125,28 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
   // the sheet's height glides to the new view's.
   const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
   let sheetHeight = 0;
+  // One height glide at a time. The observer below sees the content resize on every frame of a glide,
+  // so a height read then is not the view's own: it is measured once the glide has ended.
+  let glide = null;
+  const glideHeight = (sheet, from, to, timing) => {
+    const own = sheet.animate([{ height: from + 'px' }, { height: to + 'px' }], timing);
+    glide = own;
+    own.finished.catch(() => {}).then(() => { if (glide === own) { glide = null; settleHeight(sheet); } });
+  };
+  const settleHeight = (sheet) => {
+    if (glide) return;
+    const now = sheet.offsetHeight;
+    const before = sheetHeight;
+    sheetHeight = now;
+    if (now && before && now !== before && !reducedMotion()) glideHeight(sheet, before, now, { duration: 220, easing: ease });
+  };
   const show = (view, direction = 0) => {
     const sheet = kind === 'sheet' ? content.closest('.chat-options-sheet') : null;
     const before = sheet?.offsetHeight || 0;
+    glide?.cancel();
+    glide = null;
+    // A view still sliding out is not the shown one: Back during a step leaves from the newer view.
+    content.querySelectorAll('.chat-options-leaving').forEach((node) => node.remove());
     const old = content.firstElementChild;
     if (!sheet || !before || !direction || !old || reducedMotion()) {
       content.replaceChildren(view);
@@ -136,7 +155,6 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
     }
     // The old view leaves the flow where it stands, so the panel takes the new view's height.
     const box = { top: old.offsetTop, left: old.offsetLeft, width: old.offsetWidth };
-    content.querySelectorAll('.chat-options-leaving').forEach((node) => node.remove());
     old.classList.add('chat-options-leaving');
     old.setAttribute('aria-hidden', 'true');
     old.inert = true;
@@ -147,7 +165,7 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
     const after = sheet.offsetHeight;
     sheetHeight = after;
     const timing = { duration: 260, easing: ease };
-    if (after !== before) sheet.animate([{ height: before + 'px' }, { height: after + 'px' }], timing);
+    if (after !== before) glideHeight(sheet, before, after, timing);
     view.animate([{ transform: `translateX(${direction * 100}%)` }, { transform: 'none' }], timing);
     old.animate([{ transform: 'none', opacity: 1 }, { transform: `translateX(${-direction * 35}%)`, opacity: 0 }], timing)
       .finished.catch(() => {}).then(() => old.remove());
@@ -282,13 +300,7 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
   if (kind === 'sheet' && typeof ResizeObserver === 'function') {
     const sheet = popover.element;
     sheetHeight = sheet.offsetHeight;
-    resized = new ResizeObserver(() => {
-      const now = sheet.offsetHeight;
-      if (now && sheetHeight && now !== sheetHeight && !reducedMotion()) {
-        sheet.animate([{ height: sheetHeight + 'px' }, { height: now + 'px' }], { duration: 220, easing: ease });
-      }
-      sheetHeight = now;
-    });
+    resized = new ResizeObserver(() => settleHeight(sheet));
     resized.observe(content);
   }
   return popover;

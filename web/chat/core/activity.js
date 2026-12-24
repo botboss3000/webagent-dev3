@@ -196,7 +196,7 @@ export function activityRows(events) {
         idle:' · the model\'s cache expired',switch:' · the model changed'}[p.cache_lost]||' · the model\'s cache was lost';
       const reason={automatic:' · automatic, context limit',requested:' · requested by agent',cache_lost:lost}[p.reason]||'';
       compaction={id:event.event_id,category:'compactions',compaction:true,inputBytes:p.input_bytes,
-        label:'Compaction'+reason+' · System model '+(p.model||'unknown')+compactionSize(p.input_bytes),text:'',events:[event]};
+        label:'Compaction'+reason+' · model '+(p.model||'unknown')+compactionSize(p.input_bytes),text:'',events:[event]};
       rows.push(compaction);
     } else if (kind === 'compaction_completed' || kind === 'compaction_result'
         || (kind==='pipeline' && p.step==='compaction_end')) {

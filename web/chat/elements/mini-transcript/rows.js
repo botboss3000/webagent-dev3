@@ -177,9 +177,9 @@ export function patchTranscriptRow(node,row) {
     const status=!result?'running':result.payload?.error?'error':'done';
     // The step head names the compaction and its reason; the row shows the size change and the model.
     const parts=row.label.split(' · ').slice(1).filter(part=>!/^(automatic|requested)/.test(part));
-    const model=parts.find(part=>part.startsWith('System model '));
+    const model=parts.find(part=>part.startsWith('model '));
     const size=parts.filter(part=>part!==model).join(' · ');
-    chipHead(p.head,{icon:'shrink',label:size || 'Summary',chip:model?model.slice(13):'',
+    chipHead(p.head,{icon:'shrink',label:size || 'Summary',chip:model?model.slice(6):'',
       note:{error:'failed',running:'running'}[status]||''});
     p.head.title=row.label;node.dataset.status=status;
     markdown(p.content,value.text || 'Waiting for the summary…');

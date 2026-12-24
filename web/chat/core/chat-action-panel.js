@@ -120,7 +120,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     const done=cycle;cycle=null;if(!done)return;
     for(const [key,entry] of runCards)if(!done.runs.has(key)){entry.node.remove();runCards.delete(key);}
     for(const [key,entry] of toolCards)if(!done.tools.has(key)){entry.node.remove();toolCards.delete(key);}
-    pendingApprovals=toolCards.size>0;updateRoutesVisibility();fitRoom();
+    pendingApprovals=toolCards.size>0;syncReport();fitRoom();
   }
   // Cap each action card to the room left between the chat header and the composer bar after the notices
   // strip's other rows. CSS takes the tighter of this and 35dvh; the card scrolls inside its own border.
@@ -149,51 +149,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
   // Bind the common renderers to this panel's interaction guard.
   const action=(label,kind,run)=>createChatActionButton({label,kind,run},{guard});
   const card=options=>createChatAction({...options,guard});
-  // Remembered routes use the same card and action renderer as pending approvals.
-  const routesSlot=document.createElement('div');host.append(routesSlot);
-  let routeSession='',routeGeneration=0,routeRead=0,routeExpanded=false,routeCount=0,pendingApprovals=false;const revokeKeys=new Map();
-  // Saved permissions accompany pending approvals; idle chats have no notification card.
-  function updateRoutesVisibility(){
-    if(typeof syncReport==='function')syncReport();
-    const hidden=!pendingApprovals||!routeCount;routesSlot.hidden=routeCard.hidden=hidden;
-    for(const row of routeList.children)row.hidden=hidden;
-  }
-  async function loadRoutes(){
-    const sid=routeSession,epoch=routeGeneration,read=++routeRead;if(!sid)return;
-    // The embedded chat may not read remembered routes (refused with 403): it has none to show.
-    let data;try{data=await request('/sessions/'+encodeURIComponent(sid)+'/messaging-routes');}catch(error){if(error.status!==403)throw error;data={routes:[]};}
-    if(sid!==routeSession||epoch!==routeGeneration||read!==routeRead)return;
-    routeList.replaceChildren();
-    const routes=(data.routes||[]).filter(route=>!route.revoked);
-    routeCount=routes.length;
-    if(!routes.length){const empty=document.createElement('p');empty.textContent='No remembered messaging routes.';routeList.append(empty);}
-    for(const route of routes){
-      const row=card({title:'To '+(route.target_title||route.scope.target_session_id),message:'queue or steer',actions:[{label:'Revoke',kind:'deny',run:async()=>{
-        if(sid!==routeSession||epoch!==routeGeneration)return;
-        const key=route.key+':'+route.revision;if(!revokeKeys.has(key))revokeKeys.set(key,crypto.randomUUID());
-        const button=row.querySelector('button');button.disabled=true;
-        try{
-          await request('/sessions/'+encodeURIComponent(sid)+'/messaging-routes/'+encodeURIComponent(route.scope.target_session_id),'POST',{expected_revision:route.revision,client_request_id:revokeKeys.get(key)});
-          revokeKeys.delete(key);if(sid===routeSession&&epoch===routeGeneration)await loadRoutes();
-        }finally{if(button.isConnected)button.disabled=false;}
-      }}]});
-      routeList.append(row);
-    }
-    updateRoutesVisibility();
-  }
-  const routeList=document.createElement('div');routeList.id='messaging-permissions-details';routeList.hidden=true;
-  const routeToggle=document.createElement('button');routeToggle.type='button';routeToggle.className='chat-action-detail-toggle';routeToggle.textContent='Show permissions';routeToggle.setAttribute('aria-controls',routeList.id);routeToggle.setAttribute('aria-expanded','false');
-  routeToggle.onclick=guard(async()=>{
-    routeExpanded=!routeExpanded;routeList.hidden=!routeExpanded;routeToggle.setAttribute('aria-expanded',String(routeExpanded));routeToggle.textContent=routeExpanded?'Hide permissions':'Show permissions';
-    if(routeExpanded)await loadRoutes();
-  });
-  const routeCard=card({title:'Messaging permissions',details:{toggle:routeToggle,body:routeList},actions:[]});routesSlot.append(routeCard);routesSlot.hidden=routeCard.hidden=true;
-  const messagingRoutes={
-    open(id,owner){routeGeneration++;routeSession=owner?id:'';routeCount=0;pendingApprovals=false;routesSlot.hidden=routeCard.hidden=true;routeExpanded=false;routeList.hidden=true;routeList.replaceChildren();routeToggle.setAttribute('aria-expanded','false');routeToggle.textContent='Show permissions';},
-    refresh:loadRoutes,
-    disconnect(){this.open('',false);},
-    destroy(){this.disconnect();revokeKeys.clear();routeToggle.onclick=null;routesSlot.remove();}
-  };
+  let pendingApprovals=false;
   const runSlot=document.createElement('div');host.append(runSlot);
   // A send that was refused or exhausted its automatic retries (no `retry`: sending the same again cannot work); kept apart from run cards, which refresh constantly.
   const sendSlot=document.createElement('div');host.append(sendSlot);
@@ -423,7 +379,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     const {approval,run,active}=options;
     const sig=JSON.stringify([approval,run?.id,active?.id===run?.id]);
     const node=upsert(toolSlot,toolCards,'tools',approval.id,sig,()=>buildTool(options));
-    pendingApprovals=true;updateRoutesVisibility();return node;
+    pendingApprovals=true;syncReport();return node;
   }
   function buildTool({approval,run,active,agentId,expanded,decide,cancel}) {
     // The raw arguments use the shared capped code surface with its top-right Copy control.
@@ -527,9 +483,9 @@ export function mountChatActionPanel({root,guard,request,note}) {
     return box;
   }
   // Remove tool-approval cards without affecting a mode confirmation.
-  function clearTools(){toolSlot.replaceChildren();toolCards.clear();pendingApprovals=false;updateRoutesVisibility();}
+  function clearTools(){toolSlot.replaceChildren();toolCards.clear();pendingApprovals=false;syncReport();}
   // Cancel pending confirmation and remove both slots from the supplied composer host.
-  function destroy(){cycle=null;roomObserver?.disconnect();globalThis.visualViewport?.removeEventListener?.('resize',fitRoom);messagingRoutes.destroy();cancelMode();clearRuns();clearSendError();clearCredential();host.replaceChildren();}
+  function destroy(){cycle=null;roomObserver?.disconnect();globalThis.visualViewport?.removeEventListener?.('resize',fitRoom);cancelMode();clearRuns();clearSendError();clearCredential();host.replaceChildren();}
   // The Browser Control Allow site panel: an agent editor allows the site for themself (this chat
   // or all their chats with the agent, up to a day), for the agent's every user, or dismisses it. Session state like the access panel, so it follows every device.
   const siteSlot=document.createElement('div');host.insertBefore(siteSlot,credentialSlot);let siteKey='',siteDone=false;
@@ -661,5 +617,5 @@ export function mountChatActionPanel({root,guard,request,note}) {
     reportSlot.replaceChildren(node);reportNode=node;
     reportSlot.hidden=true;syncReport();
   }
-  return {confirmMode,cancelMode,showTool,clearTools,showRun,clearRuns,beginRuns,endRuns,showSendError,clearSendError,showCredential,clearCredential,showAccess,clearAccess,showSite,clearSite,showReports,clearReports,messagingRoutes,destroy};
+  return {confirmMode,cancelMode,showTool,clearTools,showRun,clearRuns,beginRuns,endRuns,showSendError,clearSendError,showCredential,clearCredential,showAccess,clearAccess,showSite,clearSite,showReports,clearReports,destroy};
 }

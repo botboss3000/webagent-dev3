@@ -147,11 +147,9 @@ delivery but not the text, and is never offered or used in a run an agent messag
 started. Existing routes stay delivery checks for queued messages and stay revocable.
 
 `web/chat/core/chat-action-panel.js` shows the approval binding and the Remember
-picker. It also holds a Messaging permissions card listing remembered routes with
-Revoke (`messagingRoutes`), but the chat page never opens it (only the options-shelf
-lab does), so today routes are listed and revoked through the API. `loadRoutes` ignores
-stale generation/session responses. Revoke retains one request ID across transport
-failure and removes it only after confirmed success. `web/chat/messages/bubble.js`
+picker, with a link to the agent's saved approvals, where a saved one is listed and revoked.
+The app no longer creates routes and no page lists the old ones: they never skip an approval,
+and the routes above still list and revoke them. `web/chat/messages/bubble.js`
 labels an agent message with its sender rather than calling the sender You.
 These views do not grant authority; the API always rechecks it.
 
@@ -177,7 +175,6 @@ These views do not grant authority; the API always rechecks it.
 | execute_run_inner; execute_parallel_batch; `crates/modules/engine/host/native.rs` | Apply the same preflight in single/batch paths and execute the native adapter. |
 | api/tool_approval::approval; shared_projection::messages | Recheck the recipient binding and expose durable origin to public transcript projection. |
 | Store::action_origin, conversation_history, delete_session | Exclude agent input as human authority; preserve fork evidence and remove session-owned messaging state on deletion. |
-| messagingRoutes (open, refresh, disconnect, destroy); loadRoutes | Remembered-routes card: fence late reads, reset session state and dispose UI callbacks. |
 | mountChatActionPanel; showTool; destroy | Display exact destination/approval and retain the Remember choice across polling. |
 | kindOf (`web/chat/messages/row-kinds.js`), bubble.js; mountPanels (`web/chat/panels/panels.js`) | Show origin labels; connect approval cards to the open chat. |
 

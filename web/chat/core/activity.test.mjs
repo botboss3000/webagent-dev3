@@ -41,10 +41,10 @@ test('a compaction is one row: the call labels it and the result fills it, count
   const call={kind:'compaction_call',event_id:'e1',run_id:'r1',seq:1,payload:{model:'sys-model',input_bytes:2048,reason:'automatic'}};
   const done={kind:'compaction_result',event_id:'e2',run_id:'r1',seq:2,payload:{summary:'x'.repeat(512)}};
   assert.deepEqual(activityRows([call]).map(r=>[r.label,r.text,r.events.length]),
-    [['Compaction · automatic, context limit · System model sys-model · 2.0 KB input','',1]]);
+    [['Compaction · automatic, context limit · model sys-model · 2.0 KB input','',1]]);
   const rows=activityRows([call,done]);
   assert.deepEqual(rows.map(r=>[r.category,r.compaction,r.label,r.events.length]),
-    [['compactions',true,'Compaction · automatic, context limit · System model sys-model · 2.0 KB → 0.5 KB summary',2]]);
+    [['compactions',true,'Compaction · automatic, context limit · model sys-model · 2.0 KB → 0.5 KB summary',2]]);
   const requested={...call,payload:{...call.payload,reason:'requested'}};
   assert.match(activityRows([requested])[0].label,/^Compaction · requested by agent · /);
   const forked={...call,payload:{...call.payload,reason:'cache_lost',cache_lost:'fork'}};

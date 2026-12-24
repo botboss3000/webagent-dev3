@@ -44,13 +44,10 @@ export const VIEWS = [
     name: 'shell_exec', arguments: { command: 'rm -rf build/' }, guard_hold: true,
     guard: { line: 'No message from you in this chat asked for this command.' },
   })],
-  ['messaging', 'Agent message, with saved permissions', 'Tool approvals', async (context) => {
-    // Opening the permissions list resets its pending flag, so it opens before the approval shows.
-    context.ui.messagingRoutes.open(context.session, true);
-    approval({ name: 'message_session', arguments: { text: 'The weekly numbers are in.' },
-      messaging_binding: { source_title: 'Options shelf lab', target_title: 'Weekly report', target_agent_id: 'reporter', delivery: 'queue' } })(context);
-    await context.ui.messagingRoutes.refresh();
-  }],
+  ['messaging', 'Agent message', 'Tool approvals', approval({
+    name: 'message_session', arguments: { text: 'The weekly numbers are in.' },
+    messaging_binding: { source_title: 'Options shelf lab', target_title: 'Weekly report', target_agent_id: 'reporter', delivery: 'queue' },
+  })],
   // Access the agent asks for.
   ['credential', 'Private credential', 'Access', ({ ui, session }) => ui.showCredential({
     name: 'example_token', origin: 'https://example.com', requestId: id('a'), revision: 0,

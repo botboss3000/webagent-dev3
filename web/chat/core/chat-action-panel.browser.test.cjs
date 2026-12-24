@@ -15,7 +15,6 @@ for(const mobile of [false,true])for(const light of [false,true])test(`shared no
  const {mountChatActionPanel}=await import('/web/chat/core/chat-action-panel.js');const {createRecoveryDetails}=await import('/web/chat/core/recovery-details.js');const {repositoryNoticeRenderer}=await import('/web/chat/core/administrator-notices.js');
  const guard=fn=>async(...args)=>{try{return await fn(...args);}catch(e){errors.push(e.message);}};
  window.notifications=mountChatActionPanel({root:document,guard,request:async()=>({routes:[]}),note:e=>errors.push(e)});
- notifications.messagingRoutes.open('session',true);await notifications.messagingRoutes.refresh();
  if(document.querySelector('#chat-action-panel .chat-action:not([hidden])'))throw Error('Idle notification placeholder');
  window.paused=notifications.showRun({run:{id:'paused',status:'paused',error:'Cancelled by user'},canControl:true});
  if(paused||document.querySelector('#chat-action-panel .chat-action:not([hidden])'))throw Error('Redundant paused notification');
