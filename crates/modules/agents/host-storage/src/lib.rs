@@ -1,7 +1,7 @@
 //! Additive split of nondefault agent records from the original shared agent DB (moved below the
 //! root in root split A1; the root names it `agent_storage`).
 //! The default agent keeps its existing path and all legacy rows remain for rollback.
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -182,6 +182,11 @@ async fn copy_snapshot(pool: &SqlitePool, source: &Snapshot) -> Result<()> {
         bail!("Agent destination contains unexpected documents");
     }
     Ok(())
+}
+
+/// Says which agent stopped the start: the ID only, never a name or content.
+fn refused(id: &str) -> String {
+    format!("The start check refused agent {id}")
 }
 
 async fn validate_destination(
@@ -430,8 +435,9 @@ impl AgentStorageStoreExt for Store {
             }
             sources.push(
                 snapshot(&self.agent_pool, &id)
-                    .await?
-                    .ok_or_else(|| anyhow!("Legacy agent disappeared"))?,
+                    .await
+                    .and_then(|found| found.ok_or_else(|| anyhow!("Legacy agent disappeared")))
+                    .with_context(|| refused(&id))?,
             );
         }
         let digest = hex::encode(Sha256::digest(serde_json::to_vec(&sources)?));
@@ -443,41 +449,46 @@ impl AgentStorageStoreExt for Store {
         }
         for source in &sources {
             let id = &source.agent.id;
-            let metadata: Value = self.unseal(&source.agent.metadata)?;
-            let owner = metadata["owner_id"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Legacy agent owner is missing"))?;
-            if !access::valid_id(owner) {
-                bail!("Invalid legacy agent owner");
-            }
-            let pool = open_agent_pool(root, id).await?;
-            let result = async {
-                if marker.is_none() {
-                    copy_snapshot(&pool, source).await?;
+            async {
+                let metadata: Value = self.unseal(&source.agent.metadata)?;
+                let owner = metadata["owner_id"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("Legacy agent owner is missing"))?;
+                if !access::valid_id(owner) {
+                    bail!("Invalid legacy agent owner");
                 }
-                if marker.is_some() {
-                    let scoped = self.for_agent(id).await?;
-                    validate_destination(&scoped, &pool, id, owner).await
-                } else {
-                    validate_destination(self, &pool, id, owner).await
+                let pool = open_agent_pool(root, id).await?;
+                let result = async {
+                    if marker.is_none() {
+                        copy_snapshot(&pool, source).await?;
+                    }
+                    if marker.is_some() {
+                        let scoped = self.for_agent(id).await?;
+                        validate_destination(&scoped, &pool, id, owner).await
+                    } else {
+                        validate_destination(self, &pool, id, owner).await
+                    }
                 }
-            }
-            .await;
-            pool.close().await;
-            result?;
-            let existing: Option<String> =
-                sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+                .await;
+                pool.close().await;
+                result?;
+                let existing: Option<String> =
+                    sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+                        .bind(id)
+                        .fetch_optional(&self.app_pool)
+                        .await?;
+                if existing.as_deref().is_some_and(|current| current != owner) {
+                    bail!("Agent directory conflicts with legacy owner");
+                }
+                sqlx::query("INSERT OR IGNORE INTO agent_directory(id,owner_id) VALUES(?,?)")
                     .bind(id)
-                    .fetch_optional(&self.app_pool)
+                    .bind(owner)
+                    .execute(&self.app_pool)
                     .await?;
-            if existing.as_deref().is_some_and(|current| current != owner) {
-                bail!("Agent directory conflicts with legacy owner");
+                Ok::<(), anyhow::Error>(())
             }
-            sqlx::query("INSERT OR IGNORE INTO agent_directory(id,owner_id) VALUES(?,?)")
-                .bind(id)
-                .bind(owner)
-                .execute(&self.app_pool)
-                .await?;
+            .await
+            .with_context(|| refused(id))?;
         }
         let index_rows = sqlx::query("SELECT id FROM agent_directory ORDER BY id")
             .fetch_all(&self.app_pool)
@@ -502,12 +513,15 @@ impl AgentStorageStoreExt for Store {
                 sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
                     .bind(&id)
                     .fetch_one(&self.app_pool)
-                    .await?;
-            let pool = open_agent_pool(root, &id).await?;
-            let scoped = self.for_agent(&id).await?;
+                    .await
+                    .with_context(|| refused(&id))?;
+            let pool = open_agent_pool(root, &id)
+                .await
+                .with_context(|| refused(&id))?;
+            let scoped = self.for_agent(&id).await.with_context(|| refused(&id))?;
             let result = validate_destination(&scoped, &pool, &id, &owner).await;
             pool.close().await;
-            result?;
+            result.with_context(|| refused(&id))?;
         }
         if marker.is_none() {
             self.put(MARKER, &json!({"version":1,"source_sha256":digest}))
@@ -931,7 +945,45 @@ mod tests {
             .await
             .unwrap();
         destination.close().await;
-        assert!(store.migrate_agent_storage(dir.path()).await.is_err());
+        // #519: the error names the agent and keeps the reason, but no name or content.
+        let error = store.migrate_agent_storage(dir.path()).await.unwrap_err();
+        assert_eq!(error.to_string(), "The start check refused agent agent_3");
+        assert!(error.chain().count() > 1, "{error:#}");
+        assert!(!format!("{error:?}").contains("Third"));
+        // A real start opens every agent first and names it there too.
+        let error = Store::open(dir.path()).await.err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "Agent agent_3 could not be opened at start"
+        );
+    }
+    /// #519: an agent known only to the directory (made after the split) is named as well.
+    #[tokio::test]
+    async fn a_refused_agent_made_after_the_split_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.migrate_agent_storage(dir.path()).await.unwrap();
+        let pool = open_agent_pool(dir.path(), "agent_new").await.unwrap();
+        sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('agent_new','New','','openai_subscription','gpt-6-luna','active',?,1,1,1)")
+            .bind(store.seal(&json!({"owner_id":"admin"})).unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO agent_directory(id,owner_id) VALUES('agent_new','admin')")
+            .execute(&store.app_pool)
+            .await
+            .unwrap();
+        store.migrate_agent_storage(dir.path()).await.unwrap();
+        sqlx::query("INSERT INTO docs(key,value) VALUES('foreign:document',x'00')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        let error = store.migrate_agent_storage(dir.path()).await.unwrap_err();
+        assert_eq!(
+            format!("{error:#}"),
+            "The start check refused agent agent_new: Agent database contains foreign rows"
+        );
     }
     #[tokio::test]
     async fn split_rejects_conflicting_destination_without_marker() {

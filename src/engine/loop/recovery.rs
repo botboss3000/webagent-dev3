@@ -44,7 +44,7 @@ pub(crate) async fn user_app(app: &App, user: &str) -> Option<App> {
             Some(view)
         }
         Err(error) => {
-            tracing::warn!(%error, "Account skipped: its storage could not be opened");
+            tracing::warn!(error = %format!("{error:#}"), "Account skipped: its storage could not be opened");
             None
         }
     }

@@ -2,7 +2,7 @@
 //! version, archived status, pinned conversation privacy), plus the operator join that
 //! privacy allows. They need only the storage codec, so `StorageStore::for_user` runs them.
 use crate::StorageStore;
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
 use std::collections::HashMap;
@@ -174,7 +174,9 @@ impl StorageStore {
                         .fetch_optional(&self.app_pool)
                         .await?;
                 let mode = if registered.is_some() {
-                    let policy = shared_chat_policy(self, agent).await?;
+                    let policy = shared_chat_policy(self, agent)
+                        .await
+                        .with_context(|| format!("Agent {agent} could not be read"))?;
                     if policy.admin_view || policy.admin_join {
                         "operator_reviewable"
                     } else {

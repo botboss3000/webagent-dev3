@@ -1,5 +1,6 @@
 //! The storage handle's own records and its foreign port impls (moved from the root, root split P2b).
 use super::*;
+use anyhow::Context as _;
 
 #[allow(async_fn_in_trait)]
 pub trait StoreExt: Sized {
@@ -345,9 +346,14 @@ impl StoreExt for Store {
         store.initialize_agent_encryption().await?;
         // Complete the bounded authority conversion before either API or loop can serve work.
         for agent in store.agent_ids().await? {
-            let view = store.for_agent(&agent).await?;
-            view.import_agent_memberships().await?;
-            view.migrate_mode_names().await?;
+            // Name the agent: a failure here stops the start.
+            async {
+                let view = store.for_agent(&agent).await?;
+                view.import_agent_memberships().await?;
+                view.migrate_mode_names().await
+            }
+            .await
+            .with_context(|| format!("Agent {agent} could not be opened at start"))?;
         }
         store.pin_conversation_privacy().await?;
         webagent_engine::due::schema(&store.app_pool).await?;

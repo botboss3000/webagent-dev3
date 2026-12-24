@@ -234,7 +234,8 @@ Rolling back after such edits requires restoring a whole-v3-data backup captured
 at a compatible point or explicitly reconciling agent changes. The runtime must
 fail on changed legacy source rows, missing agent databases, ownership conflicts,
 foreign rows, or malformed encrypted records rather than silently choosing one
-copy. This migration never opens or copies user session databases.
+copy. When one agent is the cause, the start error names its ID and the reason.
+This migration never opens or copies user session databases.
 
 ## Acceptance evidence
 
