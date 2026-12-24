@@ -3345,7 +3345,8 @@ pass its own queue, drain, lease and task-authority checks. Fewer than two membe
 builds alone. The merged source is each member's draft applied in queue order onto live source
 (`release.candidate`; live files such as docs and config start from the checkout, and each later member builds on the
 merge so far, #558; `_merge_complete` then checks that every member's changed files hold exactly what its own
-release would ship, and refuses the group otherwise); the group gets its own broker-owned job record (`merge_members`, owner
+release would ship, and refuses the group otherwise; both also apply when another release lands during the merged build
+and it is put together again, `_rebase_after_ui`); the group gets its own broker-owned job record (`merge_members`, owner
 `broker-merge`, no task) with a synthesized draft whose base holds, for each member's paths, that
 member's own base, so promotion's live-file checks compare each path with its own task's base.
 

@@ -57,6 +57,22 @@ class MergedLiveFilesTests(unittest.TestCase):
         self.assertNotIn("merge", jobs[0])
         self.assertEqual("queued", jobs[1]["status"])
 
+    def test_a_release_landing_during_the_merged_build_loses_nothing(self):
+        # b2d7c342: a page release went live meanwhile; putting the group together again kept only the last member's files.
+        jobs = [self.queued({**LIVE, "v3/docs/one.md": "one changed\n", "v3/config/system/a.json": '{"b": 1}\n'}, session="s1"),
+                self.queued({**LIVE, "v3/docs/two.md": "two changed\n"}, session="s2")]
+        blob, _, _ = self.broker._merge_candidate(jobs, self.base, self.base)
+        group = {"job_id": "g", "merge_members": [j["job_id"] for j in jobs], "phase": "x", "status": "running",
+                 "inputs_sha256": host.context_digest(blob)[0], "base_inputs_sha256": host.context_digest(self.base)[0]}
+        self.broker.jobs["g"] = group
+        (self.state / "g").mkdir()
+        landed = qm.fixtures.context(extra={**qm.CRATES, **LIVE, "v3/web/page.js": "new page\n"})
+        with patch.object(host.Broker, "_checkout_live", lambda broker: landed):
+            again = self.broker._rebase_after_ui(group, blob, live_blob=landed)
+        files = {name: value[1].decode() for name, value in host.release.entries(again, host.context_digest).items()}
+        self.assertEqual(["one changed\n", '{"b": 1}\n', "two changed\n", "new page\n"],
+                         [files[p] for p in ("v3/docs/one.md", "v3/config/system/a.json", "v3/docs/two.md", "v3/web/page.js")])
+
 
 if __name__ == "__main__":
     unittest.main()

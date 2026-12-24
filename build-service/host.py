@@ -18210,13 +18210,18 @@ class Broker:
         checkout = self._checkout_live()
         parts = ([self.jobs[key] for key in job["merge_members"]] if job.get("merge_members")
                  else (job, *(self.jobs[key] for key in job.get("batch_members", []))))
+        current = checkout
         for part in parts:
             part_dir = self.state / part["job_id"]
             merged, paths = release.candidate(
                 (part_dir / "base.tar").read_bytes(),
                 (part_dir / "task.tar").read_bytes(), merged, context_digest,
-                checkout=checkout)
+                checkout=current)
+            # As in _merge_candidate: the checkout itself undid the live files of every earlier part (12-23, b2d7c342).
+            current = merged if checkout is not None else None
             changed.update(paths)
+        if job.get("merge_members"):
+            self._merge_complete(parts, live, checkout, merged)
         merged, indexed = self._docs_index_candidate(merged, sorted(changed))
         changed.update(indexed)
         patterns = release.live_patterns(release.entries(merged, context_digest))
@@ -18242,8 +18247,10 @@ class Broker:
                 # a tested application image without rebuilding that image.
                 if not self.host_source_only(delta,merged,{"local_caller":True}):
                     raise ValueError("runtime build inputs changed during UI release")
-            if any(old_ui.get(name)!=new_ui.get(name)for name in set(core_inputs)|set(built_inputs)):
-                raise ValueError("Compiler-attested runtime input changed during rebase")
+            drifted = sorted(name for name in set(core_inputs)|set(built_inputs) if old_ui.get(name)!=new_ui.get(name))
+            if drifted:
+                raise ValueError("Compiler-attested runtime input changed during rebase: " + ", ".join(drifted[:5])
+                                 + (" (+%d more)" % (len(drifted) - 5) if len(drifted) > 5 else ""))
             if precompile:
                 return merged
             job["built_inputs_sha256"] = job["inputs_sha256"]
