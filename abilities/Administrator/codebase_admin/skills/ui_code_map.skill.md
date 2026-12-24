@@ -44,6 +44,10 @@ search this checkout instead.
 | Composer text area `#chat-input` | `core/composer-draft.js`, `core/composer-enter.js`, `controls/composer-media.js` |
 | Composer layout (a grid of three rows of three control cells) | `composer/composer.js` (cells from `config/web/chat/chat-footer.json`), `composer/composer.css`, one module per control under `controls/<id>/` |
 | Scroll and drag gestures on header/footer | `core/footer-gesture-forward.js` |
+| Message buttons and More menu | `gutter/gutter.js`, `gutter/more-menu.js`, `gutter/debug-rows.js` (administrators' rows, Report an issue); order from `gutters` in `config/web/chat/chat-messages.json` |
+| Session row menu and swipe | order from `config/web/chat/chat-sessions.json` |
+| Who has which control | `core/held.js`, `core/administrator.js`; catalogue `config/web/chat-controls.json`, rule `crates/modules/chat/src/controls.rs` |
+| Chat designer page | `web/pages/agent/identity/chat-designer/` (`arrangement.js`, `content-board.js`: the controls warehouse) |
 | Header chips | `controls/broker-chip.js`, `controls/session-dropdown/`, `elements/main-notes/` |
 | Transport | `core/client.js`, `core/fetch-stream.js` |
 | Styles | `chat.css` plus `panels/panels.css`, `header.css`, `composer/composer.css` (with `composer-above.css`), `gutter/gutter.css`, `messages/messages.css`, `core/confirm-panel.css`, `controls/session-dropdown/menu.css` and `session-list.css`; tokens in `web/shared-assets/shared/css/design-system.css` and `web/shell/tokens.css` |

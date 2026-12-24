@@ -12,8 +12,8 @@ and says what is built and what is not.
 
 Status: the surface layer is implemented and released. Per-agent overrides are built on the
 server (storage, validation, the resolved serving route, the management API and the agent
-tool) and in the browser (shared loader, agent-keyed memory, the embed descriptor); the
-editor is not. See
+tool) and in the browser (shared loader, agent-keyed memory, the embed descriptor), with the Chat
+configurator and Chat designer pages as editors. See
 [Implementation status](#implementation-status).
 
 ## The one idea
@@ -321,18 +321,21 @@ component names it owns and which of its keys an agent may override:
 
 | File | Components (overridable keys) |
 | --- | --- |
-| `chat-footer.json` | `composer` (`surface`, `motion`), `controls` (`controls`) |
-| `chat-messages.json` | `bubble.user` (`user`), `bubble.agent` (`agent`) |
+| `chat-footer.json` | `composer` (`surface`, `motion`, `idle`, `compact`, `primary`, `bar_shape`, `divider`, `buttons`), `controls` (`controls`), `chips` (`chips`) |
+| `chat-messages.json` | `bubble.user` (`user`), `bubble.agent` (`agent`, `gap_px`), `gutters` (`gutters`) |
+| `chat-sessions.json` | `sessions` (`menu`, `swipe`) |
+| `chat-header.json` | `header` (`controls`, `rows`, `band`, `divider`, `title`, `buttons`) |
+| `chat-shell.json` | `frame` (`surface`, `surround`), `theme` (`theme`), `appearance` (`appearance`) |
+| `chat-widget.json` | `widget.window` (`window`), `widget.launcher` (`launcher`) |
+| `chat-scroll.json`, `chat-session.json`, `screen-wake.json` | none: behaviour is not agent-overridable |
 
 Bubble sides (`user`, `agent`) also take `tail_corner_px` (the sender's corner, bottom or with `tail_at: top` the top), `tail` (a drawn pointed tail at that corner), `accent_line` `{width_px, colour, gap_px}` (a line on the outer side) and `text` `{font, size_px, line_height}`; `font` must be a key from `config/web/fonts.json` and `colour` follows the colour rules below. The top-level `gap_px` spaces the messages.
-| `chat-header.json` | `header` (`controls`) |
-| `chat-shell.json` | `frame` (`surface`) |
-| `chat-widget.json` | `widget.window` (`window`), `widget.launcher` (`launcher`) |
-| `chat-scroll.json`, `chat-session.json` | none: behaviour is not agent-overridable |
 
-Layout structure — rows, control ids, widths, breakpoints, scroll and session behaviour — is
-in no list, so an agent cannot change it. Adding a key later is a config edit, not a schema
-change. A test checks that every listed key exists in its file.
+An agent arranges its controls with the keys above: the header's `rows`, the composer stages,
+`gutters` and `sessions`. Who has a control is not here but in the `controls` document
+("Controls per member level" above), and models per level are in `model_levels`
+(docs/model-assignment.md). Breakpoints, scroll and session behaviour are in no list, so an agent
+cannot change them. Adding a key later is a config edit, not a schema change. A test checks that every listed key exists in its file.
 
 One document, not one column per file: it gives a single revision fence and one atomic save,
 it allows cross-file validation (a bubble naming a style the same document defines), and it
@@ -851,6 +854,9 @@ The one real cost is `backdrop-filter`, which re-composites every frame content 
 it — so blur is limited to the composer and header by default and never used on bubbles.
 
 ## Implementation status
+
+The per-agent documents an owner or operator saves are `chat`, `web`, `welcome`, `controls` and
+`model_levels` (owner only), all at `/api/v3/agents/{id}/chat-config/{document}`.
 
 Released: the resolver and its schema, `config/web/styles.json`, the composer bar, its
 controls, both bubble sides, and the chat panel frame on both mounts — the desktop column and
