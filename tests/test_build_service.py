@@ -2115,6 +2115,27 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         # Only a running check is stopped: the queued one is left alone.
         self.broker._preempt_checks([job["job_id"]],release)
         self.assertNotIn("preempt_requeue",job)
+    def test_a_check_stopped_for_a_release_waits_until_that_release_switches(self):
+        """#422: started again at once, the same release stopped it at its next phase (12-24: 12:41:41 and 12:50:16)."""
+        item,args=self.request();self.broker.resources.enabled=True
+        with patch.object(self.broker,"_start_next"):queued=self.call("build_work",args)
+        job=self.broker.jobs[queued["job_id"]];rid="r"*8+"-0000-4000-8000-"+"0"*12
+        job["preemptions"]=[{"by":"earlier"},{"by":rid}]
+        self.assertEqual({job["job_id"]},self.broker.resources.stopped_checks(rid))
+        self.assertEqual(set(),self.broker.resources.stopped_checks("earlier"))
+        self.assertIsNone(self.broker._check_held(job))   # that release is not known (any more)
+        release=self.broker.jobs[rid]={"job_id":rid,"task_id":"urgent","operation":"build_deploy","status":"running","created_at":1.}
+        for change in ({},{"active_phases":[{"phase":"package"}]},{"phase_timings":[{"phase":"image_build_api"}]},{"publication_wait":{"state":"admitted"}}):
+            with self.subTest(**change):
+                release.update(change);self.assertIn("stopped for release rrrrrrrr (task urgent)",self.broker._check_held(job))
+        with patch.object(self.broker.pool,"submit")as submit:
+            self.broker._start_next();submit.assert_not_called()
+            self.assertIn("stopped for release",job["waiting_reason"])
+            for change in ({"status":"failed"},{"status":"needs_decision"},{"status":"queued"},{"status":"parked"},{"effects_started":True},
+                           {"publication_wait":{"state":"waiting"}}):
+                with self.subTest(**change),patch.dict(release,change):self.assertIsNone(self.broker._check_held(job))
+            release["status"]="completed";self.broker._start_next();submit.assert_called_once()
+        self.assertEqual("running",job["status"]);self.assertNotIn("waiting_reason",job)
     def test_a_broker_install_drain_holds_new_checks_until_resume(self):
         # 12-22: a check started during an install's drain pushed the install back; it now waits for resume.
         item,args=self.request();self.broker.resources.enabled=True

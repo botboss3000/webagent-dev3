@@ -11,7 +11,7 @@ host=fixtures.host
 
 def broker(state=None,jobs=None,owners=()):
     folder=Path(tempfile.mkdtemp())
-    fake=types.SimpleNamespace(maintenance_file=folder/"maintenance.json",jobs=jobs or {},work={})
+    fake=types.SimpleNamespace(_stopped_check_held=lambda job:None,maintenance_file=folder/"maintenance.json",jobs=jobs or {},work={})
     if state is not None:fake.maintenance_file.write_text(json.dumps(state))
     fake._maintenance=lambda:host.Broker._maintenance(fake)
     fake._install_hold=lambda:host.Broker._install_hold(fake)

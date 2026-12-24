@@ -16,6 +16,9 @@ OTHER_RELEASE_OPERATIONS=frozenset({"ui_deploy","plugin_deploy","host_service_de
 PRIORITY_OFF={"weight":1,"other_release_weight":1,"check_shares":1024,"check_floor_millis":100,"preempt_checks":False,
               "compiler_margin_percent":0}
 PARKABLE={"compile_test","compile_release","compile_linked","plugin_compile"}
+# How long a waiting release phase spares a check it stopped before (#422), then stops it again: it never waits out
+# such a check (packaging gives up after 600 s; a phase with a short timeout spares it for a quarter of that).
+SPARE_SECONDS=120
 ESTIMATES={"ui_test":1024**3,"index":1024**3,"engine":4*1024**3,"plugin":2*1024**3,"test":512*1024**2,"package":512*1024**2,"dependency":512*1024**2}
 def host_sample():
     """Observe host headroom and pressure without reading any application state."""
@@ -237,6 +240,28 @@ class Resources:
         if len(active)>=self.policy.get("max_phases",4):return False
         remaining=sum(max(0,r["estimate"]-r.get("metrics",{}).get("memory",0))for r in active if r["state"]in {"admitted","running","parked"})
         return self.host["available"]-self.reserve()>=estimate+remaining and not any(r["state"]in {"recovery_required","waiting_intervention","memory_recovery_required"}for r in self.rows.values())
+    def measured_need(self,profile,estimate):
+        """What a phase really takes: the second largest of its profile's last 12 measured peaks (one outlier does not
+        count), without the margin; its booked estimate with fewer than 5 peaks, and never more than that. A RAM scratch
+        cannot be reclaimed, so its whole booking counts."""
+        peaks=sorted(self.profiles.get(profile,[])[-12:])
+        if len(peaks)<5 or str(profile).endswith(":ram-v1"):return estimate
+        return min(estimate,max(64*1024**2,int(peaks[-2])))
+    def release_room(self,job,need):
+        """Whether a release phase fits by measured needs beside what runs (README "Release priority"), so no check is
+        stopped for booked memory nobody uses. Places and unresolved phases count as in can_admit."""
+        if job.get("operation")not in RELEASE_OPERATIONS or not self.release_first().get("preempt_checks"):return False
+        active=[r for r in self.rows.values()if r["state"]in {"admitted","running","parked"}]
+        if not self.by_need(active):return False
+        if any(r["state"]in {"recovery_required","waiting_intervention","memory_recovery_required"}for r in self.rows.values()):return False
+        return self.host["available"]-self.reserve()>=need+self.unused_need(active)
+    def by_need(self,active):
+        """Whether a release is judged by measured needs beside these phases: a place is free and a check runs in a phase
+        the controller can stop (tick: PARKABLE), so if the needs are outgrown that check goes, not the release."""
+        return len(active)<self.policy.get("max_phases",4)and any(r.get("check")and r["state"]=="running"and r["phase"]in PARKABLE for r in active)
+    def unused_need(self,rows):
+        """Memory these phases may still take, by their measured needs."""
+        return sum(max(0,self.measured_need(r.get("profile"),r["estimate"])-r.get("metrics",{}).get("memory",0))for r in rows)
     @staticmethod
     def cpu_interval(previous,current):
         """Require measured execution headroom; PSI alone does not show CPU use."""
@@ -279,7 +304,7 @@ class Resources:
         except Exception:return dict(PRIORITY_OFF)  # an unreadable setting never stops a rebalance
 
     def compiler_estimate(self,profile,cap):
-        """Admission estimate of a capped compiler phase: the largest of its last 12 measured peaks times
+        """Admission estimate of a capped compiler or disk-cache packaging phase: the largest of its last 12 measured peaks times
         (1 + release_priority.compiler_margin_percent/100), never above the cap; the cap itself with fewer than 5
         measured peaks or the margin at 0 (off)."""
         margin=self.release_first().get("compiler_margin_percent",0)
@@ -287,25 +312,42 @@ class Resources:
         if not margin or len(peaks)<5:return cap
         return min(cap,max(64*1024**2,math.ceil(max(peaks)*(100+margin)/100)))
 
-    def preempt_victims(self,job,estimate,asked=(),slice_refused=False):
+    def preempt_victims(self,job,estimate,asked=(),slice_refused=False,profile=None,waited=0,timeout=None):
         """Check jobs whose running phases, stopped, leave room for a release phase that waits for memory: youngest
         first, only as many as needed, none when stopping all of them would still not make room. A stopped check
-        frees what it holds and what it may still take: max(its estimate, its measured use). When the build slice
-        itself refused the release (slice_refused), the youngest check compile goes, one per wait round."""
+        frees what it holds and what it may still take: max(its need, its measured use). Needs are measured where
+        release_room judges by them (by_need), else the booked estimates, as can_admit does. A check this release
+        stopped before is spared for the first SPARE_SECONDS of a wait (#422). When the build slice itself refused the
+        release (slice_refused), the youngest check compile goes, one per wait round."""
         if job.get("operation")not in RELEASE_OPERATIONS or not self.release_first().get("preempt_checks"):return[]
+        if waited<min(SPARE_SECONDS,(timeout or math.inf)/4):asked=set(asked)|self.stopped_before(job)
         active=[r for r in self.rows.values()if r["state"]in {"admitted","running","parked"}]
         checks=sorted((r for r in active if r.get("check")and r["job_id"]!=job["job_id"]and r["job_id"]not in asked),
                       key=lambda r:r["started"],reverse=True)
         if slice_refused:return[checks[0]["job_id"]]if checks else[]
-        remaining=sum(max(0,r["estimate"]-r.get("metrics",{}).get("memory",0))for r in active)
-        deficit=estimate+remaining-(self.host["available"]-self.reserve())
+        need=self.measured_need if self.by_need(active)else lambda _profile,booked:booked
+        remaining=sum(max(0,need(r.get("profile"),r["estimate"])-r.get("metrics",{}).get("memory",0))for r in active)
+        deficit=need(profile,estimate)+remaining-(self.host["available"]-self.reserve())
         if deficit<=0:return[]
+        def fits_after(stopped):
+            """With the last stoppable check gone the booked estimates count again: they must fit too, or it stops for nothing."""
+            left=[r for r in active if r["job_id"]not in stopped]
+            if self.by_need(left):return True
+            free=self.host["available"]-self.reserve()+sum(r.get("metrics",{}).get("memory",0)for r in active if r["job_id"]in stopped)
+            return free>=estimate+sum(max(0,r["estimate"]-r.get("metrics",{}).get("memory",0))for r in left)
         chosen,freed=[],0
         for row in checks:
             if row["job_id"]in chosen:continue
-            chosen.append(row["job_id"]);freed+=max(row["estimate"],row.get("metrics",{}).get("memory",0))
-            if freed>=deficit:return chosen
+            chosen.append(row["job_id"]);freed+=max(need(row.get("profile"),row["estimate"]),row.get("metrics",{}).get("memory",0))
+            if freed>=deficit and fits_after(chosen):return chosen
         return[]
+
+    def stopped_before(self,job):
+        """Checks whose latest stop was for this release (a live reader set by the broker); none without a reader."""
+        reader=getattr(self,"stopped_checks",None)
+        if not callable(reader):return set()
+        try:return set(reader(job["job_id"]))
+        except Exception:return set()  # an unreadable answer never holds a release
 
     def release_compile_ahead(self,job):
         """Whether a running release still has its release compile ahead of it (a live reader set by the broker);
@@ -373,7 +415,8 @@ class Resources:
         estimate=hard_cap if hard_cap is not None else self.estimate(profile,kind);deadline=time.monotonic()+timeout if timeout is not None else None
         # A capped compiler phase is admitted at its measured peak plus a margin, not at its cap (README "Release
         # priority"); the container's memory.max stays at the cap and the slice check below still counts caps.
-        if compiler and hard_cap is not None:estimate=self.compiler_estimate(profile,hard_cap)
+        # So is image packaging on the disk cache (#484): 2 to 5.5 GB measured, booked at its 10 GB cap before.
+        if(compiler or cache_packaging)and hard_cap is not None:estimate=self.compiler_estimate(profile,hard_cap)
         deadline_at=time.time()+timeout if timeout is not None else None
         progress=getattr(self.runner,"resource_progress",lambda _:None)
         disk_wait=None;cpu_wait=False;wait_started=time.monotonic();wait_since=time.time();asked=set();slice_refused=False;release_ahead=False
@@ -406,13 +449,16 @@ class Resources:
                 if release_ahead:disk_wait=None;return False
                 cpu_wait=not self.cpu_fits(phase)
                 if cpu_wait:disk_wait=None;return False
-                if conflict or task_conflict or not self.can_admit(estimate):disk_wait=None;return False
+                measured=not early and self.release_room(job,self.measured_need(profile,estimate))
+                if conflict or task_conflict or not(measured or self.can_admit(estimate)):disk_wait=None;return False
                 if not self.initialized or hard_cap is not None:
                     # The protected ancestor must fit the complete admitted ceilings too.
                     # Measured needs, not caps (12-21: a check compile and a release compile at 12 GiB caps each
                     # exceeded the 23.56 GB build slice although both used under 9 GiB); each container keeps its
                     # cap as memory.max, and the memory controller stops or parks a check first if usage grows.
-                    required=estimate+sum(max(r["estimate"],r.get("metrics",{}).get("memory",0))for r in self.rows.values()if r["state"]in {"admitted","running","parked"})
+                    # A release phase that fits beside a check by measured needs asks the slice for the same needs.
+                    need=self.measured_need if measured else lambda _profile,booked:booked
+                    required=need(profile,estimate)+sum(max(need(r.get("profile"),r["estimate"]),r.get("metrics",{}).get("memory",0))for r in self.rows.values()if r["state"]in {"admitted","running","parked"})
                     reply=self.runner.resource_request({"operation":"initialize","required_bytes":required})
                     if reply.get("admitted")is False:
                         slice_refused=True;return False
@@ -449,13 +495,16 @@ class Resources:
                 # A release never waits for a check's memory (README "Release priority"): stop the checks that
                 # make room and queue them again behind it, each check once per wait.
                 if release_ahead:waiting.update(resource="release_compile",reason="release_compile_ahead")
-                victims=[] if blockers or cpu_wait or stuck or disk_wait else self.preempt_victims(job,estimate,asked,slice_refused)
+                victims=[] if blockers or cpu_wait or stuck or disk_wait else self.preempt_victims(job,estimate,asked,slice_refused,profile,time.monotonic()-wait_started,timeout)
                 hook=getattr(self,"preempt_checks",None)
                 if victims and callable(hook):
                     asked.update(victims);waiting.update(reason="preempting_checks",preempted=sorted(victims))
                     # Why, on the stopped check's receipt and in broker-error.log (README "Release priority").
                     trigger={"rule":"slice_refused"if slice_refused else"admission_headroom","phase":phase,"estimate_bytes":estimate,
-                             "available_bytes":self.host["available"],"reserve_bytes":self.reserve(),"sampled_at":time.time()}
+                             "available_bytes":self.host["available"],"reserve_bytes":self.reserve(),"sampled_at":time.time(),
+                             "need_bytes":self.measured_need(profile,estimate),
+                             "running":[{"job_id":r["job_id"],"phase":r["phase"],"need_bytes":self.measured_need(r.get("profile"),r["estimate"]),
+                                         "used_bytes":r.get("metrics",{}).get("memory",0)}for r in self.rows.values()if r["state"]in {"admitted","running","parked"}][:16]}
                     self.condition.release()
                     try:hook(sorted(victims),job,trigger)
                     except Exception:pass  # a failed pre-emption only leaves the release waiting as before

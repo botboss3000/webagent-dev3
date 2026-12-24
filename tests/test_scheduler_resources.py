@@ -223,6 +223,118 @@ class ResourceTests(unittest.TestCase):
             self.scheduler.release_priority=lambda:dict(m.PRIORITY_OFF)
             self.assertEqual([],self.scheduler.preempt_victims(release,12*G))
 
+    def peaks(self,**profiles):
+        """Measured peaks (GiB) for the profiles of running check rows ("chk") and of the waiting phase ("new")."""
+        self.scheduler.profiles.update({name:[int(v*G)for v in values]for name,values in profiles.items()})
+        for row in self.scheduler.rows.values():row["profile"]="chk"
+
+    def test_a_check_is_not_stopped_for_booked_memory_nobody_uses(self):
+        """#422, #484 (12-24 12:50:16, check 398f54d0): 25.3 GB free, packaging booked at its 10 GB cap (2 to 5.5
+        measured) and the check's compile at 12.9 GB because of one 11.7 GB peak; the compile was lost twice."""
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(21,[12])
+            self.peaks(chk=[7.3,11.7,8.0,8.3,7.9,7.2,7.7,7.9,7.7,9.0,8.1,8.5])
+            profile="buildkit:v0.25.1:role-context-v2:api:disk-cache-v1"
+            self.scheduler.profiles[profile]=[int(v*G)for v in(3.8,3.1,2.5,3.5,2.7,2.0,2.9,3.9,4.6,4.2,2.3,5.5)]
+            asked=[];self.scheduler.preempt_checks=lambda job_ids,job,trigger=None,recheck=None:asked.append(job_ids)
+            cap=10*G;self.scheduler.policy["package_ram_bytes"]=cap
+            self.scheduler.enter("rel",release,"package",profile,"package",timeout=5,hard_cap=cap)
+            self.assertEqual([],asked);row=self.scheduler.rows["rel"]
+            self.assertEqual((cap,math.ceil(int(5.5*G)*1.2)),(row["hard_cap"],row["estimate"]))
+            # A compile that fits by measured needs only (9 + 9 of 19.8 GiB free over the reserve) starts beside it too.
+            del self.scheduler.rows["rel"]
+            self.scheduler.profiles["engine-rel"]=[int(v*G)for v in(8,9,8,11,7,8)]
+            self.scheduler.enter("rel",release,"compile_release","engine-rel","engine",timeout=5,hard_cap=12*G)
+            self.assertEqual([],asked);self.assertEqual("running",self.scheduler.rows["check0"]["state"])
+
+    def test_a_check_is_stopped_when_the_measured_needs_do_not_fit(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(18,[12]);self.peaks(chk=[9]*6,new=[9]*6)
+            self.assertFalse(self.scheduler.release_room(release,9*G))
+            self.assertEqual(["check-0"],self.scheduler.preempt_victims(release,12*G,profile="new"))
+            # What the check already holds is no longer free, so it is not counted twice.
+            self.scheduler.rows["check0"]["metrics"]={"memory":2*G}
+            self.assertTrue(self.scheduler.release_room(release,9*G))
+
+    def test_measured_needs_let_only_a_release_in_beside_a_check(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(21,[12]);self.peaks(chk=[9]*6)
+            room=lambda **job:self.scheduler.release_room({**release,**job},9*G)
+            self.assertTrue(room());self.assertFalse(room(operation="check"))
+            row=self.scheduler.rows["check0"]
+            row["check"]=False;self.assertFalse(room());row["check"]=True          # no check to stop if memory runs low
+            self.scheduler.policy["max_phases"]=1;self.assertFalse(room());self.scheduler.policy["max_phases"]=8
+            self.scheduler.rows["old"]={**row,"job_id":"old","state":"recovery_required"};self.assertFalse(room());del self.scheduler.rows["old"]
+            self.scheduler.release_priority=lambda:dict(m.PRIORITY_OFF);self.assertFalse(room())
+
+    def test_the_measured_need_drops_one_outlier_and_falls_back_to_the_booking(self):
+        need=self.scheduler.measured_need
+        self.scheduler.profiles.update(few=[G]*4,one=[2*G]*6+[9*G],two=[2*G]*6+[8*G,9*G],old=[9*G,9*G]+[2*G]*12)
+        self.scheduler.profiles["buildkit:x:ram-v1"]=[G]*9
+        for profile,booked,expected in(("few",5*G,5*G),("one",10*G,2*G),("two",10*G,8*G),("two",3*G,3*G),("old",10*G,2*G),
+                                       ("unknown",5*G,5*G),(None,5*G,5*G),("buildkit:x:ram-v1",5*G,5*G)):
+            with self.subTest(profile):self.assertEqual(expected,need(profile,booked))
+
+    def test_a_release_does_not_stop_the_same_check_twice(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(20,[6,6,6])
+            self.scheduler.stopped_checks=lambda job_id:{"check-2"}if job_id=="release"else set()
+            self.assertEqual(["check-1","check-0"],self.scheduler.preempt_victims(release,12*G))
+            self.assertEqual(["check-2","check-1"],self.scheduler.preempt_victims({**release,"job_id":"other"},12*G))
+            # It is spared for a while only: the release never waits it out.
+            self.assertEqual(["check-1","check-0"],self.scheduler.preempt_victims(release,12*G,waited=m.SPARE_SECONDS-1))
+            self.assertEqual(["check-2","check-1"],self.scheduler.preempt_victims(release,12*G,waited=m.SPARE_SECONDS))
+            self.assertEqual(["check-2","check-1"],self.scheduler.preempt_victims(release,12*G,waited=15,timeout=60))
+            self.scheduler.stopped_checks=lambda job_id:1/0   # unreadable: as without a reader
+            self.assertEqual(["check-2","check-1"],self.scheduler.preempt_victims(release,12*G))
+
+    def test_a_release_still_gets_in_past_a_check_it_stopped_before(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11),patch.object(m,"SPARE_SECONDS",.2):
+            release=self.memory_scene(18,[12]);self.peaks(chk=[9]*6);self.scheduler.profiles["engine-rel"]=[9*G]*6
+            self.scheduler.stopped_checks=lambda job_id:{"check-0"};asked=[]
+            def stop(job_ids,job,trigger=None,recheck=None):
+                asked.append(time.monotonic()-began)
+                for row in self.scheduler.rows.values():
+                    if row["job_id"]in job_ids:row["state"]="finished"
+            self.scheduler.preempt_checks=stop;began=time.monotonic()
+            self.scheduler.enter("rel",release,"compile_release","engine-rel","engine",timeout=5,hard_cap=12*G)
+            self.assertEqual(1,len(asked));self.assertGreaterEqual(asked[0],.2)
+
+    def test_no_check_is_stopped_when_the_booked_estimates_would_not_fit_without_it(self):
+        """Without the last stoppable check the booked estimates count again: stopping it must let the release in."""
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            for own,victims in ((4,[]),(1,["check-0"])):
+                self.scheduler.rows.clear();release=self.memory_scene(15.3,[12]);self.peaks(chk=[9]*6);self.scheduler.profiles["engine-rel"]=[9*G]*6
+                self.scheduler.profiles["own-test"]=[1*G]*6
+                self.scheduler.rows["own"]={**self.scheduler.rows["check0"],"job_id":"rel","check":False,"phase":"test","profile":"own-test","estimate":own*G}
+                with self.subTest(own):self.assertEqual(victims,self.scheduler.preempt_victims(release,12*G,profile="engine-rel"))
+
+    def test_booked_estimates_count_where_the_controller_could_not_stop_the_check(self):
+        """Beside a check's test phase, or with every place taken, nothing changes: the release still stops the check."""
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(21,[12]);self.peaks(chk=[4]*6);self.scheduler.profiles["engine-rel"]=[4*G]*6
+            victims=lambda:self.scheduler.preempt_victims(release,12*G,profile="engine-rel")
+            self.assertEqual((True,[]),(self.scheduler.release_room(release,4*G),victims()))
+            self.scheduler.rows["check0"]["phase"]="test"
+            self.assertEqual((False,["check-0"]),(self.scheduler.release_room(release,4*G),victims()))
+            self.scheduler.rows["check0"]["phase"]="compile_test";self.scheduler.policy["max_phases"]=1
+            self.assertEqual((False,["check-0"]),(self.scheduler.release_room(release,4*G),victims()))
+
+    def test_the_slice_is_asked_for_measured_needs_when_they_let_a_release_in(self):
+        from unittest.mock import patch
+        with patch.object(m.os,"cpu_count",return_value=11):
+            release=self.memory_scene(21,[12]);self.peaks(chk=[9]*6);self.scheduler.profiles["engine-rel"]=[8*G]*6
+            self.scheduler.enter("rel",release,"compile_release","engine-rel","engine",timeout=5,hard_cap=12*G)
+            asked=[c for c in self.runner.calls if c["operation"]=="initialize"and"required_bytes"in c]
+            self.assertEqual(17*G,asked[-1]["required_bytes"])
+
     def test_release_admission_stops_checks_then_starts(self):
         from unittest.mock import patch
         with patch.object(m.os,"cpu_count",return_value=11):
@@ -243,6 +355,8 @@ class ResourceTests(unittest.TestCase):
             for key in ("estimate_bytes","available_bytes","reserve_bytes","sampled_at"):self.assertIn(key,trigger)
             self.assertEqual("admitted",self.scheduler.rows["rel"]["state"])
             self.assertEqual("preempting_checks",release["last_resource_wait"]["reason"])
+            self.assertEqual(12*G,trigger["need_bytes"])
+            self.assertEqual([{"job_id":"check-0","phase":"compile_test","need_bytes":10*G,"used_bytes":0}],trigger["running"])
 
     def test_a_release_starts_beside_a_check_when_memory_admits_both(self):
         from unittest.mock import patch

@@ -504,15 +504,23 @@ A release never waits for a check's memory (`preempt_checks`, 12-21 case: releas
 239 s for memory headroom, not a token, while check c2e49f62 compiled; its compile then ran 260 s).
 Memory admission (`can_admit`) needs the new phase's estimate plus the unused part of every active
 phase's estimate below the free memory less the reserve; a parked (frozen) phase still counts, so
-parking frees no admission room. So when a release phase waits for headroom alone (no component,
+parking frees no admission room. Estimates carry a margin and one outlier stays in them for 12 runs, so a Rust release
+beside a running check is judged by measured needs before any check is stopped (`Resources.release_room`, #422): each
+phase counts with the second largest of its last 12 measured peaks (`measured_need`; its estimate with fewer than 5),
+less what it already holds. If that fits, the release starts beside the check, and the slice check gets the same
+needs. Only while a check runs in a phase the controller can stop (`PARKABLE`: the compiles): outgrown, that check
+goes first, as below. Beside other check phases, and with every place taken, the estimates count. Checks themselves are still admitted by estimates.
+Case (12-24 12:50:16): 25.3 GB free, packaging booked at 10 GB (2 to 5.5 measured) and a check compile at 12.9 GB because
+of one 11.7 GB peak; that check lost its compile twice to one release. So when a release phase waits for headroom alone (no component,
 CPU-floor, disk or recovery wait), `Resources.preempt_victims` picks running check phases, youngest
-first, until their estimates cover the shortfall (none when stopping every check would still not make
-room, and never a release or another kind of job), and `Broker._preempt_checks` marks each check
+first, until their needs cover the shortfall (none when stopping every check would still not make
+room, never a release or another kind of job, and for the first 120 s of the wait, `SPARE_SECONDS`, or a quarter of a shorter phase timeout, never a check this
+same release stopped before; the pressure controller still may, when memory really runs low), and `Broker._preempt_checks` marks each check
 `preempt_requeue` and sets its stop event. Every stop records why (12-21: 9d24ed16 was stopped with no
 reason on record): `preemptions[].trigger` on the check's receipt and the `pre-empted` line in
 `broker-error.log` give the rule (`admission_headroom`, `slice_refused` or `pressure_controller` with
-cause `available_below_reserve` or `memory_pressure`), free memory, the reserve, the phase and its
-estimate or the memory pressure value, threshold and duration, and how long before acting it was sampled.
+cause `available_below_reserve` or `memory_pressure`), free memory, the reserve, the phase with its
+estimate and measured need, the need and use of every running phase (`running`), or the memory pressure value, threshold and duration, and how long before acting it was sampled.
 With `memory_pressure_headroom_factor` (0–8, default 0: memory pressure counts at any free memory, as
 before; 2 is proposed and is the user's decision) set, memory pressure counts only while free memory is under that many times the reserve (`Resources.pressure_counts`; 12-21
 sampling: PSI reached 8.7 % during release image builds with 21–23 GB free, and check 9d24ed16 lost
@@ -522,7 +530,9 @@ reserve, else once a minute; rotated at 2 MB). A pressure stop reads memory agai
 first reading is kept as `trigger.decided`) and is dropped, with a log line, when memory is no longer low.
 `_execute_check` then removes its containers, fenced phase rows and scratch, records `preemptions`, and puts it back as `queued, queued_check` with a fresh stop
 event; `_start_next` rebuilds it from its draft (`_restore_queued_check`, also used after a broker
-restart) and it starts when headroom allows. A test group queued without a task (the nightly opt-in
+restart) and it starts when headroom allows, but not before the release that stopped it has begun its effects, waits for
+the publication lock, or no longer runs (parked for its auditor, too; `_stopped_check_held`).
+What it had compiled is not kept: a stopped compiler can leave a half-written unit (`warm_trusted_failure`). A test group queued without a task (the nightly opt-in
 groups) has no draft: it is rebuilt on the current published release, its `inputs_sha256` updated
 to that source, and its per-run limit kept (`test_run_timeout`); a cancelled one stays cancelled. Its task gets one
 board note. A check and a release compile never contend for cargo locks: each phase has its own
@@ -534,7 +544,8 @@ with a memory cap used to be admitted at its whole cap (12 GiB for both the rele
 check's `compile_test`), so a release compile beside a check compile needed 24 GiB plus the 15 %
 reserve on a 31 GiB host, leaving about 2.3 GiB for everything else. Measured peaks are far lower
 (12-20 release compile 4.1–9.2 GiB, `compile_test` 6.2–7.1 GiB). `Resources.compiler_estimate`
-admits it at the largest of its profile's last 12 measured peaks times (1 + margin), never above the
+admits it, and since 12-24 image packaging on the disk cache too (#484: booked at its 10 GB cap before), at the
+largest of its profile's last 12 measured peaks times (1 + margin), never above the
 cap, and at the cap with fewer than 5 peaks or the margin 0. The container's `memory.max` stays at the
 cap, the protected slice check before admission still counts every phase's whole cap, and the memory
 controller still freezes and reclaims a compiler under pressure. If a compile then grows past its admitted estimate
@@ -550,7 +561,7 @@ phase's 12 GiB cap; two caps alone exceeded the 23.56 GB slice although both com
 When the slice still refuses a release phase, the youngest check compile is stopped and queued again,
 one per wait round; it gives its build slot and Rust check place back at that moment, so while it waits it
 counts toward neither `max_phases` nor `max_rust_checks`, and if it then ends unrun (superseded, cancelled,
-or its task changed) it leaves no place behind (#446, 12-23: three such checks filled the pool of 4 until a restart). A stopped check is credited with max(its estimate, its measured use), so a check
+or its task changed) it leaves no place behind (#446, 12-23: three such checks filled the pool of 4 until a restart). A stopped check is credited with max(its need or estimate, its measured use), so a check
 holding more than it was admitted at is stopped when that covers the shortfall. And a check's compile
 phase does not start on this server while a running release (not a merged build's waiting member)
 still has its release compile ahead of it (`Broker._release_compile_pending`, waiting reason

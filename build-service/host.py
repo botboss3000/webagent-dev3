@@ -4714,8 +4714,11 @@ def preempt_trigger_line(trigger):
     if trigger.get("cause"):
         parts.append(str(trigger["cause"]))
     if trigger.get("phase"):
-        parts.append("phase " + str(trigger["phase"]) + " needs " + gib("estimate_bytes"))
+        parts.append("phase " + str(trigger["phase"]) + " needs " + gib("need_bytes" if "need_bytes" in trigger else "estimate_bytes"))
     parts.append("available " + gib("available_bytes") + ", reserve " + gib("reserve_bytes"))
+    if trigger.get("running"):
+        parts.append("running phases may still take %.1f GiB" % (sum(max(0, r.get("need_bytes", 0) - r.get("used_bytes", 0))
+                                                                     for r in trigger["running"]) / 1024 ** 3))
     if trigger.get("psi_some_avg10") is not None:
         parts.append("memory pressure some avg10 %s%% (threshold %s%%) for %ss" % (
             trigger["psi_some_avg10"], trigger.get("psi_threshold_percent"), trigger.get("psi_seconds")))
@@ -5898,6 +5901,7 @@ class Broker:
         self.resources.release_priority=self.runner.executor.release_priority=self._release_priority
         self.resources.preempt_checks=self._preempt_checks
         self.resources.release_compile_pending=self._release_compile_pending
+        self.resources.stopped_checks=lambda release:{job["job_id"] for job in list(self.jobs.values()) if self._stopped_by(job)==release}
         self.runner.early_release_join=self._early_join
         self.package_cache=packaging_cache_module.PackagingCache(self,CONFIG,release.entries,context_digest)
         self.runner.package_cache=self.package_cache
@@ -9197,6 +9201,22 @@ class Broker:
         # It ends by the clock if its helper never resumes: the queue must look again then by itself.
         self._wake_queue_at(lapse)
         return state.get("task_id")
+    @staticmethod
+    def _stopped_by(job):
+        """The release that stopped this check last (#422), or None."""
+        rows=job.get("preemptions") if job.get("operation")=="check" else None
+        return rows[-1].get("by") if rows else None
+
+    def _stopped_check_held(self,job):
+        """Why a check stopped for a release stays queued, else None (#422): started again at once, the same release
+        stopped it a second time at its next big phase and the work was lost twice. It waits until that release has
+        begun its effects (every phase that needs much memory is over), waits for the publication lock, or
+        no longer runs (parked for its auditor, too)."""
+        release=self.jobs.get(self._stopped_by(job))
+        if release is None or release.get("status")!="running" or release.get("effects_started"):return None
+        if (release.get("publication_wait") or {}).get("state")=="waiting":return None
+        return "stopped for release %s (task %s) to free memory; starts by itself once that release switches or has ended"%(
+            release["job_id"][:8],release.get("task_id"))
     def _check_held(self,job):
         """Why a queued check must not start yet, else None. A pending install's hold, and (12-22) its drain too: a
         check started while the install waits for running work made it wait up to the helper's check bound again, so
@@ -9209,7 +9229,7 @@ class Broker:
         state=self._maintenance();drain=state.get("task_id")
         if state.get("drained")and drain and job.get("task_id")!=drain:
             return "held by the broker install of task "+str(drain)+": starts by itself once the install ends"
-        return None
+        return self._stopped_check_held(job)
     def _release_held(self,job,owners=None):
         """Why a queued release must not start yet, else None (12-21): a pending install's hold, or another task's broker
         install that is live and uncommitted - its own release publishes first (page and plugin releases too), while
