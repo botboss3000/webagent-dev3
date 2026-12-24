@@ -1,0 +1,30 @@
+{
+  "_instructions": "The actions a session row offers: menu.order is the right-click and long-press menu, swipe.order the buttons a left swipe shows on a touch screen (at most three fit). Ids and their member levels are in config/web/chat-controls.json (groups menu and swipe).",
+  "version": 1,
+  "components": {
+    "sessions": [
+      "menu",
+      "swipe"
+    ]
+  },
+  "common": {
+    "menu": {
+      "order": [
+        "pin",
+        "rename",
+        "flag",
+        "archive"
+      ]
+    },
+    "swipe": {
+      "order": [
+        "pin",
+        "rename",
+        "archive"
+      ]
+    }
+  },
+  "desktop": {},
+  "mobile": {},
+  "widget": {}
+}

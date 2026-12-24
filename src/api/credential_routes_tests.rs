@@ -429,10 +429,11 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         .iter()
         .filter(|route| !route.widget.is_empty())
         .collect();
-    // 34: a person answers their own "Send this issue report?" card in the widget too.
+    // 41: the chat actions a level may hold (user decision 2026-12-23), checked per level in
+    // embed::website_action. Before that 34: a person answers their own "Send this issue report?" card in the widget too.
     assert_eq!(
         allowed.len(),
-        34,
+        41,
         "a change to the widget allowlist needs a decision"
     );
     for route in allowed {
@@ -446,7 +447,8 @@ fn the_widget_allowlist_stays_inside_the_chat() {
                 || path == "/api/v3/wiki/articles/{slug}"
                 // Decided 2026-12-11: a widget visitor has their own Main Chat with the bound
                 // agent (embed::scope_request refuses any other agent).
-                || path == "/api/v3/models/agents/{id}/main-chat/open",
+                || path == "/api/v3/models/agents/{id}/main-chat/open"
+                || path == "/api/v3/models/agents/{id}/main-notes",
             "{path}"
         );
         for refused in [
@@ -454,10 +456,6 @@ fn the_widget_allowlist_stays_inside_the_chat() {
             "administrator",
             "settings",
             "abilities",
-            "compact",
-            "fork",
-            "undo",
-            "archive",
             "unarchive",
             "build-tasks",
             "builds",
@@ -484,7 +482,12 @@ fn the_widget_allowlist_stays_inside_the_chat() {
     assert!(!widget_may(&Method::POST, Some("/api/v3/feedback")));
     assert!(!widget_may(&Method::GET, None));
     assert!(widget_may(&Method::HEAD, Some("/api/v3/sessions")));
-    assert!(!widget_may(&Method::PATCH, Some("/api/v3/sessions/{id}")));
+    assert!(widget_may(&Method::PATCH, Some("/api/v3/sessions/{id}")));
+    assert!(!widget_may(&Method::DELETE, Some("/api/v3/sessions/{id}")));
+    assert!(!widget_may(
+        &Method::POST,
+        Some("/api/v3/models/agents/{id}/main-notes")
+    ));
     // The Chat options panel may change the conversation's mode and model, never read the
     // mode route itself (it reads them from controls) or change the agent's own model.
     assert!(widget_may(&Method::PUT, Some("/api/v3/sessions/{id}/mode")));

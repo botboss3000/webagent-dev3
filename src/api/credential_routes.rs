@@ -66,8 +66,8 @@ const fn public(path: &'static str) -> Route {
 /// The chat-widget allowlist comes first: what `web/embed/` and the chat panel it mounts call
 /// with the widget's bearer credential, nothing more. Never on it: administrator routes,
 /// settings, permissions, approval settings, account and billing, File Manager, terminal,
-/// Host Admin, builds, feedback (`POST /feedback` is for app sign-ins), abilities, compaction,
-/// fork, undo, archive, rename and delete, invitations and messaging routes. Changing the
+/// Host Admin, builds, feedback (`POST /feedback` is for app sign-ins), abilities, deleting
+/// chats, invitations and messaging routes. Changing the
 /// conversation's mode and model is allowed: their handlers accept only what the bound agent
 /// offers, and administrators cannot sign in to a widget. `embed::scope_request` then binds
 /// every session, run and approval to the widget's agent.
@@ -79,7 +79,16 @@ pub(crate) const ROUTES: &[Route] = &[
     // Conversation list search in the session dropdown.
     both("/api/v3/sessions/search", "GET"),
     // Open a conversation, follow it, and read its controls, usage and background state.
-    both("/api/v3/sessions/{id}", "GET"),
+    both("/api/v3/sessions/{id}", "GET PATCH"),
+    // Session and message actions, by the person's member level (`embed::website_action`, user
+    // decision 2026-12-23): the agent's design decides, on a website as in the app.
+    widget("/api/v3/sessions/{id}/archive", "POST"),
+    widget("/api/v3/sessions/{id}/undo", "POST"),
+    widget("/api/v3/sessions/{id}/fork", "POST"),
+    widget("/api/v3/sessions/{id}/compact", "POST"),
+    widget("/api/v3/sessions/{sid}/actions/{id}/resolve", "POST"),
+    both("/api/v3/sessions/{id}/tree", "GET"),
+    both("/api/v3/models/agents/{id}/main-notes", "GET"),
     both("/api/v3/sessions/{id}/events", "GET"),
     both("/api/v3/sessions/{id}/controls", "GET"),
     // The Chat options panel changes the conversation's mode and model (read from controls).
@@ -404,7 +413,6 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/models/agents/{id}"),
     read("/api/v3/models/agents/{id}/identity"),
     read("/api/v3/models/agents/{id}/main-chat"),
-    read("/api/v3/models/agents/{id}/main-notes"),
     read("/api/v3/models/agents/{id}/members"),
     none("/api/v3/models/agents/{id}/model-draft"),
     none("/api/v3/models/agents/{id}/model-draft/discard"),
@@ -456,10 +464,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/sessions/{id}/abilities/{ability_id}"),
     read("/api/v3/sessions/{id}/abilities"),
     read("/api/v3/sessions/{id}/activity"),
-    none("/api/v3/sessions/{id}/archive"),
     none("/api/v3/sessions/{id}/callback"),
-    none("/api/v3/sessions/{id}/compact"),
-    none("/api/v3/sessions/{id}/fork"),
     read("/api/v3/sessions/{id}/memories"),
     none("/api/v3/sessions/{id}/memories/{mid}"),
     read("/api/v3/sessions/{id}/messaging-routes"),
@@ -468,10 +473,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/sessions/{id}/source-review"),
     none("/api/v3/sessions/{id}/state-inspect"),
     none("/api/v3/sessions/{id}/unarchive"),
-    none("/api/v3/sessions/{id}/undo"),
     none("/api/v3/sessions/{id}/voice/reply"),
     none("/api/v3/sessions/{id}/audit-launches"),
-    none("/api/v3/sessions/{sid}/actions/{id}/resolve"),
     none("/api/v3/sessions/{sid}/administrator/artifacts/{id}"),
     none("/api/v3/sessions/{sid}/administrator/notices"),
     none("/api/v3/sessions/{sid}/administrator/notices/{id}/review"),
@@ -483,6 +486,7 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/sessions/{sid}/build-tasks/{task_id}"),
     none("/api/v3/sessions/{sid}/build-tasks/{task_id}/jobs/{job_id}/stop"),
     none("/api/v3/sessions/{sid}/invitations/{id}"),
+    none("/api/v3/sessions/{sid}/runs/{rid}/report"),
     none("/api/v3/sessions/{sid}/invitations"),
     read("/api/v3/sessions/{sid}/issues"),
     none("/api/v3/sessions/{sid}/join"),
@@ -499,7 +503,6 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/sessions/stats"),
     // The More shelf's sub-agent tree: the agent's browser may read it; the chat widget may
     // not (its credential sees no other session of the account).
-    read("/api/v3/sessions/{id}/tree"),
     none("/api/v3/settings"),
     none("/api/v3/status"),
     read("/api/v3/storage/cleanup-policy"),

@@ -381,6 +381,7 @@ POST /api/v3/sessions/{sid}/invitations
 POST /api/v3/sessions/{sid}/issue-reports/{id}
 POST /api/v3/sessions/{sid}/join
 POST /api/v3/sessions/{sid}/operator-replies
+POST /api/v3/sessions/{sid}/runs/{rid}/report
 POST /api/v3/sessions/{sid}/tasks
 POST /api/v3/sessions/{sid}/ui-preview
 POST /api/v3/storage/cleanup

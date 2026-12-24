@@ -117,6 +117,93 @@ async fn answer_allowed(app: &App, actor: &str, sid: &str) -> bool {
         .is_ok_and(|access| access.principal.role != webagent_access::Role::Guest)
 }
 
+/// Files one run as a bug from the chat's "Report an issue" button (docs/issue-reporting.md): its
+/// ids, status and public error text, never message text. The same error adds to its entry.
+/// Answers `{entry, created}`; a second press on the same run answers `already_sent`.
+pub(crate) async fn report_run(
+    app: &App,
+    identity: &Value,
+    sid: &str,
+    rid: &str,
+) -> Result<Value, ApiError> {
+    use issues::consent;
+    let actor = crate::shared_chat::actor(app).to_owned();
+    if !answer_allowed(app, &actor, sid).await {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Guests can't report issues.".into(),
+        ));
+    }
+    let run = app
+        .run_fields(rid)
+        .await
+        .ok()
+        .filter(|run| run["session_id"] == sid)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
+    let now = webagent_host_core::now() as i64;
+    let tracker = webagent_issue_reporting::Issues::open(&app.store.root).await?;
+    let limit = if crate::phase3_api::administrator(app, identity)
+        .await
+        .is_ok()
+    {
+        consent::DAILY_WRITES_ADMINISTRATOR
+    } else {
+        consent::DAILY_WRITES
+    };
+    if tracker
+        .writes_since(&actor, consent::day_start(now))
+        .await?
+        >= limit
+    {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            consent::limit_sentence(limit, now),
+        ));
+    }
+    let status = run["status"].as_str().unwrap_or("unknown");
+    let error = run["error"]
+        .as_str()
+        .filter(|error| !error.is_empty())
+        .map(webagent_engine::runtime::failure::public_error);
+    let agent = run["agent_id"].as_str().unwrap_or("shared_default");
+    let args = webagent_issue_reporting::WriteArgs {
+        action: "submit".into(),
+        kind: Some("bug".into()),
+        feature: Some("Chat".into()),
+        title: Some(match error {
+            Some(error) => format!(
+                "Reported run: {}",
+                error.chars().take(120).collect::<String>()
+            ),
+            None => format!("Reported run ({status}) {rid}"),
+        }),
+        symptom: Some(format!(
+            "A person reported this reply. Run status: {status}."
+        )),
+        evidence: Some(format!(
+            "agent {agent}, session {sid}, run {rid}, error: {}",
+            error.unwrap_or("none")
+        )),
+        error_signature: Some(error.map_or_else(|| format!("reported run {rid}"), Into::into)),
+        ..Default::default()
+    };
+    let item = format!("report:{rid}:{actor}");
+    let filed = tracker
+        .submit_sent(
+            &args,
+            sid,
+            &actor,
+            &serde_json::json!({"run_id": rid, "consent_item": item, "written_at": now}),
+        )
+        .await?;
+    // Other entries the tracker matched are for administrators.
+    let filed = filed.unwrap_or(Value::Null);
+    Ok(
+        serde_json::json!({"entry": filed["entry"], "created": filed["created"] == true,
+        "already_sent": filed["already_sent"] == true}),
+    )
+}
+
 /// The answer on a "Send this issue report?" card (docs/issue-reporting.md), for a chat whose
 /// access the caller already checked: `send` files the shown report under the person's account,
 /// `dont_send` drops it, `quiet` drops all of theirs in this chat and refuses later ones. Only

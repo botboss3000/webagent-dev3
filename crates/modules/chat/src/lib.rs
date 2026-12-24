@@ -4,6 +4,7 @@
 pub mod admission_metrics;
 pub mod agent_config;
 pub mod configuration;
+pub mod controls;
 pub mod followup;
 pub mod history;
 pub mod main_chat;

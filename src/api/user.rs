@@ -16,6 +16,7 @@ use axum::{
 use serde_json::Value;
 use std::collections::HashMap;
 use webagent_access_host_storage::AccessPolicyStore;
+use webagent_chat::controls::Action;
 use webagent_chat_host_storage::SharedChatStore;
 use webagent_notifications_host_storage::UserNotices;
 
@@ -66,6 +67,24 @@ fn guard_access(app: &App, write: bool, owner_only: bool) -> Result<(), crate::A
         ));
     }
     Ok(())
+}
+/// The control a handler needs, for the handlers wrapped by the macros below.
+fn handler_action(handler: &str) -> Option<Action> {
+    Some(match handler {
+        "undo_session_api" => Action::Undo,
+        "fork_session_api" => Action::Fork,
+        "chat_model_set" => Action::Model,
+        "upload_describe" => Action::Attach,
+        "voice_audio" => Action::Dictation,
+        _ => return None,
+    })
+}
+/// Refuses a handler whose control this chat's reader does not hold.
+async fn guard_control(app: &App, handler: &str) -> Result<(), crate::ApiError> {
+    match handler_action(handler) {
+        Some(action) => crate::chat_config::require(app, action).await,
+        None => Ok(()),
+    }
 }
 async fn run_app(app: App, run_id: &str) -> Result<App, crate::ApiError> {
     let actor = crate::shared_chat::actor(&app).to_owned();
@@ -142,6 +161,9 @@ macro_rules! path_arg {
             ) {
                 return error.into_response();
             }
+            if let Err(error) = guard_control(&app, stringify!($inner)).await {
+                return error.into_response();
+            }
             crate::$inner(State(app), Path(path)).await.into_response()
         }
     };
@@ -169,6 +191,9 @@ macro_rules! path_json {
                     | "fork_session_api"
             );
             if let Err(error) = guard_access(&app, true, owner_only) {
+                return error.into_response();
+            }
+            if let Err(error) = guard_control(&app, stringify!($inner)).await {
                 return error.into_response();
             }
             crate::$inner(State(app), Path(path), Json(body))
@@ -220,23 +245,34 @@ async fn session_statistics(
             .store
             .session_statistics_page(archived, args.offset.unwrap_or(0), limit)
             .await?;
-        let mut admitted = HashMap::new();
+        // Whether the caller is admitted to each agent, and whether costs show there.
+        let mut admitted: HashMap<String, (bool, bool)> = HashMap::new();
         let mut sessions = Vec::new();
-        for item in page {
+        for mut item in page {
             let agent = item["agent_id"].as_str().unwrap_or("shared_default");
-            let allowed = if let Some(allowed) = admitted.get(agent) {
-                *allowed
+            let (allowed, costs) = if let Some(known) = admitted.get(agent) {
+                *known
             } else {
-                let allowed = app
+                let access = app
                     .store
                     .live_access(app.store.current_user_id(), agent)
                     .await
-                    .map(|access| access.admitted())
-                    .unwrap_or(false);
-                admitted.insert(agent.to_owned(), allowed);
-                allowed
+                    .ok()
+                    .filter(|access| access.admitted());
+                let costs = match &access {
+                    Some(access) => crate::chat_config::chat(&app.store, agent)
+                        .await?
+                        .held(&webagent_chat::controls::Viewer::of(access))
+                        .allows(Action::Cost),
+                    None => false,
+                };
+                admitted.insert(agent.to_owned(), (access.is_some(), costs));
+                (access.is_some(), costs)
             };
             if allowed {
+                if !costs {
+                    item["usage"] = Value::Null;
+                }
                 sessions.push(item);
             }
         }
@@ -272,7 +308,16 @@ async fn session_search(
         Err(e) => e.into_response(),
     }
 }
-json_arg!(create_session => create_session);
+async fn create_session(Extension(app): Extension<App>, Json(mut body): Json<Value>) -> Response {
+    // Only the audit launcher names an auditor chat: it skips a person's mode and model limits.
+    if let Some(fields) = body.as_object_mut() {
+        fields.remove("audit_id");
+        fields.remove("audit_builder_session_id");
+    }
+    crate::create_session(State(app), Json(body))
+        .await
+        .into_response()
+}
 async fn direct_message(Extension(app): Extension<App>, Json(body): Json<Value>) -> Response {
     crate::api::direct_messages::send(State(app), Json(body))
         .await
@@ -308,6 +353,9 @@ async fn session_tree(
         Err(error) => return error.into_response(),
     };
     if let Err(error) = guard_access(&app, false, false) {
+        return error.into_response();
+    }
+    if let Err(error) = crate::chat_config::require(&app, Action::SubAgents).await {
         return error.into_response();
     }
     let embedded = identity
@@ -430,6 +478,9 @@ async fn tasks_read(Extension(app): Extension<App>, Path(sid): Path<String>) -> 
     if let Err(error) = guard_access(&app, false, false) {
         return error.into_response();
     }
+    if let Err(error) = crate::chat_config::require(&app, Action::Tasks).await {
+        return error.into_response();
+    }
     crate::api::task_list::read(&app, &sid)
         .await
         .into_response()
@@ -473,12 +524,33 @@ async fn issue_report_answer(
         Err(error) => error.into_response(),
     }
 }
+/// "Report an issue" on a message: files its run in one press.
+async fn run_report(
+    Extension(app): Extension<App>,
+    Extension(identity): Extension<Value>,
+    Path((sid, rid)): Path<(String, String)>,
+) -> Response {
+    let result: Result<Value, crate::ApiError> = async {
+        let app = session_app(app, &sid).await?;
+        guard_access(&app, false, false)?;
+        crate::chat_config::require(&app, Action::Report).await?;
+        crate::api::issues_admin::report_run(&app, &identity, &sid, &rid).await
+    }
+    .await;
+    match result {
+        Ok(answer) => Json(answer).into_response(),
+        Err(error) => error.into_response(),
+    }
+}
 async fn actions_read(Extension(app): Extension<App>, Path(sid): Path<String>) -> Response {
     let app = match session_app(app, &sid).await {
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
     if let Err(error) = guard_access(&app, false, false) {
+        return error.into_response();
+    }
+    if let Err(error) = crate::chat_config::require(&app, Action::Actions).await {
         return error.into_response();
     }
     match crate::actions::panel_list(&app.store, Some(&sid), None).await {
@@ -496,6 +568,9 @@ async fn actions_resolve(
         Err(error) => return error.into_response(),
     };
     if let Err(error) = guard_access(&app, true, true) {
+        return error.into_response();
+    }
+    if let Err(error) = crate::chat_config::require(&app, Action::Actions).await {
         return error.into_response();
     }
     resolved(
@@ -551,6 +626,9 @@ async fn tasks_write(
         Err(error) => return error.into_response(),
     };
     if let Err(error) = guard_access(&app, true, false) {
+        return error.into_response();
+    }
+    if let Err(error) = crate::chat_config::require(&app, Action::Tasks).await {
         return error.into_response();
     }
     crate::api::task_list::write(&app, &sid, &body)
@@ -708,6 +786,9 @@ async fn upload(
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
+    if let Err(error) = crate::chat_config::require(&app, Action::Attach).await {
+        return error.into_response();
+    }
     let body = match crate::api::uploads::request_body(&app, &sid, request).await {
         Ok(body) => body,
         Err(error) => return error.into_response(),
@@ -1045,8 +1126,14 @@ async fn user_status(
     if let Some(agent) = identity.as_ref().and_then(|v| v.0["_embed_agent"].as_str()) {
         runs.retain(|r| r["agent_id"].as_str().unwrap_or("shared_default") == agent);
     }
-    Ok(Json(serde_json::json!({"shutoff":app.shutoff().await?,
-        "runs":crate::public_runs(&app,runs).await?})))
+    let mut runs = crate::public_runs(&app, runs).await?;
+    // A list over every chat checks no level, so it carries no costs, models or context figures.
+    for run in &mut runs {
+        webagent_chat::controls::Held::default().strip_run(run);
+    }
+    Ok(Json(
+        serde_json::json!({"shutoff":app.shutoff().await?,"runs":runs}),
+    ))
 }
 
 /// The Plan panel's billing routes (Unix server builds; none elsewhere).
@@ -1107,6 +1194,7 @@ pub(crate) fn router() -> Router<App> {
             "/sessions/{sid}/issue-reports/{id}",
             post(issue_report_answer),
         )
+        .route("/sessions/{sid}/runs/{rid}/report", post(run_report))
         .route("/sessions/{sid}/actions", get(actions_read))
         .route(
             "/sessions/{sid}/actions/{id}/resolve",
@@ -1362,6 +1450,9 @@ async fn session_compact(
     };
     if let Err(e) = guard_access(&app, true, false) {
         return e.into_response();
+    }
+    if let Err(error) = crate::chat_config::require(&app, Action::Context).await {
+        return error.into_response();
     }
     crate::api::panel_answer::compact(app, sid, body)
         .await

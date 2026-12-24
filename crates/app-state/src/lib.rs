@@ -25,6 +25,9 @@ pub struct SessionAccess {
     pub session_id: String,
     pub agent_id: String,
     pub kind: AccessKind,
+    /// The acting person's member level on the agent, for the controls they hold.
+    #[serde(default)]
+    pub viewer: webagent_chat::controls::Viewer,
 }
 
 impl SessionAccess {

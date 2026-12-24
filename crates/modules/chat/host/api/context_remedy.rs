@@ -2,8 +2,8 @@
 //! compaction trigger of the model the run was on (its row on the agent's Model page) to the
 //! measured minimum. The failed run stays immutable; the decision is its own record, read back
 //! onto the run's notice when the session loads.
-use crate::model_selection::ModelSelectionStoreExt;
 use super::{bad, conflict, json, now, ApiError, App, Json, StatusCode, Value};
+use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessRepositoryStore;
 
@@ -98,8 +98,8 @@ pub(crate) async fn decorate(app: &App, messages: &mut [Value]) -> anyhow::Resul
 
 #[cfg(test)]
 mod tests {
-    use crate::model_selection::ModelSelectionStoreExt;
     use super::*;
+    use crate::model_selection::ModelSelectionStoreExt;
 
     /// A failed run of the conversation's agent carrying a proposed trigger raise.
     async fn failed_run(app: &App, sid: &str) -> (String, String) {
@@ -290,6 +290,7 @@ mod tests {
             session_id: sid.to_owned(),
             agent_id: "shared_default".into(),
             kind,
+            viewer: webagent_chat::controls::Viewer::level("operator"),
         });
         scoped
     }
@@ -304,8 +305,7 @@ mod tests {
         let (_agent, rid) = failed_run(&app, &sid).await;
         let chat_owner = account(&app, "remedy_chat_owner", false).await;
         let appointed = account(&app, "remedy_appointed", true).await;
-        let forbidden =
-            |result: &Answer| matches!(result, Err(ApiError(StatusCode::FORBIDDEN, _)));
+        let forbidden = |result: &Answer| matches!(result, Err(ApiError(StatusCode::FORBIDDEN, _)));
         let deny = || json!({"decision":"deny"});
         let owner_of_chat = as_caller(&app, &sid, &chat_owner, AccessKind::Owner);
         let refused = decide(owner_of_chat, sid.clone(), rid.clone(), deny()).await;
@@ -315,7 +315,9 @@ mod tests {
         assert!(forbidden(&refused), "an unrelated user");
         assert!(app.store.get(&decision_key(&rid)).await.unwrap().is_none());
         let admin = as_caller(&app, &sid, &appointed, AccessKind::Participant);
-        let answer = decide(admin, sid.clone(), rid.clone(), deny()).await.unwrap();
+        let answer = decide(admin, sid.clone(), rid.clone(), deny())
+            .await
+            .unwrap();
         assert_eq!(answer.0["decided_by"], appointed.as_str());
         // A second failed run with the same proposal, for the agent's owner (`admin`).
         let mut second = app.run(&rid).await.unwrap();

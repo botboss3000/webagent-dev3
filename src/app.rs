@@ -207,6 +207,18 @@ async fn run_diagnostics_api(
         return Err(ApiError(StatusCode::NOT_FOUND, "Run not found".into()));
     }
     let mut diagnostic = run_diagnostics(&run);
+    if !shared_chat::held(&app)
+        .await?
+        .allows(webagent_chat::controls::Action::Context)
+    {
+        for field in [
+            "context_summary",
+            "latest_context_assembly",
+            "last_successful_assembly",
+        ] {
+            diagnostic[field] = Value::Null;
+        }
+    }
     diagnostic["reasoning_cleanup_logical_bytes_removed"] =
         json!(app.store.reasoning_cleanup_total(&sid).await?);
     Ok(Json(diagnostic))

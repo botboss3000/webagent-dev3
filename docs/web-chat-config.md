@@ -226,6 +226,36 @@ CSS custom properties inherit, so one `ink` on the composer covers every child: 
 the buttons, the placeholder. A control that needs different text says so on itself — the
 send button on an accent fill declares its own `auto` — and nothing else repeats a colour.
 
+## Controls per member level
+
+`config/web/chat-controls.json` is the catalogue of every chat control, in six groups: `chat` (header,
+message box, Chat options), `mine` and `replies` (the buttons under a person's and the agent's messages
+and their More menus), `menu` and `swipe` (a session row) and `launcher`. For each setup (`full`,
+`standard`, `simple`) `who` names the lowest member level that has the control; `fixed` controls are
+always shown. An agent's own record is the chat-config document `controls`:
+`{setup, who: {"chat.mode": "member"}}` (`GET/PATCH/DELETE /api/v3/agents/{id}/chat-config/controls`).
+The rule is in `crates/modules/chat/src/controls.rs`.
+
+- A person holds a control when some layout places it and `who` names their level or one below it.
+  A control in no list is in the warehouse: nobody has it. A deleted level leaves it to operators.
+  App administrators count as operators and always read costs, model names and context figures.
+- **The server enforces it.** An action without its control answers 403: attach, dictation, mode, model,
+  compaction, undo, fork, tasks, recorded actions, Main Notes, sub-agent chats, issue reports. Costs,
+  model names and context figures are left out of that person's run rows, snapshot, usage and session
+  statistics. Pin, rename and archive are refused only on a website: the app's All sessions page
+  always offers them. A model or mode saved before its control was taken away stays stored but
+  does not apply to that person's messages. Sub-agent and auditor chats keep theirs.
+- Resolved files hold only what the reader has; `chat-shell.json` adds the list as `held`. The ETag
+  covers it. `GET /sessions?profile=` adds `row_controls` per agent, so each row follows its own agent.
+- A signed-out reader of the main agent or a share link gets that agent's look with a visitor's
+  controls. Private and unknown agents answer the same app values.
+- **Websites** follow the same rule: `website_actions` in the catalogue lets a website sign-in use the
+  session and message actions its level holds, on its own chats with that agent. It is `false` (all refused)
+  until the Chat designer can edit levels. Settings, builds and administrator sign-in stay refused.
+
+In progress (broker task `chat-controls-server` is step 1 of 4): every control is still open to every
+level; the Chat designer's warehouse and level picker come next.
+
 ## Merge rules
 
 | Rule | Meaning |

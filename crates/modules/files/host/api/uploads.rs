@@ -713,6 +713,7 @@ mod shared_upload_tests {
                 session_id: sid.into(),
                 agent_id: "shared_default".into(),
                 kind,
+                viewer: webagent_chat::controls::Viewer::level("operator"),
             });
             assert_eq!(
                 upload_content(State(other.clone()), Path((sid.into(), aid.clone())))

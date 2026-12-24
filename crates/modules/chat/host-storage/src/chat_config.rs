@@ -26,3 +26,10 @@ pub async fn effective_chat(
         &record(store, agent, "chat").await?["overlay"],
     ))
 }
+
+/// What decides one agent's chat: its look and arrangement, and the controls each level has.
+pub async fn chat(store: &StorageStore, agent: &str) -> Result<webagent_chat::controls::Chat> {
+    let view = store.for_agent(agent).await?;
+    let (web, controls) = overlays::read_chat(&view.agent_pool, &view, agent).await?;
+    webagent_chat::controls::Chat::load(agent, &web, &controls)
+}

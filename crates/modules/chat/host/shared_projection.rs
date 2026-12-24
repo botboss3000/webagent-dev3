@@ -66,7 +66,10 @@ pub(crate) async fn runs_with(
     rows: &mut [Value],
     deciders: &[Option<String>],
 ) -> Result<()> {
+    // The status list has no chat of its own and shows no figures: they are left out there.
+    let held = shared_chat::held(app).await?;
     for (index, row) in rows.iter_mut().enumerate() {
+        held.strip_run(row);
         let Some(id) = row["id"].as_str() else {
             continue;
         };

@@ -2,6 +2,7 @@
 use super::*;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::StoreRootExt;
+use webagent_chat::controls::Action;
 async fn choices(app: &App, sid: &str) -> Result<Value, ApiError> {
     let agent = session_agent_id(app, sid).await?;
     let catalog = app.store.agent_model_catalog(&agent).await?;
@@ -147,11 +148,39 @@ pub(crate) async fn chat_usage_get(State(app): State<App>, Path(sid): Path<Strin
     let latest=runs.first().map(|run|json!({"id":run["id"],"status":run["status"],"error":run["error"],"model":run["model"],
         "context_summary":run["context_summary"],"context_controls":run["context_controls"],"usage":run["usage"],"compactions":run["compactions"],
         "context_layout":layout,"limits":limits,"compact":compact}));
+    let held = crate::shared_chat::held(&app).await?;
+    let mut latest = json!(latest);
+    if latest.is_object() && !held.allows(Action::Context) {
+        latest["context_layout"] = Value::Null;
+        latest["compact"] = Value::Null;
+    }
+    // The owner's provider account is no business of a chat's visitors.
+    if latest.is_object() && !held.allows(Action::Cost) {
+        latest["limits"] = Value::Null;
+    }
+    let totals = if held.allows(Action::Cost) {
+        totals
+    } else {
+        Value::Null
+    };
     Ok(Json(json!({"usage":totals,"latest":latest})))
 }
 pub(crate) async fn chat_controls_get(State(app): State<App>, Path(sid): Path<String>) -> Api {
     let _guard = app.gate.lock().await;
-    Ok(Json(choices(&app, &sid).await?))
+    let mut shown = choices(&app, &sid).await?;
+    // Left out here only: saving a choice reads the whole list.
+    let held = crate::shared_chat::held(&app).await?;
+    if !held.allows(Action::Model) {
+        shown["models"] = json!([]);
+        shown["model"]["entry_id"] = Value::Null;
+        shown["model"]["effort"] = Value::Null;
+    }
+    if !held.allows(Action::Mode) {
+        shown["execution_modes"] = json!([]);
+    }
+    shown["composer"]["attachments"] = json!(held.allows(Action::Attach));
+    shown["composer"]["voice"] = json!(held.allows(Action::Dictation));
+    Ok(Json(shown))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -241,11 +270,16 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     let sid = run["session_id"]
         .as_str()
         .ok_or_else(|| anyhow!("Session missing"))?;
-    let saved = app
+    let mut saved = app
         .store
         .get(&format!("session_chat_controls:{sid}"))
         .await?
         .unwrap_or(json!({"entry_id":null,"revision":0}));
+    // Admitted for someone who may not choose a model: the chat's own pick does not apply.
+    if run["chat_model_fixed"] == true {
+        saved["entry_id"] = Value::Null;
+        saved["effort"] = Value::Null;
+    }
     let revision = saved["revision"]
         .as_u64()
         .ok_or_else(|| anyhow!("Invalid model revision"))?;

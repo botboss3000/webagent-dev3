@@ -114,7 +114,7 @@ fn look_digest() -> Option<String> {
             }
         }
     }
-    let digest = webagent_webapp::web_config::load_live().ok()?.digest;
+    let digest = webagent_chat::controls::look_digest().ok()?;
     if let Ok(mut memo) = MEMO.lock() {
         *memo = Some((std::time::Instant::now(), digest.clone()));
     }

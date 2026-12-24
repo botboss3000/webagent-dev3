@@ -28,7 +28,7 @@ pub(crate) async fn approval(
         if r["digest"] != digest(&body) {
             return Err(conflict("Identifier reused"));
         }
-        return Ok(Json(r["result"].clone()));
+        return shown(&app, r["result"].clone()).await;
     }
     let view = app
         .store
@@ -303,5 +303,11 @@ pub(crate) async fn approval(
             &result,
         )
         .await?;
-    Ok(Json(result))
+    shown(&app, result).await
+}
+/// The decided run as this reader may see it; the stored receipt keeps the whole row.
+async fn shown(app: &App, row: Value) -> Api {
+    let mut rows = vec![row];
+    crate::shared_projection::runs(app, &mut rows).await?;
+    Ok(Json(rows.remove(0)))
 }

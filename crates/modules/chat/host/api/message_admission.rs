@@ -16,6 +16,7 @@ use crate::EngineAppExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_app_models::ModelsAppExt;
+use webagent_chat::controls::{Action, Viewer};
 
 /// Fields only the server sets: a panel answer (`/components/{cid}/answer`) and a
 /// compaction-only run (`/compact` on an idle chat).
@@ -488,10 +489,24 @@ pub(crate) async fn resume_model_plans(
     }
     // The agent owner's models, whoever chats (`agent_rosters`).
     let catalog = app.store.agent_model_catalog(agent_id).await?;
-    let saved_model = app
+    let mut saved_model = app
         .store
         .get(&format!("session_chat_controls:{id}"))
         .await?;
+    let session = app
+        .store
+        .get(&key("session", id))
+        .await?
+        .unwrap_or_default();
+    let held = crate::chat_config::chat(&app.store, agent_id)
+        .await?
+        .held(&Viewer::of(&access));
+    if super::chat_sessions::persons_chat(&session) && !held.allows(Action::Model) {
+        if let Some(saved) = saved_model.as_mut() {
+            saved["entry_id"] = Value::Null;
+            saved["effort"] = Value::Null;
+        }
+    }
     let selected = saved_model
         .as_ref()
         .and_then(|saved| saved.get("entry_id"))
@@ -663,6 +678,21 @@ async fn prepare_message_inner_body(
     if !access.admitted() {
         return Err(ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()));
     }
+    let held = crate::chat_config::chat(&app.store, &agent_id)
+        .await?
+        .held(&Viewer::of(&access));
+    let listed = |field: &str| {
+        body.get(field)
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty())
+    };
+    if (listed("attachments") || listed("attachment_ids")) && !held.allows(Action::Attach) {
+        return Err(crate::chat_config::refused(Action::Attach));
+    }
+    if body.get("model_entry_id").is_some_and(|id| !id.is_null()) && !held.allows(Action::Model) {
+        return Err(crate::chat_config::refused(Action::Model));
+    }
+    let persons = super::chat_sessions::persons_chat(&session);
     crate::api::agent_members::enforce_turn_limits(
         app,
         crate::shared_chat::actor(app),
@@ -881,10 +911,16 @@ async fn prepare_message_inner_body(
     if body.get("model_role").is_some() && body["model_role"] != "standard" {
         return Err(bad("Chat supports only the Standard role"));
     }
-    let saved_model = app
+    let mut saved_model = app
         .store
         .get(&format!("session_chat_controls:{id}"))
         .await?;
+    // A pick saved before the Model control was taken away stays stored but does not apply.
+    let model_fixed = persons && !held.allows(Action::Model);
+    if let Some(saved) = saved_model.as_mut().filter(|_| model_fixed) {
+        saved["entry_id"] = Value::Null;
+        saved["effort"] = Value::Null;
+    }
     let selected = body.get("model_entry_id").or_else(|| {
         saved_model
             .as_ref()
@@ -894,7 +930,26 @@ async fn prepare_message_inner_body(
     // Without a composer pick, the chat's execution mode chooses the text model. A session
     // created by this same admission (a direct message, a delegation) has no readable mode
     // yet: it starts on the Text model and the first model call moves it to its mode's model.
+    let mut mode_reset = None;
     let mode = match app.engine().session_mode(&id).await {
+        // Someone without the Mode control works in the agent's default mode, so a mode left in
+        // the chat goes back to it with their message. Someone else in a shared chat works in
+        // the mode its owner left.
+        Ok(mode)
+            if persons
+                && crate::shared_chat::actor(app) == app.store.current_user_id()
+                && !held.allows(Action::Mode) =>
+        {
+            let default = super::chat_sessions::default_mode(app, &agent_id).await?["id"].clone();
+            if mode["execution_mode"] != default {
+                let revision = mode["revision"].as_u64().unwrap_or(0) + 1;
+                mode_reset = Some((
+                    key("session_mode", id),
+                    json!({"execution_mode":default,"revision":revision}),
+                ));
+            }
+            default
+        }
         Ok(mode) => mode["execution_mode"].clone(),
         Err(_) => Value::Null,
     };
@@ -1022,6 +1077,9 @@ async fn prepare_message_inner_body(
     let mut run = json!({"agent_id":agent_id,"selection_plan":plan,"failover_state":model_selection::FailoverState::default(),"instructions":instructions,"provider_selection":selection.value(),"id":run_id,"session_id":id,"status":"queued","phase":"model","context_hydration_pending":true,"input":input,"calls":[],"call_index":0,"loaded_abilities":[],"ability_catalog_version":app.abilities.version(),
         "turns":0,"attempt":0,"pending":null,"generation":"","uncertain":false,"error":null,"created_at":now(),"updated_at":now()});
     run["requester_user_id"] = json!(crate::shared_chat::actor(app));
+    if model_fixed {
+        run["chat_model_fixed"] = json!(true);
+    }
     // The sender's browser zone for this run only (the engine checks it and treats a bad one as
     // unknown); never written to an account.
     if let Some(zone) = body["time_zone"].as_str().filter(|zone| zone.len() <= 64) {
@@ -1106,6 +1164,7 @@ async fn prepare_message_inner_body(
         ));
         docs.push((format!("manager_review:{run_id}"), record));
         docs.push((format!("manager_pending:{id}"), json!({"id":run_id})));
+        docs.extend(mode_reset);
         docs.extend(stop_delivery);
         docs.extend(panel_doc);
         if panel_notes.is_some() {
@@ -1125,6 +1184,7 @@ async fn prepare_message_inner_body(
         json!(prepared.metadata),
     ));
     docs.push((key("run", &run_id), run));
+    docs.extend(mode_reset);
     docs.extend(stop_delivery);
     docs.extend(panel_doc);
     if panel_notes.is_some() {

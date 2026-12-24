@@ -1,0 +1,517 @@
+{
+  "_instructions": "Chat controls and who has them (docs/web-chat-config.md, Controls per member level). controls: every control by group (chat: header, message box and Chat options; mine and replies: the buttons under a person's and the agent's messages and their More menus; menu and swipe: a session row; launcher: the website launcher). who names the lowest member level that has the control in each setup; fixed controls are always shown. An agent stores its setup and its own changes; agent_setups names the app's choice for one agent. A control placed in no list is in the warehouse: nobody has it. The server refuses what a level does not have. website_actions lets a website sign-in use the session and message actions its level shows; false refuses them all.",
+  "version": 1,
+  "default_setup": "standard",
+  "agent_setups": {
+    "shared_default": "full"
+  },
+  "website_actions": false,
+  "setups": {
+    "full": {
+      "title": "Everything",
+      "description": "Operators and Members get every control. Visitors get the Standard visitor controls."
+    },
+    "standard": {
+      "title": "Standard",
+      "description": "Operators see costs and internals, Members the everyday controls, Visitors a basic chat."
+    },
+    "simple": {
+      "title": "Simple website chatbot",
+      "description": "Members and Visitors get the message box, Send, Stop, Copy and New session."
+    }
+  },
+  "controls": {
+    "chat": {
+      "input": {
+        "title": "Message field",
+        "fixed": true
+      },
+      "send": {
+        "title": "Send",
+        "fixed": true
+      },
+      "stop": {
+        "title": "Stop",
+        "fixed": true
+      },
+      "run-activity": {
+        "title": "Progress and suggestions",
+        "fixed": true
+      },
+      "progress": {
+        "title": "Progress note",
+        "fixed": true
+      },
+      "chat-options": {
+        "title": "Chat options",
+        "fixed": true
+      },
+      "sidebar": {
+        "title": "App sidebar",
+        "fixed": true
+      },
+      "window-grip": {
+        "title": "Move window",
+        "fixed": true
+      },
+      "window-minimize": {
+        "title": "Minimize window",
+        "fixed": true
+      },
+      "window-close": {
+        "title": "Close window",
+        "fixed": true
+      },
+      "window-dock": {
+        "title": "Dock window",
+        "fixed": true
+      },
+      "chat-configurator": {
+        "title": "Chat designer link",
+        "fixed": true
+      },
+      "session-title": {
+        "title": "Session title",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "session-shelf": {
+        "title": "Session list",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "agent-name": {
+        "title": "Agent name",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "agent-avatar": {
+        "title": "Agent avatar",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "attach": {
+        "title": "Attach files",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "mic": {
+        "title": "Dictation",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "mode": {
+        "title": "Mode",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "models": {
+        "title": "Model",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "context-summary": {
+        "title": "Context",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "tasks": {
+        "title": "Tasks",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "artifacts": {
+        "title": "Artifacts",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "actions": {
+        "title": "Recorded actions",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "main-notes": {
+        "title": "Main Notes",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "sub-agents": {
+        "title": "Sub-agents",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "builds": {
+        "title": "Builds",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "issues": {
+        "title": "Issues",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      }
+    },
+    "mine": {
+      "time": {
+        "title": "Time",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "full_view": {
+        "title": "Full view",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "copy": {
+        "title": "Copy",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "collapse": {
+        "title": "Collapse",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "undo": {
+        "title": "Undo",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "context": {
+        "title": "Context",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "cost": {
+        "title": "Cost",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "model": {
+        "title": "Model name",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "message_id": {
+        "title": "Message ID",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "report": {
+        "title": "Report an issue",
+        "who": {
+          "full": "operator",
+          "standard": "operator",
+          "simple": "operator"
+        }
+      },
+      "more": {
+        "title": "More",
+        "fixed": true
+      }
+    },
+    "replies": {
+      "time": {
+        "title": "Time",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "full_view": {
+        "title": "Full view",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "copy": {
+        "title": "Copy",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "collapse": {
+        "title": "Collapse",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "fork": {
+        "title": "Fork",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "context": {
+        "title": "Context",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "cost": {
+        "title": "Cost",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "model": {
+        "title": "Model name",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "message_id": {
+        "title": "Message ID",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "refresh": {
+        "title": "Refresh message",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "report": {
+        "title": "Report an issue",
+        "who": {
+          "full": "operator",
+          "standard": "operator",
+          "simple": "operator"
+        }
+      },
+      "more": {
+        "title": "More",
+        "fixed": true
+      }
+    },
+    "menu": {
+      "pin": {
+        "title": "Pin",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "rename": {
+        "title": "Rename",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "archive": {
+        "title": "Archive",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "flag": {
+        "title": "Mark dismissed",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "refresh": {
+        "title": "Refresh session",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "widget": {
+        "title": "Open in widget",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "copy_agent_id": {
+        "title": "Copy agent ID",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "copy_session_id": {
+        "title": "Copy session ID",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      }
+    },
+    "swipe": {
+      "pin": {
+        "title": "Pin",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "rename": {
+        "title": "Rename",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "archive": {
+        "title": "Archive",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      }
+    },
+    "launcher": {
+      "sessions": {
+        "title": "Show sessions",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "new_session": {
+        "title": "New session",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "element_pickup": {
+        "title": "Point at an element",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "open_all": {
+        "title": "Open all",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
+      "close_all": {
+        "title": "Close all",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      }
+    }
+  }
+}

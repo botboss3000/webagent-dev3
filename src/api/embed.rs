@@ -22,6 +22,7 @@ use webagent_accounts_host::AccountsStore;
 pub(crate) use webagent_app_access::guest_rules::{
     agent_owner_tier, forget_visitor, guest_retention_days, guest_target,
 };
+use webagent_chat::controls::{Action, Viewer};
 use webagent_chat_host_storage::SharedChatStore;
 use webagent_notifications_host_storage::UserNotices;
 #[derive(Deserialize, Serialize, Default)]
@@ -540,45 +541,32 @@ pub(super) async fn config_put(
     Ok(Json(value))
 }
 /// The chat files the embed iframe mounts with the `widget` profile.
-const WIDGET_CHAT_FILES: [&str; 6] = [
+const WIDGET_CHAT_FILES: [&str; 7] = [
     "chat-footer.json",
     "chat-header.json",
     "chat-messages.json",
     "chat-scroll.json",
     "chat-session.json",
+    "chat-sessions.json",
     "chat-shell.json",
 ];
-/// `chat-widget.json` and each chat file for the `widget` profile, resolved for `agent`: the app's
-/// own files, then the agent's saved `web` overlay (an overlay the files no longer accept is
-/// ignored, as in the signed-in route). The visitor has no sign-in cookie, so the descriptor
-/// carries these instead of the iframe asking `/config/web/chat/<file>?agent=`.
-async fn widget_files(app: &App, agent: &str) -> std::result::Result<(Value, Value), ApiError> {
-    use webagent_chat::agent_config as overlays;
-    use webagent_webapp::web_config;
-    let loaded = web_config::load_live()?;
-    let scoped = admin_agent_view(app, agent).await?;
-    let stored = overlays::read(
-        &scoped.store.agent_pool,
-        &scoped.store,
-        agent,
-        overlays::WEB_DOCUMENT,
-    )
-    .await?;
-    let overlay = if web_config::check(&loaded.base, &stored["overlay"]).is_ok() {
-        stored["overlay"].clone()
-    } else {
-        json!({})
-    };
-    let resolve = |file: &str| -> std::result::Result<Option<Value>, ApiError> {
-        let resolved = web_config::resolve_file(&loaded.base, file, "widget", &overlay)
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        Ok(resolved.map(|found| found.document))
-    };
-    let widget = resolve("chat-widget.json")?.unwrap_or_else(|| json!({}));
+/// `chat-widget.json` and each chat file for the `widget` profile, resolved for `agent` and
+/// holding only the controls `viewer` has there. The visitor has no sign-in cookie, so the
+/// descriptor carries these instead of the iframe asking `/config/web/chat/<file>?agent=`.
+async fn widget_files(
+    app: &App,
+    agent: &str,
+    viewer: &Viewer,
+) -> std::result::Result<(Value, Value), ApiError> {
+    let chat = crate::chat_config::chat(&app.store, agent).await?;
+    let held = chat.held(viewer);
+    let widget = chat
+        .file("chat-widget.json", "widget", &held)?
+        .map_or_else(|| json!({}), |found| found.document);
     let mut files = serde_json::Map::new();
     for file in WIDGET_CHAT_FILES {
-        if let Some(document) = resolve(file)? {
-            files.insert(file.to_owned(), document);
+        if let Some(found) = chat.file(file, "widget", &held)? {
+            files.insert(file.to_owned(), found.document);
         }
     }
     Ok((widget, Value::Object(files)))
@@ -614,7 +602,7 @@ pub(super) async fn descriptor(
     // The public descriptor deliberately exposes only what the widget draws: its own profile of
     // chat-widget.json and of each chat file, resolved for this agent. No chat_common, so server
     // behaviour such as the execution mode never reaches an anonymous visitor.
-    let (widget, web_chat) = widget_files(&app, &id).await?;
+    let (widget, web_chat) = widget_files(&app, &id, &Viewer::visitor()).await?;
     // The page events this widget turns into suggestions (public by design: no secrets). On the
     // app's own pages the rules would watch the person's other chats and pages, so there they
     // come only from agents an administrator owns (PERSONAL-REACH, docs/widget-triggers.md).
@@ -915,8 +903,15 @@ async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
     value["credential_key"] = json!(credential_key);
     app.store.put(&credential_key, &value).await?;
     let resume = keep_resume(app, doc, &value).await?;
+    // The descriptor drew a visitor's chat; anyone above that gets their own level's files.
+    let viewer = Viewer::of(&access);
+    let web_chat = if viewer.is_visitor() {
+        Value::Null
+    } else {
+        widget_files(app, agent, &viewer).await?.1
+    };
     Ok(Json(
-        json!({"token":token,"credential_id":id,"expires_at":expires,"resume_token":resume.0,"resume_expires_at":resume.1,"user":{"user_id":user,"user":account["username"],"role":account["role"],"is_guest":principal.role==access::Role::Guest}}),
+        json!({"web_chat":web_chat,"token":token,"credential_id":id,"expires_at":expires,"resume_token":resume.0,"resume_expires_at":resume.1,"user":{"user_id":user,"user":account["username"],"role":account["role"],"is_guest":principal.role==access::Role::Guest}}),
     ))
 }
 /// Live credentials one resume token keeps: one per open tab or page load within the hour;
@@ -1377,6 +1372,63 @@ async fn bound_run_session(
     }
     Ok(None)
 }
+/// Refuses a session or message action on a website unless the app allows them there
+/// (`website_actions` in the control catalogue) and the person's level holds a control for each.
+async fn website_allows(
+    app: &App,
+    agent: &str,
+    viewer: &Viewer,
+    actions: &[Action],
+) -> std::result::Result<(), ApiError> {
+    let chat = crate::chat_config::chat(&app.store, agent).await?;
+    if !chat.catalogue.website_actions {
+        return Err(route_refused());
+    }
+    let held = chat.held(viewer);
+    match actions.iter().find(|action| !held.allows(**action)) {
+        Some(action) => Err(crate::chat_config::refused(*action)),
+        None => Ok(()),
+    }
+}
+/// The chat actions a website sign-in was once refused outright, checked against the person's
+/// level before the ordinary route runs its own ownership checks.
+async fn website_action(
+    app: &App,
+    request: &mut Request,
+    parts: &[&str],
+    access: &crate::shared_chat::SessionAccess,
+) -> std::result::Result<(), ApiError> {
+    let actions = match (request.method().as_str(), &parts[2..]) {
+        ("POST", ["archive"]) => vec![Action::Archive],
+        ("POST", ["undo"]) => vec![Action::Undo],
+        ("POST", ["fork"]) => vec![Action::Fork],
+        ("POST", ["compact"]) => vec![Action::Context],
+        ("POST", ["actions", _, "resolve"]) => vec![Action::Actions],
+        ("GET", ["tree"]) => vec![Action::SubAgents],
+        ("PATCH", []) => {
+            let bytes = axum::body::to_bytes(std::mem::take(request.body_mut()), 64 * 1024)
+                .await
+                .map_err(|_| bad("Invalid session change"))?;
+            let change: Value =
+                serde_json::from_slice(&bytes).map_err(|_| bad("Invalid session change"))?;
+            if !change.is_object() {
+                return Err(bad("Invalid session change"));
+            }
+            *request.body_mut() = axum::body::Body::from(bytes);
+            [
+                ("title", Action::Rename),
+                ("pinned", Action::Pin),
+                ("flag_dismissed", Action::Dismiss),
+            ]
+            .into_iter()
+            .filter(|(field, _)| !change[*field].is_null())
+            .map(|(_, action)| action)
+            .collect()
+        }
+        _ => return Ok(()),
+    };
+    website_allows(app, &access.agent_id, &access.viewer, &actions).await
+}
 async fn scope_request(
     app: &App,
     doc: &Value,
@@ -1397,6 +1449,7 @@ async fn scope_request(
     // The visitor's own Main Chat, with the bound agent only.
     if path.starts_with("/models/agents/")
         && path != format!("/models/agents/{agent}/main-chat/open")
+        && path != format!("/models/agents/{agent}/main-notes")
     {
         return Err(denied());
     }
@@ -1424,6 +1477,10 @@ async fn scope_request(
         if access.agent_id != agent {
             return Err(denied());
         }
+        website_action(app, request, &parts, &access).await?;
+    } else if path.ends_with("/main-notes") {
+        let live = app.store.live_access(actor, agent).await?;
+        website_allows(app, agent, &Viewer::of(&live), &[Action::MainNotes]).await?;
     }
     if path == "/sessions" && request.method() == axum::http::Method::POST {
         let body = std::mem::take(request.body_mut());
@@ -3518,9 +3575,10 @@ mod shared_scope_tests {
                     .map(move |method| (method.to_owned(), concrete(route.path)))
             })
             .collect();
-        // 38: a signed-in person answers their own issue report card in the widget; the handler
-        // refuses guests.
-        assert_eq!(listed.len(), 38);
+        // 46: the chat actions a member level may hold (user decision 2026-12-23), checked per
+        // level in `website_action`. Before them 38: a signed-in person answers their own issue
+        // report card in the widget; the handler refuses guests.
+        assert_eq!(listed.len(), 46);
         // The widget opens its visitor's Main Chat with its own agent only.
         assert_eq!(
             call("POST", "/api/v3/models/agents/other-agent/main-chat/open")

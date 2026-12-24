@@ -5,6 +5,7 @@ use crate::store::session::FollowupQueueStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_chat::controls::Action;
 use webagent_chat_host_storage::{
     held_notices, ArtifactStore, HeldNotices, SessionSearch, SharedChatStore, TaskListStore,
 };
@@ -74,6 +75,37 @@ pub(crate) struct SessionListArgs {
     pub offset: Option<usize>,
     /// Only this agent's sessions.
     pub agent: Option<String>,
+    /// The layout drawing the list: adds each listed agent's session menu and swipe buttons.
+    pub profile: Option<String>,
+}
+/// The session menu and swipe buttons of every agent in `list`, as `actor`'s level there has
+/// them: `{agent: {menu: [...], swipe: [...]}}`. Someone in a shared chat who is not a member of
+/// its agent is a visitor there.
+pub(crate) async fn row_controls(
+    app: &App,
+    actor: &str,
+    list: &[Value],
+    profile: &str,
+) -> std::result::Result<Value, ApiError> {
+    use webagent_chat::controls::Viewer;
+    if !webagent_webapp::web_config::PROFILES.contains(&profile) {
+        return Err(bad("profile must be desktop, mobile or widget"));
+    }
+    let agents: std::collections::BTreeSet<&str> = list
+        .iter()
+        .map(|row| row["agent_id"].as_str().unwrap_or("shared_default"))
+        .collect();
+    let mut found = serde_json::Map::new();
+    for agent in agents {
+        let viewer = match app.store.live_access(actor, agent).await {
+            Ok(access) if access.admitted() => Viewer::of(&access),
+            _ => Viewer::visitor(),
+        };
+        let chat = crate::chat_config::chat(&app.store, agent).await?;
+        let held = chat.held(&viewer);
+        found.insert(agent.to_owned(), chat.row_controls(profile, &held)?);
+    }
+    Ok(Value::Object(found))
 }
 /// The session list (the chat's session shelf, the widget): Main Chat, pins, then the most
 /// recently active, whole or one page at a time, optionally for one agent.
@@ -199,9 +231,12 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
     let next_offset = (end < list.len()).then_some(end);
     let mut list: Vec<Value> = list.into_iter().take(end).skip(offset).collect();
     add_live_runs(&app, &mut list).await?;
-    Ok(Json(
-        json!({"sessions":list,"next_offset":next_offset,"flags":flag_catalog(),"server_time":now()}),
-    ))
+    let mut page = json!({"next_offset":next_offset,"flags":flag_catalog(),"server_time":now()});
+    if let Some(profile) = args.profile.as_deref() {
+        page["row_controls"] = row_controls(&app, actor, &list, profile).await?;
+    }
+    page["sessions"] = json!(list);
+    Ok(Json(page))
 }
 /// Give each row whose newest run is live that run's start time and latest activity
 /// counts, for the row's bottom line. Shared rows are skipped.
@@ -478,17 +513,7 @@ pub(crate) async fn prepare_session_id(
         }
     }
     let result = json!({"id":id,"agent_id":agent_id,"title":title});
-    let mode = {
-        let config = crate::agents_api::modes_config(&app.store, agent_id).await?;
-        let chat = crate::chat_config::preferences(app, agent_id).await?;
-        let default = chat
-            .default_mode
-            .as_deref()
-            .unwrap_or(config["default_execution_mode"].as_str().unwrap());
-        let entry = webagent_agents::modes::resolve(&config, default)
-            .map_err(|_| bad("Unknown chat default execution mode"))?;
-        json!({"execution_mode":entry["id"],"revision":0})
-    };
+    let mode = json!({"execution_mode":default_mode(app, agent_id).await?["id"],"revision":0});
     Ok(PreparedSession {
         docs: vec![
             (key("session", &id), value.clone()),
@@ -713,6 +738,7 @@ pub(crate) async fn snapshot_query(
         None => app.store.chat_snapshot(&id).await?,
     };
     let agent_operator = public_messages(&app, &_session, &mut messages).await?;
+    let held = crate::shared_chat::held(&app).await?;
     let usage = crate::usage::public(
         &app.store
             .get(&format!("session_usage:{id}"))
@@ -740,6 +766,12 @@ pub(crate) async fn snapshot_query(
         None if !requests.items.is_empty() => Some(json!({"revision":0,"list":null,
             "requests":crate::api::task_list::request_view(&requests)})),
         None => None,
+    };
+    let task_list = task_list.filter(|_| held.allows(Action::Tasks));
+    let usage = if held.allows(Action::Cost) {
+        usage
+    } else {
+        Value::Null
     };
     let component_revision = app.store.base_component_revision(&id).await?;
     let app_view = tools::core_app_control::projection(&app, &id).await?;
@@ -1039,17 +1071,54 @@ pub(crate) async fn session_visit(State(app): State<App>, Path(id): Path<String>
     }
     Ok(Json(json!({"recorded":followed})))
 }
+/// The execution mode a new chat with this agent starts in.
+pub(crate) async fn default_mode(
+    app: &App,
+    agent_id: &str,
+) -> std::result::Result<Value, ApiError> {
+    let config = crate::agents_api::modes_config(&app.store, agent_id).await?;
+    let chat = crate::chat_config::preferences(app, agent_id).await?;
+    let default = chat
+        .default_mode
+        .as_deref()
+        .or_else(|| config["default_execution_mode"].as_str())
+        .unwrap_or_default();
+    webagent_agents::modes::resolve(&config, default)
+        .map(|entry| json!({"id": entry["id"]}))
+        .map_err(|_| bad("Unknown chat default execution mode"))
+}
+/// Whether a person drives this chat. A sub-agent's or an auditor's model and mode were chosen by
+/// the agent or the broker, so a person's controls say nothing about them.
+pub(crate) fn persons_chat(session: &Value) -> bool {
+    session["parent_session_id"]
+        .as_str()
+        .is_none_or(str::is_empty)
+        && !session["audit_id"].is_string()
+        && !session["audit_builder_session_id"].is_string()
+}
 pub(crate) async fn session_mode_get(State(app): State<App>, Path(id): Path<String>) -> Api {
     if app.store.get(&key("session", &id)).await?.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
     }
-    Ok(Json(session_mode(&app, &id).await?))
+    let mode = session_mode(&app, &id).await?;
+    // The mode's own instructions are for people who may choose it.
+    if !crate::shared_chat::held(&app).await?.allows(Action::Mode) {
+        return Ok(Json(
+            json!({"execution_mode":mode["execution_mode"],"revision":mode["revision"]}),
+        ));
+    }
+    Ok(Json(mode))
 }
 pub(crate) async fn session_mode_set(
     State(app): State<App>,
     Path(id): Path<String>,
     Json(body): Json<SessionModeBody>,
 ) -> Api {
+    // A person's own change, in any chat; the check below covers the agent's tool.
+    let agent = session_agent_id(&app, &id).await?;
+    if json!(body.mode) != default_mode(&app, &agent).await?["id"] {
+        crate::chat_config::require(&app, Action::Mode).await?;
+    }
     change_session_mode_authorized(
         &app,
         &id,
@@ -1093,6 +1162,21 @@ async fn change_session_mode_authorized(
     let config = crate::agents_api::modes_config(&app.store, &agent).await?;
     let named = webagent_agents::modes::resolve(&config, mode)
         .map_err(|_| bad("Unknown execution mode"))?;
+    // Without the Mode control only the agent's own default is left, whoever asks: the person,
+    // or the agent's tool on their approval. Sub-agent and audit chats are the agent's.
+    let session = app
+        .store
+        .get(&key("session", id))
+        .await?
+        .unwrap_or_default();
+    if persons_chat(&session)
+        && named["id"] != default_mode(app, &agent).await?["id"]
+        && !crate::chat_config::held_by(app, id, &agent)
+            .await?
+            .allows(Action::Mode)
+    {
+        return Err(crate::chat_config::refused(Action::Mode));
+    }
     // Entering Auto skips approvals, so it crosses a human checkpoint unless the
     // agent's effective chat-preferences.json waives the browser confirmation. Revision fencing
     // and model-call authorization remain mandatory.
@@ -1405,6 +1489,7 @@ mod session_list_page_tests {
                     limit,
                     offset,
                     agent: agent.map(str::to_owned),
+                    profile: None,
                 }),
             )
         };
@@ -2058,6 +2143,7 @@ mod session_visit_tests {
             session_id: sid.to_owned(),
             agent_id: "shared_default".into(),
             kind,
+            viewer: webagent_chat::controls::Viewer::level("operator"),
         });
         scoped
     }

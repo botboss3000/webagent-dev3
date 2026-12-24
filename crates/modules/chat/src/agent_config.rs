@@ -1,6 +1,7 @@
 //! Per-agent sparse overlays of `config/chat/chat-preferences.json` (`chat`: execution-mode preferences
 //! and attachment limits), the web chat appearance overlay (`web`, validated and resolved
-//! by the webapp module's `web_config`) and the model backup policy (`model_backup`, owned by
+//! by the webapp module's `web_config`), the controls each member level has (`controls`, see
+//! [`crate::controls`]) and the model backup policy (`model_backup`, owned by
 //! the models module), stored encrypted in that agent's database. The base JSON stays
 //! authoritative: overlays merge over it, attachment limits only tighten, and an overlay that no
 //! longer validates against the current base is ignored at read time instead of failing reads.
@@ -55,7 +56,11 @@ const LIMITS: [&str; 2] = ["max_file_size_mb", "max_per_message"];
 pub fn known_document(document: &str) -> bool {
     matches!(
         document,
-        "chat" | WEB_DOCUMENT | WELCOME_DOCUMENT | webagent_models::backup_policy::DOCUMENT
+        "chat"
+            | WEB_DOCUMENT
+            | WELCOME_DOCUMENT
+            | crate::controls::DOCUMENT
+            | webagent_models::backup_policy::DOCUMENT
     )
 }
 
@@ -155,6 +160,7 @@ pub fn validate(document: &str, base: &Value, overlay: &Value) -> Result<(), Str
                 .map_err(|error| error.to_string())
         }
         WELCOME_DOCUMENT => validate_welcome(overlay),
+        crate::controls::DOCUMENT => crate::controls::validate(base, overlay),
         _ => Err("Unknown chat configuration document".into()),
     }
 }
@@ -287,6 +293,35 @@ pub async fn read<C: RecordCodec>(
         .map(|raw| codec.unseal(&raw))
         .transpose()?
         .unwrap_or_else(empty))
+}
+
+/// The `web` and `controls` records of one agent, read by one statement: together they decide what
+/// its chat shows and allows.
+pub async fn read_chat<C: RecordCodec>(
+    pool: &SqlitePool,
+    codec: &C,
+    agent_id: &str,
+) -> anyhow::Result<(Value, Value)> {
+    let (web, controls) = (
+        key(agent_id, WEB_DOCUMENT),
+        key(agent_id, crate::controls::DOCUMENT),
+    );
+    let rows: Vec<(String, Vec<u8>)> =
+        sqlx::query_as("SELECT key,value FROM docs WHERE key IN (?,?)")
+            .bind(&web)
+            .bind(&controls)
+            .fetch_all(pool)
+            .await?;
+    let (mut found_web, mut found_controls) = (empty(), empty());
+    for (name, raw) in rows {
+        let record = codec.unseal(&raw)?;
+        if name == web {
+            found_web = record;
+        } else {
+            found_controls = record;
+        }
+    }
+    Ok((found_web, found_controls))
 }
 
 /// Revision-fenced merge patch or reset in one agent-pool transaction. The empty UPDATE takes

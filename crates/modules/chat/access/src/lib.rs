@@ -94,6 +94,16 @@ pub async fn live_access(
     Ok(access)
 }
 
+/// The controls this chat's reader holds. Without an access record the caller is not a person's
+/// request to a chat (the loop, a handler called directly), as for the chat's access guard.
+pub async fn held(app: &App) -> Result<webagent_chat::controls::Held> {
+    let Some(access) = app.chat_access.as_ref() else {
+        return Ok(webagent_chat::controls::Held::everything());
+    };
+    let chat = webagent_chat_host_storage::chat_config::chat(&app.store, &access.agent_id).await?;
+    Ok(chat.held(&access.viewer))
+}
+
 pub async fn scope_lifecycle(app: App, sid: &str) -> Result<App> {
     scope_lifecycle_receipt(app, sid, false).await
 }
@@ -232,6 +242,7 @@ async fn resolve_store_internal(
         session_id: sid.into(),
         agent_id: agent.into(),
         kind,
+        viewer: webagent_chat::controls::Viewer::of(&live),
     })
 }
 pub async fn resolve_store(store: &Store, sid: &str, user: &str) -> Result<SessionAccess> {

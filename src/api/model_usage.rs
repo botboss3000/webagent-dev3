@@ -108,11 +108,17 @@ async fn collect(
             }
             if let Some(user) = user {
                 if !admitted.contains_key(agent_id) {
-                    let allowed = store
-                        .live_access(user, agent_id)
-                        .await
-                        .map(|a| a.admitted())
-                        .unwrap_or(false);
+                    // A report by cost and model needs both controls on that agent.
+                    use webagent_chat::controls::{Action, Viewer};
+                    let allowed = match store.live_access(user, agent_id).await {
+                        Ok(access) if access.admitted() => {
+                            let held = crate::chat_config::chat(store, agent_id)
+                                .await?
+                                .held(&Viewer::of(&access));
+                            held.allows(Action::Cost) && held.allows(Action::ModelName)
+                        }
+                        _ => false,
+                    };
                     admitted.insert(agent_id.clone(), allowed);
                 }
                 if !admitted[agent_id] {

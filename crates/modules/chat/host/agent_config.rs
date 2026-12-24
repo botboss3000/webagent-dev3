@@ -16,7 +16,30 @@ use webagent_chat::configuration::{
 };
 
 // The overlay record and effective chat document reads live with the chat storage crate.
-pub(crate) use webagent_chat_host_storage::chat_config::{effective_chat, record};
+use webagent_chat::controls::{self, Action, Viewer};
+pub(crate) use webagent_chat_host_storage::chat_config::{chat, effective_chat, record};
+
+/// Refuses `action` unless this chat's reader holds a control that allows it.
+pub(crate) async fn require(app: &App, action: Action) -> std::result::Result<(), ApiError> {
+    if crate::shared_chat::held(app).await?.allows(action) {
+        Ok(())
+    } else {
+        Err(refused(action))
+    }
+}
+
+/// What the acting person holds in a chat of `agent`, read fresh: for work that reaches here
+/// without the chat's own access record (a tool call, message admission).
+pub(crate) async fn held_by(app: &App, sid: &str, agent: &str) -> Result<controls::Held> {
+    let access =
+        crate::shared_chat::live_access(&app.store, crate::shared_chat::actor(app), sid, agent)
+            .await?;
+    Ok(chat(&app.store, agent).await?.held(&Viewer::of(&access)))
+}
+
+pub(crate) fn refused(action: Action) -> ApiError {
+    ApiError(StatusCode::FORBIDDEN, action.refusal())
+}
 
 /// Execution-mode preferences (default mode, Auto confirmation) for sessions of this agent.
 pub(crate) async fn preferences(app: &App, agent: &str) -> Result<ChatModePreferences> {
@@ -28,6 +51,7 @@ async fn base(app: &App, document: &str) -> Result<Value> {
         "chat" => read_chat_document(&app.chat_preferences_path).await,
         overlays::WEB_DOCUMENT => Ok(webagent_webapp::web_config::load_live()?.base),
         overlays::WELCOME_DOCUMENT => Ok(json!({})),
+        controls::DOCUMENT => controls::live_value(),
         webagent_models::backup_policy::DOCUMENT => Ok(serde_json::to_value(
             webagent_models::backup_policy::BackupPolicy::live(),
         )?),
@@ -89,7 +113,7 @@ fn publish_look(agent: &str, revision: i64) {
 
 /// `look_version` for this agent, or absent when the app's chat files can't be read.
 fn look_version(revision: i64) -> Option<String> {
-    let digest = webagent_webapp::web_config::load_live().ok()?.digest;
+    let digest = controls::look_digest().ok()?;
     Some(webagent_chat::agent_config::look_version(&digest, revision))
 }
 
@@ -111,15 +135,18 @@ fn response(agent: &str, document: &str, record: &Value, base: &Value) -> Value 
         view["inherited"] = overlays::effective(document, base, &json!({}));
         view["warnings"] = json!(overlays::warnings(document, base, &record["overlay"]));
     }
+    if document == controls::DOCUMENT {
+        view["effective"] = controls::live().map_or(Value::Null, |(catalogue, _)| {
+            catalogue.view(agent, &record["overlay"])
+        });
+    }
     view
 }
 
 /// This agent's look token, and the live-update pacing from the app's chat settings.
 /// `{"version": "<token>", "live_update": {"enabled": bool, "jitter_ms": u64}}`.
 pub(crate) async fn look(store: &Store, agent: &str) -> Result<Value> {
-    let revision = record(store, agent, overlays::WEB_DOCUMENT).await?["revision"]
-        .as_i64()
-        .unwrap_or(0);
+    let revision = chat(store, agent).await?.revision;
     let version = look_version(revision).unwrap_or_default();
     Ok(json!({"version": version, "revision": revision, "live_update": live_update()}))
 }
@@ -158,12 +185,45 @@ fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
         })
 }
 
+/// The chat of `agent` as a reader of the public settings route may see it, and who that reader
+/// is there. A signed-in person admitted to the agent has their own level. Anyone else is a
+/// visitor of an agent that takes signed-out visitors in the app (the main agent, or a share
+/// link), and otherwise a visitor of the app's own chat: private, unknown and inactive agents
+/// answer the same.
+async fn reader(
+    app: &App,
+    caller: Option<&App>,
+    agent: &str,
+) -> std::result::Result<(controls::Chat, Viewer), ApiError> {
+    if agent.len() <= 128 {
+        if let Some(caller) = caller {
+            let access = caller
+                .store
+                .live_access(caller.store.current_user_id(), agent)
+                .await;
+            if let Some(access) = access.ok().filter(|access| access.admitted()) {
+                return Ok((chat(&caller.store, agent).await?, Viewer::of(&access)));
+            }
+        } else if webagent_app_access::guest_rules::guest_target(app, agent, true)
+            .await?
+            .is_some()
+        {
+            return Ok((chat(&app.store, agent).await?, Viewer::visitor()));
+        }
+    }
+    let nobody = json!({"overlay":{},"revision":0});
+    Ok((
+        controls::Chat::load("", &nobody, &nobody)?,
+        Viewer::visitor(),
+    ))
+}
+
 /// `GET /config/web/chat/{file}`: the raw app file as before, or with `profile` (and `agent`) the
-/// flat document base -> profile -> agent resolved for that mount. The agent's overlay applies
-/// only for a signed-in caller admitted to that agent (session-creation authority); anyone else
-/// gets the app's own values, never an error. `caller` is the signed-in App the optional
-/// authentication layer put on the request, if any.
+/// flat document base -> profile -> agent resolved for that mount, holding only the controls the
+/// reader's level has ([`reader`]). `caller` is the signed-in App the optional authentication
+/// layer put on the request, if any.
 pub(crate) async fn resolved(
+    State(app): State<App>,
     extensions: axum::http::Extensions,
     Path(file): Path<String>,
     Query(args): Query<ResolvedArgs>,
@@ -184,31 +244,26 @@ pub(crate) async fn resolved(
     if !web_config::PROFILES.contains(&profile) {
         return Err(bad("profile must be desktop, mobile or widget"));
     }
-    let loaded = web_config::load_live()?;
-    let (mut overlay, mut revision) = (json!({}), 0);
-    if let (Some(agent), Some(caller)) = (args.agent.as_deref(), extensions.get::<App>()) {
-        let admitted = agent.len() <= 128
-            && caller
-                .store
-                .live_access(caller.store.current_user_id(), agent)
-                .await
-                .is_ok_and(|access| access.admitted());
-        if admitted {
-            let stored = record(&caller.store, agent, overlays::WEB_DOCUMENT).await?;
-            revision = stored["revision"].as_i64().unwrap_or(0);
-            // An overlay the current app files no longer accept is ignored, as in `effective`.
-            if web_config::check(&loaded.base, &stored["overlay"]).is_ok() {
-                overlay = stored["overlay"].clone();
-            }
+    let (resolved, digest, revision, held) = match args.agent.as_deref() {
+        Some(agent) => {
+            let (chat, viewer) = reader(&app, extensions.get::<App>(), agent).await?;
+            let held = chat.held(&viewer);
+            let found = chat.file(&file, profile, &held)?;
+            (found, chat.digest, chat.revision, held.list().join(","))
         }
-    }
-    let Some(resolved) = web_config::resolve_file(&loaded.base, &file, profile, &overlay)
-        .map_err(|error| anyhow::anyhow!("{error}"))?
-    else {
+        // The app's own values for the editors and the shared files, with nothing left out.
+        None => {
+            let base = web_config::load_live()?.base;
+            let found = web_config::resolve_file(&base, &file, profile, &json!({}))
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+            (found, controls::look_digest()?, 0, String::new())
+        }
+    };
+    let Some(resolved) = resolved else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
     let mut hasher = Sha256::new();
-    for part in [loaded.digest.as_str(), &file, profile] {
+    for part in [digest.as_str(), &file, profile, &held] {
         hasher.update(part.as_bytes());
         hasher.update([0]);
     }
@@ -268,8 +323,10 @@ pub(crate) async fn get(
     if document == overlays::WELCOME_DOCUMENT {
         view["welcome"] = overlays::welcome_view(&record["overlay"]).unwrap_or(Value::Null);
     }
-    let view = match (&document[..], record["revision"].as_i64()) {
-        (overlays::WEB_DOCUMENT, revision) => with_look(view, revision),
+    let view = match &document[..] {
+        overlays::WEB_DOCUMENT | controls::DOCUMENT => {
+            with_look(view, Some(chat(&app.store, &agent).await?.revision))
+        }
         _ => view,
     };
     Ok(Json(view))
@@ -354,17 +411,16 @@ async fn save(app: &App, agent: &str, document: &str, change: Change<'_>, expect
     })?;
     // The writer is the one place a web overlay commit happens (API, composer, tool), so the
     // look signal belongs here, after the commit and only when the revision moved.
-    if document == overlays::WEB_DOCUMENT {
-        if let (Some(revision), true) = (
-            record["revision"].as_i64(),
-            record["revision"].as_i64() != Some(expected),
-        ) {
-            publish_look(agent, revision);
-        }
+    if matches!(document, overlays::WEB_DOCUMENT | controls::DOCUMENT)
+        && record["revision"].as_i64() != Some(expected)
+    {
+        publish_look(agent, chat(&app.store, agent).await?.revision);
     }
     let view = response(agent, document, &record, &base);
-    let view = match (&document[..], record["revision"].as_i64()) {
-        (overlays::WEB_DOCUMENT, revision) => with_look(view, revision),
+    let view = match &document[..] {
+        overlays::WEB_DOCUMENT | controls::DOCUMENT => {
+            with_look(view, Some(chat(&app.store, agent).await?.revision))
+        }
         _ => view,
     };
     Ok(Json(view))
@@ -663,14 +719,16 @@ mod tests {
         )
         .await;
         assert_ne!(mobile_tag, Some(tag.clone()));
-        // A caller who is not signed in gets the app's values and the app's tag, never an error.
+        // The main agent takes signed-out visitors: they see its look, with a visitor's controls.
         let (status, anonymous_tag, anonymous) = fetch(&app, &uri, None, None).await;
         assert_eq!(
             (status, anonymous["user"]["max_width_pct"].clone()),
-            (StatusCode::OK, json!(80))
+            (StatusCode::OK, json!(60))
         );
-        assert_eq!(anonymous_tag, base_tag);
-        // An unknown agent id, and a stale cookie, are the same: base only.
+        assert_ne!(anonymous_tag, base_tag);
+        // An unknown agent answers with the app's values, the same signed in or out.
+        let nobody = format!("{messages}?agent=nobody&profile=desktop");
+        let (_, unknown_out, _) = fetch(&app, &nobody, None, None).await;
         let (status, unknown_tag, unknown) = fetch(
             &app,
             &format!("{messages}?agent=nobody&profile=desktop"),
@@ -684,7 +742,7 @@ mod tests {
                 unknown["user"]["max_width_pct"].clone(),
                 unknown_tag
             ),
-            (StatusCode::OK, json!(80), base_tag.clone())
+            (StatusCode::OK, json!(80), unknown_out)
         );
         let (status, _, _) = fetch(&app, &uri, Some("v3_session=expired"), None).await;
         assert_eq!(status, StatusCode::OK);

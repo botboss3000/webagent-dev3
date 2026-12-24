@@ -299,6 +299,20 @@ pub(crate) async fn agent_open(Extension(app): Extension<App>, Path(id): Path<St
     wake::notify(&scoped).await;
     Ok(Json(json!({"session_id":result["session_id"]})))
 }
+/// Refuses Main Notes to someone whose level on `agent` does not have them.
+async fn notes_control(app: &App, agent: &str) -> std::result::Result<(), ApiError> {
+    use webagent_chat::controls::{Action, Viewer};
+    let access = app
+        .store
+        .live_access(app.store.current_user_id(), agent)
+        .await?;
+    let chat = crate::chat_config::chat(&app.store, agent).await?;
+    if chat.held(&Viewer::of(&access)).allows(Action::MainNotes) {
+        Ok(())
+    } else {
+        Err(crate::chat_config::refused(Action::MainNotes))
+    }
+}
 pub(crate) async fn agent_read(
     Extension(app): Extension<App>,
     Extension(identity): Extension<Value>,
@@ -309,8 +323,15 @@ pub(crate) async fn agent_read(
         // An agent whose Main Notes ability was on before Main Chat followed it gets its
         // Main Chat when a manager first opens these settings.
         follow_ability(&app, &id, ability_on(&app.store, &id).await?).await?;
+    } else {
+        notes_control(&app, &id).await?;
     }
     let mut state = read_api(Extension(scoped)).await?.0;
+    // The agent's own instructions are its managers' business.
+    if let (true, Some(fields)) = (rights["can_manage"] != true, state.as_object_mut()) {
+        fields.remove("skills");
+        fields.remove("skill_overrides");
+    }
     state["can_manage"] = rights["can_manage"].clone();
     Ok(Json(state))
 }
@@ -329,7 +350,10 @@ pub(crate) async fn agent_write(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Api {
-    let (app, _) = agent_scope(&app, &identity, &id, false).await?;
+    let (app, rights) = agent_scope(&app, &identity, &id, false).await?;
+    if rights["can_manage"] != true {
+        notes_control(&app, &id).await?;
+    }
     write_api(Extension(app), Json(body)).await
 }
 pub(crate) async fn agent_decide(
@@ -338,7 +362,10 @@ pub(crate) async fn agent_decide(
     Path((agent, id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Api {
-    let (app, _) = agent_scope(&app, &identity, &agent, false).await?;
+    let (app, rights) = agent_scope(&app, &identity, &agent, false).await?;
+    if rights["can_manage"] != true {
+        notes_control(&app, &agent).await?;
+    }
     decide_api(Extension(app), Path(id), Json(body)).await
 }
 /// Deletes one Main Notes topic; managers only, revision- and request-checked like writes.
@@ -595,9 +622,9 @@ pub(crate) async fn tool_contribute(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::store::session::ChatSessionStoreExt;
     use crate::store::session::MainNotesStoreExt;
-    use super::*;
     fn contribution() -> Contribution {
         serde_json::from_value(json!({"topic_id":"goal","title":"Goal","scope":"Track deployment blockers","entry":{"id":"next","text":"Review the blocker","state":"open","sources":["session:source"]}})).unwrap()
     }
@@ -791,9 +818,9 @@ mod tests {
 
 #[cfg(test)]
 mod api_tests {
+    use super::*;
     use crate::agent_storage::AgentStorageStoreExt;
     use crate::store::session::ChatSessionStoreExt;
-    use super::*;
     async fn second(app: &App) -> App {
         let pool = crate::agent_storage::open_agent_pool(&app.store.root, "agent-two")
             .await
