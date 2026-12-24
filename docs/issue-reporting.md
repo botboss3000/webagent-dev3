@@ -271,9 +271,11 @@ occurrences, with Fixed and Expected controls on each open or came-back cause.
 ## Clearing old tool text
 
 Older intake rules kept tool output text in some app-filed entries. `issue_manage`
-`clear_tool_text` (`entries`; `Tracker::clear_tool_text`) replaces their detail and occurrence
-notes with `[tool output removed]` (`TOOL_TEXT_REMOVED`). Without `confirm: true` it only
-returns the counts per entry (`detail`, `notes`). It refuses any entry not filed by the app,
+`clear_tool_text` (`entries`; `Tracker::clear_tool_text`) replaces their detail and the
+occurrence notes the app wrote with `[tool output removed]` (`TOOL_TEXT_REMOVED`). A note a
+person or agent added with `issue_write` (an occurrence with empty `meta`, or a sent report's
+`consent_item`) stays as written. Without `confirm: true` it only returns the counts per entry
+(`detail`, `notes` it would clear, `left_alone`). It refuses any entry not filed by the app,
 deletes no row and keeps every pointer and hit count; causes derived from the cleared notes
 merge into one, their counts summed. Copies outside the tracker (the hourly
 `state/db/issues-backup.db`, task inspection snapshots) are not touched. It runs only when an
@@ -383,6 +385,7 @@ line, which opens on its second sighting within 7 days (`ON_REPEAT`); repeats co
 | A failed dependency scan, failed nightly tests | the supply-chain and opt-in test watches, whatever the alert settings | `dependency scan failed`, `nightly tests failed: <tests>` | normal |
 | A run of failed broker starts that ended in a good start | the supply-chain watch reads the broker's `broker_failures` (dashboard feed) every 30 minutes and soon after the app starts; `webagent_administration::broker_failures` | `broker start failed: <most frequent exception type at file:line>` | high |
 | A release that failed on the broker's own side (not compile, test, check or audit results) | same | `broker release failed: <operation> at <phase>` | normal |
+| A build auditor run that ended without a result | `file_failed_run` in `crates/modules/administration/host/api/audit_watch.rs`, at once | `<auditor>: run failed: <reason>`; a stop because the model is unreachable goes to the one shared place `build auditors: model unreachable` with no cause, so one outage is one entry (#448) | normal |
 | Three reads of that feed in a row with no answer, once until one answers | same | `broker not answering` | high |
 
 **Log lines are default-deny.** A line counts only when the work that logged it is marked:

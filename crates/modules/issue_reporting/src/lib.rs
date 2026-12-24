@@ -2425,9 +2425,11 @@ impl Issues {
     }
 
     /// Replace tool output text kept by older intake rules in the app-filed `entries` (their
-    /// detail and occurrence notes) with [`TOOL_TEXT_REMOVED`]. Without `confirm` it changes
-    /// nothing and returns what it would clear, counts only. Entries a person or agent filed are
-    /// refused: their text is the reporter's own. Nothing is deleted; occurrences keep their
+    /// detail and the occurrence notes the app wrote) with [`TOOL_TEXT_REMOVED`]. Without
+    /// `confirm` it changes nothing and returns what it would clear and leave, counts only.
+    /// Entries a person or agent filed are refused, and so is their text on an app entry: an
+    /// occurrence added with `issue_write` (empty `meta`, or a sent report's `consent_item`) is
+    /// left alone and counted in `left_alone`, the same rule as [`Self::writes_since`]. Nothing is deleted; occurrences keep their
     /// pointers and hit counts, and causes derived from the cleared notes merge into one.
     pub async fn clear_tool_text(&self, entries: &[i64], confirm: bool) -> Result<Value> {
         // Only the confirmed run writes; the dry run reads without taking the write lock.
@@ -2455,14 +2457,17 @@ impl Issues {
                     .bind(entry)
                     .fetch_one(&mut *tx)
                     .await?;
-            let notes: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM occurrences WHERE entry_id=? AND note<>'' AND note<>?",
+            let (notes, left_alone): (i64, i64) = sqlx::query_as(
+                "SELECT COALESCE(SUM(meta<>'{}' AND json_extract(meta,'$.consent_item') IS NULL),0), COALESCE(SUM(NOT (meta<>'{}' AND json_extract(meta,'$.consent_item') IS NULL)),0)
+                 FROM occurrences WHERE entry_id=? AND note<>'' AND note<>?",
             )
             .bind(entry)
             .bind(TOOL_TEXT_REMOVED)
             .fetch_one(&mut *tx)
             .await?;
-            found.push(json!({"entry": entry, "detail": detail, "notes": notes}));
+            found.push(
+                json!({"entry": entry, "detail": detail, "notes": notes, "left_alone": left_alone}),
+            );
         }
         if !refused.is_empty() {
             return Err(anyhow::anyhow!(
@@ -2477,11 +2482,15 @@ impl Issues {
                     .bind(entry)
                     .execute(&mut *tx)
                     .await?;
-                sqlx::query("UPDATE occurrences SET note=? WHERE entry_id=? AND note<>''")
-                    .bind(TOOL_TEXT_REMOVED)
-                    .bind(entry)
-                    .execute(&mut *tx)
-                    .await?;
+                // Only the app's own notes: one a person or agent added stays as written.
+                sqlx::query(
+                    "UPDATE occurrences SET note=? WHERE entry_id=? AND note<>''
+                     AND meta<>'{}' AND json_extract(meta,'$.consent_item') IS NULL",
+                )
+                .bind(TOOL_TEXT_REMOVED)
+                .bind(entry)
+                .execute(&mut *tx)
+                .await?;
             }
             tx.commit().await?;
         }
@@ -3857,15 +3866,22 @@ mod tests {
     #[tokio::test]
     async fn tool_text_is_cleared_only_when_confirmed_and_only_on_app_entries() {
         let (_root, issues) = tracker().await;
-        let none = json!({});
+        // The app's filings carry pointers, as every real one does.
+        let run = json!({"run_id": "r1"});
         let filed = issues
-            .file_detected(&detected("t: failed", "TOOL-TEXT-9c1e", &none), "s1", "u")
+            .file_detected(&detected("t: failed", "TOOL-TEXT-9c1e", &run), "s1", "u")
             .await
             .unwrap();
         let entry = only_entry(&filed);
         issues
-            .file_detected(&detected("t: failed", "TOOL-TEXT-9c1e", &none), "s2", "u")
+            .file_detected(&detected("t: failed", "TOOL-TEXT-9c1e", &run), "s2", "u")
             .await
+            .unwrap();
+        // A note an agent or person added with issue_write is theirs, not tool text.
+        issues
+            .occurrence(entry, "Seen again after the upgrade", "", "s3", "admin")
+            .await
+            .unwrap()
             .unwrap();
         let person = issues
             .submit(
@@ -3889,6 +3905,7 @@ mod tests {
             .unwrap();
         assert_eq!(dry["cleared"], false);
         assert_eq!(dry["entries"][0]["notes"], 2);
+        assert_eq!(dry["entries"][0]["left_alone"], 1);
         let kept = format!("{}", issues.get(entry).await.unwrap().unwrap());
         assert!(kept.contains("TOOL-TEXT-9c1e"), "a dry run changes nothing");
         assert!(issues
@@ -3903,9 +3920,24 @@ mod tests {
         assert_eq!(done["cleared"], true);
         let read = issues.get(entry).await.unwrap().unwrap();
         assert!(!format!("{read}").contains("TOOL-TEXT-9c1e"));
-        let occurrences = read["occurrences"].as_array().unwrap();
-        assert_eq!(occurrences.len(), 2);
-        assert!(occurrences.iter().all(|o| o["note"] == TOOL_TEXT_REMOVED));
+        let notes: Vec<&str> = read["occurrences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["note"].as_str().unwrap())
+            .collect();
+        assert_eq!(notes.len(), 3);
+        assert_eq!(
+            notes
+                .iter()
+                .filter(|note| **note == TOOL_TEXT_REMOVED)
+                .count(),
+            2
+        );
+        assert!(
+            notes.contains(&"Seen again after the upgrade"),
+            "the confirmed run keeps a note a person or agent wrote"
+        );
     }
 
     /// An error opens on its second sighting within seven days, from any chat; a one-off is

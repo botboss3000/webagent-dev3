@@ -249,13 +249,17 @@ fn running_chat(launch: &Value) -> anyhow::Result<(&str, &str)> {
 /// never keeps the broker from hearing about the failure.
 async fn file_failed_run(app: &App, who: &str, sid: &str, reason: &str) {
     use webagent_issue_reporting as issues;
-    // #448: an auditor run that stopped only because its model was unreachable is one provider
-    // outage, which the provider rule already files once ("model provider <id>: model_unavailable");
-    // filing every auditor run again split one outage into an entry per run.
-    if model_unreachable(reason) {
-        return;
-    }
-    let place = format!("{who}: run failed");
+    // #448: an auditor run that stopped only because its model was unreachable is one outage,
+    // not a fault per run: every auditor's stop goes to one shared place with no cause, so an
+    // outage is one entry and later stops are its occurrences. It is filed here because the
+    // provider rule files a short outage nowhere (temporary errors only past 20 an hour).
+    let unreachable = model_unreachable(reason);
+    let place = if unreachable {
+        "build auditors: model unreachable".to_owned()
+    } else {
+        format!("{who}: run failed")
+    };
+    let cause = if unreachable { "" } else { reason };
     let evidence = format!("The {who} chat ended without a result: {reason}");
     let meta = json!({"session_id": sid});
     let found = issues::Detected {
@@ -264,7 +268,7 @@ async fn file_failed_run(app: &App, who: &str, sid: &str, reason: &str) {
         kind: "bug",
         priority: "normal",
         place: &place,
-        cause: reason,
+        cause,
         evidence: &evidence,
         meta: &meta,
         open: webagent_issue_reporting::Open::AtOnce,
@@ -1123,8 +1127,8 @@ mod tests {
     use serde_json::{json, Value};
 
     #[test]
-    fn an_unreachable_model_is_left_to_the_provider_rule() {
-        // #448: one outage, one provider entry, not an entry per auditor run.
+    fn an_unreachable_model_is_told_apart_from_other_stops() {
+        // #448: these stops share one place with no cause, so one outage is one entry.
         assert!(model_unreachable(
             "its run stopped: The model is unreachable"
         ));
