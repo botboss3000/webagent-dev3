@@ -352,3 +352,37 @@ async fn the_tool_execution_check_answers_the_same_with_shadow_sampling_on_and_o
     assert_eq!(ON.waiting(Kind::ToolCheck), 997);
     assert_eq!(OFF.waiting(Kind::ToolCheck), 0);
 }
+
+/// A model grant that cannot be read between two steps is not a lost right: the step does not run
+/// and the run stops with a Resume button instead of saying that access changed.
+#[tokio::test]
+async fn an_unreadable_access_check_does_not_end_the_run() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let rid = queued(&app, &sid).await;
+    running(&app, &rid, "unreadable").await;
+    // Past the model phase, whose own model choice reads the same catalog first.
+    let mut run = app.run(&rid).await.unwrap();
+    run["phase"] = json!("tools");
+    app.save(&mut run).await.unwrap();
+    let (models, _) = app.store.user_models_db("admin").await.unwrap();
+    sqlx::query("ALTER TABLE docs RENAME TO docs_away")
+        .execute(&models)
+        .await
+        .unwrap();
+    execute_run(
+        app.clone(),
+        rid.clone(),
+        "unreadable".into(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let run = app.run(&rid).await.unwrap();
+    assert_eq!(run["status"], "stopped");
+    let error = run["error"].as_str().unwrap();
+    assert!(error.contains("own database failed"), "{error}");
+    let (chat, _) = app.store.chat_snapshot(&sid).await.unwrap();
+    let notice = chat.iter().find(|row| row["role"] == "notice").unwrap();
+    assert!(notice.to_string().contains("resumable"), "{notice}");
+}

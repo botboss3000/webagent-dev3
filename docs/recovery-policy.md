@@ -109,9 +109,10 @@ retries, switches to no backup model and never reads "The model is unreachable".
 The chat then reads "The app's own database was too busy to finish this step; the model is not the
 problem. Wait a minute, then try again". A database that is broken rather than busy reads "The app's
 own database failed on this step" and names the agent administrator. Agent operators also see the
-cause. Known gaps: an access check that
-meets a busy database twice still stops the run with "Access changed", and a history summary that
-meets one pauses the run without an automatic retry.
+cause. Known gaps: an access check later in a step (before a tool call, or before or after a model
+call) that meets a busy database twice still stops the run with "Access changed", and a history
+summary that meets one pauses the run without an automatic retry. The check at the start of a step
+waits instead ("An access check that cannot be read" below).
 
 ### Staying on the backup model, and switching back
 
@@ -260,10 +261,15 @@ Not implemented; no setting exists for it yet.
 | Situation | What happens | What the user sees |
 | --- | --- | --- |
 | A read was running when the app restarted | Run again from the start | Nothing |
+| A write and a read of the same turn were running when the app restarted | The write as below; the read runs again from the start | The run continues |
+| A message arrived during parallel calls and the list of 256 background calls filled up while they were being moved there (when it is full before that, the message waits for the calls) | The call that found no room is stopped: a read is reported as stopped, a write as outcome unknown | The agent's next turn |
 | A write was running when the app restarted | Not run again. The action ledger marks it interrupted and the agent receives an "outcome unknown" result naming the cause (planned restart, restart for a deploy, unexpected restart), telling it to check for a partial change instead of resending | The run continues; the uncertain action shows in the Actions panel, where the user can mark it done or failed |
 | The user pressed Stop, or the global shutoff came on, during a write | The run goes to `recovery` and holds the chat's queued follow-up messages | Recovery panel: Run again, Use my result, End run |
 | An identical write is repeated later in the same run | Held as "Possible duplicate, not run" unless the agent says it is a deliberate repeat; high-risk tools then also need the user's approval | An approval request for high-risk tools |
 | A background (detached) tool call lost its owner in a restart | Never re-run: a read is reported as failed, a write as outcome unknown | The agent's next turn |
+
+A step of parallel calls that finds a call marked running which nothing is running ends with an
+error, so the run is recovered and, after three such failures, paused. It never repeats silently.
 
 Risk levels (exempt, none, low, high; high by default) and duplicate-protection windows come from
 each tool's `tool.json`. Code: `crates/modules/engine/src/tools/retry_guard.rs`,
@@ -333,6 +339,13 @@ lapsed (the owning loop renews it every 5 s for 90 s) or its lease owner is not 
 Start-up recovery takes back every running run of the loop's own accounts except one leased to a
 live loop of another index. A run whose processing errors three times on the same
 turn pauses with "Paused after 3 failed attempts".
+
+**An access check that cannot be read.** When the check at the start of a step fails because its
+records cannot be read (a busy or failing database), no step runs. The check is repeated every 2
+seconds, 5 times in all, and then the run stops with the database text above and the Resume
+button. Only an answer that access is gone, a missing account or agent
+included, stops the run with "Access changed; run stopped". Checks at other moments, such as the
+one after a restart, still treat an unreadable answer as a refusal.
 
 **Unexpected hangs.** Each loop process writes its row in `loop_members` (`app.db`) every 2
 seconds. Its watchdog warns after 120 seconds without progress and exits after 180 seconds so that

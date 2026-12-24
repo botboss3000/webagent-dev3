@@ -445,6 +445,19 @@ impl<
     fn read_again<T>(result: &Result<T>) -> bool {
         matches!(result, Err(error) if webagent_storage::fault::busy(error))
     }
+    /// [`Self::run_model_authorized_with`], with an error when the grant could not be read
+    /// ([`access_unreadable`]), which is neither a grant nor a refusal.
+    async fn run_model_grant_with(
+        &self,
+        run: &Value,
+        access: &webagent_access::authority::LiveAccess,
+    ) -> Result<bool> {
+        let session = run["session_id"].as_str().unwrap_or("");
+        match self.models_with(access, session).run_candidate(run).await {
+            Err(error) if access_unreadable(&error) => Err(error),
+            result => Ok(Self::model_authorization(run, result)),
+        }
+    }
     fn model_authorization(
         run: &Value,
         result: Result<Option<webagent_models::model_selection::Candidate>>,
@@ -462,6 +475,18 @@ impl<
         }
     }
 }
+/// Whether an access check failed because the app's database could not be read (busy or
+/// failing), so it says nothing about access. A record that is not there is an answer.
+fn access_unreadable(error: &anyhow::Error) -> bool {
+    webagent_storage::fault::database(error)
+        && !error.chain().any(|cause| {
+            matches!(
+                cause.downcast_ref::<sqlx::Error>(),
+                Some(sqlx::Error::RowNotFound)
+            )
+        })
+}
+
 fn bounded_model_authorization_failure_stage(error: &anyhow::Error) -> &'static str {
     if error.downcast_ref::<serde_json::Error>().is_some()
         || error.chain().any(|cause| cause.is::<serde_json::Error>())
@@ -624,5 +649,22 @@ impl<
 impl<S, C: config::SchemaCatalog, B, A, H: ChatAuthority<S>, M, X> Runtime<S, C, B, A, H, M, X> {
     pub async fn current_workflow_policy(&self) -> Result<crate::workflow::Policy> {
         config::Config::<C>::read(&self.runtime_path)?.policy()
+    }
+}
+
+#[cfg(test)]
+mod access_unreadable_tests {
+    use super::access_unreadable;
+    use anyhow::{anyhow, Error};
+
+    #[test]
+    fn only_a_failed_read_leaves_access_unknown() {
+        assert!(access_unreadable(&Error::new(sqlx::Error::PoolTimedOut)));
+        let wrapped = Error::new(sqlx::Error::PoolTimedOut).context("Access check");
+        assert!(access_unreadable(&wrapped));
+        assert!(access_unreadable(&Error::new(webagent_storage::pool::Busy)));
+        assert!(!access_unreadable(&Error::new(sqlx::Error::RowNotFound)));
+        assert!(!access_unreadable(&anyhow!("Account not found")));
+        assert!(!access_unreadable(&anyhow!("Model grant revoked")));
     }
 }

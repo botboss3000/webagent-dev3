@@ -1103,7 +1103,9 @@ impl<
         }
         // Nothing to start, to wait for or to finish: reported as success, the step would repeat
         // at once and without end. As a failure it goes through recovery and its retry limit.
-        Err(anyhow!("Parallel tool calls are marked running, but nothing is running them"))
+        Err(anyhow!(
+            "Parallel tool calls are marked running, but nothing is running them"
+        ))
     }
 }
 #[cfg(test)]

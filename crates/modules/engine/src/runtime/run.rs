@@ -3445,6 +3445,8 @@ impl<
         // (`release_window`, `regain`). Restarts in a row: from the second the step keeps it.
         let gate = Arc::clone(&app.handles.gate);
         let mut restarts = 0u32;
+        // Access checks in a row that could not be read.
+        let mut unread_access = 0u32;
         loop {
             // Reload validated declarations and bodies each step, before the gate (a file
             // read the gate never covered). A rejected source pauses accepted work; it cannot
@@ -3594,18 +3596,41 @@ impl<
                 ),
                 _ => {}
             }
-            let access = access.ok().filter(|access| access.admitted());
             // The model grant is checked with the access just read (`CallContext`).
-            let authorized = match &access {
-                Some(access) => app.run_model_authorized_with(&run, access).await,
-                None => false,
+            let checked = match access {
+                Ok(access) if access.admitted() => app
+                    .run_model_grant_with(&run, &access)
+                    .await
+                    .map(|authorized| authorized.then_some(access)),
+                Err(error) if super::access_unreadable(&error) => Err(error),
+                _ => Ok(None),
             };
-            let (Some(access), true) = (access, authorized) else {
-                run["status"] = json!("stopped");
-                run["error"] = json!("Access changed; run stopped");
-                app.save(&mut run).await?;
-                return Ok(());
+            let access = match checked {
+                Ok(Some(access)) => access,
+                Ok(None) => {
+                    run["status"] = json!("stopped");
+                    run["error"] = json!("Access changed; run stopped");
+                    app.save(&mut run).await?;
+                    return Ok(());
+                }
+                // An unreadable answer is no refusal: nothing runs, and the step starts again.
+                Err(error) => {
+                    unread_access += 1;
+                    if unread_access >= UNREAD_ACCESS_TRIES {
+                        // `stopped` offers the Resume button.
+                        super::failure::database_stop(&mut run, &error, "stopped");
+                        app.save(&mut run).await?;
+                        return Ok(());
+                    }
+                    drop(guard.take());
+                    tokio::select! {
+                        () = cancel.cancelled() => {}
+                        () = tokio::time::sleep(Duration::from_secs(2)) => {}
+                    }
+                    continue;
+                }
             };
+            unread_access = 0;
             // The catalog loaded for this step above (`app.abilities`) goes with the clone.
             let mut app = app.clone();
             app.store = match app.store.for_agent(&agent_id).await {
@@ -7086,6 +7111,9 @@ struct StatusCall {
     model: String,
     connection_owner_id: String,
 }
+
+/// Access checks in a row, two seconds apart, that may be unreadable before the run stops.
+const UNREAD_ACCESS_TRIES: u32 = 5;
 
 /// How long the whole turn-end flag check may take. Shorter in tests, which wait for it.
 const EARLY_FLAG_DEADLINE: Duration = Duration::from_secs(if cfg!(feature = "test-support") {
