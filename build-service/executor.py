@@ -3183,13 +3183,41 @@ class Executor:
         """A target-relative path inside a profile's rustc incremental state (target/<profile>/incremental)."""
         parts=relative.split("/");return len(parts)>2 and parts[1]=="incremental"
     @staticmethod
+    def present_lstat(path):
+        """lstat of path, or None when it vanished after it was listed: a compiler still running in a target deletes its
+        temporary files (*.rcgu.o) at any time (#614). Only for sizes, times and lookups over live compiler output; any
+        other error still raises, and walks that verify inputs, artifacts or copies stay strict."""
+        try:return Path(path).lstat()
+        except FileNotFoundError:return None
+    @staticmethod
+    def newest_mtime_ns(target):
+        """Newest mtime_ns of the regular files under target (0 when none); files that vanish mid-walk are skipped."""
+        return max((info.st_mtime_ns for p in target.rglob("*")if p.is_file()and not p.is_symlink()and(info:=Executor.present_lstat(p))is not None),default=0)
+    @staticmethod
+    def live_size(paths,test=lambda p:True):
+        """Total lstat size of paths passing test; a file that vanished mid-walk counts 0."""
+        return sum(info.st_size for p in paths if test(p)and(info:=Executor.present_lstat(p))is not None)
+    @staticmethod
+    def inode_map(deps,temporaries_only=False):
+        """{(dev, ino): path} of the non-.d regular files in deps; a file that vanished mid-walk is skipped. With
+        temporaries_only only a compiler temporary (*.rcgu.o, *.tmp, rustc temp names) may vanish; any other raises."""
+        value={}
+        if not deps.is_dir():return value
+        for p in deps.iterdir():
+            if p.suffix==".d"or not p.is_file()or p.is_symlink():continue
+            info=Executor.present_lstat(p)
+            if info is None and temporaries_only and not re.search(r"\.rcgu\.o$|\.tmp$|^(?:rmeta|rustc)[A-Za-z0-9]{6}$",p.name):
+                raise FileNotFoundError(2,"Compiler output vanished",str(p))
+            if info is not None:value[(info.st_dev,info.st_ino)]=p
+        return value
+    @staticmethod
     def restore_mtimes(source,previous,target):
         """Give files byte-identical to the previous execution its mtime; make every other file newer than all seeded objects.
 
         Cargo decides path-crate freshness by comparing dep-info sources with the unit's recorded
         output time, so an unchanged file must look as old as when the seeded objects were built and
         a changed or new file must look strictly newer than any of them. Returns (restored, newer)."""
-        newest=max((p.lstat().st_mtime_ns for p in target.rglob("*")if p.is_file()and not p.is_symlink()),default=0)
+        newest=Executor.newest_mtime_ns(target)
         restored=newer=0
         for path in source.rglob("*"):
             if path.is_symlink()or not path.is_file():continue
@@ -3234,7 +3262,7 @@ class Executor:
         state=Path(self.config["state_root"]);folder=state/"execution";cache=state/"engine-artifacts";recipe=self.compiler_recipe()
         record={"removed":[],"bytes":0,"artifacts_removed":[],"receipts_removed":0,"scratch_bytes":0,"refused":[]}
         job["execution_target_prune"]=record
-        def size(path):return sum(p.lstat().st_size for p in path.rglob("*")if p.is_file()or p.is_symlink())if path.is_dir()else path.lstat().st_size
+        def size(path):return self.live_size(path.rglob("*"),lambda p:p.is_file()or p.is_symlink())if path.is_dir()else path.lstat().st_size
         def remove(path):
             freed=size(path);shutil.rmtree(path)if path.is_dir()else path.unlink();return freed
         try:
@@ -3399,12 +3427,13 @@ class Executor:
         dropped=self.stale_incremental(target,owner.get("started_at"),self.host_crates(previous/"output/dependency-metadata.json"))
         dropped_bytes=0
         for folder in dropped:
-            dropped_bytes+=sum(p.lstat().st_size for p in folder.rglob("*")if p.is_file());shutil.rmtree(folder)
+            dropped_bytes+=self.live_size(folder.rglob("*"),Path.is_file);shutil.rmtree(folder)
         size=incremental=0
         for path in target.rglob("*"):
-            if path.is_file():
-                size+=path.lstat().st_size
-                if self.incremental_path(path.relative_to(target).as_posix()):incremental+=path.lstat().st_size
+            info=self.present_lstat(path)if path.is_file()else None
+            if info is not None:
+                size+=info.st_size
+                if self.incremental_path(path.relative_to(target).as_posix()):incremental+=info.st_size
         free=shutil.disk_usage(output).free-int(self.config.get("scheduler",{}).get("disk_min_free_bytes",5*1024**3))
         # Incremental state is only a speed-up: drop it before giving up the whole seed. A stable release compiles with
         # CARGO_INCREMENTAL=0 and never reads it.
@@ -3785,7 +3814,7 @@ class Executor:
         """Each regular file under source: bytes equal to recorded keep the recorded mtime (the time the target last
         saw them); others are made newer than every object in target (restore_mtimes' rule). With target None nothing
         changes. Returns (restored, newer, {path: [sha256, mtime_ns]})."""
-        newest=max((p.lstat().st_mtime_ns for p in target.rglob("*")if p.is_file()and not p.is_symlink()),default=0)if target is not None else None
+        newest=Executor.newest_mtime_ns(target)if target is not None else None
         restored=newer=0;table={}
         for path in sorted(source.rglob("*")):
             if path.is_symlink()or not path.is_file():continue
@@ -3858,7 +3887,7 @@ class Executor:
             exact=None
             if file.parent.name!="debug"and file not in uplifted and file.is_file()and not file.is_symlink():
                 if deps not in inodes:
-                    inodes[deps]={(p.lstat().st_dev,p.lstat().st_ino):p for p in deps.iterdir()if p.suffix!=".d"and p.is_file()and not p.is_symlink()}if deps.is_dir()else{}
+                    inodes[deps]=Executor.inode_map(deps)
                 linked=inodes[deps].get((file.lstat().st_dev,file.lstat().st_ino))
                 if linked is not None:exact=unit(linked,crate)
             uplifted.add(file)
@@ -4167,7 +4196,7 @@ class Executor:
                     infos.add(info);continue
                 deps=file.parent/"deps"
                 if deps not in inodes:
-                    inodes[deps]={(p.lstat().st_dev,p.lstat().st_ino):p for p in deps.iterdir()if p.suffix!=".d"and p.is_file()and not p.is_symlink()}if deps.is_dir()else{}
+                    inodes[deps]=Executor.inode_map(deps,True)
                 linked=inodes[deps].get((file.lstat().st_dev,file.lstat().st_ino))if file.is_file()and not file.is_symlink()else None
                 info=linked.with_name(linked.name.removeprefix("lib").split(".")[0]+".d")if linked is not None else None
                 if info is not None and info.is_file()and not info.is_symlink():infos.add(info);continue
