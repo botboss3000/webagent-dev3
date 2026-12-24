@@ -84,6 +84,7 @@
   "merge_light_max_members": 2,
   "merge_unchecked_max_members": 2,
   "merge_precheck_here": true,
+  "merge_same_files": true,
   "merge_shared_build_files": false,
   "merge_wait_seconds": 0,
   "early_release_work": "off",

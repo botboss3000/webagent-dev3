@@ -1067,12 +1067,28 @@ class CommandObservation:
         getattr(self.runner, "resource_progress", lambda _: None)(self.job)
 
 
+def empty_filters_only(check):
+    """A combined check whose only failed parts are test filters that matched no test (12-23: dbaa3556, a module name as
+    filter): it proves nothing about the change, neither passed nor failed, so the release is not held to build alone."""
+    failed = [row for row in check.get("check_parts_result") or [] if row.get("status") == "failed"]
+    return bool(failed) and all(row.get("reason") == "the filter matched no Rust test" for row in failed)
+
+
 def return_freed_memory():
     """Give memory Python has freed back to the system: glibc keeps it per thread (12-24: about 1 GB after 100 parallel merges)."""
     try:
         import ctypes
         ctypes.CDLL("libc.so.6").malloc_trim(0)
     except (OSError, AttributeError):  # another libc: nothing to do
+        pass
+
+
+def fewer_arenas():
+    """At most four glibc heaps instead of eight per processor: each thread's heap keeps what it once used. Before any thread."""
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").mallopt(-8, 4)  # M_ARENA_MAX
+    except (OSError, AttributeError):
         pass
 
 
@@ -5816,7 +5832,7 @@ class Broker:
     # one tick puts away (each reads one receipt under the lock) and how often freed memory goes back to the system.
     FINISHED_IN_MEMORY_SECONDS = 3600
     PUT_AWAY_PER_TICK = 20
-    TRIM_SECONDS = 300
+    TRIM_SECONDS = 60
 
     def _out_of_use(self, job):
         return (job.get("status") in scheduler_module.ownership.SETTLED and job.get("job_id") not in self.active_jobs
@@ -11098,13 +11114,14 @@ class Broker:
 
         queued = [job for job in pending if job.get("status") == "queued" and job["job_id"] not in self.active_jobs]
         return scheduler_module.merge_select(head, queued, size, self._merge_session, paths_of, admit, light,
-                                             shared, fits, unchecked), prepared
+                                             shared, fits, unchecked,
+                                             (self._merge_settings() or {}).get("merge_same_files", True) is True), prepared
 
     def _merge_candidate(self, members, live, checkout):
         """(merged, union, base_entries): the re-merge a release makes anyway, each member's draft in queue order
         onto live source; base_entries hold, for each member's own paths, the bytes that member started from."""
         merged, union, base_entries = live, set(), release.entries(live, context_digest)
-        current = checkout
+        current, seen, live_files = checkout, set(), release.entries(live, context_digest)
         for member in members:
             folder = self.state / member["job_id"]
             own_base = (folder / "base.tar").read_bytes()
@@ -11118,6 +11135,15 @@ class Broker:
             # promotion's live-file checks compare each path with its own task's base as a single release does.
             own = release.entries(own_base, context_digest)
             for path in paths:
+                if path in seen:
+                    # Changed by an earlier member too: no single member's base fits, so the file compares with what is live.
+                    start = (release.entries(checkout, context_digest) if checkout is not None else live_files).get(path, live_files.get(path))
+                    if start is None:
+                        base_entries.pop(path, None)
+                    else:
+                        base_entries[path] = start
+                    continue
+                seen.add(path)
                 if path in own:
                     base_entries[path] = own[path]
                 else:
@@ -11126,18 +11152,34 @@ class Broker:
         merged, union = self._docs_index_candidate(merged, sorted(union))
         return merged, union, base_entries
 
+    def _merge_changed(self, member):
+        """The paths a member changes against its own base."""
+        folder = self.state / member["job_id"]
+        base, task = (release.entries((folder / name).read_bytes(), context_digest) for name in ("base.tar", "task.tar"))
+        return {path for path in set(base) | set(task) if release.source_differs(base.get(path), task.get(path))}
+
     def _merge_complete(self, members, live, checkout, merged):
         """Refuse a merged candidate that lacks any member's change (#558): each changed path must hold exactly what that
         member's own release would ship. Only shared build files, joined on purpose, and the docs index are left out.
         The caller then builds the head alone."""
         files = release.entries(merged, context_digest)
         skip = scheduler_module.MERGE_SHARED_PATHS | {docs_index.INDEX_PATH}
+        def held(path, base, task):
+            """A file several members change: it holds this member's change when merging that change again alters nothing."""
+            if files.get(path) is None or task.get(path) is None:
+                return files.get(path) is task.get(path)
+            again = release.merge_lines(base.get(path), task.get(path), files.get(path))
+            return again is not None and not release.source_differs(again, files.get(path))
         for member in members:
             folder = self.state / member["job_id"]
-            alone, paths = release.candidate((folder / "base.tar").read_bytes(), (folder / "task.tar").read_bytes(), live,
-                                             context_digest, allow_empty=True, checkout=checkout)
+            blobs = [(folder / name).read_bytes() for name in ("base.tar", "task.tar")]
+            alone, paths = release.candidate(*blobs, live, context_digest, allow_empty=True, checkout=checkout)
             own = release.entries(alone, context_digest)
             lost = [path for path in paths if path not in skip and release.source_differs(own.get(path), files.get(path))]
+            if lost:
+                base, task = (release.entries(blob, context_digest) for blob in blobs)
+                others = {path for other in members if other is not member for path in self._merge_changed(other)}
+                lost = [path for path in lost if path not in others or not held(path, base, task)]
             if lost:
                 raise ValueError("merged source lacks changes of " + str(member.get("task_id")) + ": " + ", ".join(lost[:5]))
 
@@ -11184,16 +11226,31 @@ class Broker:
     PRECHECK_SECONDS = 30
     PRECHECK_VERDICTS = 32
 
+    @staticmethod
+    def _precheck_base(blob):
+        """What an ahead-of-time verdict is bound to: the source without documents and pages, which a small release may
+        change meanwhile (12-23: 5eeed5e4 found a real compile error and was dropped for one). The build tests it all again."""
+        kept = {name: value for name, value in release.entries(blob, context_digest).items()
+                if not name.startswith(("v3/docs/", "v3/web/")) and not name.endswith(".md")}
+        found = hashlib.sha256()
+        for name in sorted(kept):
+            found.update(name.encode() + b"\0" + hashlib.sha256(kept[name][1]).digest())
+        return found.hexdigest()
+
+    def _build_base(self, build_id):
+        path = self.state / build_id / "candidate.tar"
+        return self._precheck_base(path.read_bytes()) if path.is_file() else None
+
     def _precheck_key(self, base_digest, members):
         return hashlib.sha256(canonical([base_digest, [[m["job_id"], m.get("inputs_sha256") or ""] for m in members]])).hexdigest()
 
     def _precheck_verdict(self, live, members):
-        return (self.__dict__.get("_precheck_verdicts") or {}).get(self._precheck_key(context_digest(live)[0], members))
+        return (self.__dict__.get("_precheck_verdicts") or {}).get(self._precheck_key(self._precheck_base(live), members))
 
     def _precheck_known(self, live):
         """Whether any stored verdict on this live source could decide a set (saves a second selection otherwise)."""
         useful = [v for v in (self.__dict__.get("_precheck_verdicts") or {}).values() if v.get("status") in ("passed", "split")]
-        return bool(useful) and context_digest(live)[0] in {v.get("base") for v in useful}
+        return bool(useful) and self._precheck_base(live) in {v.get("base") for v in useful}
 
     def _precheck_choose(self, members, live):
         """(members, precheck job id): the set itself when its check passed on this live source; after an
@@ -11201,7 +11258,7 @@ class Broker:
         the set as without a check."""
         if not self.__dict__.get("_precheck_verdicts"):
             return list(members), None
-        digest, sub = context_digest(live)[0], list(members)
+        digest, sub = self._precheck_base(live), list(members)
         while True:
             verdict = (self._precheck_verdicts.get(self._precheck_key(digest, sub)) or {})
             if verdict.get("status") == "passed":
@@ -11216,7 +11273,7 @@ class Broker:
         verdicts = self.__dict__.get("_precheck_verdicts") or {}
         if not any(v.get("pending") for v in verdicts.values()):
             return
-        digest = context_digest(self._current_release_blob())[0]
+        digest = self._precheck_base(self._current_release_blob())
         for key, verdict in list(verdicts.items()):
             if not verdict.get("pending"):
                 continue
@@ -11331,7 +11388,7 @@ class Broker:
             if self.task_ui_waivers(head):
                 return None
             base = (self.state / build["job_id"] / "candidate.tar").read_bytes()
-            base_digest = context_digest(base)[0]
+            base_digest = self._precheck_base(base)
             members, _ = self._merge_selection(head, pending, base, size, light=scheduler_module.merge_light_size(settings),
                                                shared=scheduler_module.merge_shared_paths(settings), pretest=True)
             if not members:
@@ -11451,10 +11508,10 @@ class Broker:
         """Store the verdict for its base and set. A pinned failure waits (pending) until that base is live and is
         applied then (_precheck_apply); it is dropped if the base build fails. Caller holds self.lock."""
         self.job_cancellations.pop(job["job_id"], None)
-        live_digest = context_digest(self._current_release_blob())[0]
+        live_digest = self._precheck_base(self._current_release_blob())
         build = self.jobs.get(build_id) or {}
         members = [self.jobs.get(member_id) for member_id in member_ids]
-        base_live = live_digest == base_digest or (build.get("status") == "running" and build.get("inputs_sha256") == base_digest)
+        base_live = live_digest == base_digest or (build.get("status") == "running" and self._build_base(build_id) == base_digest)
         current = (base_live and not self.stopping and all(m is not None and m.get("status") == "queued" for m in members)
                    and self._precheck_key(base_digest, members) == key)
         reason = scrub(str(error or ""), self.runner.secrets)[:2000]
@@ -18242,6 +18299,7 @@ class Broker:
                         return {"task_id": task_id, "tree_hash": key, "synchronization": report, "authorship": authorship, **checkout_drift,
                                 **({"base_behind": base_behind} if base_behind else {}),
                                 "release_plan": {"inputs_sha256": context_digest(task)[0], "operation": plan["operation"], "changed_paths": plan["changed_paths"],
+                                    **({"guard_tests": guards} if (guards := scheduler_module.guard_tests(plan["changed_paths"])) else {}),
                                     "refusal": refusal, "broker_install_required": plan.get("broker_install_required", False)},
                                 **({"rebased": item["rebased"]} if item.get("rebased") else {}),
                                 **({"waiting_overlaps": waiting[:20]} if waiting else {})}
@@ -18721,6 +18779,8 @@ class Broker:
                         never contract, the catch-all a clippy or unmarked compile error falls to, nor dependency, which a
                         change's own new crate can cause)."""
                         ui = j.get("ui_test_result") or {}
+                        if empty_filters_only(j):
+                            return False
                         return (j.get("status") not in ("cancelled", "stale", "interrupted")
                                 and j.get("inputs_sha256") in checked_digests(item, current, j.get("check_task"))
                                 and ((j.get("status") == "failed" and not check_stopped_before_work(j)
@@ -20295,6 +20355,7 @@ async def serve(broker, listener):
 
 def main():
     """Validate structured operator input and call the existing authenticated broker transport."""
+    fewer_arenas()
     parser = argparse.ArgumentParser()
     parser.add_argument("--listener-fd", type=int, required=True)
     parser.add_argument("--snapshot-helper")

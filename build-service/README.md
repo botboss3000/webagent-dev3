@@ -2337,8 +2337,8 @@ log, test evidence and history, compiled inputs, last observation) stays in its 
 read from there when asked, not kept (`ownership.StoredJob`, #568; before 12-24 all 7,650 records held about 3 GB).
 At start such records are loaded without their bulk; `Broker.lean_memory_tick` (once a minute) puts away jobs that
 ended since, only when the receipt holds exactly the same values. A save fills the record from its receipt first and
-fails rather than write an incomplete one. Every five minutes the broker also drops parsed source archives when no job
-runs and returns freed memory to the system (`return_freed_memory`). Receipts themselves are never deleted.
+fails rather than write an incomplete one. Every minute the broker also drops parsed source archives when no job
+runs and returns freed memory to the system (`return_freed_memory`); it uses at most four heaps (`fewer_arenas`). Receipts themselves are never deleted.
 
 ## Scheduler request journal and its pending index
 
@@ -3452,7 +3452,8 @@ its own bumped build (a shared cohort), until it has started once as head or alo
 hand otherwise merges as usual. A member must be a plain isolated `build_deploy` with passing `check_evidence` (`finish
 --if-checked`) or none at all ("Releases without a passed check" below), no retry, rebuild, resume or acknowledged-drift field
 (`MERGE_BLOCKERS`), a passed pre-build audit when it is audited (`audit_passed`, refreshed by
-`_audit_mark_passed` at each queue pass), changed paths disjoint from every other member's (`docs/index.md` aside), no
+`_audit_mark_passed` at each queue pass), changed paths disjoint from every other member's (`docs/index.md` aside) or
+changed in different lines ("Same files" below), no
 synchronization decision due, the same publication policy, at most two per owning session, and
 pass its own queue, drain, lease and task-authority checks. Fewer than two members: the head
 builds alone. The merged source is each member's draft applied in queue order onto live source
@@ -3540,6 +3541,20 @@ a failure takes the usual attribution and split path. A release whose own check 
 (`evidence_choice.failed_check`, set by finish) still builds alone. A compile check never allows fewer members than no
 check, so the compile-route limit is the larger of the two settings. Such a member's `merge.route`, and the
 group's `merge_route` when it holds one, is `unchecked`, counted on its own in `merge-stats.json`.
+
+Same files (`scheduler.merge_same_files`, default `true`, read live; user request 12-24): a release that changes a file
+another member changes joins when both changes apply without a conflict, line by line as for releases that follow each
+other. `_merge_complete` then requires that merging each member's change into the shared file again alters nothing. Such
+a file compares with the live file, not with one member's base, at promotion; each member lists it, and the second
+closeout finds it committed. `false` brings back the rule that a shared file keeps releases apart.
+
+Guard tests (`scheduler.GUARD_TESTS`): preflight's `release_plan.guard_tests` names the tests that compare the source
+with a fixed list or count and that the changed paths can break, with what to check. Run them before handing in
+(`check=test` with a filter). A combined check whose only failed parts are filters that matched no test
+(`empty_filters_only`) counts as neither passed nor failed.
+
+An ahead-of-time verdict is bound to the source without documents and pages (`_precheck_base`), so a small release that
+changes only those does not discard it.
 
 Shared build files (`scheduler.merge_shared_build_files`, default `false`, read live; planner decision 12-20):
 `v3/Cargo.lock` and the root `v3/Cargo.toml` leave the disjoint-path test (`scheduler.MERGE_SHARED_PATHS`). A release

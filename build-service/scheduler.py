@@ -144,7 +144,7 @@ def merge_ineligible_reason(job,unchecked=1):
     if job.get("audit_id")and job.get("audit_passed")is not True:return"its pre-build audit has not passed yet"
     blocker=next((key for key in MERGE_BLOCKERS if job.get(key)),None)
     return"it is a "+blocker.replace("_"," ")+" release, which always builds alone"if blocker else None
-def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,light=1,shared=frozenset(),fits=lambda job,members:True,unchecked=1):
+def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,light=1,shared=frozenset(),fits=lambda job,members:True,unchecked=1,same_files=False):
     """The head, then queued releases in queue order that fit: eligible, same cohort, at most MERGE_PER_SESSION per
     session, changed paths disjoint from every member's, size members at most. paths_of(job) gives a job's own changed
     paths, or nothing when it cannot join now; admit(job) runs the broker's per-job checks. Nobody is waited for.
@@ -170,8 +170,11 @@ def merge_select(head,queued,size,session_of,paths_of,admit=lambda job:True,ligh
         session=session_of(job)
         if sessions.get(session,0)>=MERGE_PER_SESSION or not admit(job):continue
         paths=paths_of(job)
-        if not paths or used.intersection(set(paths)-shared):continue
-        if touched.intersection(paths)and not fits(job,members):continue
+        # same_files: a path a member already changes is no obstacle while both changes apply without a conflict.
+        overlap=set(paths or())&(used-shared)
+        # Cargo.lock and the root manifest keep their own switch (merge_shared_build_files).
+        if not paths or overlap and(not same_files or overlap&MERGE_SHARED_PATHS):continue
+        if(overlap or touched.intersection(paths))and not fits(job,members):continue
         members.append(job);used.update(set(paths)-shared);touched.update(set(paths)&shared)
         sessions[session]=sessions.get(session,0)+1;cap=joined
     return members
@@ -270,6 +273,20 @@ def merge_attribute_tests(failing,changed):
         if len(mine)!=1:return None
         owners.add(mine[0])
     return owners.pop()if len(owners)==1 else None
+# Tests that compare the source with a fixed list or count: a correct change still fails them until the list is updated
+# (12-23: three releases in one evening). (changed path patterns, cargo test filter, what to do)
+GUARD_TESTS=(
+    (("v3/src/api/credential_routes.rs","v3/src/api/route_guard_table.rs","v3/src/api/mod.rs","v3/src/api/embed.rs"),
+     "widget_credentials_reach_only_allowlisted_routes","a new or removed route: is the public chat widget meant to reach it? then update the expected number"),
+    (("v3/src/api/*","v3/crates/modules/chat/host/*","v3/crates/modules/extensions/host/*"),
+     "every_new_run_reaches_a_reserving_writer","code that starts a run: it must reserve the person's limit first; then add the file to the list"),
+    (("v3/config/*",),"every_live_setting_is_described_or_excluded_with_a_reason","a new or renamed setting needs a description or a reason"),
+    (("v3/abilities/*.tool.json","v3/crates/modules/worker/*"),"worker_tools_accept_exactly_their_declared_arguments","tool arguments must match their declaration"),
+)
+def guard_tests(paths):
+    """The fixed-list tests a release's changed paths can break, for a quick run before it is handed in."""
+    import fnmatch
+    return[{"test":test,"why":why}for patterns,test,why in GUARD_TESTS if any(fnmatch.fnmatchcase(p,pattern)for p in paths for pattern in patterns)]
 def merge_error_files(text):
     """The source file (archive path) of each compiler error in a merged build's output: the first `-->` location after
     an `error` line, as merge_failed_packages reads it; warnings and help locations are not counted."""

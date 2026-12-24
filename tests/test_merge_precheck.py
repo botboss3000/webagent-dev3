@@ -114,7 +114,7 @@ class PrecheckTests(unittest.TestCase):
         self.tick()
         (job,) = self.checks()
         self.assertEqual([a["job_id"], c["job_id"]], job["merge_precheck"]["members"])
-        self.assertEqual((build["inputs_sha256"], build["job_id"]),
+        self.assertEqual((self.broker._build_base(build["job_id"]), build["job_id"]),
                          (job["merge_precheck"]["base_sha256"], job["merge_precheck"]["base_job"]))
         self.assertEqual(set(), self.broker.scheduler.job_scopes(job))     # never execution:rust-build
         self.assertEqual(bool(self.broker.resources.enabled), job["dependency_fetch_allowed"])
@@ -444,7 +444,7 @@ class ReopenAfterPrecheckTests(unittest.TestCase):
         self.broker._save_work()
         member = self.broker.jobs[job_id]
         verdict = {"status": "failed", "pending": True, "pinned": job_id, "inputs": "i" * 64, "job_id": "p",
-                   "base": host.context_digest(self.broker._current_release_blob())[0], "base_job": "b",
+                   "base": self.broker._precheck_base(self.broker._current_release_blob()), "base_job": "b",
                    "fields": {"failure_kind": "test", "failure_line": "assertion failed", "failing_tests": ["t"]},
                    "excerpt": "failures:\n    t", "reason": "Failed the ahead-of-time check (on top of build b): t"}
         self.broker._precheck_verdicts = {"k": verdict}
