@@ -64,6 +64,8 @@ async fn resolve(host: &str, port: u16) -> Result<IpAddr, &'static str> {
 pub struct Guard {
     port: u16,
     refusals: Mutex<Vec<(String, String, Instant)>>,
+    /// The one host this browser may reach, for a page preview.
+    only: Mutex<Option<String>>,
 }
 
 impl Guard {
@@ -76,6 +78,7 @@ impl Guard {
         let guard = Arc::new(Self {
             port: listener.local_addr()?.port(),
             refusals: Mutex::new(Vec::new()),
+            only: Mutex::new(None),
         });
         let serving = Arc::clone(&guard);
         tokio::spawn(async move {
@@ -95,6 +98,25 @@ impl Guard {
     #[must_use]
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Lets the next browser reach only `host`, or every public host again. Each chat has its own
+    /// session process with one guard and one browser, so this binds that chat's browser and no
+    /// other; a guard shared between chats would need one lock per browser.
+    pub fn only(&self, host: Option<&str>) {
+        *self.only.lock().unwrap_or_else(PoisonError::into_inner) = host.map(str::to_owned);
+        // The last browser's refusals say nothing about this one's pages.
+        self.refusals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Whether the current browser may reach `host` at all.
+    pub(super) fn admits(&self, host: &str) -> bool {
+        let only = self.only.lock().unwrap_or_else(PoisonError::into_inner);
+        only.as_deref()
+            .is_none_or(|only| only == host.trim_end_matches('.'))
     }
 
     /// Records why `host` was refused; the oldest of more than 64 hosts is forgotten.
@@ -187,7 +209,12 @@ impl Guard {
             );
             (host, port.filter(|port| *port != 0).unwrap_or(80), path)
         };
-        let address = match resolve(&host, port).await {
+        let found = if self.admits(&host) {
+            resolve(&host, port).await
+        } else {
+            Err("a page preview reaches only its own address")
+        };
+        let address = match found {
             Ok(address) => address,
             Err(reason) => {
                 self.refused(&host, reason);

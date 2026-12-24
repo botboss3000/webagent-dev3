@@ -28,7 +28,7 @@ const APP_PARAMS: [&str; 13] = [
     "ui_sample",
     "window",
 ];
-pub(crate) const READ_ACTIONS: [&str; 16] = [
+pub(crate) const READ_ACTIONS: [&str; 17] = [
     "allowed_sites",
     "animations",
     "close",
@@ -40,6 +40,7 @@ pub(crate) const READ_ACTIONS: [&str; 16] = [
     "navigate",
     "performance",
     "pixels",
+    "preview",
     "read",
     "screen_size",
     "screenshot",
@@ -260,6 +261,30 @@ pub struct Trusted {
     pub expires_at: f64,
     pub secrets: BTreeMap<String, Secret>,
     pub site: Option<Site>,
+    /// A signed-out browser that shows one page preview and opens nothing else.
+    pub preview: Option<Preview>,
+    /// A recorder's frame: it only looks at the page being recorded, and never starts or
+    /// replaces a browser.
+    pub frame: bool,
+}
+
+/// The page preview a browser is locked to (docs/page-previews.md).
+#[derive(Debug, Clone)]
+pub struct Preview {
+    /// The preview address, `https://<host>`.
+    pub origin: String,
+    /// This one look; another look never shares its browser.
+    pub look: String,
+    /// The link that opens it once; only the call that opens it carries one.
+    pub link: Option<String>,
+}
+
+impl Preview {
+    /// What a running browser must match to be reused.
+    #[must_use]
+    pub fn key(&self) -> (String, String) {
+        (self.origin.clone(), self.look.clone())
+    }
 }
 
 impl Trusted {
@@ -378,6 +403,14 @@ pub fn validate_trusted(base: &Path, trusted: &Value) -> Result<Trusted, Fault> 
                 .ok_or_else(|| Fault::rejected("Invalid trusted site sign-in"))?,
         ),
     };
+    let preview = match map.get("preview") {
+        None | Some(Value::Null) => None,
+        Some(preview) => Some(
+            validate_preview(preview)
+                .filter(|_| cookie.is_none() && site.is_none() && secrets.is_empty())
+                .ok_or_else(|| Fault::rejected("Invalid trusted page preview"))?,
+        ),
+    };
     Ok(Trusted {
         session_id: sid.to_owned(),
         user_id: user.to_owned(),
@@ -391,6 +424,27 @@ pub fn validate_trusted(base: &Path, trusted: &Value) -> Result<Trusted, Fault> 
         expires_at,
         secrets,
         site,
+        preview,
+        frame: map.get("frame") == Some(&Value::Bool(true)),
+    })
+}
+
+fn validate_preview(value: &Value) -> Option<Preview> {
+    let origin = value.get("origin").filter(|origin| valid_origin(origin))?;
+    let origin = origin.as_str()?.to_owned();
+    let look = value["look"].as_str().filter(|look| canonical_id(look))?;
+    let link = match value.get("link") {
+        None => None,
+        Some(link) => Some(
+            link.as_str()
+                .filter(|link| link.starts_with(&format!("{origin}/open?pass=")))?
+                .to_owned(),
+        ),
+    };
+    Some(Preview {
+        look: look.to_owned(),
+        origin,
+        link,
     })
 }
 
@@ -827,6 +881,7 @@ pub(crate) fn truthy(value: Option<&Value>) -> bool {
 fn permitted(action: &str) -> &'static [&'static str] {
     match action {
         "navigate" => &["url", "signed_in"],
+        "preview" => &["variant", "preview_session"],
         "read" => &["selector", "offset"],
         "delay" => &["ms"],
         "click" => &["selector"],
@@ -852,10 +907,12 @@ fn permitted(action: &str) -> &'static [&'static str] {
 }
 
 /// The fields one `browser_read` call accepts.
-const READ_ARGUMENTS: [&str; 20] = [
+const READ_ARGUMENTS: [&str; 22] = [
     "action",
     "url",
     "signed_in",
+    "variant",
+    "preview_session",
     "selector",
     "offset",
     "condition",
@@ -964,6 +1021,9 @@ pub fn validate_args(name: &str, args: &mut Map<String, Value>) -> Result<&'stat
     }
     if action == "navigate" && !truthy(args.get("url")) {
         return Err(Fault::rejected("Navigate needs a url"));
+    }
+    if action == "preview" && !truthy(args.get("variant")) {
+        return Err(Fault::rejected("Preview needs a variant"));
     }
     if let Some(selector) = args.get("selector") {
         if !selector.as_str().is_some_and(|selector| {

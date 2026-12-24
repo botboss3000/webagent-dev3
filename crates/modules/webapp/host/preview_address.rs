@@ -30,6 +30,9 @@ const PASSES_PER_USER: usize = 8;
 /// Binds the sealed cookie to this one use, so no other sealed data can stand in for it.
 const SEAL: &[u8] = b"webagent page preview view v1";
 
+/// The same for an agent's pass ([`look`]).
+const LOOK_SEAL: &[u8] = b"webagent page preview agent pass v1";
+
 /// One opened preview: whose, and which variant of which session's workspace.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +48,9 @@ struct View {
 /// Unused passes by digest, each with the end of its use. A restart drops them; opened previews
 /// go on, because the cookie holds them.
 static PASSES: LazyLock<Mutex<HashMap<String, (View, u64)>>> = LazyLock::new(Default::default);
+
+/// Agents' passes already used, by digest, each with the end of its use.
+static USED: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
 
 #[cfg(test)]
 thread_local! {
@@ -137,14 +143,61 @@ async fn tree_root(app: &crate::App, sid: &str) -> Option<String> {
 
 /// The session whose workspace holds the variant: `sid`, or a sub-agent of this chat, never
 /// another tree.
-async fn source(app: &crate::App, sid: &str, named: Option<String>) -> Result<String, Response> {
+async fn source(app: &crate::App, sid: &str, named: Option<String>) -> Result<String, Refusal> {
     let source = named.unwrap_or_else(|| sid.to_owned());
     if source != sid
         && (!session_ok(&source) || tree_root(app, &source).await != tree_root(app, sid).await)
     {
-        return Err((StatusCode::FORBIDDEN, "Not a session of this conversation").into_response());
+        return Err((StatusCode::FORBIDDEN, "Not a session of this conversation"));
     }
     Ok(source)
+}
+
+/// Why a preview does not open.
+type Refusal = (StatusCode, &'static str);
+const NOT_ADMINISTRATOR: &str = "Only an administrator can open page previews, in their own chat";
+const NOT_SET_UP: &str = "Page previews aren't set up yet. An administrator needs to connect the \
+                          preview address first.";
+
+/// The preview `choice` names for administrator `user_id` in their own chat `sid`, with the
+/// address it opens at. `app` holds that user's own store.
+async fn chosen(
+    app: &crate::App,
+    user_id: &str,
+    sid: &str,
+    choice: Choice,
+) -> Result<(Address, View), Refusal> {
+    let Some(generation) = administrator_generation(app, user_id).await else {
+        return Err((StatusCode::UNAUTHORIZED, NOT_ADMINISTRATOR));
+    };
+    let own = match setting() {
+        Setting::At(own) if own.enabled => own,
+        _ => return Err((StatusCode::NOT_FOUND, NOT_SET_UP)),
+    };
+    let variant = choice.variant;
+    if !variant_ok(&variant) {
+        return Err((StatusCode::BAD_REQUEST, "Invalid variant"));
+    }
+    let source = source(app, sid, choice.source_session).await?;
+    if !session_ok(&source) {
+        return Err((StatusCode::BAD_REQUEST, "Invalid session"));
+    }
+    // The caller's own store finds only sessions the caller owns.
+    let session = webagent_host_core::key("session", &source);
+    if !matches!(app.store.get(&session).await, Ok(Some(_))) {
+        return Err((StatusCode::NOT_FOUND, "Session not found"));
+    }
+    if !answers::exists(&workspace(&source), &variant) {
+        return Err((StatusCode::NOT_FOUND, "Preview not found"));
+    }
+    let view = View {
+        user_id: user_id.to_owned(),
+        generation,
+        session_id: source,
+        variant,
+        expires: webagent_host_core::now() + VIEW_SECONDS,
+    };
+    Ok((own, view))
 }
 
 /// `POST /api/v3/sessions/{sid}/page-preview` with the variant (and `source_session`): a link
@@ -158,44 +211,10 @@ pub(crate) async fn open(
     if let Err(error) = crate::phase3_api::administrator(&app, &identity).await {
         return error.into_response();
     }
-    let own = match setting() {
-        Setting::At(own) if own.enabled => own,
-        _ => {
-            let why = "Page previews aren't set up yet. An administrator needs to connect the \
-                       preview address first.";
-            return (StatusCode::NOT_FOUND, why).into_response();
-        }
-    };
-    let variant = choice.variant;
-    if !variant_ok(&variant) {
-        return (StatusCode::BAD_REQUEST, "Invalid variant").into_response();
-    }
-    let source = match source(&app, &sid, choice.source_session).await {
-        Ok(source) => source,
-        Err(refusal) => return refusal,
-    };
-    if !session_ok(&source) {
-        return (StatusCode::BAD_REQUEST, "Invalid session").into_response();
-    }
-    // The caller's own store finds only sessions the caller owns.
-    let session = webagent_host_core::key("session", &source);
-    if !matches!(app.store.get(&session).await, Ok(Some(_))) {
-        return (StatusCode::NOT_FOUND, "Session not found").into_response();
-    }
-    if !answers::exists(&workspace(&source), &variant) {
-        return (StatusCode::NOT_FOUND, "Preview not found").into_response();
-    }
-    let user_id = identity["_user_id"].as_str().unwrap_or_default().to_owned();
-    let Some(generation) = administrator_generation(&app, &user_id).await else {
-        return (StatusCode::UNAUTHORIZED, "Sign in required").into_response();
-    };
-    let now = webagent_host_core::now();
-    let view = View {
-        user_id,
-        generation,
-        session_id: source,
-        variant,
-        expires: now + VIEW_SECONDS,
+    let user_id = identity["_user_id"].as_str().unwrap_or_default();
+    let (own, view) = match chosen(&app, user_id, &sid, choice).await {
+        Ok(chosen) => chosen,
+        Err(refusal) => return refusal.into_response(),
     };
     // Two random UUIDs: 244 random bits.
     let pass = format!(
@@ -203,9 +222,64 @@ pub(crate) async fn open(
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    keep(&pass, view, now);
+    keep(&pass, view, webagent_host_core::now());
     Json(json!({"url": format!("{}/open?pass={pass}", own.origin), "expires_in": PASS_SECONDS}))
         .into_response()
+}
+
+/// A preview for an agent's own signed-out browser: the address and a link that opens it once.
+/// The link goes only to that browser, never to the agent.
+pub(crate) struct Look {
+    pub(crate) origin: String,
+    pub(crate) link: String,
+}
+
+/// Why an agent gets no preview: the result's `error_kind` and its text.
+pub(crate) type NoLook = (&'static str, &'static str);
+
+/// [`Look`] at `variant` for a run in chat `sid`, or why not. `actor` is the person the run
+/// acts for: an administrator, in a chat of their own. Another person writing in a shared chat
+/// never gets the owner's rights here.
+pub(crate) async fn look(
+    app: &crate::App,
+    actor: &str,
+    sid: &str,
+    variant: &str,
+    source_session: Option<&str>,
+) -> anyhow::Result<Result<Look, NoLook>> {
+    let mut own_app = app.clone();
+    own_app.store = app.store.for_user(actor).await?;
+    let choice = Choice {
+        variant: variant.to_owned(),
+        source_session: source_session.map(str::to_owned),
+    };
+    let (own, view) = match chosen(&own_app, actor, sid, choice).await {
+        Ok(chosen) => chosen,
+        // Nothing the agent does differently changes these two (docs/auto-plus.md).
+        Err((_, why)) if [NOT_ADMINISTRATOR, NOT_SET_UP].contains(&why) => {
+            return Ok(Err(("preview_unavailable", why)))
+        }
+        Err((_, why)) => return Ok(Err(("preview_not_found", why))),
+    };
+    // Agents run in another process than the one that answers the preview address, so the pass
+    // carries its preview, sealed, instead of naming one kept in memory.
+    let until = webagent_host_core::now() + PASS_SECONDS;
+    let pass = hex::encode(
+        app.store
+            .codec
+            .seal_bytes(LOOK_SEAL, &serde_json::to_vec(&(view, until))?)?,
+    );
+    Ok(Ok(Look {
+        link: format!("{}/open?pass={pass}", own.origin),
+        origin: own.origin,
+    }))
+}
+
+/// Whether a browser of `actor`'s run may stay on a preview at `origin`: previews are still on
+/// at that address, and `actor` is still an administrator.
+pub(crate) async fn stands(app: &crate::App, actor: &str, origin: &str) -> bool {
+    matches!(setting(), Setting::At(own) if own.enabled && own.origin == origin)
+        && administrator_generation(app, actor).await.is_some()
 }
 
 fn workspace(session: &str) -> PathBuf {
@@ -238,6 +312,21 @@ fn keep(pass: &str, view: View, now: u64) {
 fn take(pass: &str, now: u64) -> Option<View> {
     let (view, until) = PASSES.lock().ok()?.remove(&crate::digest(&json!(pass)))?;
     (until > now).then_some(view)
+}
+
+/// The preview an agent's sealed pass holds, once and while the pass is still good.
+fn take_look(app: &crate::App, pass: &str, now: u64) -> Option<View> {
+    let sealed = hex::decode(pass).ok()?;
+    let plain = app.store.codec.unseal_bytes(LOOK_SEAL, &sealed).ok()?;
+    let (view, until): (View, u64) = serde_json::from_slice(&plain).ok()?;
+    if until <= now {
+        return None;
+    }
+    let mut used = USED.lock().ok()?;
+    used.retain(|_, until| *until > now);
+    // The digest of the sealed bytes: the same pass in capitals is still the same pass.
+    let digest = crate::digest(&json!(hex::encode(&sealed)));
+    used.insert(digest, until).is_none().then_some(view)
 }
 
 /// The still valid preview this request's cookie holds: sealed by this app, not over its time,
@@ -277,7 +366,9 @@ pub(crate) async fn gate(app: crate::App, request: Request, next: Next) -> Respo
 /// `GET /open?pass=…` at the preview address: exchange the pass for the preview's cookie.
 async fn enter(app: &crate::App, query: &str) -> Response {
     let pass = query.split('&').find_map(|pair| pair.strip_prefix("pass="));
-    let Some(view) = pass.and_then(|pass| take(pass, webagent_host_core::now())) else {
+    let now = webagent_host_core::now();
+    let view = pass.and_then(|pass| take(pass, now).or_else(|| take_look(app, pass, now)));
+    let Some(view) = view else {
         return answers::ended();
     };
     if !current(app, &view).await {

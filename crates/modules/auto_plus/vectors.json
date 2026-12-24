@@ -365,6 +365,21 @@
   },
   {
    "args": {
+    "url": "https://example.com/a?b=1"
+   },
+   "counted": null,
+   "error": null,
+   "result": {
+    "error_kind": "preview_unavailable",
+    "output": "x",
+    "status": "error"
+   },
+   "sig": [],
+   "step": "browser_navigate||https://example.com/a",
+   "tool": "browser_navigate"
+  },
+  {
+   "args": {
     "url": "https://example.com/a"
    },
    "counted": "failure:browser_invalid_request",

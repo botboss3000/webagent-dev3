@@ -163,6 +163,10 @@ impl Mock {
                     Some(host) if url.contains(host.as_str()) => {
                         "chrome-error://chromewebdata/".into()
                     }
+                    // The preview address takes a good pass and shows the preview.
+                    _ if url.contains("/open?pass=good") => {
+                        format!("{}/app?tab=agents", super::rules::origin_of(&url))
+                    }
                     _ => url,
                 };
                 Value::Null
@@ -2278,4 +2282,231 @@ async fn signed_out_browsers_never_open_the_app() {
         );
     }
     assert_eq!(f.started(), 0);
+}
+
+const PREVIEW: &str = "https://previews.example.net";
+
+impl Fixture {
+    /// The authority of a browser locked to one preview; `pass` only for the call opening it.
+    fn preview(&self, look: &str, pass: Option<&str>) -> Value {
+        let mut preview = json!({"origin":PREVIEW,"look":look});
+        if let Some(pass) = pass {
+            preview["link"] = json!(format!("{PREVIEW}/open?pass={pass}"));
+        }
+        self.signed_out(json!({"sites":{"allow":[],"block":[]},"preview":preview}))
+    }
+
+    async fn look(&self, look: &str) -> Value {
+        let trusted = self.preview(look, Some("good0123"));
+        let args = json!({"action":"preview","variant":"option-a"});
+        self.call_with(args, &trusted).await
+    }
+}
+
+#[tokio::test]
+async fn each_preview_gets_a_fresh_browser_that_reaches_only_the_preview() {
+    let f = fixture();
+    let (first, second) = (
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+    );
+    let opened = f.look(&first).await;
+    assert_eq!(opened["status"], "success", "{opened}");
+    assert_eq!(opened["url"], "/app?tab=agents");
+    assert_eq!(opened["signed_in"], false);
+    assert_eq!(opened["ready"], true);
+    let text = opened.to_string();
+    assert!(
+        !text.contains("good0123") && !text.contains(PREVIEW),
+        "{text}"
+    );
+    // Signed out: no sign-in is set, and every connection goes through the locked guard.
+    assert!(f.last().page().cookies.is_empty());
+    let guard = f.service.egress().await.expect("guard");
+    assert_eq!(lock(&f.launches)[0].1.proxy, Some(guard.port()));
+    assert!(guard.admits("previews.example.net"));
+    assert!(!guard.admits("dev.webagent.live") && !guard.admits("example.com"));
+    // The next calls stay on it, without a link.
+    let read = f
+        .call_with(json!({"action":"read"}), &f.preview(&first, None))
+        .await;
+    assert_eq!(read["status"], "success", "{read}");
+    assert_eq!(read["url"], "/app?tab=agents");
+    assert_eq!(f.started(), 1);
+    let clicked = f
+        .call_with(
+            json!({"action":"click","selector":"#button"}),
+            &f.preview(&first, None),
+        )
+        .await;
+    assert_eq!(clicked["status"], "success", "{clicked}");
+    // Another look never shares the first one's browser, and a site afterwards shares neither.
+    assert_eq!(f.look(&second).await["status"], "success");
+    assert_eq!(f.started(), 2);
+    assert!(f.driver(0).page().closed);
+    let site = f
+        .call_with(
+            json!({"action":"navigate","url":"https://example.com/"}),
+            &f.signed_out(json!({})),
+        )
+        .await;
+    assert_eq!(site["status"], "success", "{site}");
+    assert!(f.driver(1).page().closed);
+    assert!(guard.admits("example.com"));
+}
+
+#[tokio::test]
+async fn a_preview_page_that_moves_away_closes_the_browser_and_shows_nothing() {
+    let look = uuid::Uuid::new_v4().to_string();
+    // It moved between two calls.
+    let f = fixture();
+    f.look(&look).await;
+    f.last().page().current_url = format!("{ORIGIN}/app");
+    let read = f
+        .call_with(json!({"action":"read"}), &f.preview(&look, None))
+        .await;
+    assert_eq!(read["error_kind"], "browser_page_blocked", "{read}");
+    assert!(f.last().page().closed);
+    let after = f
+        .call_with(json!({"action":"read"}), &f.preview(&look, None))
+        .await;
+    assert!(output(&after).contains("No preview is open"), "{after}");
+    // It moves while it is being read: what was read is withheld.
+    let f = fixture();
+    f.look(&look).await;
+    let mock = f.last();
+    let page = Arc::clone(&mock);
+    mock.on_script(Box::new(move |source, _| {
+        source.contains("V3_READ").then(|| {
+            page.page().current_url = format!("{ORIGIN}/app");
+            Ok(json!({"text":"words from elsewhere","missing":false,"truncated":false}))
+        })
+    }));
+    let read = f
+        .call_with(json!({"action":"read"}), &f.preview(&look, None))
+        .await;
+    assert_eq!(read["error_kind"], "browser_page_blocked", "{read}");
+    assert!(!read.to_string().contains("elsewhere"));
+    assert!(mock.page().closed);
+    // A click takes it there.
+    let f = fixture();
+    f.look(&look).await;
+    f.call_with(json!({"action":"read"}), &f.preview(&look, None))
+        .await;
+    f.last().page().click_url = Some(format!("{ORIGIN}/app"));
+    let clicked = f
+        .call_with(
+            json!({"action":"click","selector":"#button"}),
+            &f.preview(&look, None),
+        )
+        .await;
+    assert_eq!(clicked["error_kind"], "browser_page_blocked", "{clicked}");
+    assert!(f.last().page().closed);
+}
+
+#[tokio::test]
+async fn a_preview_takes_no_keys_no_other_address_and_no_used_pass() {
+    let f = fixture();
+    let look = uuid::Uuid::new_v4().to_string();
+    let args = json!({"action":"preview","variant":"option-a"});
+    // Without a link of its own, for example as a script step, nothing starts.
+    for trusted in [f.preview(&look, None), f.signed_out(json!({}))] {
+        let refused = f.call_with(args.clone(), &trusted).await;
+        assert!(output(&refused).contains("not a script step"), "{refused}");
+        let script = json!({"action":"script","steps":[args]});
+        let refused = f.call_with(script, &trusted).await;
+        assert!(output(&refused).contains("not a script step"), "{refused}");
+    }
+    assert_eq!(f.started(), 0);
+    f.look(&look).await;
+    f.call_with(json!({"action":"read"}), &f.preview(&look, None))
+        .await;
+    for (args, reason) in [
+        (
+            json!({"action":"type","selector":"#password","vault":"site_password"}),
+            "Saved keys",
+        ),
+        (
+            json!({"action":"save_login","origin":PREVIEW}),
+            "Saved keys",
+        ),
+        (
+            json!({"action":"click","selector":"#external"}),
+            "leaves the preview",
+        ),
+        (
+            json!({"action":"navigate","url":"https://example.com/"}),
+            "is not allowed",
+        ),
+    ] {
+        let refused = f.call_with(args, &f.preview(&look, None)).await;
+        assert_eq!(refused["status"], "error", "{refused}");
+        assert!(output(&refused).contains(reason), "{refused}");
+    }
+    // An app sign-in, a saved key or a foreign link never comes with a preview.
+    let good = f.preview(&look, Some("good0123"));
+    assert!(validate_trusted(&f.base, &good).is_ok());
+    let foreign = json!({"origin":PREVIEW,"look":look,"link":"https://example.com/open?pass=x"});
+    for (key, value) in [
+        ("cookie", f.trusted["cookie"].clone()),
+        (
+            "secrets",
+            json!({"k":{"value":"v","origin":"https://example.com"}}),
+        ),
+        ("preview", foreign),
+        ("preview", json!({"origin":PREVIEW,"look":"x"})),
+    ] {
+        let mut bad = good.clone();
+        bad[key] = value;
+        assert!(validate_trusted(&f.base, &bad).is_err(), "{key}");
+    }
+    // A pass that no longer works says so and is not repeated.
+    let used = f.preview(&uuid::Uuid::new_v4().to_string(), Some("used0123"));
+    let ended = f.call_with(args, &used).await;
+    assert!(output(&ended).contains("The preview has ended"), "{ended}");
+    assert!(!ended.to_string().contains("used0123"));
+}
+
+#[tokio::test]
+async fn a_recording_never_replaces_the_page_opened_after_it() {
+    let f = fixture();
+    let look = uuid::Uuid::new_v4().to_string();
+    let site = f.signed_out(json!({}));
+    let navigate = json!({"action":"navigate","url":"https://example.com/"});
+    f.call_with(navigate.clone(), &site).await;
+    let start = json!({"action":"start"});
+    let started = f.service.record(&start, &f.base, &site).await;
+    assert_eq!(started["recording"], true, "{started}");
+    // The preview opened over a recorded site stays, and so does a site over a recorded preview.
+    f.look(&look).await;
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    let preview = f.preview(&look, None);
+    let read = f.call_with(json!({"action":"read"}), &preview).await;
+    assert_eq!(read["status"], "success", "{read}");
+    assert_eq!(f.started(), 2);
+    let started = f.service.record(&start, &f.base, &preview).await;
+    assert_eq!(started["recording"], true, "{started}");
+    f.call_with(navigate, &site).await;
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    let read = f.call_with(json!({"action":"read"}), &site).await;
+    assert_eq!(read["status"], "success", "{read}");
+    assert_eq!(f.started(), 3);
+}
+
+#[tokio::test]
+async fn a_preview_opens_at_the_screen_size_set_before_it() {
+    let f = fixture();
+    let look = uuid::Uuid::new_v4().to_string();
+    let size = json!({"action":"screen_size","preset":"phone"});
+    let set = f.call_with(size, &f.signed_out(json!({}))).await;
+    assert_eq!(set["status"], "success", "{set}");
+    f.look(&look).await;
+    assert_eq!(f.started(), 2);
+    let sizes = f.last().page().cdp.clone();
+    assert!(
+        sizes.iter().any(|(command, size)| {
+            command == "Emulation.setDeviceMetricsOverride" && size["width"] == 390
+        }),
+        "{sizes:?}"
+    );
 }

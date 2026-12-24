@@ -39,7 +39,8 @@ The rules are in the `webagent_auto_plus` crate (`classify.rs`, `keys.rs`):
 - Never counted: kinds no stronger model changes. These are user and approval decisions, plan and
   permission refusals, missing or invalid credentials, capacity and rate limits, an unknown outcome,
   browser startup, sign-in, blocked sites (`browser_site_not_allowed`) and pages that did not load
-  (`browser_page_unreachable`), and broker refusals. A no-effect refusal counts only when the
+  (`browser_page_unreachable`), page previews that are not set up (`preview_unavailable`), and
+  broker refusals. A no-effect refusal counts only when the
   model's own arguments were wrong.
 - Never counted: the tools that move or report rather than work (`set_execution_mode`,
   `task_list_*`, `load_skill`, `build_work` calls, and others). A build counts when its **job ends**:

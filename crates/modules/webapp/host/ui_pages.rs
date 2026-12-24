@@ -139,6 +139,7 @@ pub(crate) async fn module_asset(
 mod address;
 pub(crate) use address::gate as preview_address_gate;
 pub(crate) use address::open as page_preview_open;
+pub(crate) use address::{look as page_preview_look, stands as page_preview_stands};
 
 #[cfg(test)]
 mod administrator_pages_tests {

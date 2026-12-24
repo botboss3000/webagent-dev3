@@ -15,7 +15,7 @@
 use super::egress::Guard;
 use super::rules::{
     canonical_id, hash_allowed, origin_of, truthy, validate_args, validate_path, validate_trusted,
-    validate_url, Pages, Scope, Site, Sites, Trusted, APP_SIGNED_OUT, PAGE_BLOCKED,
+    validate_url, Pages, Preview, Scope, Site, Sites, Trusted, APP_SIGNED_OUT, PAGE_BLOCKED,
 };
 use super::url::{parse_qsl, quote, urlsplit, urlunsplit};
 use super::webdriver::{self as wd, Driver, Element, Factory, Launch};
@@ -108,6 +108,8 @@ struct State {
     signed_in_as: Option<String>,
     sites: Option<Sites>,
     sites_raw: Value,
+    /// The page preview this browser is locked to: its address and this one look.
+    preview: Option<(String, String)>,
     /// Signed in: the app pages it may show, as of the latest call.
     pages: Pages,
     /// Signed out: the saved site whose cookies are loaded, the steps since the last
@@ -234,6 +236,36 @@ fn allowed_sites(trusted: &Trusted, origin: &str) -> Value {
         format!("This agent may open: {}", allow.join(", "))
     };
     json!({"status":"success","signed_in":false,"allowed":allow,"blocked":block,"output":output})
+}
+
+/// Why a script does not open a preview.
+const PREVIEW_ALONE: &str =
+    "preview is a call of its own, not a script step; run the script after it";
+/// Why a recording ends when its page is closed or another one takes its place.
+const RECORDED_PAGE_GONE: &str = "The recorded page is no longer open";
+
+/// Where a preview browser is, as the path at the preview address `origin`; the address and the
+/// link that opened it are never reported.
+fn preview_path(current: &str, origin: &str) -> Result<String, Fault> {
+    let again = "open it with browser_read preview";
+    // What a new browser shows before it opens anything.
+    if matches!(current, "" | "about:blank" | "data:,") {
+        return Err(Fault::rejected(format!("No preview is open; {again}")));
+    }
+    if origin_of(current) != origin {
+        return Err(Fault::Blocked("the page left the preview's address".into()));
+    }
+    let parsed = urlsplit(current)?;
+    if parsed.path == "/open" {
+        return Err(Fault::rejected(format!("The preview has ended; {again}")));
+    }
+    Ok(urlunsplit(
+        "",
+        "",
+        &parsed.path,
+        &parsed.query,
+        &parsed.fragment,
+    ))
 }
 
 /// Live processes started with `--user-data-dir=<profile>` (exited ones have no command
@@ -629,6 +661,9 @@ impl Service {
     /// (reached by a click, a redirect or the app's own routing) closes the browser.
     async fn safe_url(&self, state: &State) -> Result<String, Fault> {
         let current = wd::current_url(state.driver()).await?;
+        if let Some((origin, _)) = &state.preview {
+            return preview_path(&current, origin);
+        }
         if !state.signed_in {
             if current == "about:blank" {
                 return Ok(current);
@@ -699,6 +734,7 @@ impl Service {
             let changed = state.signed_in != trusted.cookie.is_some()
                 || (state.signed_in && Some(&state.cookie) != trusted.cookie.as_ref())
                 || state.sites_raw != trusted.sites_raw
+                || state.preview != trusted.preview.as_ref().map(Preview::key)
                 || state.generation != trusted.generation
                 || state.agent != trusted.agent_id;
             if !changed {
@@ -707,8 +743,14 @@ impl Service {
                 state.pages = trusted.pages.clone();
                 return Ok(());
             }
+            if trusted.frame {
+                return Err(Fault::rejected(RECORDED_PAGE_GONE));
+            }
             display = (state.viewport, std::mem::take(&mut state.media));
             Self::drop_locked(states, sid).await;
+        }
+        if trusted.frame {
+            return Err(Fault::rejected(RECORDED_PAGE_GONE));
         }
         if states.len() >= MAX_SESSIONS {
             return Err(Fault::Capacity);
@@ -741,6 +783,13 @@ impl Service {
             }
             None => match self.egress().await {
                 Ok(guard) => {
+                    // A preview's page is agent-written: this browser reaches nothing else.
+                    guard.only(
+                        trusted
+                            .preview
+                            .as_ref()
+                            .map(|preview| preview.origin.trim_start_matches("https://")),
+                    );
                     let launch = Launch {
                         offline: false,
                         proxy: Some(guard.port()),
@@ -798,6 +847,7 @@ impl Service {
             } else {
                 trusted.sites_raw.clone()
             },
+            preview: trusted.preview.as_ref().map(Preview::key),
             pages: trusted.pages.clone(),
             site: None,
             steps: Vec::new(),
@@ -1302,7 +1352,8 @@ impl Service {
         let deadline = started + Duration::from_millis(self.limits.ready_ms);
         loop {
             let stage = wd::execute(state.driver(), scripts::READY, Vec::new()).await?;
-            if stage == "ready" {
+            // A preview has no sign-in, so a password field there is part of its page.
+            if stage == "ready" || (stage == "signed_out" && state.preview.is_some()) {
                 return Ok(json!({"ready":true,"ready_ms":rounded_ms(started.elapsed())}));
             }
             if stage == "signed_out" {
@@ -1470,15 +1521,23 @@ impl Service {
         let href = text_of(target.get("href"));
         if truthy(target.get("href")) && !state.signed_in {
             if href.starts_with("http://") || href.starts_with("https://") {
-                let sites = state.sites.clone().unwrap_or(Sites {
-                    allow: Vec::new(),
-                    block: Vec::new(),
-                });
-                validate_url(
-                    &Value::from(href),
-                    &Scope::SignedOut { sites: &sites },
-                    &self.origin,
-                )?;
+                if let Some((origin, _)) = &state.preview {
+                    if origin_of(&href) != *origin {
+                        return Err(Fault::rejected(
+                            "This link leaves the preview, so it does not open here",
+                        ));
+                    }
+                } else {
+                    let sites = state.sites.clone().unwrap_or(Sites {
+                        allow: Vec::new(),
+                        block: Vec::new(),
+                    });
+                    validate_url(
+                        &Value::from(href),
+                        &Scope::SignedOut { sites: &sites },
+                        &self.origin,
+                    )?;
+                }
             }
         } else if truthy(target.get("href")) {
             let parsed = urlsplit(&href)?;
@@ -1524,6 +1583,14 @@ impl Service {
         if action == "navigate" {
             validate_url(&args["url"], &trusted.scope(), &self.origin)?;
         }
+        if action == "preview" && trusted.preview.as_ref().is_none_or(|p| p.link.is_none()) {
+            return Err(Fault::rejected(PREVIEW_ALONE));
+        }
+        if trusted.preview.is_some() && (action == "save_login" || args.contains_key("vault")) {
+            return Err(Fault::rejected(
+                "Saved keys and sign-ins are never used in a page preview",
+            ));
+        }
         let sid = trusted.session_id.clone();
         let mut states = self.states.lock().await;
         Self::purge(&mut states).await;
@@ -1550,10 +1617,16 @@ impl Service {
         state.touched = Instant::now();
         // Viewport and emulation only set how pages render, so they may come before the first
         // navigate.
-        if !matches!(action, "navigate" | "screen_size" | "display_preferences") {
+        let sets_display = matches!(action, "screen_size" | "display_preferences");
+        if !sets_display && !matches!(action, "navigate" | "preview") {
             self.safe_url(state).await?;
         }
         let result = self.act(state, action, &args, &trusted).await?;
+        // A preview's page can move itself at any time: what was seen counts only if the
+        // browser is still on the preview.
+        if state.preview.is_some() && !sets_display {
+            self.safe_url(state).await?;
+        }
         let mut out = json!({"status":"success","backend":"private_chromium",
             "signed_in":state.signed_in,"session_id":state.sid,
             "source_kind":"untrusted_browser_observation"});
@@ -1628,6 +1701,41 @@ impl Service {
                         result.extend(signed);
                     }
                     result["url"] = json!(self.safe_url(state).await?);
+                }
+                result
+            }
+            "preview" => {
+                let link = trusted.preview.as_ref().and_then(|p| p.link.as_deref());
+                let link = link.unwrap_or_default();
+                // Used up as the page opens, and still never shown.
+                if let Some((_, pass)) = link.split_once("pass=") {
+                    state.secrets.insert(pass.to_owned());
+                }
+                state.observed = false;
+                state.observed_missing = false;
+                Self::apply_viewport(state).await?;
+                wd::get(state.driver(), link).await?;
+                state.acted("preview");
+                Self::apply_viewport(state).await?;
+                let current = wd::current_url(state.driver()).await?;
+                if !current.starts_with("https://") {
+                    let host = urlsplit(link)?.hostname().unwrap_or_default();
+                    let reason = self.egress.get().and_then(|guard| guard.reason(&host));
+                    return Err(Fault::refused(
+                        PAGE_UNREACHABLE,
+                        format!(
+                            "The preview address could not be loaded ({})",
+                            reason.as_deref().unwrap_or("unreachable")
+                        ),
+                    ));
+                }
+                let mut result = json!({"url":self.safe_url(state).await?,
+                    "preview":args["variant"],"sample_data":true});
+                let ready = self.app_ready(state).await;
+                // Also when it did not finish: its errors count only if it is still the preview.
+                self.safe_url(state).await?;
+                if let (Value::Object(result), Value::Object(ready)) = (&mut result, ready?) {
+                    result.extend(ready);
                 }
                 result
             }
@@ -2333,6 +2441,9 @@ impl Service {
         else {
             return rejected(format!("a script needs 1 to {MAX_SCRIPT_STEPS} steps"));
         };
+        if steps.iter().any(|step| step["action"] == "preview") {
+            return rejected(PREVIEW_ALONE.to_owned());
+        }
         let budget = Self::script_budget(steps.len());
         let deadline = Instant::now() + budget;
         let mut results = Vec::new();
@@ -2675,6 +2786,8 @@ impl Service {
                 return Err(Fault::rejected("Recorder already running"));
             }
             self.ensure_open(&trusted).await?;
+            let mut frames = raw.clone();
+            frames["frame"] = json!(true);
             let started = Arc::new(Recording {
                 user: trusted.user_id.clone(),
                 generation: trusted.generation.clone(),
@@ -2695,7 +2808,7 @@ impl Service {
                 .insert(sid.clone(), Arc::clone(&started));
             let task = tokio::spawn(Arc::clone(self).record_loop(
                 base.to_owned(),
-                raw.clone(),
+                frames,
                 trusted.expires_at,
                 Arc::clone(&started),
             ));

@@ -1,6 +1,6 @@
 {
   "name": "browser_read",
-  "description": "Look at web pages in a private server browser: allowed_sites, navigate, read text, measure, scroll, screen_size, display_preferences, screenshot.",
+  "description": "Look at web pages, and at page previews of this conversation, in a private server browser: allowed_sites, navigate, preview, read text, measure, scroll, screen_size, display_preferences, screenshot.",
   "effect": "read",
   "retention": {
     "output": "log",
@@ -23,6 +23,7 @@
         "enum": [
           "allowed_sites",
           "navigate",
+          "preview",
           "read",
           "measure",
           "pixels",
@@ -45,6 +46,14 @@
       },
       "signed_in": {
         "type": "boolean"
+      },
+      "variant": {
+        "type": "string",
+        "maxLength": 32
+      },
+      "preview_session": {
+        "type": "string",
+        "maxLength": 36
       },
       "selector": {
         "type": "string"
@@ -178,6 +187,8 @@
     "arguments": {
       "url": "navigate: full http(s) URL on port 80 or 443; a WebAgent app URL needs sign-in on and an allowed page, and a bare /app opens the current conversation.",
       "signed_in": "navigate: false opens the WebAgent app signed out (default true).",
+      "variant": "preview: the variant's folder name under this session's previews/, for example option-a.",
+      "preview_session": "preview: the sub-agent session whose workspace holds the variant; leave out for this session's own.",
       "selector": "CSS selector; read, measure, animations and wait_for use every match; scroll uses its scroll container; pixels samples the centre of the first match.",
       "offset": "Paging for read and measure: pass next_offset from the previous result (0-1000000).",
       "condition": "wait_for: visible or hidden need selector; text needs text; quiet and network_idle use quiet_ms; animations_done ignores endless animations.",
@@ -200,6 +211,7 @@
     "actions": {
       "allowed_sites": "List the sites this browser may open (saved and approved for this chat) or, signed in, the app pages; starts no browser. Check before the first navigate.",
       "navigate": "Open url. App URLs need sign-in on and an allowed page; returns with ready and ready_ms once the app has booted.",
+      "preview": "Open a page preview of this conversation in a fresh signed-out browser, with sample data. Set screen_size first; then read, measure and screenshot as on any page. A call of its own, not a script step.",
       "read": "Rendered text of selector or the page; truncated results give next_offset. Starts with page_errors. Without a selector it also lists areas (main regions with a selector each): read one of those next instead of paging the whole page.",
       "measure": "Sizes and positions of every match in CSS px; checks first, then 20 elements; styles adds computed CSS at 5 per call.",
       "pixels": "Rendered colour at up to 20 points or the first match's centre; what is actually painted, masks read as #555555.",

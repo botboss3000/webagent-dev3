@@ -484,3 +484,238 @@ async fn a_link_needs_an_administrators_own_chat_and_an_existing_preview() {
     .await;
     assert!(!refused.status().is_success(), "{}", refused.status());
 }
+
+/// The path and query of the link an agent's browser gets, or why there is none.
+async fn agent_link(
+    setup: &Setup,
+    actor: &str,
+    sid: &str,
+    variant: &str,
+    source: Option<&str>,
+) -> Result<String, &'static str> {
+    let look = look(&setup.app, actor, sid, variant, source)
+        .await
+        .unwrap()
+        .map_err(|(_, why)| why)?;
+    assert_eq!(look.origin, format!("https://{HOST}"));
+    Ok(look.link.strip_prefix(&look.origin).unwrap().to_owned())
+}
+
+#[tokio::test]
+async fn an_agents_pass_opens_one_preview_once() {
+    let setup = setup().await;
+    let entry = agent_link(&setup, "admin", &setup.sid, "option-a", None)
+        .await
+        .unwrap();
+    // A pass waits in memory only for a person, so agents never push out a person's link.
+    let kept = PASSES
+        .lock()
+        .unwrap()
+        .values()
+        .any(|(view, _)| view.session_id == setup.sid);
+    assert!(!kept);
+    let response = send(&setup, HOST, "GET", &entry, "", "").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let cookie = cookie(&response);
+    let page = text(send(&setup, HOST, "GET", "/app", &cookie, "").await).await;
+    assert_eq!(page, "page option-a");
+    let (path, pass) = entry.split_once("pass=").unwrap();
+    for again in [entry.clone(), format!("{path}pass={}", pass.to_uppercase())] {
+        let response = send(&setup, HOST, "GET", &again, "", "").await;
+        assert!(response.headers().get(header::SET_COOKIE).is_none());
+    }
+    // Neither late, nor sealed for something else.
+    let now = webagent_host_core::now();
+    let generation = administrator_generation(&setup.app, "admin").await.unwrap();
+    let seal = |aad: &[u8], until: u64| {
+        let view = view_until(&setup, generation.clone(), now + 60);
+        let plain = serde_json::to_vec(&(view, until)).unwrap();
+        hex::encode(setup.app.store.codec.seal_bytes(aad, &plain).unwrap())
+    };
+    assert!(take_look(&setup.app, &seal(LOOK_SEAL, now), now).is_none());
+    assert!(take_look(&setup.app, &seal(SEAL, now + 60), now).is_none());
+    assert!(take_look(&setup.app, &seal(LOOK_SEAL, now + 60), now).is_some());
+}
+
+#[tokio::test]
+async fn an_agent_looks_only_in_an_administrators_own_conversation() {
+    let setup = setup().await;
+    let sid = setup.sid.clone();
+    let other = crate::runtime_tests::conversation(&setup.app).await;
+    let folder = workspace(&other).join("previews/option-d/web");
+    std::fs::create_dir_all(&folder).unwrap();
+    let member = setup
+        .app
+        .store
+        .create_user_account("preview_looker", "fixture-only-password-hash")
+        .await
+        .unwrap();
+    let member = member["user_id"].as_str().unwrap().to_owned();
+    let unknown = crate::uuid();
+    for (actor, chat, variant, source, why) in [
+        ("admin", &sid, "option-c", None, "Preview not found"),
+        ("admin", &sid, "../option-a", None, "Invalid variant"),
+        (
+            "admin",
+            &sid,
+            "option-d",
+            Some(other.as_str()),
+            "Not a session of this conversation",
+        ),
+        ("admin", &unknown, "option-a", None, "Session not found"),
+        // A member writing in the administrator's shared chat gets none of their rights.
+        (
+            member.as_str(),
+            &sid,
+            "option-a",
+            None,
+            "Only an administrator can open page previews, in their own chat",
+        ),
+    ] {
+        let refused = agent_link(&setup, actor, chat, variant, source).await;
+        assert_eq!(refused.unwrap_err(), why, "{actor} {variant}");
+    }
+    // An administrator in a chat of someone else's.
+    let theirs = setup.app.store.for_user(&member).await.unwrap();
+    let key = webagent_host_core::key("session", &unknown);
+    theirs.put(&key, &json!({"id":unknown})).await.unwrap();
+    let refused = agent_link(&setup, "admin", &unknown, "option-a", None).await;
+    assert_eq!(refused.unwrap_err(), "Session not found");
+    // A sub-agent of the chat, both ways.
+    let origin = json!({"parent_session_id":sid,"root_session_id":sid,"depth":1});
+    let record = format!("core_spawn_origin:{other}");
+    setup.app.store.put(&record, &origin).await.unwrap();
+    for (chat, variant, source) in [
+        (&sid, "option-d", Some(other.as_str())),
+        (&other, "option-d", None),
+        (&other, "option-a", Some(sid.as_str())),
+    ] {
+        let link = agent_link(&setup, "admin", chat, variant, source).await;
+        assert!(link.is_ok(), "{variant} {link:?}");
+    }
+    let origin = format!("https://{HOST}");
+    assert!(stands(&setup.app, "admin", &origin).await);
+    assert!(!stands(&setup.app, &member, &origin).await);
+    assert!(!stands(&setup.app, "admin", "https://elsewhere.example.net").await);
+    // Not connected, or switched off: the agent reads what the card says.
+    for (address, enabled) in [("", false), (origin.as_str(), false)] {
+        configure(&setup, address, enabled);
+        let path = format!("/api/v3/sessions/{sid}/page-preview");
+        let body = r#"{"variant":"option-a"}"#;
+        let card = send(&setup, "app.example.test", "POST", &path, "", body).await;
+        let card = text(card).await;
+        let agent = agent_link(&setup, "admin", &sid, "option-a", None).await;
+        assert_eq!(agent.unwrap_err(), card);
+        assert!(
+            card.starts_with("Page previews aren't set up yet."),
+            "{card}"
+        );
+        assert!(!stands(&setup.app, "admin", &origin).await);
+    }
+}
+
+/// One browser call of the run in the fixture's chat, answered by a stand-in tool worker.
+/// Returns what the agent gets and what the worker was sent, if it was reached.
+async fn browse(setup: &Setup, name: &str, args: Value) -> (Value, Option<Value>) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let _ = std::fs::remove_file(&setup.app.tool_socket);
+    let listener = tokio::net::UnixListener::bind(&setup.app.tool_socket).unwrap();
+    let worker = async {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        let reply = json!({"id":request["id"],"status":"success","url":"/app"});
+        let reply = crate::runtime_tests::test_rpc_reply(&request, reply);
+        let stream = reader.get_mut();
+        stream
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        request
+    };
+    let call = crate::tools::native::Call {
+        sid: &setup.sid,
+        run_id: "run",
+        generation: "g",
+        pending_id: "p",
+    };
+    let run = crate::browser::browse(&setup.app, call, name, &args, Default::default());
+    tokio::pin!(run);
+    tokio::select! {
+        biased;
+        // The answer that never needed the worker.
+        result = &mut run => (result.unwrap(), None),
+        request = worker => (run.await.unwrap(), Some(request)),
+    }
+}
+
+#[tokio::test]
+async fn only_the_browser_gets_an_agents_link() {
+    let setup = setup().await;
+    let preview = json!({"action":"preview","variant":"option-a"});
+    let (result, sent) = browse(&setup, "browser_read", preview.clone()).await;
+    let sent = sent.expect("the worker opens it");
+    assert_eq!(result["status"], "success", "{result}");
+    let trusted = &sent["trusted"];
+    let link = trusted["preview"]["link"].as_str().unwrap();
+    let pass = link
+        .strip_prefix(&format!("https://{HOST}/open?pass="))
+        .unwrap();
+    // Neither in what the agent wrote nor in what it reads.
+    assert!(!result.to_string().contains(pass) && !result.to_string().contains(HOST));
+    assert_eq!(sent["arguments"], preview);
+    // The browser carries no sign-in, saved key or other site.
+    for key in ["cookie", "secrets", "site", "pages"] {
+        assert!(trusted[key].is_null(), "{key}");
+    }
+    assert_eq!(trusted["sites"], json!({"allow":[],"block":[]}));
+    let look = trusted["preview"]["look"].clone();
+    // The next calls stay on the same look, without a link, and never carry a saved key.
+    for (name, args) in [
+        ("browser_read", json!({"action":"read"})),
+        (
+            "browser_input",
+            json!({"action":"type","selector":"#a","vault":"site_password"}),
+        ),
+    ] {
+        let (_, sent) = browse(&setup, name, args).await;
+        let trusted = &sent.unwrap()["trusted"];
+        assert_eq!(
+            trusted["preview"],
+            json!({"origin":format!("https://{HOST}"),"look":look})
+        );
+        assert!(trusted["secrets"].is_null());
+    }
+    // Asking for the sites changes nothing; another look is a new one.
+    let (_, sent) = browse(&setup, "browser_read", json!({"action":"allowed_sites"})).await;
+    assert!(sent.unwrap()["trusted"]["preview"].is_null());
+    let (_, sent) = browse(&setup, "browser_read", preview.clone()).await;
+    let sent = sent.unwrap();
+    assert_ne!(sent["trusted"]["preview"]["look"], look);
+    assert_ne!(sent["trusted"]["preview"]["link"], json!(link));
+    // Going to a site leaves the preview, also inside a script.
+    let site = json!({"action":"navigate","url":"https://example.com/"});
+    let script = json!({"action":"script","steps":[{"action":"read"},site]});
+    for leave in [script, site] {
+        browse(&setup, "browser_read", preview.clone()).await;
+        let (_, sent) = browse(&setup, "browser_read", leave).await;
+        assert!(sent.unwrap()["trusted"]["preview"].is_null());
+        let (_, sent) = browse(&setup, "browser_read", json!({"action":"read"})).await;
+        assert!(sent.unwrap()["trusted"]["preview"].is_null());
+    }
+    // A wrong name is the agent's to correct.
+    let wrong = json!({"action":"preview","variant":"option-c"});
+    let (result, sent) = browse(&setup, "browser_read", wrong).await;
+    assert!(sent.is_none());
+    assert_eq!(result["error_kind"], "preview_not_found", "{result}");
+    // Switched off, an open preview is left and none opens.
+    browse(&setup, "browser_read", preview.clone()).await;
+    configure(&setup, &format!("https://{HOST}"), false);
+    let (_, sent) = browse(&setup, "browser_read", json!({"action":"read"})).await;
+    assert!(sent.unwrap()["trusted"]["preview"].is_null());
+    let (result, sent) = browse(&setup, "browser_read", preview).await;
+    assert!(sent.is_none());
+    assert_eq!(result["error_kind"], "preview_unavailable", "{result}");
+}

@@ -1278,6 +1278,79 @@ async fn attach_screenshot(
     .map_err(|error| anyhow!(error.1))
 }
 
+/// The page preview a chat's server browser shows: whose run opened it, at which address, and
+/// this one look, so every look gets a fresh browser.
+#[derive(Clone)]
+struct Looking {
+    user: String,
+    origin: String,
+    look: String,
+    at: u64,
+}
+
+/// The previews open in this process's chats. A restart forgets them, and the agent opens its
+/// preview again; the browsers themselves close after a few idle minutes.
+static LOOKING: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Looking>>> =
+    std::sync::LazyLock::new(Default::default);
+/// How long an unused entry is kept; no browser stays open that long without a call.
+const LOOKING_SECS: u64 = 3600;
+
+/// Notes the preview `look` shows in chat `sid`, or that the chat's browser left it.
+fn set_looking(sid: &str, look: Option<Looking>) {
+    let mut all = LOOKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    all.retain(|_, kept| kept.at + LOOKING_SECS > now());
+    match look {
+        Some(look) => all.insert(sid.to_owned(), look),
+        None => all.remove(sid),
+    };
+}
+
+/// The preview a call other than `preview` stays on. Opening a site, closing the browser or an
+/// app sign-in leaves it, and so does losing the right to it; `allowed_sites` asks about sites.
+async fn still_looking(
+    app: &App,
+    sid: &str,
+    user: &str,
+    args: &Value,
+    signed_in: bool,
+) -> Option<Looking> {
+    let kept = LOOKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(sid)
+        .cloned()?;
+    let navigates = args["steps"]
+        .as_array()
+        .is_some_and(|steps| steps.iter().any(|step| step["action"] == "navigate"));
+    if signed_in
+        || navigates
+        || matches!(args["action"].as_str(), Some("navigate" | "close"))
+        || kept.user != user
+        || !crate::ui_pages::page_preview_stands(app, user, &kept.origin).await
+    {
+        set_looking(sid, None);
+        return None;
+    }
+    if args["action"] == "allowed_sites" {
+        return None;
+    }
+    let mut all = LOOKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let current = all.get_mut(sid)?;
+    current.at = now();
+    Some(current.clone())
+}
+
+/// The browser authority `trusted` narrowed to one page preview: no site opens, and no saved
+/// key or sign-in goes along.
+fn look_only(trusted: &mut Value, looking: &Looking) {
+    trusted["sites"] = json!({"allow":[],"block":[]});
+    trusted["preview"] = json!({"origin":looking.origin,"look":looking.look});
+}
+
 /// Run a Browser Control tool in the worker's private browser. Screenshots, and recorded
 /// frames when recording stops, are attached to the reply so the user sees them after the
 /// browser closes; a failed attachment keeps the result and says why.
@@ -1289,8 +1362,22 @@ async fn execute_server(
     cancel: CancellationToken,
 ) -> Result<Value> {
     use tools::native::NativeHost;
+    tools::native_host::Host(app)
+        .authorize(call, name, args, &cancel)
+        .await?;
+    browse(app, call, name, args, cancel).await
+}
+
+/// [`execute_server`] after the run's authority is checked.
+pub(crate) async fn browse(
+    app: &App,
+    call: tools::native::Call<'_>,
+    name: &str,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    use tools::native::NativeHost;
     let host = tools::native_host::Host(app);
-    host.authorize(call, name, args, &cancel).await?;
     // Whether this session holds a test sign-in (Diagnostics `test_login`) when the call starts:
     // reported on the result so a test that runs as the wrong account shows why. Never the cookie.
     let test_sign_in = match app.store.get(&persona_key(call.sid)).await? {
@@ -1300,9 +1387,46 @@ async fn execute_server(
             None => json!("active"),
         },
     };
+    // `preview` opens a page preview of this conversation. The preview address is made here from
+    // the run's own chat and person, never from an argument, and its link goes only to the
+    // browser: no result, error or stored call holds it.
+    let preview = (name == "browser_read" && args["action"] == "preview").then(|| {
+        (
+            args["variant"].as_str().unwrap_or_default(),
+            args["preview_session"]
+                .as_str()
+                .filter(|session| !session.is_empty()),
+        )
+    });
+    let look = || async {
+        let (variant, session) = preview.unwrap_or_default();
+        crate::ui_pages::page_preview_look(app, host.actor(), call.sid, variant, session).await
+    };
+    let no_preview =
+        |(kind, why): (&str, &str)| json!({"status":"error","error_kind":kind,"output":why});
+    let mut looking = None;
+    let mut leaving = None;
+    if preview.is_some() {
+        match look().await? {
+            Err(why) => return Ok(no_preview(why)),
+            Ok(open) => {
+                // Like any navigation away from the app, a preview ends the browser's sign-in.
+                leaving = Some(
+                    json!({"action":"navigate","url":format!("{}/", open.origin),"signed_in":false}),
+                );
+                looking = Some(Looking {
+                    user: host.actor().to_owned(),
+                    origin: open.origin,
+                    look: Uuid::new_v4().to_string(),
+                    at: now(),
+                });
+            }
+        }
+    }
+    let going = leaving.as_ref().unwrap_or(args);
     // A lapsed test sign-in is refused with its reason as the call's result, so the agent
     // sees why (an error here would surface only as a generic tool failure).
-    let authority = match server_authority(&host, app, call.sid, call.run_id, args).await {
+    let authority = match server_authority(&host, app, call.sid, call.run_id, going).await {
         Ok(authority) => authority,
         Err(error) if test_sign_in != "none" => {
             return Ok(json!({"status":"error","error_kind":"test_sign_in_ended",
@@ -1317,7 +1441,15 @@ async fn execute_server(
     let (reach, owner) = tools::native::personal_reach(&host, call.sid).await?;
     let mut trusted = authority.clone();
     let mut site = None;
-    if authority["cookie"].is_null() {
+    let signed_in = !authority["cookie"].is_null();
+    if looking.is_some() {
+        set_looking(call.sid, looking.clone());
+    } else {
+        looking = still_looking(app, call.sid, host.actor(), args, signed_in).await;
+    }
+    if let Some(looking) = &looking {
+        look_only(&mut trusted, looking);
+    } else if !signed_in {
         if let Some(vault) = args["vault"].as_str().filter(|_| name == "browser_input") {
             trusted["secrets"] = vault_values(&store, &[vault.to_owned()], None, &reach).await?;
         } else if name == "browser_read" && args["action"] == "navigate" {
@@ -1342,15 +1474,24 @@ async fn execute_server(
     let max_wait = rules::limits::Limits::live().max_wait_seconds;
     let mut output = rules::queue::wait(
         max_wait,
-        || {
+        || async {
+            let mut trusted = trusted.clone();
+            // A call may queue longer than a pass lasts, so each try brings its own.
+            if preview.is_some() {
+                match look().await? {
+                    Ok(open) => trusted["preview"]["link"] = json!(open.link),
+                    Err(why) => return Ok(no_preview(why)),
+                }
+            }
             tools::execute_trusted(
                 name,
                 args,
                 call.sid,
                 &app.tool_socket,
-                Some(trusted.clone()),
+                Some(trusted),
                 cancel.clone(),
             )
+            .await
         },
         |seconds| {
             let cancel = cancel.clone();

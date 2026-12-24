@@ -100,6 +100,7 @@ const EXCLUDED_KINDS: &[&str] = &[
     "browser_startup_failed",
     "browser_authentication_failed",
     "browser_page_unreachable",
+    "preview_unavailable",
     "read_failed",
     "broker_timeout",
     "preview_tunnel_rejected",

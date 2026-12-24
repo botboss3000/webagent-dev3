@@ -15,7 +15,7 @@ the card (`web/chat/controls/artifact-element.js`). The app's own address never 
 While the address is not set or switched off, the card says that previews
 aren't set up yet and opens nothing.
 
-- Planned: let an agent's browser open previews of its own conversation.
+An agent can look at a preview too, in its own server browser (below).
 
 ## What the address answers
 
@@ -50,6 +50,26 @@ preview; without one it gets the "This preview has ended" page.
 Opening clears the files and saved settings the browser kept from an earlier preview. One browser
 shows one preview at a time. All previews share the address, so a tab of an earlier preview that is
 still open can read the newer preview's files and change its saved settings; it reaches no app data.
+
+## When an agent looks
+
+`browser_read` `preview` names a variant, and a sub-agent's session if that holds it. The app opens
+it in the chat's server browser (`browse` in `crates/modules/browser/host/browser.rs`); the agent
+never gets the link or its pass.
+
+- The rules are the ones above, for the person the run acts for: an administrator, in their own
+  chat. Someone else writing in a shared chat gets nothing. The conversation comes from the run.
+- Agents run in another process than the one that answers this address, so an agent's pass carries
+  its preview, sealed, and is not kept in the person's list of unused passes. It works once within
+  2 minutes; used passes are remembered in memory, so a restart in that time forgets them.
+- Every look starts a fresh, signed-out browser with no saved key or sign-in. Its network guard
+  lets it reach the preview address and nothing else, and it is checked before and after each
+  action: a page that moved elsewhere closes the browser, and what was read is withheld. A
+  recording ends when its page is replaced.
+- Opening a site or closing the browser leaves the preview. So does switching the address off, or
+  the person no longer being an administrator, at the next call. After a few idle minutes the
+  browser is closed, and the agent opens the preview again.
+- Not seen working at a real address yet, because none is connected.
 
 ## Sample data
 
