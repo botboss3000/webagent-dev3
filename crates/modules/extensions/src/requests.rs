@@ -51,7 +51,7 @@ pub enum ReviewAction {
 }
 
 /// Every request the app offers, by name.
-pub const OFFERED: [(&str, Kind); 32] = [
+pub const OFFERED: [(&str, Kind); 35] = [
     ("agents.list", Kind::Route("GET", "/models/agents")),
     (
         "agents.identity.read",
@@ -95,6 +95,18 @@ pub const OFFERED: [(&str, Kind); 32] = [
     (
         "agents.chat_config.reset",
         Kind::Route("DELETE", "/agents/{agent_id}/chat-config/{document}"),
+    ),
+    (
+        "agents.chat_images.list",
+        Kind::Route("GET", "/agents/{agent_id}/chat-images"),
+    ),
+    (
+        "agents.chat_images.add",
+        Kind::Route("POST", "/agents/{agent_id}/chat-images"),
+    ),
+    (
+        "agents.chat_images.remove",
+        Kind::Route("DELETE", "/agents/{agent_id}/chat-images/{image}"),
     ),
     (
         "agents.widget_triggers.read",

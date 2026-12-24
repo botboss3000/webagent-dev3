@@ -148,14 +148,37 @@ function radiusValue(spec) {
   return null;
 }
 
+// The only image links a look may name: a picture kept with an agent, or one shipped with the app.
+const IMAGE_LINK = /^\/(?:chat-images\/[\w-]{1,128}\/[0-9a-f]{32}|web\/chat-images\/[\w-]{1,64})\.(?:png|jpg|webp|gif|avif|svg)$/;
+const IMAGE_SIZES = { cover: 'cover', contain: 'contain', stretch: '100% 100%' };
+
+/* The inline background of a surface's image, or null when it shows none in this theme. The image
+   is painted over the fill; an opacity below 1 lays `wash` (the fill colour) back over it, so text
+   on a strong picture stays readable without fading the element itself. */
+export function imageStyles(image, wash, element = null) {
+  const src = themeValue(image?.src, element);
+  if (typeof src !== 'string' || !IMAGE_LINK.test(src)) return null;
+  const opacity = typeof image.opacity === 'number' ? Math.min(1, Math.max(0, image.opacity)) : 1;
+  const veil = `color-mix(in srgb, ${wash} ${Math.round((1 - opacity) * 100)}%, transparent)`;
+  const tile = image.fit === 'tile';
+  return {
+    backgroundImage: `${opacity < 1 ? `linear-gradient(${veil}, ${veil}), ` : ''}url("${src}")`,
+    backgroundSize: tile ? (typeof image.tile_px === 'number' ? `${image.tile_px}px auto` : 'auto') : IMAGE_SIZES[image.fit] || 'cover',
+    backgroundPosition: /^(center|(top|bottom)(-(left|right))?|left|right)$/.test(image.position) ? image.position.replace('-', ' ')
+      : tile ? 'top left' : 'center', // a pattern holds still while its bubble grows
+    backgroundRepeat: tile ? 'repeat' : 'no-repeat',
+    backgroundOrigin: 'border-box',
+  };
+}
+
 /* The named style under the component's own keys: a key on the component wins, null included. */
 export function resolveSurface(surface, styles) {
   const base = styles?.[surface?.style] || {};
   const resolved = { ...base };
   for (const [key, value] of Object.entries(surface || {})) {
     if (key === 'style') continue;
-    if (key === 'backdrop' && value && base.backdrop) {
-      resolved.backdrop = { ...base.backdrop, ...value };
+    if ((key === 'backdrop' || key === 'image') && value && base[key]) {
+      resolved[key] = { ...base[key], ...value };
       continue;
     }
     resolved[key] = value;
@@ -292,6 +315,18 @@ export function applySurface(element, spec) {
   } else {
     element.style.outline = '';
     element.style.outlineOffset = '';
+  }
+  // A background image, inline so a component's own hover fill never drops it. Cleared only when
+  // this resolver set it. `--surface-wash` is the colour under it (chat-look.js may override it).
+  const image = imageStyles(spec.image, 'var(--surface-wash)', element);
+  if (image) {
+    set('--surface-wash', fill ?? 'var(--bg-0)');
+    Object.assign(element.style, image);
+    element.dataset.surfaceImage = '';
+  } else if ('surfaceImage' in element.dataset) {
+    set('--surface-wash', null);
+    for (const name of ['Image', 'Size', 'Position', 'Repeat', 'Origin']) element.style[`background${name}`] = '';
+    delete element.dataset.surfaceImage;
   }
   // The gap to the element's container, so a frame shows the page around it as a card. Cleared
   // only when this resolver set it, so the composer's own margin handling is left alone.

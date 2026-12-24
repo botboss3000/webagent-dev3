@@ -9,7 +9,7 @@
 // designer shows that as rows: one row for Common and the layouts that follow it, and one row for
 // each layout (or set of layouts) with a value of its own.
 
-import {getAt, isNone, isPair, setAt, specFor, TONES, layOver} from '../../../../components/appearance-rows/appearance-model.js';
+import {getAt, IMAGE_KEYS, isNone, isPair, setAt, specFor, TONES, layOver} from '../../../../components/appearance-rows/appearance-model.js';
 import {FONT_KEYS} from '../../../../components/appearance/fonts.js';
 
 export const PROFILES = ['desktop', 'mobile', 'widget'];
@@ -21,11 +21,14 @@ const num = (min, max, step = 1, unit = '') => ({kind: 'number', min, max, step,
 const pick = (...options) => ({kind: 'select', options: options.map(option => [String(option), String(option)])});
 const colour = (words = []) => ({kind: 'colour', words});
 
+/** A background image: the picture (picked or uploaded), then how it is laid. */
+const IMAGE = {...IMAGE_KEYS, src: {kind: 'image'}};
 /** Every key a surface block takes (the server's SURFACE_KEYS), with its control. */
 export const SURFACE = {
   style: {kind: 'style'},
   fill: colour(),
   fill_alpha: num(0, 1, 0.05),
+  image: IMAGE,
   border: pick('hairline', 'line', 'strong'),
   border_tone: colour(['muted', 'accent', 'danger', 'success']),
   border_width_px: num(0, 16, 0.5, 'px'),
@@ -47,7 +50,9 @@ const TITLES = {fill: 'Fill colour', fill_alpha: 'Fill opacity', ink: 'Text colo
   radius_px: 'Corner radius', blur_px: 'Blur', saturate: 'Saturation', elevation: 'Shadow depth', size_px: 'Size',
   colour: 'Colour', color: 'Colour', shift: 'Shade', base: 'Base colour', accent: 'Accent colour', border_shift: 'Border shade',
   inner_scale: 'Inner corner scale', accent_mix: 'Accent mix', max_width_pct: 'Maximum width', edge_px: 'Edge gap',
-  gap_px: 'Gap', letter_spacing_em: 'Letter spacing', line_height: 'Line height'};
+  gap_px: 'Gap', letter_spacing_em: 'Letter spacing', line_height: 'Line height', image: 'Background image'};
+/** A background image's own names: the same keys mean something else elsewhere. */
+const IMAGE_TITLES = {src: 'Image', fit: 'Fit', tile_px: 'Tile width', position: 'Position', opacity: 'Image strength'};
 export function titleOf(key) {
   if (TITLES[key]) return TITLES[key];
   const text = String(key).replace(/_(px|ms|pct|em)$/, '').replace(/[_-]+/g, ' ').trim();
@@ -68,7 +73,7 @@ export const APPEARANCE = {
       active: {accent_mix: num(0, 1, 0.05)}, disabled: {opacity: num(0, 1, 0.05)}}},
   composer: GROUP,
   composer_controls: {...GROUP, send: {color: colour(), ink: colour(['inherit', 'auto', 'theme'])}},
-  misc: {...GROUP, shadows: SURFACE.shadows},
+  misc: {...GROUP, image: IMAGE, shadows: SURFACE.shadows},
   messages: {agent: GROUP, user: GROUP},
 };
 
@@ -95,6 +100,7 @@ function wordsFor(component, path) {
   if (key === 'style' && parent === 'buttons') return component === 'header' ? pick('plain', 'chip', 'outline') : pick('plain', 'chip', 'outline', 'solid');
   if (key === 'icon' && path.includes('send')) return pick('triangle', 'plane');
   if (key === 'icon' && path.includes('stop')) return pick('square', 'octagon');
+  if (key === 'icon' && component === 'widget.launcher' && parent === 'launcher') return pick('bot', 'message-circle', 'none');
   return null;
 }
 
@@ -142,7 +148,7 @@ export function componentOptions(component, inherited, extras = []) {
   for (const prefix of ALWAYS_SURFACE[component] || []) ensure(prefix, {surface: {}});
   const out = [];
   const add = (path, spec, sample) => out.push({id: component + ':' + path.join('.'), component, path, spec,
-    title: titleOf(path.at(-1)), group: path.slice(0, -1), sample,
+    title: (path.at(-2) === 'image' && IMAGE_TITLES[path.at(-1)]) || titleOf(path.at(-1)), group: path.slice(0, -1), sample,
     commonOnly: component === 'appearance' && !path.includes('shape'),
     noneAllowed: path.includes('surface') || sample === null});
   const walkSchema = (schema, path) => {
@@ -157,6 +163,7 @@ export function componentOptions(component, inherited, extras = []) {
       const here = [...path, key];
       if (SLOTS.has(component + '.' + here.join('.'))) { add(here, {kind: 'slots'}, value); continue; }
       if (key === 'surface') { walkSchema(SURFACE, here); continue; }
+      if (key === 'image') { walkSchema(IMAGE, here); continue; } // the widget's launcher, which has no surface
       if (component === 'appearance' && key === 'appearance' && path.length === 0) { walkSchema(APPEARANCE, here); continue; }
       if (isPlain(value) && !isPair(value) && !isNone(value) && Object.keys(value).length) walk(value, here);
       else add(here, guessSpec(here, value, component), value);

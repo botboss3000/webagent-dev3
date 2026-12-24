@@ -1,0 +1,9 @@
+{
+  "_instructions": "Pictures an agent's chat look may paint behind the chat, its bubbles, message box, buttons and panels (docs/web-chat-config.md, Background images). max_image_kb and max_svg_kb are the largest file kept, in KB (at most 8192); max_per_agent is how many one agent may keep (at most 1000). The Chat designer shrinks a photo in the browser before sending it: max_edge_px is the longest side it keeps and webp_quality (0-1) how closely the smaller copy follows the original.",
+  "version": 1,
+  "max_image_kb": 3072,
+  "max_svg_kb": 512,
+  "max_per_agent": 60,
+  "max_edge_px": 2560,
+  "webp_quality": 0.82
+}

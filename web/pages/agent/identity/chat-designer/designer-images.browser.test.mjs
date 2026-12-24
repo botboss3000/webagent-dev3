@@ -1,0 +1,143 @@
+// Browser fixture: Identity → Chat designer's background images, against a stubbed API, in Chromium at
+// phone and desktop width. An image is uploaded or picked for one part, shows in the sample at once and
+// saves as a link; the dark theme can have its own; a photo is shrunk before it is sent; an image
+// nothing shows can be deleted; the website launcher takes one too.
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
+const root=path.resolve(new URL('../../../../..',import.meta.url).pathname);
+const CSS=['shared-assets/shared/css/design-system.css','shell/tokens.css','components/subpage-list/subpage-list.css'];
+const PICTURE=n=>'/chat-images/one/'+String(n).repeat(32)+'.svg';
+const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const over=(base,next)=>{if(!plain(base)||!plain(next))return next===undefined?base:next;const out={...base};for(const [k,v] of Object.entries(next))out[k]=over(base[k],v);return out;};
+const LAYERS=['common','desktop','mobile','widget'];
+// Small copies of the chat files the images are set in: this check runs with web/ alone.
+const files={
+ 'chat-messages.json':{components:{'bubble.user':['user'],'bubble.agent':['agent']},common:{user:{max_width_pct:80,surface:{fill:'tint',radius_px:18}},agent:{surface:{fill:null}}}},
+ 'chat-widget.json':{components:{'widget.window':['window'],'widget.launcher':['launcher']},common:{window:{width:440,height:620},launcher:{mode:'button',shape:'circle',position:'right',icon:'bot',image:null}}},
+};
+const resolved=(name,layer)=>over(files[name].common||{},layer==='common'?undefined:files[name][layer]);
+const inherited={};
+for(const [name,doc] of Object.entries(files))for(const [component,keys] of Object.entries(doc.components||{}))
+ inherited[component]=Object.fromEntries(LAYERS.map(layer=>[layer,Object.fromEntries(keys.map(key=>[key,resolved(name,layer)[key]]).filter(([,v])=>v!==undefined))]));
+const json=(res,body)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(body));};
+const server=http.createServer(async(req,res)=>{
+ try{
+  const url=new URL(req.url,'http://localhost'),u=url.pathname,name=u.split('/').pop();
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>`<link rel="stylesheet" href="/web/${c}">`).join('')+'<main id="host" style="padding:12px"></main>');return;}
+  if(u==='/inherited')return json(res,inherited);
+  if(u==='/config/ui/vibrate.json')return json(res,{enabled:false});
+  if(u==='/config/web/looks.json')return json(res,{looks:[]});
+  if(u==='/config/web/chat-images.json')return json(res,{max_edge_px:64,webp_quality:0.8});
+  if(u.startsWith('/config/web/chat/')&&files[name])return json(res,resolved(name,url.searchParams.get('profile')||'common'));
+  if(u.startsWith('/chat-images/')){res.setHeader('content-type','image/svg+xml');res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="teal"/></svg>');return;}
+  const file=path.resolve(root,'.'+u);
+  if(!file.startsWith(root+'/web/'))throw Error('outside');
+  const body=await fs.readFile(file);res.setHeader('content-type',file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':'text/javascript');res.end(body);
+ }catch{res.statusCode=404;res.end('missing');}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
+try{
+ browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
+ for(const touch of [true,false]){
+  const context=await browser.newContext({hasTouch:touch,isMobile:touch,viewport:touch?{width:390,height:844}:{width:1280,height:900}});
+  const page=await context.newPage();page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
+  await page.goto('http://127.0.0.1:'+server.address().port+'/');
+  await page.evaluate(async()=>{
+   const {createSubpageList}=await import('/web/components/subpage-list/subpage-list.js');
+   const {renderChatDesigner}=await import('/web/pages/agent/identity/chat-designer/designer.js');
+   const {mergePatch,draftEffective}=await import('/web/components/appearance-rows/appearance-model.js');
+   const inherited={components:await (await fetch('/inherited')).json(),styles:{}};
+   const kept=n=>({id:String(n).repeat(32),src:'/chat-images/one/'+String(n).repeat(32)+'.svg',in_use:false});
+   const state={overlay:{},revision:2,calls:[],images:[kept(1)],uploads:[]};
+   window.stub=state;
+   const view=()=>structuredClone({overlay:state.overlay,revision:state.revision,warnings:[],inherited,effective:draftEffective(inherited,state.overlay,inherited)});
+   const request=async(url,method='GET',body)=>{
+    await new Promise(r=>setTimeout(r,10));
+    if(url==='/agents/one/chat-images'&&method==='GET')return {images:structuredClone(state.images)};
+    if(url==='/agents/one/chat-images'){state.uploads.push(body);const saved=kept(state.uploads.length+1);state.images.unshift(saved);return structuredClone(saved);}
+    if(url.startsWith('/agents/one/chat-images/')&&method==='DELETE'){state.images=state.images.filter(image=>!url.endsWith('/'+image.id));return {removed:true};}
+    if(!url.endsWith('/chat-config/web'))throw Object.assign(Error('Unscoped route '+url),{status:404});
+    if(method==='GET')return view();
+    state.calls.push(structuredClone(body));state.overlay=mergePatch(state.overlay,body.patch);state.revision++;
+    return view();
+   };
+   const register=createSubpageList(document.querySelector('#host'),{label:'Identity settings',categories:[{id:'chat-designer',hint:'Chat designer',icon:''}]});
+   renderChatDesigner(register.stage,request,{agentId:'one',canManage:true});
+   register.present();register.open('chat-designer');
+  });
+  const until=async(check,message)=>{const end=Date.now()+10000;let last;
+   for(;;){try{last=await check();if(last)return last;}catch(error){last=error;}
+    if(Date.now()>end)assert.fail((message||'condition')+' never held: '+(last instanceof Error?last.message:JSON.stringify(last)));await new Promise(r=>setTimeout(r,25));}};
+  const idle=()=>page.locator('.cd-device:not([aria-busy])').waitFor({state:'attached'});
+  const pop=page.locator('.cd-pop');
+  const shut=()=>pop.waitFor({state:'hidden'});
+  const save=async()=>{await idle();if(await pop.isVisible()){await page.keyboard.press('Escape');await shut();}
+   const sent=await page.evaluate(()=>stub.calls.length);
+   await page.locator('[data-chat-designer] .save-shelf').getByRole('button',{name:'Save',exact:true}).click();
+   await until(()=>page.evaluate(n=>stub.calls.length>n,sent),'Save sends its patch');await idle();};
+  const openPart=async title=>{await idle();const value=await page.locator('.cd-part-select option',{hasText:title}).first().getAttribute('value');
+   await page.locator('.cd-part-select').selectOption(value);await pop.waitFor();};
+  const lastCall=()=>page.evaluate(()=>stub.calls.at(-1));
+  const block=id=>pop.locator(`[data-option="${id}"]`);
+  await page.waitForSelector('.cd-host .bubble-agent',{timeout:20000});
+
+  // A background image: uploaded for the agent's messages alone, shown at once, saved as a link.
+  await openPart('Agent messages');
+  const image=()=>block('bubble.agent:agent.surface.image.src');
+  const paint=selector=>page.locator(selector).last().evaluate(n=>{const c=getComputedStyle(n);return [c.backgroundImage,c.backgroundSize,c.backgroundRepeat].join(' | ');});
+  await image().locator('.cd-image-tile').click();await image().locator('.cd-image-upload').waitFor();
+  assert.equal(await image().locator('.cd-image-pick').count(),1,'the images the agent has are offered');
+  await image().locator('input[type=file]').setInputFiles({name:'dots.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg viewBox="0 0 8 8"/>')});
+  await until(async()=>(await paint('.cd-host .bubble-agent')).includes(PICTURE(2)),'the upload shows in the sample');
+  assert.equal(Buffer.from((await page.evaluate(()=>stub.uploads[0])).data,'base64').toString(),'<svg viewBox="0 0 8 8"/>','an SVG goes as it is');
+  assert.ok(!(await paint('.cd-host .bubble-user')).includes('url('),'only the picked part changes');
+  await block('bubble.agent:agent.surface.image.fit').locator('select').selectOption('tile');
+  await block('bubble.agent:agent.surface.image.tile_px').locator('.cd-number').fill('24');
+  await block('bubble.agent:agent.surface.image.opacity').locator('.cd-number').fill('0.3');
+  await page.keyboard.press('Tab');
+  await until(async()=>/linear-gradient.*url.* \| 24px.* \| repeat/.test(await paint('.cd-host .bubble-agent')),'it tiles under a veil of the fill');
+  // The dark theme takes another one: the tile splits, and a pick sets that side alone.
+  await image().locator('.cd-image-themes input').check();
+  await image().getByRole('button',{name:/dark theme/}).click();
+  await image().getByRole('button',{name:'Image 2',exact:true}).click();
+  await until(async()=>(await paint('.cd-host .bubble-agent')).includes(PICTURE(1)),'this page is dark, so the dark image shows');
+  await page.evaluate(()=>document.body.classList.add('light-mode'));
+  await until(async()=>(await paint('.cd-host .bubble-agent')).includes(PICTURE(2)),'a theme change swaps the image');
+  await page.evaluate(()=>document.body.classList.remove('light-mode'));
+  // A photo is redrawn no larger than the limit before it is sent.
+  await image().getByRole('button',{name:/light theme/}).click();
+  const photo=await page.evaluate(async()=>{const c=document.createElement('canvas');c.width=400;c.height=200;c.getContext('2d').fillRect(0,0,400,200);return c.toDataURL('image/jpeg').split(',')[1];});
+  await image().locator('input[type=file]').setInputFiles({name:'photo.jpg',mimeType:'image/jpeg',buffer:Buffer.from(photo,'base64')});
+  await until(()=>page.evaluate(()=>stub.uploads.length===2));
+  assert.deepEqual(await page.evaluate(async()=>{const b=await createImageBitmap(await (await fetch('data:image/webp;base64,'+stub.uploads[1].data)).blob());return [b.width,b.height];}),[64,32]);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll with the picker');
+  await save();
+  assert.deepEqual((await lastCall()).patch['bubble.agent'],{common:{agent:{surface:{image:{src:{light:PICTURE(3),dark:PICTURE(1)},fit:'tile',tile_px:24,opacity:0.3}}}}});
+  // No image, then an image nothing shows is deleted on the second press.
+  await openPart('Agent messages');
+  await image().locator('.cd-image-themes input').uncheck();
+  await image().locator('.cd-image-tile').click();
+  await image().getByRole('button',{name:'No image',exact:true}).click();
+  await until(async()=>!(await paint('.cd-host .bubble-agent')).includes('url('),'the image is gone from the sample');
+  await image().locator('.cd-image-tile').click();
+  const drops=await image().locator('.cd-image-drop').count();
+  await image().locator('.cd-image-drop').first().click();
+  assert.equal(await image().locator('.cd-image-drop').count(),drops,'the first press only asks');
+  await image().locator('.cd-image-drop').first().click();
+  await until(async()=>await image().locator('.cd-image-drop').count()===drops-1,'the second deletes it');
+  // The website launcher has no surface: it takes the same option, with the app's full address.
+  await page.keyboard.press('Escape');await shut();
+  await openPart('Widget launcher');
+  const launcher=block('widget.launcher:launcher.image.src');
+  await launcher.locator('.cd-image-tile').click();await launcher.locator('.cd-image-pick').last().click();
+  await until(async()=>/url\("http:.*\/chat-images\/one\/1+\.svg"\)/.test(await paint('.cd-launcher .wa-launcher-main')),'the launcher shows it');
+  // Only this app's own pictures are ever painted.
+  assert.deepEqual(await page.evaluate(async()=>{const {imageStyles}=await import('/web/components/appearance/appearance.js');
+   return ['https://x.test/a.png','//x.test/a.png','/chat-images/one/short.svg','/chat-images/one/'+'1'.repeat(32)+'.svg");x:url("y'].map(src=>imageStyles({src},'red'));}),[null,null,null,null]);
+  assert.deepEqual(errors,[]);
+  await context.close();
+ }
+}finally{await browser?.close();server.close();}

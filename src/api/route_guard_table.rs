@@ -11,6 +11,7 @@ DELETE /api/v3/admin/models/catalog/entries/{entry_id}/credential/pending
 DELETE /api/v3/admin/usage/models/analytics
 DELETE /api/v3/agents/{id}/access-requests/{user}
 DELETE /api/v3/agents/{id}/chat-config/{document}
+DELETE /api/v3/agents/{id}/chat-images/{image}
 DELETE /api/v3/agents/{id}/mcp/connections/{connection}
 DELETE /api/v3/agents/{id}/saved-scripts/scripts/{name}
 DELETE /api/v3/agents/{id}/slots/{name}
@@ -115,6 +116,7 @@ GET /api/v3/agents/{id}/access-summary
 GET /api/v3/agents/{id}/actions
 GET /api/v3/agents/{id}/allowance
 GET /api/v3/agents/{id}/chat-config/{document}
+GET /api/v3/agents/{id}/chat-images
 GET /api/v3/agents/{id}/context-composition
 GET /api/v3/agents/{id}/context-composition/revision
 GET /api/v3/agents/{id}/dashboard
@@ -278,6 +280,7 @@ POST /api/v3/admin/push/new-key
 POST /api/v3/admin/system/memory/release
 POST /api/v3/admin/usage/models/undo
 POST /api/v3/agents/{id}/access-request
+POST /api/v3/agents/{id}/chat-images
 POST /api/v3/agents/{id}/mcp/inspect
 POST /api/v3/agents/{id}/mcp/search
 POST /api/v3/agents/{id}/saved-approvals/{entry}

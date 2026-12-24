@@ -14,6 +14,7 @@
 //! Merge order is app base (`common` then profile) then agent (`common` then profile). In an
 //! overlay `{"$none": true}` means "paint nothing" and resolves to JSON null; a stored patch
 //! cannot hold a bare null because a merge patch uses null to delete a key.
+use crate::chat_images::link_ok;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -33,10 +34,24 @@ const BORDER_STYLES: [&str; 4] = ["solid", "dashed", "dotted", "double"];
 const HIGHLIGHTS: [&str; 2] = ["top", "inner"];
 /// Most shadows one surface may stack (a hard offset, a soft drop and a ring, plus one spare).
 const MAX_SHADOWS: usize = 4;
-const SURFACE_KEYS: [&str; 18] = [
+/// How a background image fills its element, and where it sits.
+const IMAGE_FITS: [&str; 4] = ["cover", "contain", "stretch", "tile"];
+const IMAGE_POSITIONS: [&str; 9] = [
+    "center",
+    "top",
+    "bottom",
+    "left",
+    "right",
+    "top-left",
+    "top-right",
+    "bottom-left",
+    "bottom-right",
+];
+const SURFACE_KEYS: [&str; 19] = [
     "style",
     "fill",
     "fill_alpha",
+    "image",
     "border",
     "border_tone",
     "border_width_px",
@@ -849,6 +864,8 @@ fn check_appearance_group(path: &str, value: &Value, common: bool, controls: boo
             "font" => check_appearance_font(&at, val)?,
             // misc only: the pop-up shadow list, replacing the agent card's scaled shadows.
             "shadows" if path.ends_with(".misc") => check_shadows(&at, val)?,
+            // misc only: every other group has a surface of its own to put an image on.
+            "image" if path.ends_with(".misc") => check_image(&at, val)?,
             "send" if controls => {
                 for (k, v) in object_at(&at, val)? {
                     match k.as_str() {
@@ -956,6 +973,10 @@ fn check_value(
     }
     if COLOUR_LEAVES.contains(&key) {
         return check_colour(path, value, false);
+    }
+    // The launcher has no surface; it takes an image as a key of its own.
+    if key == "image" && inherited.is_some() {
+        return check_image(path, value);
     }
     let Some(inherited) = inherited else {
         return Err(Invalid::new(format!(
@@ -1315,6 +1336,7 @@ fn check_surface(context: &Context<'_>, path: &str, surface: &Map<String, Value>
                 }
             }
             "fill" => check_colour(&at, value, false)?,
+            "image" => check_image(&at, value)?,
             "ink" => check_colour(&at, value, true)?,
             "border_tone" => match value.as_str() {
                 Some(word) if BORDER_TONES.contains(&word) => {}
@@ -1402,6 +1424,52 @@ fn check_surface(context: &Context<'_>, path: &str, surface: &Map<String, Value>
         }
     }
     Ok(())
+}
+
+/// A background image: a link to a picture this app serves (or one per theme) and how it is laid.
+fn check_image(path: &str, value: &Value) -> Check<()> {
+    for (key, val) in object_at(path, value)? {
+        let at = format!("{path}.{key}");
+        if is_none(val) {
+            continue;
+        }
+        match key.as_str() {
+            "src" => check_image_link(&at, val)?,
+            "fit" => word_of(&at, val, &IMAGE_FITS)?,
+            "position" => word_of(&at, val, &IMAGE_POSITIONS)?,
+            "tile_px" => {
+                number_between(&at, val, 8.0, 2000.0)?;
+            }
+            "opacity" => {
+                number_between(&at, val, 0.0, 1.0)?;
+            }
+            _ => return Err(Invalid::new(format!("{at} is not an image setting"))),
+        }
+    }
+    Ok(())
+}
+
+/// One link for both themes, or `{light, dark}` with "" for a theme that shows no image.
+fn check_image_link(path: &str, value: &Value) -> Check<()> {
+    let ok = match value {
+        Value::String(link) => link_ok(link),
+        Value::Object(pair) => {
+            pair.len() == 2
+                && ["light", "dark"].iter().all(|theme| {
+                    pair.get(*theme)
+                        .and_then(Value::as_str)
+                        .is_some_and(|link| link.is_empty() || link_ok(link))
+                })
+        }
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(Invalid::new(format!(
+            "{path} must be the link of an image added to this agent (/chat-images/...), or a {{light, dark}} pair of them"
+        )))
+    }
 }
 
 /// A surface's own shadow list: each entry an offset, blur, spread, colour and optional inset.
@@ -1932,6 +2000,13 @@ fn contrast_of(
     Some(ratio(seen, ink))
 }
 
+/// Whether a surface paints a background image in either theme.
+fn shows_image(surface: &Value, styles: &Value) -> bool {
+    surface_value(surface, styles, "image")
+        .and_then(|image| image.get("src"))
+        .is_some_and(|src| !src.is_null())
+}
+
 /// Surfaces whose resolved block differs between `after` and `before`, with their paths.
 fn changed_surfaces<'a>(
     after: &'a Value,
@@ -1988,6 +2063,11 @@ fn contrast_warnings(base: &Value, overlay: &Value) -> Vec<String> {
             let mut changed = Vec::new();
             changed_surfaces(&after.document, &before.document, &file, &mut changed);
             for (path, surface) in changed {
+                if shows_image(surface, &styles) {
+                    warnings.insert(format!(
+                        "{path}: text over a background image can't be measured; check it reads in both themes, or lower the image's opacity"
+                    ));
+                }
                 for (theme, dark) in [("light", false), ("dark", true)] {
                     let palette = resolve_theme_palette(base, overlay, dark);
                     if let Some(found) = contrast_of(surface, &styles, dark, palette.as_ref()) {

@@ -1,6 +1,6 @@
 {
   "name": "manage_agent_chat_config",
-  "description": "Read, merge-patch or reset an agent's chat preferences (new-session mode, attachment limits) web chat appearance overlay, or welcome text and starter questions.",
+  "description": "Read, merge-patch or reset an agent's chat preferences (new-session mode, attachment limits), web chat appearance overlay, or welcome text and starter questions, and keep the images that appearance may use as backgrounds.",
   "effect": "write",
   "default_policy": {
     "operator": "allow",
@@ -14,11 +14,18 @@
         "enum": [
           "read",
           "patch",
-          "reset"
+          "reset",
+          "images",
+          "add_image",
+          "remove_image"
         ],
         "type": "string"
       },
       "agent_id": {
+        "maxLength": 128,
+        "type": "string"
+      },
+      "attachment_id": {
         "maxLength": 128,
         "type": "string"
       },
@@ -34,11 +41,19 @@
         "minimum": 0,
         "type": "integer"
       },
+      "image": {
+        "maxLength": 256,
+        "type": "string"
+      },
       "patch": {
         "type": "object"
       },
       "path": {
         "maxLength": 512,
+        "type": "string"
+      },
+      "svg": {
+        "maxLength": 65536,
         "type": "string"
       }
     },
@@ -51,13 +66,17 @@
   },
   "hints": {
     "arguments": {
-      "path": "Omit for the whole result; a result over about 7 KB comes back as a summary whose shortened parts read like \"[list of N items; path /x]\". Pass that JSON pointer (starts with /, at most 512 bytes) to fetch that part in full, for example /effective/theme."
+      "path": "Omit for the whole result; a result over about 7 KB comes back as a summary whose shortened parts read like \"[list of N items; path /x]\". Pass that JSON pointer (starts with /, at most 512 bytes) to fetch that part in full, for example /effective/theme.",
+      "svg": "One <svg> element with a viewBox and everything it needs inside it: no scripts, event handlers or links to other files.",
+      "attachment_id": "An image the user sent in one of their chats (PNG, JPEG, WebP, GIF, AVIF or SVG), from its attachment details.",
+      "image": "The id or src that images or add_image returned."
     }
   },
   "match": {
     "examples": [
       "change an agent's chat settings",
-      "reset an agent's chat appearance"
+      "reset an agent's chat appearance",
+      "use my photo as the chat background"
     ],
     "keywords": [
       "chat config"

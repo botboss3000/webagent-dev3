@@ -32,6 +32,8 @@ fn real_base() -> Value {
     base_from_files(files, styles["styles"].clone())
 }
 
+const PICTURE: &str = "/chat-images/agent-1/0123456789abcdef0123456789abcdef.webp";
+
 fn refusal(overlay: &Value) -> String {
     check(&real_base(), overlay)
         .expect_err("overlay should be refused")
@@ -168,6 +170,14 @@ fn valid_overlays_pass() {
             "text": {"font": "nunito", "size_px": 15, "line_height": 1.42}}}}}),
         json!({"appearance": {"common": {"appearance": {"theme": {"shape": {"border_width_px": 2}},
             "misc": {"shadows": [{"x_px": 5, "y_px": 5, "colour": {"light": "#121212", "dark": "#ff3d7f"}}]}}}}}),
+        json!({"frame": {"common": {"surface": {"image": {"src": PICTURE, "fit": "tile", "tile_px": 240,
+                "position": "top-left", "opacity": 0.4}}},
+                "mobile": {"surface": {"image": {"src": {"light": "", "dark": "/web/chat-images/stars.svg"}}}},
+                "widget": {"surface": {"image": {"$none": true}}}},
+            "controls": {"common": {"controls": {"send": {"surface": {"image": {"src": PICTURE, "fit": "contain"}}}}}},
+            "widget.launcher": {"common": {"launcher": {"icon": "none", "image": {"src": PICTURE}}}},
+            "appearance": {"common": {"appearance": {"misc": {"image": {"src": PICTURE}}}}},
+            "styles": {"paper": {"image": {"src": PICTURE}}}}),
         json!({"composer": {"common": {"surface": {"fill": "hsl(210, 80%, 40%)"}}}}),
     ];
     // A single literal is refused in an overlay, so the corpus above uses pairs and tones; the
@@ -278,6 +288,40 @@ fn invalid_overlays_are_refused_with_a_reason() {
         (fill(json!("#2563eb")), "{light, dark} pair"),
         (fill(json!("rgb(1, 2, 3)")), "{light, dark} pair"),
         (surface("ink", json!("#ffffff")), "{light, dark} pair"),
+        // Background images: links to this app's own pictures, never CSS or another site.
+        (
+            surface("image", json!({"src": "https://x.test/a.png"})),
+            "the link of an image",
+        ),
+        (
+            surface("image", json!({"src": format!("url({PICTURE})")})),
+            "the link of an image",
+        ),
+        (
+            surface("image", json!({"src": {"light": PICTURE}})),
+            "the link of an image",
+        ),
+        (surface("image", json!(PICTURE)), "must be an object"),
+        (
+            surface("image", json!({"src": PICTURE, "fit": "zoom"})),
+            "one of cover",
+        ),
+        (
+            surface("image", json!({"src": PICTURE, "opacity": 2})),
+            "0 to 1",
+        ),
+        (
+            surface("image", json!({"src": PICTURE, "tile_px": 1})),
+            "8 to 2000",
+        ),
+        (
+            surface("image", json!({"src": PICTURE, "repeat": "x"})),
+            "not an image setting",
+        ),
+        (
+            json!({"appearance": {"common": {"appearance": {"composer": {"image": {"src": PICTURE}}}}}}),
+            "not an appearance setting",
+        ),
         // Numeric ranges.
         (surface("fill_alpha", json!(1.5)), "0 to 1"),
         (surface("fill_alpha", json!(-0.1)), "0 to 1"),
@@ -888,4 +932,38 @@ fn every_chat_template_passes_the_check() {
             panic!("template {id} refused: {error}");
         }
     }
+}
+
+#[test]
+fn an_image_reaches_its_element_and_warns_once_per_part() {
+    let base = real_base();
+    let overlay = json!({
+        "bubble.agent": {
+            "common": {"agent": {"surface": {"image": {"src": PICTURE, "opacity": 0.3}}}},
+            "mobile": {"agent": {"surface": {"image": {"position": "top"}}}}},
+        "widget.launcher": {"common": {"launcher": {"image": {"src": PICTURE}}}}});
+    let resolved = |file: &str, profile: &str| {
+        resolve_file(&base, file, profile, &overlay)
+            .expect("resolves")
+            .expect("the file exists")
+            .document
+    };
+    // A layout that changes one image setting keeps the others from Common.
+    assert_eq!(
+        resolved("chat-messages.json", "mobile")["agent"]["surface"]["image"],
+        json!({"src": PICTURE, "opacity": 0.3, "position": "top"})
+    );
+    assert!(resolved("chat-messages.json", "mobile")["user"]["surface"]
+        .get("image")
+        .is_none());
+    assert_eq!(
+        resolved("chat-widget.json", "widget")["launcher"]["image"]["src"],
+        PICTURE
+    );
+    let warnings = validate(&base, &overlay).expect("valid");
+    let about_images = warnings
+        .iter()
+        .filter(|warning| warning.contains("background image"))
+        .count();
+    assert_eq!(about_images, 1, "{warnings:?}");
 }

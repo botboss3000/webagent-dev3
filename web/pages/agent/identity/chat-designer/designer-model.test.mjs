@@ -26,6 +26,26 @@ test('every surface key is an option, with the app keys around it', () => {
   assert.equal(componentOptions('bubble.user', INHERITED).find(option => option.path.at(-1) === 'size_px').spec.kind, 'number');
 });
 
+test('every part takes a background image of its own, with its own names', () => {
+  const options = componentOptions('bubble.user', INHERITED);
+  const at = key => options.find(option => option.path.join('.') === 'user.surface.image.' + key);
+  assert.deepEqual(['src', 'fit', 'tile_px', 'position', 'opacity'].map(key => at(key)?.title), ['Image', 'Fit', 'Tile width', 'Position', 'Image strength']);
+  assert.equal(at('src').spec.kind, 'image');
+  assert.ok(options.indexOf(at('src')) < options.findIndex(option => option.path.at(-1) === 'border'), 'it sits with the fill');
+  // Buttons and the field each have their own; the launcher has one without a surface; pop-ups share the misc group's.
+  const has = (component, path, inherited = INHERITED) => componentOptions(component, inherited).some(option => option.path.join('.') === path && option.spec.kind === 'image');
+  assert.ok(has('controls', 'controls.send.surface.image.src') && has('controls', 'controls.input.surface.image.src'));
+  assert.ok(has('widget.launcher', 'launcher.image.src', {components: {'widget.launcher': layer({launcher: {icon: 'bot', image: null}})}}));
+  assert.ok(has('appearance', 'appearance.misc.image.src'));
+  assert.ok(!has('appearance', 'appearance.composer.image.src'));
+  // A light and dark pair is one value, and a layout can have its own.
+  const draft = {};
+  const effective = draftEffective(INHERITED, draft);
+  const memory = new Map([[at('src').id, tick(at('src'), rowsOf(at('src'), draft, effective), 0, 'mobile', true, draft, effective)]]);
+  setRowValue(at('src'), rowsOf(at('src'), draft, effective, memory)[0], {light: 'a', dark: 'b'}, draft);
+  assert.deepEqual(draft['bubble.user'].mobile.user.surface.image, {src: {light: 'a', dark: 'b'}});
+});
+
 test('row layouts are one slots option each; keys only a layout has come in', () => {
   const options = componentOptions('composer', INHERITED);
   const paths = options.map(option => option.path.join('.'));

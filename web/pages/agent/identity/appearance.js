@@ -23,6 +23,7 @@ import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { AGENT_FILES, loadChatConfig } from '../../../components/chat-config/chat-config.js';
 import { startAgentChat } from '../../../components/agent-chat/agent-chat.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
+import { base64Of } from './chat-designer/image-file.js';
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);
@@ -96,6 +97,22 @@ export function saveToJsonPrompt(overlay) {
     'Edit the files by hand and keep their existing formatting (compact one-line objects stay one line; do not',
     're-indent or reorder anything else). Run the checks the release needs, finish, and report the commit.',
     'In the report, show each changed key\'s value before and after, file by file.'].join('\n');
+}
+
+/** The look with this agent's images copied to the app's default agent, for Save to JSON: the app's
+ *  look then keeps its images whatever later happens to this agent. */
+export async function withAppImages(request, overlay) {
+  const app = 'shared_default';
+  let text = JSON.stringify(overlay);
+  const links = new Set(text.match(/\/chat-images\/[\w-]+\/[0-9a-f]{32}\.[a-z]+/g) || []);
+  for (const link of links) {
+    if (link.startsWith('/chat-images/' + app + '/')) continue;
+    const response = await fetch(link);
+    if (!response.ok) throw Error('An image this look uses could not be read (' + response.status + ').');
+    const saved = await request('/agents/' + app + '/chat-images', 'POST', {data: await base64Of(await response.blob())});
+    text = text.replaceAll(link, saved.src);
+  }
+  return JSON.parse(text);
 }
 
 /** The whole look an overlay holds: the preset whose whole patch it contains, else custom or default. */
@@ -461,25 +478,27 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
   const jsonStatus = node('p', 'ac-hint');
   jsonStatus.setAttribute('role', 'status');
   const jsonButton = button('Save to JSON…', async element => {
-    const text = saveToJsonPrompt(draft);
     if (!diffPaths({}, draft).length) { jsonStatus.textContent = 'The draft sets nothing: there is nothing to write into the app files.'; return; }
     element.disabled = true;
     jsonStatus.textContent = 'Starting an agent chat…';
+    let text = '';
     try {
+      text = saveToJsonPrompt(await withAppImages(request, draft));
       const started = await startAgentChat(request, text);
       jsonStatus.textContent = 'Sent to a new agent chat, which edits the files and releases them. ';
       jsonStatus.append(Object.assign(node('a', '', 'Open the chat'), {href: started.url}));
       handoff.hidden = true;
     } catch (failure) {
-      jsonStatus.textContent = 'Could not start the chat (' + failure.message + '). Copy this hand-off into an agent chat:';
+      jsonStatus.textContent = 'Could not start the chat (' + failure.message + ').' + (text ? ' Copy this hand-off into an agent chat:' : '');
       handoff.value = text;
-      handoff.hidden = false;
+      handoff.hidden = !text;
     } finally {
       element.disabled = false;
     }
   }, 'ac-btn');
   const copyButton = button('Copy hand-off', async () => {
-    handoff.value = saveToJsonPrompt(draft);
+    try { handoff.value = saveToJsonPrompt(await withAppImages(request, draft)); }
+    catch (failure) { jsonStatus.textContent = failure.message; return; }
     handoff.hidden = false;
     try { await navigator.clipboard.writeText(handoff.value); jsonStatus.textContent = 'Hand-off copied: paste it into an agent chat.'; }
     catch { handoff.select(); jsonStatus.textContent = 'Select the hand-off below and copy it.'; }

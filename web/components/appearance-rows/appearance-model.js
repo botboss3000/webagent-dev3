@@ -65,6 +65,14 @@ export const SURFACE_KEYS = {
   margin_px: {kind: 'box', min: 0, max: 64},
 };
 const BACKDROP_KEYS = {blur_px: num(0, 64, 1, 'px'), saturate: num(0, 4, 0.1)};
+/** A background image's keys: `src` is the link of an image added to the agent. */
+export const IMAGE_KEYS = {
+  src: {kind: 'text'},
+  fit: pick('cover', 'contain', 'stretch', 'tile'),
+  tile_px: num(8, 2000, 1, 'px'),
+  position: pick('center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'),
+  opacity: num(0, 1, 0.05),
+};
 /** Non-surface keys with a known set of words or a colour. */
 const WORD_KEYS = {
   enter_behavior: pick('newline', 'send', 'auto'),
@@ -90,6 +98,7 @@ export function specFor(path, inherited, own) {
   const parent = path.at(-2);
   if (parent === 'surface' && SURFACE_KEYS[key]) return SURFACE_KEYS[key];
   if (parent === 'backdrop' && BACKDROP_KEYS[key]) return BACKDROP_KEYS[key];
+  if (parent === 'image' && IMAGE_KEYS[key]) return IMAGE_KEYS[key];
   if (parent === 'theme' && (key === 'colour' || key === 'ink' || key === 'brand')) return {kind: 'colour', words: []};
   if (parent === 'theme' && key === 'scale') return num(0.8, 1.4, 0.1);
   if (parent === 'strength') return num(0, 60, 1, '%');

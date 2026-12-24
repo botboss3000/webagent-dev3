@@ -326,6 +326,18 @@ pub(super) fn router(app: App) -> Router {
                 .patch(crate::chat_config::patch)
                 .delete(crate::chat_config::reset),
         )
+        .route(
+            "/agents/{id}/chat-images",
+            get(crate::chat_images::list)
+                .post(crate::chat_images::add)
+                .layer(DefaultBodyLimit::max(
+                    webagent_webapp::chat_images::BODY_LIMIT,
+                )),
+        )
+        .route(
+            "/agents/{id}/chat-images/{image}",
+            axum::routing::delete(crate::chat_images::remove),
+        )
         .route("/abilities", get(ability_catalog))
         .route("/provider/login", post(provider_start))
         .route("/provider/logout", post(provider_logout))
@@ -704,6 +716,8 @@ pub(super) fn router(app: App) -> Router {
         .route("/panel",get(crate::browser::panel).layer(middleware::from_fn_with_state(app.clone(),optional_auth::optional)))
         // The app's chat files, resolved for a profile and the signed-in caller's agent; before the plain `/config/web/{*path}` route below.
         .route("/config/web/chat/{file}",get(crate::chat_config::resolved).layer(middleware::from_fn_with_state(app.clone(),optional_auth::optional)))
+        // A chat look's background pictures, for everyone who sees the chat (website visitors too).
+        .route("/chat-images/{agent}/{file}",get(crate::chat_images::serve))
         .route("/wiki",get(wiki::public_index))
         .route("/wiki/{slug}",get(wiki::public_article))
         .route("/api/v3/embed/{id}/descriptor",get(embed::descriptor))
@@ -774,7 +788,8 @@ pub(super) fn router(app: App) -> Router {
             // changes under that URL, so the browser keeps it without asking again; a new
             // release bumps the stamp in index.html. Draft previews and live UI editing serve
             // other bytes under the same URL, so they keep revalidating.
-            let stamped=static_code
+            // A chat look's picture never changes under its link either.
+            let stamped=path.starts_with("/chat-images/")||static_code
                 &&release_stamped(request.uri().query())
                 &&ui_pages::release_files(request.headers());
             let mut response=next.run(request).await;
@@ -896,6 +911,18 @@ pub(crate) fn core_tools_router() -> Router<App> {
             get(crate::chat_config::get)
                 .patch(crate::chat_config::patch)
                 .delete(crate::chat_config::reset),
+        )
+        .route(
+            "/agents/{id}/chat-images",
+            get(crate::chat_images::list)
+                .post(crate::chat_images::add)
+                .layer(DefaultBodyLimit::max(
+                    webagent_webapp::chat_images::BODY_LIMIT,
+                )),
+        )
+        .route(
+            "/agents/{id}/chat-images/{image}",
+            axum::routing::delete(crate::chat_images::remove),
         )
         // manage_widget_triggers: the same handlers (and manager check) as the settings page.
         .route(

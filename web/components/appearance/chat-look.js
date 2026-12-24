@@ -12,7 +12,7 @@
 
 import { isLightTheme } from '../chat-config/chat-config.js';
 import { fontStack } from './fonts.js';
-import { shadowList } from './appearance.js';
+import { imageStyles, shadowList } from './appearance.js';
 
 const TONES = {
   page: '--bg-0', elev: '--bg-elev', tint: '--bg-tint', tint_2: '--bg-tint-2',
@@ -34,6 +34,8 @@ const MISC = ['.popover', '.chat-action', '.sub-chip-menu', '.session-dropdown-m
 // edge, so they keep the colour and a line on their open side but no shadow.
 const POPOVERS = ['.popover', '.sub-chip-menu', '.session-dropdown-menu', '.message-confirm', '.wa-confirm-panel'].join(',');
 const SHEETS = ['.chat-shelf', '.message-full-view', '.v3-shared-chat-panel'].join(',');
+// The panels misc.image is painted on: everything roomy enough to show a picture, not the small chips.
+const PICTURED = [POPOVERS, SHEETS, '.chat-action', '.notice-card', '.chat-activity-panel'].join(',');
 // A panel colour is one small step from the theme base unless misc.tone.shift says otherwise.
 const PANEL_SHIFT = 0.04;
 // The agent card's shadows, reused on pop-ups at this size so a hard offset stays in proportion.
@@ -188,6 +190,11 @@ export function applyChatLook(host, appearance, frame = host?._chatFrame) {
     rule(POPOVERS, `border: ${line} !important; border-radius: var(--ap-misc-radius, 20px) !important; box-shadow: var(--ap-misc-shadow, none) !important;`);
     rule(SHEETS, `border-inline-start: ${line} !important; box-shadow: none !important;`);
   }
+  const picture = imageStyles(misc.image, 'var(--ap-misc-fill, var(--bg-elev))', host);
+  if (picture) {
+    rule(PICTURED, Object.entries(picture)
+      .map(([name, value]) => `${name.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase())}: ${value} !important;`).join(' '));
+  }
   // The chat's own controls (header buttons, rows, hover and pressed states) read the --bg-tint
   // family, a fixed app grey. With a theme colour they take a small step from it instead, as
   // panels do; an unthemed chat has no fill here and keeps the app look.
@@ -210,7 +217,7 @@ export function applyChatLook(host, appearance, frame = host?._chatFrame) {
       : groupPaint(group, theme, dark);
     if (paint.fill) {
       set(`--ap-${name}-fill`, paint.fill);
-      rule(selector, `background-color: var(--ap-${name}-fill) !important;`);
+      rule(selector, `background-color: var(--ap-${name}-fill) !important; --surface-wash: var(--ap-${name}-fill) !important;`);
     }
     if (paint.ink) {
       set(`--ap-${name}-ink`, paint.ink);

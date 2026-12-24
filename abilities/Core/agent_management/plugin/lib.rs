@@ -26,7 +26,7 @@ pub const TOOLS: [&str; 14] = [
 ];
 
 /// Host requests this plugin makes; `plugin.json` declares exactly these.
-pub const REQUESTS: [&str; 23] = [
+pub const REQUESTS: [&str; 26] = [
     "agents.list",
     "agents.identity.read",
     "agents.abilities.read",
@@ -38,6 +38,9 @@ pub const REQUESTS: [&str; 23] = [
     "agents.chat_config.read",
     "agents.chat_config.patch",
     "agents.chat_config.reset",
+    "agents.chat_images.list",
+    "agents.chat_images.add",
+    "agents.chat_images.remove",
     "agents.widget_triggers.read",
     "agents.widget_triggers.write",
     "skills.list",
@@ -52,7 +55,7 @@ pub const REQUESTS: [&str; 23] = [
     "ability.settings",
 ];
 
-const ARGUMENTS: [&str; 16] = [
+const ARGUMENTS: [&str; 19] = [
     "agent_id",
     "ability_id",
     "tool",
@@ -69,6 +72,9 @@ const ARGUMENTS: [&str; 16] = [
     "prompt",
     "expires_ms",
     "path",
+    "svg",
+    "attachment_id",
+    "image",
 ];
 
 const MAX_PROMPT: usize = 16_000;
@@ -218,7 +224,14 @@ async fn chat_config<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<V
         Some(document @ ("chat" | "web" | "welcome")) => document,
         _ => return Err("Unknown chat configuration document".into()),
     };
-    let params = json!({"agent_id": args.id("agent_id")?, "document": document});
+    let agent = args.id("agent_id")?;
+    if let Some(action @ ("images" | "add_image" | "remove_image")) = args.text("action") {
+        if document != "web" {
+            return Err("Images belong to the web document".into());
+        }
+        return chat_images(host, args, agent, action).await;
+    }
+    let params = json!({"agent_id": agent, "document": document});
     let revision = || {
         args.integer("expected_revision")
             .ok_or("Chat configuration revision required")
@@ -240,6 +253,39 @@ async fn chat_config<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<V
             host.request("agents.chat_config.reset", params, body).await
         }
         _ => Err("Unknown chat configuration action".into()),
+    }
+}
+
+/// List, add or remove the images an agent's chat look may use. `image` is the id or the `src`
+/// link a listing gave.
+async fn chat_images<H: Host + Sync>(
+    host: &H,
+    args: &Arguments<'_>,
+    agent: &str,
+    action: &str,
+) -> Result<Value, String> {
+    let params = json!({"agent_id": agent});
+    match action {
+        "images" => {
+            host.request("agents.chat_images.list", params, json!({}))
+                .await
+        }
+        "add_image" => {
+            let body = match (args.text("svg"), args.text("attachment_id")) {
+                (Some(svg), None) => json!({"svg": svg}),
+                (None, Some(id)) => json!({"attachment_id": id}),
+                _ => return Err("add_image needs svg or attachment_id, one of them".into()),
+            };
+            host.request("agents.chat_images.add", params, body).await
+        }
+        _ => {
+            let image = args.text("image").ok_or("remove_image needs image")?;
+            let file = image.rsplit('/').next().unwrap_or(image);
+            let id = file.split('.').next().unwrap_or(file);
+            let params = json!({"agent_id": agent, "image": id});
+            host.request("agents.chat_images.remove", params, json!({}))
+                .await
+        }
     }
 }
 
@@ -675,6 +721,52 @@ mod tests {
         );
         assert_eq!(seen[1].2, json!({"patch":{"x":1},"expected_revision":4}));
         assert_eq!(seen[2].1, json!({"agent_id":"a","document":"web"}));
+    }
+
+    #[test]
+    fn chat_images_are_listed_added_and_removed_by_id_or_link() {
+        let host = Fake::new();
+        let call = |extra: Value| {
+            let mut arguments = json!({"agent_id":"a","document":"web"});
+            for (key, value) in extra.as_object().unwrap() {
+                arguments[key] = value.clone();
+            }
+            run(&host, "manage_agent_chat_config", arguments)
+        };
+        call(json!({"action":"images"})).unwrap();
+        call(json!({"action":"add_image","svg":"<svg/>"})).unwrap();
+        call(json!({"action":"add_image","attachment_id":"file-1"})).unwrap();
+        call(json!({"action":"remove_image","image":"/chat-images/a/0af1.svg"})).unwrap();
+        for refused in [
+            json!({"action":"add_image"}),
+            json!({"action":"add_image","svg":"<svg/>","attachment_id":"file-1"}),
+            json!({"action":"remove_image"}),
+            json!({"action":"images","document":"chat"}),
+        ] {
+            assert!(call(refused.clone()).is_err(), "{refused}");
+        }
+        let agent = json!({"agent_id":"a"});
+        assert_eq!(
+            host.seen(),
+            [
+                ("agents.chat_images.list".into(), agent.clone(), json!({})),
+                (
+                    "agents.chat_images.add".into(),
+                    agent.clone(),
+                    json!({"svg":"<svg/>"})
+                ),
+                (
+                    "agents.chat_images.add".into(),
+                    agent,
+                    json!({"attachment_id":"file-1"})
+                ),
+                (
+                    "agents.chat_images.remove".into(),
+                    json!({"agent_id":"a","image":"0af1"}),
+                    json!({})
+                ),
+            ]
+        );
     }
 
     /// This ability's folder, or its copy under `V3_ABILITIES_ROOT` when that is set.

@@ -1,6 +1,6 @@
 ---
 status: living (surface layer released)
-summary: Web chat appearance and configuration: the per-agent welcome text and starter questions in an empty chat, surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes, its phone sheet on the shared shelf, the footer's and header's Design and Content modes with their layout grid), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
+summary: Web chat appearance and configuration: the per-agent welcome text and starter questions in an empty chat, surface schema, styles, per-agent overrides, background images behind any element, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes, its phone sheet on the shared shelf, the footer's and header's Design and Content modes with their layout grid), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
 ---
 
 # Web chat appearance and configuration
@@ -28,6 +28,7 @@ configured surface.
 "surface": {
   "style": "panel",
   "fill": "elev",
+  "image": null,
   "ink": "auto",
   "border": null,
   "elevation": null,
@@ -58,6 +59,8 @@ accent, danger, success) or a colour; `border_width_px` (0–16) sets an exact t
 an outline even with no `border` (0 draws none); `border_style` is solid (default), dashed,
 dotted or double. `margin_px` (one number or four, top/right/bottom/left) is the gap to the
 element's container; the shared resolver sets it and clears only a margin it set.
+
+`image` paints a picture over the fill, on any surface; see [Background images](#background-images).
 
 **The chat panel as a card.** `chat-shell.json`'s frame has two blocks. `surface` paints the
 card, which is the mount's `.chat-surface` (fill, corners, outline, `margin_px`), so desktop, phone
@@ -95,6 +98,66 @@ the offset), plus the border width. `chat.css` moves the header's top and sides 
 composer's sides and bottom in by it, so title, header divider and composer bar never touch the
 border or the frame line, on the column, the phone page and the widget alike. A border heavier than a hairline (over 1 px) with no padding or outline gets a minimum 8 px gap; a card
 with none of these sets no value and keeps the edge-to-edge placement.
+
+## Background images
+
+Every surface takes an `image`: the chat stage (`frame`), each side's bubbles, the message box, the
+text field, every message-box and header button, the header's band and rows, the footer's bands and
+side columns, and the chips. Each element has its own, and a layout or a style recipe can set or
+change one like any other surface key.
+
+```json
+"image": { "src": "/chat-images/agent-1/0123…ef.webp", "fit": "cover", "position": "center",
+           "tile_px": null, "opacity": 0.3 }
+```
+
+| Key | Meaning |
+| --- | --- |
+| `src` | the link of a picture (below), or a `{ "light": …, "dark": … }` pair of them; `""` on one side shows none in that theme |
+| `fit` | `cover` (default: fills the element, cut to fit), `contain` (whole picture once), `stretch`, `tile` (repeats) |
+| `tile_px` | how wide one tile is, 8–2000; the picture's own size when unset |
+| `position` | `center`, a side, or a corner such as `top-left`; unset, a tile starts at the top left, so a pattern holds still while a reply grows, and anything else is centred |
+| `opacity` | 0–1, default 1. Below 1 the fill colour (the page colour when there is no fill) is laid back over the picture, so text on it stays readable; the element itself does not fade |
+
+On a phone the chat card shrinks while the keyboard is open, so a `cover` or `contain` picture on it is
+fitted again to the smaller card; a tile starting at the top does not move.
+
+Two places without a surface take the same block: `appearance.common.appearance.misc.image` paints
+pop-ups, side sheets, approval and notice cards, and `widget.launcher`'s `launcher.image` paints the
+website launcher (with `"icon": "none"` the picture is the whole button; `opacity` does not apply there).
+
+`auto` ink reads the fill, not the picture, so a surface with an image behind text should name its
+`ink` or lower `opacity`. The save response warns once for each part that shows an image, because its
+contrast cannot be measured.
+
+**Links.** A look stores a link, never the picture. Two forms are accepted, and nothing else, so a
+value can neither load another site nor add CSS (`link_ok` in
+`crates/modules/webapp/src/chat_images.rs`; the browser checks the same pattern before painting):
+
+- `/chat-images/<agent>/<id>.<ext>`: a picture kept with an agent;
+- `/web/chat-images/<name>.<ext>`: a file shipped with the app in `web/chat-images/`, for the app's own
+  files (none ships today).
+
+**An agent's pictures** are plain files in `agent_data/<agent>/chat_images/`, so they count toward the
+agent's storage and are deleted with it (`crates/modules/chat/host/chat_images.rs`):
+
+| Call | Meaning |
+| --- | --- |
+| `GET /api/v3/agents/{id}/chat-images` | the pictures, newest first: `{id, src, bytes, media_type, in_use}` |
+| `POST …/chat-images` body `{data}` (base64), `{svg}` (text) or `{attachment_id}` (an image sent in the caller's own chat) | keep one and return its `src` |
+| `DELETE …/chat-images/{image}` | remove one; `409` while this agent's or the app's saved look shows it |
+
+The same managers as the look's own API may call them; anyone else gets `404`. The format is read from
+the bytes: PNG, JPEG, WebP, GIF, AVIF or SVG. An SVG with scripts, event handlers, embedded pages or
+links to other files is refused. A JPEG loses its camera details, location included, but keeps the
+turn a phone recorded. Limits are in `config/web/chat-images.json` (largest picture and SVG, how many
+one agent keeps, and how far the designer shrinks a photo before sending it).
+
+`GET /chat-images/{agent}/{file}` serves a picture to anyone who has its link, without a sign-in, because
+a website visitor's browser asks for it. The links in a look are already public to whoever can open the
+agent's chat or widget; the 32-digit random name keeps every other picture from being found. The
+answer never changes under its link, so browsers keep it for a year, and it carries a sandboxing
+content policy, so an SVG opened on its own runs nothing.
 
 ## Colour is the component's, a style is structure
 
@@ -238,6 +301,7 @@ Agent owners need not be administrators, so every value is untrusted input:
   `backdrop.blur_px` 0–64, `backdrop.saturate` 0–4, `radius_px` 0–64, `pill` or four corners [top-left, top-right, bottom-right, bottom-left], `padding_px`
   0–64 (one number or [vertical, horizontal]), `height_px` 0–200, `bevel_px` 0–16, `margin_px` 0–64 (one number or four), `border_width_px`
   0–16, and `border_style` one of solid, dashed, dotted, double; `shadows` at most 4 entries with x/y/spread −64–64 and blur 0–128; `outline` width 0–16 and offset −32–32;
+- an `image` takes only the keys above, and its `src` only the two link forms;
 - unknown style, tone, component, layer and surface key names are rejected, and so is a key
   outside the component's list;
 - every other leaf must have the same JSON type as the app's value (where the app's value is
@@ -543,7 +607,9 @@ own files so it becomes every agent's default. It starts a chat with `shared_def
 sets, the file (`config/web/chat/<file>` by component, `config/web/styles.json` for the agent's
 styles), the JSON pointer (`/<layer>/<keys…>`) and the value (a bare `null` for paint nothing), and
 asks the agent to edit them by hand in a broker task, keep their formatting, then check, finish and
-report the commit. **Copy hand-off** copies the same text to paste into an agent chat, and it is
+report the commit. Images the look uses are first copied to the default agent's (`withAppImages`), so the
+app's look keeps them if this agent is changed or deleted; they are data of this installation, not files
+in the repository. **Copy hand-off** copies the same text to paste into an agent chat, and it is
 shown when the chat cannot start. The agent's overlay is untouched.
 
 ### The Chat designer page
@@ -576,6 +642,12 @@ Every change redraws the sample at once, before Save.
   (`footer.composer`, `.chat-panel-head`); while it or something in it is picked, a press in it
   picks the control (or field, chips or panel) under the press. The mouse-hover outline follows
   the same rule.
+- **Background image**: every part's options include it, under its fill colour. A tile shows the
+  picture the part has now; pressing it opens the agent's images to pick from, with **Upload…**, **No
+  image** and, on an image no look or draft shows, **×** then **Delete?**. **Another image in the dark
+  theme** splits it into a Light and a Dark tile. Fit, tile width, position and strength are ordinary
+  options below it, and each can differ per layout. An upload is kept at once, but the look changes only
+  on Save. A photo is redrawn in the browser first (`image-file.js`), no larger than the limits file says.
 - **Design and Content** (the message box and the header): their pop-up has a Design | Content
   switch under its title. **Design** shows their look options (surface, bar shape, divider,
   motion, band, title, buttons; the row lists are left to Content). **Content** fades the bar out
@@ -777,7 +849,7 @@ Not built:
 - the free-form editor on the agent's page: one row per component with the inherited value beside
   each key, and raw editing of the web overlay (Advanced there edits `chat.json` only);
 - the structural hash that chooses repaint over remount;
-- decoration keys beyond `backdrop`: `gradient`, `border.inner`, `texture`.
+- decoration keys beyond `backdrop` and `image`: `gradient`, `border.inner`.
 
 The browser loader has node tests (`chat-config.test.mjs`) and a Chromium fixture at phone and desktop
 size (`web/chat/chat-config.browser.test.mjs`); the server side is covered by unit tests and a live API

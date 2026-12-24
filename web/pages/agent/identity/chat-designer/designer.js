@@ -18,12 +18,13 @@
 // chat-config/web) with the revision the page loaded, and a 409 keeps the draft and offers Reload.
 
 import {createSubpage} from '../../../../components/subpage-list/subpage-list.js';
-import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, pickerHex, setAt} from '../../../../components/appearance-rows/appearance-model.js';
+import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, pickerHex, setAt} from '../../../../components/appearance-rows/appearance-model.js';
 import {mountSaveShelf} from '../../../../components/save-shelf/save-shelf.js';
 import {createShelf} from '../../../../components/shelf/shelf.js';
 import {AGENT_FILES, loadChatConfig} from '../../../../components/chat-config/chat-config.js';
 import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
 import {draftFiles, lookOf} from '../appearance.js';
+import {imageData} from './image-file.js';
 import {COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, parseList, parseRadius, parseSpaces, partOf, partOptions,
   resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf, partTemplates, templateOf, applyTemplate,
   clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
@@ -160,7 +161,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   function optionBlock(option, {compact = false} = {}) {
     const element = node('div', 'cd-option');
     element.dataset.option = option.id;
-    if (option.spec.kind === 'slots') element.classList.add('is-wide');
+    if (option.spec.kind === 'slots' || option.spec.kind === 'image') element.classList.add('is-wide');
     const rerender = () => element.replaceWith(optionBlock(option, {compact}));
     const rows = rowsOf(option, draft, effective, memory);
     const head = node('div', 'cd-option-head');
@@ -312,6 +313,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         return [field, problem];
       }
       case 'slots': return [slotGrid(option, value, commit, name)];
+      case 'image': return [imageControl(option, row, commit, name)];
       case 'json': case 'readonly': {
         if (Array.isArray(value) && value.every(item => typeof item === 'string') && spec.kind === 'readonly') {
           const field = named(node('input', 'ac-input ac-input-sm cd-text'));
@@ -334,6 +336,115 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
         return [field];
       }
     }
+  }
+
+  // ---- a background image: what the part shows now (one image, or one for each theme) and, once
+  // pressed, the agent's images to pick from, with an upload. The list is read when it first opens.
+  const imagesPath = '/agents/' + encodeURIComponent(agentId) + '/chat-images';
+  let library = null; // {images: [{id, src, in_use}], limits}
+  async function loadLibrary() {
+    const [listed, limits] = await Promise.all([request(imagesPath),
+      fetch('/config/web/chat-images.json', {cache: 'no-store'}).then(response => response.json()).catch(() => ({}))]);
+    library = {images: listed.images, limits};
+  }
+  const thumb = src => {
+    if (!src) return node('span', 'cd-image-thumb');
+    return Object.assign(node('img', 'cd-image-thumb'), {loading: 'lazy', decoding: 'async', alt: '', src});
+  };
+  function imageControl(option, row, commit, name) {
+    const pair = isPair(row.value);
+    const linkOf = side => (pair ? row.value[side] : typeof row.value === 'string' ? row.value : '') || '';
+    // With no image left, a value that would show from below (the app's, or Common's) is turned off.
+    const below = (row.kind === 'split' ? getAt(draft, [option.component, 'common', ...option.path]) : undefined)
+      ?? getAt(web.inherited, ['components', option.component, row.kind === 'split' ? row.layers[0] : 'common', ...option.path]);
+    const nothing = below && !isNone(below) ? {$none: true} : undefined;
+    const put = (side, link) => {
+      const next = pair ? {light: linkOf('light'), dark: linkOf('dark'), [side]: link} : link;
+      commit((pair ? next.light || next.dark : next) ? next : nothing);
+    };
+    const wrap = node('div', 'cd-image');
+    const now = node('div', 'cd-image-now');
+    const picker = node('div', 'cd-image-picker');
+    picker.hidden = true;
+    const note = node('p', 'ac-hint cd-image-note');
+    note.setAttribute('role', 'status');
+    const tiles = (pair ? ['light', 'dark'] : ['']).map(side => {
+      const link = linkOf(side);
+      const theme = side === 'light' ? 'Light' : side === 'dark' ? 'Dark' : '';
+      const tile = button('', async () => {
+        const opening = tile.getAttribute('aria-expanded') !== 'true';
+        for (const other of tiles) other.setAttribute('aria-expanded', String(opening && other === tile));
+        picker.hidden = !opening;
+        if (!opening) return;
+        note.textContent = library ? '' : 'Loading images…';
+        try { if (!library) await loadLibrary(); drawPicker(side); } catch (failure) { note.textContent = failure.message; }
+      }, 'cd-image-tile');
+      tile.append(thumb(link), node('span', '', (theme ? theme + ': ' : '') + (link ? 'Change…' : 'Choose image…')));
+      tile.setAttribute('aria-label', name + (theme ? ', ' + theme.toLowerCase() + ' theme' : '') + ': ' + (link ? 'change' : 'choose an image'));
+      tile.setAttribute('aria-expanded', 'false');
+      return tile;
+    });
+    now.append(...tiles);
+    if (pair || linkOf('')) {
+      const label = node('label', 'cd-image-themes');
+      const box = node('input');
+      box.type = 'checkbox';
+      box.checked = pair;
+      box.addEventListener('change', () => commit(box.checked ? {light: linkOf(''), dark: linkOf('')} : linkOf('light') || linkOf('dark')));
+      label.append(box, node('span', '', 'Another image in the dark theme'));
+      now.append(label);
+    }
+    function drawPicker(side) {
+      const current = linkOf(side);
+      const file = node('input');
+      Object.assign(file, {type: 'file', hidden: true, accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml'});
+      file.setAttribute('aria-label', name + ': image file');
+      const upload = button('Upload…', () => file.click(), 'ac-btn ac-btn-sm cd-image-upload');
+      file.addEventListener('change', async () => {
+        const [picked] = file.files;
+        if (!picked) return;
+        upload.disabled = true;
+        note.textContent = 'Uploading ' + picked.name + '…';
+        try {
+          const saved = await request(imagesPath, 'POST', {data: await imageData(picked, library.limits)});
+          library.images.unshift(saved);
+          put(side, saved.src);
+        } catch (failure) {
+          note.textContent = failure.message;
+          upload.disabled = false;
+          file.value = '';
+        }
+      });
+      const items = [upload, file];
+      if (current) items.push(button('No image', () => put(side, ''), 'ac-btn ac-btn-sm'));
+      const used = JSON.stringify(draft);
+      library.images.forEach((image, index) => {
+        const cell = node('span', 'cd-image-cell');
+        const pick = button('', () => put(side, image.src), 'cd-image-pick');
+        pick.append(thumb(image.src));
+        pick.setAttribute('aria-label', 'Image ' + (index + 1));
+        pick.setAttribute('aria-pressed', String(image.src === current));
+        cell.append(pick);
+        // Only an image no look shows can go; the first press asks, the second deletes.
+        if (!image.in_use && !used.includes(image.src)) {
+          const drop = button('×', async () => {
+            if (drop.dataset.sure === undefined) { drop.dataset.sure = ''; drop.textContent = 'Delete?'; return; }
+            try {
+              await request(imagesPath + '/' + image.id, 'DELETE');
+              library.images = library.images.filter(item => item !== image);
+              drawPicker(side);
+            } catch (failure) { note.textContent = failure.message; }
+          }, 'cd-image-drop');
+          drop.setAttribute('aria-label', 'Delete image ' + (index + 1));
+          cell.append(drop);
+        }
+        items.push(cell);
+      });
+      picker.replaceChildren(...items);
+      note.textContent = 'Anyone who can open this agent’s chat or website widget can see these images.';
+    }
+    wrap.append(now, picker, note);
+    return wrap;
   }
 
   // ---- which control sits in which row and cell: three rows of Left, Centre and Right, each a

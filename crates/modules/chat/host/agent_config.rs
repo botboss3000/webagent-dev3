@@ -36,7 +36,11 @@ async fn base(app: &App, document: &str) -> Result<Value> {
 }
 
 /// Same authority as the agent model page; denial and unknown documents look like absence.
-async fn managed(app: &App, agent: &str, document: &str) -> std::result::Result<Store, ApiError> {
+pub(crate) async fn managed(
+    app: &App,
+    agent: &str,
+    document: &str,
+) -> std::result::Result<Store, ApiError> {
     let allowed = overlays::known_document(document)
         && app
             .store

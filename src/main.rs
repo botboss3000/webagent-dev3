@@ -31,6 +31,8 @@ mod background_tasks;
 mod capabilities;
 #[path = "../crates/modules/chat/host/agent_config.rs"]
 mod chat_config;
+#[path = "../crates/modules/chat/host/chat_images.rs"]
+mod chat_images;
 #[cfg(test)]
 #[path = "engine/context/accounting.rs"]
 mod context_accounting;
