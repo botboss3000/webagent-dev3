@@ -1,5 +1,7 @@
 import { el, request, button, openAccountManager } from './support.js';
+import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { guestLogSection } from './guest-log.js';
+const askAppoint=account=>confirmDialog({title:'Appoint '+account.username+' as an App Administrator?',text:'App Administrators can change every account and setting of this app.',approveLabel:'Appoint'});
 export async function mountUsers(host){
   const status=el('p','members-loading','Loading users…');status.setAttribute('role','status');host.replaceChildren(status);
   try{
@@ -19,10 +21,10 @@ export async function mountUsers(host){
         row.append(el('td','members-num',String(account.session_count??'—')),el('td','members-num',String(account.message_count??'—')),el('td','',account.profile?.last_login_at?new Date(account.profile.last_login_at*1000).toLocaleString():'—'),el('td','members-status',account.status));
         const actions=el('td','members-actions');row.append(actions);
         async function save(patch,control){control.disabled=true;status.textContent='Saving…';try{await request('/admin/access/accounts/'+encodeURIComponent(account.user_id),'PUT',{expected_revision:account.access_revision,status:account.status,tier_id:account.tier_id,tier_until:account.tier_until??null,...patch});await mountUsers(host);}catch(e){status.textContent=e.message;control.disabled=false;select.value=account.tier_id;}}
-        select.onchange=()=>{const appoint=select.value==='administrator'&&account.tier_id!=='administrator';if(appoint&&!window.confirm('Appoint '+account.username+' as an App Administrator?')){select.value=account.tier_id;return;}save({tier_id:select.value,tier_until:null},select);};
+        select.onchange=async()=>{const appoint=select.value==='administrator'&&account.tier_id!=='administrator';if(appoint&&!await askAppoint(account)){select.value=account.tier_id;return;}save({tier_id:select.value,tier_until:null},select);};
         if(account.user_id!==me.user_id&&account.user_id!=='admin'){
           const access=button(account.status==='active'?'Restrict':'Authorize',()=>save({status:account.status==='active'?'suspended':'active'},access));if(account.status==='active')access.title='Also stops this account\'s agents from serving anyone else';actions.append(access);
-          if(account.role!=='guest'){const role=button(account.role==='administrator'?'Remove admin':'Make admin',()=>{if(window.confirm('Change App Administrator appointment for '+account.username+'?'))save({tier_id:account.tier_id==='administrator'?'free':'administrator',tier_until:null},role);});actions.append(role);}
+          if(account.role!=='guest'){const role=button(account.role==='administrator'?'Remove admin':'Make admin',async()=>{if(await(account.role==='administrator'?confirmDialog({title:'End the App Administrator appointment of '+account.username+'?',text:'The account moves to the Free level.',approveLabel:'Remove admin',danger:true}):askAppoint(account)))save({tier_id:account.tier_id==='administrator'?'free':'administrator',tier_until:null},role);});actions.append(role);}
         }
         if(account.email?.verified){const reset=button('Send password reset',async()=>{reset.disabled=true;status.textContent='Sending…';try{const data=await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/password-reset','POST',{});status.textContent=data.message||'Sent';}catch(e){status.textContent=e.message;}reset.disabled=false;});actions.append(reset);}
         // Help for someone locked out by a lost or someone else's passkey or authenticator:
@@ -30,7 +32,7 @@ export async function mountUsers(host){
         // Same rows as the two controls above: never one's own account (Manage account asks for a
         // fresh proof) and never the original administrator's (recovered on the server); the server
         // refuses both too, and answers when there is nothing to remove.
-        if(account.role!=='guest'&&account.user_id!==me.user_id&&account.user_id!=='admin'){const factors=button('Remove passkeys & authenticator',async()=>{if(!window.confirm('Remove every passkey and the authenticator app of '+account.username+'? Do this only after confirming who they are outside the app. All their sign-ins end, and they are told. Afterwards only the password opens this account: if they do not know it and have no confirmed email address, nobody can let them back in.'))return;factors.disabled=true;status.textContent='Removing…';try{await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/second-factors','DELETE');status.textContent='Removed. '+account.username+' signs in with the password and can add new ones.';}catch(e){status.textContent=e.message;}factors.disabled=false;});actions.append(factors);}
+        if(account.role!=='guest'&&account.user_id!==me.user_id&&account.user_id!=='admin'){const factors=button('Remove passkeys & authenticator',async()=>{if(!await confirmDialog({title:'Remove every passkey and the authenticator app of '+account.username+'?',text:'Do this only after confirming who they are outside the app. All their sign-ins end, and they are told.\n\nAfterwards only the password opens this account: if they do not know it and have no confirmed email address, nobody can let them back in.',approveLabel:'Remove',danger:true}))return;factors.disabled=true;status.textContent='Removing…';try{await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/second-factors','DELETE');status.textContent='Removed. '+account.username+' signs in with the password and can add new ones.';}catch(e){status.textContent=e.message;}factors.disabled=false;});actions.append(factors);}
         const manage=button('Profile & sign-ins',()=>openAccountManager(account,host,status));actions.append(manage);
         tbody.append(row);
       }

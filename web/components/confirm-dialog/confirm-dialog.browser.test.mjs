@@ -51,6 +51,8 @@ try{
   await page.evaluate(()=>{location.hash='#/moved';});await gone();assert.equal(await page.evaluate(()=>answer),false,'a page change answers no');
   await page.evaluate(()=>{location.hash='';});
   await page.evaluate(()=>ask());await press('Delete');await gone();assert.equal(await page.evaluate(()=>answer),true);
+  await page.evaluate(async()=>{const {confirmDialog}=await import('/web/components/confirm-dialog/confirm-dialog.js');void confirmDialog({title:'Read this',approveLabel:'OK',cancelLabel:null});});
+  assert.deepEqual(await dialog.getByRole('button').allTextContents(),['OK'],'a message has one button');await press('OK');await gone();
   assert.equal(await page.evaluate(()=>outside),0,'menus behind the dialog see no outside press or Escape');
   await page.keyboard.press('Escape');assert.equal(await page.evaluate(()=>outside),1,'and hear them again afterwards');
 

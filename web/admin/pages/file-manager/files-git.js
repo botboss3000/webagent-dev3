@@ -17,6 +17,7 @@
 //   startGitAutoRefresh(rootEl)— begin live polling while the view is visible
 //   stopGitAutoRefresh()       — stop the poll when leaving the view
 
+import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { apiPath, authHeaders, _esc, copyText } from './files-shims.js';
 
 // ── DOM building blocks ────────────────────────────────────────────
@@ -754,7 +755,7 @@ async function submitRepoForm(rootEl) {
 async function removeRepoEntry(rootEl, id) {
   const repo = _repos.find((r) => r.id === id);
   const name = repo ? repo.label : 'this repository';
-  if (!window.confirm('Remove “' + name + '” from the list?\n\nThis only forgets it here — your local folder and its GitHub repo are left untouched.')) return;
+  if (!await confirmDialog({ title: 'Remove “' + name + '” from the list?', text: 'This only forgets it here — your local folder and its GitHub repo are left untouched.', approveLabel: 'Remove' })) return;
   _repoError = '';
   try {
     const r = await ghFetch('/api/v1/github/repos/' + encodeURIComponent(id), { method: 'DELETE' });
@@ -1696,7 +1697,7 @@ async function doReleaseToProduction(rootEl) {
   const btn = body ? body.querySelector(btnId) : null;
   if (btn && btn.disabled) return;
 
-  if (!confirm('Release a trimmed copy to the production repo and push it to GitHub now?')) return;
+  if (!await confirmDialog({ title: 'Release to production now?', text: 'This copies a trimmed version to the production repo and pushes it to GitHub.', approveLabel: 'Release' })) return;
 
   _workingBtnId = btnId;
   if (btn) { btn.disabled = true; btn.classList.add('is-working'); }

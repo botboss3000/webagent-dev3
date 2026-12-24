@@ -2,7 +2,8 @@
 // held from the field behind it cannot approve.
 
 /** Shows the dialog; resolves true when approved, false on Cancel, Escape or a page change.
- *  `text` may hold paragraphs separated by an empty line; `danger` makes the approving button red. */
+ *  `text` may hold paragraphs separated by an empty line; `danger` makes the approving button red; `cancelLabel: null`
+ *  leaves one button, for a message with nothing to refuse. */
 export function confirmDialog({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Cancel', danger = false }) {
   return new Promise((resolve) => {
     const dialog = document.createElement('dialog');
@@ -15,9 +16,9 @@ export function confirmDialog({ title, text = '', approveLabel = 'Continue', can
       node.addEventListener('click', () => dialog.close(value));
       return node;
     };
-    const cancel = button(cancelLabel, 'btn', '');
     const actions = Object.assign(document.createElement('div'), { className: 'confirm-dialog-actions' });
-    actions.append(cancel, button(approveLabel, danger ? 'btn btn-danger' : 'btn btn-primary', 'approve'));
+    if (cancelLabel) actions.append(button(cancelLabel, 'btn', ''));
+    actions.append(button(approveLabel, danger ? 'btn btn-danger' : 'btn btn-primary', 'approve'));
     dialog.append(
       Object.assign(document.createElement('h2'), { textContent: title }),
       ...text.split('\n\n').filter(Boolean).map((part) => Object.assign(document.createElement('p'), { textContent: part })),
@@ -41,6 +42,6 @@ export function confirmDialog({ title, text = '', approveLabel = 'Continue', can
     }, { once: true });
     document.body.append(dialog);
     dialog.showModal();
-    cancel.focus();
+    actions.firstElementChild.focus();
   });
 }

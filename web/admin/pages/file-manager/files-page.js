@@ -23,6 +23,7 @@
 
 import { copyText, _refreshLucideIcons, openFloatingMenu, closeFloatingMenu,
   makeCarousel, authHeaders, isAdmin, kvRead, kvWrite, kvDelete } from './files-shims.js';
+import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { mountTerminal, showTerminal, disposeTerminal } from './files-terminal.js';
 import {
   streamCopy, streamPush, streamRelease, restartServerAndReload, _RELEASE_PHASE_LABELS,
@@ -115,6 +116,11 @@ function showToast(message) {
   if (!box) return;
   box.textContent = message;
   toastTimer = setTimeout(() => { box.hidden = true; }, 6000);
+}
+
+// A failed action's notice. A missing Host Admin grant already shows its approval form there.
+function showFailure(what, error) {
+  if (!error.needsGrant) showToast(what + ': ' + (error.message || 'failed'));
 }
 
 // What to retry once Host Admin access is approved from the toast, per grant action.
@@ -475,7 +481,7 @@ async function setProdExclude(path, excluded) {
     if (excluded) prodExcluded.add(path); else prodExcluded.delete(path);
     refreshTreeMarks();
   } catch (e) {
-    alert('Could not update production exclude: ' + (e.message || 'failed'));
+    showFailure('Could not update production exclude', e);
   }
 }
 
@@ -495,7 +501,7 @@ async function setProdExcludeBulk(addPaths, removePaths) {
     add.forEach((p) => prodExcluded.add(p));
     refreshTreeMarks();
   } catch (e) {
-    alert('Could not update production exclude: ' + (e.message || 'failed'));
+    showFailure('Could not update production exclude', e);
   }
 }
 
@@ -583,7 +589,7 @@ async function toggleGitTracked(path, isDir, tracked) {
     applyGitStatusData(data);
   } catch (e) {
     refreshTreeMarks();
-    alert('Could not update git ignore state: ' + (e.message || 'failed'));
+    showFailure('Could not update git ignore state', e);
   }
 }
 
@@ -814,11 +820,11 @@ function setProdStatus(text, tone) {
 // header status line with phase labels then the terminal result. Both halves of a
 // release share this so they can't drift in confirm/progress/result handling.
 //   streamFn   — streamCopy or streamPush (from files-git.js)
-//   confirmMsg — confirmation prompt (these are outward-facing / hard to undo)
+//   question   — confirmDialog options, or null to run at once (these are outward-facing / hard to undo)
 //   okStatuses — backend terminal statuses treated as success (green)
-async function _runProdAction(streamFn, confirmMsg, okStatuses) {
+async function _runProdAction(streamFn, question, okStatuses) {
   if (_prodActionBusy) return;
-  if (confirmMsg && !confirm(confirmMsg)) return;
+  if (question && !await confirmDialog(question)) return;
 
   _prodActionBusy = true;
   setProdStatus('Starting…', 'info');
@@ -873,7 +879,8 @@ async function _runProdAction(streamFn, confirmMsg, okStatuses) {
 function syncToProduction() {
   return _runProdAction(
     streamCopy,
-    'Sync to production?\n\nThis one-way syncs the shipping set (every file NOT marked dev-only) from dev into the production folder — adding changed files and removing files no longer shipped — then commits there locally. Nothing is pushed to GitHub yet.',
+    { title: 'Sync to production?', approveLabel: 'Sync',
+      text: 'This one-way syncs the shipping set (every file NOT marked dev-only) from dev into the production folder — adding changed files and removing files no longer shipped — then commits there locally.\n\nNothing is pushed to GitHub yet.' },
     ['copied'],
   );
 }
@@ -1382,10 +1389,10 @@ async function uploadFilesToFolder(folderPath, fileList) {
   await loadRoot();
 
   if (failCount) {
-    alert(
-      'Uploaded ' + okCount + ' of ' + fileList.length + ' file' + (fileList.length === 1 ? '' : 's') + '.\n\n' +
-      'Failed:\n' + errors.join('\n')
-    );
+    await confirmDialog({
+      title: 'Uploaded ' + okCount + ' of ' + fileList.length + ' file' + (fileList.length === 1 ? '' : 's'),
+      text: ['These failed:', ...errors].join('\n\n'), approveLabel: 'OK', cancelLabel: null,
+    });
   }
 }
 
@@ -1875,13 +1882,19 @@ async function renameEntry(entry) {
     persistTabs();
     await loadRoot();
   } catch (e) {
-    alert('Rename failed: ' + e.message);
+    showFailure('Rename failed', e);
   }
 }
 
+function confirmDelete(name, path, isDir) {
+  return confirmDialog({
+    title: 'Delete the ' + (isDir ? 'folder “' + name + '” and everything in it?' : 'file “' + name + '”?'),
+    text: path + '\n\nThis cannot be undone.', approveLabel: 'Delete', danger: true,
+  });
+}
+
 async function deleteEntry(entry) {
-  const what = entry.is_dir ? 'folder (and all its contents)' : 'file';
-  if (!confirm('Delete ' + entry.name + ' ' + what + '?\n\n' + entry.path + '\n\nThis cannot be undone.')) return;
+  if (!await confirmDelete(entry.name, entry.path, entry.is_dir)) return;
   try {
     await apiFetch('/delete', {
       method: 'POST',
@@ -1899,7 +1912,7 @@ async function deleteEntry(entry) {
     }
     await loadRoot();
   } catch (e) {
-    alert('Delete failed: ' + e.message);
+    showFailure('Delete failed', e);
   }
 }
 
@@ -1918,7 +1931,7 @@ async function newInFolder(folderPath, kind) {
     await loadRoot();
     if (kind === 'file') openFile(newPath, name);
   } catch (e) {
-    alert('Create failed: ' + e.message);
+    showFailure('Create failed', e);
   }
 }
 
@@ -1955,14 +1968,14 @@ async function renameTab(path) {
     persistTabs();
     await loadRoot();
   } catch (e) {
-    alert('Rename failed: ' + e.message);
+    showFailure('Rename failed', e);
   }
 }
 
 async function deleteTab(path) {
   const tab = openTabs.find((t) => t.path === path);
   if (!tab) return;
-  if (!confirm('Delete ' + tab.name + ' from disk?\n\n' + tab.path + '\n\nThis cannot be undone.')) return;
+  if (!await confirmDelete(tab.name, tab.path, false)) return;
   try {
     await apiFetch('/delete', {
       method: 'POST',
@@ -1973,14 +1986,14 @@ async function deleteTab(path) {
     closeTab(path);
     await loadRoot();
   } catch (e) {
-    alert('Delete failed: ' + e.message);
+    showFailure('Delete failed', e);
   }
 }
 
 async function refreshTab(path) {
   const tab = openTabs.find((t) => t.path === path);
   if (!tab) return;
-  if (tab.dirty && !confirm('Discard unsaved changes and reload from disk?')) return;
+  if (tab.dirty && !await confirmDialog({ title: 'Discard unsaved changes to ' + tab.name + '?', text: 'The file is loaded again from disk.', approveLabel: 'Discard', danger: true })) return;
   try {
     const data = await apiFetch('/read?path=' + encodeURIComponent(tab.path));
     tab.content = data.content;
@@ -1994,7 +2007,7 @@ async function refreshTab(path) {
     renderTabs();
     renderEditorPanes();
   } catch (e) {
-    alert('Refresh failed: ' + e.message);
+    showFailure('Refresh failed', e);
   }
 }
 
@@ -2934,7 +2947,7 @@ async function openFile(path, name) {
   try {
     data = await apiFetch('/read?path=' + encodeURIComponent(path));
   } catch (e) {
-    alert('Failed to open file: ' + e.message);
+    showFailure('Failed to open file', e);
     return;
   }
 
@@ -2989,7 +3002,7 @@ async function closeTab(path) {
   if (!tab) return;
   if (tab.closing) return;          // already in-flight; ignore repeat clicks
   if (tab.dirty) {
-    if (!confirm('Discard unsaved changes to ' + tab.name + '?')) return;
+    if (!await confirmDialog({ title: 'Discard unsaved changes to ' + tab.name + '?', approveLabel: 'Discard', danger: true })) return;
   }
   if (tab.kind === 'terminal') {
     disposeTerminal(tab);
@@ -3094,7 +3107,7 @@ async function saveTab(path) {
     // Saving changes the file's line count vs HEAD — refresh the tree badges.
     loadLineStats();
   } catch (e) {
-    alert('Save failed: ' + e.message);
+    showFailure('Save failed', e);
   }
 }
 
@@ -3115,7 +3128,7 @@ async function promptNew(kind) {
       openFile(name, name.split('/').pop());
     }
   } catch (e) {
-    alert('Create failed: ' + e.message);
+    showFailure('Create failed', e);
   }
 }
 

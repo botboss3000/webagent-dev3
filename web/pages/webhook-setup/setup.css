@@ -1,3 +1,6 @@
+@import url('/web/shell/tokens.css');
+@import url('/web/components/button/button.css');
+@import url('/web/components/confirm-dialog/confirm-dialog.css');
 /* Webhook setup page (#462): readable at phone width; the token wraps instead of scrolling. */
 body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 16px; color: #1d1d1f; background: #fff; }
 main { max-width: 760px; margin: 0 auto; }

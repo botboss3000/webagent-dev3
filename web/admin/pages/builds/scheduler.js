@@ -1,5 +1,7 @@
 'use strict';
 
+import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
+
 const mib = bytes => Number.isFinite(bytes) ? (bytes / 1024 ** 2).toFixed(1) + ' MiB' : '—';
 const label = value => String(value || 'waiting').replaceAll('_', ' ');
 // Collapsed by default; render() replaces only the list so the open state survives polling.
@@ -189,18 +191,18 @@ export function schedulerPanel() {
         const preview = await takeoverPreview(task);
         const reason = window.prompt('Reason for administrator takeover (required)');
         if (!reason) return;
-        if (!window.confirm('Transfer ' + task.label + ' to a new followup task? Previous writers will be fenced.')) return;
+        if (!await confirmDialog({title: 'Transfer ' + task.label + ' to a new followup task?', text: 'Previous writers will be fenced.', approveLabel: 'Take over', danger: true})) return;
         await takeOver(task, preview, reason);
       }, !['owned', 'validating', 'orphaned'].includes(task.state));
       // Administrator release of a whole task: suspend frees its claims and keeps its edits;
       // abandon drops the task. The broker refuses both while a job is queued or running.
       const held = scopes.length || task.requested?.length;
-      for (const [text, action, warning] of [
-        ['Suspend (free claims)', 'suspend', 'Free every claim of ' + task.label + '? Its edits stay; its owner reapplies to continue.'],
-        ['Abandon task', 'abandon', 'Abandon ' + task.label + '? Its claims, queued requests and unfinished edits are dropped.']
+      for (const [text, action, question] of [
+        ['Suspend (free claims)', 'suspend', {title: 'Free every claim of ' + task.label + '?', text: 'Its edits stay; its owner reapplies to continue.', approveLabel: 'Suspend'}],
+        ['Abandon task', 'abandon', {title: 'Abandon ' + task.label + '?', text: 'Its claims, queued requests and unfinished edits are dropped.', approveLabel: 'Abandon', danger: true}]
       ]) button(controls, text, async () => {
         const reason = window.prompt('Reason, sent to the owning chat (required)');
-        if (!reason || !window.confirm(warning)) return;
+        if (!reason || !await confirmDialog(question)) return;
         await control(task, action, reason);
       }, action === 'suspend' && !held);
       card.append(controls); taskList.append(card);
@@ -234,7 +236,7 @@ export function schedulerPanel() {
         button(controls, 'Raise priority', () => send({...args('priority'), priority: phase.priority + 1}), phase.priority >= 2);
       }
       if (phase.state === 'recovery_required') button(controls, 'Reconcile stopped phase', async () => {
-        if (window.confirm('Remove this exact interrupted compiler container? Source ownership remains held.')) await send(args('reconcile'));
+        if (await confirmDialog({title: 'Remove this interrupted compiler container?', text: 'Source ownership remains held.', approveLabel: 'Remove', danger: true})) await send(args('reconcile'));
       });
       card.append(controls); phases.append(card);
     }

@@ -14,6 +14,8 @@
 // Safety: every string from the API is inserted with textContent; only the
 // server-rendered, already-escaped article `html` field goes through innerHTML.
 
+import { confirmDialog } from '../../components/confirm-dialog/confirm-dialog.js';
+
 const API = '/api/v3/wiki';
 const UNCATEGORIZED = 'General';
 const SEARCH_DELAY_MS = 250;
@@ -532,7 +534,7 @@ export async function start(mount) {
   /** Restore a revision as the new current version (history keeps the old one). */
   async function restoreRevision(revisionId) {
     if (!state.current || !state.history) return;
-    if (!window.confirm('Restore this version? The current version stays in history.')) return;
+    if (!await confirmDialog({title: 'Restore this version?', text: 'The current version stays in history.', approveLabel: 'Restore'})) return;
     const slug = state.current.slug;
     const done = await mutate(() => api(`/articles/${encodeURIComponent(slug)}`, {method: 'PATCH',
       body: {action: 'restore', revision_id: revisionId, expected_revision: state.history.current_revision}}));

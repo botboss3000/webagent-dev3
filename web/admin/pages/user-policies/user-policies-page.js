@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import {el,request,button} from '../users/support.js';
 const title=tier=>tier.name||tier.id;
 const select=(label,options,value)=>{const input=el('select','ac-input');input.setAttribute('aria-label',label);for(const [id,text]of options){const item=el('option','',text);item.value=id;input.append(item);}input.value=value;return input;};
@@ -24,8 +25,8 @@ export async function mountPolicies(host){
         const name=el('input','ac-input');name.value=title(tier);name.maxLength=100;name.setAttribute('aria-label','Account level name');
         form.append(name,button('Rename',()=>saveOrder(order,{...names,[id]:name.value.trim()})));
         for(const [label,step]of [['Move up',-1],['Move down',1]]){
-          const move=button(label,()=>{const reordered=[...order];[reordered[index],reordered[index+step]]=[reordered[index+step],reordered[index]];
-            if(window.confirm('New account order: '+reordered.map(key=>names[key]).join(' → ')+'. Existing accounts will use the new ceilings. Confirm?'))void saveOrder(reordered);});
+          const move=button(label,async()=>{const reordered=[...order];[reordered[index],reordered[index+step]]=[reordered[index+step],reordered[index]];
+            if(await confirmDialog({title:'Change the account level order?',text:'New order: '+reordered.map(key=>names[key]).join(' → ')+'.\n\nExisting accounts will use the new ceilings.',approveLabel:'Change order'}))void saveOrder(reordered);});
           move.disabled=index+step<=0||index+step>=order.length-1;form.append(move);
         }
       }
