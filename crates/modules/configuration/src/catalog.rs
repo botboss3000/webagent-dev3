@@ -515,7 +515,12 @@ mod tests {
         if root.join(LIVE_FILES).is_file() {
             return Some(root);
         }
-        eprintln!("skipped: no checkout {LIVE_FILES} beside this build");
+        use std::io::Write as _;
+        // Straight to stderr: libtest hides what a passed test prints.
+        let _ = writeln!(
+            std::io::stderr(),
+            "skipped: no checkout {LIVE_FILES} beside this build"
+        );
         None
     }
 

@@ -148,7 +148,7 @@ fn declared_helpers_are_pinned_and_legacy_bindings_remain_readable() {
 
 async fn one_frame_reaches_the_plugin_and_its_reply_comes_back() {
     if !webagent_worker::sandbox::abi().is_ok_and(|abi| abi >= 6) {
-        eprintln!("skipped: Landlock ABI 6 unavailable");
+        harness::skip("Landlock ABI 6 unavailable");
         return;
     }
     let fixture = fixture();

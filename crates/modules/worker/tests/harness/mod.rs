@@ -6,6 +6,21 @@ use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 
+thread_local! {
+    /// Why the running test skipped itself, if it did.
+    static SKIPPED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Marks the running test as skipped, so it is reported and counted as ignored, not passed.
+/// The test returns right after.
+#[allow(
+    dead_code,
+    reason = "not every test file has a test that can skip itself"
+)]
+pub fn skip(reason: &'static str) {
+    SKIPPED.set(Some(reason));
+}
+
 pub type Test = (&'static str, fn() -> Pin<Box<dyn Future<Output = ()>>>);
 
 fn exe() -> String {
@@ -49,7 +64,9 @@ pub fn main(tests: &[Test]) {
         .collect();
     println!("\nrunning {} tests", selected.len());
     let mut failed = Vec::new();
+    let mut skipped = 0;
     for (name, test) in &selected {
+        SKIPPED.set(None);
         let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -57,23 +74,30 @@ pub fn main(tests: &[Test]) {
                 .expect("runtime")
                 .block_on(test());
         }));
-        println!(
-            "test {name} ... {}",
-            if outcome.is_ok() { "ok" } else { "FAILED" }
-        );
-        if outcome.is_err() {
-            failed.push(*name);
+        match (outcome, SKIPPED.take()) {
+            (Err(_), _) => {
+                println!("test {name} ... FAILED");
+                failed.push(*name);
+            }
+            (Ok(()), Some(reason)) => {
+                println!("test {name} ... ignored, {reason}");
+                skipped += 1;
+            }
+            (Ok(()), None) => println!("test {name} ... ok"),
         }
     }
-    let passed = selected.len() - failed.len();
+    // The same line as libtest's, so the broker's totals count these tests too.
+    let counts = format!(
+        "{} passed; {} failed; {skipped} ignored; 0 measured; {} filtered out",
+        selected.len() - failed.len() - skipped,
+        failed.len(),
+        tests.len() - selected.len()
+    );
     if failed.is_empty() {
-        println!("\ntest result: ok. {passed} passed; 0 failed\n");
+        println!("\ntest result: ok. {counts}\n");
     } else {
         println!("\nfailures:\n    {}\n", failed.join("\n    "));
-        println!(
-            "test result: FAILED. {passed} passed; {} failed\n",
-            failed.len()
-        );
+        println!("test result: FAILED. {counts}\n");
         std::process::exit(101);
     }
 }

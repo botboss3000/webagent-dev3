@@ -217,6 +217,8 @@ fn brace_delta(line: &str, regex: bool) -> (i64, bool) {
     let (mut delta, mut opened, mut quote, mut escaped) = (0i64, false, None::<char>, false);
     // Inside a regex literal: whether the scan is in a `[...]` class, where `/` does not end it.
     let mut class = false;
+    // Counted once per line: a one-line stylesheet can hold many thousands of quotes.
+    let quotes_close = regex || line.matches('\'').count() % 2 == 0;
     let mut chars = line.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
         if quote == Some('/') {
@@ -246,7 +248,7 @@ fn brace_delta(line: &str, regex: bool) -> (i64, bool) {
         match c {
             '"' | '`' => quote = Some(c),
             // A Rust lifetime or char literal both start with '; only quote a closed one.
-            '\'' if regex || line.matches('\'').count() % 2 == 0 => quote = Some(c),
+            '\'' if quotes_close => quote = Some(c),
             '/' if chars.peek().map(|(_, next)| *next) == Some('/') => break,
             '/' if chars.peek().map(|(_, next)| *next) == Some('*') => {
                 // A comment that ends on this line is skipped; one that runs on ends the scan.
@@ -315,6 +317,15 @@ fn braces(lines: &[&str], header: fn(&str) -> Option<String>, regex: bool) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One line of about 1 MB with 200,000 quotes: counting them again at each one took minutes.
+    #[test]
+    fn a_large_one_line_stylesheet_is_outlined_quickly() {
+        let line = "a{b:'c'}  ".repeat(100_000);
+        let started = std::time::Instant::now();
+        assert_eq!(brace_delta(&line, false), (0, true));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
 
     fn names(label: &str, text: &str) -> Vec<(usize, usize, String)> {
         blocks(label, text)

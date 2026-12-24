@@ -55,7 +55,7 @@ fn workspace() -> tempfile::TempDir {
 fn available() -> bool {
     let ok = webagent_worker::sandbox::abi().is_ok_and(|abi| abi >= 6);
     if !ok {
-        eprintln!("skipped: Landlock ABI 6 unavailable");
+        harness::skip("Landlock ABI 6 unavailable");
     }
     ok
 }

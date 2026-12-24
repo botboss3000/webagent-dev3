@@ -18,6 +18,16 @@ fn main() {
         }
         _ => {}
     }
+    // A filtered run that names another test must not count this one.
+    let name = "the_confined_child_reads_every_kind";
+    let filters: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|arg| !arg.starts_with('-'))
+        .collect();
+    if !filters.is_empty() && !filters.iter().any(|filter| name.contains(filter.as_str())) {
+        println!("\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out\n");
+        return;
+    }
     let me = std::env::current_exe().unwrap();
     let read = |kind: &str, bytes: &[u8]| {
         isolated::run_program(&me, &["--extract", kind], bytes)
@@ -54,8 +64,9 @@ fn main() {
         "{status:?}"
     );
     println!("child: real reader read docx, odt, xlsx and pdf; open() was killed");
+    println!("test {name} ... ok");
     // The broker counts one such line per test program when it replays a finished build.
-    println!("\ntest result: ok. 1 passed; 0 failed\n");
+    println!("\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n");
 }
 
 fn zipped(entries: &[(&str, &[u8])]) -> Vec<u8> {

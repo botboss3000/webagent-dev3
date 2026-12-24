@@ -92,7 +92,7 @@ impl Worker {
 fn chromium() -> bool {
     let present = std::path::Path::new("/usr/bin/chromedriver").exists();
     if !present {
-        eprintln!("skipped: /usr/bin/chromedriver is absent");
+        harness::skip("/usr/bin/chromedriver is absent");
     }
     present
 }

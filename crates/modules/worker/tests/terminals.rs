@@ -20,7 +20,7 @@ fn sandbox_available() -> bool {
     match webagent_worker::sandbox::abi() {
         Ok(abi) if abi >= 6 => true,
         _ => {
-            eprintln!("skipped: Landlock ABI 6 unavailable");
+            harness::skip("Landlock ABI 6 unavailable");
             false
         }
     }

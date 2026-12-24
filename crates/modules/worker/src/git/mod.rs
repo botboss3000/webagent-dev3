@@ -1408,7 +1408,9 @@ mod tests {
     #[tokio::test]
     async fn programs_git_starts_are_fenced_and_end_with_the_call() {
         if !sandbox::abi().is_ok_and(|abi| abi >= 6) {
-            eprintln!("skipped: Landlock ABI 6 unavailable");
+            use std::io::Write as _;
+            // Straight to stderr: libtest hides what a passed test prints.
+            let _ = writeln!(std::io::stderr(), "skipped: Landlock ABI 6 unavailable");
             return;
         }
         let dir = tempfile::tempdir().expect("workspace");

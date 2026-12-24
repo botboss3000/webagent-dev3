@@ -533,7 +533,9 @@ fn regex_escapes_of_plain_punctuation_are_dropped() {
         .output()
         .is_err()
     {
-        eprintln!("skipped: rg is absent");
+        use std::io::Write as _;
+        // Straight to stderr: libtest hides what a passed test prints.
+        let _ = writeln!(std::io::stderr(), "skipped: rg is absent");
         return;
     }
     let fixture = fixture();
@@ -892,7 +894,9 @@ fn search_treats_a_pipe_as_alternation() {
         .output()
         .is_err()
     {
-        eprintln!("skipped: rg is absent");
+        use std::io::Write as _;
+        // Straight to stderr: libtest hides what a passed test prints.
+        let _ = writeln!(std::io::stderr(), "skipped: rg is absent");
         return;
     }
     let fixture = fixture();
@@ -965,6 +969,29 @@ fn searches_find_code_in_and_after_a_source_file_over_1_mib() {
         assert_eq!(found["truncated"], false, "{found}");
         assert!(text.contains("release_wants_slot"), "{found}");
         assert!(text.contains("second_wants_slot"), "{found}");
+    }
+}
+
+/// A search whose own budget ends inside a file says so and names the line to go on from; a
+/// file read to its last byte is complete.
+#[test]
+fn a_file_cut_by_the_whole_searchs_budget_is_reported() {
+    let folder = tempfile::tempdir().expect("folder");
+    let path = folder.path().join("long.txt");
+    std::fs::write(&path, "plain line\n".repeat(2_000)).expect("file");
+    for (bytes_left, stop) in [
+        (22_000, None),
+        (
+            11_000,
+            Some(("48 MiB read budget", "long.txt".to_owned(), 1_001)),
+        ),
+    ] {
+        let file = OwnedFd::from(File::open(&path).expect("file"));
+        let mut search = finder("needle", find::Limits::default());
+        search.find = false;
+        search.bytes_left = bytes_left;
+        search.scan_file(&file, "long.txt").expect("scan");
+        assert_eq!((search.limited, search.stop), (stop.is_some(), stop));
     }
 }
 

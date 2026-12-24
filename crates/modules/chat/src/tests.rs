@@ -123,7 +123,12 @@ mod configuration {
             .join("../../..")
             .join(LIVE_PREFERENCES);
         let Ok(bytes) = std::fs::read(&file) else {
-            eprintln!("skipped: no checkout {LIVE_PREFERENCES} beside this build");
+            use std::io::Write as _;
+            // Straight to stderr: libtest hides what a passed test prints.
+            let _ = writeln!(
+                std::io::stderr(),
+                "skipped: no checkout {LIVE_PREFERENCES} beside this build"
+            );
             return;
         };
         let document: Value = serde_json::from_slice(&bytes).unwrap();

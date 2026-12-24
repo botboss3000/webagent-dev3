@@ -2264,13 +2264,20 @@ impl Search<'_> {
             self.skipped.push(label.to_owned());
             return Ok(());
         }
-        let cut = data.len() > SEARCH_FILE_LIMIT;
+        // The first 4 MiB are searched, or what the whole search may still read.
+        let cut = if data.len() > SEARCH_FILE_LIMIT {
+            Some("4 MiB per-file budget")
+        } else if data.len() == want && !read_up_to(&mut reader, 1)?.is_empty() {
+            Some("48 MiB read budget")
+        } else {
+            None
+        };
         data.truncate(SEARCH_FILE_LIMIT);
         let text = String::from_utf8_lossy(&data);
-        if cut {
-            // Only the first 4 MiB are searched; the reader continues from the next line.
+        if let Some(why) = cut {
+            // The reader continues from the next line.
             let next = split_lines(&text).len() + 1;
-            self.halt("4 MiB per-file budget", label, next);
+            self.halt(why, label, next);
         }
         if self.find {
             let named = outline::blocks(label, &text);

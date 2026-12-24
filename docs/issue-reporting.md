@@ -496,10 +496,11 @@ Ideas carried over from the retired Improvement Reports roadmap, not scheduled:
 - `crates/modules/issue_reporting/src/system.rs`: `counts`, `report`, `spawn`, `with_owner`, `system_task`, `LogCounter`
 - `crates/modules/issue_reporting/host/api.rs`: the routes, `consent_answer`, `report_run`
 - `abilities/Core/issue_reporting/tools/shared/issue_reporting.rs`: `execute`, `outside_own_turn`, `wait_for_send`
+- `src/api/user.rs`: the router that registers the report and answer routes. `src/api/credential_routes.rs`: the `widget` rows that let a website chat call `POST /api/v3/sessions/{sid}/runs/{rid}/report` and `POST /api/v3/sessions/{sid}/issue-reports/{id}`. `src/api/route_guard_table.rs`: both must refuse a request without credentials (checked by a test)
 - `crates/modules/improvement_reports/src/lib.rs`: `events`, `hits`, `facts`
 - `crates/modules/engine/src/runtime/run.rs`: `improvement_flush`, `task_turn_end`, `own_admin_turn`; `build_tasks.rs` beside it: `note_tool_call`, `issue_nudge`
 - `crates/store-host/src/history_retention.rs`: the 7-day drop of waiting reports
 - `web/chat/core/chat-action-panel.js`: `showReports`, the Send card
-- `web/chat/gutter/debug-rows.js`: the Report an issue button
+- `web/chat/gutter/debug-rows.js`: the Report an issue button and its note form (`report-note.browser.test.mjs` tests it)
 - `web/shell/script-errors.js`: `reportScriptErrors`
 - `web/admin/pages/issues/`: the tracker page
