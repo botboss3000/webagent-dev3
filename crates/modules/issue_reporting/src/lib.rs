@@ -108,11 +108,12 @@ pub const MANAGE_ACTIONS: &[&str] = &[
     "feature_merge",
     "set_priority",
     "resolve_cause",
+    "clear_tool_text",
 ];
 /// The verdicts `resolve_cause` records on one cause of an entry: `resolved` by a fix, or
 /// `expected` for a refusal working as designed that should stop counting as a problem.
 pub const CAUSE_STATUSES: &[&str] = &["resolved", "expected"];
-/// Longest cause key, in characters.
+/// Longest cause key, in bytes.
 pub const CAUSE_LIMIT: usize = 120;
 
 /// Longest accepted entry title, in bytes.
@@ -434,7 +435,7 @@ pub struct ManageArgs {
     pub older_than: Option<i64>,
 }
 
-/// What [`Tracker::clear_tool_text`] leaves in place of tool output text.
+/// What [`Issues::clear_tool_text`] leaves in place of tool output text.
 pub const TOOL_TEXT_REMOVED: &str = "[tool output removed]";
 
 /// When occurrences began to carry pointers (`meta`, release baab974a, 2026-12-19 17:31:35

@@ -264,9 +264,12 @@ one call (a large history after switching to a smaller model, say) is summarized
 user turns, else between tool exchanges; a single step larger than a block is trimmed in
 the middle, unless it holds a critical tool call. Four blocks are summarized at once, each
 on the Compaction model and its backups in order; blocks they all failed are re-blocked to
-the running model's window and sent to it. The block summaries are merged in order (up to
-`MAX_MERGE_ROUNDS` = 3 rounds until the result is within `max_summary_bytes`), on the Compaction models, then
-the running model. If the running model fails too, the run pauses (`COMPACTION_FAILED`).
+the running model's window and sent to it. The block summaries are merged in order, on the
+Compaction models, then the running model. A merged summary, or the summary of a single
+block, that is over what the new block may hold (`Plan::summary_limit`: the smaller of
+`max_summary_bytes` and `summary_reserve_bytes`) is shortened again, up to three rounds in all
+(`MAX_MERGE_ROUNDS`). A summary still too long after that fails the fold as above. If the
+running model fails too, the run pauses (`COMPACTION_FAILED`).
 
 ## Compaction layout and cache reuse
 

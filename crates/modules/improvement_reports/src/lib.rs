@@ -293,7 +293,7 @@ fn cut(text: &str, max: usize) -> String {
 /// Whether a tool result is the user's own choice or the repeat guard doing its job, not
 /// friction: a call skipped because the user wrote first, a possible duplicate held, a call
 /// the user denied, or an approval left to expire.
-fn user_side(result: &Value) -> bool {
+pub fn user_side(result: &Value) -> bool {
     let kind = result["error_kind"].as_str().unwrap_or("");
     match result["status"].as_str().unwrap_or("") {
         "not_run" => true,
@@ -333,7 +333,7 @@ mod user_side_tests {
     }
 }
 
-/// The error text of a tool result: its error, message, reason or text output.
+/// The error text of a tool result: its error, message or reason.
 fn error_text(result: &Value) -> Option<&str> {
     // Never `output` (#462 rule): that is the tool's own result text, which can hold content.
     ["error", "message", "reason"]

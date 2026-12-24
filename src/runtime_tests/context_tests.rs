@@ -669,6 +669,127 @@ async fn rolling_compaction_uses_the_compaction_model_and_persists_checkpoint() 
         .starts_with("compaction_")));
     server.abort();
 }
+/// A block summary over what the fold may keep (`Plan::summary_limit`, here the smaller summary
+/// reserve) is shortened again and the run goes on, for one block and for several (#633).
+#[tokio::test]
+async fn an_oversize_block_summary_is_shortened_and_the_run_goes_on() {
+    use axum::routing::post;
+    let one = json!([{"role":"user","content":"old".repeat(30_000)},
+        {"role":"user","content":"latest"}]);
+    let several = json!([{"role":"user","content":"old".repeat(15_000)},
+        {"role":"assistant","content":"done"},{"role":"user","content":"more".repeat(12_000)},
+        {"role":"assistant","content":"done"},{"role":"user","content":"latest"}]);
+    for (case, history) in [("one", one), ("several", several)] {
+        let (_root, mut app) = fixture().await;
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+        let standard_id = catalog.agent_models["shared_default"].roles
+            [&model_selection::ModelRole::Standard]
+            .entry_id
+            .clone();
+        let mut summary = catalog.entries[&standard_id].clone();
+        summary.id = "block-summary".into();
+        summary.upstream_model = "block-summary-model".into();
+        summary.revision = 1;
+        // A window the history does not fit, so it is summarized in blocks.
+        let transport = &catalog.connections[&summary.connection_id].transport;
+        let provider = serde_json::to_value(transport.provider_id()).unwrap();
+        let profile = format!("{}/block-summary-model", provider.as_str().unwrap());
+        let mut runtime: Value =
+            serde_json::from_slice(&std::fs::read(&app.runtime_path).unwrap()).unwrap();
+        runtime["context"]["model_profiles"][profile] =
+            json!({"context_tokens":16_000,"output_reserve_tokens":1_000,"bytes_per_token":4});
+        std::fs::write(&app.runtime_path, serde_json::to_vec(&runtime).unwrap()).unwrap();
+        catalog.entries.insert(summary.id.clone(), summary);
+        let roster = catalog.agent_models.get_mut("shared_default").unwrap();
+        roster.entry_ids.push("block-summary".into());
+        roster.roles.insert(
+            model_selection::ModelRole::Compaction,
+            model_selection::RoleAssignment::new("block-summary"),
+        );
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        shrink_to_base(&app.store, "shared_default").await;
+        let config_path = app.compaction_config_path.clone();
+        let mut config = context_compaction::Config::read(&config_path).unwrap();
+        config.tail_tokens = 100;
+        config.summary_tokens = 100;
+        config.summary_reserve_bytes = 8_192;
+        assert!(config.max_summary_bytes > 9_000, "between the two limits");
+        config.persist(&config_path).unwrap();
+        standard_compaction_row(
+            &app,
+            webagent_models::compaction::ModelCompaction {
+                trigger_tokens: Some(20_000),
+                ceiling_tokens: Some(24_000),
+                output_tokens: Some(4_000),
+                summarizer: webagent_models::compaction::ModelSummarizer::Compaction,
+                ..Default::default()
+            },
+        )
+        .await;
+        // (block calls, merge calls, shortening calls)
+        let seen = Arc::new(Mutex::new((0, 0, 0)));
+        let counted = seen.clone();
+        let mock = Router::new().route("/responses", post(move |Json(body): Json<Value>| {
+            let counted = counted.clone();
+            async move {
+                let input = body["input"].to_string();
+                let mut seen = counted.lock().await;
+                let text = if body["model"] != "block-summary-model" {
+                    "continued".to_owned()
+                } else if input.contains("too long to keep") {
+                    seen.2 += 1;
+                    if seen.2 == 1 { "y".repeat(9_000) } else { "Short summary".to_owned() }
+                } else if input.contains("summaries of consecutive parts") {
+                    seen.1 += 1;
+                    "z".repeat(9_000)
+                } else {
+                    seen.0 += 1;
+                    "x".repeat(9_000)
+                };
+                let event = json!({"type":"response.completed","response":{"status":"completed",
+                    "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}});
+                ([("content-type","text/event-stream")], format!("data: {event}\n\n"))
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, mock).await.unwrap();
+        });
+        app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+        let sid = conversation(&app).await;
+        let id = queued(&app, &sid).await;
+        let mut run = app.run(&id).await.unwrap();
+        run["input"] = history;
+        app.save(&mut run).await.unwrap();
+        running(&app, &id, "block-summary").await;
+        execute_run(
+            app.clone(),
+            id.clone(),
+            "block-summary".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let done = app.run(&id).await.unwrap();
+        assert_eq!(done["status"], "completed", "{case}: {}", done["error"]);
+        assert_eq!(done["compactions"], 1, "{case}");
+        let (blocks, merges, shortened) = *seen.lock().await;
+        assert_eq!(
+            (blocks > 1, merges),
+            (case == "several", usize::from(case == "several")),
+            "{case}"
+        );
+        assert_eq!(shortened, 2, "{case}");
+        assert!(app.store.context(&sid).await.unwrap()[0]
+            .to_string()
+            .contains("Short summary"));
+        server.abort();
+    }
+}
 /// D15: once the running model's cache is lost (idle past its cache timeout, or another model
 /// made the chat's last call), the Compaction model folds everything before the verbatim tail
 /// before the model's first call. It is not the run's emergency fold. With the agent's switch
@@ -1761,6 +1882,21 @@ async fn native_skill_catalog_marks_supplied_guidance_and_rebuilds_selected_afte
     let sid = conversation(&app).await;
     let id = queued(&app, &sid).await;
     running(&app, &id, "skill-visibility").await;
+    // #596: someone who manages the agent is told that the ability is only switched off.
+    for (ability, reason) in [
+        ("browser_control", "is off for this agent"),
+        ("no_such_ability", "is unknown, or"),
+    ] {
+        let refused = visibility_native_call(
+            &app,
+            &sid,
+            &id,
+            "list_skills",
+            json!({"ability_id":ability}),
+        )
+        .await;
+        assert!(refused.to_string().contains(reason), "{refused}");
+    }
     let full = visibility_native_call(
         &app,
         &sid,

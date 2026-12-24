@@ -188,7 +188,7 @@ pub enum Trigger {
     /// The same step failed `step_failures` times.
     #[default]
     Step,
-    /// The same error came back `error_repeats` times.
+    /// The same error happened `error_repeats` times, the first failure included.
     Error,
 }
 

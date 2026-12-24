@@ -202,8 +202,24 @@ impl Config {
         ))
     }
 
-    /// The prompt merging ordered block `summaries` into one summary in the same format.
-    pub fn merge_prompt(&self, summaries: &[String]) -> String {
+    /// The prompt merging ordered block `summaries` into one summary in the same format, or
+    /// shortening a single one; `limit` is the plan's `summary_limit`.
+    pub fn merge_prompt(&self, summaries: &[String], limit: usize) -> String {
+        // `limit` is in bytes: a text in Cyrillic, say, holds about half as many characters.
+        let bytes: usize = summaries.iter().map(String::len).sum();
+        let length: usize = summaries.iter().map(|text| text.chars().count()).sum();
+        let characters =
+            (limit * length / bytes.max(1)).min(self.summary_tokens * self.characters_per_token);
+        if let [summary] = summaries {
+            return format!(
+                "This summary of a conversation is {} characters, too long to keep. Rewrite it \
+                 in fewer than {characters} characters, in the same sections: keep every user \
+                 instruction, decision, exact detail and open item, and shorten or drop \
+                 narration and anything a later step does not need. Return only the \
+                 summary.\n\n{summary}",
+                length
+            );
+        }
         let parts = summaries
             .iter()
             .enumerate()
@@ -212,10 +228,8 @@ impl Config {
             .join("\n\n");
         format!(
             "These are summaries of consecutive parts of one conversation, oldest first. Merge \
-             them into one summary in the same format, under {} characters, keeping the order \
-             of events and every open task, decision and fact still needed.\n\n{parts}",
-            self.max_summary_bytes
-                .min(self.summary_tokens * self.characters_per_token)
+             them into one summary in the same format, under {characters} characters, keeping \
+             the order of events and every open task, decision and fact still needed.\n\n{parts}"
         )
     }
 }
@@ -352,8 +366,16 @@ mod tests {
             "summary_prompt": "Summarize under {summary_characters} characters: {source}"
         }))
         .unwrap();
-        let prompt = config.merge_prompt(&["first".into(), "second".into()]);
+        let prompt = config.merge_prompt(&["first".into(), "second".into()], 70);
         assert!(prompt.find("first").unwrap() < prompt.find("second").unwrap());
         assert!(prompt.contains("Part 2 of 2"));
+        assert!(prompt.contains("under 70 characters"));
+        // One summary is only shortened.
+        let prompt = config.merge_prompt(&["first".into()], 70);
+        assert!(prompt.contains("fewer than 70 characters") && prompt.ends_with("first"));
+        assert!(!prompt.contains("Part 1"));
+        // Two bytes per character: half the limit.
+        let prompt = config.merge_prompt(&["привет".into()], 70);
+        assert!(prompt.contains("fewer than 35 characters"), "{prompt}");
     }
 }

@@ -168,6 +168,11 @@ fn join_pieces(
     Some(out)
 }
 
+/// Whether `summaries` is one summary that `apply_summary` accepts at `limit` bytes.
+fn fits(summaries: &[String], limit: usize) -> bool {
+    matches!(summaries, [summary] if summary.trim().len() <= limit)
+}
+
 impl<
         S: ScopedStorage
             + ModelRecords
@@ -237,16 +242,17 @@ impl<
         let Some(mut summaries) = join_pieces(pieces, spans) else {
             return Ok((attempts, None));
         };
-        if summaries.len() == 1 {
-            return Ok((attempts, summaries.pop()));
-        }
-        // Merge in order: the Compaction models, then the running model; a merged summary
-        // still over the target is merged (shortened) again, a bounded number of times.
+        // Merge in order: the Compaction models, then the running model. A summary, merged or
+        // of a single block, that is still over what the plan's block may hold is shortened
+        // again, a bounded number of times.
+        let limit = fold.plan.summary_limit();
         let mut merge_models: Vec<&BlockModel> = compaction.iter().collect();
         merge_models.push(running);
-        let mut merged = None;
         for round in 0..blocks::MAX_MERGE_ROUNDS {
-            let prompt = fold.framed(fold.config.merge_prompt(&summaries), true);
+            if fits(&summaries, limit) {
+                break;
+            }
+            let prompt = fold.framed(fold.config.merge_prompt(&summaries, limit), true);
             let label = json!({"merge": round + 1, "parts": summaries.len()});
             let (more, result) =
                 Self::try_models(app, fold, &merge_models, prompt, label, cancel).await;
@@ -254,14 +260,9 @@ impl<
             let Some(result) = result else {
                 return Ok((attempts, None));
             };
-            let fits = result.len() <= fold.config.max_summary_bytes;
-            summaries = vec![result.clone()];
-            merged = Some(result);
-            if fits {
-                break;
-            }
+            summaries = vec![result];
         }
-        Ok((attempts, merged))
+        Ok((attempts, summaries.pop()))
     }
 
     /// Summarize `blocks` concurrently, each on `models` in order until one succeeds.
@@ -447,6 +448,15 @@ mod tests {
             join_pieces(pieces, spans),
             Some(vec!["a".into(), "b".into(), "c".into(), "d".into()])
         );
+    }
+
+    /// Several summaries are merged, and one over the limit is shortened, also when only one
+    /// block was summarized.
+    #[test]
+    fn only_one_summary_within_the_limit_fits() {
+        assert!(fits(&["1234 \n".into()], 4));
+        assert!(!fits(&["12345".into()], 4));
+        assert!(!fits(&["1".into(), "2".into()], 4));
     }
 
     /// Every block failed: the running model's re-blocked summaries are the whole result,

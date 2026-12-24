@@ -238,22 +238,33 @@ pub fn draft_nudge(run: &mut Value) -> Option<String> {
 /// The most recent tool calls the run keeps for the turn-end issue reminder.
 const TOOL_TRAIL_CAP: usize = 200;
 
-/// Records a finished tool call for the turn-end issue reminder: its name, a hash of its
-/// arguments and whether it failed or was refused. Keeps only the last `TOOL_TRAIL_CAP` calls.
-pub fn note_tool_call(run: &mut Value, tool: &str, args: &Value, result: &Value) {
+/// Records the pending call's `result` for the turn-end issue reminder: its name, a hash of its
+/// arguments and whether it failed or was refused. The user's own choice (a denied approval, a
+/// message that came first) and a held repeat are not recorded. Keeps only the last
+/// `TOOL_TRAIL_CAP` calls.
+pub fn note_tool_call(run: &mut Value, result: &Value) {
     let failed = matches!(
         result["status"].as_str(),
         Some("failed" | "error" | "denied" | "rejected" | "refused" | "held")
     );
+    let tool = run["pending"]["name"].clone();
+    if webagent_improvement_reports::user_side(result) {
+        return;
+    }
+    // A control call (publish_main_message) carries no arguments here, so its calls never compare.
+    let args = match &run["pending"]["arguments"] {
+        Value::Null => Value::Null,
+        args => json!(args_key(args)),
+    };
+    if tool == "issue_write" && !failed {
+        run["issue_written"] = json!(true);
+    }
     let mut trail = run["tool_trail"].as_array().cloned().unwrap_or_default();
-    trail.push(json!({"tool":tool,"args":args_key(args),"failed":failed}));
+    trail.push(json!({"tool":tool,"args":args,"failed":failed}));
     if trail.len() > TOOL_TRAIL_CAP {
         trail.drain(..trail.len() - TOOL_TRAIL_CAP);
     }
     run["tool_trail"] = json!(trail);
-    if tool == "issue_write" {
-        run["issue_written"] = json!(true);
-    }
 }
 
 /// A hash of a call's arguments, so identical calls match without keeping their text.
@@ -272,7 +283,11 @@ fn issue_events(trail: &[Value]) -> Vec<String> {
     for (index, call) in trail.iter().enumerate() {
         let repeated = trail[..index]
             .iter()
-            .filter(|earlier| earlier["tool"] == call["tool"] && earlier["args"] == call["args"])
+            .filter(|earlier| {
+                !call["args"].is_null()
+                    && earlier["tool"] == call["tool"]
+                    && earlier["args"] == call["args"]
+            })
             .count()
             + 1;
         let retried = index > 0
@@ -640,7 +655,8 @@ mod tests {
     }
 
     fn call(run: &mut Value, tool: &str, args: Value, status: &str) {
-        note_tool_call(run, tool, &args, &json!({"status":status}));
+        run["pending"] = json!({"name":tool,"arguments":args});
+        note_tool_call(run, &json!({"status":status}));
     }
 
     #[test]
@@ -659,6 +675,54 @@ mod tests {
             call(&mut run, "file_edit", json!({}), status);
             assert!(issue_nudge(&mut run).is_some(), "{status}");
         }
+    }
+
+    #[test]
+    fn the_users_own_choice_does_not_trigger_the_issue_reminder() {
+        for result in [
+            json!({"status":"denied","error_kind":"user_denied"}),
+            json!({"status":"denied","error_kind":"approval_expired"}),
+            json!({"status":"not_run"}),
+            json!({"status":"held","error_kind":"possible_duplicate"}),
+        ] {
+            let mut run = json!({"pending":{"name":"file_edit","arguments":{}}});
+            for _ in 0..3 {
+                note_tool_call(&mut run, &result);
+            }
+            assert!(issue_nudge(&mut run).is_none(), "{result}");
+        }
+    }
+
+    #[test]
+    fn repeated_calls_without_arguments_do_not_trigger_the_issue_reminder() {
+        let mut run = json!({});
+        for _ in 0..4 {
+            call(&mut run, "publish_main_message", Value::Null, "ok");
+        }
+        assert!(issue_nudge(&mut run).is_none());
+    }
+
+    /// Every tool result passes `append_tool`: calls of a parallel batch, calls refused before
+    /// they start and calls that end in an error too.
+    #[test]
+    fn every_appended_result_counts_for_the_issue_reminder() {
+        let mut run = json!({"input":[],"call_index":0,
+            "pending":{"name":"file_read","call_id":"c","arguments":{"path":"a"}}});
+        let refused = json!({"status":"rejected","error_kind":"invalid_arguments","output":"no"});
+        super::super::run::append_tool(&mut run, &refused, |_, _| {}).unwrap();
+        assert!(issue_nudge(&mut run).unwrap().contains("(file_read)"));
+    }
+
+    #[test]
+    fn a_failed_issue_write_does_not_suppress_the_issue_reminder() {
+        let mut run = json!({});
+        call(
+            &mut run,
+            "issue_write",
+            json!({"action":"submit"}),
+            "rejected",
+        );
+        assert!(issue_nudge(&mut run).is_some());
     }
 
     #[test]

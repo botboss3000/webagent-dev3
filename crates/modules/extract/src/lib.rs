@@ -1,5 +1,5 @@
 //! Text from attached PDF, Word, Excel and OpenDocument files (docs/attachment-extraction.md).
-//! Runs only inside the sandboxed child `webagent-v3 extract`: the worker applies the
+//! Runs only inside the sandboxed child `webagent-v3 --extract`: its parent, the app, applies the
 //! limits and the sandbox before the first byte is read, reads at most `MAX_OUTPUT + 1`
 //! bytes back and chooses the line the agent sees from the exit code alone. Every limit
 //! here is counted while decompressing, never taken from a header.
@@ -266,6 +266,41 @@ fn sheet(bytes: &[u8]) -> Result<String, Failure> {
     Ok(out)
 }
 
+/// For a page with `'` or `"` operators (next line, then show text; the text is the last operand),
+/// put a content stream in its place that holds only what lopdf's text reader uses (`Tf`, `Tj`,
+/// `TJ`, `ET`), each quote as a new text block with `Tj`: `ET` ends a line. Everything else is
+/// left out, because an inline image does not survive being written again.
+fn plain_text_operators(document: &mut lopdf::Document, page: lopdf::ObjectId) {
+    use lopdf::content::Operation;
+    let quote = |operation: &Operation| matches!(operation.operator.as_str(), "'" | "\"");
+    let Ok(mut content) = document.get_and_decode_page_content(page) else {
+        return;
+    };
+    if !content.operations.iter().any(quote) {
+        return;
+    }
+    content.operations = content
+        .operations
+        .into_iter()
+        .flat_map(|mut operation| match operation.operator.as_str() {
+            "'" | "\"" => {
+                let text = operation.operands.pop().into_iter().collect();
+                vec![Operation::new("ET", vec![]), Operation::new("Tj", text)]
+            }
+            "Tf" | "Tj" | "TJ" | "ET" => vec![operation],
+            _ => vec![],
+        })
+        .collect();
+    // A page that cannot be rewritten is read as it is.
+    let Ok(bytes) = content.encode() else {
+        return;
+    };
+    let text = document.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), bytes));
+    if let Ok(page) = document.get_dictionary_mut(page) {
+        page.set("Contents", text);
+    }
+}
+
 /// PDF text with `[page N]` markers. Every Flate stream of a page is inflated once with a
 /// per-stream and a total cap before lopdf decodes it; the child's memory limit is the
 /// backstop for anything else.
@@ -273,7 +308,7 @@ fn pdf(bytes: &[u8]) -> Result<String, Failure> {
     if !bytes.starts_with(b"%PDF-") {
         return Err(Failure::Damaged);
     }
-    let document = lopdf::Document::load_mem(bytes).map_err(|error| match error {
+    let mut document = lopdf::Document::load_mem(bytes).map_err(|error| match error {
         lopdf::Error::Decryption(_) | lopdf::Error::UnsupportedSecurityHandler(_) => {
             Failure::Encrypted
         }
@@ -321,7 +356,8 @@ fn pdf(bytes: &[u8]) -> Result<String, Failure> {
         return Err(Failure::TooLarge);
     }
     let mut out = String::new();
-    for number in pages.keys() {
+    for (number, page) in &pages {
+        plain_text_operators(&mut document, *page);
         let text = document.extract_text(&[*number]).unwrap_or_default();
         out.push_str(&format!("[page {number}]\n"));
         out.push_str(text.trim_end());

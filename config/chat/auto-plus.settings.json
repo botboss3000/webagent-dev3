@@ -25,15 +25,15 @@
     },
     {
       "id": "chat.auto_plus.error_repeats",
-      "description": "How many times the same error must come back, within repeat_calls model calls of its first failure, to move the chat up to Auto-plus.",
+      "description": "How many times the same error must happen, counting its first failure, within repeat_calls model calls of that first failure, to move the chat up to Auto-plus.",
       "type": "integer",
       "pointer": "/error_repeats",
       "layers": [
         "app"
       ],
       "examples": [
-        "move up only when an error comes back three times",
-        "react to the second repeat of an error"
+        "move up only when an error has happened three times",
+        "react when an error happens a second time"
       ],
       "areas": [
         "models",

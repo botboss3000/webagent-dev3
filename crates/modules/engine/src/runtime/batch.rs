@@ -730,7 +730,11 @@ impl<
                             .await?;
                         tools::retry_guard::count_declined(&mut run);
                         run["batch"][idx]["result"] = tools::retry_guard::declined(&run["pending"])
-                            .unwrap_or_else(|| denied("Tool approval denied"));
+                            // The user's own denial is a decision, not friction (improvement_reports).
+                            .unwrap_or_else(|| {
+                                json!({"status":"denied","error_kind":"user_denied",
+                                    "output":"Tool approval denied"})
+                            });
                         run["batch"][idx]["state"] = json!("done");
                         run["pending"] = Value::Null;
                     }

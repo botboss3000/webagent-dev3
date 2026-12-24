@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) use webagent_abilities::selection::{
     apply_selection, same_asset, valid_id, validate_load, LoadArgs, SkillArgs,
 };
+use webagent_access_host_storage::AccessRepositoryStore;
 
 /// Route only fixed native skill discovery operations.
 pub fn owns(name: &str) -> bool {
@@ -257,8 +258,6 @@ fn skill_tool_allowed(current: &View, tool: &str) -> bool {
 }
 /// Resolve a plain skill id to the one visible skill it names. `None` when it names only an offered tool with no skill; an error when nothing or several match.
 fn resolve_skill(current: &View, id: &str) -> Result<Option<LoadArgs>> {
-    // Models sometimes add the `webagent_` prefix some tool lists show; the tool's own name loads.
-    let id = id.strip_prefix("webagent_").unwrap_or(id);
     let mut matches = Vec::new();
     let tool_offered = live_tool_decision(
         &current.app,
@@ -535,6 +534,33 @@ pub(crate) async fn own_capability_guidance(
     Ok(guidance)
 }
 
+/// Whether only the caller's capability level keeps `ability` off (#596). Told to someone who
+/// manages the agent alone, like the Abilities page's list; an unreadable answer is no.
+async fn switched_off(current: &View, sid: &str, ability: &str) -> bool {
+    let access = &current.access;
+    if !current.app.abilities.known(ability)
+        || current
+            .app
+            .abilities
+            .not_yet_available()
+            .any(|(id, _)| id == ability)
+        || access.capability_level.ability_enabled(ability)
+        || !access.ability_role_allowed(ability)
+        || access.tier_ability_permission(ability) == crate::access::Permission::Off
+    {
+        return false;
+    }
+    let Ok(agent) = session_agent_id(&current.app, sid).await else {
+        return false;
+    };
+    current
+        .app
+        .store
+        .agent_authority(crate::shared_chat::actor(&current.app), &agent)
+        .await
+        .is_ok_and(|rights| rights["can_manage"] == true)
+}
+
 /// Serve one current list/load view and reject raced source or authority before returning.
 async fn work(app: &App, sid: &str, run_id: &str, name: &str, args: &Value) -> Result<Value> {
     if !owns(name) {
@@ -550,13 +576,17 @@ async fn work(app: &App, sid: &str, run_id: &str, name: &str, args: &Value) -> R
             if !valid_id(&query.ability_id) {
                 bail!("Invalid bundled ability ID");
             }
-            let mut skills = current.app.abilities.bundled_skill_list(
+            let listed = current.app.abilities.bundled_skill_list(
                 &query.ability_id,
                 &current.visibility,
                 &current.state,
                 allow_ability,
                 allow_tool,
-            )?;
+            );
+            if listed.is_err() && switched_off(&current, sid, &query.ability_id).await {
+                bail!("Ability `{}` is off for this agent: it can be switched on on the agent's Abilities page", query.ability_id);
+            }
+            let mut skills = listed?;
             // Tool skills load by tool name; the list holds selectable skills only.
             skills.retain(|skill| skill["kind"] != "tool");
             if query.ability_id == "base" {
@@ -600,7 +630,7 @@ async fn work(app: &App, sid: &str, run_id: &str, name: &str, args: &Value) -> R
             let query: SkillArgs =
                 serde_json::from_value(args.clone()).context("Invalid skill-load arguments")?;
             validate_skill_id(&query.skill)?;
-            let selector = match resolve_skill(&current, &query.skill)? {
+            let selector = match resolve_skill(&current, query.plain_id())? {
                 Some(selector) => selector,
                 None => {
                     return Ok(json!({"status":"no_skill","skill":query.skill,
@@ -706,6 +736,14 @@ mod tests {
             by_name["loaded_skills"],
             json!([{"ability_id":"files","kind":"tool","skill_id":"file_read"}])
         );
+        // The prefixed name loads the same skill, so it is recorded as the same one (#638).
+        let mut prefixed =
+            json!({"pending":{"name":"load_skill","arguments":{"skill":"webagent_file_read"}}});
+        apply_selection(
+            &mut prefixed,
+            &json!({"status":"success","output":tool_ack}),
+        );
+        assert_eq!(prefixed["loaded_skills"], by_name["loaded_skills"]);
         for field in [
             "status",
             "catalog_version",

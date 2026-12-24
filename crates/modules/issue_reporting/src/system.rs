@@ -1,5 +1,5 @@
 //! System failures nobody files (docs/issue-reporting.md, "System failures"): failed runs,
-//! model provider errors, error and warning log lines, HTTP 500 answers, uncertain actions and
+//! model provider errors, error log lines, HTTP 500 answers, uncertain actions and
 //! the host results the app already reads. The failing code calls [`report`], which only
 //! queues; one task per process ([`spawn`]) files the queue every few minutes through
 //! [`Issues::file_detected`], so filing never blocks or fails the thing that failed.
@@ -218,7 +218,15 @@ pub fn report_failed_run(phase: &str, error: &str, run_id: &str, owner: Owner) {
 
 /// A model provider failure of `kind` (`model_unavailable`, `protocol` or `temporary`) from
 /// `provider`. Temporary errors are filed only once their hour passes [`TEMPORARY_PER_HOUR`].
-pub fn report_provider(provider: &str, kind: &str, run_id: &str, now: u64, owner: Owner) {
+/// `reason` is a fixed phrase that keeps different causes of one kind apart, or empty.
+pub fn report_provider(
+    provider: &str,
+    kind: &str,
+    reason: &str,
+    run_id: &str,
+    now: u64,
+    owner: Owner,
+) {
     if kind == "temporary" {
         let mut counts = TEMPORARY.lock().unwrap_or_else(PoisonError::into_inner);
         if !over_limit(&mut counts, provider, now / 3_600, TEMPORARY_PER_HOUR) {
@@ -241,7 +249,7 @@ pub fn report_provider(provider: &str, kind: &str, run_id: &str, now: u64, owner
         kind: "bug",
         priority: "normal",
         place,
-        cause: String::new(),
+        cause: reason.to_owned(),
         meta: json!({"run_id": run_id}),
         owner,
         open: crate::Open::AtOnce,

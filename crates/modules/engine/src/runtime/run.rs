@@ -1352,20 +1352,15 @@ impl<
         run["task_left"].is_string().then_some("incomplete")
     }
 
-    /// Note the friction tool result `result` shows for the pending call on `run` (rules in
-    /// `webagent_improvement_reports::events`) for [`Self::improvement_flush`], which compares
-    /// them with the thresholds and files them in the issue tracker. The agent is not told:
-    /// detection never changes the tool's result or adds a message.
-
     /// Issue Reporting (docs/issue-reporting.md): file the friction noted on `run` since the
-    /// last flush, with failed or stale builds noted since (`improvement_pending:<sid>`), in
+    /// last flush, with stale builds noted since (`improvement_pending:<sid>`), in
     /// the issue tracker (`db/issues.db`) when the ability is on for the agent
     /// (`improvement_settings`, set each step) and the user is an administrator
     /// (`task_admin`). Bookkeeping: a failed read or write is dropped, never fatal.
     async fn improvement_flush(app: &Self, run: &mut Value, sid: &str) {
         use webagent_improvement_reports as reports;
         let events = std::mem::take(&mut run["improvement_events"]);
-        // Failed or stale builds noted by their background notices (background.rs).
+        // Stale builds noted by their background notices (background.rs).
         // Intentional: the keys are taken before the ability check below, so builds noted
         // while Issue Reporting is off (or for a non-administrator) are dropped, never filed
         // later (docs/issue-reporting.md).
@@ -2787,11 +2782,6 @@ impl<
         webagent_issue_reporting::system::note_work_owner(
             webagent_issue_reporting::system::run_owner(&run),
         );
-        run["issue_nudge_off"] = json!(
-            !ability_on(&visibility, "issue_reporting", false)
-                || access.principal.role == access::Role::Guest
-                || run["task_admin"] != true
-        );
         run["task_off"] = json!(!ability_on(&visibility, "task_progress", true));
         Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
         Self::task_gate(&app, &run, &sid, &id, &name, &visibility).await?;
@@ -3251,7 +3241,6 @@ impl<
                     super::recovery::note_queued_edit(&mut run, &name, &args, &pending_id, &value);
                 }
                 super::build_tasks::note_draft(&mut run, &name, &args, &value);
-                super::build_tasks::note_tool_call(&mut run, &name, &args, &value);
                 if matches!(name.as_str(), "v3_build_work" | "build_work")
                     && value["status"] == "success"
                 {
@@ -3952,6 +3941,11 @@ impl<
                 // This task's log lines count for the run's owner (docs/issue-reporting.md).
                 webagent_issue_reporting::system::note_work_owner(
                     webagent_issue_reporting::system::run_owner(&run),
+                );
+                run["issue_nudge_off"] = json!(
+                    !ability_on(&visibility, "issue_reporting", false)
+                        || access.principal.role == access::Role::Guest
+                        || run["task_admin"] != true
                 );
                 run["task_off"] = json!(!ability_on(&visibility, "task_progress", true));
                 Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
@@ -7810,6 +7804,7 @@ pub fn append_tool(
     crate::tool_output::record(run, result)?;
     super::health::record_result(run, result);
     friction_observe(run, result);
+    super::build_tasks::note_tool_call(run, result);
     super::auto_plus::observe(run, result);
     // Tool work this run did, for the turn-end task check; the core basics (task list,
     // skills, time, mode) are not work.
@@ -7866,6 +7861,10 @@ pub fn append_tool(
     Ok(())
 }
 
+/// Note the friction `result` shows for the pending call on `run` (rules in
+/// `webagent_improvement_reports::events`) for `improvement_flush`, which compares it with the
+/// thresholds and files it in the issue tracker. The agent is not told: detection never changes
+/// the tool's result or adds a message.
 pub fn friction_observe(run: &mut Value, result: &Value) {
     use webagent_improvement_reports as reports;
     let events = reports::events(run, result);

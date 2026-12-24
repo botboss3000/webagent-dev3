@@ -16,7 +16,7 @@ pub struct Settings {
     pub schema_version: u32,
     /// Counted failures of one step that make a trigger.
     pub step_failures: u32,
-    /// Counted repeats of one error that make a trigger.
+    /// Counted failures with one error, the first included, that make a trigger.
     pub error_repeats: u32,
     /// Model calls after an error's first failure within which a repeat of it counts.
     pub repeat_calls: u32,

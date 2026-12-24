@@ -25,6 +25,14 @@ pub struct SkillArgs {
     pub skill: String,
 }
 
+impl SkillArgs {
+    /// The id to look up and record. Models sometimes add the `webagent_` prefix some tool
+    /// lists show; the tool's own name loads.
+    pub fn plain_id(&self) -> &str {
+        self.skill.strip_prefix("webagent_").unwrap_or(&self.skill)
+    }
+}
+
 /// Reject paths and accept only bounded catalog identifiers.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -91,7 +99,7 @@ pub fn apply_selection(run: &mut Value, result: &Value) {
         return;
     };
     // The receipt must resolve the same plain id the pending call named.
-    let same_selector = evidence.skill_id == pending.skill;
+    let same_selector = evidence.skill_id == pending.plain_id();
     let selector = LoadArgs {
         ability_id: evidence.ability_id.clone(),
         kind: evidence.kind.clone(),

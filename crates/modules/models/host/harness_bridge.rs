@@ -559,7 +559,7 @@ impl BridgeQueue for Queue {
                 ));
             }
             // A fork goes only to a client that can make one; without one it fails at once, so
-            // the summary falls back to the System model instead of waiting in the queue.
+            // the summary falls back to the Compaction model instead of waiting in the queue.
             let provider = json!(call.provider);
             let provider = provider.as_str().unwrap_or("");
             if call.fork && !forks_recently(&seen, provider, now(), &bridge()) {

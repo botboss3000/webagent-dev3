@@ -167,18 +167,23 @@ async fn on_request_tool_is_sent_without_selection() {
 async fn catalog_change_revokes_loaded_ability_before_pending_tool() {
     use axum::routing::post;
     let (_root, mut app) = fixture().await;
+    let model_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = model_calls.clone();
     let mock = Router::new().route(
         "/responses",
-        post(|| async {
-            let event = json!({"type":"response.completed",
-            "response":{"status":"completed","output":[{
-                "type":"message","role":"assistant",
-                "content":[{"type":"output_text","text":"Done."}]
-            }]}});
-            (
-                [("content-type", "text/event-stream")],
-                format!("data: {event}\n\n"),
-            )
+        post(move || {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async {
+                let event = json!({"type":"response.completed",
+                "response":{"status":"completed","output":[{
+                    "type":"message","role":"assistant",
+                    "content":[{"type":"output_text","text":"Done."}]
+                }]}});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {event}\n\n"),
+                )
+            }
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -226,6 +231,8 @@ async fn catalog_change_revokes_loaded_ability_before_pending_tool() {
         .find(|item| item["type"] == "function_call_output")
         .unwrap();
     assert!(output["output"].as_str().unwrap().contains("denied"));
+    // Issue Reporting is off: the refused call brings no reminder to file it, so no further step.
+    assert_eq!(model_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     server.abort();
 }
 
@@ -728,11 +735,35 @@ async fn ability_management_routes_enforce_auth_revisions_and_session_boundaries
         json!({"revision":0,"active":[],"suppressed":[]})
     );
 
+    // #531: a listed service without working code cannot be switched on, but saves as off.
+    let service = |exposure: &str| {
+        let mut body = visible.clone();
+        body["level"]["ability_exposure"]["shopify"] = json!(exposure);
+        body
+    };
+    let mut everything = visible.clone();
+    everything["level"]["ability_exposure"]["*"] = json!("on_request");
+    for body in [service("on_request"), everything] {
+        let (status, refused) = ability_request(
+            &app,
+            Method::PUT,
+            level_uri,
+            Some(body),
+            Some(&cookie),
+            Some("ability-fixture"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("not available yet"));
+    }
     let (status, result) = ability_request(
         &app,
         Method::PUT,
         level_uri,
-        Some(visible.clone()),
+        Some(service("off")),
         Some(&cookie),
         Some("ability-fixture"),
     )
@@ -1340,7 +1371,10 @@ async fn tenant_ability_http_levels_effective_views_and_stale_updates() {
     assert_eq!(codebase["effective"]["permission"], "off");
     // A step limit set on the operator level flows down; raising it again does not, and the
     // save reports the lower level that kept the old limit.
-    for (steps, kept) in [(10, json!([])), (50, json!([{"level":"member","key":"runtime.max_steps"}]))] {
+    for (steps, kept) in [
+        (10, json!([])),
+        (50, json!([{"level":"member","key":"runtime.max_steps"}])),
+    ] {
         let (_, latest) = call(&app, &token, "a", "GET", path, Value::Null).await;
         let mut operator = latest["capability_levels"]["levels"]["operator"].clone();
         operator["runtime"]["max_steps"] = json!(steps);
@@ -1348,7 +1382,10 @@ async fn tenant_ability_http_levels_effective_views_and_stale_updates() {
         let (status, saved) = call(&app, &token, "a", "PUT", operator_path, update).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(saved["kept_lower"], kept);
-        assert_eq!(saved["capability_levels"]["levels"]["limited"]["runtime"]["max_steps"], 10);
+        assert_eq!(
+            saved["capability_levels"]["levels"]["limited"]["runtime"]["max_steps"],
+            10
+        );
     }
 }
 
