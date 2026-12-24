@@ -4,7 +4,7 @@ export async function mountUsers(host){
   const status=el('p','members-loading','Loading users…');status.setAttribute('role','status');host.replaceChildren(status);
   try{
     const [data,tiers,me]=await Promise.all([request('/admin/access/accounts'),request('/admin/access/tiers'),fetch('/api/v3/auth/me').then(r=>r.json())]);
-    host.replaceChildren();host.append(button('Refresh',()=>mountUsers(host)),status,guestLogSection());status.textContent='';
+    host.replaceChildren();host.append(button('Refresh',()=>mountUsers(host)),status,el('p','members-empty','Restrict stops an account from using the app and also stops its agents from serving anyone else, until it is authorized again.'),guestLogSection());status.textContent='';
     for(const [title,filter] of [['Admins',a=>a.role==='administrator'],['Users',a=>a.role==='user'],['Anonymous',a=>a.role==='guest']]){
       const section=el('section','members-section');section.append(el('div','members-policy-title',title));
       const rows=data.accounts.filter(filter);if(!rows.length){section.append(el('p','members-empty','No '+title.toLowerCase()+' yet.'));host.append(section);continue;}
@@ -21,7 +21,7 @@ export async function mountUsers(host){
         async function save(patch,control){control.disabled=true;status.textContent='Saving…';try{await request('/admin/access/accounts/'+encodeURIComponent(account.user_id),'PUT',{expected_revision:account.access_revision,status:account.status,tier_id:account.tier_id,tier_until:account.tier_until??null,...patch});await mountUsers(host);}catch(e){status.textContent=e.message;control.disabled=false;select.value=account.tier_id;}}
         select.onchange=()=>{const appoint=select.value==='administrator'&&account.tier_id!=='administrator';if(appoint&&!window.confirm('Appoint '+account.username+' as an App Administrator?')){select.value=account.tier_id;return;}save({tier_id:select.value,tier_until:null},select);};
         if(account.user_id!==me.user_id&&account.user_id!=='admin'){
-          const access=button(account.status==='active'?'Restrict':'Authorize',()=>save({status:account.status==='active'?'suspended':'active'},access));actions.append(access);
+          const access=button(account.status==='active'?'Restrict':'Authorize',()=>save({status:account.status==='active'?'suspended':'active'},access));if(account.status==='active')access.title='Also stops this account\'s agents from serving anyone else';actions.append(access);
           if(account.role!=='guest'){const role=button(account.role==='administrator'?'Remove admin':'Make admin',()=>{if(window.confirm('Change App Administrator appointment for '+account.username+'?'))save({tier_id:account.tier_id==='administrator'?'free':'administrator',tier_until:null},role);});actions.append(role);}
         }
         if(account.email?.verified){const reset=button('Send password reset',async()=>{reset.disabled=true;status.textContent='Sending…';try{const data=await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/password-reset','POST',{});status.textContent=data.message||'Sent';}catch(e){status.textContent=e.message;}reset.disabled=false;});actions.append(reset);}

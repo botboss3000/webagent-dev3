@@ -752,6 +752,13 @@ impl StorageStore {
             .unwrap_or(self.current_user_id());
         let agent = run["agent_id"].as_str().unwrap_or("shared_default");
         let access = self.resolve_live_access(actor, agent).await?;
+        // #432: a refused agent (its owner is restricted) holds no slot and raises no owner
+        // alert; its run is let through to the claim, where the session check refuses it and
+        // the scheduler ends it stopped (engine scheduler.rs), instead of waiting forever on its
+        // zero limits.
+        if access.blocked.is_some() {
+            return Ok(access);
+        }
         let admin = i64::from(access.principal.administrator());
         let now = webagent_host_core::now() as i64;
         let paid = i64::from(access.owner_paid());
@@ -965,6 +972,10 @@ impl StorageStore {
         capacity: webagent_engine::ports::Capacity,
     ) -> Result<bool> {
         let access = self.reserve_requester_slot(run).await?;
+        // #432: no place to wait for; see `reserve_counted_body`.
+        if access.blocked.is_some() {
+            return Ok(true);
+        }
         let rid = run["id"]
             .as_str()
             .ok_or_else(|| anyhow!("Run id missing"))?;

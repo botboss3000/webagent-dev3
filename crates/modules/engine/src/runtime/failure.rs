@@ -456,6 +456,10 @@ pub fn model_unreachable_guidance(contact: Option<&str>) -> String {
 /// Chat text for a run stopped on a setup or internal error only an administrator can fix.
 pub const NEEDS_ADMIN: &str = "This agent needs its administrator's attention";
 
+/// What a person sees when the agent they use is refused to everyone but its owner (#432: the
+/// owner account is restricted); it never says why.
+pub const AGENT_UNAVAILABLE: &str = "This agent is not available right now";
+
 /// A queued run ended because its person lost access for good (#440); it never says why.
 pub const ACCESS_LOST: &str = "You no longer have access to this agent, so this run was stopped.";
 /// A queued run ended because its agent is archived (#440).
@@ -493,7 +497,7 @@ pub fn refused_run(
 }
 
 /// Run errors a chat user can act on, or that name nothing internal, shown as written.
-const USER_ERRORS: [&str; 28] = [
+const USER_ERRORS: [&str; 29] = [
     MODEL_UNREACHABLE,
     DATABASE_BUSY,
     DATABASE_FAILED,
@@ -514,6 +518,7 @@ const USER_ERRORS: [&str; 28] = [
     "Access changed",
     ACCESS_LOST,
     AGENT_GONE,
+    AGENT_UNAVAILABLE,
     "Paused for app update",
     "Recovered after interruption",
     "Storage is full",

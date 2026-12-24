@@ -1111,16 +1111,31 @@ impl<
                                 // #440: a refusal that lasts ends the run; one that can pass ends
                                 // it after the configured time refused without a break. An error
                                 // reading the access keeps the old path (tried again later).
-                                let refusal = crate::send_future(cloned.chat.live_access(
+                                let refused = crate::send_future(cloned.chat.live_access(
                                     cloned.store.records(),
                                     &requester,
                                     run["session_id"].as_str().unwrap_or(""),
                                     run["agent_id"].as_str().unwrap_or("shared_default"),
                                 ))
                                 .await
-                                .ok()
-                                .and_then(|access| access.refusal);
-                                if let Some(refusal) = refusal {
+                                .ok();
+                                if refused
+                                    .as_ref()
+                                    .is_some_and(|access| access.blocked.is_some())
+                                {
+                                    // #432: the agent's owner is restricted. The run ends stopped
+                                    // with the plain notice now, so it cannot start by surprise
+                                    // once the owner is active again.
+                                    run["status"] = json!("stopped");
+                                    run["error"] = json!(super::failure::AGENT_UNAVAILABLE);
+                                    if let Err(error) =
+                                        crate::send_future(user_app.save(&mut run)).await
+                                    {
+                                        tracing::warn!(run_id = %id, %error, "Blocked run not stopped");
+                                    }
+                                } else if let Some(refusal) =
+                                    refused.and_then(|access| access.refusal)
+                                {
                                     let expiry = crate::send_future(app.runtime.read())
                                         .await
                                         .scheduler

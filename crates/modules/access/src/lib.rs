@@ -256,6 +256,30 @@ pub struct OwnerLimits {
     pub run_seconds: Option<u32>,
 }
 impl OwnerLimits {
+    /// The lowest value of every limit (zero, or 1 where the valid range starts at 1), for a
+    /// refused access (#432; `LiveAccess::owner_totals`).
+    #[must_use]
+    pub fn refused() -> Self {
+        Self {
+            agent_users: Some(0),
+            agent_users_at_once: Some(0),
+            public_visitors: Some(false),
+            runs_at_once: Some(0),
+            compute_seconds_per_day: Some(0),
+            automations: Some(0),
+            catalog_models: Some(false),
+            auto_plus: Some(false),
+            widgets: Some(widget_trial::Widgets::No),
+            widget_trial_days: Some(0),
+            widget_trial_notice_days: Some(0),
+            visitor_daily_turns: Some(0),
+            member_daily_turns: Some(0),
+            new_guests_per_agent_per_day: Some(0),
+            guest_retention_days: Some(0),
+            run_steps: Some(1),
+            run_seconds: Some(1),
+        }
+    }
     pub fn unlimited(&self) -> bool {
         *self == Self::default()
     }

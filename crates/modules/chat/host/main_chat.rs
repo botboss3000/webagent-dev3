@@ -1178,4 +1178,86 @@ mod api_tests {
         assert!(!prompt.contains("{chat}") && !prompt.contains("{notes}"));
         assert!(tool_state(&other, &main).await.is_ok());
     }
+
+    /// #432: an appointed agent administrator (member with agent_administrator) of an ordinary
+    /// owner's agent may open the agent's Main Chat while the owner is active, is refused once
+    /// the owner is suspended (neither manage nor use admits), and is served again after the
+    /// owner is reactivated.
+    #[tokio::test]
+    async fn an_appointed_administrator_cannot_use_main_chat_while_the_owner_is_suspended() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let account = |name: &'static str| {
+            let app = app.clone();
+            async move {
+                let id = app
+                    .store
+                    .create_user_account(name, "fixture-only-password-hash")
+                    .await
+                    .unwrap()["user_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                app.store
+                    .update_account_access(&id, 1, crate::access::AccountStatus::Active, "free")
+                    .await
+                    .unwrap();
+                id
+            }
+        };
+        let owner = account("main_chat_owner").await;
+        let manager = account("main_chat_manager").await;
+        let Json(created) = crate::agents_api::create_agent(
+            crate::State(app.clone()),
+            Extension(json!({"_user_id":owner})),
+            Json(crate::agents_api::NewAgent {
+                client_request_id: "main-chat-agent".into(),
+                name: "Main chat agent".into(),
+                description: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let agent = created["id"].as_str().unwrap().to_owned();
+        app.store
+            .assign_agent_membership(
+                &owner,
+                &manager,
+                &agent,
+                crate::access::Relationship::Member,
+                true,
+                0,
+            )
+            .await
+            .unwrap();
+        let set_owner = |status: crate::access::AccountStatus| {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move {
+                let revision = app.store.account_by_id(&owner).await.unwrap().unwrap()
+                    ["access_revision"]
+                    .as_u64()
+                    .unwrap();
+                app.store
+                    .update_account_access(&owner, revision, status, "free")
+                    .await
+                    .unwrap();
+            }
+        };
+        let read = || {
+            let (app, manager, agent) = (app.clone(), manager.clone(), agent.clone());
+            async move {
+                agent_read(
+                    Extension(app),
+                    Extension(json!({"_user_id":manager})),
+                    Path(agent),
+                )
+                .await
+            }
+        };
+        let served = read().await;
+        assert!(served.is_ok(), "{:?}", served.err().map(|e| e.1));
+        set_owner(crate::access::AccountStatus::Suspended).await;
+        assert_eq!(read().await.err().map(|e| e.0), Some(StatusCode::FORBIDDEN));
+        set_owner(crate::access::AccountStatus::Active).await;
+        assert!(read().await.is_ok());
+    }
 }

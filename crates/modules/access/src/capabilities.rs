@@ -48,6 +48,33 @@ pub struct CapabilityLevel {
     #[serde(skip)]
     pub ability_chain: Vec<(Vec<String>, BTreeMap<String, Permission>)>,
 }
+impl CapabilityLevel {
+    /// The level of a refused access (#432): every ability, tool and skill off, no turns and no
+    /// runs, and an id no built-in level or saved grant uses, so no default applies to it.
+    #[must_use]
+    pub fn refused() -> Self {
+        fn off<T>(value: T) -> BTreeMap<String, T> {
+            BTreeMap::from([("*".to_owned(), value)])
+        }
+        Self {
+            id: "refused".into(),
+            name: "Refused".into(),
+            revision: 0,
+            ability_permissions: off(Permission::Off),
+            tool_permissions: off(Permission::Off),
+            ability_exposure: off(Exposure::Off),
+            ability_ceilings: off(Exposure::Off),
+            tool_exposure: off(Exposure::Off),
+            skill_exposure: off(Exposure::Off),
+            daily_turns: Some(0),
+            monthly_turns: Some(0),
+            runs_at_once: Some(0),
+            runtime: crate::runtime::RuntimeLimits::default(),
+            chain: vec![(vec!["refused".into()], off(Permission::Off))],
+            ability_chain: vec![(vec!["refused".into()], off(Permission::Off))],
+        }
+    }
+}
 /// A level's saved ability permission; an ability it does not name follows its
 /// tool.json (`owner_tier`, `role_access`, `default_policy`).
 fn level_ability_permission(saved: &BTreeMap<String, Permission>, id: &str) -> Permission {
@@ -531,7 +558,9 @@ impl CapabilityLevels {
                 let target = if low.meet(high) != low {
                     low.meet(high)
                 } else {
-                    if high_before.is_some_and(|was| was != high && was.meet(high) == was && low == was) {
+                    if high_before
+                        .is_some_and(|was| was != high && was.meet(high) == was && low == was)
+                    {
                         kept.push((order[at].clone(), key));
                     }
                     continue;

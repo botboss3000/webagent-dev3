@@ -74,7 +74,10 @@ pub async fn live_access(
     agent: &str,
 ) -> Result<webagent_access::authority::LiveAccess> {
     let mut access = store.live_access(user, agent).await?;
+    // A blocked access (#432: the agent's owner is suspended or gone) stays refused: being a
+    // participant of the chat never reopens it.
     if access.relationship == webagent_access::Relationship::Revoked
+        && access.blocked.is_none()
         && store.agent_membership(user, agent).await?.is_none()
         && store.shared_is_participant(sid, user).await?
     {

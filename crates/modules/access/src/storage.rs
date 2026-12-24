@@ -491,6 +491,121 @@ mod integration_tests {
         }
     }
 
+    /// #432: an agent whose owner is suspended, disabled or gone serves nobody else; a pending
+    /// owner and a reactivated one do. The refusal is an ordinary Ok access, blocked.
+    #[tokio::test]
+    async fn a_restricted_owners_agent_serves_nobody_else() {
+        let f = Fixture::new().await;
+        let agent_c = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(f.root.path().join("agent_c.db"))
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER);
+            CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
+            CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&agent_c).await.unwrap();
+        sqlx::query("INSERT INTO agent_directory VALUES('agent_c','owner_c')")
+            .execute(&f.app)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO agents VALUES('agent_c','active',?,1,0)")
+            .bind(f.codec.seal(&json!({"owner_id":"owner_c"})).unwrap())
+            .execute(&agent_c)
+            .await
+            .unwrap();
+        let account = |id: &str, status: &str| {
+            json!({"user_id":id,"username":id,"status":status,"role":"user","tier_id":"free",
+                "access_revision":1,"generation":"initial","is_approved":true})
+        };
+        let put = |id: &'static str, status: &'static str| {
+            let value = f.codec.seal(&account(id, status)).unwrap();
+            let app = f.app.clone();
+            async move {
+                sqlx::query(
+                    "INSERT OR REPLACE INTO user_accounts(user_id,username,value) VALUES(?,?,?)",
+                )
+                .bind(id)
+                .bind(id)
+                .bind(value)
+                .execute(&app)
+                .await
+                .unwrap();
+            }
+        };
+        put("member_c", "active").await;
+        let member =
+            json!({"user_id":"member_c","agent_id":"agent_c","relationship":"member","revision":1});
+        sqlx::query("INSERT INTO agent_memberships VALUES('member_c','agent_c',?)")
+            .bind(f.codec.seal(&member).unwrap())
+            .execute(&agent_c)
+            .await
+            .unwrap();
+        put("appointed_c", "active").await;
+        let appointed = json!({"user_id":"appointed_c","agent_id":"agent_c","relationship":"member",
+            "agent_administrator":true,"revision":1});
+        sqlx::query("INSERT INTO agent_memberships VALUES('appointed_c','agent_c',?)")
+            .bind(f.codec.seal(&appointed).unwrap())
+            .execute(&agent_c)
+            .await
+            .unwrap();
+        let repo = Repository::new(
+            f.root.path(),
+            &f.app,
+            &agent_c,
+            "agent_c",
+            "admin",
+            &f.codec,
+        );
+        // A missing owner blocks.
+        let missing = repo.live_access("member_c", "agent_c").await.unwrap();
+        assert_eq!(
+            missing.blocked,
+            Some(crate::authority::AccessBlock::OwnerNotActive)
+        );
+        assert!(!missing.admitted());
+        for (status, served) in [
+            ("active", true),
+            ("pending", true),
+            ("suspended", false),
+            ("disabled", false),
+            ("active", true),
+        ] {
+            put("owner_c", status).await;
+            let access = repo.live_access("member_c", "agent_c").await.unwrap();
+            assert_eq!(access.admitted(), served, "owner {status}");
+            assert_eq!(access.blocked.is_none(), served, "owner {status}");
+            // The authority every "can_manage || admitted()" gate reads: an appointed agent
+            // administrator and a member lose it with the owner; an installation administrator
+            // who is neither owner nor operator never had it.
+            let appointed = repo
+                .agent_authority("appointed_c", "agent_c")
+                .await
+                .unwrap();
+            assert_eq!(appointed["can_manage"], served, "appointed, owner {status}");
+            assert_eq!(appointed["can_use"], served, "appointed, owner {status}");
+            let member = repo.agent_authority("member_c", "agent_c").await.unwrap();
+            assert_eq!(member["can_manage"], false);
+            assert_eq!(member["can_use"], served, "member, owner {status}");
+            let installation = repo.agent_authority("admin", "agent_c").await.unwrap();
+            assert_eq!(installation["can_manage"], false);
+            assert_eq!(installation["blocked"], !served);
+            if !served {
+                assert_eq!(access.relationship, Relationship::Revoked);
+                assert!(!access.agent_enabled && !access.agent_administrator);
+                assert_eq!(access.agent_limits.runs_at_once, Some(0));
+                assert!(access.owner_tiers.is_empty() && !access.saved_approvals.enabled);
+                // Readers that skip admitted() still get nothing: no level, no owner totals.
+                assert_eq!(access.capability_level.id, "refused");
+                assert_eq!(access.capability_level.runs_at_once, Some(0));
+                assert_eq!(access.owner_totals().runs_at_once, Some(0));
+            }
+        }
+    }
+
     #[tokio::test]
     async fn sqlite_membership_revocation_is_live_fenced_and_rolls_back_with_its_audit() {
         let f = Fixture::new().await;

@@ -106,6 +106,14 @@ pub enum Refusal {
     Passing,
 }
 
+/// Why an access is refused whatever the caller's own rights (`LiveAccess::blocked`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum AccessBlock {
+    /// The agent's owner account is suspended, disabled or gone: its agents serve nobody else
+    /// (#432). A pending owner does not block.
+    OwnerNotActive,
+}
+
 #[derive(Clone, Debug)]
 pub struct LiveAccess {
     pub principal: Principal,
@@ -142,6 +150,9 @@ pub struct LiveAccess {
     pub agent_limits: AgentLimits,
     /// Why this access is refused (`None` while admitted), from records already read here.
     pub refusal: Option<Refusal>,
+    /// Set when the access is refused whatever the caller's own rights ([`AccessBlock`]);
+    /// every other field then holds its most restrictive value.
+    pub blocked: Option<AccessBlock>,
     tool_permissions: Value,
     ability_permissions: Value,
     tool_callers: Value,
@@ -174,7 +185,8 @@ impl LiveAccess {
             self.agent_limits,
             self.tool_permissions,
             self.ability_permissions,
-            self.tool_callers
+            self.tool_callers,
+            self.blocked
         ])
     }
 
@@ -182,6 +194,39 @@ impl LiveAccess {
         self.principal.status == AccountStatus::Active
             && self.relationship != Relationship::Revoked
             && self.agent_enabled
+            && self.blocked.is_none()
+    }
+
+    /// This access refused for `block`: Revoked, agent off, no administrator rights, no owner
+    /// tier or models, no people or runs, no saved approvals, a capability level with every
+    /// ability, tool and skill off and zero turns and runs ([`CapabilityLevel::refused`]), zero
+    /// owner totals ([`Self::owner_totals`]) and no permissions. Readers that use a field
+    /// without asking [`Self::admitted`] still get nothing. Callers see an ordinary refusal,
+    /// never the reason.
+    #[must_use]
+    pub fn refused(mut self, block: AccessBlock) -> Self {
+        self.blocked = Some(block);
+        // A blocked owner can become active again, so a waiting run keeps its place until the
+        // refused-run expiry (#440) unless the caller's own refusal already lasts.
+        self.refusal.get_or_insert(Refusal::Passing);
+        self.relationship = Relationship::Revoked;
+        self.agent_enabled = false;
+        self.agent_administrator = false;
+        self.owner_tier = None;
+        self.owner_tiers = Vec::new();
+        self.owner_catalog_models = false;
+        self.agent_limits = AgentLimits {
+            users: Some(0),
+            users_at_once: Some(0),
+            runs_at_once: Some(0),
+        };
+        self.saved_approvals.enabled = false;
+        self.saved_approvals.agent_wide = false;
+        self.capability_level = crate::capabilities::CapabilityLevel::refused();
+        self.tool_permissions = Value::Null;
+        self.ability_permissions = Value::Null;
+        self.tool_callers = Value::Null;
+        self
     }
 
     /// Whether a run on this agent may use `model` through a connection `model_owner` owns.
@@ -211,6 +256,9 @@ impl LiveAccess {
     /// The owner's limits shared across all their agents that apply to this caller: none for
     /// an administrator caller or on an administrator's agents (unlimited).
     pub fn owner_totals(&self) -> crate::OwnerLimits {
+        if self.blocked.is_some() {
+            return crate::OwnerLimits::refused();
+        }
         match &self.owner_tier {
             _ if self.principal.administrator() => crate::OwnerLimits::default(),
             Some(tier) if self.owner_tier_id != crate::ADMINISTRATOR_TIER => tier.owner_limits,
@@ -598,6 +646,10 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         // The owner's tier comes first: it decides whether visitors are let in. A missing
         // owner account leaves no tier, so no ability, model or visitor works.
+        // #432: the owner account read here also decides whether the agent serves anybody else:
+        // a suspended, disabled or missing owner blocks every other caller. A read error stays
+        // an error (the request fails; it is not a refusal), and a pending owner does not block.
+        let mut owner_block = None;
         let (owner_tier_id, owner_catalog_value) = if owner == principal.user_id {
             (
                 principal.tier_id.clone(),
@@ -605,11 +657,15 @@ impl<C: RecordCodec> Repository<'_, C> {
             )
         } else {
             match self.account_by_id(&owner).await? {
-                Some(account) => (
-                    Principal::from_account(&account)?.tier_id,
-                    account["catalog_models"].as_bool(),
-                ),
-                None => (String::new(), None),
+                Some(account) => {
+                    let owner_principal = Principal::from_account(&account)?;
+                    owner_block = self::owner_block(Some(&owner_principal));
+                    (owner_principal.tier_id, account["catalog_models"].as_bool())
+                }
+                None => {
+                    owner_block = self::owner_block(None);
+                    (String::new(), None)
+                }
             }
         };
         let (owner_tiers, owner_tier) = if owner_tier_id.is_empty() {
@@ -790,7 +846,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 agent_archived,
             )
         });
-        Ok(LiveAccess {
+        let access = LiveAccess {
             principal,
             tier,
             agent_id: agent_id.to_owned(),
@@ -809,10 +865,35 @@ impl<C: RecordCodec> Repository<'_, C> {
             saved_approvals,
             agent_limits,
             refusal,
+            blocked: None,
             tool_permissions,
             ability_permissions,
             tool_callers,
+        };
+        Ok(match owner_block {
+            Some(block) => access.refused(block),
+            None => access,
         })
+    }
+}
+
+/// The one rule for whether an agent whose owner account is `owner` (None: gone) serves
+/// anybody else (#432; Roadmap 5's owner scope adds its own block beside it): a suspended,
+/// disabled or missing owner blocks; an active or new (pending) one does not. Callers read the
+/// owner account themselves (`live_access` already has it; `Repository::owner_block` reads it),
+/// and a read error stays an error, never a block.
+pub fn owner_block(owner: Option<&Principal>) -> Option<AccessBlock> {
+    match owner {
+        None => Some(AccessBlock::OwnerNotActive),
+        Some(owner)
+            if matches!(
+                owner.status,
+                AccountStatus::Suspended | AccountStatus::Disabled
+            ) =>
+        {
+            Some(AccessBlock::OwnerNotActive)
+        }
+        Some(_) => None,
     }
 }
 

@@ -555,14 +555,29 @@ impl<C: RecordCodec> Repository<'_, C> {
             || membership
                 .as_ref()
                 .is_some_and(|v| v["agent_administrator"] == true && v["relationship"] == "member");
+        // #432: a restricted or missing owner takes the agent from everybody else, appointed
+        // agent administrators included (one owner account read, only for a caller who is not
+        // the owner; the owner's own status already decides through `principal`).
+        let blocked = owner != user && self.owner_block(&owner).await?.is_some();
         Ok(
             json!({"agent_id":agent,"owner_id":owner,"relationship":relationship,
             "revision":membership.as_ref().and_then(|v|v["revision"].as_u64()).unwrap_or(0),
             "agent_operator":operator,"agent_administrator":operator,
             "installation_administrator":principal.administrator(),
-            "can_manage":principal.active() && operator,
-            "can_use":principal.active() && relationship!=Relationship::Revoked}),
+            "blocked":blocked,
+            "can_manage":principal.active() && operator && !blocked,
+            "can_use":principal.active() && relationship!=Relationship::Revoked && !blocked}),
         )
+    }
+    /// Whether `owner`'s agents are refused to everyone else ([`crate::authority::owner_block`]),
+    /// reading the owner account; a read error stays an error.
+    pub async fn owner_block(&self, owner: &str) -> Result<Option<crate::authority::AccessBlock>> {
+        let principal = self
+            .account_by_id(owner)
+            .await?
+            .map(|account| Principal::from_account(&account))
+            .transpose()?;
+        Ok(crate::authority::owner_block(principal.as_ref()))
     }
     pub async fn agent_memberships(&self, agent: &str) -> Result<Vec<Value>> {
         self.for_agent(agent).await?;

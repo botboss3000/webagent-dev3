@@ -2349,3 +2349,319 @@ async fn recovery_keeps_a_passing_refused_run_queued_until_the_expiry() {
     assert_eq!(resumed["status"], "queued", "{resumed}");
     assert!(resumed["error"].is_null(), "{resumed}");
 }
+
+/// #432: a member's run on an agent owned by an ordinary account is claimed when the owner is
+/// suspended; taking it up again is refused before any step, so nothing reaches the model.
+#[tokio::test]
+async fn a_suspended_owner_refuses_a_members_claimed_run() {
+    use webagent_access_host_storage::AccessRepositoryStore;
+    use webagent_accounts_host::AccountsStore;
+    let (_root, app) = fixture().await;
+    let account = |name: &'static str| {
+        let app = app.clone();
+        async move {
+            let id = app
+                .store
+                .create_user_account(name, "fixture-only-password-hash")
+                .await
+                .unwrap()["user_id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            app.store
+                .update_account_access(&id, 1, crate::access::AccountStatus::Active, "free")
+                .await
+                .unwrap();
+            id
+        }
+    };
+    let owner = account("unavailable_owner").await;
+    // A Plus owner (a Plus tier with no model policy, as the billing tests add): their plan
+    // includes the catalog model the fixture serves.
+    {
+        use webagent_access_host_storage::AccessPolicyStore;
+        app.store
+            .save_entitlement_tier(
+                crate::access::Tier {
+                    id: "plus".into(),
+                    revision: 0,
+                    model_policy: None,
+                    max_sessions: 100,
+                    max_active_runs: 9,
+                    daily_turns: None,
+                    owner_limits: Default::default(),
+                },
+                0,
+            )
+            .await
+            .unwrap();
+    }
+    let revision = app.store.account_by_id(&owner).await.unwrap().unwrap()["access_revision"]
+        .as_u64()
+        .unwrap();
+    app.store
+        .update_account_access(
+            &owner,
+            revision,
+            crate::access::AccountStatus::Active,
+            "plus",
+        )
+        .await
+        .unwrap();
+    let member = account("unavailable_member").await;
+    let Json(created) = crate::agents_api::create_agent(
+        State(app.clone()),
+        axum::Extension(json!({"_user_id":owner})),
+        Json(crate::agents_api::NewAgent {
+            client_request_id: "unavailable-agent-request".into(),
+            name: "Unavailable agent".into(),
+            description: None,
+        }),
+    )
+    .await
+    .unwrap();
+    let agent = created["id"].as_str().unwrap().to_owned();
+    app.store
+        .assign_agent_membership(
+            &owner,
+            &member,
+            &agent,
+            crate::access::Relationship::Member,
+            true,
+            0,
+        )
+        .await
+        .unwrap();
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(&member).await.unwrap();
+    let Json(session) = create_session(
+        State(caller.clone()),
+        Json(json!({"client_request_id":uuid(),"agent_id":agent})),
+    )
+    .await
+    .unwrap();
+    let sid = session["id"].as_str().unwrap().to_owned();
+    // The owner's new agent has no model of its own in the fixture, so message admission would
+    // refuse it ("can't reply"). The run is queued on the default agent, where the member is
+    // appointed, and then moved to this agent's chat: the access checks under test read the
+    // run's own agent and chat.
+    app.store
+        .assign_agent_membership(
+            "admin",
+            &member,
+            "shared_default",
+            crate::access::Relationship::Member,
+            true,
+            0,
+        )
+        .await
+        .unwrap();
+    let Json(carrier) = create_session(
+        State(caller.clone()),
+        Json(json!({"client_request_id":uuid(),"agent_id":"shared_default"})),
+    )
+    .await
+    .unwrap();
+    let id = queued(&caller, carrier["id"].as_str().unwrap()).await;
+    // Claimed where it was queued (the run's reservation names that chat), then moved.
+    running(&caller, &id, "owner-block").await;
+    let mut moved = caller.run(&id).await.unwrap();
+    moved["agent_id"] = json!(agent);
+    moved["session_id"] = json!(sid);
+    caller.save(&mut moved).await.unwrap();
+
+    // Control: while the owner is active, the member's access to this agent admits
+    // them, so the stop below comes from the suspension alone.
+    let active = app.store.live_access(&member, &agent).await.unwrap();
+    assert!(active.admitted() && active.blocked.is_none());
+    // Between steps: the owner's account is suspended.
+    let revision = app.store.account_by_id(&owner).await.unwrap().unwrap()["access_revision"]
+        .as_u64()
+        .unwrap();
+    app.store
+        .update_account_access(
+            &owner,
+            revision,
+            crate::access::AccountStatus::Suspended,
+            "plus",
+        )
+        .await
+        .unwrap();
+
+    // Taking the claimed run up again is refused before any step: execution resolves the chat
+    // first, and the blocked access admits nobody, so nothing reaches the model. (A run already
+    // inside its loop meets the same block at its next step check, which stops it with the
+    // plain notice; that check reads the same blocked access the dispatch test below drives.)
+    let refused = execute_run(
+        caller.clone(),
+        id.clone(),
+        "owner-block".into(),
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(refused.is_err());
+    let run = caller.run(&id).await.unwrap();
+    assert!(run["status"] != "completed", "{run}");
+    assert_eq!(run["calls"], json!([]), "{run}");
+}
+
+/// #432: a member's run is queued (not yet claimed) on an agent owned by an ordinary account
+/// when the owner is suspended; the loop's dispatch pass refuses to start it and ends it
+/// "stopped" with the plain "agent not available" notice (not "failed"), giving back its
+/// server run place and run slot.
+#[tokio::test]
+async fn a_suspended_owner_stops_a_members_queued_run_at_dispatch() {
+    use webagent_access_host_storage::AccessRepositoryStore;
+    use webagent_accounts_host::AccountsStore;
+    let (_root, app) = fixture().await;
+    let account = |name: &'static str| {
+        let app = app.clone();
+        async move {
+            let id = app
+                .store
+                .create_user_account(name, "fixture-only-password-hash")
+                .await
+                .unwrap()["user_id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            app.store
+                .update_account_access(&id, 1, crate::access::AccountStatus::Active, "free")
+                .await
+                .unwrap();
+            id
+        }
+    };
+    let owner = account("dispatch_owner").await;
+    // A Plus owner (a Plus tier with no model policy, as the billing tests add): their plan
+    // includes the catalog model the fixture serves.
+    {
+        use webagent_access_host_storage::AccessPolicyStore;
+        app.store
+            .save_entitlement_tier(
+                crate::access::Tier {
+                    id: "plus".into(),
+                    revision: 0,
+                    model_policy: None,
+                    max_sessions: 100,
+                    max_active_runs: 9,
+                    daily_turns: None,
+                    owner_limits: Default::default(),
+                },
+                0,
+            )
+            .await
+            .unwrap();
+    }
+    let revision = app.store.account_by_id(&owner).await.unwrap().unwrap()["access_revision"]
+        .as_u64()
+        .unwrap();
+    app.store
+        .update_account_access(
+            &owner,
+            revision,
+            crate::access::AccountStatus::Active,
+            "plus",
+        )
+        .await
+        .unwrap();
+    let member = account("dispatch_member").await;
+    let Json(created) = crate::agents_api::create_agent(
+        State(app.clone()),
+        axum::Extension(json!({"_user_id":owner})),
+        Json(crate::agents_api::NewAgent {
+            client_request_id: "dispatch-agent-request".into(),
+            name: "Dispatch agent".into(),
+            description: None,
+        }),
+    )
+    .await
+    .unwrap();
+    let agent = created["id"].as_str().unwrap().to_owned();
+    app.store
+        .assign_agent_membership(
+            &owner,
+            &member,
+            &agent,
+            crate::access::Relationship::Member,
+            true,
+            0,
+        )
+        .await
+        .unwrap();
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(&member).await.unwrap();
+    let Json(session) = create_session(
+        State(caller.clone()),
+        Json(json!({"client_request_id":uuid(),"agent_id":agent})),
+    )
+    .await
+    .unwrap();
+    let sid = session["id"].as_str().unwrap().to_owned();
+    // The owner's new agent has no model of its own in the fixture, so message admission would
+    // refuse it ("can't reply"). The run is queued on the default agent, where the member is
+    // appointed, and then moved to this agent's chat: the access checks under test read the
+    // run's own agent and chat.
+    app.store
+        .assign_agent_membership(
+            "admin",
+            &member,
+            "shared_default",
+            crate::access::Relationship::Member,
+            true,
+            0,
+        )
+        .await
+        .unwrap();
+    let Json(carrier) = create_session(
+        State(caller.clone()),
+        Json(json!({"client_request_id":uuid(),"agent_id":"shared_default"})),
+    )
+    .await
+    .unwrap();
+    let id = queued(&caller, carrier["id"].as_str().unwrap()).await;
+    let mut moved = caller.run(&id).await.unwrap();
+    moved["agent_id"] = json!(agent);
+    moved["session_id"] = json!(sid);
+    caller.save(&mut moved).await.unwrap();
+    // Control: while the owner is active, the member's access to this agent admits
+    // them, so the stop below comes from the suspension alone.
+    let active = app.store.live_access(&member, &agent).await.unwrap();
+    assert!(active.admitted() && active.blocked.is_none());
+    let revision = app.store.account_by_id(&owner).await.unwrap().unwrap()["access_revision"]
+        .as_u64()
+        .unwrap();
+    app.store
+        .update_account_access(
+            &owner,
+            revision,
+            crate::access::AccountStatus::Suspended,
+            "plus",
+        )
+        .await
+        .unwrap();
+
+    let slots = app.slots.available_permits();
+    let task = tokio::spawn(scheduler(app.clone()));
+    let started = std::time::Instant::now();
+    while status(&caller.run(&id).await.unwrap()) == "queued" {
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "the dispatch pass did not take the queued run"
+        );
+        crate::wake::notify(&app).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    app.stop.cancel();
+    task.await.unwrap();
+    let stopped = caller.run(&id).await.unwrap();
+    assert_eq!(stopped["status"], "stopped", "{stopped}");
+    assert_eq!(stopped["error"], "This agent is not available right now");
+    let places: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM running_runs WHERE run_id=?")
+        .bind(&id)
+        .fetch_one(&app.store.app_pool)
+        .await
+        .unwrap();
+    assert_eq!(places, 0);
+    assert_eq!(app.slots.available_permits(), slots);
+}

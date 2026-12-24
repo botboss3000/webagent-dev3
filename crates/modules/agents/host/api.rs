@@ -2418,6 +2418,65 @@ mod tests {
             .unwrap()
             .is_none());
     }
+    /// #432: an appointed agent administrator (member with agent_administrator) of an ordinary
+    /// owner's agent may manage it (identity GET) while the owner is active, is refused once the
+    /// owner is suspended, and may manage it again after the owner is reactivated.
+    #[tokio::test]
+    async fn an_appointed_administrator_cannot_manage_while_the_owner_is_suspended() {
+        let (_root, app) = fixture().await;
+        let owner = tenant_user(&app, "blocked-owner").await;
+        let manager = tenant_user(&app, "blocked-manager").await;
+        let Json(created) = create_agent(
+            State(app.clone()),
+            Extension(json!({"_user_id":owner})),
+            Json(NewAgent {
+                client_request_id: "blocked-agent".into(),
+                name: "Blocked agent".into(),
+                description: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let id = created["id"].as_str().unwrap().to_owned();
+        app.store
+            .assign_agent_membership(
+                &owner,
+                &manager,
+                &id,
+                crate::access::Relationship::Member,
+                true,
+                0,
+            )
+            .await
+            .unwrap();
+        let set_owner = |status: crate::access::AccountStatus| {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move {
+                let revision = app.store.account_by_id(&owner).await.unwrap().unwrap()
+                    ["access_revision"]
+                    .as_u64()
+                    .unwrap();
+                app.store
+                    .update_account_access(
+                        &owner,
+                        revision,
+                        status,
+                        app.store.full_user_tier().await,
+                    )
+                    .await
+                    .unwrap();
+            }
+        };
+        let caller = json!({"_user_id":manager});
+        assert!(identity(app.clone(), caller.clone(), id.clone())
+            .await
+            .is_ok());
+        set_owner(crate::access::AccountStatus::Suspended).await;
+        let refused = identity(app.clone(), caller.clone(), id.clone()).await;
+        assert_eq!(refused.err().map(|e| e.0), Some(StatusCode::FORBIDDEN));
+        set_owner(crate::access::AccountStatus::Active).await;
+        assert!(identity(app.clone(), caller, id).await.is_ok());
+    }
 }
 #[cfg(test)]
 mod manager_identity_tests {

@@ -3381,6 +3381,89 @@ mod tests {
             json!({"plan":"included","serves":true})
         );
     }
+
+    /// #432: a widget visitor of an agent owned by an ordinary account is served while the owner
+    /// is active, refused (credential check and issuing) once the owner is suspended, and served
+    /// again after the owner is reactivated.
+    #[tokio::test]
+    async fn a_suspended_owners_widget_refuses_its_visitors_until_reactivated() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store
+            .save_entitlement_tier(
+                crate::access::Tier {
+                    id: "plus".into(),
+                    revision: 0,
+                    model_policy: None,
+                    max_sessions: 100,
+                    max_active_runs: 25,
+                    daily_turns: None,
+                    owner_limits: crate::access::OwnerLimits {
+                        widgets: Some(Widgets::Yes),
+                        ..Default::default()
+                    },
+                },
+                0,
+            )
+            .await
+            .unwrap();
+        let owner = widget_member(&app, "suspend-owner").await;
+        let set_owner = |status: crate::access::AccountStatus| {
+            let (app, owner) = (app.clone(), owner.clone());
+            async move {
+                let revision = app.store.account_by_id(&owner).await.unwrap().unwrap()
+                    ["access_revision"]
+                    .as_u64()
+                    .unwrap();
+                app.store
+                    .update_account_access(&owner, revision, status, "plus")
+                    .await
+                    .unwrap();
+            }
+        };
+        set_owner(crate::access::AccountStatus::Active).await;
+        let Json(created) = crate::agents_api::create_agent(
+            State(app.clone()),
+            Extension(json!({"_user_id":owner})),
+            Json(crate::agents_api::NewAgent {
+                client_request_id: "suspend-agent-request".into(),
+                name: "Suspend agent".into(),
+                description: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let agent = created["id"].as_str().unwrap().to_owned();
+        let visitor = widget_member(&app, "suspend-visitor").await;
+        app.store
+            .set_agent_membership(&visitor, &agent, crate::access::Relationship::Caller, 0)
+            .await
+            .unwrap();
+        let owner_cookie = trial_sign_in(&app, &owner).await;
+        let (status, saved) = trial_call(
+            &app,
+            "PUT",
+            &format!("/api/v3/agents/{agent}/embed"),
+            ("cookie", &owner_cookie),
+            json!({"expected_revision":0,"config":{"enabled":true,
+                "allowed_origins":["https://example.com"]}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+
+        let me = trial_me(&app, &visitor, &agent).await;
+        assert_eq!(me.0, StatusCode::OK, "{}", me.1);
+        assert!(trial_issue(&app, &visitor, &agent).await.is_ok());
+
+        set_owner(crate::access::AccountStatus::Suspended).await;
+        let me = trial_me(&app, &visitor, &agent).await;
+        assert_ne!(me.0, StatusCode::OK, "{}", me.1);
+        assert!(trial_issue(&app, &visitor, &agent).await.is_err());
+
+        set_owner(crate::access::AccountStatus::Active).await;
+        let me = trial_me(&app, &visitor, &agent).await;
+        assert_eq!(me.0, StatusCode::OK, "{}", me.1);
+        assert!(trial_issue(&app, &visitor, &agent).await.is_ok());
+    }
 }
 
 #[cfg(test)]

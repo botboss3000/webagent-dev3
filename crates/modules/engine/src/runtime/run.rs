@@ -3065,8 +3065,14 @@ impl<
                 return Ok(std::ops::ControlFlow::Continue(None));
             }
             run["status"] = json!("stopped");
-            run["error"] =
-                json!("Access changed before tool dispatch: this account or agent lost access");
+            run["error"] = json!(if current
+                .as_ref()
+                .is_some_and(|current| current.blocked.is_some())
+            {
+                super::failure::AGENT_UNAVAILABLE
+            } else {
+                "Access changed before tool dispatch: this account or agent lost access"
+            });
             app.save(&mut run).await?;
             return Ok(std::ops::ControlFlow::Break(()));
         }
@@ -3607,6 +3613,9 @@ impl<
                 ),
                 _ => {}
             }
+            // #432: the agent's owner is restricted. The run stops with a plain notice that does
+            // not say why (docs/security-spec.md); it is not a failure.
+            let unavailable = matches!(&access, Ok(access) if access.blocked.is_some());
             // The model grant is checked with the access just read (`CallContext`).
             let checked = match access {
                 Ok(access) if access.admitted() => app
@@ -3620,7 +3629,11 @@ impl<
                 Ok(Some(access)) => access,
                 Ok(None) => {
                     run["status"] = json!("stopped");
-                    run["error"] = json!("Access changed; run stopped");
+                    run["error"] = json!(if unavailable {
+                        super::failure::AGENT_UNAVAILABLE
+                    } else {
+                        "Access changed; run stopped"
+                    });
                     app.save(&mut run).await?;
                     return Ok(());
                 }
@@ -5499,7 +5512,10 @@ impl<
                             json!({"error": "Access changed before model dispatch"}),
                         );
                         current["status"] = json!("stopped");
-                        current["error"] = json!("Access changed before model dispatch");
+                        current["error"] = json!(
+                            app.access_stop_text(&current, "Access changed before model dispatch")
+                                .await
+                        );
                         app.save(&mut current).await?;
                         drop(sender);
                         drop(dispatch_guard);
@@ -6300,7 +6316,10 @@ impl<
                     )
                     .await;
                     current["status"] = json!("stopped");
-                    current["error"] = json!("Access changed before model dispatch");
+                    current["error"] = json!(
+                        app.access_stop_text(&current, "Access changed before model dispatch")
+                            .await
+                    );
                     app.save(&mut current).await?;
                     drop(sender);
                     drop(dispatch_guard);
@@ -6526,7 +6545,10 @@ impl<
                 .await;
                 if !model_authorized {
                     run["status"] = json!("stopped");
-                    run["error"] = json!("Access changed during model call");
+                    run["error"] = json!(
+                        app.access_stop_text(&run, "Access changed during model call")
+                            .await
+                    );
                     app.save(&mut run).await?;
                     return Ok(());
                 }

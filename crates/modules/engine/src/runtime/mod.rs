@@ -426,6 +426,25 @@ impl<
         }
         Self::model_authorization(run, result)
     }
+    /// The stop text for `run` refused on access: [`failure::AGENT_UNAVAILABLE`] when its agent
+    /// is refused to everyone but its owner (#432), else `otherwise`. Read only on a stop path.
+    pub async fn access_stop_text(&self, run: &Value, otherwise: &'static str) -> &'static str {
+        let access = self
+            .chat
+            .live_access(
+                self.store.records(),
+                run["requester_user_id"]
+                    .as_str()
+                    .unwrap_or(self.store.current_user_id()),
+                run["session_id"].as_str().unwrap_or(""),
+                run["agent_id"].as_str().unwrap_or("shared_default"),
+            )
+            .await;
+        match access {
+            Ok(access) if access.blocked.is_some() => failure::AGENT_UNAVAILABLE,
+            _ => otherwise,
+        }
+    }
     /// `run_model_authorized` with the access the step already read (stream B4 `CallContext`)
     /// instead of a second `live_access`; the catalog, grants and roster are read as before.
     pub async fn run_model_authorized_with(

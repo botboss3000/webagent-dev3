@@ -1,9 +1,9 @@
 //! Browser-authenticated shared-session actions; each operation retains its actor.
+use super::*;
+use crate::shared_chat;
 use crate::store::participation::ParticipationStoreExt;
 use crate::store::shared_chat::SharedSessionAccessStoreExt;
 use crate::store::shared_chat::SharedSessionStoreExt;
-use super::*;
-use crate::shared_chat;
 use crate::store::StoreRootExt;
 use axum::Extension;
 use webagent_access_host_storage::AccessPolicyStore;
@@ -413,8 +413,8 @@ pub fn router() -> Router<App> {
 
 #[cfg(test)]
 mod tests {
-    use crate::store::shared_chat::SharedSessionAccessStoreExt;
     use super::*;
+    use crate::store::shared_chat::SharedSessionAccessStoreExt;
     use sqlx::Row;
     use tower::ServiceExt;
     async fn set_policy(app: &App, policy: shared_chat::SharedChatPolicy) {
@@ -893,6 +893,69 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(actors, vec!["requester", "admin", "admin", "admin"]);
+    }
+    #[tokio::test]
+    /// #432: when an agent's owner is restricted, a participant of one of its shared chats is
+    /// refused (the blocked access is never turned back into a caller), and served again once
+    /// the owner is reactivated.
+    async fn a_restricted_owners_shared_chat_refuses_its_participants() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let owner = active_user(&app, "restricted-owner").await;
+        let guest = active_user(&app, "restricted-participant").await;
+        let axum::Json(created) = crate::agents_api::create_agent(
+            crate::State(app.clone()),
+            axum::Extension(json!({"_user_id":owner})),
+            axum::Json(crate::agents_api::NewAgent {
+                client_request_id: "restricted-agent".into(),
+                name: "Restricted test agent".into(),
+                description: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let agent = created["id"].as_str().unwrap().to_owned();
+        let store = app.store.for_user(&owner).await.unwrap();
+        store
+            .put(
+                "session:restricted-chat",
+                &json!({"id":"restricted-chat","agent_id":agent}),
+            )
+            .await
+            .unwrap();
+        app.store
+            .register_shared_session(&owner, "restricted-chat", &agent)
+            .await
+            .unwrap();
+        app.store
+            .shared_join("restricted-chat", &guest)
+            .await
+            .unwrap();
+        let access = |status| {
+            let app = app.clone();
+            let (owner, guest, agent) = (owner.clone(), guest.clone(), agent.clone());
+            async move {
+                let revision = app.store.account_by_id(&owner).await.unwrap().unwrap()
+                    ["access_revision"]
+                    .as_u64()
+                    .unwrap();
+                app.store
+                    .update_account_access(&owner, revision, status, "free")
+                    .await
+                    .unwrap();
+                shared_chat::live_access(&app.store, &guest, "restricted-chat", &agent)
+                    .await
+                    .unwrap()
+            }
+        };
+        let before = access(crate::access::AccountStatus::Active).await;
+        assert!(before.blocked.is_none());
+        let refused = access(crate::access::AccountStatus::Suspended).await;
+        assert!(refused.blocked.is_some());
+        assert!(!refused.admitted());
+        assert_eq!(refused.relationship, crate::access::Relationship::Revoked);
+        let back = access(crate::access::AccountStatus::Active).await;
+        assert!(back.blocked.is_none());
+        assert_eq!(back.admitted(), before.admitted());
     }
     #[tokio::test]
     async fn participants_toggle_persist_retry_and_human_chat_while_observers_cannot() {
