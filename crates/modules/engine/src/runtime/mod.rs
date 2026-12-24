@@ -420,11 +420,22 @@ impl<
         self.native.selection(self.store.records()).await
     }
     pub async fn run_model_authorized(&self, run: &Value) -> bool {
+        self.run_model_grant(run).await.unwrap_or_else(|error| {
+            // An unreadable grant is logged as a refusal is.
+            Self::model_authorization(run, Err(error))
+        })
+    }
+    /// [`Self::run_model_authorized`], with an error when the grant could not be read
+    /// ([`access_unreadable`]), which is neither a grant nor a refusal (#605).
+    pub async fn run_model_grant(&self, run: &Value) -> Result<bool> {
         let mut result = self.run_candidate(run).await;
         if Self::read_again(&result) {
             result = self.run_candidate(run).await;
         }
-        Self::model_authorization(run, result)
+        match result {
+            Err(error) if access_unreadable(&error) => Err(error),
+            result => Ok(Self::model_authorization(run, result)),
+        }
     }
     /// The stop text for `run` refused on access: [`failure::AGENT_UNAVAILABLE`] when its agent
     /// is refused to everyone but its owner (#432), else `otherwise`. Read only on a stop path.
@@ -445,28 +456,13 @@ impl<
             _ => otherwise,
         }
     }
-    /// `run_model_authorized` with the access the step already read (stream B4 `CallContext`)
-    /// instead of a second `live_access`; the catalog, grants and roster are read as before.
-    pub async fn run_model_authorized_with(
-        &self,
-        run: &Value,
-        access: &webagent_access::authority::LiveAccess,
-    ) -> bool {
-        let session = run["session_id"].as_str().unwrap_or("");
-        let models = self.models_with(access, session);
-        let mut result = models.run_candidate(run).await;
-        if Self::read_again(&result) {
-            result = models.run_candidate(run).await;
-        }
-        Self::model_authorization(run, result)
-    }
     /// A busy database says nothing about access: it is read once more before refusing (#537).
     fn read_again<T>(result: &Result<T>) -> bool {
         matches!(result, Err(error) if webagent_storage::fault::busy(error))
     }
-    /// [`Self::run_model_authorized_with`], with an error when the grant could not be read
-    /// ([`access_unreadable`]), which is neither a grant nor a refusal.
-    async fn run_model_grant_with(
+    /// [`Self::run_model_grant`] with the access the step already read (stream B4 `CallContext`)
+    /// instead of a second `live_access`; the catalog, grants and roster are read as before.
+    pub async fn run_model_grant_with(
         &self,
         run: &Value,
         access: &webagent_access::authority::LiveAccess,
@@ -496,7 +492,7 @@ impl<
 }
 /// Whether an access check failed because the app's database could not be read (busy or
 /// failing), so it says nothing about access. A record that is not there is an answer.
-fn access_unreadable(error: &anyhow::Error) -> bool {
+pub(crate) fn access_unreadable(error: &anyhow::Error) -> bool {
     webagent_storage::fault::database(error)
         && !error.chain().any(|cause| {
             matches!(
@@ -504,6 +500,18 @@ fn access_unreadable(error: &anyhow::Error) -> bool {
                 Some(sqlx::Error::RowNotFound)
             )
         })
+}
+
+/// Access checks in a row, [`UNREAD_ACCESS_WAIT`] apart, that may be unreadable before the
+/// run or the tool call gives up.
+pub(crate) const UNREAD_ACCESS_TRIES: u32 = 5;
+pub(crate) const UNREAD_ACCESS_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Count one more unreadable access check of `run`. At the limit the run is stopped, unsaved,
+/// with the database text and the Resume button, and the answer is true.
+fn unread_access_stop(run: &mut Value, error: &anyhow::Error, tries: &mut u32) -> bool {
+    *tries += 1;
+    *tries >= UNREAD_ACCESS_TRIES && failure::database_stop(run, error, "stopped")
 }
 
 fn bounded_model_authorization_failure_stage(error: &anyhow::Error) -> &'static str {

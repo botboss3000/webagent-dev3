@@ -366,7 +366,7 @@ impl<
         prompt: &str,
         cancel: &CancellationToken,
     ) -> Result<Value> {
-        if !app.run_model_authorized(&model.run).await {
+        if !app.run_model_grant(&model.run).await? {
             return Err(anyhow!("Access changed before model dispatch"));
         }
         let config = fold.config;

@@ -3012,6 +3012,7 @@ impl<
         if run["pending"]["digest"] != digest(&args) {
             return Err(anyhow!("Tool argument digest mismatch"));
         }
+        let requested = run["pending"].clone();
         run["pending"]["failure"] = Value::Null;
         run["pending"]["state"] = json!("executing");
         // The worker job id of this dispatch, saved with it: a loop restart that cuts the
@@ -3029,16 +3030,28 @@ impl<
                 run["session_id"].as_str().unwrap_or(""),
                 &agent_id,
             )
-            .await
-            .ok();
+            .await;
         // Statement reduction S2 section 7: the grant takes the access just read (one read for
         // this admission instead of two); another caller, session or agent is read live.
-        let admitted = match current.as_ref() {
-            Some(current) if current.admitted() => {
-                app.run_model_authorized_with(&run, current).await
-            }
-            _ => false,
+        let checked = match &current {
+            Ok(current) if current.admitted() => app.run_model_grant_with(&run, current).await,
+            Err(error) if super::access_unreadable(error) => Err(anyhow!("{error:#}")),
+            _ => Ok(false),
         };
+        // An unreadable answer is no refusal (#605): the call goes back as it was, its approval
+        // and its id (the action ledger knows it) kept, and the step starts again with its own
+        // check, which counts the tries.
+        let Ok(admitted) = checked else {
+            run["pending"] = requested;
+            app.save(&mut run).await?;
+            drop(_guard);
+            tokio::select! {
+                () = cancel.cancelled() => {}
+                () = tokio::time::sleep(super::UNREAD_ACCESS_WAIT) => {}
+            }
+            return Ok(std::ops::ControlFlow::Continue(None));
+        };
+        let current = current.ok();
         // Shadow (P2): an unreadable access record is no evidence, so only a read one counts.
         if current.is_some() {
             app.shadow_check_at(
@@ -3464,6 +3477,8 @@ impl<
         let mut restarts = 0u32;
         // Access checks in a row that could not be read.
         let mut unread_access = 0u32;
+        // The same for the check right before a model or summary call.
+        let mut unread_dispatch = 0u32;
         loop {
             // Reload validated declarations and bodies each step, before the gate (a file
             // read the gate never covered). A rejected source pauses accepted work; it cannot
@@ -3639,17 +3654,14 @@ impl<
                 }
                 // An unreadable answer is no refusal: nothing runs, and the step starts again.
                 Err(error) => {
-                    unread_access += 1;
-                    if unread_access >= UNREAD_ACCESS_TRIES {
-                        // `stopped` offers the Resume button.
-                        super::failure::database_stop(&mut run, &error, "stopped");
+                    if super::unread_access_stop(&mut run, &error, &mut unread_access) {
                         app.save(&mut run).await?;
                         return Ok(());
                     }
                     drop(guard.take());
                     tokio::select! {
                         () = cancel.cancelled() => {}
-                        () = tokio::time::sleep(Duration::from_secs(2)) => {}
+                        () = tokio::time::sleep(super::UNREAD_ACCESS_WAIT) => {}
                     }
                     continue;
                 }
@@ -5502,10 +5514,39 @@ impl<
                         let _ = drain.await;
                         return Ok(());
                     }
-                    if !app
-                        .run_model_authorized(&role_dispatch_run(&current, ModelRole::Compaction)?)
+                    let granted = match app
+                        .run_model_grant(&role_dispatch_run(&current, ModelRole::Compaction)?)
                         .await
                     {
+                        Ok(granted) => granted,
+                        // An unreadable answer is no refusal (#605): the step starts again.
+                        Err(error) => {
+                            let stop = super::unread_access_stop(
+                                &mut current,
+                                &error,
+                                &mut unread_dispatch,
+                            );
+                            compaction_result(
+                                &mut current,
+                                &compaction_step,
+                                json!({"error": "Access could not be checked before model dispatch"}),
+                            );
+                            app.save(&mut current).await?;
+                            drop(sender);
+                            drop(dispatch_guard);
+                            let _ = drain.await;
+                            if stop {
+                                return Ok(());
+                            }
+                            tokio::select! {
+                                () = cancel.cancelled() => {}
+                                () = tokio::time::sleep(super::UNREAD_ACCESS_WAIT) => {}
+                            }
+                            continue;
+                        }
+                    };
+                    unread_dispatch = 0;
+                    if !granted {
                         compaction_result(
                             &mut current,
                             &compaction_step,
@@ -5615,15 +5656,43 @@ impl<
                     };
                     drop(completion);
                     let _ = drain.await;
-                    let _guard = app.step_hold(&id).await;
-                    let mut run = app.run(&id).await?;
-                    if run["generation"] != generation || status(&run) != "running" {
-                        return Ok(());
-                    }
-                    if !app
-                        .run_model_authorized(&role_dispatch_run(&run, ModelRole::Compaction)?)
-                        .await
-                    {
+                    // An unreadable answer is no refusal (#605): the summary is kept and the
+                    // check repeated without the lock.
+                    let mut unread_return = 0u32;
+                    let (_guard, mut run, granted) = loop {
+                        let guard = app.step_hold(&id).await;
+                        let mut run = app.run(&id).await?;
+                        if run["generation"] != generation || status(&run) != "running" {
+                            return Ok(());
+                        }
+                        let error = match app
+                            .run_model_grant(&role_dispatch_run(&run, ModelRole::Compaction)?)
+                            .await
+                        {
+                            Ok(granted) => break (guard, run, granted),
+                            Err(error) => error,
+                        };
+                        if cancel.is_cancelled()
+                            && Self::preserve_restart_interruption(&app, &mut run).await?
+                        {
+                            return Ok(());
+                        }
+                        if super::unread_access_stop(&mut run, &error, &mut unread_return) {
+                            compaction_result(
+                                &mut run,
+                                &compaction_step,
+                                json!({"error": "Access could not be checked after the context summary"}),
+                            );
+                            app.save(&mut run).await?;
+                            return Ok(());
+                        }
+                        drop(guard);
+                        tokio::select! {
+                            () = cancel.cancelled() => {}
+                            () = tokio::time::sleep(super::UNREAD_ACCESS_WAIT) => {}
+                        }
+                    };
+                    if !granted {
                         compaction_result(
                             &mut run,
                             &compaction_step,
@@ -6305,7 +6374,29 @@ impl<
                 }
                 // The full recomputation below decides; the shadow only records what it found.
                 let mut observed = super::revision_shadow::Observed::default();
-                let model_authorized = app.run_model_authorized(&current).await;
+                let model_authorized = match app.run_model_grant(&current).await {
+                    Ok(authorized) => authorized,
+                    // An unreadable answer is no refusal (#605): the step starts again.
+                    Err(error) => {
+                        let stop =
+                            super::unread_access_stop(&mut current, &error, &mut unread_dispatch);
+                        if stop {
+                            app.save(&mut current).await?;
+                        }
+                        drop(sender);
+                        drop(dispatch_guard);
+                        let _ = collector.await;
+                        if stop {
+                            return Ok(());
+                        }
+                        tokio::select! {
+                            () = cancel.cancelled() => {}
+                            () = tokio::time::sleep(super::UNREAD_ACCESS_WAIT) => {}
+                        }
+                        continue;
+                    }
+                };
+                unread_dispatch = 0;
                 observed.model_authorized = Some(model_authorized);
                 if !model_authorized {
                     app.shadow_check_at(
@@ -6509,8 +6600,34 @@ impl<
                     }
                     Err(_) => EarlyFlag::default(),
                 };
-                let _guard = app.step_hold(&id).await;
-                let mut run = app.run(&id).await?;
+                // An unreadable access answer is no refusal (#605): the reply is kept and the
+                // check repeated without the lock.
+                let mut unread_return = 0u32;
+                let (_guard, mut run, model_authorized) = loop {
+                    let guard = app.step_hold(&id).await;
+                    let mut run = app.run(&id).await?;
+                    if run["generation"] != generation || status(&run) != "running" {
+                        break (guard, run, false);
+                    }
+                    let error = match app.run_model_grant(&run).await {
+                        Ok(authorized) => break (guard, run, authorized),
+                        Err(error) => error,
+                    };
+                    if cancel.is_cancelled()
+                        && Self::preserve_restart_interruption(&app, &mut run).await?
+                    {
+                        return Ok(());
+                    }
+                    if super::unread_access_stop(&mut run, &error, &mut unread_return) {
+                        app.save(&mut run).await?;
+                        return Ok(());
+                    }
+                    drop(guard);
+                    tokio::select! {
+                        () = cancel.cancelled() => {}
+                        () = tokio::time::sleep(super::UNREAD_ACCESS_WAIT) => {}
+                    }
+                };
                 if run["generation"] != generation || status(&run) != "running" {
                     if cancel.is_cancelled() && run["stopped_by"] == "user" {
                         let mut text = written;
@@ -6531,7 +6648,6 @@ impl<
                 }
                 // The status answers were used, whatever becomes of this reply.
                 Self::record_status_calls(&mut run, &early.served);
-                let model_authorized = app.run_model_authorized(&run).await;
                 // Shadow (P3): the grant against the step's revision answer; never decides.
                 app.shadow_check_at(
                     super::revision_shadow::Kind::ModelReturn,
@@ -7144,9 +7260,6 @@ struct StatusCall {
     model: String,
     connection_owner_id: String,
 }
-
-/// Access checks in a row, two seconds apart, that may be unreadable before the run stops.
-const UNREAD_ACCESS_TRIES: u32 = 5;
 
 /// How long the whole turn-end flag check may take. Shorter in tests, which wait for it.
 const EARLY_FLAG_DEADLINE: Duration = Duration::from_secs(if cfg!(feature = "test-support") {

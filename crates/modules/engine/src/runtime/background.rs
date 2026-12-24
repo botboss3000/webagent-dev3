@@ -159,7 +159,7 @@ impl<
                 status(&origin),
                 "running" | "waiting_approval" | "waiting_external" | "queued" | "completed"
             ) || task["status"] == "running" && retained_pause(&origin))
-            || !app.run_model_authorized(&origin).await
+            || !app.run_model_grant(&origin).await?
         {
             return Ok(false);
         }
@@ -644,7 +644,12 @@ impl<
             {
                 continue;
             }
-            let result = if app.background_permitted(&task).await.unwrap_or(false) {
+            let permitted = match app.background_permitted(&task).await {
+                // An unreadable answer is no refusal (#605): the result waits for a later step.
+                Err(error) if super::access_unreadable(&error) => continue,
+                permitted => permitted.unwrap_or(false),
+            };
+            let result = if permitted {
                 task["result"].clone()
             } else {
                 json!({"status":"denied","output":"Background result withheld: current authority unavailable"})
@@ -901,7 +906,14 @@ impl<
                                     let worker_app = user.clone();
                                     let task = tasks[index].clone();
                                     workers.spawn(async move {
-                                        if let Err(_) = worker_app.background_run_task(task).await {
+                                        if let Err(error) = worker_app.background_run_task(task).await {
+                                            // The end of this worker starts the next pass.
+                                            if super::access_unreadable(&error) {
+                                                tokio::select! {
+                                                    () = worker_app.stop.cancelled() => {}
+                                                    () = tokio::time::sleep(super::UNREAD_ACCESS_WAIT) => {}
+                                                }
+                                            }
                                             tracing::warn!("Background read deferred");
                                         }
                                         id
@@ -985,9 +997,12 @@ impl<
             scoped.chat_actor = origin["requester_user_id"].as_str().map(str::to_owned);
             let app = &scoped;
             let revision = task["revision"].as_u64().unwrap_or(0);
-            if !crate::send_future(app.background_permitted(&task))
-                .await
-                .unwrap_or(false)
+            let permitted = match crate::send_future(app.background_permitted(&task)).await {
+                // An unreadable answer is no refusal (#605): the task stays for the next pass.
+                Err(error) if super::access_unreadable(&error) => return Err(error),
+                permitted => permitted.unwrap_or(false),
+            };
+            if !permitted
                 || !(matches!(
                     status(&origin),
                     "running" | "queued" | "waiting_approval" | "waiting_external"
@@ -1019,13 +1034,26 @@ impl<
                 cancel.clone(),
             ));
             tokio::pin!(operation);
+            // Since when the running call's access could not be read (#605).
+            let mut unread_since = None::<std::time::Instant>;
             let result = loop {
                 tokio::select! {
                     result=&mut operation=>break result,
                     _=tokio::time::sleep(Duration::from_millis(100))=>{
-                        let current=crate::send_future(app.store.background_get(&id)).await.ok().flatten();
+                        let checked=match crate::send_future(app.store.background_get(&id)).await {
+                            Ok(current)=>crate::send_future(app.background_dispatch_authorized(&sid,&rid,&claim_id,&id,task["name"].as_str().unwrap(),&task["arguments"])).await.map(|allowed|(current,allowed)),
+                            Err(error)=>Err(error),
+                        };
+                        // An unreadable answer ends the call only once it lasts; the lease is not
+                        // renewed meanwhile.
+                        if matches!(&checked,Err(error) if super::access_unreadable(error))
+                            && unread_since.get_or_insert_with(std::time::Instant::now).elapsed()<super::UNREAD_ACCESS_WAIT*super::UNREAD_ACCESS_TRIES {
+                            continue;
+                        }
+                        let (current,allowed)=checked.unwrap_or_default();
+                        unread_since=None;
                         let Some(current)=current else {cancel.cancel();break Err(anyhow!("Task disappeared"));};
-                        if crate::send_future(app.background_dispatch_authorized(&sid,&rid,&claim_id,&id,task["name"].as_str().unwrap(),&task["arguments"])).await.ok()!=Some(Some(true))
+                        if allowed!=Some(true)
                             || current["revision"].as_u64()!=Some(current_revision) {
                             cancel.cancel();break Err(anyhow!("Background authority expired"));
                         }

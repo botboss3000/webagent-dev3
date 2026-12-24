@@ -132,7 +132,7 @@ impl<
             .chat
             .participation_allows_run(app.store.records(), &run)
             .await?
-            || !app.run_model_authorized(&run).await
+            || !app.run_model_grant(&run).await?
         {
             run["status"] = json!("stopped");
             run["component_pause"] = Value::Null;

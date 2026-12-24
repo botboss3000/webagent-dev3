@@ -402,6 +402,10 @@ const THEN_RELEASE_REFUSED: &str = "then_release refused: the broker may release
     where a finish would run without asking for approval (Auto mode, deployment allowed). Send \
     the check without then_release, then finish when it passes.";
 
+/// Why a build call waits for the revoke of this chat's earlier jobs.
+const REVOKE_OWED: &str = "Not sent: this chat's build permission was withdrawn earlier and the \
+    build service has not confirmed yet that the jobs it covered are stopped. Try again in a minute.";
+
 /// A broker request admitted under the call's current authority.
 async fn broker_call(
     host: &dyn AdministrationHost,
@@ -415,6 +419,12 @@ async fn broker_call(
     let authority = authority_for(name, args);
     let fingerprint = host.admit(sid, run_id, authority, args).await?;
     if renews(name, action) {
+        if !crate::watch::settled(host, sid).await? {
+            return Ok(
+                json!({"status":"error","error_kind":"not_started","no_effect":true,
+                "output":REVOKE_OWED}),
+            );
+        }
         register_renewal(host, sid, run_id, authority, &fingerprint).await?;
     }
     let mut forwarded = args.clone();

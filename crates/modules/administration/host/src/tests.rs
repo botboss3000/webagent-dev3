@@ -627,6 +627,98 @@ async fn renewal_skips_a_job_whose_authority_lookup_is_unavailable() {
     assert!(lease > webagent_host_core::now() + crate::LEASE_SECONDS - 10);
 }
 
+fn revokes(host: &Fake) -> usize {
+    let sent = host.sent();
+    let revokes = sent
+        .iter()
+        .filter(|s| s.name == "administrator_host_revoke");
+    revokes.count()
+}
+
+async fn renewal_left(host: &Fake) -> Option<Value> {
+    let key = format!("administrator_host:{SID}");
+    host.store.get(&key).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_revoke_the_broker_did_not_confirm_is_repeated_and_never_becomes_a_lease() {
+    // #548: the record was deleted whatever the broker answered, so a revoke during a broker
+    // restart was lost and the queued release still ran.
+    let dir = root();
+    let mut host = Fake::new(dir.path()).await;
+    host.store
+        .put(&format!("administrator_host:{SID}"), &renewal_record())
+        .await
+        .unwrap();
+    host.refuse = Some("revoked");
+    host.broker_reply = |_, _| json!({"status":"error","output":"restarting"});
+    watch::renew_jobs_at(&host, 1000).await.unwrap();
+    assert_eq!(revokes(&host), 1);
+    assert!(renewal_left(&host).await.is_some());
+    // The app restarts and the permission is back: the owed revoke goes on, nothing is leased.
+    drop(host);
+    let mut host = Fake::new(dir.path()).await;
+    host.broker_reply = |_, _| json!({"status":"error","output":"restarting"});
+    watch::renew_jobs_at(&host, 1003).await.unwrap();
+    assert_eq!(revokes(&host), 0, "not due yet");
+    watch::renew_jobs_at(&host, 1005).await.unwrap();
+    assert_eq!(watch::session_jobs(&host, SID).await.unwrap(), 0);
+    host.broker_reply = |_, _| json!({"status":"success","output":{"updated":1}});
+    watch::renew_jobs_at(&host, 1015).await.unwrap();
+    assert_eq!(revokes(&host), 2);
+    assert_eq!(host.sent().len(), 2, "no lease was sent");
+    let reason = host.sent()[1].trusted.as_ref().unwrap()["revoke_reason"].clone();
+    assert_eq!(reason, "revoked: build access refused");
+    assert!(renewal_left(&host).await.is_none(), "confirmed: dropped");
+}
+
+#[tokio::test]
+async fn an_unconfirmed_revoke_is_given_up_after_a_day() {
+    let dir = root();
+    let mut host = Fake::new(dir.path()).await;
+    let mut record = renewal_record();
+    webagent_administration::renewal::withdraw(&mut record, "revoked: test", 1000);
+    host.store
+        .put(&format!("administrator_host:{SID}"), &record)
+        .await
+        .unwrap();
+    host.broker_reply = |_, _| json!({"status":"error","output":"restarting"});
+    let day = webagent_administration::renewal::REVOKE_FOR_SECONDS;
+    watch::renew_jobs_at(&host, 1000 + day - 1).await.unwrap();
+    assert!(renewal_left(&host).await.is_some());
+    watch::renew_jobs_at(&host, 1000 + day + 60).await.unwrap();
+    assert!(renewal_left(&host).await.is_none());
+}
+
+#[tokio::test]
+async fn a_new_build_call_first_settles_an_owed_revoke() {
+    let dir = root();
+    let mut host = Fake::new(dir.path()).await;
+    let mut record = renewal_record();
+    webagent_administration::renewal::withdraw(
+        &mut record,
+        "revoked: test",
+        webagent_host_core::now(),
+    );
+    host.store
+        .put(&format!("administrator_host:{SID}"), &record)
+        .await
+        .unwrap();
+    let finish = json!({"action":"finish","task_id":"task-0001"});
+    host.broker_reply = |_, _| json!({"status":"error","output":"restarting"});
+    let refused = call(&host, "build_work", finish.clone()).await.unwrap();
+    assert_eq!(refused["error_kind"], "not_started");
+    assert_eq!(revokes(&host), 1);
+    assert_eq!(host.sent().len(), 1, "the finish was not sent");
+    let kept = renewal_left(&host).await.unwrap();
+    assert!(webagent_administration::renewal::withdrawn(&kept));
+    host.broker_reply = |_, _| json!({"status":"success","output":{"status":"success"}});
+    call(&host, "build_work", finish).await.unwrap();
+    assert_eq!(revokes(&host), 2, "the revoke goes before the new call");
+    let kept = renewal_left(&host).await.unwrap();
+    assert!(!webagent_administration::renewal::withdrawn(&kept));
+}
+
 /// Lease calls sent by `watch::renew_jobs_at` passes every 5 s from `from` to `to` seconds.
 async fn lease_times(host: &Fake, from: u64, to: u64) -> Vec<u64> {
     let mut times = Vec::new();

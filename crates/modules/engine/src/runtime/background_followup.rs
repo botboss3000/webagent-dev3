@@ -38,7 +38,12 @@ impl<
             return Ok(());
         }
         let mut task = task.clone();
-        if !self.background_permitted(&task).await.unwrap_or(false) {
+        let permitted = match self.background_permitted(&task).await {
+            // An unreadable answer is no refusal (#605): the next pass reports the result.
+            Err(error) if super::access_unreadable(&error) => return Err(error),
+            permitted => permitted.unwrap_or(false),
+        };
+        if !permitted {
             task["result"] = serde_json::json!({"status":"denied",
                 "output":"Background result withheld: current authority unavailable"});
         }

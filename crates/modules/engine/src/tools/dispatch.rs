@@ -7,6 +7,10 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 use webagent_access as access;
+
+/// The tool result when the access check of a call could not be read (#605).
+const ACCESS_UNREAD: &str = "Not run: the app's own database could not be read, so this call's permission could not be checked; no operation dispatched. Try again in a minute.";
+
 impl<
         S: ScopedStorage
             + ModelRecords
@@ -346,11 +350,16 @@ impl<
                     )
                 }
             };
-            if !app
+            let authorized = match app
                 .foreground_authorized(&sid, &run_id, &generation, &name, &args, &pending_id)
                 .await
-                .context(failure::Step::Authorization)?
             {
+                Err(error) if crate::runtime::access_unreadable(&error) => {
+                    return Ok(json!({"status":"denied","output":ACCESS_UNREAD}))
+                }
+                authorized => authorized.context(failure::Step::Authorization)?,
+            };
+            if !authorized {
                 return Ok(
                     json!({"status":"denied","output":"Not run: the agent's settings or this user's access changed after the call was requested, and the call is no longer allowed under the current ones; no operation dispatched"}),
                 );
@@ -459,7 +468,10 @@ impl<
         };
         if config::Config::<C>::read(&app.runtime_path)?.tools.max_parallel_calls!=total_budget
             || tool_execution::resolve::<A>(&app.session_agent_abilities(&sid).await?,&sent_name)?!=settings
-            || !app.foreground_authorized(&sid,&run_id,&generation,&sent_name,&sent_args,&pending_id).await?
+            || !match app.foreground_authorized(&sid,&run_id,&generation,&sent_name,&sent_args,&pending_id).await {
+                Err(error) if crate::runtime::access_unreadable(&error)=>return Ok(json!({"status":"denied","output":ACCESS_UNREAD})),
+                authorized=>authorized?,
+            }
             || cancel.is_cancelled() || app.shutoff().await? {
             return Ok(json!({"status":"denied","output":"Authorization changed before execution; no operation dispatched"}));
         }
@@ -512,7 +524,36 @@ impl<
             result
         }
     }
+    /// Whether the pending call may run now. An answer that cannot be read is no refusal
+    /// (#605): it is read again a few times, without the lock in between, then returned as the
+    /// error it is, and the call does not run.
     pub async fn foreground_authorized(
+        &self,
+        sid: &str,
+        run_id: &str,
+        generation: &str,
+        name: &str,
+        args: &Value,
+        pending_id: &str,
+    ) -> Result<bool> {
+        let mut tries = 1;
+        loop {
+            let checked = self
+                .foreground_check(sid, run_id, generation, name, args, pending_id)
+                .await;
+            match &checked {
+                Err(error)
+                    if tries < crate::runtime::UNREAD_ACCESS_TRIES
+                        && crate::runtime::access_unreadable(error) =>
+                {
+                    tries += 1;
+                    tokio::time::sleep(crate::runtime::UNREAD_ACCESS_WAIT).await;
+                }
+                _ => return checked,
+            }
+        }
+    }
+    async fn foreground_check(
         &self,
         sid: &str,
         run_id: &str,
@@ -602,7 +643,7 @@ impl<
                     // The grant takes this check's access read; a different caller, session or
                     // agent in the run is still read live (`ContextView`).
                     let model_authorized = if before_model {
-                        Some(app.run_model_authorized_with(&run, &access).await)
+                        Some(app.run_model_grant_with(&run, &access).await?)
                     } else {
                         None
                     };

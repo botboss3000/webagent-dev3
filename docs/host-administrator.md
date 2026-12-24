@@ -241,7 +241,11 @@ the sidekick switch accept the operator or an administrator.
 A long build call (finish, check and the like) admitted for a session writes a renewal record
 (`administrator_host:<sid>`), and the app's renewal watcher keeps that session's broker jobs
 leased (180 s per lease) while its authority holds. The watcher passes every 5 s and checks each
-record's authority on every pass, revoking the jobs at once when it changed. The lease call
+record's authority on every pass, revoking the jobs at once when it changed. A withdrawn permission
+is marked in the record before the broker is told, and the record stays until the broker confirms
+(#548): an unconfirmed revoke is repeated after 5 seconds, doubling up to a minute, for a day, also
+after an app restart. A marked record is never leased again, even when the permission comes back; a
+new build call first gets the owed revoke confirmed, or is not sent. The lease call
 itself is spaced out (`config/administration/job-renewal.json`, read live): every
 `renew_seconds` (30) while the last lease renewed a job, every `idle_renew_seconds` (120) while
 it renewed nothing, which still keeps the session's open broker tasks owned (the broker orphans

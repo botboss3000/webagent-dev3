@@ -101,18 +101,16 @@ retries, switches to no backup model and never reads "The model is unreachable".
   heartbeats go to the same database, so for a while after a shortage that the waiting call itself met, a
   silent client is not judged gone, which would send the call twice. Queueing the call waits the same way, because a refused
   write stored nothing.
-- **When access is checked again** before or after a call, a busy database is read once more before
-  access counts as changed.
+- **When access is checked again** before or after a call, a database that cannot be read never
+  counts as changed access: the check is repeated ("An access check that cannot be read" below).
 - **Anywhere else in a model call** the call may already have been sent, so it is not repeated: the
   run fails (a history summary pauses it instead). A run whose steps fail on the database three times in a row pauses.
 
 The chat then reads "The app's own database was too busy to finish this step; the model is not the
 problem. Wait a minute, then try again". A database that is broken rather than busy reads "The app's
 own database failed on this step" and names the agent administrator. Agent operators also see the
-cause. Known gaps: an access check later in a step (before a tool call, or before or after a model
-call) that meets a busy database twice still stops the run with "Access changed", and a history
-summary that meets one pauses the run without an automatic retry. The check at the start of a step
-waits instead ("An access check that cannot be read" below).
+cause. Known gap: a history summary that meets a busy database pauses the run without an automatic
+retry.
 
 ### Staying on the backup model, and switching back
 
@@ -288,7 +286,7 @@ wait forever. The access check says why (`LiveAccess::refusal`, from records it 
   run), and ends `stopped` like the first case once it has been refused without a break for
   `scheduler.refused_run_expiry_seconds` (`config/engine/loop-runtime.json`, default 24 hours, 60 seconds to 30 days).
   Served again in between, the count starts over.
-The same rule decides when recovery takes back a run whose lease lapsed (`recovery.rs`), so a run waiting on a passing refusal stays queued there too instead of being stopped. An error reading the access keeps the old path: the run is taken back and tried later. A run cut off in the middle of a tool call is not part of this rule: when recovery finds it refused, it still ends `stopped`, the safe direction while the tool's effect is uncertain. A stopped
+The same rule decides when recovery takes back a run whose lease lapsed (`recovery.rs`), so a run waiting on a passing refusal stays queued there too instead of being stopped. Access that cannot be read leaves the run as it is for the next pass. A run cut off in the middle of a tool call is not part of this rule: when recovery finds it refused, it still ends `stopped`, the safe direction while the tool's effect is uncertain. A stopped
 run is not a failure and files no issue.
 
 ## 5. When the app restarts
@@ -356,12 +354,20 @@ Start-up recovery takes back every running run of the loop's own accounts except
 live loop of another index. A run whose processing errors three times on the same
 turn pauses with "Paused after 3 failed attempts".
 
-**An access check that cannot be read.** When the check at the start of a step fails because its
-records cannot be read (a busy or failing database), no step runs. The check is repeated every 2
-seconds, 5 times in all, and then the run stops with the database text above and the Resume
-button. Only an answer that access is gone, a missing account or agent
-included, stops the run with "Access changed; run stopped". Checks at other moments, such as the
-one after a restart, still treat an unreadable answer as a refusal.
+**An access check that cannot be read.** When an access check fails because its records cannot be
+read (a busy or failing database), that is neither a permission nor a refusal: nothing runs on it,
+and nothing is ended as "Access changed". Only an answer that access is gone, a missing account or
+agent included, does that. What happens instead (#442, #605):
+
+| Check | When it cannot be read |
+| --- | --- |
+| At the start of a step, right before a model call or a single-call summary, after such a call (the reply is kept) | Repeated every 2 seconds, 5 times in all; then the run stops with the database text above and the Resume button |
+| When an approved call starts | The approval stays and the step starts again, with the check above |
+| Before a tool call | Repeated the same way; then the call is not run and the agent is told that access could not be checked; an approval given for this call is used up |
+| After a restart, for a waiting approval card, before a background call starts or its result is delivered | Left as it is for the next pass |
+| Before one block of a block summary | That summary fails with the database text and the run pauses |
+| At start-up, for a run paused in the middle of a model call | It stays paused, with the Resume button |
+| While a background call runs | The call ends once access has been unreadable for 10 seconds |
 
 **Unexpected hangs.** Each loop process writes its row in `loop_members` (`app.db`) every 2
 seconds. Its watchdog warns after 120 seconds without progress and exits after 180 seconds so that

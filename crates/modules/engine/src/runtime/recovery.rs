@@ -1196,6 +1196,17 @@ impl<
                     if status(&run) != "running" {
                         continue;
                     }
+                    // An unreadable answer is no refusal (#605): like an unreadable lease, it
+                    // leaves the run as it is for the next pass.
+                    let allowed = match user_app.run_model_grant(&run).await {
+                        Ok(allowed) => allowed,
+                        // Start-up resume switched off stops the run whatever its access.
+                        Err(_) if !resume => false,
+                        Err(error) => {
+                            tracing::warn!(run_id = %id, %error, "Run access unreadable; recovery retries next pass");
+                            continue;
+                        }
+                    };
                     if (run["pending"]["state"] == "executing"
                         && !A::is_read(run["pending"]["name"].as_str().unwrap_or("")))
                         || super::batch::executing_write::<A>(&run)
@@ -1225,7 +1236,7 @@ impl<
                         let name = run["pending"]["name"].as_str().unwrap_or("").to_owned();
                         let permitted = resume
                             && !app.shutoff().await?
-                            && user_app.run_model_authorized(&run).await
+                            && allowed
                             && user_app
                                 .chat
                                 .participation_allows_run(user_app.store.records(), &run)
@@ -1271,7 +1282,6 @@ impl<
                             );
                         }
                     } else {
-                        let allowed = user_app.run_model_authorized(&run).await;
                         run["status"] = json!(if !resume || app.shutoff().await? || !allowed {
                             "stopped"
                         } else {
@@ -1296,10 +1306,10 @@ impl<
                         // #440: a run whose person is refused does not end here just because its
                         // lease lapsed: the same rule as the scheduler decides. A passing refusal
                         // keeps it queued until it has lasted the configured time; a lasting one
-                        // stops it with its plain text. An error reading the access, or a model
-                        // that is not allowed for another reason, keeps the stop above.
+                        // stops it with its plain text. A model that is not allowed for another
+                        // reason keeps the stop above; access that cannot be read, nothing.
                         if resume && !allowed && !app.shutoff().await? {
-                            let refusal = user_app
+                            let access = user_app
                                 .chat
                                 .live_access(
                                     user_app.store.records(),
@@ -1309,9 +1319,15 @@ impl<
                                     run["session_id"].as_str().unwrap_or(""),
                                     run["agent_id"].as_str().unwrap_or("shared_default"),
                                 )
-                                .await
-                                .ok()
-                                .and_then(|access| access.refusal);
+                                .await;
+                            let refusal = match access {
+                                Ok(access) => access.refusal,
+                                Err(error) if super::access_unreadable(&error) => {
+                                    tracing::warn!(run_id = %id, %error, "Run access unreadable; recovery retries next pass");
+                                    continue;
+                                }
+                                Err(_) => None,
+                            };
                             if let Some(refusal) = refusal {
                                 let expiry = app
                                     .runtime

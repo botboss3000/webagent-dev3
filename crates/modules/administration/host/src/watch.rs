@@ -3,7 +3,7 @@
 //! creates assistant replies. The root runs them for every user on a timer.
 use crate::{trusted, AdministrationHost};
 use anyhow::Result;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use webagent_access::Permission;
@@ -15,7 +15,7 @@ fn renewed_key(sid: &str) -> String {
 }
 
 /// Renew each admitted job whose authority fingerprint is unchanged; revoke the rest and
-/// drop their renewal records. A lookup that is only unavailable skips the job this pass.
+/// drop their renewal records once the broker has confirmed. A lookup that is only unavailable skips the job this pass.
 /// Authority is checked on every pass; the lease call itself goes out only when
 /// `webagent_administration::renewal::due` says so (config/administration/job-renewal.json).
 pub fn renew_jobs(
@@ -56,7 +56,13 @@ async fn renew_jobs_body(host: &dyn AdministrationHost, at: u64) -> Result<()> {
         let mut states = Vec::with_capacity(records.len());
         for record in &records {
             if let Some(sid) = record["session_id"].as_str() {
-                states.push((sid.to_owned(), store.get(&renewed_key(sid)).await?));
+                // A withdrawn record counts as never leased: its revoke is still owed.
+                let state = if renewal::withdrawn(record) {
+                    None
+                } else {
+                    store.get(&renewed_key(sid)).await?
+                };
+                states.push((sid.to_owned(), state));
             }
         }
         let drop = renewal::over_cap(&states, renewal::CAP);
@@ -86,6 +92,13 @@ async fn renew_jobs_body(host: &dyn AdministrationHost, at: u64) -> Result<()> {
         ) else {
             continue;
         };
+        // Withdrawn stays withdrawn: a permission that came back never leases these jobs again.
+        if renewal::withdrawn(&record) {
+            if renewal::revoke_due(&record, at) {
+                revoke(host, sid, record.clone(), at).await?;
+            }
+            continue;
+        }
         let fresh = host.fingerprint(sid, run_id, name).await;
         if let Err(error) = &fresh {
             if error.downcast_ref::<crate::Unavailable>().is_some() {
@@ -101,29 +114,34 @@ async fn renew_jobs_body(host: &dyn AdministrationHost, at: u64) -> Result<()> {
             "revoked: build permission changed"
         };
         let valid = fresh.is_ok_and(|value| record["access_fingerprint"] == value.as_str());
-        let mut identity = trusted(
+        if !valid {
+            let key = format!("administrator_host:{sid}");
+            // Re-read first: a build call that rewrote the record meanwhile was admitted under
+            // the access of now; the next pass checks its record.
+            if store.get(&key).await?.as_ref() != Some(&record) {
+                continue;
+            }
+            tracing::warn!(sid, reason, "authority changed: jobs revoked");
+            // Saved before the broker is told, so a restart in between still revokes (#548).
+            let mut record = record.clone();
+            renewal::withdraw(&mut record, reason, at);
+            store.put(&key, &record).await?;
+            revoke(host, sid, record, at).await?;
+            continue;
+        }
+        let identity = trusted(
             store.current_user_id(),
             sid,
             &record["access_fingerprint"],
             false,
         );
         let renewed = renewed_key(sid);
-        let previous = if valid {
-            store.get(&renewed).await?
-        } else {
-            None
-        };
-        if valid && !renewal::due(previous.as_ref(), &record, at, &config) {
+        let previous = store.get(&renewed).await?;
+        if !renewal::due(previous.as_ref(), &record, at, &config) {
             continue;
         }
-        let command = if valid {
-            "administrator_host_lease"
-        } else {
-            identity["revoke_reason"] = json!(reason);
-            "administrator_host_revoke"
-        };
         let request = host.broker(
-            command,
+            "administrator_host_lease",
             &empty,
             sid,
             Some(identity),
@@ -132,7 +150,7 @@ async fn renew_jobs_body(host: &dyn AdministrationHost, at: u64) -> Result<()> {
         let sent = tokio::time::timeout(Duration::from_secs(2), request).await;
         match &sent {
             // A lease that reached the broker sets the next due time; a failed one stays due.
-            Ok(Ok(reply)) if valid => {
+            Ok(Ok(reply)) => {
                 let updated = reply["output"]["updated"]
                     .as_u64()
                     .or_else(|| reply["updated"].as_u64())
@@ -144,13 +162,7 @@ async fn renew_jobs_body(host: &dyn AdministrationHost, at: u64) -> Result<()> {
                     )
                     .await?;
             }
-            Ok(Ok(_)) => {}
-            _ => tracing::warn!(sid, command, "renewal request failed"),
-        }
-        if !valid {
-            tracing::warn!(sid, reason, "authority changed: jobs revoked");
-            store.delete(&format!("administrator_host:{sid}")).await?;
-            store.delete(&renewed).await?;
+            _ => tracing::warn!(sid, "renewal request failed"),
         }
     }
     // A pass slower than a fraction of the lease risks letting jobs lapse.
@@ -162,6 +174,66 @@ async fn renew_jobs_body(host: &dyn AdministrationHost, at: u64) -> Result<()> {
     crate::app_defaults::renew(host).await
 }
 
+/// Tell the broker that the withdrawn `record` of session `sid` ended its jobs' permission.
+/// True once the broker has confirmed; only then is the record dropped. Otherwise the next try
+/// is saved in it, or, after a day of tries, it is given up.
+async fn revoke(
+    host: &dyn AdministrationHost,
+    sid: &str,
+    mut record: Value,
+    at: u64,
+) -> Result<bool> {
+    use webagent_administration::renewal;
+    let store = host.store();
+    let mut identity = trusted(
+        store.current_user_id(),
+        sid,
+        &record["access_fingerprint"],
+        false,
+    );
+    identity["revoke_reason"] = record["revoke"]["reason"].clone();
+    let empty = json!({});
+    let request = host.broker(
+        "administrator_host_revoke",
+        &empty,
+        sid,
+        Some(identity),
+        CancellationToken::new(),
+    );
+    let sent = tokio::time::timeout(Duration::from_secs(2), request).await;
+    let confirmed = matches!(&sent, Ok(Ok(reply)) if reply["status"] == "success");
+    let key = format!("administrator_host:{sid}");
+    // A build call that rewrote the record meanwhile settled the revoke itself.
+    if store.get(&key).await?.as_ref() != Some(&record) {
+        return Ok(confirmed);
+    }
+    let again = !confirmed && renewal::revoke_failed(&mut record, at);
+    if again {
+        tracing::warn!(sid, "revoke not confirmed by the broker; tried again");
+        store.put(&key, &record).await?;
+    } else {
+        if !confirmed {
+            tracing::error!(sid, "revoke never confirmed by the broker; given up");
+        }
+        store.delete(&key).await?;
+        store.delete(&renewed_key(sid)).await?;
+    }
+    Ok(confirmed)
+}
+
+/// Before a new build call of `sid` is registered: whether no revoke of its earlier jobs is
+/// still owed. An owed one is sent first, so the new permission cannot carry those jobs on.
+pub(crate) async fn settled(host: &dyn AdministrationHost, sid: &str) -> Result<bool> {
+    let record = host
+        .store()
+        .get(&format!("administrator_host:{sid}"))
+        .await?;
+    match record.filter(webagent_administration::renewal::withdrawn) {
+        Some(record) => revoke(host, sid, record, now()).await,
+        None => Ok(true),
+    }
+}
+
 /// Count broker jobs still leased to `sid`, renewing them as `renew_jobs` does. Changed
 /// authority counts none; the next renewal pass revokes those jobs.
 pub async fn session_jobs(host: &dyn AdministrationHost, sid: &str) -> Result<u64> {
@@ -169,6 +241,9 @@ pub async fn session_jobs(host: &dyn AdministrationHost, sid: &str) -> Result<u6
     let Some(record) = store.get(&format!("administrator_host:{sid}")).await? else {
         return Ok(0);
     };
+    if webagent_administration::renewal::withdrawn(&record) {
+        return Ok(0);
+    }
     let (Some(run_id), Some(name)) = (record["run_id"].as_str(), record["tool_name"].as_str())
     else {
         return Ok(0);

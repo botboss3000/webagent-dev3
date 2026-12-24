@@ -103,6 +103,41 @@ pub fn due(state: Option<&Value>, record: &Value, now: u64, config: &Config) -> 
     now.saturating_sub(at) >= period
 }
 
+/// How long a revoke the broker has not confirmed is tried again. An app job's permission lasts
+/// about 4 hours without a lease (`RELEASE_LEASE_SECONDS` in the broker), again from its start.
+pub const REVOKE_FOR_SECONDS: u64 = 24 * 3600;
+/// The longest wait between two tries of a revoke (seconds).
+const REVOKE_WAIT_SECONDS: u64 = 60;
+
+/// Mark `record`'s build permission as withdrawn at `now`. The mark is saved before the broker
+/// is told and stays until the broker confirms (#548); a marked record is never leased again,
+/// even when the permission comes back.
+pub fn withdraw(record: &mut Value, reason: &str, now: u64) {
+    record["revoke"] = json!({"reason":reason,"since":now,"tries":0,"next_at":now});
+}
+
+/// Whether `record`'s permission was withdrawn and the broker has not confirmed it yet.
+#[must_use]
+pub fn withdrawn(record: &Value) -> bool {
+    !record["revoke"].is_null()
+}
+
+/// Whether a withdrawn record's next revoke is due.
+#[must_use]
+pub fn revoke_due(record: &Value, now: u64) -> bool {
+    now >= record["revoke"]["next_at"].as_u64().unwrap_or(0)
+}
+
+/// Count a revoke the broker did not confirm: the next one follows after 5 s, doubling up to
+/// a minute. False once the tries have lasted [`REVOKE_FOR_SECONDS`].
+pub fn revoke_failed(record: &mut Value, now: u64) -> bool {
+    let tries = record["revoke"]["tries"].as_u64().unwrap_or(0);
+    let wait = (5u64 << tries.min(4)).min(REVOKE_WAIT_SECONDS);
+    record["revoke"]["tries"] = json!(tries + 1);
+    record["revoke"]["next_at"] = json!(now + wait);
+    now.saturating_sub(record["revoke"]["since"].as_u64().unwrap_or(0)) < REVOKE_FOR_SECONDS
+}
+
 /// The renewal records one pass leases at most before dropping idle ones (per user).
 pub const CAP: usize = 32;
 
@@ -218,6 +253,25 @@ mod tests {
         let mut changed = record.clone();
         changed["registered_at"] = json!(300);
         assert_eq!(sent(&changed, 340, 0, Some(&second))["idle_since"], 340);
+    }
+
+    #[test]
+    fn an_unconfirmed_revoke_is_tried_less_and_less_often_for_a_day() {
+        let mut record = record();
+        assert!(!withdrawn(&record));
+        withdraw(&mut record, "revoked: build access refused", 1000);
+        assert!(withdrawn(&record) && revoke_due(&record, 1000));
+        let mut at = 1000;
+        let mut waits = Vec::new();
+        for _ in 0..6 {
+            assert!(revoke_failed(&mut record, at));
+            let next = record["revoke"]["next_at"].as_u64().unwrap();
+            assert!(!revoke_due(&record, next - 1) && revoke_due(&record, next));
+            waits.push(next - at);
+            at = next;
+        }
+        assert_eq!(waits, vec![5, 10, 20, 40, 60, 60]);
+        assert!(!revoke_failed(&mut record, 1000 + REVOKE_FOR_SECONDS));
     }
 
     #[test]

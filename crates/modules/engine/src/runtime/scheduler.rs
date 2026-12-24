@@ -169,9 +169,14 @@ impl<
                 .chat
                 .live_access(app.store.records(), requester, &sid, agent)
                 .await;
+            // An unreadable answer is no refusal (#605): the card waits for the next pass.
+            let access = match access {
+                Err(error) if super::access_unreadable(&error) => return Err(error),
+                access => access,
+            };
             let mut actor_app = app.clone();
             actor_app.chat_actor = Some(requester.to_owned());
-            // A modes or Main Chat read error still invalidates the waiting call, as when
+            // A modes or Main Chat error still invalidates the waiting call, as when
             // `ability_controls` read the full mode (statement reduction S2 item 3).
             let controls = async {
                 let controls = actor_app.ability_controls(&sid).await?;
@@ -179,11 +184,15 @@ impl<
                 anyhow::Ok(controls)
             }
             .await;
+            let controls = match controls {
+                Err(error) if super::access_unreadable(&error) => return Err(error),
+                controls => controls,
+            };
             let mut invalid = !app
                 .chat
                 .participation_allows_run(app.store.records(), &run)
                 .await?
-                || !app.run_model_authorized(&run).await
+                || !app.run_model_grant(&run).await?
                 || access.as_ref().map_or(true, |access| !access.admitted());
             for pending in restricted {
                 // A settings change leaves a critical or repeat-confirmation card open: when it

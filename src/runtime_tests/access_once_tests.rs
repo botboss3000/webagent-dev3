@@ -246,7 +246,10 @@ async fn the_model_grant_with_the_checks_access_equals_the_live_grant() {
     reads.store(0, Ordering::Relaxed);
     let live = engine.run_model_authorized(&run).await;
     assert_eq!(reads.swap(0, Ordering::Relaxed), 1);
-    assert_eq!(engine.run_model_authorized_with(&run, &access).await, live);
+    assert_eq!(
+        engine.run_model_grant_with(&run, &access).await.unwrap(),
+        live
+    );
     assert_eq!(reads.load(Ordering::Relaxed), 0);
     assert!(live);
 }
@@ -385,4 +388,63 @@ async fn an_unreadable_access_check_does_not_end_the_run() {
     let (chat, _) = app.store.chat_snapshot(&sid).await.unwrap();
     let notice = chat.iter().find(|row| row["role"] == "notice").unwrap();
     assert!(notice.to_string().contains("resumable"), "{notice}");
+}
+
+/// #605: the check before a tool call answers an unreadable grant with the error, not with a
+/// refusal, after reading it again; once readable the call may run.
+#[tokio::test]
+async fn an_unreadable_grant_is_no_refusal_of_a_tool_call() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    activate_codebase(&app, &sid).await;
+    let (rid, args) = pending_file_list(&app, &sid, "unread").await;
+    let (models, _) = app.store.user_models_db("admin").await.unwrap();
+    sqlx::query("ALTER TABLE docs RENAME TO docs_away")
+        .execute(&models)
+        .await
+        .unwrap();
+    let engine = app.engine();
+    let check =
+        || engine.foreground_authorized(&sid, &rid, "unread", "file_list", &args, "once-pending");
+    assert!(check().await.is_err());
+    let restore = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        sqlx::query("ALTER TABLE docs_away RENAME TO docs")
+            .execute(&models)
+            .await
+            .unwrap();
+    };
+    let (allowed, ()) = tokio::join!(check(), restore);
+    assert!(allowed.unwrap(), "read again within the same check");
+}
+
+/// #605: a grant that cannot be read is neither a grant nor a refusal: recovery after a restart
+/// leaves the run for its next pass.
+#[tokio::test]
+async fn an_unreadable_grant_is_neither_a_grant_nor_a_refusal() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let rid = queued(&app, &sid).await;
+    running(&app, &rid, "unread").await;
+    let (models, _) = app.store.user_models_db("admin").await.unwrap();
+    let rename = |from: &'static str, to: &'static str| {
+        let models = models.clone();
+        async move {
+            sqlx::query(&format!("ALTER TABLE {from} RENAME TO {to}"))
+                .execute(&models)
+                .await
+                .unwrap();
+        }
+    };
+    rename("docs", "docs_away").await;
+    let run = app.run(&rid).await.unwrap();
+    let engine = app.engine();
+    assert!(engine.run_model_grant(&run).await.is_err());
+    assert!(!engine.run_model_authorized(&run).await);
+    recover(&app, true).await.unwrap();
+    assert_eq!(app.run(&rid).await.unwrap()["status"], "running");
+    rename("docs_away", "docs").await;
+    recover(&app, true).await.unwrap();
+    let run = app.run(&rid).await.unwrap();
+    assert_eq!(run["status"], "queued", "{run}");
 }
