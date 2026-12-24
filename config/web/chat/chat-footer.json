@@ -83,7 +83,7 @@
   "mobile": {},
   "widget": {
     "controls": { "chat-options": { "items": ["attach", "mode", "models", "details", "context-summary", "chat-configurator"] } },
-    "primary": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } },
+    "primary": { "rows": { "1": { "left": [], "center": [], "right": [] }, "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } },
     "compact": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } },
     "idle": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } }
   }

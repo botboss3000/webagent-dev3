@@ -250,8 +250,7 @@ The rule is in `crates/modules/chat/src/controls.rs`.
 - A signed-out reader of the main agent or a share link gets that agent's look with a visitor's
   controls. Private and unknown agents answer the same app values.
 - **Websites** follow the same rule: `website_actions` in the catalogue lets a website sign-in use the
-  session and message actions its level holds, on its own chats with that agent. It is `false` (all refused)
-  until the Chat designer can edit levels. Settings, builds and administrator sign-in stay refused.
+  session and message actions its level holds, on its own chats with that agent; `false` refuses them all. Settings, builds and administrator sign-in stay refused.
 
 `chat-sessions.json` (component `sessions`) orders a session row's right-click menu and swipe buttons;
 `gutters` in `chat-messages.json` orders the buttons under each side's messages, with an optional
@@ -260,8 +259,17 @@ The rule is in `crates/modules/chat/src/controls.rs`.
 row or a button. App administrators also get debugging rows: ids and run facts in More, its diagnostics,
 and Report an issue.
 
-In progress (step 2 of 4): every control is still open to every
-level; the Chat designer's warehouse and level picker come next.
+Setups: `full` (Everything) is the main agent's, `standard` every other agent's, `simple` a website chatbot. A
+setup may carry its own arrangement (`arrange`, shaped as a `web` overlay), which the agent's lies over.
+
+**Content mode of the Chat designer** (`web/pages/agent/identity/chat-designer/arrangement.js` and
+`content-board.js`) edits both: every place at once with the warehouse beside it. A control has one place in
+its group; drag it, or press it for Move to, earlier, later and the warehouse. The save bar holds the member
+level: Operators is the full arrangement, a lower level only hides or shows. Choosing a setup clears the
+agent's own arrangement and levels; choosing a chat style keeps them. A control added to the app after the
+agent was last arranged waits in the warehouse marked New (`added` in the catalogue).
+
+Planned: the same level bar on the Abilities and Models pages, and models per level.
 
 ## Merge rules
 

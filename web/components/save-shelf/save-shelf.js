@@ -2,6 +2,7 @@
 // The save shelf: a bar that slides up from the bottom of a page while it has unsaved changes.
 // "N unsaved changes" opens the list of changes, each with its own undo; Reset drops them all
 // (a second press confirms) and Save keeps them. Problems that block Save show above the bar.
+// `setLevel` puts a member level picker in the bar, which then stays on screen without changes too.
 // While there are changes, closing or reloading the tab and in-app links ask before leaving.
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 
@@ -36,7 +37,12 @@ export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page 
   count.setAttribute('aria-expanded', 'false');
   const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'ac-btn ac-btn-ghost save-shelf-btn save-shelf-reset'; reset.textContent = 'Reset';
   const save = document.createElement('button'); save.type = 'button'; save.className = 'ac-btn ac-btn-primary save-shelf-btn'; save.textContent = 'Save';
-  bar.append(count, reset, save);
+  const levelBox = document.createElement('label'); levelBox.className = 'save-shelf-level'; levelBox.hidden = true;
+  const levelSelect = document.createElement('select'); levelSelect.className = 'ac-input';
+  levelBox.append(Object.assign(document.createElement('span'), {textContent: 'Level'}), levelSelect);
+  let onLevel = null;
+  levelSelect.addEventListener('change', () => onLevel?.(levelSelect.value));
+  bar.append(levelBox, count, reset, save);
   el.append(list, problems, result, bar);
   host.append(el);
   let changes = [], blocked = [], busy = false, armTimer = null;
@@ -51,17 +57,20 @@ export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page 
   function leave() {
     if (el.hidden || el.classList.contains('is-leaving')) return;
     el.classList.remove('is-entering'); el.classList.add('is-leaving');
-    const done = () => { clearTimeout(leaveTimer); el.classList.remove('is-leaving'); if (!changes.length) el.hidden = true; };
+    const done = () => { clearTimeout(leaveTimer); el.classList.remove('is-leaving'); if (!changes.length && !onLevel) el.hidden = true; };
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { done(); return; }
     el.addEventListener('animationend', done, {once: true});
     leaveTimer = setTimeout(done, 300);
   }
 
   function paint() {
-    if (!changes.length) { disarm(); open(false); result.textContent = ''; leave(); return; }
+    const idle = !changes.length;
+    for (const element of [count, reset, save]) element.hidden = idle;
+    if (idle) { disarm(); open(false); result.textContent = ''; problems.hidden = true; if (!onLevel) { leave(); return; } }
     const wasHidden = el.hidden || el.classList.contains('is-leaving');
     clearTimeout(leaveTimer); el.classList.remove('is-leaving'); el.hidden = false;
     if (wasHidden) { el.classList.remove('is-entering'); void el.offsetWidth; el.classList.add('is-entering'); }
+    if (idle) return;
     count.textContent = changes.length === 1 ? '1 unsaved change' : changes.length + ' unsaved changes';
     list.replaceChildren(...changes.map((change) => {
       const item = document.createElement('li');
@@ -104,6 +113,17 @@ export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page 
   return {
     /** `changes`: [{label, undo}]; `problems`: messages that block Save. */
     set(next) { changes = next.changes || []; blocked = next.problems || []; paint(); },
+    /** `{levels: [{id, name}], value, label, onChange}` shows the picker; null takes it away. */
+    setLevel(next) {
+      onLevel = next ? next.onChange : null;
+      levelBox.hidden = !next;
+      if (next) {
+        levelSelect.setAttribute('aria-label', next.label || 'Member level to edit');
+        levelSelect.replaceChildren(...next.levels.map((level) => Object.assign(document.createElement('option'), {value: level.id, textContent: level.name})));
+        levelSelect.value = next.value;
+      }
+      paint();
+    },
     destroy() { clearTimeout(armTimer); clearTimeout(leaveTimer); stopGuard(); el.remove(); },
   };
 }

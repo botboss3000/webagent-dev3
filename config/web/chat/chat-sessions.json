@@ -12,12 +12,8 @@
       "order": [
         "pin",
         "rename",
-        "widget",
-        "refresh",
         "flag",
-        "archive",
-        "copy_agent_id",
-        "copy_session_id"
+        "archive"
       ]
     },
     "swipe": {

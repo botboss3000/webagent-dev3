@@ -447,6 +447,13 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     if (startAgent && item.agent_id && item.agent_id !== agentId) return startAgent(item.agent_id, item);
     return attach(item);
   };
+  let starting = false;
+  host.addEventListener('chat:new-session', () => {
+    if (starting) return;
+    starting = true;
+    void request('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true })
+      .then((item) => host.openSession({ ...item, agent_id: agentId })).catch(failed).finally(() => { starting = false; });
+  }, { signal });
   host.addEventListener('chat:session-shelf', (event) => {
     void import('./session/shelf.js').then(({ openShelf }) => openShelf({
       agentId,

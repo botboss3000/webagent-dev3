@@ -1,0 +1,187 @@
+'use strict';
+
+// Which control sits where, for the Chat designer's Content mode (no DOM). A place is one list in
+// the agent's `web` overlay (a header or message-box cell, the Chat options rows, the buttons under
+// a message and their More menu, a session row's menu and swipe); the launcher's four corners hold
+// one control each. A control has one place in its group, or is in the warehouse. Who has a control
+// is the `controls` document's lowest level (docs/web-chat-config.md, Controls per member level).
+
+import {getAt, layOver, setAt} from '../../../../components/appearance-rows/appearance-model.js';
+import {PROFILES, STAGES, cellPath, layoutCells, layoutLayer, keepOwn, writeLayout} from './designer-model.js';
+
+const STAGE_IDS = STAGES.map(([id]) => id);
+const CORNERS = [['top_left', 'Top left'], ['top_right', 'Top right'], ['bottom_left', 'Bottom left'], ['bottom_right', 'Bottom right']];
+const CORNER_ICONS = {sessions: 'list', new_session: 'plus', element_pickup: 'crosshair', open_all: 'maximize-2', close_all: 'minimize-2'};
+const LISTS = [
+  {key: 'options', group: 'chat', area: 'options', title: 'Chat options', component: 'controls', path: ['controls', 'chat-options', 'items']},
+  {key: 'mine', group: 'mine', area: 'mine', title: 'Buttons under your messages', component: 'gutters', path: ['gutters', 'user', 'order']},
+  {key: 'mine-more', group: 'mine', area: 'mine', title: 'Its More menu', component: 'gutters', path: ['gutters', 'user', 'more']},
+  {key: 'replies', group: 'replies', area: 'replies', title: 'Buttons under agent messages', component: 'gutters', path: ['gutters', 'agent', 'order']},
+  {key: 'replies-more', group: 'replies', area: 'replies', title: 'Its More menu', component: 'gutters', path: ['gutters', 'agent', 'more']},
+  {key: 'menu', group: 'menu', area: 'sessions', title: 'Right-click or long-press menu', component: 'sessions', path: ['menu', 'order']},
+  {key: 'swipe', group: 'swipe', area: 'sessions', title: 'Swipe buttons', component: 'sessions', path: ['swipe', 'order'], max: 3},
+];
+/** Rows only a More menu can draw, and buttons only the row can. */
+const MORE_ONLY = new Set(['context', 'cost', 'model', 'message_id', 'refresh', 'report']);
+/** Chat controls no list lays out as a Chat options row, and rows with no button. */
+const NO_ROW = new Set(['input', 'send', 'stop', 'mic', 'run-activity', 'progress', 'chat-options', 'sidebar', 'session-title', 'session-shelf',
+  'agent-name', 'agent-avatar', 'new-session', 'window-grip', 'window-minimize', 'window-close', 'window-dock']);
+const NO_BUTTON = new Set(['context-summary', 'chat-configurator', 'details']);
+const HEADER_ONLY = new Set(['sidebar', 'session-title', 'agent-name', 'agent-avatar', 'window-grip', 'window-minimize', 'window-close', 'window-dock']);
+const COMPOSER_ONLY = new Set(['input', 'send', 'stop', 'mic', 'run-activity', 'progress', 'chat-options']);
+/** Controls that must stay placed: without them the chat, or the way between chats, is gone. */
+const KEPT = new Set(['input', 'send', 'stop', 'run-activity']);
+
+/** The resolved values with a setup's arrangement under the agent's own (the server's `layered`). */
+export function withArrange(inherited, arrange) {
+  const components = {};
+  for (const [name, layers] of Object.entries(inherited?.components || {})) {
+    components[name] = {};
+    for (const [layer, tree] of Object.entries(layers || {})) {
+      const common = layOver(tree, arrange?.[name]?.common);
+      components[name][layer] = layer === 'common' ? common : layOver(common, arrange?.[name]?.[layer]);
+    }
+  }
+  return {...inherited, components};
+}
+
+/** Every place of one layout and message-box stage: {key, group, area, title, ids, max}. */
+export function places(effective, view, stage) {
+  const tree = component => effective.components?.[component]?.[view];
+  const cells = component => layoutCells(component, component === 'header' ? tree('header') : getAt(tree('composer'), [stage]))
+    .map(cell => ({...cell, key: component + '/' + cell.key, cell, component, group: 'chat', area: component}));
+  const lists = LISTS.filter(list => tree(list.component)).map(list => {
+    const ids = getAt(tree(list.component), list.path);
+    return {...list, ids: Array.isArray(ids) ? ids.flatMap(id => (id === 'details' ? DETAILS : [id])) : []};
+  });
+  const corners = getAt(tree('widget.launcher'), ['launcher', 'corner_buttons']) || {};
+  const launcher = CORNERS.map(([key, title]) => ({key: 'launcher/' + key, corner: key, group: 'launcher', area: 'launcher', title, max: 1,
+    ids: corners.enabled !== false && corners[key]?.enabled !== false && corners[key]?.type ? [corners[key].type] : []}));
+  return [...cells('header'), ...cells('composer'), ...lists, ...launcher];
+}
+const DETAILS = ['sub-agents', 'tasks', 'issues', 'builds', 'artifacts', 'actions', 'main-notes'];
+
+/** Whether `place` can hold the group's control `id`. */
+export function accepts(place, id, group = place.group) {
+  if (group !== place.group) return false;
+  if (group === 'mine' || group === 'replies') return MORE_ONLY.has(id) === place.key.endsWith('-more');
+  if (group !== 'chat') return true;
+  if (place.key === 'options') return !NO_ROW.has(id);
+  if (NO_BUTTON.has(id)) return false;
+  if (place.component === 'header') return !COMPOSER_ONLY.has(id);
+  return !HEADER_ONLY.has(id) && (id !== 'input' || place.cell.zone === 'bar');
+}
+/** Whether the control may go to the warehouse. The app's own layouts keep a way to the session list. */
+export function removable(all, id, group, view) {
+  if (group !== 'chat') return true;
+  if (KEPT.has(id)) return false;
+  if (view === 'widget' || (id !== 'session-title' && id !== 'session-shelf')) return true;
+  const other = id === 'session-title' ? 'session-shelf' : 'session-title';
+  return all.some(place => place.group === 'chat' && place.ids.includes(other));
+}
+
+/** What the group has that no place holds, in the catalogue's order. */
+export function warehouse(all, catalogue, group) {
+  const used = new Set(all.filter(place => place.group === group).flatMap(place => place.ids));
+  return Object.keys(catalogue.controls?.[group] || {}).filter(id => id !== 'progress' && !used.has(id));
+}
+
+/** Puts `id` in place `to` at `index` (else last), out of any other place of its group; `to` null is
+ *  the warehouse. A control that leaves the message box leaves its three stages, and one that enters
+ *  it enters each stage's same place. Returns false when the place is full or can't hold it. */
+export function move(draft, state, {view, stage}, id, group, to, index = -1) {
+  const all = places(state.effective, view, stage);
+  const target = to && all.find(place => place.key === to);
+  if (to && (!target || !accepts(target, id, group))) return false;
+  const inside = target?.ids.includes(id);
+  if (target?.max && !inside && target.ids.length >= target.max && group !== 'launcher') return false;
+  if (!to && !removable(all, id, group, view)) return false;
+  const next = place => place.ids.filter(item => item !== id);
+  const staysInBox = target?.component === 'composer' && all.some(place => place.component === 'composer' && place.ids.includes(id));
+  for (const place of all) {
+    if (place.group !== group || place === target || !place.ids.includes(id) || place.component === 'composer') continue;
+    write(draft, state, view, stage, place, next(place));
+  }
+  for (const each of staysInBox ? [stage] : STAGE_IDS) {
+    if (group !== 'chat') break;
+    for (const place of places(state.effective, view, each)) {
+      if (place.component !== 'composer') continue;
+      const here = place.key === target?.key;
+      if (!here && place.ids.includes(id)) write(draft, state, view, each, place, next(place));
+      if (here) write(draft, state, view, each, place, insert(next(place), id, each === stage ? index : -1));
+    }
+  }
+  if (target && target.component !== 'composer') write(draft, state, view, stage, target, group === 'launcher' ? [id] : insert(next(target), id, index));
+  return true;
+}
+const insert = (list, id, index) => { list.splice(index < 0 || index > list.length ? list.length : index, 0, id); return list; };
+
+function write(draft, {effective, inherited}, view, stage, place, ids) {
+  if (place.corner) {
+    const path = ['launcher', 'corner_buttons', place.corner];
+    const layer = layoutLayer(draft, inherited, 'widget.launcher', view, path);
+    setAt(draft, ['widget.launcher', layer, ...path, 'enabled'], ids.length > 0);
+    if (!ids.length) return;
+    setAt(draft, ['widget.launcher', layer, ...path, 'type'], ids[0]);
+    setAt(draft, ['widget.launcher', layer, ...path, 'icon'], CORNER_ICONS[ids[0]] || 'circle');
+    return;
+  }
+  if (place.component === 'header' || place.component === 'composer') {
+    writeLayout(draft, effective, inherited, {component: place.component, view, stage}, [place.cell], new Map([[place.cell.key, ids]]));
+    // The header's rows are one list: the next write of this move must see this one.
+    if (place.component === 'header') setAt(effective.components.header, [view, 'rows'], getAt(draft, ['header', layoutLayer(draft, inherited, 'header', view, ['rows']), 'rows']));
+    return;
+  }
+  const layer = layoutLayer(draft, inherited, place.component, view, place.path);
+  if (layer === 'common') keepOwn(draft, effective, inherited, place.component, place.path);
+  setAt(draft, [place.component, layer, ...place.path], ids);
+}
+
+/** Moves the control one step in its place. */
+export function step(draft, state, at, id, group, delta) {
+  const place = places(state.effective, at.view, at.stage).find(item => item.group === group && item.ids.includes(id));
+  const index = place ? place.ids.indexOf(id) + delta : -1;
+  if (index < 0 || index >= place.ids.length) return false;
+  return move(draft, state, at, id, group, place.key, index);
+}
+
+// ---------------------------------------------------------------- a style and its arrangement
+
+const ARRANGEMENT = [['header', ['rows']], ...STAGE_IDS.map(stage => ['composer', [stage]]), ['controls', ['controls', 'chat-options', 'items']],
+  ['gutters', ['gutters']], ['sessions', ['menu']], ['sessions', ['swipe']], ['widget.launcher', ['launcher', 'corner_buttons']]];
+/** The overlay without where its controls sit: what a chat style changes. */
+export function lookOnly(overlay) {
+  const look = structuredClone(overlay || {});
+  for (const [component, path] of ARRANGEMENT) for (const layer of ['common', ...PROFILES]) setAt(look, [component, layer, ...path], undefined);
+  return look;
+}
+/** `overlay`'s look with the arrangement `from` holds. */
+export function keepArrangement(overlay, from) {
+  const next = lookOnly(overlay);
+  for (const [component, path] of ARRANGEMENT) for (const layer of ['common', ...PROFILES]) {
+    const own = getAt(from, [component, layer, ...path]);
+    if (own !== undefined) setAt(next, [component, layer, ...path], own);
+  }
+  return next;
+}
+
+// ---------------------------------------------------------------- levels
+
+const TOP = 'operator';
+/** The control's lowest level: the agent's own choice, else its setup's. */
+export const whoHas = (catalogue, record, key) => {
+  const [group, id] = key.split('.');
+  return record.who?.[key] || catalogue.controls?.[group]?.[id]?.who?.[record.setup] || TOP;
+};
+export const isFixed = (catalogue, key) => { const [group, id] = key.split('.'); return catalogue.controls?.[group]?.[id]?.fixed === true; };
+/** Whether `level` (one of `order`, highest first) has the control. A deleted level counts as operators only. */
+export function levelHas(catalogue, record, order, level, key) {
+  if (level === TOP || isFixed(catalogue, key)) return true;
+  const lowest = order.indexOf(whoHas(catalogue, record, key));
+  return lowest >= 0 && order.indexOf(level) <= lowest;
+}
+/** Shows the control to `level` (and so to every level above), or hides it from it and every level below. */
+export function setLevel(record, order, level, key, shown) {
+  const at = order.indexOf(level);
+  record.who = {...record.who, [key]: shown ? level : order[at - 1] || TOP};
+}

@@ -526,14 +526,15 @@ export {same};
 export const STAGES = [['idle', 'Idle'], ['compact', 'Compact'], ['primary', 'Primary']];
 /** The controls each bar can hold, in the order the add list shows them. */
 export const LAYOUT_IDS = {
-  composer: ['input', 'send', 'stop', 'mic', 'attach', 'mode', 'models', 'chat-options', 'run-activity', 'progress', 'details',
-    'context-summary', 'chat-configurator'],
-  header: ['agent-avatar', 'agent-name', 'session-title', 'session-shelf', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
+  composer: ['input', 'send', 'stop', 'mic', 'attach', 'mode', 'models', 'chat-options', 'run-activity', 'progress', 'tasks', 'artifacts',
+    'actions', 'main-notes', 'sub-agents', 'builds', 'issues', 'new-session'],
+  header: ['agent-avatar', 'agent-name', 'session-title', 'session-shelf', 'new-session', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
     'window-close'],
 };
 export const CONTROL_TITLES = {input: 'Message field', send: 'Send', stop: 'Stop', mic: 'Mic', attach: 'Attach', mode: 'Mode',
   models: 'Models', 'chat-options': 'Chat options', 'run-activity': 'Run activity', progress: 'Progress', details: 'Details', 'context-summary': 'Context',
-  'chat-configurator': 'Chat designer', 'agent-avatar': 'Avatar', 'agent-name': 'Agent name', 'session-title': 'Session title',
+  'chat-configurator': 'Chat designer', tasks: 'Tasks', artifacts: 'Artifacts', actions: 'Actions', 'main-notes': 'Main Notes',
+  'sub-agents': 'Sub-agents', builds: 'Builds', issues: 'Issues', 'new-session': 'New session', 'agent-avatar': 'Avatar', 'agent-name': 'Agent name', 'session-title': 'Session title',
   'session-shelf': 'Sessions', sidebar: 'Sidebar', 'window-grip': 'Move', 'window-minimize': 'Minimize', 'window-dock': 'Dock',
   'window-close': 'Close'};
 export const ZONE_TITLES = {above: 'Above', bar: 'Composer', left: 'Left side', right: 'Right side', below: 'Below'};
@@ -645,7 +646,7 @@ export function writeLayout(draft, effective, inherited, {component, view, stage
 }
 /** Before an edit goes to Common: each layout the app gives its own value at `path` (and the draft
  *  does not) keeps the value it shows now, in its own layer, so the Common edit does not wipe it out. */
-function keepOwn(draft, effective, inherited, component, path) {
+export function keepOwn(draft, effective, inherited, component, path) {
   for (const profile of PROFILES)
     if (getAt(draft, [component, profile, ...path]) === undefined && layoutLayer(draft, inherited, component, profile, path) === profile) {
       const now = getAt(effective, ['components', component, profile, ...path]);

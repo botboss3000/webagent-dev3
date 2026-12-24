@@ -9,7 +9,25 @@
   "setups": {
     "full": {
       "title": "Everything",
-      "description": "Operators and Members get every control. Visitors get the Standard visitor controls."
+      "description": "Operators and Members get every control. Visitors get the Standard visitor controls.",
+      "arrange": {
+        "sessions": {
+          "common": {
+            "menu": {
+              "order": [
+                "pin",
+                "rename",
+                "widget",
+                "refresh",
+                "flag",
+                "archive",
+                "copy_agent_id",
+                "copy_session_id"
+              ]
+            }
+          }
+        }
+      }
     },
     "standard": {
       "title": "Standard",
@@ -17,7 +35,34 @@
     },
     "simple": {
       "title": "Simple website chatbot",
-      "description": "Members and Visitors get the message box, Send, Stop, Copy and New session."
+      "description": "Members and Visitors get the message box, Send, Stop, Copy and New session.",
+      "arrange": {
+        "header": {
+          "widget": {
+            "rows": [
+              {
+                "left": [],
+                "center": [
+                  "agent-name"
+                ],
+                "right": [
+                  "new-session"
+                ]
+              },
+              {
+                "left": [],
+                "center": [],
+                "right": []
+              },
+              {
+                "left": [],
+                "center": [],
+                "right": []
+              }
+            ]
+          }
+        }
+      }
     }
   },
   "controls": {
@@ -72,19 +117,11 @@
       },
       "session-title": {
         "title": "Session title",
-        "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
-        }
+        "fixed": true
       },
       "session-shelf": {
         "title": "Session list",
-        "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
-        }
+        "fixed": true
       },
       "agent-name": {
         "title": "Agent name",
@@ -107,7 +144,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "mic": {
@@ -115,39 +152,39 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "mode": {
         "title": "Mode",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
         }
       },
       "models": {
         "title": "Model",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
         }
       },
       "context-summary": {
         "title": "Context",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "tasks": {
         "title": "Tasks",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
         }
       },
       "artifacts": {
@@ -155,43 +192,51 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "actions": {
         "title": "Recorded actions",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
         }
       },
       "main-notes": {
         "title": "Main Notes",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
         }
       },
       "sub-agents": {
         "title": "Sub-agents",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
         }
       },
       "builds": {
         "title": "Builds",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
         }
       },
       "issues": {
         "title": "Issues",
+        "who": {
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
+        }
+      },
+      "new-session": {
+        "title": "New session",
         "who": {
           "full": "visitor",
           "standard": "visitor",
@@ -205,7 +250,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "full_view": {
@@ -213,7 +258,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "copy": {
@@ -229,7 +274,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "undo": {
@@ -237,39 +282,39 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "context": {
         "title": "Context",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "cost": {
         "title": "Cost",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "model": {
         "title": "Model name",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "message_id": {
         "title": "Message ID",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "report": {
@@ -291,7 +336,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "full_view": {
@@ -299,7 +344,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "copy": {
@@ -315,55 +360,55 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "fork": {
         "title": "Fork",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
         }
       },
       "context": {
         "title": "Context",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "cost": {
         "title": "Cost",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "model": {
         "title": "Model name",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "message_id": {
         "title": "Message ID",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "refresh": {
         "title": "Refresh message",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
         }
       },
       "report": {
@@ -385,7 +430,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "rename": {
@@ -393,7 +438,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "archive": {
@@ -401,47 +446,47 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "flag": {
         "title": "Mark dismissed",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
         }
       },
       "refresh": {
         "title": "Refresh session",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "widget": {
         "title": "Open in widget",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "copy_agent_id": {
         "title": "Copy agent ID",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       },
       "copy_session_id": {
         "title": "Copy session ID",
         "who": {
-          "full": "visitor",
-          "standard": "visitor",
-          "simple": "visitor"
+          "full": "member",
+          "standard": "operator",
+          "simple": "operator"
         }
       }
     },
@@ -451,7 +496,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "rename": {
@@ -459,7 +504,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "archive": {
@@ -467,7 +512,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       }
     },
@@ -477,7 +522,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "new_session": {
@@ -493,7 +538,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "open_all": {
@@ -501,7 +546,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       },
       "close_all": {
@@ -509,7 +554,7 @@
         "who": {
           "full": "visitor",
           "standard": "visitor",
-          "simple": "visitor"
+          "simple": "operator"
         }
       }
     }

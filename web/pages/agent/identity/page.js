@@ -257,7 +257,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   renderVoiceOutput(stage, agent, persist);
   void renderWelcome(stage, request, {agentId, canManage: agent.can_manage});
   renderAppearance(stage, request, {agentId, canManage: agent.can_manage});
-  renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage});
+  renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage, levels: agent.capability_levels});
 
   await renderLifecycle(stage, request, {agentId});
   register.present();

@@ -29,6 +29,8 @@ import {COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, 
   resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf, partTemplates, templateOf, applyTemplate,
   clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
   placeControl, removeControl, shiftControl, writeLayout, zoneSettingPath} from './designer-model.js';
+import {createContentBoard} from './content-board.js';
+import {keepArrangement, lookOnly, whoHas, withArrange} from './arrangement.js';
 
 const CSS = new URL('./designer.css', import.meta.url).href;
 const SHELF_CSS = '/web/components/save-shelf/save-shelf.css';
@@ -77,7 +79,7 @@ const describe = value => {
   return String(value);
 };
 
-export function renderChatDesigner(stage, request, {agentId, canManage}) {
+export function renderChatDesigner(stage, request, {agentId, canManage, levels = null}) {
   const {body} = createSubpage(stage, {id: 'chat-designer', title: 'Chat designer'});
   body.dataset.chatDesigner = agentId;
   body.append(node('p', 'ac-hint', 'Click any part of the sample chat to change how it looks. The Theme sets the look every part '
@@ -86,6 +88,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   linkCss(CSS);
   linkCss(SHELF_CSS);
   linkCss(WINDOW_CSS);
+  const controlsPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/controls';
   const webPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/web';
 
   const status = node('p', 'ac-hint cd-status');
@@ -107,10 +110,23 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   // The whole-chat templates (the ones Identity → Profile offers): one pick replaces the draft.
   const templateBar = node('section', 'cd-chat-templates');
   templateBar.setAttribute('aria-label', 'Chat style template');
-  body.append(banner, status, templateBar, layout, warnings);
+  // The ready-made control setups, beside the styles: which controls there are and who has them.
+  const setupBar = node('section', 'cd-chat-templates cd-setups');
+  setupBar.setAttribute('aria-label', 'Controls setup');
+  setupBar.hidden = true;
+  body.append(banner, status, templateBar, setupBar, layout, warnings);
 
   let web = null; // the saved document: overlay, inherited, effective, revision
   let draft = {}; // the overlay as edited here
+  let catalogue = null; // config/web/chat-controls.json
+  let rights = null; // the saved `controls` document
+  let rightsDraft = {}; // its overlay as edited here: {setup, who}
+  let mode = 'design';
+  const ladder = levels?.order?.length ? levels.order : ['operator', 'member', 'visitor'];
+  let level = ladder[0];
+  const setupOf = () => rightsDraft.setup || rights?.base || 'standard';
+  // The app's values with the chosen setup's own arrangement under the agent's.
+  const settle = () => { web.inherited = withArrange(web.app, catalogue?.setups?.[setupOf()]?.arrange); };
   let effective = null; // the draft resolved over the app's values
   let looks = [];
   let chatTemplates = []; // web/pages/new-agent/templates: {id, name, description, overlay}
@@ -127,20 +143,33 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     return (COMPONENT_TITLES[component] || titleOf(component)) + ' › ' + rest.map(titleOf).join(' › ') + ' (' + (PROFILE_TITLES[layer] || layer) + ')';
   };
   function changed({redraw = true} = {}) {
+    settle();
     effective = draftEffective(web.inherited, draft, web.effective);
-    shelf.set({changes: diffPaths(web.overlay, draft).map(path => ({label: titled(path),
-      undo: async () => { setAt(draft, path, getAt(web.overlay, path)); memory.clear(); changed(); }}))});
+    const rightsChanges = rights ? diffPaths(rights.overlay, rightsDraft).map(path => ({label: rightsLabel(path),
+      undo: async () => { setAt(rightsDraft, path, getAt(rights.overlay, path)); changed(); }})) : [];
+    shelf.set({changes: [...rightsChanges, ...diffPaths(web.overlay, draft).map(path => ({label: titled(path),
+      undo: async () => { setAt(draft, path, getAt(web.overlay, path)); memory.clear(); changed(); }}))]});
     drawTemplates();
+    drawSetups();
+    if (mode === 'content') content.draw();
     if (redraw) { drawTheme(); popover.refresh(); } else popover.marks();
     popover.settle();
     schedulePreview();
   }
   const shelf = mountSaveShelf(body, {
     leavePrompt: 'The chat designer has unsaved changes. Leave it?',
-    async onReset() { draft = structuredClone(web.overlay); memory.clear(); changed(); },
+    async onReset() { draft = structuredClone(web.overlay); rightsDraft = structuredClone(rights?.overlay || {}); memory.clear(); changed(); },
     async onSave() {
       try {
-        web = await request(webPath, 'PATCH', {patch: draftPatch(web.overlay, draft), expected_revision: web.revision});
+        if (rights && diffPaths(rights.overlay, rightsDraft).length) {
+          const saved = await request(controlsPath, 'PATCH', {patch: draftPatch(rights.overlay, rightsDraft), expected_revision: rights.revision});
+          rights = {...rights, overlay: saved.overlay || {}, revision: saved.revision};
+          rightsDraft = structuredClone(rights.overlay);
+        }
+        if (diffPaths(web.overlay, draft).length) {
+          web = await request(webPath, 'PATCH', {patch: draftPatch(web.overlay, draft), expected_revision: web.revision});
+          web.app = web.inherited;
+        }
         draft = structuredClone(web.overlay);
         banner.hidden = true;
         showWarnings(web.warnings);
@@ -546,13 +575,26 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     return target;
   }
 
+  // ---- Design or Content, for the whole chat
+  const modes = node('div', 'cd-views cd-whole-modes');
+  modes.setAttribute('role', 'radiogroup');
+  modes.setAttribute('aria-label', 'What to edit');
+  for (const [id, label] of [['design', 'Design'], ['content', 'Content']]) {
+    const item = button(label, () => setMode(id), 'cd-view');
+    item.dataset.mode = id;
+    item.setAttribute('role', 'radio');
+    item.setAttribute('aria-checked', String(id === mode));
+    modes.append(item);
+  }
+  modes.hidden = true;
+
   // ---- the sample chat
   const toolbar = node('div', 'cd-toolbar');
   const views = node('div', 'cd-views');
   views.setAttribute('role', 'radiogroup');
   views.setAttribute('aria-label', 'Layout');
   const viewButtons = VIEWS.map(([id, label]) => {
-    const item = button(label, () => { view = id; paintViews(); popover.close(); schedulePreview(0); }, 'cd-view');
+    const item = button(label, () => { view = id; paintViews(); popover.close(); if (mode === 'content') content.draw(); else schedulePreview(0); }, 'cd-view');
     item.dataset.view = id;
     item.setAttribute('role', 'radio');
     return item;
@@ -574,7 +616,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     const [part, sub] = partPicker.value.split('|');
     pickFromList(part, sub);
   });
-  toolbar.append(views, partPicker, node('span', 'ac-hint cd-tip', 'Or click any part of the chat.'));
+  const clickTip = node('span', 'ac-hint cd-tip', 'Or click any part of the chat.');
+  toolbar.append(modes, views, partPicker, clickTip);
   const canvas = node('div', 'cd-canvas');
   const device = node('div', 'cd-device');
   device.dataset.designerFrame = '';
@@ -1354,7 +1397,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
   // ---- the whole-chat templates, above the sample
   function drawTemplates() {
     if (!web) return;
-    const current = chatTemplateOf(draft, chatTemplates);
+    const current = chatTemplateOf(lookOnly(draft), chatTemplates.map(template => ({...template, overlay: lookOnly(template.overlay)})));
     if (current !== 'custom') startedFrom = current;
     const list = node('div', 'cd-chat-template-list');
     list.setAttribute('role', 'radiogroup');
@@ -1363,7 +1406,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       ...chatTemplates];
     for (const template of choices) {
       const tile = button('', () => {
-        draft = template.id === 'default' ? {} : structuredClone(template.overlay);
+        // A style changes the look; where this agent's controls sit stays.
+        draft = keepArrangement(template.id === 'default' ? {} : template.overlay, draft);
         startedFrom = template.id;
         memory.clear();
         changed();
@@ -1379,6 +1423,67 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
       ? (base ? 'Custom: ' + base.name + ' with your changes.' : 'Custom: your changes don’t match one template.')
       : 'Pick a whole chat style to start from, then click any part of the sample to change it. Nothing is saved until you press Save.';
     templateBar.replaceChildren(node('h3', 'cd-heading', 'Chat style template'), node('p', 'ac-hint cd-chat-template-note', note), list);
+  }
+
+  // ---- controls: the setups, and the Content mode
+  const rightsLabel = path => {
+    if (path[0] === 'setup') return 'Controls setup';
+    const [group, id] = String(path[1] || '').split('.');
+    const lowest = getAt(rightsDraft, path);
+    return (catalogue.controls?.[group]?.[id]?.title || id) + ': ' + (lowest ? levelName(lowest) + ' and up' : 'as in the setup');
+  };
+  const levelName = id => levels?.levels?.[id]?.name || titleOf(id);
+  function drawSetups() {
+    setupBar.hidden = !rights;
+    if (!rights) return;
+    const list = node('div', 'cd-chat-template-list');
+    list.setAttribute('role', 'radiogroup');
+    list.setAttribute('aria-label', 'Controls setup');
+    const own = Object.keys(rightsDraft.who || {}).length || JSON.stringify(lookOnly(draft)) !== JSON.stringify(draft);
+    for (const [id, setup] of Object.entries(catalogue.setups)) {
+      const tile = button('', () => {
+        if (own && !confirm('Use “' + setup.title + '”? It replaces where this agent’s controls sit and who sees them. The style stays.')) return;
+        rightsDraft = {setup: id};
+        draft = lookOnly(draft);
+        memory.clear();
+        changed();
+      }, 'cd-recipe cd-chat-template');
+      tile.setAttribute('role', 'radio');
+      tile.setAttribute('aria-checked', String(setupOf() === id));
+      tile.dataset.setup = id;
+      tile.append(node('span', 'cd-recipe-name', setup.title), node('span', 'cd-recipe-text', setup.description || ''));
+      list.append(tile);
+    }
+    setupBar.replaceChildren(node('h3', 'cd-heading', 'Controls'), node('p', 'ac-hint cd-chat-template-note',
+      own ? 'With your changes. Picking a setup replaces them.' : 'Which buttons and menus the chat has, and who sees them. Change them one by one under Content.'), list);
+  }
+  const content = createContentBoard({
+    read: () => ({catalogue, record: {setup: setupOf(), who: rightsDraft.who || {}}, order: ladder, level, effective, inherited: web.inherited, view, savedAt: rights?.updated_at || 0}),
+    edit: change => {
+      const record = {setup: setupOf(), who: {...(rightsDraft.who || {})}};
+      const before = record.who;
+      change(draft, {effective, inherited: web.inherited, record});
+      if (record.who !== before) {
+        // A choice that says what the setup says is not a change.
+        const plain = {setup: record.setup, who: {}};
+        const who = Object.fromEntries(Object.entries(record.who).filter(([key, lowest]) => whoHas(catalogue, plain, key) !== lowest));
+        if (Object.keys(who).length) rightsDraft.who = who; else delete rightsDraft.who;
+      }
+      changed();
+    },
+  });
+  content.element.hidden = true;
+  preview.append(content.element);
+  function setMode(next) {
+    mode = next;
+    popover.close();
+    for (const item of modes.children) item.setAttribute('aria-checked', String(item.dataset.mode === mode));
+    const editing = mode === 'content';
+    content.element.hidden = !editing;
+    canvas.hidden = themePanel.hidden = partPicker.hidden = clickTip.hidden = editing;
+    layout.classList.toggle('is-content', editing);
+    shelf.setLevel(editing ? {levels: ladder.map(id => ({id, name: levelName(id)})), value: level, onChange: id => { level = id; content.draw(); }} : null);
+    if (editing) content.draw(); else schedulePreview(0);
   }
 
   // ---- a part's templates: the app's look, or a template or look cut to this part
@@ -2008,13 +2113,23 @@ export function renderChatDesigner(stage, request, {agentId, canManage}) {
     status.textContent = '';
     try {
       const first = !web;
-      const [next, presets, saved] = await Promise.all([request(webPath),
+      const [next, presets, saved, access, file] = await Promise.all([request(webPath),
         first ? fetch('/config/web/looks.json', {cache: 'no-store'}).then(r => r.json()).catch(() => ({looks: []})) : null,
-        first ? import('../../../new-agent/templates.js').then(module => module.loadTemplateOverlays()).catch(() => []) : null]);
+        first ? import('../../../new-agent/templates.js').then(module => module.loadTemplateOverlays()).catch(() => []) : null,
+        request(controlsPath).catch(() => null),
+        first ? fetch('/config/web/chat-controls.json', {cache: 'no-store'}).then(r => (r.ok ? r.json() : null)).catch(() => null) : catalogue]);
+      catalogue = file;
+      // Without them (an older server) the page edits the look only.
+      if (catalogue?.controls && access?.effective?.setup) {
+        const own = access.overlay || {};
+        if (!rights) rightsDraft = structuredClone(own);
+        rights = {...access, overlay: own, base: catalogue.agent_setups?.[agentId] || catalogue.default_setup};
+        modes.hidden = false;
+      }
       if (presets) looks = presets.looks || [];
       if (saved) chatTemplates = saved;
       if (first) draft = structuredClone(next.overlay || {});
-      web = {...next, overlay: next.overlay || {}};
+      web = {...next, app: next.inherited, overlay: next.overlay || {}};
       banner.hidden = true;
       showWarnings(web.warnings);
       changed();

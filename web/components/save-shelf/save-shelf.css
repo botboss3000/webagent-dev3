@@ -90,3 +90,9 @@
   .save-shelf-bar { flex-wrap: wrap; }
   .save-shelf-btn { flex: 1 1 auto; }
 }
+
+/* The member level being edited, at the bar's start. */
+.save-shelf-level { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; font-size: 13px; font-weight: 650; color: var(--fg-1); }
+.save-shelf-level[hidden], .save-shelf-bar > [hidden] { display: none; }
+.save-shelf-level select { min-width: 0; max-width: 200px; }
+@media (max-width: 620px) { .save-shelf-level { flex: 1 1 100%; } .save-shelf-level select { flex: 1 1 auto; max-width: none; } }

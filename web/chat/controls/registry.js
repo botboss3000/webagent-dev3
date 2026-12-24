@@ -26,6 +26,7 @@ const CONTROLS = {
   'actions': () => import('./details/details.js').then((m) => m.sectionControl('actions')),
   'main-notes': () => import('./details/details.js').then((m) => m.sectionControl('main-notes')),
   'agent-name': () => import('./agent-name/agent-name.js'),
+  'new-session': () => import('./new-session/new-session.js'),
   'session-shelf': () => import('./session-shelf/session-shelf.js'),
   'agent-avatar': () => import('./agent-avatar/agent-avatar.js'),
   'window-grip': () => import('./window/window.js').then((m) => ({ create: () => m.createWindowControl('grip') })),

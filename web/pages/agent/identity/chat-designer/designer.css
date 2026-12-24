@@ -332,3 +332,45 @@ body.light-mode .cd-pop { color-scheme: light; }
 .cd-image-drop { position: absolute; top: 0; right: 0; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 999px; cursor: pointer;
   border: var(--border-width) solid var(--border-strong); background: var(--bg-elev); color: var(--fg-1); font: inherit; font-size: 12px; line-height: 1; }
 .cd-image-note { margin: 0; }
+
+/* Content mode: every place of the chat, and the controls warehouse beside it. */
+.cd-layout.is-content { grid-template-columns: minmax(0, 1fr); }
+.cd-layout [hidden], .cd-setups[hidden] { display: none; }
+.cd-content-hint, .cd-content-status { margin: 4px 0; }
+.cd-content-status:empty { display: none; }
+.cd-content-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 260px); gap: 14px; align-items: start; }
+.cd-places { display: grid; gap: 10px; min-width: 0; }
+.cd-area { display: grid; gap: 6px; min-width: 0; padding: 10px; border: var(--border-width) solid var(--border); border-radius: var(--r-md, 12px); background: var(--bg-1); }
+.cd-area-title { margin: 0; font-size: 13px; font-weight: 650; color: var(--fg-1); }
+.cd-line { display: grid; gap: 4px; min-width: 0; }
+.cd-bubble { margin: 0; font-size: 13px; color: var(--fg-2); }
+.cd-bubble.is-user { justify-self: end; padding: 6px 10px; border-radius: 14px; background: var(--bg-tint-strong); color: var(--fg-1); }
+.cd-content .cd-chip { min-height: 32px; font-size: 12px; cursor: grab; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.cd-content .cd-chip.is-hidden { opacity: .5; border-style: dashed; text-decoration: line-through; }
+.cd-content .cd-chip[aria-pressed], .cd-content .cd-chip.is-stored { cursor: pointer; }
+.cd-content.is-dragging .cd-chip { cursor: grabbing; }
+/* A chip that only names a stored control stands as the pressable ones do. */
+.cd-content .cd-chip.is-stored { display: inline-flex; align-items: center; }
+.cd-empty { font-size: 11px; color: var(--fg-3); }
+.cd-new { margin-left: 6px; padding: 0 5px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-fg, #fff); font-size: 10px; }
+.cd-warehouse { position: sticky; top: 8px; display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-md, 12px); background: var(--bg-elev); }
+.cd-warehouse-toggle { padding: 0; border: 0; background: none; color: var(--fg-1); font: inherit; font-size: 13px; font-weight: 650; text-align: left; pointer-events: none; -webkit-tap-highlight-color: transparent; }
+.cd-warehouse-body { display: grid; gap: 10px; }
+.cd-store { display: flex; flex-wrap: wrap; gap: 5px; min-height: 40px; padding: 4px; border-radius: var(--r-sm); }
+.cd-store .cd-zone-label { flex: 1 0 100%; }
+.cd-store.is-drop { background: var(--accent-soft); }
+.cd-move-menu { display: grid; gap: 2px; max-height: 50vh; overflow-y: auto; }
+.cd-move-title { padding: 6px 8px 2px; font-size: 11px; font-weight: 650; color: var(--fg-3); }
+.cd-move-item { min-height: 34px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--fg-1); font: inherit; font-size: 13px; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.cd-move-item:hover, .cd-move-item:focus-visible { background: var(--bg-tint); }
+.cd-move-item:disabled { opacity: .5; cursor: default; }
+@media (max-width: 800px) {
+  .cd-content-layout { grid-template-columns: minmax(0, 1fr); }
+  /* The warehouse is a sheet over the lower edge, above the save bar. */
+  .cd-warehouse { position: sticky; top: auto; bottom: 136px; z-index: 4; box-shadow: 0 -4px 16px rgba(0, 0, 0, .18); }
+  .cd-warehouse-toggle { min-height: 32px; pointer-events: auto; cursor: pointer; }
+  .cd-warehouse-toggle::after { content: ' ▴'; }
+  .cd-warehouse[data-open="true"] .cd-warehouse-toggle::after { content: ' ▾'; }
+  .cd-warehouse[data-open="false"] .cd-warehouse-body { display: none; }
+  .cd-warehouse-body { max-height: 34vh; overflow-y: auto; }
+}
