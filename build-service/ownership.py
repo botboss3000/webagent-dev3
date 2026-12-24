@@ -901,6 +901,7 @@ class EventLog:
             if db.execute("SELECT COUNT(*) FROM steward_runs WHERE created_at>?",(now-86400,)).fetchone()[0]>=STEWARD_RUNS_PER_DAY:return None
             for row in db.execute("SELECT * FROM incidents i WHERE state='open' AND dismissed_at IS NULL AND NOT EXISTS(SELECT 1 FROM "
                                   "steward_runs r WHERE r.incident_id=i.id AND r.occurrence=i.repeats) ORDER BY since,id").fetchall():
+                if str(row["action"]or"").startswith("note_owner: "):continue  # its owner was told what to do; nothing to fix
                 after=STEWARD_RUN_AFTER.get(row["rule"])
                 # Counted from when this occurrence opened: `since` may be when an old job queued, long before what it waits for now.
                 if after is None or now-max(row["since"],row["action_at"]or 0,row["reopened_at"]or row["opened_at"])<after:continue
@@ -926,9 +927,6 @@ class EventLog:
                 db.execute("UPDATE incidents SET action_session_id=? WHERE id=? AND repeats=?",(session_id,row["incident_id"],row["occurrence"]))
             if sent:db.execute("UPDATE steward_runs SET launched_at=? WHERE id=? AND launched_at IS NULL",(self.clock(),run_id))
         return {"id":run_id,"session_id":session_id}
-    def is_run_session(self,session_id):
-        """Whether a chat was started as a Steward run."""
-        with self.connect()as db:return db.execute("SELECT 1 FROM steward_runs WHERE session_id=? LIMIT 1",(session_id,)).fetchone()is not None
     def dismiss(self,incident_ids):
         """Take open incidents off the open list; returns the ids it took off (closed, unknown or dismissed ones are skipped)."""
         with self.connect()as db:
@@ -995,8 +993,16 @@ STEWARD_DEFAULTS={"wait_other_seconds":300,"queued_idle_seconds":180,"revoked_no
 STEWARD_SCAN_SECONDS=2*86400
 # A maintenance drain older than this has outlived any install (its trial and drain waits are 10 minutes each).
 DRAIN_LEFT_SECONDS=45*60
-# Queue reasons that are only the queue's own order: a build slot or compile token, never a blocker.
-SLOT_WAITS=("waits for a free build","waits until no release build runs","is being prepared to start")
+# Queue reasons that are only the queue's own order (host.py _scope_reason and _start_next): a build slot, a compile token or
+# another running job's place. A holder that hangs is reported itself, as stage_stalled. Past SLOT_WAIT_SECONDS the place may never
+# come free (#446: stopped checks kept theirs), so those jobs share one incident then.
+SLOT_WAIT_SECONDS=3*3600
+# Waits whose first scope is the Rust build slot (plain() sorts it first), so "the Rust build slot, module:general" counts. The
+# end is anchored and extra scopes keep to scope characters, so a comma in a holder or session name cannot match early. A wait
+# on another task's module claim alone (host.py _scope_reason) stays a blocker at once.
+SLOT_WAITS=re.compile(r"waits for a free build|waits until no release build runs|is being prepared to start"
+                      r"|waits: the last \d+ build slots are kept"
+                      r"|waits (?:for|behind) .*, (?:which holds|first in line for) the Rust build slot(?:, [\w:./-]+){0,2}\Z",re.S)
 # The task whose broker install a queued job waits for (host.py _check_held, _release_held and the drain wait).
 INSTALL_WAIT=re.compile(r"(?:install pending \(task |broker install of task |release of task )([^\s,:;)]+)")
 # How long an incident stays open, after it began and after the broker's own act on it, before a Steward agent run looks at
@@ -1071,9 +1077,11 @@ def detect(now,policy,jobs,events,heartbeats,live_tasks,busy,stall_seconds=900,p
             add("check_dropped",ident,job.get("finished_at")or now,"Check %s was cut off by a broker restart and nothing runs it again"%job["job_id"],
                 p["check_dropped_seconds"],detail={**base,"inputs_sha256":job.get("inputs_sha256")},**who)
         elif status=="queued"and job.get("waiting_reason"):
-            if str(job["waiting_reason"]).startswith(SLOT_WAITS):continue
-            install=INSTALL_WAIT.search(str(job["waiting_reason"]))
-            if install:ident="install:"+install[1];base["blocker_task"]=install[1]
+            slot=SLOT_WAITS.match(str(job["waiting_reason"]))
+            if slot and now-(job.get("queued_since")or now)<SLOT_WAIT_SECONDS:continue
+            install=None if slot else INSTALL_WAIT.search(str(job["waiting_reason"]))
+            if slot:ident="build-slot"
+            elif install:ident="install:"+install[1];base["blocker_task"]=install[1]
             add("wait_other",ident,job.get("queued_since")or now,"Job %s waits: %s"%(job["job_id"],str(job["waiting_reason"])[:300]),
                 p["wait_other_seconds"],detail={**base,"waiting_reason":job["waiting_reason"]},**who)
         elif status=="queued"and not busy and not paused:

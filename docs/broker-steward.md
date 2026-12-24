@@ -93,7 +93,7 @@ installation may override single keys, each bounded by `config.STEWARD_LIMITS`.
 
 | Rule id | Opens when | Config key (`steward.`) | Default |
 | --- | --- | --- | --- |
-| `wait_other` | A queued job has a `waiting_reason` (a queue hold; jobs waiting for one task's broker install share one incident), or a live task's `claim_waited` has no later grant or release; build-slot and compile-token waits never count | `wait_other_seconds` | 300 (> 5 min) |
+| `wait_other` | A queued job has a `waiting_reason` (a queue hold; jobs waiting for one task's broker install share one incident), or a live task's `claim_waited` has no later grant or release; build-slot and compile-token waits count only after 3 hours (`SLOT_WAIT_SECONDS`), as one incident for all such jobs | `wait_other_seconds` | 300 (> 5 min) |
 | `queued_idle` | A job stays queued while the broker is not busy and no broker install holds or drains the queue | `queued_idle_seconds` | 180 (> 3 min) |
 | `revoked_not_terminal` | A job is revoked but not finished (a job that ended `stale` is finished) | `revoked_not_terminal_seconds` | 0 (immediately) |
 | `needs_input` | A session owning a live task ended its turn needing input and has done nothing since | `needs_input_seconds` | 300 (> 5 min) |
@@ -192,7 +192,8 @@ the chat (`start_steward_launch` in `crates/modules/administration/host/api/audi
 - **End.** A run is over when its agent (or anyone else) records an action on the incident, the incident closes or is cleared,
   or two hours pass. `runs_active` counts the runs that are not over.
 - **What a run may do.** The broker refuses a run's chat everything but reading, editing its own isolated task, checking it and
-  recording (`Broker.steward_run_refusal`). It cannot finish, release, install, cancel, take over, change maintenance or write
+  recording (`Broker.steward_run_refusal`). Those chats stay listed for good in `steward-run-chats.txt` beside the event log;
+  while that list cannot be read, no app chat may release and no run starts. It cannot suspend a task, finish, release, install, cancel, take over, change maintenance or write
   live files: a reviewer outside the agent finishes and installs the fix.
 
 ### What it does, by who owns the blocker

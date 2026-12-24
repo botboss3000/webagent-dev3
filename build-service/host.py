@@ -213,6 +213,9 @@ READ_UI_TRACES = ("const fs=require('fs');const out=[];try{for(const f of fs.rea
                   "out.push(JSON.parse(fs.readFileSync('/tmp/ui-trace/'+f,'utf8')))}catch{}process.stdout.write(JSON.stringify(out))")
 SEO_BLOCK_MAX = 16 * 1024
 ADMIN_WORKSPACE = "00000000-0000-0000-0000-000000000000"
+# The app's own requests, sent for no chat: the Builds page, live settings (src/live_files.rs) and App Default saves
+# (crates/modules/administration/src/app_defaults.rs).
+APP_WORKSPACES = frozenset({ADMIN_WORKSPACE, "5f1c0a3e-7d2b-4c1e-9a6f-3b8d2e4c7a10", "00000000-0000-0000-0000-00000000ad0f"})
 STABLE_FEATURE = "stable-abilities"  # root Cargo feature that links ability crates into the binary  # server-rendered head block allowed in the /app shell  # passed frontend fixture records reused across releases
 SOCKET = Path(CONFIG["runtime_root"])/"build.sock"
 CONTEXT = (
@@ -6234,6 +6237,8 @@ class Broker:
                 "revoke_reason":job.get("revoke_reason"),"idle_seconds":idle_seconds(job,now),"operation":job.get("operation"),
                 "finished_at":job.get("finished_at")or job.get("status_updated_at"),"inputs_sha256":job.get("inputs_sha256")}
 
+    # Taken before Broker.lock and never while holding it: its two callers, the minute tick and steward_event, hold no lock, and
+    # inside it steward_auto takes Broker.lock (steward_action, _start_next).
     _detect_lock=threading.Lock()
     # Checks the steward detector rules against open jobs and recent events and updates incidents.
     def steward_detect(self,now=None):
@@ -6263,9 +6268,10 @@ class Broker:
                     except Exception as error:  # noqa: BLE001 - advisory; the other rules stand
                         broker_log("steward detector %s failed: %s"%(name,type(error).__name__))
                 started=self.events.sync_incidents(found,now,policy["reopen_window_seconds"])
-            self.steward_auto()
-            agent=self.steward_agent()
-            if agent and policy["max_runs"]:self.events.queue_run(agent,policy["max_runs"])
+                # Inside the lock: an app event and the minute tick may run this together, and each act and run is once per occurrence.
+                self.steward_auto()
+                agent=self.steward_agent()
+                if agent and policy["max_runs"]:self.events.queue_run(agent,policy["max_runs"])
             return started
         except Exception as error:  # noqa: BLE001 - detection is advisory; no broker path may fail on it
             # Logged, or a broken detector looks the same as a quiet broker (#406).
@@ -6284,12 +6290,52 @@ class Broker:
         "v3_source_prepare","v3_source_apply","v3_source_apply_prepared","v3_build_status","v3_build_result","v3_build_progress",
         "v3_worker_job","v3_cargo_task","administrator_host_lease","administrator_host_revoke"})
     STEWARD_RUN_WORK=frozenset({"status","begin","create","check","review","preflight","receipt","reservations","reserve","heartbeat",
-        "continue","rebase","suspend","note","notes","wait"})
+        "continue","rebase","note","notes","wait"})
+    # Of those, the ones that change a task: only a task of the run's own chat. An administrator's request may otherwise name any
+    # task by its 64-hex id (_task_lookup, _owned). The app itself sends administrator_host_lease and _revoke to keep a chat's own
+    # jobs alive or end them (_session_owned); no tool sends them, and without them a run's own check would lapse.
+    STEWARD_RUN_WRITES=frozenset({"begin","create","check","reserve","heartbeat","continue","rebase","file_edit","file_write",
+        "v3_source_prepare","v3_source_apply","v3_source_apply_prepared","v3_cargo_task"})
+    def _steward_run_chats(self):
+        """Ids of every chat ever started as a Steward run, one per line in a file of their own: never aged out and readable
+        without the event log, because the chat keeps skipping approval cards. None when the file exists but cannot be read."""
+        known=self.__dict__.get("_run_chats")
+        if known is None:
+            try:known=set((self.work_dir/"steward-run-chats.txt").read_text().split())
+            except FileNotFoundError:known=set()
+            except (OSError,ValueError):return None
+            # One set for all threads: a request that read the file before a run was added must not put its older copy back.
+            known=self.__dict__.setdefault("_run_chats",known)
+        return known
+    def _steward_run_chat_add(self,session_id):
+        """Record a run's chat for good; raises when it cannot, and the app then sends that chat nothing. The leading line break
+        keeps an id whole after an earlier write that broke off."""
+        known=self._steward_run_chats()
+        if known is None:raise ValueError("The list of Steward run chats cannot be read, so no run may start")
+        if session_id in known:return
+        with open(self.work_dir/"steward-run-chats.txt","a",encoding="utf-8")as stream:
+            stream.write("\n"+session_id+"\n");stream.flush();os.fsync(stream.fileno())
+        known.add(session_id)
     def steward_run_refusal(self,name,trusted,workspace,args):
         """Why a Steward run may not make this request, else None. Other chats and local operators are never limited here."""
-        if trusted.get("local_caller")or getattr(self,"events",None)is None or not self.events.is_run_session(workspace):return None
+        if trusted.get("local_caller")or workspace in APP_WORKSPACES:return None
+        chats=self._steward_run_chats()
+        if chats is not None and workspace not in chats:return None
         allowed=args.get("action")in self.STEWARD_RUN_WORK if name in{"build_work","v3_build_work"}else name in self.STEWARD_RUN_NAMES
-        if allowed and not args.get("then_release"):return None
+        if allowed and not args.get("then_release"):
+            act=args.get("action")if name in{"build_work","v3_build_work"}else name
+            if act not in self.STEWARD_RUN_WRITES:return None
+            for value in(args[k]for k in("task_id","task_key","broker_id")if args.get(k)not in(None,"new")):
+                # Resolved as the action itself does: a label may since belong to the chat that took the task over.
+                try:item=self._task_lookup(value,trusted,workspace)[1]
+                except ValueError:item=None
+                if item is None and act in{"begin","create"}:
+                    # These may name a task still to come, never one already used: notes and holds go by the name.
+                    if not any(i.get("task_id")==value for i in list(self.work.values())):continue
+                if item is None or item.get("workspace")!=workspace:
+                    return "A Steward run changes only its own task; leave a note on another session's task instead."
+            return None
+        if chats is None:return "The list of Steward run chats cannot be read, so chats may only read, edit and check until an operator repairs it."
         return "A Steward run writes and checks a fix; its reviewer finishes and installs it. Record what is ready with steward_action."
 
     # The rules the broker clears by itself, once per occurrence; every other rule waits for the Steward agent or its owner.
@@ -6316,7 +6362,8 @@ class Broker:
     # Check job fields a resubmitted check keeps; status, timing, log and results start fresh.
     RESUBMIT_FIELDS=("task_id","user_id","workspace","operation","check_task","check_timeout","check_signature","inputs_sha256",
         "access_fingerprint","summary","compiler_memory_cap","test_filter","feature_profile","lint_paths","fmt_write","changed_paths",
-        "ui_test_selection","python_test_selection","check_source","ownership_id","test_group","test_repeat","test_run_timeout")
+        "ui_test_selection","python_test_selection","check_parts","core_part_required","check_source","ownership_id","test_group","test_repeat",
+        "test_run_timeout")
 
     def check_key(self,job):
         """The work key of the task a job belongs to."""
@@ -6405,7 +6452,8 @@ class Broker:
             note_id=note.get("id")if isinstance(note,dict)else None
         event=self.log_event("steward_action",detail={"incident_id":incident_id,"rule":incident["rule"],"action":args["action"],
             "reason":reason,"target_task":target,"note_id":note_id,"job":job},task=incident["task"],session_name=session_name(trusted),session_id=workspace)
-        self.events.note_action(incident_id,"%s: %s"%(args["action"],text[:300]),workspace,event)
+        self.events.note_action(incident_id,"%s: %s"%(args["action"],text[:300]),
+                                None if workspace==ADMIN_WORKSPACE else workspace,event)  # the app's own note belongs to no chat
         return {"recorded":event is not None,"event_id":event,**({"note_id":note_id}if note_id else{}),**({"job":job}if job else{})}
 
     def steward_dismiss(self,trusted,workspace,args):
@@ -17909,6 +17957,7 @@ class Broker:
                 raise ValueError("steward_ack takes launch_id, session_id and an optional true or false sent")
             if self.events is None:
                 raise ValueError("Steward event log unavailable")
+            self._steward_run_chat_add(args["session_id"])  # first: a run is never recorded without its limits
             return {"launch": self.events.launched_run(args["launch_id"], args["session_id"], sent)}
         if action == "docs_pending":
             if set(args) - {"action"}:

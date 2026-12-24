@@ -172,11 +172,32 @@ class DetectorTests(unittest.TestCase):
             job("j3","held by the broker install of task fix-a: starts by itself once the install ends"),
             job("j4","waits for the release of task fix-b, whose broker install is live and uncommitted"),
             job("j5","waits for a free build slot (the Rust build token or the check pool is in use)"),
-            job("j6","waits until no release build runs")])
+            job("j6","waits until no release build runs"),
+            job("j7","waits: the last 2 build slots are kept for releases"),
+            job("j8","waits for build deploy 579862d9 (task auditors-app-side, session Build auditors, running since 07:04), which holds the Rust build slot"),
+            job("j9","waits behind build deploy 81cf9dc1 (task skill-front-matter), first in line for the Rust build slot"),
+            job("j10","is being prepared to start")])
         self.assertEqual(sorted(found),["wait_other:install:fix-a","wait_other:install:fix-b"])
         one=found["wait_other:install:fix-a"]
         self.assertTrue(one["summary"].startswith("3 jobs wait. "))
         self.assertEqual((one["detail"]["blocker_task"],one["detail"]["count"]),("fix-a",3))
+    def test_only_the_rust_build_slot_counts_as_a_slot_wait(self):
+        # A wait on another task's module claim alone is a blocker at 300 s, never a hidden slot wait.
+        n=self.N;job=lambda k,reason:{"job_id":k,"task":k,"status":"queued","waiting_reason":reason,"queued_since":n-400}
+        found=self.detect([job("j1","waits for build deploy x (task a), which holds module:broker"),
+            job("j2","waits for build deploy y (task b), which holds the Rust build slot, module:general"),
+            job("j3","waits for build deploy z (task c), which holds the Rust build slot, module:ability:Core/issue_reporting, module:backend:chat"),
+            job("j4","waits behind build deploy v (task e), first in line for the Rust build slot, module:general"),
+            job("j5","waits for build deploy u (task f, session x, which holds the Rust build slot, y), which holds module:broker")])
+        self.assertEqual(sorted(found),["wait_other:j1","wait_other:j5"])
+    def test_a_place_that_never_comes_free_is_one_finding_after_three_hours(self):
+        # 12-23 (#446): stopped checks kept their places, so others waited for a slot that could not come free.
+        n=self.N;held="waits for build deploy 579862d9 (task x), which holds the Rust build slot"
+        job=lambda k,ago,reason:{"job_id":k,"task":k,"status":"queued","waiting_reason":reason,"queued_since":n-ago}
+        self.assertEqual(self.detect([job("j1",10799,held)]),{})
+        found=self.detect([job("j1",10801,held),job("j2",12000,"waits for a free build execution slot: all 8 are in use"),job("j3",600,held)])
+        self.assertEqual(sorted(found),["wait_other:build-slot"])
+        self.assertEqual((found["wait_other:build-slot"]["detail"]["count"],found["wait_other:build-slot"]["since"]),(2,n-12000))
     def test_a_paused_broker_is_no_idle_queue_but_one_left_paused_is_reported(self):
         n=self.N;queued=[{"job_id":"j2","task":"t2","status":"queued","queued_since":n-900}]
         drained=lambda ago:[ev(n-9000,"maintenance_drain",detail={"task_id":"old"}),ev(n-8000,"maintenance_resume"),
@@ -388,12 +409,13 @@ class StewardBrokerTests(unittest.TestCase):
             work={"k"*64:{"task_id":"t1","key":"k"*64,"status":"open","mode":"isolated","provenance":{"session_name":"Chat","session_id":"s1"}}},
             administrator=host.Broker.administrator,event_owner=host.Broker.event_owner,STEWARD_ACTIONS=host.Broker.STEWARD_ACTIONS,
             STEWARD_ACTION_RULES=host.Broker.STEWARD_ACTION_RULES,RESUBMIT_FIELDS=host.Broker.RESUBMIT_FIELDS,
-            STEWARD_AUTO={},steward_agent=lambda:self.agent[0],_maintenance=lambda:{"drained":False},_install_hold=lambda:None,
+            work_dir=Path(self.dir.name),STEWARD_AUTO={},steward_agent=lambda:self.agent[0],_maintenance=lambda:{"drained":False},_install_hold=lambda:None,
             _save=lambda job:None,_save_work=lambda:None,_start_next=lambda:self.kicks.append(1),steward_inputs=lambda key:self.inputs[0],
             scheduler=types.SimpleNamespace(live=lambda key:True,store=types.SimpleNamespace(get=lambda key:{"epoch":3,"generation":5}),
                                             board=types.SimpleNamespace(call=lambda r:self.board.append(r)or{"id":"n1"})))
         for name in ("steward_auto","log_event","steward_job","steward_policy","steward_detect","steward_action","steward_dismiss","check_key","steward_dropped",
-                     "steward_resubmit_check","steward_kick_queue","steward_fixes","steward_request"):
+                     "steward_resubmit_check","steward_kick_queue","steward_fixes","steward_request","_steward_run_chats","_steward_run_chat_add","_task_lookup",
+                     "_report_request"):
             setattr(b,name,getattr(host.Broker,name).__get__(b))
         self.b=b
     def test_detection_opens_an_incident_for_a_job_queued_while_idle_and_closes_it_when_it_ends(self):
@@ -462,7 +484,7 @@ class StewardBrokerTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.b.steward_action(admin,"steward-ws",{"incident_id":opened[0],"action":"resubmit_check","reason":"again"})
     def test_the_broker_clears_a_dropped_check_and_an_idle_queue_by_itself_once(self):
         self.b.STEWARD_AUTO=host.Broker.STEWARD_AUTO
-        dropped=lambda k:{"job_id":k,"ownership_id":"k"*64,"task_id":"t1","operation":"check","check_task":"test","inputs_sha256":"i"*64,
+        dropped=lambda k:{"job_id":k,"ownership_id":"k"*64,"task_id":"t1","operation":"check","check_task":"combined","check_parts":["test:x"],"inputs_sha256":"i"*64,
                           "status":"interrupted","phase":"running_check","created_at":700.0,"finished_at":800.0}
         self.b.jobs["j0"]=dropped("j0");self.b.work["k"*64]["last_check_job_id"]="j0"
         [one]=self.b.steward_detect(now=1000.0)
@@ -470,6 +492,7 @@ class StewardBrokerTests(unittest.TestCase):
         self.assertEqual((self.b.jobs[new]["resubmitted_from"],self.kicks,len(self.board)),("j0",[1],1))
         self.assertTrue(self.b.events.incident(one)["steward_action"].startswith("resubmit_check: "))
         self.assertIsNone(self.b.events.incident(one)["steward_session_id"])
+        self.assertEqual(self.b.jobs[new]["check_parts"],["test:x"])  # a combined check without its parts can only fail
         self.b.jobs[new]["created_at"]=700.0
         [idle]=self.b.steward_detect(now=1060.0);self.b.steward_detect(now=1120.0)
         self.assertEqual((self.b.events.incident(one)["state"],self.kicks,len(self.b.jobs)),("closed",[1,1],2))
@@ -483,9 +506,9 @@ class StewardBrokerTests(unittest.TestCase):
         [pending]=log.pending_runs()
         self.assertEqual((pending["id"],pending["incident_id"],pending["agent_id"]),(run,1,"agent-s"))
         self.assertEqual((log.queue_run("agent-s",1),log.incidents()["summary"]["runs_active"]),(None,1))
-        # The chat is known, and limited, before its first message; the run stays pending until that message is in.
+        # The chat is known before its first message; the run stays pending until that message is in.
         log.launched_run(run,"chat-1");log.launched_run(run,"chat-1")
-        self.assertTrue(log.is_run_session("chat-1"));self.assertEqual([r["id"]for r in log.pending_runs()],[run])
+        self.assertEqual([r["id"]for r in log.pending_runs()],[run])
         log.launched_run(run,"chat-1",sent=True)
         with self.assertRaises(ValueError):log.launched_run(run,"chat-2")
         self.assertEqual((log.pending_runs(),log.incident(1)["steward_session_id"]),([],"chat-1"))
@@ -494,7 +517,6 @@ class StewardBrokerTests(unittest.TestCase):
         self.now[0]+=ownership.STEWARD_RUN_SECONDS+1
         self.assertEqual((log.pending_runs(),log.queue_run("agent-s",1)),([],None))
         self.assertNotEqual(run,second)
-        self.assertTrue(log.is_run_session("chat-1"))  # the limits outlive the run
     def test_an_old_job_behind_a_new_install_starts_no_run_until_that_wait_itself_is_long(self):
         # 12-23: a check queued 94 minutes ago, behind one install after another, is not a 94-minute-old problem.
         log=self.b.events;self.now[0]=100000.0
@@ -510,18 +532,99 @@ class StewardBrokerTests(unittest.TestCase):
         with unittest.mock.patch.object(ownership,"STEWARD_RUNS_PER_DAY",0):self.assertIsNone(log.queue_run("a",1))
         self.assertIsNotNone(log.queue_run("a",1))
     def test_a_run_may_check_its_fix_but_never_release_install_or_take_over(self):
-        self.b.events.sync_incidents([self.stuck(1)]);self.now[0]=2000.0
-        self.b.events.launched_run(self.b.events.queue_run("a",1),"chat-1")
-        self.b.STEWARD_RUN_NAMES=host.Broker.STEWARD_RUN_NAMES;self.b.STEWARD_RUN_WORK=host.Broker.STEWARD_RUN_WORK
-        ask=lambda name,args,chat="chat-1",who={}:host.Broker.steward_run_refusal(self.b,name,who,chat,args)
+        self.b._steward_run_chat_add("chat-1")
+        for name in ("STEWARD_RUN_NAMES","STEWARD_RUN_WORK","STEWARD_RUN_WRITES"):setattr(self.b,name,getattr(host.Broker,name))
+        ask=lambda name,args,chat="chat-1",who={"user_id":"u"}:host.Broker.steward_run_refusal(self.b,name,who,chat,args)
         for name,args in (("build_work",{"action":"begin"}),("build_work",{"action":"check"}),("file_edit",{}),("steward_action",{})):
             self.assertIsNone(ask(name,args),(name,args))
         for name,args in (("build_work",{"action":"finish"}),("build_work",{"action":"check","then_release":True}),("build_work",{"action":"takeover"}),
+                          ("build_work",{"action":"suspend","task_id":"other-task","reason":"x"}),("v3_build_work",{"action":"suspend","task_id":"a"*64}),
                           ("build_work",{"action":"maintenance"}),("build_work",{}),("v3_build_cancel",{}),("live_file_write",{}),("checkout_write",{}),
                           ("v3_production",{}),("build_service_maintenance",{"action":"drain"})):
             self.assertIn("reviewer",ask(name,args)or"",(name,args))
+        # Every build_work action that stops, takes, reorders or decides other work, under both names the app and buildctl use.
+        for action in ("abandon","suspend","cancel","take_over","recover","handoff","reopen","pause","resume","priority","queue_move","queue_bump",
+                       "decide","reconcile","retry_verified_failed_release","retry_packaging_release","check_release_cancel","accept_ui_failure",
+                       "ui_waivers","evidence","note_remove","rebuild_checkout","release_claims","acceptance","complete","production_request"):
+            for name in ("build_work","v3_build_work"):
+                self.assertIn("reviewer",ask(name,{"action":action,"task_id":"other-task"})or"",(name,action))
         self.assertIsNone(ask("build_work",{"action":"finish"},chat="chat-9"))
         self.assertIsNone(ask("build_work",{"action":"finish"},who={"local_caller":True}))
+        # Another chat's task by its internal id, which an administrator's request may otherwise name: read, but never changed.
+        other,mine="b"*64,"c"*64
+        self.b.work.update({other:{"task_id":"other-task","workspace":"chat-9"},mine:{"task_id":"my-fix","workspace":"chat-1"}})
+        # Real records are keyed by a hash of user, chat and label; one taken over stays findable by its first chat's label.
+        named=lambda chat,label:host.hashlib.sha256(host.canonical(["u",chat,label])).hexdigest()
+        self.b.work.update({named("chat-1","my-fix-label"):{"task_id":"my-fix-label","workspace":"chat-1"},
+                            named("chat-1","taken-over-task"):{"task_id":"taken-over-task","workspace":"chat-9"},
+                            named("chat-9","their-own-task"):{"task_id":"their-own-task","workspace":"chat-9"}})
+        for name,args in [(name,{"action":action})for name in("build_work","v3_build_work")for action in("check","rebase","reserve","continue")]+[("v3_source_apply",{})]:
+            for label in ("taken-over-task","their-own-task","no-such-task","bad label"):
+                self.assertIn("only its own task",ask(name,{**args,"task_id":label})or"",(name,args,label))
+            self.assertIsNone(ask(name,{**args,"task_id":"my-fix-label"}),(name,args))
+        self.assertIn("only its own task",ask("file_edit",{"broker_id":"taken-over-task"}))
+        for args in ({"broker_id":"my-fix-label"},{"broker_id":"new"},{}):self.assertIsNone(ask("file_edit",args))
+        for action in ("begin","create"):
+            self.assertIsNone(ask("build_work",{"action":action,"task_id":"a-new-task"}))
+            for taken in (other,"taken-over-task"):self.assertIn("only its own task",ask("build_work",{"action":action,"task_id":taken})or"",(action,taken))
+            for status in ("open","closed"):  # closed as soon as its release is queued
+                self.b.work["d"*64]={"task_id":"their-used-name","workspace":"chat-9","status":status}
+                self.assertIn("only its own task",ask("build_work",{"action":action,"task_id":"their-used-name"})or"",(action,status))
+        for action in ("check","reserve","heartbeat","continue","rebase"):
+            for name in ("build_work","v3_build_work"):
+                self.assertIn("only its own task",ask(name,{"action":action,"task_id":other})or"",(name,action))
+                self.assertIsNone(ask(name,{"action":action,"task_id":mine}),(name,action))
+        for name,field in (("v3_source_apply","task_id"),("v3_cargo_task","task_id"),("file_edit","broker_id"),("file_write","broker_id")):
+            self.assertIn("only its own task",ask(name,{field:other})or"",name);self.assertIsNone(ask(name,{field:mine}),name)
+        for args in ({"action":"status","task_id":other},{"action":"note","task_id":mine,"to":"other-task"}):self.assertIsNone(ask("build_work",args))
+        # A restarted broker, without its event log, still knows the chat.
+        self.b.__dict__.pop("_run_chats");self.b.events=None
+        self.assertIn("reviewer",ask("build_work",{"action":"finish"}))
+        self.assertIsNone(ask("build_work",{"action":"finish"},chat="chat-9"))
+    def test_a_run_chat_is_kept_whole_after_a_write_that_broke_off(self):
+        (Path(self.dir.name)/"steward-run-chats.txt").write_text("chat-0\nchat-half")
+        self.b._steward_run_chat_add("chat-1");self.b.__dict__.pop("_run_chats")
+        self.assertEqual(self.b._steward_run_chats(),{"chat-0","chat-half","chat-1"})
+    def test_a_request_that_read_the_list_earlier_does_not_undo_a_new_run(self):
+        # Right after a restart: a chat request has read the file, and the run is added before it stores what it read.
+        path=Path(self.dir.name)/"steward-run-chats.txt";path.write_text("chat-0\n")
+        def read_text():
+            text=path.read_text();self.b.work_dir=Path(self.dir.name);self.b._steward_run_chat_add("chat-1");return text
+        self.b.work_dir=type("Slow",(),{"__truediv__":lambda _,name:types.SimpleNamespace(read_text=read_text)})()
+        self.assertIn("chat-1",self.b._steward_run_chats());self.assertIn("chat-1",self.b._steward_run_chats())
+    def test_an_unreadable_list_of_run_chats_stops_releases_from_chats_and_new_runs_only(self):
+        for name in ("STEWARD_RUN_NAMES","STEWARD_RUN_WORK","STEWARD_RUN_WRITES"):setattr(self.b,name,getattr(host.Broker,name))
+        (Path(self.dir.name)/"steward-run-chats.txt").mkdir()
+        ask=lambda args,chat="chat-9",who={"user_id":"u"}:host.Broker.steward_run_refusal(self.b,"build_work",who,chat,args)
+        self.assertIn("cannot be read",ask({"action":"finish"}))
+        self.assertIsNone(ask({"action":"check"}))
+        # Any chat may be a run now, so none changes another chat's task either.
+        self.b.work["b"*64]={"task_id":"other-task","workspace":"chat-7"}
+        self.assertIn("only its own task",ask({"action":"rebase","task_id":"b"*64})or"")
+        self.assertIsNone(ask({"action":"rebase","task_id":"b"*64},chat="chat-7"))
+        self.assertIsNone(ask({"action":"finish"},who={"local_caller":True}))
+        for app in host.APP_WORKSPACES:self.assertIsNone(ask({"action":"finish"},chat=app))
+        # The app's own callers keep these ids; one that changes there must change here.
+        root=Path(host.__file__).resolve().parent.parent
+        for file in ("src/live_files.rs","crates/modules/administration/src/app_defaults.rs"):
+            self.assertTrue(any(app in(root/file).read_text()for app in host.APP_WORKSPACES),file)
+        with self.assertRaises(ValueError):self.b._steward_run_chat_add("chat-1")
+        log=self.b.events;log.sync_incidents([self.stuck(1)]);self.now[0]=2000.0;run=log.queue_run("a",1)
+        self.b.administrator=lambda trusted:True
+        with self.assertRaises(ValueError):
+            host.Broker.audit_request(self.b,{},{"action":"steward_ack","launch_id":run,"session_id":"chat-1"},{"user_id":"u"},"w")
+        self.assertEqual(([r["id"]for r in log.pending_runs()],log.incident(1)["steward_session_id"]),([run],None))
+    def test_a_note_from_the_app_ends_the_run_and_links_no_chat(self):
+        log=self.b.events;log.sync_incidents([self.stuck(1)]);self.now[0]=2000.0;self.assertIsNotNone(log.queue_run("a",1));self.now[0]=2001.0
+        self.b.steward_action({"administrator":True},host.ADMIN_WORKSPACE,{"incident_id":1,"action":"record","reason":"No run started: turn shell off"})
+        self.assertEqual((log.pending_runs(),log.incident(1)["steward_session_id"],log.incident(1)["steward_action"]),
+                         ([],None,"record: No run started: turn shell off"))
+    def test_no_run_starts_for_a_problem_its_owner_was_told_to_solve(self):
+        log=self.b.events;log.sync_incidents([self.stuck(1,"check_dropped")])
+        log.note_action(1,"note_owner: run the check again",None,None);self.now[0]=9000.0
+        self.assertIsNone(log.queue_run("a",1))
+        log.note_action(1,"resubmit_check: runs again",None,None);self.now[0]=18000.0
+        self.assertIsNotNone(log.queue_run("a",1))
     def test_a_dropped_check_of_a_changed_draft_is_not_run_again_and_its_owner_is_told(self):
         self.b.STEWARD_AUTO=host.Broker.STEWARD_AUTO;self.inputs[0]="c"*64
         self.b.jobs["j0"]={"job_id":"j0","ownership_id":"k"*64,"task_id":"t1","operation":"check","inputs_sha256":"i"*64,"status":"interrupted",
