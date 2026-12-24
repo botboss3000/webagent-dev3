@@ -1132,7 +1132,7 @@ def main():
     prod.add_argument("--bump",choices=("patch","minor","major"),default="patch")
     prod.add_argument("--notes",default="")
     maintenance=commands.add_parser("maintenance")
-    maintenance.add_argument("action",choices=("status","drain","resume","hold","stacks"),help="stacks: write every broker thread's stack to coordination/diagnostics (operator)")
+    maintenance.add_argument("action",choices=("status","drain","resume","hold","stacks","memory"),help="stacks: write every broker thread's stack to coordination/diagnostics (operator); memory: what the broker holds in memory, by name and type (operator)")
     maintenance.add_argument("--task-id")
     succ=commands.add_parser("successor",help="hand an open task's draft and claims to a fresh empty replacement task (same chat, no unresolved job)")
     succ.add_argument("task_id",help="the fresh replacement task");succ.add_argument("--from",dest="source",required=True,help="the open task it replaces")

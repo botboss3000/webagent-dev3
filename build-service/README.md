@@ -879,6 +879,12 @@ apart shows which request or loop keeps a thread busy. In those dumps the broker
 are named `/proc/self/fd/N` (the protected main file), not `host.py`, and a thread whose
 innermost broker frame is a `with self.lock` line is waiting for the broker lock, not holding it.
 
+buildctl.py maintenance memory (local operator only) reports what the broker holds in memory: process and allocator
+totals, then the largest holders (broker attributes, module caches, running threads, `elsewhere`) and object types, as
+names, counts and bytes, never values. Each object counts once, for the first holder that reaches it. `allocator.free` is
+memory Python has freed but not yet returned. It takes no broker lock; the walk slows the broker for some seconds and stops
+after 45 s or 6 million objects (`complete: false`).
+
 Slow-hold watchdog: while one broker-lock hold passes `scheduler.slow_hold_seconds` (default 2,
 1-60), a watchdog thread writes to `broker-error.log` "broker lock held Ns so far by LABEL
 (K waiting)" with the holder thread's current stack (code locations, no values). It reports
@@ -2335,6 +2341,8 @@ The broker keeps only unfinished jobs (queued, running, paused, uncertain, inter
 completed, failed, was cancelled or went stale more than an hour ago keeps its small fields; its bulk (`ownership.BULK`:
 log, test evidence and history, compiled inputs, last observation) stays in its receipt `build-jobs/<id>.json` and is
 read from there when asked, not kept (`ownership.StoredJob`, #568; before 12-24 all 7,650 records held about 3 GB).
+Never copy many jobs with `dict(job)` or `{**job}`: that reads every receipt. `dict(dict.items(job))` copies only what is
+in memory (#563: the install watcher read 2.1 GB a minute under the broker lock).
 At start such records are loaded without their bulk; `Broker.lean_memory_tick` (once a minute) puts away jobs that
 ended since, only when the receipt holds exactly the same values. A save fills the record from its receipt first and
 fails rather than write an incomplete one. Every minute the broker also drops parsed source archives when no job

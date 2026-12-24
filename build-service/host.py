@@ -7,11 +7,13 @@ snapshot helper supplies only the allowlisted context and two gate JSON files.
 """
 import argparse
 import asyncio
+import collections
 import concurrent.futures
 import contextlib
 import hashlib
 import fcntl
 import functools
+import gc
 import http.client
 import io
 import importlib.util
@@ -34,6 +36,7 @@ import tarfile
 import threading
 import copy
 import time
+import types
 import uuid
 import sqlite3
 import base64
@@ -4746,6 +4749,102 @@ def write_thread_stacks(folder, keep=200):
     return {"path": str(path), "threads": len(names)}
 
 
+MEMORY_WALK_OBJECTS = 6_000_000  # about 0.5 GB of bookkeeping at most, freed when the report ends
+MEMORY_WALK_SECONDS = 45  # the command waits 75 s for its answer
+
+
+@functools.lru_cache(maxsize=4096)
+def _size_of(kind):
+    """The built-in size function of a type. Never one a class defines itself: the report runs no object's own code (a
+    test's mock object answered its size by creating more objects, without end)."""
+    return next(vars(base)["__sizeof__"] for base in kind.__mro__ if "__sizeof__" in vars(base) and not base.__flags__ & 1 << 9)
+
+
+def _memory_walk(value, seen, deadline):
+    """Sizes of everything reachable from value that no earlier row counted: (objects, bytes, {type: [count, bytes]}, whole)."""
+    skipped = (type, types.ModuleType, types.FunctionType, types.BuiltinFunctionType, types.CodeType, types.FrameType, threading.Thread)
+    todo, kinds, count, total = [value], {}, 0, 0
+    while todo:
+        item = todo.pop()
+        if id(item) in seen or issubclass(type(item), skipped):  # type(), as isinstance may ask the object itself
+            continue
+        if len(seen) >= MEMORY_WALK_OBJECTS or (count % 4096 == 0 and time.monotonic() > deadline):
+            return count, total, kinds, False
+        seen.add(id(item))
+        size = _size_of(type(item))(item)
+        row = kinds.setdefault(type(item).__name__, [0, 0])
+        row[0] += 1; row[1] += size; count += 1; total += size
+        todo.extend(gc.get_referents(item))
+    return count, total, kinds, True
+
+
+def memory_report(broker, rows=25):
+    """Operator diagnostics (#568): what the broker holds in memory, as names, types, counts and sizes, never a value. It
+    takes no lock and changes nothing; the walk stops after MEMORY_WALK_SECONDS or MEMORY_WALK_OBJECTS and says so."""
+    started = time.monotonic()
+    result = {"process": {}, "allocator": {}, "allocated_blocks": sys.getallocatedblocks()}
+    with contextlib.suppress(OSError):
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith(("VmRSS", "VmHWM", "VmSwap", "RssAnon")):
+                result["process"][line.split(":")[0]] = int(line.split()[1]) * 1024
+    with contextlib.suppress(OSError, AttributeError):
+        import ctypes
+        names = ("arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks", "fsmblks", "uordblks", "fordblks", "keepcost")
+        shape = type("MallInfo", (ctypes.Structure,), {"_fields_": [(name, ctypes.c_size_t) for name in names]})
+        call = ctypes.CDLL("libc.so.6").mallinfo2
+        call.restype = shape
+        info = call()
+        # heap: taken from the system; free: unused parts of it; separate: large blocks, each with its own mapping.
+        result["allocator"] = {"heap": info.arena, "in_use": info.uordblks, "free": info.fordblks, "separate": info.hblkhd}
+    parts, holders = [], [broker]
+    for name, value in list(vars(broker).items()):
+        if hasattr(value, "__dict__") and not isinstance(value, (dict, type, types.ModuleType, types.FunctionType)):
+            holders.append(value)
+            parts.extend((f"broker.{name}.{key}", held) for key, held in list(vars(value).items()))
+        else:
+            parts.append(("broker." + name, value))
+    for module_name, module in list(sys.modules.items()):
+        if module is not None and module_name != "sys":
+            parts.extend((f"{module_name}.{key}", value) for key, value in list(getattr(module, "__dict__", {}).items())
+                         if isinstance(value, (dict, list, set, collections.deque)) and not key.startswith("__"))
+    for ident, frame in sys._current_frames().items():
+        if ident != threading.get_ident():
+            name = next((t.name for t in threading.enumerate() if t.ident == ident), "?")
+            while frame is not None:
+                parts.append((f"thread {name}: {frame.f_code.co_name}", list(dict(frame.f_locals).values())))
+                frame = frame.f_back
+    own = [result, parts, holders]
+    seen = {id(value) for value in (*holders, *own, *(vars(holder) for holder in holders))}
+    deadline, held, kinds, whole = started + MEMORY_WALK_SECONDS, {}, {}, True
+
+    def add(name, value):
+        nonlocal whole
+        count, size, found, done = _memory_walk(value, seen, deadline)
+        whole = whole and done
+        row = held.setdefault(name, [0, 0])
+        row[0] += count; row[1] += size
+        for kind, (number, bytes_) in found.items():
+            total = kinds.setdefault(kind, [0, 0])
+            total[0] += number; total[1] += bytes_
+    for name, value in parts:
+        add(name, value)
+    # What Python tracks but none of the names above reaches: closures, waiting work, leaked cycles.
+    seen.update((id(held), id(kinds), id(seen)))
+    if whole:
+        for value in gc.get_objects():
+            if not whole:
+                break
+            if id(value) not in seen and not issubclass(type(value), (type, types.ModuleType, types.FunctionType, types.CodeType, types.FrameType)):
+                add("elsewhere: " + type(value).__name__, value)
+    table = lambda source: [{"name": name, "objects": count, "bytes": size}
+                            for name, (count, size) in sorted(source.items(), key=lambda row: -row[1][1])[:rows]]
+    result.update(counted_bytes=sum(size for _, size in held.values()), complete=whole, holders=table(held), types=table(kinds),
+                  jobs={"all": len(broker.jobs), "whole": sum(any(dict.__contains__(job, name) for name in scheduler_module.ownership.BULK)
+                                                              for job in list(broker.jobs.values()))},
+                  seconds=round(time.monotonic() - started, 1))
+    return result
+
+
 def write_performance(path):
     """Persist bounded timings atomically for operators; callers ignore failures."""
     with _PERF_LOCK:
@@ -9222,7 +9321,9 @@ class Broker:
         lineage=lifecycle.read_lineage(CONFIG["install_root"])
         if not any(entry.get("release")==running for entry in lineage):return
         with self.lock:
-            jobs=[dict(j) for j in self.jobs.values()]
+            # dict.items: only what is in memory. dict(j) and j.copy() read each finished job's receipt: 7,717 files, 2.1 GB
+            # and 7-28 s of this lock every minute (12-24, #563). rollback_due needs none of the fields left on disk.
+            jobs=[dict(dict.items(j)) for j in self.jobs.values()]
             tasks=self._install_tasks(jobs)
         due=lifecycle.rollback_due(jobs,lineage,running,time.time(),lifecycle.install_safety(CONFIG.get("scheduler")),tasks)
         if not due:return
@@ -17325,6 +17426,9 @@ class Broker:
             # Taken before the broker lock, so it shows what the other threads are doing, not them waiting on it.
             if not trusted.get("local_caller")or set(args)-{"action"}:raise PermissionError("Operator stack dump only")
             return write_thread_stacks(self.work_dir/"diagnostics")
+        if name=="build_service_maintenance"and args.get("action")=="memory":
+            if not trusted.get("local_caller")or set(args)-{"action"}:raise PermissionError("Operator memory report only")
+            return memory_report(self)
         if name == "v3_build_dashboard":
             # Before any broker-lock hold (broker_arguments below takes it for every request): the page is built by _build_dashboard, which takes the lock only for broker state.
             if args or not self.administrator(trusted):

@@ -1,8 +1,10 @@
 """Finished jobs keep their bulk on disk, not in memory (build-service/README.md "Finished jobs in memory", #568)."""
 import copy
 import json
+import threading
 import time
 import unittest
+import unittest.mock
 
 import test_queue_merge as qm
 
@@ -127,6 +129,91 @@ class LeanMemoryTests(unittest.TestCase):
         self.assertEqual("completed", store.light(job)["status"])
         self.assertNotIn("log", store.light(job))
         self.assertEqual([job_id], [j["job_id"] for j in self.broker.jobs.values() if j.get("status") == "completed"])
+
+    def test_install_watch_reads_no_receipt(self):
+        put_away, recent = self.finished(), self.finished(age=5)
+        self.tick()
+        self.assertTrue(self.broker.jobs[put_away].away)
+        running = host.Path(host.CONFIG["service_dir"]).name
+        lifecycle = unittest.mock.Mock()
+        lifecycle.read_lineage.return_value = [{"release": running}]
+        lifecycle.rollback_due.return_value = None
+        patch = unittest.mock.patch.object
+        with (patch(self.broker, "_lifecycle", return_value=lifecycle), patch(self.broker, "_install_release_pass"),
+              patch(self.broker, "_install_reminders"), unittest.mock.patch.dict(host.CONFIG, install_root="/nowhere"),
+              patch(store, "_read", side_effect=AssertionError("read a receipt"))):
+            self.broker._install_watch()
+        jobs = {job["job_id"]: job for job in lifecycle.rollback_due.call_args.args[0]}
+        self.assertEqual(jobs[put_away]["status"], "completed")
+        self.assertIn(recent, jobs)
+        self.assertIsNot(jobs[recent], self.broker.jobs[recent])
+
+    def test_memory_report_names_what_holds_memory_without_values(self):
+        self.finished()
+        self.broker.kept_by_mistake = {"secret-key": "a private value " + "x" * 3_000_000}
+        with unittest.mock.patch.object(host.gc, "get_objects", return_value=[]):  # other tests' leftovers are not this test's
+            report = host.memory_report(self.broker)
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["jobs"]["all"], len(self.broker.jobs))
+        row = next(row for row in report["holders"] if row["name"] == "broker.kept_by_mistake")
+        self.assertGreater(row["bytes"], 3_000_000)
+        self.assertLess(row["bytes"], 3_100_000)
+        self.assertGreater(next(row for row in report["types"] if row["name"] == "str")["bytes"], 3_000_000)
+        text = json.dumps(report)
+        self.assertNotIn("private value", text)
+        self.assertNotIn("secret-key", text)
+
+    def test_memory_report_counts_what_running_work_holds(self):
+        ready, leave = threading.Event(), threading.Event()
+
+        def reading_a_source_copy():
+            held = bytes(5_000_000)
+            ready.set()
+            leave.wait(30)
+            return held
+
+        thread = threading.Thread(target=reading_a_source_copy, name="worker")
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(leave.set)
+        ready.wait(30)
+        with unittest.mock.patch.object(host.gc, "get_objects", return_value=[]):
+            report = host.memory_report(self.broker)
+        row = next(row for row in report["holders"] if row["name"] == "thread worker: reading_a_source_copy")
+        self.assertGreater(row["bytes"], 5_000_000)
+
+    def test_memory_report_stops_at_its_limit(self):
+        with unittest.mock.patch.object(host, "MEMORY_WALK_OBJECTS", 50):
+            self.assertFalse(host.memory_report(self.broker)["complete"])
+
+    def test_memory_report_is_for_the_local_operator_only(self):
+        ask = lambda local: self.broker.handle({
+            "id": "m", "name": "build_service_maintenance", "arguments": {"action": "memory"}, "workspace": "00000000-0000-4000-8000-000000000001",
+            "trusted": {"user_id": "someone", "session_id": "00000000-0000-4000-8000-000000000001", "lease_until": time.time() + 60,
+                        "access_fingerprint": "f" * 64, "local_caller": local}})
+        with self.assertRaisesRegex(PermissionError, "Operator memory report only"):
+            ask(False)
+        with unittest.mock.patch.object(host.gc, "get_objects", return_value=[]):
+            self.assertIn("holders", ask(True))
+
+    def test_memory_report_runs_no_code_of_the_objects_it_measures(self):
+        asked = []
+
+        class Loud(dict):
+            def __sizeof__(self):
+                asked.append("size")
+                return 1
+
+            @property
+            def __class__(self):
+                asked.append("class")
+                return dict
+
+        self.broker.kept_by_mistake = [Loud(), unittest.mock.MagicMock()]
+        count, size, _, whole = host._memory_walk(self.broker.kept_by_mistake, set(), time.monotonic() + 10)
+        self.assertTrue(whole)
+        self.assertGreater(size, 0)
+        self.assertEqual(asked, [])
 
 
 if __name__ == "__main__":
