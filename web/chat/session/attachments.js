@@ -2,6 +2,7 @@
 // with the composer's + button (a chat:attach-files event) upload at once and wait as chips inside
 // the composer bar, above its controls, with the old preview-bar look; Send carries their ids and retires them.
 
+import { holds } from '../core/held.js';
 import { encodeBytes } from '../controls/audio-capture.js';
 import { allowedFile, inferMedia } from '../controls/composer-media.js';
 import { openChatImageGallery } from '../core/image-preview.js';
@@ -136,17 +137,20 @@ export function mountAttachments({ surface, composer, sessionId, client, note = 
   // Paste and drop stage files like the old composer; text paste and plain drags are left alone.
   // Some browsers list a pasted image only among the clipboard items, with an empty file list.
   const onPaste = (event) => {
+    if (!may()) return;
     const data = event.clipboardData;
     let files = [...(data?.files || [])];
     if (!files.length) files = [...(data?.items || [])].filter((item) => item.kind === 'file').map((item) => item.getAsFile()).filter(Boolean);
     if (files.length) { event.preventDefault(); add(files); }
   };
-  const hasFiles = (event) => event.dataTransfer?.types?.includes('Files');
+  // Attaching taken from this level: a pasted or dropped file is left alone.
+  const may = () => holds(surface, 'chat.attach');
+  const hasFiles = (event) => may() && event.dataTransfer?.types?.includes('Files');
   const onDragOver = (event) => { if (hasFiles(event)) { event.preventDefault(); surface.classList.add('is-dragover'); } };
   const onDragLeave = (event) => { if (!surface.contains(event.relatedTarget)) surface.classList.remove('is-dragover'); };
   const onDrop = (event) => {
     surface.classList.remove('is-dragover');
-    if (event.dataTransfer?.files?.length) { event.preventDefault(); add([...event.dataTransfer.files]); }
+    if (may() && event.dataTransfer?.files?.length) { event.preventDefault(); add([...event.dataTransfer.files]); }
   };
   surface.addEventListener('chat:attach-files', onFiles);
   surface.addEventListener('paste', onPaste);

@@ -273,6 +273,9 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // The frame paints from the shell's surface and surround blocks (the agent's own look included); width caps
   // per profile (chat-shell.json widths): transcript column, header and composer.
   const config = await loadChatConfig('chat-shell.json', { agent: configAgent, profile });
+  // The controls this person's level has here, for the places with no list of their own
+  // (chat/core/held.js); absent when the server did not say.
+  host.chatHeld = Array.isArray(config.held) ? new Set(config.held) : null;
   await paintFrame(host, config, agentStylesOf(config));
   applyChatTheme(host, config.theme);
   applyChatLook(host, config.appearance, config.surface);
@@ -395,6 +398,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // The header lets the pointer through to the transcript under it, so the menu goes by position:
   // any right-click or long press inside the header's area.
   const head = host.querySelector('.chat-panel-head');
+  const sessionLists = await loadChatConfig('chat-sessions.json', { agent: configAgent, profile });
   bindSessionMenu(host, {
     rowAt: (event) => {
       const box = head.getBoundingClientRect();
@@ -403,6 +407,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     },
     itemFor: () => (row?.id ? row : {}),
     leadFor: (head) => windowMenuRows(head),
+    orderFor: () => sessionLists.menu?.order || null,
     actionsFor: (item, title) => ({
       pin: () => mutate(item, 'patch', { pinned: !item.pinned }),
       rename: () => {

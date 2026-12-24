@@ -89,6 +89,9 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
       canWrite: () => surface?.chatAccess?.can_send !== false,
       getRun: (id) => surface?.chatRuns?.get(id) || null,
       refresh: (item) => surface.chatRefreshMessage(item),
+      request: (...args) => surface.chatRequest(...args),
+      sessionId: () => surface?.dataset.session || '',
+      agentId: () => surface?.dataset.chatAgent || '',
     },
   });
   if (gutter) row.append(gutter);

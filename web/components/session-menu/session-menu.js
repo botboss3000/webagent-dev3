@@ -1,10 +1,10 @@
-// Session menu: the options a session row offers, in a Popover (components/popover). The same
-// list as the old session dropdown's row actions: pin, auto rename, rename, open in widget,
-// refresh, scratchpad, flag toggle and archive for a live session; unarchive and delete for an
-// archived one; then copy-the-ids rows. Options that v3 does not provide yet are listed but
-// disabled, as before. Archive, unarchive and delete need a second press.
+// Session menu: the options a session row offers, in a Popover (components/popover). A live
+// session lists the actions its agent's design names for this person's level, in that order
+// (chat-sessions.json menu.order: pin, rename, flag, archive, refresh, widget, copy_agent_id,
+// copy_session_id); without an order it lists them all. An archived one offers unarchive and
+// delete. App administrators always get the ids. Archive, unarchive and delete need a second press.
 //
-//   bindSessionMenu(container, { rowSelector, itemFor, actionsFor, onError })
+//   bindSessionMenu(container, { rowSelector, itemFor, actionsFor, orderFor, onError })
 //
 // opens it on right-click, or a long press (touch and pen), on any row under `container`.
 // `rowAt(event)` may find the row by pointer position instead of `rowSelector`.
@@ -13,6 +13,7 @@
 
 import { openPopover } from '../popover/popover.js';
 import { flagToggle } from '../../chat/controls/session-dropdown/row.js';
+import { isAdministrator } from '../../chat/core/administrator.js';
 
 const CSS = new URL('./session-menu.css', import.meta.url).href;
 const HOLD_MS = 500;
@@ -20,7 +21,18 @@ const SLOP_PX = 8;
 
 const glyph = (name) => `<i data-lucide="${name}" style="width:16px;height:16px" aria-hidden="true"></i>`;
 
-function entries(item, actions) {
+/** Every action of a live session's menu; the default when nothing names an order. */
+export const MENU_ACTIONS = ['pin', 'rename', 'widget', 'refresh', 'flag', 'archive', 'copy_agent_id', 'copy_session_id'];
+/** What only the chat's owner may do: never offered on a chat someone else shared. */
+const OWNER_ONLY = new Set(['pin', 'rename', 'flag', 'archive']);
+
+/** `order` without what this row can't do: a shared chat's owner actions, Archive on a protected one. */
+export function rowActions(item, order) {
+  const fixed = item.main_chat === true || item.can_delete === false;
+  return order.filter((id) => !(item.shared === true && OWNER_ONLY.has(id)) && !(fixed && id === 'archive'));
+}
+
+function entries(item, actions, order) {
   // A header with no session open yet shows only its window rows.
   if (!item.id) return [];
   const archived = item.status === 'archived' || item._origin === 'archived';
@@ -32,16 +44,15 @@ function entries(item, actions) {
     ];
   }
   const flag = flagToggle(item);
-  return [
-    ['pin', item.pinned ? 'Unpin session' : 'Pin session', item.pinned ? 'pin-off' : 'pin', actions.pin],
-    ['auto-rename', 'Auto rename', 'wand-2', null],
-    ['rename', 'Rename session', 'pencil', actions.rename],
-    ['widget', 'Open in widget', 'messages-square', actions.widget || (() => openInWidget(item))],
-    ['refresh', 'Refresh session', 'refresh-cw', actions.refresh],
-    ['scratchpad', 'Start a scratchpad', 'notepad-text', null],
-    ...(flag ? [['flag', flag.title, flag.glyph, () => actions.flag(flag.changes)]] : []),
-    ...(protectedSession ? [] : [['archive', 'Archive session', 'archive', actions.archive, 'Archive?']]),
-  ];
+  const all = {
+    pin: ['pin', item.pinned ? 'Unpin session' : 'Pin session', item.pinned ? 'pin-off' : 'pin', actions.pin],
+    rename: ['rename', 'Rename session', 'pencil', actions.rename],
+    widget: ['widget', 'Open in widget', 'messages-square', actions.widget || (() => openInWidget(item))],
+    refresh: ['refresh', 'Refresh session', 'refresh-cw', actions.refresh],
+    flag: flag && ['flag', flag.title, flag.glyph, () => actions.flag(flag.changes)],
+    archive: ['archive', 'Archive session', 'archive', actions.archive, 'Archive?'],
+  };
+  return rowActions(item, order).map((id) => all[id]).filter(Boolean);
 }
 
 /** Shows the agent's website widget over the app, added with the same loader script a website
@@ -104,7 +115,7 @@ export function renameInline(label, item, save) {
 }
 
 /** Opens the menu for `item` at `point` (a pointer position) or under `anchor`. */
-export function openSessionMenu({ item, anchor = null, point = null, actions, lead = null, onError = () => {} }) {
+export function openSessionMenu({ item, anchor = null, point = null, actions, order = null, lead = null, onError = () => {} }) {
   if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
   const list = document.createElement('div');
   list.className = 'session-menu';
@@ -123,7 +134,7 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, le
     button.innerHTML = `${glyph(icon)}<span>${title}</span>`;
     if (!fn) {
       button.disabled = true;
-      button.title = `${title} — unavailable in v3`;
+      button.title = `${title}: not available here`;
     } else if (confirm) {
       let timer = 0;
       button.addEventListener('click', () => {
@@ -151,10 +162,14 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, le
     for (const [key, title, icon, fn] of lead) add(key, title, icon, fn);
     if (item.id) separate();
   }
-  for (const [key, title, icon, fn, confirm] of entries(item, actions)) add(key, title, icon, fn, confirm);
-  if (item.id) separate();
-  for (const [title, value] of [['Agent', item.agent_id], ['Session', item.id]]) {
-    if (!value) continue;
+  const listed = order || MENU_ACTIONS;
+  const rows = entries(item, actions, listed);
+  for (const [key, title, icon, fn, confirm] of rows) add(key, title, icon, fn, confirm);
+  const archived = item.status === 'archived' || item._origin === 'archived';
+  const ids = [['Agent', item.agent_id, 'copy_agent_id'], ['Session', item.id, 'copy_session_id']]
+    .filter(([, value, id]) => value && (archived || listed.includes(id) || isAdministrator()));
+  if (rows.length && ids.length) separate();
+  for (const [title, value] of ids) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'session-menu-item session-menu-id';
@@ -168,6 +183,8 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, le
     });
     list.append(button);
   }
+  // Nothing to offer here: no empty box.
+  if (!list.childElementCount) return null;
   popover = openPopover({ anchor, point, content: list, label: 'Session actions', role: 'menu', placement: 'below', align: 'end', width: null, data: { source: 'session-menu' } });
   window.lucide?.createIcons?.();
   list.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
@@ -175,7 +192,7 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, le
 }
 
 /** Right-click or long-press on a row opens its menu; the press that opened it does not also click the row. */
-export function bindSessionMenu(container, { rowSelector, rowAt = null, itemFor, actionsFor, leadFor = () => null, onError, signal }) {
+export function bindSessionMenu(container, { rowSelector, rowAt = null, itemFor, actionsFor, orderFor = () => null, leadFor = () => null, onError, signal }) {
   // rowAt(event) finds the row by position instead, for a row that lets the pointer through.
   const rowOf = (event) => (rowAt ? rowAt(event) : event.target.closest(rowSelector));
   let timer = 0;
@@ -187,7 +204,7 @@ export function bindSessionMenu(container, { rowSelector, rowAt = null, itemFor,
     const lead = leadFor(row);
     if (!item.id && !lead?.length) return false;
     opened = Date.now();
-    openSessionMenu({ item, point, actions: actionsFor(item, row), lead, onError });
+    openSessionMenu({ item, point, actions: actionsFor(item, row), order: orderFor(item), lead, onError });
     return true;
   };
   const cancel = () => { clearTimeout(timer); timer = 0; start = null; };

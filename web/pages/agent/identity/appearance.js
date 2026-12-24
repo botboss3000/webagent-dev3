@@ -45,7 +45,7 @@ const CHAT = 'config/chat/chat-preferences.json';
 const WEB = 'agent_web_overlay';
 // The chat file that owns each component (docs/web-chat-config.md).
 const FILE_OF = {composer: 'chat-footer.json', controls: 'chat-footer.json', chips: 'chat-footer.json', header: 'chat-header.json',
-  'bubble.user': 'chat-messages.json', 'bubble.agent': 'chat-messages.json', frame: 'chat-shell.json', theme: 'chat-shell.json',
+  'bubble.user': 'chat-messages.json', 'bubble.agent': 'chat-messages.json', gutters: 'chat-messages.json', sessions: 'chat-sessions.json', frame: 'chat-shell.json', theme: 'chat-shell.json',
   appearance: 'chat-shell.json', 'widget.window': 'chat-widget.json', 'widget.launcher': 'chat-widget.json'};
 // Look rows by the part of the chat they paint, in page order.
 const LOOK_AREAS = ['theme', 'appearance', 'composer', 'controls', 'bubble', 'header', 'frame', 'widget'];

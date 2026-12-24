@@ -5,6 +5,8 @@
 import { openPopover } from '../../components/popover/popover.js';
 import { icon } from '../../components/icon/icon.js';
 import { copyWithLabel } from './actions/basic.js';
+import { isAdministrator } from '../core/administrator.js';
+import { appendDebugRows, bindReport } from './debug-rows.js';
 
 const ROWS = {
   context: ['Context', 'gauge'],
@@ -12,8 +14,19 @@ const ROWS = {
   model: ['Model', 'bot'],
   message_id: ['Message', 'hash'],
   refresh: ['Refresh message', 'refresh'],
+  report: ['Report an issue', 'flag'],
 };
 const AGENT_ONLY = new Set(['refresh']);
+const DEFAULT_ORDER = ['context', 'cost', 'model', 'message_id', 'refresh'];
+
+/** The rows `settings` lists for this side, in order. */
+export function moreRows(role, settings) {
+  if (settings.enabled === false) return [];
+  return (settings.order || DEFAULT_ORDER).filter((name) => {
+    const control = settings.controls?.[name];
+    return ROWS[name] && control !== false && control?.enabled !== false && !(AGENT_ONLY.has(name) && role !== 'agent');
+  });
+}
 
 /** Tokens for a measured byte size, with the run's own bytes-per-token ratio when it has one. */
 export function contextTokens(bytes, run) {
@@ -43,13 +56,10 @@ export function openMoreMenu(anchor, message, role, settings, ctx) {
   list.className = 'bubble-more';
   list.append(Object.assign(document.createElement('div'), { className: 'bubble-more-title', textContent: 'More' }));
   const run = ctx.getRun?.(message.run_id || message.turn_id) || null;
-  const order = settings.order || ['context', 'cost', 'model', 'message_id', 'refresh'];
   let popover;
-  for (const name of settings.enabled === false ? [] : order) {
+  for (const name of moreRows(role, settings)) {
     const entry = ROWS[name];
-    const control = settings.controls?.[name];
-    if (!entry || control === false || control?.enabled === false) continue;
-    if (AGENT_ONLY.has(name) && role !== 'agent') continue;
+    if (name === 'report' && !run) continue;
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'bubble-more-row';
@@ -74,9 +84,11 @@ export function openMoreMenu(anchor, message, role, settings, ctx) {
           row.title = error.message;
         }
       });
-    } else row.disabled = true;
+    } else if (name === 'report') bindReport(row, text, message, run, ctx);
+    else row.disabled = true;
     list.append(row);
   }
+  if (isAdministrator()) appendDebugRows(list, { message, run, ctx, listed: moreRows(role, settings) });
   popover = openPopover({ anchor, content: list, label: 'More', role: 'menu', placement: 'below', width: 260, align: 'end', className: 'bubble-more-popover' });
   return popover;
 }

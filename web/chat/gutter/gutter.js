@@ -2,11 +2,12 @@
 // that side (user or agent). It starts hidden and a press on the bubble shows it
 // (gutter-visibility.js). Each action lives in its own file under actions/; the More menu in
 // more-menu.js. Read-aloud is not part of the web chat.
+import { isAdministrator } from '../core/administrator.js';
 import { iconButton } from './controls.js';
 import { timeControl } from './actions/time.js';
 import { copyAction, fullViewAction, collapseAction } from './actions/basic.js';
 import { historyAction } from './actions/history.js';
-import { openMoreMenu } from './more-menu.js';
+import { moreRows, openMoreMenu } from './more-menu.js';
 import { bindGutterVisibility } from './gutter-visibility.js';
 
 const DEFAULT_ORDER = {
@@ -36,7 +37,10 @@ export function createGutter({ message, role, bubble, config, ctx }) {
     else if (name === 'undo' && role === 'user') control = historyAction('undo', message, ctx.history, ctx);
     else if (name === 'fork' && role === 'agent') control = historyAction('fork', message, ctx.history, ctx);
     else if (name === 'more') {
-      control = iconButton('More', 'ellipsis', (button) => openMoreMenu(button, message, role, config.more_menu || {}, ctx));
+      // This side's own More list, else the one both sides share.
+      const more = side.more ? { order: side.more } : config.more_menu || {};
+      if (!moreRows(role, more).length && !isAdministrator()) continue;
+      control = iconButton('More', 'ellipsis', (button) => openMoreMenu(button, message, role, more, ctx));
       control.setAttribute('aria-haspopup', 'menu');
       control.setAttribute('aria-expanded', 'false');
     }

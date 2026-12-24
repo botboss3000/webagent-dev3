@@ -215,6 +215,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}?view=summary`); await surface.attachChat({ ...(data.session || {}), id }); },
   });
   surface.chatDetails = details;
+  // Sections placed as buttons show while they have something to open.
+  const showSections = () => { for (const button of surface.querySelectorAll('.composer-btn-section')) button.showSection?.(); };
+  details.watch(showSections);
+  showSections();
   applyExtras = (data) => {
     details.update(data);
     // The header title follows the open session's run state (chat.js).
@@ -290,6 +294,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   history = createHistorySync({ reopen: openClient });
   // What the gutter under each message needs from this session (gutter/gutter.js).
   surface.chatRuns = runCache;
+  surface.chatRequest = request;
   // Rows the window brings in repaint the activity groups once.
   transcript.onBatch = () => progress.paint();
   surface.chatRefreshMessage = async (item) => {

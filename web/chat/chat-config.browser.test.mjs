@@ -41,6 +41,7 @@ const BASE = {
     },
     desktop: {}, mobile: {}, widget: {},
   },
+  'chat-sessions': { common: { menu: { order: ['pin'] }, swipe: { order: ['pin'] } }, desktop: {}, mobile: {}, widget: {} },
   'chat-scroll': { common: { user_turn_anchor: { enabled: true } }, desktop: {}, mobile: {}, widget: {} },
   'chat-session': { common: { zoom: {} }, desktop: {}, mobile: {}, widget: {} },
   'screen-wake': { common: { screen_display: { enabled: true } }, desktop: {}, mobile: {}, widget: {} },
@@ -84,6 +85,7 @@ async function withPage(viewport, run) {
     if (url.pathname === '/') { response.writeHead(200, { 'content-type': TYPES['.html'] }); return response.end(PAGE); }
     // The other two files the chat reads outside web/: the shared style recipes and the touch feedback.
     if (url.pathname === '/config/web/styles.json') { response.writeHead(200, { 'content-type': TYPES['.json'] }); return response.end(JSON.stringify({ styles: { flat: { elevation: 0 } } })); }
+    if (url.pathname === '/api/v3/auth/me') { response.writeHead(200, { 'content-type': TYPES['.json'] }); return response.end(JSON.stringify({ is_admin: false })); }
     if (url.pathname === '/config/ui/vibrate.json') { response.writeHead(200, { 'content-type': TYPES['.json'] }); return response.end(JSON.stringify({ enabled: false, duration_ms: 0 })); }
     const named = url.pathname.match(/^\/config\/web\/chat\/((?:chat|screen)-[a-z]+)\.json$/);
     if (named) {

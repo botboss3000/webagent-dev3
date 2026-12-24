@@ -33,3 +33,7 @@
 .message-confirm p { margin: 0 0 8px; font-size: 13px; line-height: 1.5; }
 .message-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .message-confirm-actions button { min-height: 32px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--fg-1); font: inherit; font-size: 13px; cursor: pointer; }
+
+/* An administrator's debugging rows: long, so the menu scrolls. */
+.bubble-more-popover { max-height: min(70vh, 520px); overflow-y: auto; }
+.bubble-more-diagnostics { max-height: 240px; margin: 4px 8px; padding: 8px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }

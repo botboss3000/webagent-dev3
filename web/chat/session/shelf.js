@@ -5,7 +5,8 @@
 // loader the sidebar uses) to narrow the list. Choosing a row, or New session, hands the session
 // to `select` and closes the shelf. New session first lists the agents this account can start a
 // session with; the chosen agent starts the session through `startAgent`.
-// On a touch screen a row swiped left slides aside to show Rename and Archive action buttons,
+// On a touch screen a row swiped left slides aside to show the buttons its agent's design names
+// (Pin, Rename and Archive unless changed; at most three fit),
 // which follow the finger in from the right edge. Rename opens an expanding composer over the
 // row with the session's name; Archive asks for a second tap, as the right-click menu does.
 // The list shows the first 40 sessions (the last ones fetched at once, then fresh ones) and loads
@@ -16,7 +17,7 @@ import { cachedFirstPage, refreshFirstPage, sessionPage } from './shelf-pages.js
 import { createActionButton } from '../../components/action-button/action-button.js';
 import { createExpandingComposer } from '../../components/expanding-composer/expanding-composer.js';
 import { openPopover } from '../../components/popover/popover.js';
-import { bindSessionMenu, mutateSession, renameInline } from '../../components/session-menu/session-menu.js';
+import { bindSessionMenu, mutateSession, renameInline, rowActions } from '../../components/session-menu/session-menu.js';
 import { icon } from '../../components/icon/icon.js';
 import { createShelf } from '../../components/shelf/shelf.js';
 import { backAnswered, pushBackHandler } from '../../shell/history-back.js';
@@ -61,20 +62,28 @@ function rowFor(item, current, agent) {
   return row;
 }
 
-// A row in its swipe frame: Rename and Archive wait off the right edge until the row is swiped
-// left. Main Chat and protected sessions offer Rename only, as their menu has no Archive.
-function swipeFrameFor(item, row, { rename, archive }) {
+const DEFAULT_SWIPE = ['pin', 'rename', 'archive'];
+const MOST_SWIPE = 3;
+
+// A row in its swipe frame: its buttons wait off the right edge until the row is swiped left.
+// Main Chat and protected sessions have no Archive, a chat someone else shared none at all; a row
+// with no buttons is not swipeable.
+function swipeFrameFor(item, row, order, { pin, rename, archive }) {
   const wrap = document.createElement('div');
   wrap.className = 'chat-shelf-swipe';
   wrap.dataset.id = item.id;
   wrap.dataset.swipeRow = 'closed';
   const actions = document.createElement('div');
   actions.className = 'chat-shelf-swipe-actions';
-  actions.append(createActionButton({ label: 'Rename', iconHtml: icon('pencil', 18), stacked: true, className: 'chat-shelf-swipe-btn is-rename', onPress: () => rename(wrap) }).element);
-  if (item.main_chat !== true && item.can_delete !== false) {
-    const archiveButton = createActionButton({ label: 'Archive', iconHtml: icon('archive', 18), stacked: true, tone: 'danger', confirm: 'Archive?', className: 'chat-shelf-swipe-btn is-archive', onPress: () => archive(wrap) });
-    actions.append(archiveButton.element);
-    disarmers.set(wrap, archiveButton.disarm);
+  const make = {
+    pin: () => createActionButton({ label: item.pinned ? 'Unpin' : 'Pin', iconHtml: icon('pin', 18), stacked: true, className: 'chat-shelf-swipe-btn is-pin', onPress: () => pin(wrap) }),
+    rename: () => createActionButton({ label: 'Rename', iconHtml: icon('pencil', 18), stacked: true, className: 'chat-shelf-swipe-btn is-rename', onPress: () => rename(wrap) }),
+    archive: () => createActionButton({ label: 'Archive', iconHtml: icon('archive', 18), stacked: true, tone: 'danger', confirm: 'Archive?', className: 'chat-shelf-swipe-btn is-archive', onPress: () => archive(wrap) }),
+  };
+  for (const id of rowActions(item, order).filter((id) => make[id]).slice(0, MOST_SWIPE)) {
+    const button = make[id]();
+    actions.append(button.element);
+    if (id === 'archive') disarmers.set(wrap, button.disarm);
   }
   for (const button of actions.children) button.tabIndex = -1;
   wrap.style.setProperty('--actions-w', actions.children.length * ACTION_W + 'px');
@@ -271,6 +280,12 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     overlay.getBoundingClientRect();
     composer.open();
   }
+  function pinSwipe(wrap) {
+    const item = itemOf(wrap);
+    if (!item) return;
+    closeSwipe(wrap);
+    void mutate(item, 'patch', { pinned: !item.pinned }).catch(showError);
+  }
   // Archive runs on the Archive button's confirming second tap.
   function archiveSwipe(wrap) {
     const item = itemOf(wrap);
@@ -285,7 +300,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   list.addEventListener('pointerdown', (event) => {
     if (event.pointerType !== 'touch') return;
     const wrap = event.target.closest('.chat-shelf-swipe');
-    if (!wrap || wrap.classList.contains('is-renaming') || event.target.closest('.chat-shelf-swipe-actions')) return;
+    if (!wrap || !widthOf(wrap) || wrap.classList.contains('is-renaming') || event.target.closest('.chat-shelf-swipe-actions')) return;
     const base = wrap.dataset.swipeRow === 'open' ? -widthOf(wrap) : 0;
     swipe = { wrap, id: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, base, x: base, dir: 0, locked: false };
   }, { passive: true });
@@ -474,6 +489,8 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   }
 
   let sessions = [];
+  // Each listed agent's session menu and swipe buttons: a row follows its own agent.
+  let controls = {};
   // Right-click or long-press on a row: the session options, in a popover.
   const mutate = async (item, action, fields = {}) => {
     await mutateSession(request, item, action, fields);
@@ -486,6 +503,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   bindSessionMenu(list, {
     rowSelector: '.chat-shelf-row',
     itemFor: (row) => sessions.find((entry) => entry.id === row.dataset.id),
+    orderFor: (item) => controls[item.agent_id]?.menu || null,
     actionsFor: (item, row) => ({
       pin: () => mutate(item, 'patch', { pinned: !item.pinned }),
       rename: () => rename(item, row),
@@ -520,11 +538,13 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   const frameFor = (item) => swipeFrameFor(item, rowFor(item, current,
     roster.get(item.agent_id)
       || (item.agent_id === agentId ? agentMeta : null)
-      || { name: item.agent_name || item.agent_id || agentId }), { rename: startRename, archive: archiveSwipe });
+      || { name: item.agent_name || item.agent_id || agentId }), controls[item.agent_id]?.swipe || DEFAULT_SWIPE,
+    { pin: pinSwipe, rename: startRename, archive: archiveSwipe });
   /** Replaces the list with `page`, the first page of the current filter. */
   function showFirstPage(page) {
     setFlagCatalog(page.flags);
     sessions = page.sessions;
+    controls = page.controls || {};
     nextOffset = page.next;
     openWrap = null;
     if (!sessions.length) {
@@ -568,6 +588,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
       const shown = new Set(sessions.map((item) => item.id));
       const added = page.sessions.filter((item) => !shown.has(item.id));
       sessions = sessions.concat(added);
+      controls = { ...page.controls, ...controls };
       nextOffset = page.next;
       more.before(...added.map(frameFor));
       watchMore();

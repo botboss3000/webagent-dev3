@@ -15,7 +15,7 @@
 const BASE = '/config/web/chat/';
 
 /** The files whose components an agent may override (footer, header, bubbles, frame). */
-export const AGENT_FILES = ['chat-footer.json', 'chat-header.json', 'chat-messages.json', 'chat-shell.json'];
+export const AGENT_FILES = ['chat-footer.json', 'chat-header.json', 'chat-messages.json', 'chat-sessions.json', 'chat-shell.json'];
 
 /** The files that own no agent-overridable component: every agent reads the app's values. */
 export const SHARED_FILES = ['chat-scroll.json', 'chat-session.json', 'screen-wake.json'];

@@ -253,7 +253,14 @@ The rule is in `crates/modules/chat/src/controls.rs`.
   session and message actions its level holds, on its own chats with that agent. It is `false` (all refused)
   until the Chat designer can edit levels. Settings, builds and administrator sign-in stay refused.
 
-In progress (broker task `chat-controls-server` is step 1 of 4): every control is still open to every
+`chat-sessions.json` (component `sessions`) orders a session row's right-click menu and swipe buttons;
+`gutters` in `chat-messages.json` orders the buttons under each side's messages, with an optional
+`more` list per side (else `more_menu.order` serves both). Each session detail (`tasks`, `builds`,
+`artifacts`, `actions`, `main-notes`, `sub-agents`, `issues`) is a control of its own, as a Chat options
+row or a button. App administrators also get debugging rows: ids and run facts in More, its diagnostics,
+and Report an issue.
+
+In progress (step 2 of 4): every control is still open to every
 level; the Chat designer's warehouse and level picker come next.
 
 ## Merge rules

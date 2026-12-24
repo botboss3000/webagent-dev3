@@ -9,14 +9,18 @@ export const PAGE_SIZE = 40;
 // the last first page and the fetch still in flight.
 const firstPages = new WeakMap();
 
+/** The layout whose session menu and swipe buttons the rows ask for. */
+export const rowProfile = () => (matchMedia('(max-width: 800px)').matches ? 'mobile' : 'desktop');
+
 /** One page of active sessions from `offset`, for `agent` (null lists every agent's). */
-export function sessionPage(request, agent = null, offset = 0) {
-  const query = new URLSearchParams({ status: 'active', limit: String(PAGE_SIZE), offset: String(offset) });
+export function sessionPage(request, agent = null, offset = 0, profile = rowProfile()) {
+  const query = new URLSearchParams({ status: 'active', limit: String(PAGE_SIZE), offset: String(offset), profile });
   if (agent) query.set('agent', agent);
   return request('/sessions?' + query).then((listing) => ({
     sessions: Array.isArray(listing) ? listing : listing.sessions || [],
     next: listing.next_offset ?? null,
     flags: listing.flags,
+    controls: listing.row_controls || {},
   }));
 }
 

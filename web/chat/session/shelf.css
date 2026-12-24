@@ -186,8 +186,8 @@
   transition: flex-grow 0.18s ease-out, padding 0.18s ease-out, margin 0.18s ease-out, opacity 0.18s ease-out, background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-/* An armed Archive widens over Rename until its confirming tap. */
-.chat-shelf-swipe-actions:has(.is-armed) .is-rename {
+/* An armed Archive widens over the other buttons until its confirming tap. */
+.chat-shelf-swipe-actions:has(.is-armed) .action-button:not(.is-armed) {
   flex-grow: 0;
   margin-right: -6px;
   padding: 0;

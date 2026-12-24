@@ -155,7 +155,7 @@ try {
       };
       await swipeLeft('s2');
       await slidOpen('s2');
-      assert.deepEqual(await frame('s2').locator('.action-button .action-button-label').allInnerTexts(), ['Rename', 'Archive']);
+      assert.deepEqual(await frame('s2').locator('.action-button .action-button-label').allInnerTexts(), ['Unpin', 'Rename', 'Archive']);
       const archive = frame('s2').locator('.action-button.is-archive');
       const shown = await archive.boundingBox();
       assert.ok(shown.x > 200 && shown.x + shown.width <= 391, 'Archive slid in at the right edge ' + JSON.stringify(shown));
