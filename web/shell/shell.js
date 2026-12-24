@@ -1128,8 +1128,10 @@ async function boot() {
   await renderRoute();
   await chatColumn;
   // On a phone the sign-in form sits in the sidebar drawer, so a signed-out visitor starts
-  // with it open. Drawing the first page closes the drawer, so this comes after it.
-  if (signedOut && !window.matchMedia('(min-width: 901px)').matches && !document.body.classList.contains('menu-open')) {
+  // with it open. Drawing the first page closes the drawer, so this comes after it. A link to a chat
+  // shows the chat instead, unless the form says why this browser was signed out.
+  const chatLink = state.route.startsWith('/chat') || new URL(window.location.href).searchParams.has('session_id');
+  if (signedOut && (!chatLink || window.__webagentSignedOutReason) && !window.matchMedia('(min-width: 901px)').matches && !document.body.classList.contains('menu-open')) {
     document.dispatchEvent(new CustomEvent('shell:sidebar'));
   }
   // The first page has drawn: lift the boot curtain (web/boot/boot.js).

@@ -101,6 +101,17 @@ test('a shared /app#/chat/<agent> link opens that agent\'s chat', LIMIT, async (
   await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-shared`);
   await page.locator('#boot-curtain').waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.__webagentChatAgent), 'agent-shared');
+  const drawerOpen = () => page.evaluate(() => document.body.classList.contains('menu-open'));
+  assert.equal(await drawerOpen(), false, 'a shared chat link keeps the phone drawer closed');
+  // A link to one conversation keeps it closed too; being signed out for a reason opens it anywhere.
+  await page.goto(`http://127.0.0.1:${server.address().port}/app?session_id=chat-1`);
+  await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+  assert.equal(await drawerOpen(), false, 'a conversation link keeps the phone drawer closed');
+  await page.evaluate(() => sessionStorage.setItem('v3-signed-out-message', 'Signed out after too many wrong tries'));
+  await page.reload();
+  await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+  assert.equal(await drawerOpen(), true, 'the reason for a sign-out opens the drawer');
+  await page.getByText('Signed out after too many wrong tries').waitFor();
   await closePage(page);
 });
 
@@ -302,11 +313,6 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-busy`);
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
     await page.evaluate(() => window.addEventListener('v3-guest-cap', () => { window.__guestCap = true; }));
-    // The phone drawer starts open over the chat; a tap beside it closes it.
-    if (viewport.name === 'phone') {
-      await page.mouse.click(viewport.width - 20, 400);
-      await page.waitForFunction(() => !document.body.classList.contains('menu-open'));
-    }
     const field = page.locator('.composer-input:visible').first();
     await field.fill('Hello');
     await page.locator('.composer-btn-send:visible').first().click();

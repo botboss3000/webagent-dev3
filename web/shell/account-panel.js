@@ -150,6 +150,8 @@ function sidebarSignIn() {
   try {
     said.textContent = sessionStorage.getItem('v3-signed-out-message') || '';
     sessionStorage.removeItem('v3-signed-out-message');
+    // The shell opens the phone drawer so the reason is seen, on a chat page too.
+    if (said.textContent) window.__webagentSignedOutReason = true;
   } catch {}
   toggle.addEventListener('click', () => {
     register = !register;
