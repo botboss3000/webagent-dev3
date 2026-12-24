@@ -2325,6 +2325,17 @@ so a machine needs only SSH access:
 The heartbeat runs detached under `~/.cache/webagent-buildctl/TASK/` and renews ownership every 20 seconds
 until `heartbeat TASK stop` or a completing `close`.
 
+## Finished jobs in memory
+
+The broker keeps only unfinished jobs (queued, running, paused, uncertain, interrupted) whole in memory. A job that
+completed, failed, was cancelled or went stale more than an hour ago keeps its small fields; its bulk (`ownership.BULK`:
+log, test evidence and history, compiled inputs, last observation) stays in its receipt `build-jobs/<id>.json` and is
+read from there when asked, not kept (`ownership.StoredJob`, #568; before 12-24 all 7,650 records held about 3 GB).
+At start such records are loaded without their bulk; `Broker.lean_memory_tick` (once a minute) puts away jobs that
+ended since, only when the receipt holds exactly the same values. A save fills the record from its receipt first and
+fails rather than write an incomplete one. Every five minutes the broker also drops parsed source archives when no job
+runs and returns freed memory to the system (`return_freed_memory`). Receipts themselves are never deleted.
+
 ## Scheduler request journal and its pending index
 
 Every journaled scheduler action (heartbeat, acquire, release_claims and the rest) writes

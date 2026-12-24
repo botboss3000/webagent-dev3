@@ -1067,6 +1067,15 @@ class CommandObservation:
         getattr(self.runner, "resource_progress", lambda _: None)(self.job)
 
 
+def return_freed_memory():
+    """Give memory Python has freed back to the system: glibc keeps it per thread (12-24: about 1 GB after 100 parallel merges)."""
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):  # another libc: nothing to do
+        pass
+
+
 _CONTEXT_DIGESTS = {}
 _DOCS_INDEX_CANDIDATES = {}  # (candidate hash, changed paths) -> (candidate with docs/index.md, changed)
 # Job file write order (Broker._write_job): one counter, so a later snapshot always wins the rename.
@@ -5674,8 +5683,10 @@ class Broker:
             job = json.loads(path.read_text())
             if not re.fullmatch(r"[0-9a-f-]{36}", job.get("job_id", "")):
                 raise ValueError("invalid durable job")
+            job = scheduler_module.ownership.StoredJob.loaded(job, path, self._out_of_use(job))
             self.jobs[job["job_id"]] = job
             self.requests[job["request_key"]] = job["job_id"]
+        return_freed_memory()
         # Seed what the event log has seen, so a restart logs only the changes recovery makes, not every old job.
         self._job_seen={job_id:scheduler_module.ownership.job_snapshot(job)for job_id,job in self.jobs.items()}
         # A stopped job's leftover recovery_required row blocks every admission; clear the ones whose containers are gone (issue 325).
@@ -5801,6 +5812,46 @@ class Broker:
         Broker._write_job(self,job,data,sequence,sync_directory=False)
         Broker.dashboard_changed(self,job)
 
+    # README "Finished jobs in memory" (#568): how long after its end a job keeps its whole record in memory, how many
+    # one tick puts away (each reads one receipt under the lock) and how often freed memory goes back to the system.
+    FINISHED_IN_MEMORY_SECONDS = 3600
+    PUT_AWAY_PER_TICK = 20
+    TRIM_SECONDS = 300
+
+    def _out_of_use(self, job):
+        return (job.get("status") in scheduler_module.ownership.SETTLED and job.get("job_id") not in self.active_jobs
+                and time.time() - (job.get("finished_at") or job.get("created_at") or time.time()) > self.FINISHED_IN_MEMORY_SECONDS)
+
+    def lean_memory_tick(self):
+        """Once a minute: leave the bulk of jobs that ended a while ago to their receipts, and return freed memory."""
+        store = scheduler_module.ownership
+        with self.lock:
+            whole = [job_id for job_id, job in self.jobs.items()
+                     if any(dict.__contains__(job, name) for name in store.BULK) and self._out_of_use(job)][:self.PUT_AWAY_PER_TICK]
+            for job_id in whole:
+                job = self.jobs[job_id]
+                try:
+                    if not isinstance(job, store.StoredJob):
+                        # Created in this run as a plain record. Swapped only while nothing else holds it (this name,
+                        # the table and the call itself), so no thread can go on changing a record no longer listed.
+                        if sys.getrefcount(job) > 3:
+                            continue
+                        lean = store.StoredJob(job, self.state / (job_id + ".json"))
+                        if lean.put_away():
+                            self.jobs[job_id] = lean
+                    else:
+                        job.put_away()
+                except (OSError, ValueError, KeyError) as error:
+                    broker_log("job " + job_id[:8] + " stays in memory: " + type(error).__name__)
+            idle = not self.active_jobs
+        now = time.monotonic()
+        if now - self.__dict__.get("_memory_trimmed", 0) < self.TRIM_SECONDS:
+            return
+        self._memory_trimmed = now
+        if idle:  # parsed source archives are only worth keeping while releases run
+            release._ENTRIES.clear(); release._CANDIDATE_ENTRIES.clear(); store.forget()
+        return_freed_memory()
+
     def _save(self, job):
         """A state save: the snapshot, then its synced write, before the caller replies. Callers that change state hold
         the broker lock, so the snapshot is a whole state."""
@@ -5821,6 +5872,8 @@ class Broker:
     def _job_snapshot(self, job):
         """The job's bytes and their place in its write order."""
         job["status_updated_at"] = time.time()
+        if isinstance(job, scheduler_module.ownership.StoredJob):
+            job.fill()  # the receipt is written whole: what is only on disk comes back first, or the save fails
         for attempt in range(8):
             # An overlapping phase thread may add a key mid-serialization; retry the snapshot.
             try:
@@ -9282,7 +9335,7 @@ class Broker:
                 queue_places = {job["job_id"]: place for place, job in enumerate(self._queue_order()[0], 1)}
                 for job in selected + older_jobs:
                     # A row without a log excerpt skips the log scrub (the slow part of _view for a finished job).
-                    view = self._view(job if job["status"] in DASHBOARD_LIVE else {**job, "log": ""}, administrator=True)
+                    view = self._view(job if job["status"] in DASHBOARD_LIVE else {**scheduler_module.ownership.light(job), "log": ""}, administrator=True)
                     # Keep compiler/cache artifacts on the per-job detail endpoint.
                     view = {key: value for key, value in view.items() if key in {"job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "isolated", "synchronization", "cancellation", "queue_preflight", "reason", "log", "log_bytes", "log_truncated"}}
                     # The log excerpt only for live jobs; a finished job's full report has it (…/result).
@@ -20328,6 +20381,10 @@ def main():
                     await asyncio.to_thread(call_labelled, "stall_watch", broker.stall_watch)
                 except Exception:
                     print("Stall watch deferred", flush=True)
+                try:
+                    await asyncio.to_thread(call_labelled, "lean_memory", broker.lean_memory_tick)
+                except Exception as error:
+                    print("Memory housekeeping deferred: " + type(error).__name__, flush=True)
                 try:
                     broker.uncertain_watch_start()
                 except Exception:

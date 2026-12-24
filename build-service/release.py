@@ -548,7 +548,10 @@ def _parsed_once(blob, validate):
     if found is None:
         found = _CANDIDATE_ENTRIES[key] = candidate_entries(blob, validate)
         while len(_CANDIDATE_ENTRIES) > 4:  # each holds one context's source bytes (~20 MB)
-            _CANDIDATE_ENTRIES.pop(next(iter(_CANDIDATE_ENTRIES)), None)
+            try:
+                _CANDIDATE_ENTRIES.pop(next(iter(_CANDIDATE_ENTRIES)), None)
+            except (RuntimeError, StopIteration):  # another thread changed it meanwhile (as in entries)
+                break
     return found
 
 

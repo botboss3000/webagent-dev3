@@ -3,7 +3,7 @@
 Only broker-derived owners, scopes and verified evidence enter this store.
 Config: protected build-service.json -> scheduler ownership heartbeat policy.
 """
-import fnmatch,contextlib,hashlib,json,os,posixpath,re,sqlite3,stat,subprocess,tarfile,tempfile,time,tomllib,uuid
+import collections,copy,fnmatch,contextlib,hashlib,json,os,posixpath,re,sqlite3,stat,subprocess,tarfile,tempfile,threading,time,tomllib,uuid
 from pathlib import Path
 
 ACTIVE={"owned","validating","orphaned","takeover_pending"}
@@ -1138,3 +1138,187 @@ def detect(now,policy,jobs,events,heartbeats,live_tasks,busy,stall_seconds=900,p
             add("timer_missed",timer,at+period,"Timer %s last reported %d minutes ago; it runs every %d minutes"%(timer,(now-at)//60,period//60),
                 0,timer=timer,detail={"last_at":at,"period_seconds":period})
     return list(found.values())
+
+
+# --- Finished job records without their bulk in memory (README "Finished jobs in memory", #568) ---
+# The broker keeps every job record (Broker.jobs); on 12-24 7,650 of them held about 3 GB, 95% of it older than a day.
+# A StoredJob is a normal record whose large fields (BULK) are read from its own receipt when something asks for them
+# and are not kept. Every other field stays in memory, so queue decisions and scans over all jobs read no file. A save
+# fills the record from its receipt first (Broker._job_snapshot), so a receipt never loses a field.
+BULK = frozenset({"log", "ui_verification_history", "ui_test_evidence", "linked_stable", "execution_observation",
+                  "optimized_mode_equivalence", "compiler_runtime"})
+# Only these are ever put away: anything unresolved, paused or active keeps its whole record in memory.
+SETTLED = frozenset({"completed", "failed", "cancelled", "stale"})
+_MISSING = object()
+_RECENT, _RECENT_LOCK, RECENT_FILES = collections.OrderedDict(), threading.Lock(), 8
+
+
+def _read(path):
+    """The bulk fields of a receipt; the few last read stay, since one view asks for several fields."""
+    stamp = path.stat()
+    key = (str(path), stamp.st_mtime_ns, stamp.st_ino, stamp.st_size)
+    with _RECENT_LOCK:
+        if key in _RECENT:
+            _RECENT.move_to_end(key)
+            return _RECENT[key]
+    record = json.loads(path.read_text())
+    found = {name: record[name] for name in BULK if name in record}
+    with _RECENT_LOCK:
+        _RECENT[key] = found
+        while len(_RECENT) > RECENT_FILES:
+            _RECENT.popitem(last=False)
+    return found
+
+
+def forget():
+    """Drop the bulk fields read last."""
+    with _RECENT_LOCK:
+        _RECENT.clear()
+
+
+class StoredJob(dict):
+    """A job record; `away` names the bulk fields that are only in its receipt file."""
+    __slots__ = ("path", "away")
+
+    def __init__(self, record, path):
+        super().__init__(record)
+        self.path, self.away = path, frozenset()
+
+    @classmethod
+    def loaded(cls, record, path, lean):
+        """A record just read from path; lean leaves its bulk fields there."""
+        job = cls(record, path)
+        if lean and job.get("status") in SETTLED:
+            job.away = frozenset(name for name in BULK if name in record)
+            for name in job.away:
+                dict.pop(job, name)
+        return job
+
+    def _value(self, name):
+        # A copy: the shared read must not change under a caller that edits what it got.
+        return copy.deepcopy(_read(self.path)[name])
+
+    def put_away(self):
+        """Leave the bulk fields to the receipt, only when it holds exactly these values. True when some were."""
+        if self.get("status") not in SETTLED:
+            return False
+        here = {name for name in BULK if dict.__contains__(self, name)}
+        if not here:
+            return False
+        stored = _read(self.path)
+        if any(name not in stored or stored[name] != dict.__getitem__(self, name) for name in here):
+            return False
+        self.away = self.away | here  # first: a reader without the lock finds the value or knows where it is
+        for name in here:
+            dict.pop(self, name, None)
+        return True
+
+    def fill(self):
+        """Every field back in memory, before a save or a change of a bulk field. Raises when the receipt is unreadable."""
+        if self.away:
+            stored = _read(self.path)
+            for name in self.away:
+                dict.setdefault(self, name, copy.deepcopy(stored[name]))
+            self.away = frozenset()
+        return self
+
+    def __getitem__(self, name):
+        found = dict.get(self, name, _MISSING)
+        if found is not _MISSING:
+            return found
+        return self._value(name) if name in self.away else dict.__getitem__(self, name)
+
+    def get(self, name, default=None):
+        found = dict.get(self, name, _MISSING)
+        if found is not _MISSING:
+            return found
+        return self._value(name) if name in self.away else default
+
+    def __contains__(self, name):
+        return dict.__contains__(self, name) or name in self.away
+
+    def __iter__(self):
+        yield from dict.__iter__(self)
+        yield from self.away
+
+    def __len__(self):
+        return dict.__len__(self) + len(self.away)
+
+    def keys(self):
+        return list(self)
+
+    def values(self):
+        return [self[name] for name in self]
+
+    def items(self):
+        return [(name, self[name]) for name in self]
+
+    def __eq__(self, other):
+        return dict(self.items()) == (dict(other.items()) if isinstance(other, StoredJob) else other)
+
+    def __ne__(self, other):
+        return not self == other
+
+    __hash__ = None
+
+    def copy(self):
+        return dict(self.items())
+
+    def __copy__(self):
+        return self.copy()
+
+    def __deepcopy__(self, memo):
+        return copy.deepcopy(self.copy(), memo)
+
+    def __reduce__(self):
+        return dict, (self.copy(),)
+
+    def __or__(self, other):
+        return self.copy() | dict(other)
+
+    def __ror__(self, other):
+        return dict(other) | self.copy()
+
+    # Changes: a bulk field that is away comes back first, so the memory copy is always whole when it differs.
+    def __setitem__(self, name, value):
+        if name in self.away:
+            self.fill()
+        dict.__setitem__(self, name, value)
+
+    def __delitem__(self, name):
+        if name in self.away:
+            self.fill()
+        dict.__delitem__(self, name)
+
+    def pop(self, name, *default):
+        if name in self.away:
+            self.fill()
+        return dict.pop(self, name, *default)
+
+    def setdefault(self, name, default=None):
+        if name in self.away:
+            self.fill()
+        return dict.setdefault(self, name, default)
+
+    def update(self, *args, **fields):
+        changes = dict(*args, **fields)
+        if self.away.intersection(changes):
+            self.fill()
+        dict.update(self, changes)
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def popitem(self):
+        self.fill()
+        return dict.popitem(self)
+
+    def clear(self):
+        self.away = frozenset()
+        dict.clear(self)
+
+
+def light(job):
+    """A plain copy without the bulk fields, for rows that show none of them. Reads no file."""
+    return {name: value for name, value in dict.items(job) if name not in BULK}
