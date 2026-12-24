@@ -215,6 +215,92 @@ async fn expiry_logout_and_explicit_revoke() {
         .unwrap()
         .is_none());
 }
+/// Sign Out and both Revoke paths end the notification devices of that one sign-in, in the
+/// transaction that deletes it (docs/push-notifications.md, "When a device stops").
+#[tokio::test]
+async fn ending_a_sign_in_ends_its_notification_devices() {
+    use webagent_notifications::push::store::{self, Address, SignIn, TurnOn};
+    let f = Fixture::new().await;
+    let id = f.active("member").await;
+    let r = f.repo();
+    let turn_on = |device: &'static str, key: String| {
+        let (pool, user) = (f.pool.clone(), id.clone());
+        async move {
+            let mut tx = pool.begin().await.unwrap();
+            let address = Address {
+                digest: device,
+                sealed: b"sealed",
+                service: "google",
+                key_id: "k1",
+            };
+            let sign_in = SignIn {
+                key: &key,
+                generation: "g",
+                epoch: None,
+                expires: 1000,
+            };
+            let answer = store::turn_on(&mut tx, &user, device, address, "proof", sign_in, 100)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            assert!(matches!(answer, TurnOn::On { .. }), "{device}");
+        }
+    };
+    let state = |device: &'static str| {
+        let pool = f.pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, Option<String>)>(
+                "SELECT status,end_reason FROM push_device WHERE id=?",
+            )
+            .bind(device)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let ended = |reason: &str| ("ended".to_owned(), Some(reason.to_owned()));
+    let kept = r.fixture_session(&id, 100, "browser").await.unwrap();
+    turn_on("kept", crate::session_key(&kept.token).unwrap()).await;
+    let out = r.fixture_session(&id, 100, "browser").await.unwrap();
+    turn_on("signed-out", crate::session_key(&out.token).unwrap()).await;
+    r.logout(&out.token).await.unwrap();
+    assert_eq!(state("signed-out").await, ended("signed_out"));
+    let listed = r.fixture_session(&id, 100, "browser").await.unwrap();
+    turn_on("revoked", crate::session_key(&listed.token).unwrap()).await;
+    assert!(r.revoke_session(&id, &listed.id).await.unwrap());
+    assert_eq!(state("revoked").await, ended("revoked"));
+    let button = r.fixture_session(&id, 100, "browser").await.unwrap();
+    let key = crate::session_key(&button.token).unwrap();
+    turn_on("by-key", key.clone()).await;
+    r.delete_auth_key(&key).await.unwrap();
+    assert_eq!(state("by-key").await, ended("revoked"));
+    // Another sign-in's device stays on, and a device is never written for a deleted sign-in.
+    assert_eq!(state("kept").await, ("on".to_owned(), None));
+    let mut tx = f.pool.begin().await.unwrap();
+    let late = store::turn_on(
+        &mut tx,
+        &id,
+        "late",
+        Address {
+            digest: "late",
+            sealed: b"sealed",
+            service: "google",
+            key_id: "k1",
+        },
+        "proof",
+        SignIn {
+            key: &key,
+            generation: "g",
+            epoch: None,
+            expires: 1000,
+        },
+        100,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(late, TurnOn::SignedOut);
+}
 #[tokio::test]
 async fn disabling_and_generation_rotation_withdraw_sessions() {
     let f = Fixture::new().await;

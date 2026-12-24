@@ -15,6 +15,8 @@ pub(crate) mod embed;
 pub(crate) mod loop_stall;
 mod optional_auth;
 #[cfg(test)]
+mod push_route_tests;
+#[cfg(test)]
 mod request_state_tests;
 #[cfg(test)]
 mod route_guard_table;
@@ -337,6 +339,7 @@ pub(super) fn router(app: App) -> Router {
         .merge(app_defaults::admin_router())
         .route("/admin/guard/probe", post(guard_probe))
         .merge(host_admin_routes())
+        .merge(webagent_push::admin_router())
         .route_layer(middleware::from_fn_with_state(app.clone(), admin_auth));
     // Model handlers enforce tenant authority themselves; all retain browser auth and CSRF.
     let api = Router::new()
@@ -687,6 +690,7 @@ pub(super) fn router(app: App) -> Router {
         )
         .route("/auth/logout", post(logout))
         .merge(user_api::router())
+        .merge(webagent_push::router())
         .merge(agent_members::router())
         .merge(self::shared_chat::router())
         .merge(admin_api)
@@ -709,6 +713,8 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/embed/redeem",post(embed::redeem))
         .route("/api/v3/core/webhook-receive/{id}",post(tools::core_webhooks::receive).layer(DefaultBodyLimit::max(16384)))
         .route("/api/v3/auth/login",post(login))
+        // Browser notifications: the stop route, without a sign-in (webagent-push).
+        .merge(webagent_push::public_router())
         .route("/api/v3/harness-bridge/next",post(crate::harness_bridge::next))
         .route("/api/v3/harness-bridge/reply",post(crate::harness_bridge::reply))
         .route("/api/v3/harness-bridge/ack",post(crate::harness_bridge::ack))

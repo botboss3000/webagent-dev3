@@ -163,6 +163,24 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         Some(""),
         false,
     ),
+    (
+        "crates/modules/notifications/push/src/routes.rs",
+        "pub fn router()",
+        Some("/api/v3"),
+        true,
+    ),
+    (
+        "crates/modules/notifications/push/src/routes.rs",
+        "pub fn admin_router()",
+        Some("/api/v3"),
+        true,
+    ),
+    (
+        "crates/modules/notifications/push/src/routes.rs",
+        "pub fn public_router()",
+        Some("/api/v3"),
+        false,
+    ),
 ];
 
 /// The source without its `#[cfg(test)] mod … { … }` blocks (test servers register routes too).
@@ -316,6 +334,31 @@ pub(crate) fn registered() -> BTreeMap<String, (BTreeSet<&'static str>, bool)> {
         );
     }
     routes
+}
+
+#[test]
+fn push_routes_are_for_people_and_the_stop_route_is_public() {
+    let row = |path: &str| {
+        ROUTES
+            .iter()
+            .find(|route| route.path == path)
+            .unwrap_or_else(|| panic!("{path} is classified"))
+    };
+    for path in [
+        "/api/v3/push",
+        "/api/v3/push/device",
+        "/api/v3/push/devices",
+        "/api/v3/push/devices/{id}",
+        "/api/v3/admin/push/new-key",
+    ] {
+        let route = row(path);
+        assert!(
+            route.widget.is_empty() && !route.agent_browser && !route.public,
+            "{path}: only a person's own sign-in may call it"
+        );
+    }
+    let stop = row("/api/v3/push/stop");
+    assert!(stop.public && stop.widget.is_empty() && !stop.agent_browser);
 }
 
 #[test]

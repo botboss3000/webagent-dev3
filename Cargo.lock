@@ -3369,6 +3369,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-push"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "reqwest",
+ "ring",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "webagent-access",
+ "webagent-accounts",
+ "webagent-accounts-host",
+ "webagent-app-state",
+ "webagent-configuration",
+ "webagent-host-core",
+ "webagent-notifications",
+ "webagent-notifications-host-storage",
+ "webagent-platform",
+ "webagent-storage-host",
+]
+
+[[package]]
 name = "webagent-run-presentation"
 version = "0.1.0"
 dependencies = [
@@ -3619,6 +3645,7 @@ dependencies = [
  "webagent-platform",
  "webagent-provider-contracts",
  "webagent-provider-projection",
+ "webagent-push",
  "webagent-run-presentation",
  "webagent-storage",
  "webagent-storage-host",

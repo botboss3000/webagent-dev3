@@ -34,6 +34,7 @@ DELETE /api/v3/models/bridge/{provider}/clients/{client}
 DELETE /api/v3/models/me/catalog/entries/{entry}
 DELETE /api/v3/models/me/connections/{id}/key
 DELETE /api/v3/models/me/credentials
+DELETE /api/v3/push/devices/{id}
 DELETE /api/v3/sessions/{id}
 DELETE /api/v3/sessions/{id}/attachments/{aid}
 DELETE /api/v3/sessions/{id}/callback
@@ -173,6 +174,7 @@ GET /api/v3/modules/{id}/assets/{asset}
 GET /api/v3/modules/{id}/status
 GET /api/v3/notices
 GET /api/v3/plan
+GET /api/v3/push
 GET /api/v3/sessions
 GET /api/v3/sessions/search
 GET /api/v3/sessions/stats
@@ -234,6 +236,7 @@ GET /api/v3/workflow/policy
 PATCH /api/v3/agents/{id}/chat-config/{document}
 PATCH /api/v3/auth/passkeys/{id}
 PATCH /api/v3/git-hosts/grants/{id}
+PATCH /api/v3/push/devices/{id}
 PATCH /api/v3/sessions/{id}
 PATCH /api/v3/sessions/{id}/messages/{mid}/delivery
 PATCH /api/v3/wiki/articles/{slug}
@@ -271,6 +274,7 @@ POST /api/v3/admin/models/catalog/validate
 POST /api/v3/admin/modules/{id}
 POST /api/v3/admin/performance/summary
 POST /api/v3/admin/production/{release_id}/decision
+POST /api/v3/admin/push/new-key
 POST /api/v3/admin/system/memory/release
 POST /api/v3/admin/usage/models/undo
 POST /api/v3/agents/{id}/access-request
@@ -338,6 +342,7 @@ POST /api/v3/modules/{id}/call
 POST /api/v3/notices/read
 POST /api/v3/provider/login
 POST /api/v3/provider/logout
+POST /api/v3/push/devices
 POST /api/v3/runs/{id}/{action}
 POST /api/v3/sessions
 POST /api/v3/sessions/{id}/archive
@@ -431,6 +436,7 @@ PUT /api/v3/models/me/catalog
 PUT /api/v3/models/me/catalog/default
 PUT /api/v3/models/me/credentials
 PUT /api/v3/models/me/models
+PUT /api/v3/push/device
 PUT /api/v3/sessions/{id}/abilities/{ability_id}
 PUT /api/v3/sessions/{id}/mode
 PUT /api/v3/sessions/{id}/model

@@ -1,0 +1,4 @@
+{
+  "_instructions": "Browser notifications on people's own devices (Web Push), read live by the API (crates/modules/notifications/src/push/settings.rs, docs/push-notifications.md). audience: who may turn notifications on and receive them: off (nobody: turning on, opening, switches and test notifications refuse, nothing is sent, the Manage account section is hidden, and devices are kept; people can still remove their own devices and an administrator can still replace the key), administrators (while the feature is tried out) or everyone (every signed-in member). Guests and test accounts never get notifications. They also need V3_PUBLIC_ORIGIN (an https address) in the API container. An edit that does not validate is refused and the last good version stays in use (after a restart, the copy shipped with the release); the file counts as off only when no version was ever readable.",
+  "audience": "off"
+}

@@ -186,3 +186,19 @@ pub fn recovery_code_used_message(to: &str, left: usize) -> Message {
         ),
     }
 }
+
+/// Sent to the verified address when notifications were turned on for a new device, so a
+/// stolen sign-in cannot hide it (the Notifications page entry can be marked read).
+#[must_use]
+pub fn push_device_added_message(to: &str, device: &str) -> Message {
+    Message {
+        to: to.to_owned(),
+        subject: "Notifications were turned on for a new device".into(),
+        body: format!(
+            "Notifications from your WebAgent chats were turned on for {device}. They show the \
+             chat title and the first line of a message.\n\nIf this was not you, sign in, \
+             remove the device under Manage account, Notifications on your devices, and \
+             change your password.\n"
+        ),
+    }
+}

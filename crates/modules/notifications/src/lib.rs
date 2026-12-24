@@ -8,18 +8,20 @@
 //! Administrator alerts for security events are separate rows with their own live
 //! configuration ([`alerts`]). Account mail (verification links and the administrator's test
 //! mail) has its own durable outbox and SMTP sender ([`mail`]).
+//! Browser notifications on a person's own devices keep their device records here ([`push`]).
 //!
 //! This crate takes borrowed pools and transactions; the root `Store`, `App` and HTTP
 //! handlers are the host adapters under `host/`. Optional outbound delivery is the separate
 //! `webagent-outbound-notifications` package.
 
 pub mod alerts;
-pub mod callbacks;
 pub mod callback_storage;
+pub mod callbacks;
 pub mod connections;
 pub mod cursor;
 pub mod mail;
 pub mod outbox;
+pub mod push;
 pub mod readers;
 pub mod staging;
 

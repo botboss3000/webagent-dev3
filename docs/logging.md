@@ -47,6 +47,7 @@ context, capability and assets services in the loop container) do not use `traci
 | `webagent_access` | warn | Access API and billing problems | keep |
 | `webagent_administration`, `webagent_administration_host` | warn | Host approval and production-release notices, administrator watch, dependency and test checks (debug) | keep |
 | `webagent_notifications` | warn | Mail outbox, notification relay and retention problems | keep |
+| `webagent_push` | warn | Push notifications: every push service answer outside 200-299 and unreachable push services (device id, service and status only, never an address), unsupported push services (host name once), a new-device mail held back by a sending cap, and a new notification key | keep |
 | `webagent_abilities`, `webagent_extensions`, `webagent_files`, `webagent_manager`, `webagent_models`, `webagent_system`, `webagent_system_host`, `webagent_webapp`, `webagent_host_core` | warn | Each module's own deferred or failed work | keep |
 | `feedback` | info | One line per feedback attempt (user id, kind, outcome) | keep |
 | `webagent_storage` | error (not listed) | Database transactions held open too long (below) | keep |

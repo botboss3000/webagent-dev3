@@ -46,6 +46,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract |
 | [Per-person message limits with an agent](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings | spec |
 | [Public pages: landing page and search tags](public-pages.md) | Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings | living |
+| [Push notifications on a person's own devices](push-notifications.md) | Browser notifications on a person's own devices (Web Push) - devices, server key, encryption, routes; release 1 of 4, setting off | wip |
 | [Recovery policy](recovery-policy.md) | Failure classes, retries, bridge route model detection and timers, and a build finish that got no broker reply | living |
 | [Optional service modules](removable-modules.md) | Removable module lifecycle | product |
 | [Recreate the development installation from Git](restore-development.md) | Recreate the dev installation from Git | runbook |

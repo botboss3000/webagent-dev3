@@ -205,6 +205,7 @@ pub(crate) const ROUTES: &[Route] = &[
     // Mail section: settings view and counts, and the test mail (administrators only).
     none("/api/v3/admin/mail"),
     none("/api/v3/admin/mail/test"),
+    none("/api/v3/admin/push/new-key"),
     public("/api/v3/admin/messaging/sessions/{id}"),
     public("/api/v3/admin/messaging/sessions/{id}/messages"),
     public("/api/v3/admin/messaging/sessions"),
@@ -436,6 +437,13 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/pages/catalog"),
     none("/api/v3/provider/login"),
     none("/api/v3/provider/logout"),
+    // Browser notifications on a person's own devices (webagent-push). The stop route needs no
+    // sign-in: knowing a push address is the proof, and it can only silence that device.
+    none("/api/v3/push"),
+    none("/api/v3/push/device"),
+    none("/api/v3/push/devices"),
+    none("/api/v3/push/devices/{id}"),
+    public("/api/v3/push/stop"),
     none("/api/v3/sessions/{id}/abilities/{ability_id}"),
     read("/api/v3/sessions/{id}/abilities"),
     read("/api/v3/sessions/{id}/activity"),

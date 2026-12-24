@@ -7,10 +7,12 @@ summary: Browser push notifications for run events (scheduled 2026-12-23, issue 
 
 Issue #256 (Notifications, improvement). Planned, not built. Decided with the user on 2026-12-23.
 
-**What exists today.** No push code. Run events reach the user only inside the app: the chat page's own stream and
-the in-app Notifications page. Administrator alerts (`crates/modules/notifications/src/alerts.rs`) list the channels
-`in_app`, `ntfy`, `email` and `twilio`, but only `in_app` is implemented. The web app registers no service worker and
-holds no push subscription or VAPID key.
+**What exists today.** Release 1 of 4 (broker task `push-release-1`) adds the server part with the setting off:
+device records, the server key (VAPID), message encryption, address rules and the routes, with only the first and test
+notifications (`docs/push-notifications.md`). Run events still reach the user only inside the app: the chat page's own
+stream and the in-app Notifications page. Administrator alerts (`crates/modules/notifications/src/alerts.rs`) list the
+channels `in_app`, `ntfy`, `email` and `twilio`, but only `in_app` is implemented. The web app registers no service
+worker yet (release 2).
 
 **Planned.**
 - Channel: browser Web Push, one subscription per device (a service worker, a VAPID key pair kept as a credential).

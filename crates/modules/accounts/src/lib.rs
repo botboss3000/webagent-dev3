@@ -91,6 +91,8 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
    CREATE TABLE IF NOT EXISTS user_profiles(user_id TEXT PRIMARY KEY REFERENCES user_accounts(user_id),value BLOB NOT NULL);")
    .execute(self.app_pool).await?;
         webagent_notifications::mail::outbox::schema(self.app_pool).await?;
+        // Notification devices end with the sign-in they were opened under (sessions.rs).
+        webagent_notifications::push::schema(self.app_pool).await?;
         account_tokens::schema(self.app_pool).await?;
         account_factors::schema(self.app_pool).await?;
         account_passkeys::schema(self.app_pool).await?;
@@ -184,6 +186,7 @@ pub mod api;
 pub mod email;
 pub mod passkeys;
 pub mod password_reset;
+pub mod push_device_mail;
 pub mod second_factor;
 
 pub fn account_status(account: &Value) -> Result<AccountStatus> {

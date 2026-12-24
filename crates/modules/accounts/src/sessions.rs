@@ -1,6 +1,7 @@
 use crate::{AccountStatus, Identity, RecordCodec, Repository};
 use anyhow::Result;
 use serde_json::{json, Value};
+use webagent_notifications::push::{end_sign_in, End};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RegistrationMode {
@@ -51,9 +52,10 @@ impl<C: RecordCodec> Repository<'_, C> {
             // administrator's behalf by default.
             if doc["user_id"].as_str() == Some(user) && doc["id"] == id {
                 sqlx::query("DELETE FROM docs WHERE key=?")
-                    .bind(key)
+                    .bind(&key)
                     .execute(&mut *tx)
                     .await?;
+                end_sign_in(&mut tx, &key, End::Revoked).await?;
                 tx.commit().await?;
                 return Ok(true);
             }
@@ -261,24 +263,35 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         Ok((deleted, next))
     }
+    /// Ends the sign-in of `token` and, in the same transaction, the notification devices
+    /// opened under it.
     pub async fn logout(&self, token: &str) -> Result<()> {
         if token.len() == 36 {
+            let key = auth_key(token);
+            let mut tx = self.app_pool.begin().await?;
             sqlx::query("DELETE FROM docs WHERE key=?")
-                .bind(auth_key(token))
-                .execute(self.app_pool)
+                .bind(&key)
+                .execute(&mut *tx)
                 .await?;
+            end_sign_in(&mut tx, &key, End::SignedOut).await?;
+            tx.commit().await?;
         }
         Ok(())
     }
 }
 
 impl<C: RecordCodec> Repository<'_, C> {
+    /// Revokes one sign-in (the Revoke buttons) and, in the same transaction, the
+    /// notification devices opened under it.
     pub(crate) async fn delete_auth_key(&self, key: &str) -> Result<()> {
         anyhow::ensure!(key.starts_with("auth:"), "Invalid authentication key");
+        let mut tx = self.app_pool.begin().await?;
         sqlx::query("DELETE FROM docs WHERE key=?")
             .bind(key)
-            .execute(self.app_pool)
+            .execute(&mut *tx)
             .await?;
+        end_sign_in(&mut tx, key, End::Revoked).await?;
+        tx.commit().await?;
         Ok(())
     }
 }

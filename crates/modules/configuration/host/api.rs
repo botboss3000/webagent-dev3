@@ -8,7 +8,7 @@ use crate::store::StoreRootExt;
 use anyhow::Context;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_configuration::{digest, read};
-const IDS: [&str; 20] = [
+const IDS: [&str; 21] = [
     "app_settings",
     "build_audit",
     "app_ui",
@@ -29,6 +29,7 @@ const IDS: [&str; 20] = [
     "command_limits",
     "billing",
     "mail",
+    "push",
 ];
 /// Live files (checkout-relative, listed in `live-files.json`) for configuration edited in place.
 pub(crate) fn live(id: &str) -> Option<&'static str> {
@@ -46,6 +47,7 @@ pub(crate) fn live(id: &str) -> Option<&'static str> {
         "model_backup" => webagent_models::backup_policy::LIVE,
         "billing" => crate::access::billing::LIVE,
         "mail" => webagent_notifications::mail::settings::LIVE,
+        "push" => webagent_notifications::push::settings::LIVE,
         "build_audit" => "config/system/build-audit.json",
         #[cfg(feature = "local-worker")]
         "command_limits" => webagent_worker::limits::LIVE_LIMITS,
@@ -143,6 +145,9 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
         }
         "mail" => {
             webagent_notifications::mail::Settings::parse(&serde_json::to_vec(value)?)?;
+        }
+        "push" => {
+            webagent_notifications::push::Settings::parse(&serde_json::to_vec(value)?)?;
         }
         "build_audit" => webagent_configuration::build_audit::validate(value)?,
         #[cfg(feature = "local-worker")]

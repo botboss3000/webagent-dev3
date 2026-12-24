@@ -1,0 +1,30 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults.",
+  "settings": [
+    {
+      "id": "notifications.push.audience",
+      "description": "Who may turn on notifications from their chats on their own phones and computers, and receive them: off, administrators, or everyone signed in. Guests never get them.",
+      "type": "enum",
+      "pointer": "/audience",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "turn on phone notifications for everyone",
+        "only administrators get push notifications",
+        "switch off browser notifications"
+      ],
+      "areas": [
+        "notifications",
+        "devices"
+      ],
+      "enum": [
+        "off",
+        "administrators",
+        "everyone"
+      ],
+      "bounds": "validator"
+    }
+  ],
+  "excluded": {}
+}

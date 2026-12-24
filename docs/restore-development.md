@@ -26,6 +26,12 @@ release history, package logs and temporary diagnostic capture sessions are
 excluded. Restoring existing application data requires a consistent separate
 backup together with its original encryption key. For a genuinely new app,
 provision new users and connections through supported administration.
+When such a backup is restored, run on its `db/app.db` before the restored server
+starts: `DELETE FROM push_device; DELETE FROM docs WHERE key='push_server_key';`
+(and `DELETE FROM push_job;` once release 3 of push notifications adds that table).
+A backup brings back notification devices people had removed, together with their
+sign-ins and the key; this ends them all, and people turn notifications on again
+(docs/push-notifications.md).
 Cloudflare tunnel credentials and Tailscale enrollment are separate secrets.
 
 ## First-start configuration

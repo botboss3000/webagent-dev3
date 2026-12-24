@@ -90,6 +90,10 @@
       "descriptors": "config/notifications/mail.settings.json"
     },
     {
+      "config": "config/notifications/push.json",
+      "descriptors": "config/notifications/push.settings.json"
+    },
+    {
       "config": "config/notifications/callbacks.json",
       "descriptors": "config/notifications/callbacks.settings.json"
     },
