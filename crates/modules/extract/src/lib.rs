@@ -15,6 +15,8 @@ pub enum Kind {
     Docx,
     Odt,
     Sheet,
+    /// An .xlsx upload: a sheet that may not be an older binary workbook.
+    Xlsx,
 }
 
 impl Kind {
@@ -24,6 +26,7 @@ impl Kind {
             "docx" => Self::Docx,
             "odt" => Self::Odt,
             "sheet" => Self::Sheet,
+            "xlsx" => Self::Xlsx,
             _ => return None,
         })
     }
@@ -55,6 +58,9 @@ pub fn extract(kind: Kind, bytes: &[u8]) -> Result<String, Failure> {
         Kind::Docx => office_text(bytes, "word/document.xml", Some(DOCX_TYPE))?,
         Kind::Odt => office_text(bytes, "content.xml", None)?,
         Kind::Sheet => sheet(bytes)?,
+        // Office wraps a password-protected .xlsx in an OLE container.
+        Kind::Xlsx if bytes.starts_with(&OLE) => return Err(Failure::Encrypted),
+        Kind::Xlsx => sheet(bytes)?,
     };
     if text.trim().is_empty() {
         return Err(Failure::NoText);
@@ -123,6 +129,10 @@ fn entry<'a>(entries: &'a [(String, Vec<u8>)], name: &str) -> Option<&'a [u8]> {
 /// Word (`word/document.xml`) or OpenDocument text (`content.xml`). The package must say
 /// what it is: `[Content_Types].xml` for Word, the `mimetype` entry for OpenDocument.
 fn office_text(bytes: &[u8], body: &str, docx_type: Option<&str>) -> Result<String, Failure> {
+    // Office wraps a password-protected .docx in an OLE container, not a zip.
+    if docx_type.is_some() && bytes.starts_with(&OLE) {
+        return Err(Failure::Encrypted);
+    }
     let entries = unzip(bytes, &[body, "[Content_Types].xml", "mimetype"])?;
     let typed = match docx_type {
         Some(kind) => entry(&entries, "[Content_Types].xml")
@@ -205,6 +215,9 @@ fn xml_text(xml: &[u8], word: bool) -> Result<String, Failure> {
     Ok(out)
 }
 
+/// The OLE compound-file signature: older binary Office files and encrypted Office packages.
+const OLE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
 /// Spreadsheets: `[sheet Name]` then tab-separated rows, at most `MAX_CELLS` cells.
 /// Zip-based sheets are unpacked once with the counting reader before calamine opens them.
 fn sheet(bytes: &[u8]) -> Result<String, Failure> {
@@ -219,7 +232,7 @@ fn sheet(bytes: &[u8]) -> Result<String, Failure> {
         if !xlsx && !ods {
             return Err(Failure::Damaged);
         }
-    } else if !bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
+    } else if !bytes.starts_with(&OLE) {
         return Err(Failure::Damaged);
     }
     let mut book = calamine::open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(|error| {
@@ -272,13 +285,22 @@ fn pdf(bytes: &[u8]) -> Result<String, Failure> {
     let mut total = 0u64;
     for object in document.objects.values() {
         if let lopdf::Object::Stream(stream) = object {
-            let flate = stream
+            // Pictures are never read for text, so they do not count towards the limits.
+            let picture = stream
                 .dict
-                .get(b"Filter")
+                .get(b"Subtype")
                 .ok()
-                .and_then(|f| f.as_name().ok())
-                == Some(b"FlateDecode".as_slice());
-            if flate {
+                .and_then(|s| s.as_name().ok())
+                == Some(b"Image".as_slice());
+            // The filter may be one name or an array of them.
+            let flate = match stream.dict.get(b"Filter") {
+                Ok(lopdf::Object::Name(name)) => name == b"FlateDecode",
+                Ok(lopdf::Object::Array(filters)) => filters
+                    .iter()
+                    .any(|f| f.as_name().ok() == Some(b"FlateDecode".as_slice())),
+                _ => false,
+            };
+            if flate && !picture {
                 let inflated = read_capped(
                     flate2::read::ZlibDecoder::new(stream.content.as_slice()),
                     MAX_STREAM.min(MAX_UNPACKED - total),

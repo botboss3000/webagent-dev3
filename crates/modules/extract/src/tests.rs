@@ -82,6 +82,11 @@ fn empty_document_says_no_text() {
 
 /// A one-page PDF whose content stream is `content`, Flate-compressed.
 fn pdf_with(content: &[u8]) -> Vec<u8> {
+    pdf_dict(content, "/Filter /FlateDecode")
+}
+
+/// `pdf_with`, with `dict` (the filter and any other entries) in the content stream's dictionary.
+fn pdf_dict(content: &[u8], dict: &str) -> Vec<u8> {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
     encoder.write_all(content).unwrap();
     let stream = encoder.finish().unwrap();
@@ -91,7 +96,7 @@ fn pdf_with(content: &[u8]) -> Vec<u8> {
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
-        [format!("<< /Length {} /Filter /FlateDecode >>\nstream\n", stream.len()).into_bytes(), stream, b"\nendstream".to_vec()].concat(),
+        [format!("<< /Length {} {dict} >>\nstream\n", stream.len()).into_bytes(), stream, b"\nendstream".to_vec()].concat(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
     ];
     for (index, body) in objects.iter().enumerate() {
@@ -156,4 +161,29 @@ fn not_a_pdf_is_damaged() {
 fn sheet_with_wrong_package_is_damaged() {
     let fake = zipped(&[("[Content_Types].xml", b"<Types/>")]);
     assert_eq!(extract(Kind::Sheet, &fake), Err(Failure::Damaged));
+}
+
+#[test]
+fn a_filter_array_counts_and_pictures_do_not() {
+    let zeros = vec![b' '; (MAX_STREAM + 1) as usize];
+    assert_eq!(
+        extract(Kind::Pdf, &pdf_dict(&zeros, "/Filter [/FlateDecode]")),
+        Err(Failure::TooLarge)
+    );
+    assert_ne!(
+        extract(
+            Kind::Pdf,
+            &pdf_dict(&zeros, "/Subtype /Image /Filter /FlateDecode")
+        ),
+        Err(Failure::TooLarge)
+    );
+}
+
+#[test]
+fn password_protected_office_files_say_so() {
+    let ole = [OLE.as_slice(), &[0u8; 504]].concat();
+    assert_eq!(extract(Kind::Docx, &ole), Err(Failure::Encrypted));
+    assert_eq!(extract(Kind::Xlsx, &ole), Err(Failure::Encrypted));
+    // An .xls is an OLE file too and still goes to the spreadsheet reader.
+    assert_ne!(extract(Kind::Sheet, &ole), Err(Failure::Encrypted));
 }

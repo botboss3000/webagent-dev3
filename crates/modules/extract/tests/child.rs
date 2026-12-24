@@ -30,7 +30,7 @@ fn main() {
     );
     let odt = read("odt", &odt()).unwrap();
     assert!(odt.contains("Opening hours"), "{odt}");
-    let xlsx = read("sheet", &xlsx()).unwrap();
+    let xlsx = read("xlsx", &xlsx()).unwrap();
     assert!(
         xlsx.contains("[sheet Prices]") && xlsx.contains("Tea\t3"),
         "{xlsx}"

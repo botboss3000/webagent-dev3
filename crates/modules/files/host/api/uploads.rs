@@ -181,6 +181,50 @@ pub(crate) async fn upload(
     Path(sid): Path<String>,
     Json(body): Json<Value>,
 ) -> Api {
+    let owner = crate::shared_chat::actor(&app).to_owned();
+    upload_with(app, sid, body, |kind, content| async move {
+        tokio::task::spawn_blocking(move || webagent_extract::isolated::run(kind, &content, &owner))
+            .await
+            .unwrap_or(Err(webagent_extract::Failure::Damaged))
+    })
+    .await
+}
+/// The session, a retry of the same upload and storage, checked before the document read
+/// (so a retry or an over-limit file never starts a reader) and again under the gate,
+/// since another request may have changed them while the reader ran.
+/// `Some` is the saved upload's metadata: a retry, answered without saving again.
+async fn upload_checks(
+    app: &App,
+    sid: &str,
+    aid: &str,
+    fingerprint: &str,
+    uploader: &str,
+    agent: &str,
+    bytes: u64,
+) -> Result<Option<Value>, ApiError> {
+    let session = app
+        .store
+        .get(&key("session", sid))
+        .await?
+        .ok_or_else(|| bad("Session not found"))?;
+    if session["status"] != "active" {
+        return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
+    }
+    if let Some(saved) = app.store.get(&attachment_key(aid)).await? {
+        if !files::same_upload(&saved, sid, fingerprint, draft_owner(app, &saved), uploader) {
+            return Err(conflict("Upload identifier reused"));
+        }
+        return Ok(Some(metadata(&saved)));
+    }
+    check_storage(app, agent, bytes).await?;
+    Ok(None)
+}
+/// `upload` with the document reader passed in, so tests can act while a read runs.
+pub(crate) async fn upload_with<R, F>(app: App, sid: String, body: Value, read: R) -> Api
+where
+    R: FnOnce(webagent_extract::Kind, Vec<u8>) -> F,
+    F: std::future::Future<Output = Result<String, webagent_extract::Failure>>,
+{
     let agent = agent_of(&app, &sid).await?;
     let limits = limits_for(&app, &agent).await?;
     let uploader = crate::shared_chat::actor(&app).to_owned();
@@ -210,29 +254,26 @@ pub(crate) async fn upload(
         Rejected::Invalid(message) => bad(message),
         Rejected::TooLarge(message) => ApiError(StatusCode::PAYLOAD_TOO_LARGE, message),
     })?;
+    let (fingerprint, bytes) = (new.fingerprint.clone(), new.bytes);
+    if let Some(saved) =
+        upload_checks(&app, &sid, aid, &fingerprint, &uploader, &agent, bytes).await?
+    {
+        return Ok(Json(saved));
+    }
+    // Office and PDF text, read once in the isolated reader (docs/attachment-extraction.md),
+    // with no gate held: a slow document never holds up other requests. Whatever it
+    // returns, the upload is kept and the original stays downloadable.
+    let mut read_result = None;
+    if let Some(kind) = files::extract_kind(&media).and_then(webagent_extract::Kind::from_arg) {
+        read_result = Some(read(kind, new.content.clone()).await);
+    }
     // Persist first, then describe on demand at admission. Upload retries never bill a model twice.
     let _guard = app.gate.lock().await;
-    let session = app
-        .store
-        .get(&key("session", &sid))
-        .await?
-        .ok_or_else(|| bad("Session not found"))?;
-    if session["status"] != "active" {
-        return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
+    if let Some(saved) =
+        upload_checks(&app, &sid, aid, &fingerprint, &uploader, &agent, bytes).await?
+    {
+        return Ok(Json(saved));
     }
-    if let Some(saved) = app.store.get(&attachment_key(aid)).await? {
-        if !files::same_upload(
-            &saved,
-            &sid,
-            &new.fingerprint,
-            draft_owner(&app, &saved),
-            &uploader,
-        ) {
-            return Err(conflict("Upload identifier reused"));
-        }
-        return Ok(Json(metadata(&saved)));
-    }
-    check_storage(&app, &agent, new.bytes).await?;
     let quota = files::quota_with(app.store.get(QUOTA_KEY).await?.as_ref(), new.bytes)
         .ok_or_else(|| conflict("Attachment byte count exceeds machine accounting range"))?;
     let agent_quota = agent_quota_key(&agent);
@@ -240,29 +281,21 @@ pub(crate) async fn upload(
         .ok_or_else(|| conflict("Attachment byte count exceeds machine accounting range"))?;
     let mut new = new;
     new.record["agent_id"] = json!(agent);
-    // Office and PDF text, read once in the isolated reader (docs/attachment-extraction.md).
-    // Whatever it returns, the upload is kept and the original stays downloadable.
-    if let Some(kind) = files::extract_kind(&media).and_then(webagent_extract::Kind::from_arg) {
-        let content = new.content.clone();
-        let read =
-            tokio::task::spawn_blocking(move || webagent_extract::isolated::run(kind, &content))
-                .await
-                .unwrap_or(Err(webagent_extract::Failure::Damaged));
-        match read {
-            Ok(text) => {
-                new.record["text"] = json!(text);
-                new.record["extracted_by"] = json!("document_reader");
-            }
-            Err(failure) => {
-                new.record["extraction"] = json!(match failure {
-                    webagent_extract::Failure::NoText => "no_text",
-                    webagent_extract::Failure::Encrypted => "encrypted",
-                    webagent_extract::Failure::TooLarge => "too_large",
-                    webagent_extract::Failure::Damaged => "damaged",
-                    webagent_extract::Failure::Busy => "busy",
-                })
-            }
+    match read_result {
+        Some(Ok(text)) => {
+            new.record["text"] = json!(text);
+            new.record["extracted_by"] = json!("document_reader");
         }
+        Some(Err(failure)) => {
+            new.record["extraction"] = json!(match failure {
+                webagent_extract::Failure::NoText => "no_text",
+                webagent_extract::Failure::Encrypted => "encrypted",
+                webagent_extract::Failure::TooLarge => "too_large",
+                webagent_extract::Failure::Damaged => "damaged",
+                webagent_extract::Failure::Busy => "busy",
+            })
+        }
+        None => {}
     }
     let info = metadata(&new.record);
     app.store.write_blob(aid, &media, &new.content).await?;

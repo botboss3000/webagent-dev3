@@ -16,47 +16,68 @@ pub const AT_ONCE: usize = 2;
 /// How long an upload waits for a free reader before it is stored as `busy`.
 pub const QUEUE_WAIT: Duration = Duration::from_secs(20);
 
-static RUNNING: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+/// Running readers and the accounts they read for. A person reads one document at a time,
+/// so one account cannot hold both places; waiting for one's own turn holds no place.
+struct Readers {
+    running: usize,
+    owners: Vec<String>,
+}
+static READERS: std::sync::Mutex<Readers> = std::sync::Mutex::new(Readers {
+    running: 0,
+    owners: Vec::new(),
+});
 static FREED: std::sync::Condvar = std::sync::Condvar::new();
 
-/// One of the `AT_ONCE` reader places, given back when dropped.
-pub struct Place(());
+fn readers() -> std::sync::MutexGuard<'static, Readers> {
+    READERS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One of the `AT_ONCE` reader places, held for `owner`; given back when dropped, on every
+/// way out (a failed read, a panic, or a request the browser dropped).
+pub struct Place(String);
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-        *running -= 1;
-        FREED.notify_one();
+        let mut readers = readers();
+        readers.running -= 1;
+        if let Some(at) = readers.owners.iter().position(|o| *o == self.0) {
+            readers.owners.swap_remove(at);
+        }
+        FREED.notify_all();
     }
 }
 
-/// Wait at most `wait` for a reader place.
-pub fn place(wait: Duration) -> Result<Place, Failure> {
+/// Wait at most `wait` for a reader place for `owner`: a free place, and no other read of
+/// `owner`'s running. After `wait` the document is stored as `busy`.
+pub fn place(owner: &str, wait: Duration) -> Result<Place, Failure> {
     let deadline = Instant::now() + wait;
-    let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    while *running >= AT_ONCE {
+    let mut readers = readers();
+    while readers.running >= AT_ONCE || readers.owners.iter().any(|o| o == owner) {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(Failure::Busy);
         }
-        running = FREED
-            .wait_timeout(running, left)
+        readers = FREED
+            .wait_timeout(readers, left)
             .unwrap_or_else(|e| e.into_inner())
             .0;
     }
-    *running += 1;
-    Ok(Place(()))
+    readers.running += 1;
+    readers.owners.push(owner.to_owned());
+    Ok(Place(owner.to_owned()))
 }
 
 /// Extract `bytes` in an isolated child of this executable.
-pub fn run(kind: Kind, bytes: &[u8]) -> Result<String, Failure> {
-    let _place = place(QUEUE_WAIT)?;
+/// `owner` is the uploader's account id (one read at a time per account).
+pub fn run(kind: Kind, bytes: &[u8], owner: &str) -> Result<String, Failure> {
+    let _place = place(owner, QUEUE_WAIT)?;
     let program = std::env::current_exe().map_err(|_| Failure::Damaged)?;
     let arg = match kind {
         Kind::Pdf => "pdf",
         Kind::Docx => "docx",
         Kind::Odt => "odt",
         Kind::Sheet => "sheet",
+        Kind::Xlsx => "xlsx",
     };
     let output = run_program(&program, &["--extract", arg], bytes)?;
     String::from_utf8(output).map_err(|_| Failure::Damaged)
@@ -186,16 +207,50 @@ mod tests {
         unsafe { libc::close(leaked) };
     }
 
+    /// One test, since the places are process-wide and tests run side by side.
     #[test]
-    fn at_most_two_readers_run_at_once_and_a_third_waits_then_is_busy() {
-        let first = place(Duration::ZERO).unwrap();
-        let second = place(Duration::ZERO).unwrap();
-        assert_eq!(place(Duration::from_millis(50)).err(), Some(Failure::Busy));
-        let waiter = std::thread::spawn(|| place(Duration::from_secs(5)).map(drop));
-        std::thread::sleep(Duration::from_millis(50));
-        drop(first);
-        assert_eq!(waiter.join().unwrap(), Ok(()));
+    fn reader_places_two_at_once_and_one_per_account() {
+        let first = place("a", Duration::ZERO).unwrap();
+        // Another person's document is read at once; the same person's second one waits.
+        let second = place("b", Duration::ZERO).unwrap();
         drop(second);
+        assert_eq!(
+            place("a", Duration::from_millis(50)).err(),
+            Some(Failure::Busy)
+        );
+        let own = std::thread::spawn(|| place("a", Duration::from_secs(5)).map(drop));
+        std::thread::sleep(Duration::from_millis(50));
+        // Waiting for one's own turn holds no place: "b" still gets one at once.
+        let other = place("b", Duration::ZERO).unwrap();
+        assert_eq!(
+            place("c", Duration::from_millis(50)).err(),
+            Some(Failure::Busy)
+        );
+        drop(first);
+        assert_eq!(own.join().unwrap(), Ok(()));
+        drop(other);
+        // Three small files from one person are all read, one after another.
+        let files: Vec<_> = (0..3)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    let held = place("p", Duration::from_secs(5))?;
+                    std::thread::sleep(Duration::from_millis(30));
+                    drop(held);
+                    Ok::<(), Failure>(())
+                })
+            })
+            .collect();
+        for file in files {
+            assert_eq!(file.join().unwrap(), Ok(()));
+        }
+        // A failed read gives its place back (Drop also runs when a reader panics).
+        let failed = || -> Result<(), Failure> {
+            let _held = place("f", Duration::ZERO)?;
+            Err(Failure::Damaged)
+        };
+        assert_eq!(failed(), Err(Failure::Damaged));
+        drop(place("f", Duration::ZERO).unwrap());
+        assert_eq!(readers().running, 0);
     }
 
     #[test]

@@ -650,3 +650,114 @@ async fn unrestricted_attachment_defaults_remove_size_count_and_storage_caps() {
         (Some(512), Some(1000))
     );
 }
+
+/// The document reader runs with no gate held, and every check is repeated before the save.
+#[tokio::test]
+async fn a_document_read_holds_no_gate_and_the_save_checks_again() {
+    let (root, mut app) = fixture().await;
+    app.chat_preferences_path = root.path().join("chat.json");
+    std::fs::write(&app.chat_preferences_path, "{}").unwrap();
+    let sid = session(&app).await;
+    let pdf = |id: &str| json!({"client_upload_id":id,"name":"long.pdf","media_type":"application/pdf","data":STANDARD.encode(b"%PDF-fixture")});
+    let saved = |app: App, id: String| async move {
+        app.store
+            .get(&webagent_files::attachment_key(&id))
+            .await
+            .unwrap()
+    };
+    // A message admission (shared gate) goes through while a document is being read.
+    let id = uuid();
+    let gate_app = app.clone();
+    let info = uploads::upload_with(app.clone(), sid.clone(), pdf(&id), |_, _| async move {
+        let admitted =
+            tokio::time::timeout(std::time::Duration::from_secs(2), gate_app.gate.shared()).await;
+        assert!(
+            admitted.is_ok(),
+            "the upload held the gate during the document read"
+        );
+        Ok("read text".to_owned())
+    })
+    .await
+    .unwrap();
+    assert_eq!(info.0["id"], id);
+    assert_eq!(
+        saved(app.clone(), id).await.unwrap()["extracted_by"],
+        "document_reader"
+    );
+    // A retry of the same upload during the read is saved once; the first answers with it.
+    let id = uuid();
+    let (inner_app, inner_sid, inner_body) = (app.clone(), sid.clone(), pdf(&id));
+    let info = uploads::upload_with(app.clone(), sid.clone(), pdf(&id), |_, _| async move {
+        uploads::upload_with(inner_app, inner_sid, inner_body, |_, _| async {
+            Ok("retry".to_owned())
+        })
+        .await
+        .unwrap();
+        Ok("first".to_owned())
+    })
+    .await
+    .unwrap();
+    assert_eq!(info.0["id"], id);
+    assert_eq!(saved(app.clone(), id).await.unwrap()["text"], "retry");
+    // The session closes during the read: nothing is saved.
+    let id = uuid();
+    let close_app = app.clone();
+    let close_sid = sid.clone();
+    let closed = uploads::upload_with(app.clone(), sid.clone(), pdf(&id), |_, _| async move {
+        let session_key = key("session", &close_sid);
+        let mut session = close_app.store.get(&session_key).await.unwrap().unwrap();
+        session["status"] = json!("archived");
+        close_app.store.put(&session_key, &session).await.unwrap();
+        Ok("late".to_owned())
+    })
+    .await;
+    assert_eq!(closed.err().unwrap().0, StatusCode::NOT_FOUND);
+    assert!(saved(app.clone(), id).await.is_none());
+}
+
+/// Storage that fills up while a document is read refuses the save.
+#[tokio::test]
+async fn storage_filled_during_a_document_read_refuses_the_save() {
+    let (root, mut app) = fixture().await;
+    app.chat_preferences_path = root.path().join("chat.json");
+    let guest = app.store.create_guest_account().await.unwrap();
+    app.store = app
+        .store
+        .for_user(guest["user_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    let tier = uploads::owner_tier(&app).await.unwrap().unwrap();
+    std::fs::write(
+        &app.chat_preferences_path,
+        json!({"chat_limits":{"storage":{"user_storage_mb":{ (tier.as_str()): 1 }}}}).to_string(),
+    )
+    .unwrap();
+    let sid = uuid();
+    app.store
+        .put(
+            &key("session", &sid),
+            &json!({"id":sid,"agent_id":"shared_default","status":"active"}),
+        )
+        .await
+        .unwrap();
+    let id = uuid();
+    let body = json!({"client_upload_id":id,"name":"a.pdf","media_type":"application/pdf","data":STANDARD.encode(b"%PDF-fixture")});
+    let fill_app = app.clone();
+    let refused = uploads::upload_with(app.clone(), sid.clone(), body, |_, _| async move {
+        let quota = webagent_files::agent_quota_key("shared_default");
+        fill_app
+            .store
+            .put(&quota, &json!({"bytes": 1024 * 1024}))
+            .await
+            .unwrap();
+        Ok("late".to_owned())
+    })
+    .await;
+    assert_eq!(refused.err().unwrap().0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(app
+        .store
+        .get(&webagent_files::attachment_key(&id))
+        .await
+        .unwrap()
+        .is_none());
+}

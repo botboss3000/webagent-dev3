@@ -62,9 +62,8 @@ pub fn extract_kind(media: &str) -> Option<&'static str> {
         "application/pdf" => "pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
         "application/vnd.oasis.opendocument.text" => "odt",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        | "application/vnd.ms-excel"
-        | "application/vnd.oasis.opendocument.spreadsheet" => "sheet",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.ms-excel" | "application/vnd.oasis.opendocument.spreadsheet" => "sheet",
         _ => return None,
     })
 }
@@ -302,7 +301,8 @@ pub fn sent_view(record: &Value, session_id: &str) -> Option<Value> {
     }
     Some(
         json!({"id":record["id"],"run_id":record["run_id"],"name":record["name"],
-        "media_type":record["media_type"],"bytes":record["bytes"],"sha256":record["sha256"],"text":record["text"],"described_by":record["described_by"]}),
+        "media_type":record["media_type"],"bytes":record["bytes"],"sha256":record["sha256"],"text":record["text"],"described_by":record["described_by"],
+        "extracted_by":record["extracted_by"],"extraction":record["extraction"]}),
     )
 }
 

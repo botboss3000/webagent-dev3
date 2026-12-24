@@ -33,15 +33,18 @@ fn attachment_page(record: Value, args: &AttachmentArgs) -> Result<Value> {
         bail!("Binary content lacks native extraction provenance");
     }
     // A document the isolated reader could not read says why (docs/attachment-extraction.md).
-    let unreadable = match record["extraction"].as_str() {
-        Some("no_text") => Some("I cannot read this file: it has no text layer (probably a scan or only pictures). Do not guess its contents."),
-        Some("encrypted") => Some("I cannot read this file: it is password-protected or encrypted. Do not guess its contents."),
-        Some("too_large") => Some("I cannot read this file: it is too large or too complex to read safely. Do not guess its contents."),
-        Some("busy") => Some("I could not read this file yet: too many documents were being read at once; ask the person to attach it again. Do not guess its contents."),
-        Some(_) => Some("I cannot read this file: it is damaged or not the type its name says. Do not guess its contents."),
-        None => None,
+    let unreadable = record["extraction"].as_str().map(|code| {
+        format!(
+            "{} Do not guess its contents.",
+            uploads::extraction_line(code)
+        )
+    });
+    let text = match record["text"].as_str().filter(|text| !text.is_empty()) {
+        Some(text) => text,
+        None => unreadable.as_deref().unwrap_or(
+            "File metadata only; content extraction is unavailable for this media type. Do not guess its contents.",
+        ),
     };
-    let text=record["text"].as_str().filter(|s|!s.is_empty()).or(unreadable).unwrap_or("File metadata only; content extraction is unavailable for this media type. Do not guess its contents.");
     let total = text.chars().count();
     if args.offset_chars > total {
         bail!("Attachment cursor exceeds text length");
@@ -121,6 +124,40 @@ mod tests {
             }
         )
         .is_err());
+    }
+    #[test]
+    fn document_reader_text_and_failures_page_through_sent_view() {
+        let long = "a".repeat(16_384) + "The answer is past the first page.";
+        let stored = json!({"id":"id","run_id":"run","session_id":"s","schema_version":3,
+            "name":"long.pdf","media_type":"application/pdf","bytes":9,"sha256":"d",
+            "text":long,"extracted_by":"document_reader"});
+        let record = uploads::sent_view(&stored, "s").unwrap();
+        let args = AttachmentArgs {
+            attachment_id: "id".into(),
+            offset_chars: 16_384,
+            limit_chars: 4096,
+        };
+        let page = attachment_page(record, &args).unwrap();
+        assert_eq!(page["text"], "The answer is past the first page.");
+        let damaged = json!({"id":"id","run_id":"run","session_id":"s","schema_version":3,
+            "name":"x.pdf","media_type":"application/pdf","bytes":9,"sha256":"d",
+            "extraction":"encrypted"});
+        let record = uploads::sent_view(&damaged, "s").unwrap();
+        let page = attachment_page(
+            record,
+            &AttachmentArgs {
+                offset_chars: 0,
+                ..args
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            page["text"],
+            format!(
+                "{} Do not guess its contents.",
+                uploads::extraction_line("encrypted")
+            )
+        );
     }
     #[test]
     fn attachment_reader_has_no_builtin_maximum_offset() {
