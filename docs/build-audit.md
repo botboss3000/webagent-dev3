@@ -29,9 +29,17 @@ When a pre-build auditor answers revise, the broker stores the inputs digest tha
 
 The revise gate's reason (`AuditStore.deploy_gate`, copied onto the failed job by `_audit_deploy_allowed`) lists the latest revise verdict's unmet findings and required changes (`AuditStore.revise_findings`), so the builder's failure notice says what to fix.
 
-When an auditor's run fails or is cancelled, the app reports it within seconds (`report_failed_auditor` in `audit_watch.rs`, broker action `launch_failed`) and files an issue. The broker then applies the time-limit policy at once: a low-tier change passes with that recorded, and a normal or high one asks the user, naming the reason. A run that completes without a verdict is left to the normal time limit.
+When an auditor's run fails or is cancelled, the app reports it within seconds (`report_failed_auditor` in `audit_watch.rs`, broker action `launch_failed`) and files an issue. The broker starts that auditor again, up to `AUDITOR_RETRIES` (2) times in a row, and then applies the time-limit policy: the release goes on marked "not audited" with the reason, except a high-tier one, which asks the user. `buildctl audit TASK --rerun` starts it once more. A run that completes without a verdict is left to the normal time limit.
 
-A `revise` needs a finding that is not met, partly met or unclear, with a required change (both auditor runners check it).
+A `revise` needs a finding that is not met, partly met or unclear, with a required change (both auditor runners check it). In a pre-build verdict each required change also names its `harm`: `broken behaviour`, `security`, `data loss`, `failed build` or `none`. When all say `none`, `AuditStore.record_verdict` records a pass and the changes are follow-ups, shown in the gate's reason and once on an operator's board after the release (`AuditStore.pass_note`). A change without `harm` counts as harmful.
+
+A release sent back keeps its queue place. The broker ends a queued release as soon as its audit asks for a change (`_audit_mark_passed`, `ended_by_audit` on the job), and the task's next finish within 4 hours takes over the old place (`_audit_kept_place`), until 8 hours after the release first queued. A release its builder cancelled, or whose own build failed, starts at the back.
+
+A repeat audit is short: its brief (`auditor_message`, "Second look") lists what was asked for and the files changed since the judged version (`audit_judged` on the task), and asks for nothing new about unchanged parts unless it is real harm. An auditor's first `pass` is sent back once with a request to check its evidence (`_audit_confirm_pass`), and until the release goes live the newest auditor may take its pass back.
+
+**Off switch.** When 3 audits end without a verdict within an hour, or 3 releases still wait past their first auditor's deadline (`AuditStore.check_pause`, `overdue`), pre-build audits stop holding releases for an hour and then start again by themselves. Releases go out marked "not audited" meanwhile. High-tier changes, open questions and recorded revise verdicts still hold. The Builds page's Steward card shows "Build auditors paused".
+
+**Broker installs** are judged before they go live: `lifecycle.py trial` asks `buildctl audit TASK --install-gate` (`_audit_install_gate`) before anything stops. An undecided audit makes the install wait outside the install queue, a revise or stop verdict refuses it, and only a broker that is down lets it go on unjudged, with a line on the board.
 
 An auditor can read the task it audits while it works: the `v3_build_audit` action `task_view` (`audit_request` in `build-service/host.py`) takes only the auditor's session id, finds that session's own launch (`launch_for_session`) and returns that one task's last 8 jobs (id, operation, check, status, phase, inputs, reason), its current draft diff and the recorded evidence. With an optional `path` (one changed file) the diff is that file's whole patch, capped at `AUDIT_FULL_DIFF_BYTES` (60000 characters), so the auditor can read a file the brief trimmed. Any session without an auditor launch is refused. The pre-build auditor reaches it through the `prebuild_audit_task_view` tool, whose only argument is that optional `path`: `src/ability_plugins.rs` (`task_view_request`) sends the caller's authenticated session id and the path, never a model-supplied session, so an auditor can never name another session.
 
@@ -59,7 +67,7 @@ A built release whose pre-build audit has not decided when it reaches the deploy
 
 `scheduler.park_after_minutes` (5–60, default 15, in `build-service/scheduler-defaults.json`) is the broker's one waiting limit: it is how long a release may stay parked, how long a release that cannot park waits for the audit, every tier's auditor timeout (`AUDITOR_TIMEOUT_SECONDS`, set by `_audit_enqueue_launch` before each launch; card timeouts follow it), and how long an ordinary failed release keeps its claims (`Scheduler.failure_grace`). A config that sets `failure_grace_seconds` loads, and the value is ignored.
 
-A release still parked at its deadline fails as "Parked release expired, not deployed" (`park_expired`): its build stays on disk, `Scheduler.settle` frees its claims at once, and the failure reason reaches the builder through the usual failed-release notice and the job's status on the Builds page. The broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds `PARK_EXTENSION_SECONDS` (5 min) to the deadline, up to `PARK_MAX_SECONDS` (60 min) after parking. A parked release can be cancelled like a queued one. The Builds page shows a parked release as a yellow chip in its own lane, with a card (`web/admin/pages/builds/parked.js`). It reads the dashboard's `parked` list (`_parked_views`), counts each down to its deadline against the broker's clock (`now`), and offers +5 min through `POST /api/v3/admin/builds/{job_id}/extend-park` until the 60-minute limit.
+A release parked for a question to the user does not fail at its deadline: it returns to its place in the queue, waits there without a time limit (`_audit_queue_wait`), and builds again after the answer. Any other release still parked at its deadline fails as "Parked release expired, not deployed" (`park_expired`): its build stays on disk, `Scheduler.settle` frees its claims at once, and the failure reason reaches the builder through the usual failed-release notice and the job's status on the Builds page. The broker request `v3_build_extend_park` (`_extend_park`, owner or administrator) adds `PARK_EXTENSION_SECONDS` (5 min) to the deadline, up to `PARK_MAX_SECONDS` (60 min) after parking. A parked release can be cancelled like a queued one. The Builds page shows a parked release as a yellow chip in its own lane, with a card (`web/admin/pages/builds/parked.js`). It reads the dashboard's `parked` list (`_parked_views`), counts each down to its deadline against the broker's clock (`now`), and offers +5 min through `POST /api/v3/admin/builds/{job_id}/extend-park` until the 60-minute limit.
 
 ### Unattended and Permanently parked tasks
 
@@ -91,8 +99,8 @@ user's own words before finish (request source `operator`; without it the task s
 source `summary`), questions and failing post-build verdicts are posted once on the task's blocker board
 (`_audit_note_operator`), `--answer` sends the user's answer, `--evidence` starts the post-build
 auditor and `--wait` returns when someone must act. The app is never offered an operator's cards,
-verdicts or later messages. A broker-only release skips the pre-build stage, because its broker is
-already installed. Steps and exit codes: `build-service/README.md` "Audits of local operator releases".
+verdicts or later messages. A broker-only release is never held: its
+pre-build audit ran before the install went live. Steps and exit codes: `build-service/README.md` "Audits of local operator releases".
 
 Tests: `tests/test_build_audit_wiring.py` (`OperatorAuditTests`).
 
@@ -175,7 +183,8 @@ Stopping the job before deploy cancels it; when the verdict is `revise` the in-f
 compile may finish and be reused.
 
 Pre-build and post-build verdicts are `pass`, `revise`, `ask` or `stop`. Every finding
-has the form `{criterion, verdict, evidence, required_change, user_input_needed, tests}`, where
+has the form `{criterion, verdict, evidence, required_change, user_input_needed, tests}` (pre-build
+adds `harm`), where
 the criterion verdict is `met`, `partly`, `not met`, `unclear` or `out of scope`. A finding
 whose criterion is not in the frozen intent version is refused. `tests` is the auditor's
 review of the tests behind the criterion (section 8.6).
@@ -193,8 +202,8 @@ one audit card for that criterion. A builder may rebut once with evidence: on lo
 the auditor decides, on normal the auditor decides and a repeated disagreement reaches a
 card, and on high tier the user decides. There is no tie-breaker model.
 
-Auditor timeouts: low tier passes on timeout (recorded as an unclear criterion, flagged
-in the release note); normal and high hold.
+Auditor timeouts: low and normal tier releases go on, recorded as an unclear criterion and
+marked "not audited"; the high tier holds for the user.
 
 ## Audit cards
 
@@ -325,8 +334,8 @@ auditor to validate every criterion against the raw user request and that it may
 raise the tier, never lower it.
 
 `record_timeout(audit_id, stage, auditor)` applies the auditor timeout policy: a
-low-tier audit passes with an unclear finding; normal and high tiers hold in
-`awaiting_user`.
+low- or normal-tier audit passes with an unclear finding, and its gate reason says "not
+audited"; the high tier holds in `awaiting_user`.
 
 `deploy_gate(audit_id)` is the broker's pre-deployment decision:
 
@@ -499,8 +508,8 @@ launched; the high tier adds the second auditor with a different model family wh
 available. Auditor sessions run read/run only. Successful `prebuild_audit_verdict` and
 `postbuild_audit_verdict` tool results are forwarded to the broker by
 `src/ability_plugins.rs`, which records the verdict, finishes the launch and records
-the shadow controls. Launches time out by tier policy: `low` passes, `normal` and
-`high` hold for the user.
+the shadow controls. Launches time out by tier policy: `low` and `normal`
+go on unaudited, `high` holds for the user.
 
 Tests: `tests/test_build_audit_wiring.py` (assignments, intent criteria, auditor
 message, launch queue, deploy gate and the host `v3_build_audit` actions).
@@ -588,7 +597,7 @@ Tests: `tests/test_build_audit_wiring.py` (`pending` verdicts and `verdict_deliv
 - The deploy gate waits for the verdict instead of failing the job. A built release
   parks while it waits, and a release that cannot park polls every 10 seconds
   (`AUDIT_HOLD_POLL_SECONDS`) with a "Waiting for the build audit" progress note; both give
-  up after `park_after_minutes` or on cancel (see Parked releases). A normal or high tier
+  up after `park_after_minutes` or on cancel (see Parked releases). A high-tier
   timeout opens a stage card with "Proceed on best guess" and "Stop this change".
 - Releases by the local operators (`LOCAL_OPERATORS`) are audited (see Local operator releases).
 - A completed audited release's `next_step` names each frozen criterion still missing

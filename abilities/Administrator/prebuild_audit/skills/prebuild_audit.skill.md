@@ -36,6 +36,15 @@ A "Later user messages" section lists what the user said after the intent froze,
 including answers to your earlier question. When one settles the doubt, judge on it
 instead of asking again; the broker closes the open card when your new verdict arrives.
 
+## What sends a release back
+
+A release that goes back costs its builder another build, so only real harm does that. Give each
+required change its `harm`: `broken behaviour` (what the user asked for does not work, or something
+that worked breaks), `security`, `data loss` or `failed build`. Wording, documentation, style and
+missing tests are `none`; they become follow-ups while the release goes on. Name a harm only when you
+can say in `evidence` how it happens. Report everything you find the first time: a second look
+checks only what was asked for and what changed since.
+
 ## Reviewing the tests
 
 Every finding carries `tests`: your review of the tests behind that criterion.
@@ -47,8 +56,9 @@ Every finding carries `tests`: your review of the tests behind that criterion.
 - `missing`: behaviour changed and nothing tests it. List each case to add.
 - `not needed`: prose, configuration values or other changes no automated test can check.
 
-A code change whose criterion has `missing` tests is not ready: make that finding `not met`
-with `required_change` naming the tests to add, and verdict `revise`. `weak` is your call:
+A code change whose criterion has `missing` tests: make that finding `not met` with
+`required_change` naming the tests to add, harm `none`, and verdict `revise`; the broker lets the
+release go on when nothing in the verdict is harmful. `weak` is your call:
 `partly` with the cases named when a likely regression would slip through, else `met`.
 Write each missing case in one line as the situation and the expected result, so the builder
 can write it without guessing. Never write the tests yourself.

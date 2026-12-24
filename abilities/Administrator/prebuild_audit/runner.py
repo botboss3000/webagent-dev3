@@ -43,6 +43,9 @@ FEEDBACK_CAUSES = (
 )
 
 
+HARMS = ("none", "broken behaviour", "security", "data loss", "failed build")
+
+
 def _findings(items, ids):
     if not isinstance(items, list) or not items:
         raise Invalid("a verdict needs at least one finding")
@@ -69,6 +72,11 @@ def _findings(items, ids):
             "criterion": criterion, "verdict": status, "evidence": evidence.strip(),
             "required_change": change.strip(), "user_input_needed": user_input,
         }
+        harm = item.get("harm")
+        if harm is not None and harm not in HARMS:
+            raise Invalid("finding harm must be one of: " + ", ".join(HARMS))
+        if harm is not None:
+            row["harm"] = harm
         cause, area = item.get("cause"), item.get("area")
         if cause is not None or area is not None:
             if cause not in FEEDBACK_CAUSES:
@@ -124,6 +132,10 @@ def check(arguments):
         item["verdict"] in ("not met", "partly", "unclear") and item["required_change"] for item in findings
     ):
         raise Invalid("revise needs a not met, partly or unclear finding with a required change")
+    if verdict == "revise" and any(item["required_change"] and "harm" not in item
+                                   and item["verdict"] not in ("met", "out of scope") for item in findings):
+        raise Invalid("a finding with a required_change needs harm: " + ", ".join(HARMS)
+                      + "; none for wording, documentation, style and test gaps")
     covered = [
         item["id"] for item in criteria
         if any(row["criterion"] == item["id"] for row in findings)

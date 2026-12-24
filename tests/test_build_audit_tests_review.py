@@ -36,12 +36,20 @@ class TestsReviewTests(unittest.TestCase):
             answer = run(ability, tool, [finding(tests={"coverage": "weak", "missing_cases": []})])
             self.assertIn("missing_cases", answer["output"]["error"])
             cases = ["empty input returns an error"]
-            answer = run(ability, tool, [finding(verdict="not met", required_change="Add the test",
+            answer = run(ability, tool, [finding(verdict="not met", required_change="Add the test", harm="none",
                                                  tests={"coverage": "missing", "missing_cases": cases})],
                          verdict="revise")
             self.assertEqual(answer["status"], "success", ability)
             self.assertEqual(answer["output"]["findings"][0]["tests"],
                              {"coverage": "missing", "missing_cases": cases})
+
+    def test_a_prebuild_required_change_names_its_harm(self):
+        tests = {"coverage": "not needed", "missing_cases": []}
+        ask = lambda **extra: run(*self.RUNNERS[0], [finding(verdict="partly", required_change="Fix it", tests=tests, **extra)],
+                                  verdict="revise")
+        self.assertIn("needs harm", ask()["output"]["error"])
+        self.assertIn("harm must be one of", ask(harm="style")["output"]["error"])
+        self.assertEqual(ask(harm="security")["output"]["findings"][0]["harm"], "security")
 
     def test_schemas_require_the_review(self):
         for ability, _tool in self.RUNNERS:

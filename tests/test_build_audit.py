@@ -847,7 +847,7 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
         self.assertEqual(failed["status"], "failed")
         self.assertEqual(failed["output"]["error"], "revise needs a not met, partly or unclear finding with a required change")
         for status in ("partly", "unclear"):
-            open_point = [dict(no_change[0], verdict=status, required_change="Add the index")]
+            open_point = [dict(no_change[0], verdict=status, required_change="Add the index", harm="none")]
             self.assertEqual(self.run_runner(self.request(verdict="revise", findings=open_point))["status"], "success")
         unknown = [{"criterion": "other", "verdict": "met", "evidence": "read",
                     "required_change": "", "user_input_needed": False,
