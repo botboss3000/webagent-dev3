@@ -75,9 +75,9 @@ export async function renderWidgetLayout(section,request,{agentId,stage}){
  const panel=group('Side panel');
  size(panel,'panel_width',{hint:'Pixels, or a share of the visitor’s browser window.'});
  add(createSelectRow,panel,'side',{title:'Side',options:[['right','Right'],['left','Left']]});
- add(createSelectRow,panel,'make_room',{title:'When open',hint:'Where pushing would leave the page too narrow, the panel slides over it instead.',
+ add(createSelectRow,panel,'make_room',{title:'When open',hint:'Slides over anyway where the page would get too narrow.',
   options:[['push','Push the page over'],['over','Slide over the page']]});
- add(createToggleRow,panel,'start_open',{title:'Start open',hint:'Open on a visitor’s first page. It stays closed on phones and where it would cover the page.'});
+ add(createToggleRow,panel,'start_open',{title:'Start open',hint:'On a first visit, where there is room beside the page.'});
  const floating=group('Floating window');
  size(floating,'window_width');
  size(floating,'window_height');

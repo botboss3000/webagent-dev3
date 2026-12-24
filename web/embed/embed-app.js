@@ -379,7 +379,15 @@ const VISIT_KEY = 'webagent.widget.session:' + agentId + ':' + hostOrigin;
 root.addEventListener('chat:session', (event) => {
   try { sessionStorage.setItem(VISIT_KEY, event.detail?.session?.id || ''); } catch { /* storage blocked */ }
 });
-const visitedSession = () => { try { return sessionStorage.getItem(VISIT_KEY) || ''; } catch { return ''; } };
+/** This visit's conversation from `items`, else by its id: a new one without a message yet is in no list. */
+async function visitedSession(items) {
+  let id = '';
+  try { id = sessionStorage.getItem(VISIT_KEY) || ''; } catch { /* storage blocked */ }
+  const listed = items.find((item) => item.id === id);
+  if (listed || !id) return listed;
+  const data = await request('/sessions/' + encodeURIComponent(id) + '?view=summary').catch(() => null);
+  return data?.session?.agent_id === agentId ? { ...data.session, id } : null;
+}
 
 /** Switches the chat to a credential: the requested or first session, or the agent's Main Chat. */
 function adopt(value) {
@@ -417,8 +425,7 @@ async function connected(value) {
   const items = (Array.isArray(listing) ? listing : listing.sessions || []).filter((item) => item.agent_id === agentId);
   const wanted = params.get('session_id');
   // A new guest has no session yet; connecting follows engagement, so one is started for them.
-  const last = visitedSession();
-  const chosen = items.find((item) => item.id === wanted) || items.find((item) => item.id === last) || items.find((item) => item.id === mainChatId)
+  const chosen = items.find((item) => item.id === wanted) || await visitedSession(items) || items.find((item) => item.id === mainChatId)
     || items.find((item) => item.main_chat) || items[0]
     || await request('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true });
   await root.attachChat(chosen);

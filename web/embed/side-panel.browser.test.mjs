@@ -18,6 +18,8 @@ const WIDGET = { layout: 'floating',
 const HEADER = { rows: [{ left: [], center: [], right: ['session-title'] }] };
 const SHELL = { chat_is: 'embed', narrow_follows_mobile: false, surface: { radius_px: 33 }, surround: { clip: true } };
 const SESSIONS = [{ id: 'main', agent_id: 'agent-a', main_chat: true, title: 'Main' }, { id: 'second', agent_id: 'agent-a', title: 'Second' }];
+// A conversation without a message yet: it opens by its id, but no list has it.
+const EMPTY = { id: 'empty', agent_id: 'agent-a', title: 'New' };
 
 /** The app's stub: the descriptor with `widget` over the shipped values, one returning guest and two conversations. */
 function appServer(widget) {
@@ -38,7 +40,7 @@ function appServer(widget) {
       }
       if (at.endsWith('/main-chat/open')) return json(200, { session_id: 'main' });
       if (at === '/sessions') return json(200, { sessions: SESSIONS });
-      const session = SESSIONS.find((item) => at === '/sessions/' + item.id);
+      const session = [...SESSIONS, EMPTY].find((item) => at === '/sessions/' + item.id);
       if (session) return json(200, { session, messages: [], runs: [], last_seq: 0, access: { can_send: true, can_control: true, can_manage_queue: true } });
       return json(404, {});
     }
@@ -128,6 +130,16 @@ test('the side panel pushes the page over, stays open in the same conversation o
     assert.equal(await pageWidth(), 1280, 'the page has its width back');
     await visit('/');
     assert.equal(await shell.isVisible(), false, 'closed stays closed');
+  });
+});
+
+test('a new conversation without a message yet is also the one on the next page', async () => {
+  await onWebsite({ widget: { layout: 'panel' } }, async ({ page, visit, frame, launch }) => {
+    await launch();
+    await page.evaluate(() => window.WebAgentWidget.selectSession('empty'));
+    await visit('/two');
+    await frame.locator('#chat-panel[data-session]').waitFor({ timeout: 10000 });
+    assert.equal(await frame.locator('#chat-panel').getAttribute('data-session'), 'empty');
   });
 });
 
