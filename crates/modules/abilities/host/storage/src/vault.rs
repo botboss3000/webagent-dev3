@@ -20,6 +20,7 @@ pub(crate) async fn save_credential(
     request: &str,
     expected: u64,
     value: &str,
+    owner: &str,
 ) -> Result<Value> {
     if !valid_credential_name(name)
         || request.len() != 64
@@ -79,11 +80,10 @@ pub(crate) async fn save_credential(
         bail!("Credential revision changed");
     }
     if old.is_none() {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM docs WHERE substr(key,1,11)='core_vault:'",
-        )
-        .fetch_one(&mut *tx)
-        .await?;
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM docs WHERE substr(key,1,11)='core_vault:'")
+                .fetch_one(&mut *tx)
+                .await?;
         if count >= 100 {
             bail!("Credential quota reached");
         }
@@ -91,7 +91,10 @@ pub(crate) async fn save_credential(
     let revision = expected
         .checked_add(1)
         .ok_or_else(|| anyhow!("Credential revision exhausted"))?;
-    let record = json!({"name":name,"revision":revision,"origin":state["credential_origin"],"value":value});
+    // PERSONAL-REACH: the owner of the chat's agent when the key is saved, read by the caller
+    // from live access (never from the form, which the chatting person's browser holds).
+    let record = json!({"name":name,"revision":revision,"origin":state["credential_origin"],"value":value,
+        "owner":owner});
     let output = json!({"saved":true,"name":name,"revision":revision,"secret_returned":false});
     write_record(store, &mut tx, &key, &record).await?;
     // The form is spent: clear it so its card disappears on every device.

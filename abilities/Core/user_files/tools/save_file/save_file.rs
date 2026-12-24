@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use webagent_abilities::user_files::Repository;
+use webagent_access::personal_reach::PersonalReach;
 use webagent_files::uploads::allowed_media;
 use webagent_host_core::StoreCore;
 
@@ -24,6 +25,8 @@ pub(super) async fn run(
     run: &Value,
     args: &Value,
     repo: &Repository<'_, StoreCore>,
+    reach: &PersonalReach,
+    owner: &str,
 ) -> Result<Value> {
     let sid = call.sid;
     let q: Save = serde_json::from_value(args.clone())?;
@@ -47,7 +50,7 @@ pub(super) async fn run(
         return Err(anyhow!("File exceeds configured {mb} MB limit"));
     }
     let record = json!({"name":q.name,"media_type":media,"bytes":bytes.len(),"data":STANDARD.encode(&bytes),
-        "sha256":hex::encode(Sha256::digest(&bytes))});
+        "sha256":hex::encode(Sha256::digest(&bytes)),"owner":owner});
     repo.save(
         &record,
         q.expected_revision,
@@ -60,6 +63,7 @@ pub(super) async fn run(
                 .ok_or_else(|| anyhow!("Run generation unavailable"))?,
             arguments: args,
         },
+        reach,
     )
     .await
 }

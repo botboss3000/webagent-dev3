@@ -7,3 +7,4 @@
 - The form stays in this conversation until the user saves or dismisses it.
 - The user enters the value directly; models and mini apps receive only metadata.
 - Does not grant network access or silently use this credential.
+- On an agent another owner runs, a name already used for a key saved through other agents is refused: request the key under another name.

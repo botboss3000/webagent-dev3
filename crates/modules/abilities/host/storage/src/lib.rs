@@ -25,6 +25,7 @@ pub trait AbilitiesStore {
         request: &'a str,
         expected: u64,
         value: &'a str,
+        owner: &'a str,
     ) -> impl Future<Output = Result<Value>> + Send + 'a;
     /// Retains one external event for a live Core Webhooks receiver and stages a
     /// metadata notification. A repeated event id with the same payload is a
@@ -68,8 +69,9 @@ impl AbilitiesStore for StoreCore {
         request: &'a str,
         expected: u64,
         value: &'a str,
+        owner: &'a str,
     ) -> impl Future<Output = Result<Value>> + Send + 'a {
-        vault::save_credential(self, sid, name, request, expected, value)
+        vault::save_credential(self, sid, name, request, expected, value, owner)
     }
     fn core_webhook_ingest<'a>(
         &'a self,

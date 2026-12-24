@@ -1122,6 +1122,17 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
                 if event["seq"].as_i64().is_none_or(|seq| seq <= baseline) {
                     continue;
                 }
+                // PERSONAL-REACH: the host lists, per definition agent, the event agents within
+                // the person's reach there (`true` for all); anything unlisted does not fire.
+                let sources = &r.args["agent_event_sources"];
+                if sources.is_object()
+                    && sources[&d.agent_id] != true
+                    && !sources[&d.agent_id]
+                        .as_array()
+                        .is_some_and(|agents| agents.contains(&event["agent_id"]))
+                {
+                    continue;
+                }
                 let source = event["kind"].as_str().unwrap_or("");
                 let settled = d.trigger["source"] == "session_settled"
                     && [
@@ -1425,6 +1436,27 @@ mod tests {
             NOW,
         );
         assert_eq!(tick["state"]["occurrences"].as_object().unwrap().len(), 0);
+    }
+    #[test]
+    fn events_fire_only_from_agents_the_host_lists_within_reach() {
+        let created = call(
+            json!({}),
+            "event_subscribe",
+            json!({"request_id":"watch-all","source":"session_settled","prompt":"p","destination":{"kind":"existing_chat","session_id":"dest"}}),
+            NOW,
+        );
+        assert_eq!(created["ok"], true);
+        let fired = |sources: Value| {
+            let args = json!({"agent_event_sources":sources,"events":[{"id":"same-owner","seq":1,"kind":"run.completed","agent_id":"y","session_id":"s1"},{"id":"other-owner","seq":2,"kind":"run.completed","agent_id":"x","session_id":"s2"}]});
+            call(created["state"].clone(), "tick", args, NOW)["state"]["occurrences"]
+                .as_object()
+                .unwrap()
+                .len()
+        };
+        assert_eq!(fired(json!({"a":["y"]})), 1);
+        assert_eq!(fired(json!({"a":true})), 2);
+        assert_eq!(fired(json!({"a":[]})), 0);
+        assert_eq!(fired(json!({"other-agent":true})), 0);
     }
     #[test]
     fn private_webhook_metadata_can_wake_its_agent_with_an_exact_inbox_filter() {

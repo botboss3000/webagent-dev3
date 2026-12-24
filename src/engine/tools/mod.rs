@@ -60,7 +60,6 @@ pub(crate) use webagent_native_catalog::{
     native_schemas, native_schemas_without_administrator, normalize_native_schemas,
 };
 
-
 /// Default access for a tool defined in a tool folder; `None` keeps the earlier Auto for
 /// tools still defined only in code.
 pub(crate) fn tool_defaults(name: &str, rungs: &[String]) -> Option<webagent_access::Permission> {
@@ -136,9 +135,7 @@ pub(crate) fn host_argument_types(
     .flatten()
 }
 
-
 pub use webagent_engine::tools::transport::{execute, execute_host_trusted, execute_trusted};
-
 
 #[cfg(test)]
 mod definition_tests {
@@ -244,6 +241,48 @@ mod definition_tests {
     #[test]
     fn every_folder_handler_and_definition_match() {
         assert_eq!(super::definition_problems(), Vec::<String>::new());
+    }
+
+    /// change_app_setting is for administrator owners only: a saved allow on a Free or Plus
+    /// owner's agent still decides Off, and an administrator owner's agent is not Off. Runs the
+    /// installed tier check over the shipped definition.
+    #[test]
+    fn change_app_setting_works_only_on_administrators_agents() {
+        use webagent_access::{Permission, Reason, ToolFactors};
+        let definition = webagent_abilities::tool_definitions::get("change_app_setting").unwrap();
+        assert_eq!(
+            definition.owner_tier.as_deref(),
+            Some(&["administrator".to_owned()][..])
+        );
+        let decide = |owner_tiers: &[&str]| {
+            let owner_tiers: Vec<String> = owner_tiers.iter().map(|t| (*t).to_owned()).collect();
+            let tier = if super::tool_tiers("change_app_setting", &owner_tiers) {
+                Permission::Auto
+            } else {
+                Permission::Off
+            };
+            // `agent: Auto` is the agent's saved allow.
+            ToolFactors {
+                tier,
+                agent: Permission::Auto,
+                ability: Permission::Auto,
+                account_active: true,
+                relationship: true,
+                agent_enabled: true,
+                available: true,
+                visible: true,
+            }
+            .resolve()
+        };
+        for owner in [&["free"][..], &["plus", "free"][..]] {
+            let decision = decide(owner);
+            assert_eq!(decision.permission, Permission::Off, "{owner:?}");
+            assert_eq!(decision.reason, Reason::TierDenied, "{owner:?}");
+        }
+        assert_ne!(
+            decide(&["administrator", "plus", "free"]).permission,
+            Permission::Off
+        );
     }
 
     #[test]

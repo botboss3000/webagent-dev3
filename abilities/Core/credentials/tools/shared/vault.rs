@@ -60,23 +60,32 @@ pub async fn execute(
         ));
     }
     let q: Args = serde_json::from_value(args.clone())?;
+    // PERSONAL-REACH: on another owner's agent only keys saved through that owner's agents.
+    let (reach, _) = crate::personal_reach(host, call.sid).await?;
     if tool == "list_vault_keys" {
-        return list_vault_keys::list(host).await;
+        return list_vault_keys::list(host, &reach).await;
     }
     let name = q
         .name
         .as_deref()
         .filter(|s| valid_name(s))
         .ok_or_else(|| anyhow!("Plain credential name required"))?;
-    let prior = store
-        .get(&format!("core_vault:{name}"))
-        .await?
-        .unwrap_or(Value::Null);
+    let stored = store.get(&format!("core_vault:{name}")).await?;
+    let hidden = stored
+        .as_ref()
+        .is_some_and(|key| !reach.admits(key["owner"].as_str()));
+    let prior = stored.filter(|_| !hidden).unwrap_or(Value::Null);
     if tool == "check_credential" {
         return Ok(check_credential::run(name, &prior));
     }
     if tool != "request_credential" {
         return Err(anyhow!("Unknown credential tool"));
+    }
+    if hidden {
+        return Err(anyhow!(
+            "invalid_arguments: This agent can't use that key name; request the key under \
+             another name"
+        ));
     }
     request_credential::request(host, call, &run, args, &cancel, name, &prior, &q).await
 }

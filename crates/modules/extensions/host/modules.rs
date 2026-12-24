@@ -828,6 +828,38 @@ pub(crate) async fn tool_call(
     )
     .await
 }
+/// The settings an automation definition's agent allows for a tick, or None when it is not
+/// allowed. A deleted agent (by anyone) and the other lasting refusals for one agent give None,
+/// so they never stop the person's other automations; any other error ends the tick before
+/// anything moves, so the next tick tries again.
+async fn definition_scope(app: &App, agent: &str) -> Result<Option<Value>> {
+    if crate::tools::native_host::agent_owner(app, agent)
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    match execution_scope(app, agent, None, false).await {
+        Ok(scope) => Ok(Some(scope)),
+        // Not allowed skips the definition's events in this tick for good (the cursor moves
+        // on), so only refusals that last count: anything else, such as a failed read or a
+        // passing file error, ends the tick and the next one tries again.
+        Err(error) if is_lasting_refusal(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+/// Refusals for one agent that the next tick would repeat: the Automation ability is off or
+/// unavailable to the person, the agent is gone, or its owner record disagrees.
+fn is_lasting_refusal(error: &anyhow::Error) -> bool {
+    let text = error.to_string();
+    [
+        "Automation ability",
+        "Agent not found",
+        "Agent owner conflict",
+    ]
+    .iter()
+    .any(|known| text.starts_with(known))
+}
 async fn execution_scope(
     app: &App,
     agent: &str,
@@ -986,6 +1018,48 @@ pub(crate) async fn call_api(
         }
     })?;
     Ok(Json(result))
+}
+/// PERSONAL-REACH for automation events: for each allowed definition agent, `true` when the
+/// person's whole reach applies there, otherwise the event agents (the agent of the chat an
+/// event came from) whose owner is within it. An event agent that no longer exists has no
+/// owner; a read that fails ends the tick before its cursor moves, so the events are
+/// offered again on the next tick instead of being lost.
+async fn event_sources_in_reach(app: &App, agents: &Value, events: &Value) -> Result<Value> {
+    let user = app.store.current_user_id();
+    let mut sources = json!({});
+    let Some(events) = events.as_array().filter(|events| !events.is_empty()) else {
+        return Ok(sources);
+    };
+    let mut limited = Vec::new();
+    for (agent, allowed) in agents.as_object().into_iter().flatten() {
+        if allowed != true {
+            continue;
+        }
+        let reach = app.store.live_access(user, agent).await?.personal_reach();
+        if reach.all() {
+            sources[agent] = json!(true);
+        } else {
+            limited.push((agent.clone(), reach));
+        }
+    }
+    if limited.is_empty() {
+        return Ok(sources);
+    }
+    let mut owners = std::collections::BTreeMap::new();
+    for agent in events.iter().filter_map(|event| event["agent_id"].as_str()) {
+        if !owners.contains_key(agent) {
+            let owner = crate::tools::native_host::agent_owner(app, agent).await?;
+            owners.insert(agent.to_owned(), owner);
+        }
+    }
+    for (agent, reach) in limited {
+        sources[agent.as_str()] = json!(owners
+            .iter()
+            .filter(|(_, owner)| reach.admits(owner.as_deref()))
+            .map(|(source, _)| source)
+            .collect::<Vec<_>>());
+    }
+    Ok(sources)
 }
 pub(crate) async fn binding_valid(app: &App, run: &Value) -> bool {
     binding_valid_store(&app.store, run).await
@@ -1635,16 +1709,10 @@ pub(crate) async fn tick_package(app: &App, id: &str, startup: bool) -> Result<(
         for definition in definitions.into_iter().flatten().map(|(_, d)| d) {
             let agent = definition["agent_id"].as_str().unwrap_or("shared_default");
             if settings.get(agent).is_none() {
-                match execution_scope(app, agent, None, false).await {
-                    Ok(scope) => {
-                        settings[agent] = scope["settings"].clone();
-                        allowed[agent] = json!(true);
-                    }
-                    Err(_) => {
-                        settings[agent] = json!({});
-                        allowed[agent] = json!(false);
-                    }
-                }
+                let scope = definition_scope(app, agent).await?;
+                allowed[agent] = json!(scope.is_some());
+                settings[agent] =
+                    scope.map_or_else(|| json!({}), |scope| scope["settings"].clone());
             }
         }
     }
@@ -1664,7 +1732,8 @@ pub(crate) async fn tick_package(app: &App, id: &str, startup: bool) -> Result<(
         changes.truncate(128);
         notes_inputs[agent] = json!({"enabled":notes["settings"]["enabled"],"session_id":notes["session_id"],"changes":changes});
     }
-    let tick = perform(app,id,"tick",json!({"events":page["events"],"cursor":page["next_seq"],"pruned_through":page["pruned_through"],"event_page":page,"agent_settings":settings,"agent_allowed":allowed,"main_notes_agents":notes_inputs}),None,None,true,json!({"startup":startup,"event_scan_cursor":cursor})).await?;
+    let event_sources = event_sources_in_reach(app, &allowed, &page["events"]).await?;
+    let tick = perform(app,id,"tick",json!({"events":page["events"],"cursor":page["next_seq"],"pruned_through":page["pruned_through"],"event_page":page,"agent_settings":settings,"agent_allowed":allowed,"agent_event_sources":event_sources,"main_notes_agents":notes_inputs}),None,None,true,json!({"startup":startup,"event_scan_cursor":cursor})).await?;
     if id == "outbound_notifications" {
         let reserve = perform(
             app,
@@ -2130,6 +2199,102 @@ mod tests {
         let write = package_lock(&app, "automation", true).unwrap();
         assert!(package_lock(&app, "automation", false).is_err());
         drop(write);
+    }
+    #[tokio::test]
+    async fn a_deleted_or_refused_agent_does_not_stop_the_persons_other_automations() {
+        use crate::plus_tier_moved_tests::{add_tier, member, owned_agent};
+        let (_fixture, app) = crate::runtime_tests::fixture().await;
+        add_tier(&app, "plus").await;
+        let alice = member(&app, "ticks-alice", "plus").await;
+        let bob = member(&app, "ticks-bob", "plus").await;
+        let own = owned_agent(&app, &alice).await;
+        let bobs = owned_agent(&app, &bob).await;
+        let mut view = app.clone();
+        view.store = app.store.for_user(&alice).await.unwrap();
+        // Bob deletes his agent: its directory row goes, Alice's old definition on it stays.
+        sqlx::query("DELETE FROM agent_directory WHERE id=?")
+            .bind(&bobs)
+            .execute(&app.store.app_pool)
+            .await
+            .unwrap();
+        let gone = "agent-00000000000000000000000000000000";
+        for agent in [bobs.as_str(), gone] {
+            assert_eq!(
+                definition_scope(&view, agent).await.unwrap(),
+                None,
+                "{agent}"
+            );
+        }
+        // Alice's own agent, with the Automation ability on, is still allowed, whatever
+        // happened to Bob's.
+        let mut levels = app.store.capability_levels(&own).await.unwrap();
+        for id in ["operator", "member", "visitor"] {
+            let mut level = levels.levels[id].clone();
+            level.ability_exposure.insert(
+                "automation".into(),
+                crate::access::capabilities::Exposure::Loaded,
+            );
+            levels = app
+                .store
+                .save_capability_level(&own, level, levels.revision)
+                .await
+                .unwrap();
+        }
+        let grants = app.store.agent_ability_permissions(&own).await.unwrap();
+        let mut permissions: std::collections::BTreeMap<String, crate::access::Permission> =
+            serde_json::from_value(grants["ability_permissions"].clone()).unwrap();
+        permissions.insert("automation".into(), crate::access::Permission::Auto);
+        app.store
+            .set_agent_ability_permissions(&own, grants["revision"].as_u64().unwrap(), permissions)
+            .await
+            .unwrap();
+        let scope = definition_scope(&view, &own).await.unwrap();
+        let scope = scope.expect("Alice's own agent stays allowed");
+        // No automation settings saved for the agent: the engine then uses its defaults.
+        assert_eq!(scope["agent_id"], json!(own), "{scope}");
+        assert!(
+            scope["settings"].is_object() || scope["settings"].is_null(),
+            "{scope}"
+        );
+    }
+
+    /// PERSONAL-REACH: an automation on Bob's agent takes events only from chats on Bob's
+    /// agents; one on the person's own agent takes all; an agent not allowed takes none, and an
+    /// event from an agent that no longer exists reaches only the whole reach.
+    #[tokio::test]
+    async fn event_sources_follow_the_owner_of_each_automations_agent() {
+        use crate::plus_tier_moved_tests::{add_tier, member, owned_agent};
+        let (_fixture, app) = crate::runtime_tests::fixture().await;
+        add_tier(&app, "plus").await;
+        let alice = member(&app, "sources-alice", "plus").await;
+        let bob = member(&app, "sources-bob", "plus").await;
+        let carol = member(&app, "sources-carol", "plus").await;
+        let own = owned_agent(&app, &alice).await;
+        let bobs = owned_agent(&app, &bob).await;
+        let carols = owned_agent(&app, &carol).await;
+        let mut view = app.clone();
+        view.store = app.store.for_user(&alice).await.unwrap();
+        let gone = "agent-00000000000000000000000000000000";
+        let events = json!([{"agent_id": bobs}, {"agent_id": carols}, {"agent_id": gone},
+            {"agent_id": own}, {"agent_id": bobs}, {"kind": "no agent"}]);
+        let mut agents = serde_json::Map::new();
+        agents.insert(own.clone(), json!(true));
+        agents.insert(bobs.clone(), json!(true));
+        agents.insert(carols.clone(), json!(false));
+        let agents = Value::Object(agents);
+        let sources = event_sources_in_reach(&view, &agents, &events)
+            .await
+            .unwrap();
+        let mut expected = serde_json::Map::new();
+        expected.insert(own, json!(true));
+        expected.insert(bobs.clone(), json!([bobs]));
+        assert_eq!(sources, Value::Object(expected));
+        assert_eq!(
+            event_sources_in_reach(&view, &agents, &json!([]))
+                .await
+                .unwrap(),
+            json!({})
+        );
     }
 }
 

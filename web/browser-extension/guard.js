@@ -47,8 +47,8 @@ export function siteAllowed(url, sites, blocked) {
   return sites.some(site => related(host, site));
 }
 
-// D3: a member of someone else's agent agrees to each listed site first. The server then sends
-// `consent`, the entries they agreed to; null means the person owns or operates the agent.
+// D3: everyone but the agent's owner, operators included, agrees to each listed site first. The
+// server then sends `consent`, the entries they agreed to; null means the person owns the agent.
 export function consentRefusal(url, sites, consent) {
   if (!Array.isArray(consent)) return null;
   const host = hostOf(url);

@@ -1,4 +1,5 @@
-//! delete_webhook: revokes one webhook at its expected revision.
+//! delete_webhook: revokes one webhook at its expected revision; the revoked record keeps
+//! the agent that registered it, so that agent's reach still finds it (PERSONAL-REACH).
 use super::{write_call, Args};
 use crate::{Call, NativeHost};
 use anyhow::{anyhow, Result};
@@ -9,6 +10,7 @@ pub(super) async fn delete(
     call: Call<'_>,
     run: &Value,
     id: &str,
+    agent: &str,
     q: &Args,
 ) -> Result<Value> {
     let at = write_call(call, run)?;
@@ -19,7 +21,7 @@ pub(super) async fn delete(
             id,
             q.expected_revision
                 .ok_or_else(|| anyhow!("Webhook revision required"))?,
-            &json!({"deleted":true}),
+            &json!({"deleted":true,"agent_id":agent}),
         )
         .await?;
     // #462: a token never shown goes with its receiver.

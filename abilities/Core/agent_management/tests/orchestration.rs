@@ -21,7 +21,10 @@ fn start_tools_run_through_messaging_and_queue_ids_are_route_safe() {
 fn targeting_the_current_session_returns_a_readable_refusal() {
     let refusal = own_session_refusal("s1", "s1", "read_session").unwrap();
     assert_eq!(refusal["status"], "failed");
-    assert!(refusal["output"].as_str().unwrap().contains("search_this_session"));
+    assert!(refusal["output"]
+        .as_str()
+        .unwrap()
+        .contains("search_this_session"));
     assert!(own_session_refusal("s1", "s2", "read_session").is_none());
 }
 
@@ -123,7 +126,10 @@ fn user_chat_messages_open_the_run_they_started() {
     ];
     let all = turns(&with_user_messages(items, &rows), 4000);
     let kinds: Vec<_> = all.iter().map(|t| t["kind"].clone()).collect();
-    assert_eq!(kinds, vec![json!("user"), json!("tool"), json!("agent"), json!("user")]);
+    assert_eq!(
+        kinds,
+        vec![json!("user"), json!("tool"), json!("agent"), json!("user")]
+    );
     assert_eq!(all[0]["text"], "remove the warnings");
     assert_eq!(all[3]["text"], "already recorded");
 }

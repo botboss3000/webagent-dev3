@@ -320,7 +320,9 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
     });
     actions.append(check, button('Replace token', 'ac-btn', () => toggleTokenForm(card, entry.credential)));
     top.append(identity, actions);
-    card.append(top);
+    // A replaced token keeps working for every agent that has grants on it.
+    const kept = node('p', 'ac-hint', 'Replacing the token keeps its grants: agents with access go on using the new token.');
+    card.append(top, kept);
     const grants = (data.grants || []).filter((grant) => grant.provider === provider && grant.credential === entry.credential);
     if (!grants.length) card.append(node('p', 'ac-hint', 'No access granted with this token yet.'));
     for (const grant of grants) card.append(grantRow(grant));
@@ -337,7 +339,7 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
     add.hidden = !credentials.length;
     add.disabled = !credentials.length;
     if (!credentials.length) {
-      note.textContent = 'No ' + providerName + ' token is saved yet. Save one here, or ask the agent in a chat for a token form.';
+      note.textContent = 'No ' + providerName + ' token is saved yet. Save one here for your own agents and the app\'s, or ask an agent in a chat for a token form; an agent of another owner uses only a token saved through it.';
     } else if (!grants.length) {
       note.textContent = 'No access granted yet. Add access here, or let the agent ask in the chat.';
     } else {

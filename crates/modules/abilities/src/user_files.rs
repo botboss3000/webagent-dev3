@@ -2,7 +2,12 @@
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
+use webagent_access::personal_reach::PersonalReach;
 use webagent_access::storage::RecordCodec;
+
+/// The stored files one list call looks at on another owner's agent (PERSONAL-REACH), so a
+/// large store cannot make one call unseal thousands of records.
+pub const OWNER_SCAN_ROWS: u32 = 200;
 
 pub fn name(value: &str) -> Result<()> {
     if value.is_empty()
@@ -45,30 +50,69 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             hex::encode(Sha256::digest(filename.as_bytes()))
         ))
     }
-    pub async fn read(&self, filename: &str) -> Result<Option<Value>> {
+    /// File `filename` when `reach` admits the owner whose agent saved it (PERSONAL-REACH,
+    /// the record's `owner`; files saved before owners were recorded have none). A file
+    /// outside the reach reads as missing.
+    pub async fn read(&self, filename: &str, reach: &PersonalReach) -> Result<Option<Value>> {
         let bytes: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(Self::key(filename)?)
             .fetch_optional(self.pool)
             .await?;
-        bytes.map(|b| self.codec.unseal(&b)).transpose()
+        Ok(bytes
+            .map(|b| self.codec.unseal(&b))
+            .transpose()?
+            .filter(|file| reach.admits(file["owner"].as_str())))
     }
-    pub async fn list(&self, offset: u32, limit: u32) -> Result<Vec<Value>> {
+    /// A page of the metadata of the files within `reach`, and the offset of the next page
+    /// (`None` at the end). With the whole reach `offset` counts files. Otherwise the owner is
+    /// inside each sealed record, so `offset` counts stored files of every owner and one call
+    /// looks at no more than [`OWNER_SCAN_ROWS`] of them before it answers with what it found.
+    pub async fn list(
+        &self,
+        offset: u32,
+        limit: u32,
+        reach: &PersonalReach,
+    ) -> Result<(Vec<Value>, Option<u32>)> {
         if limit == 0 || limit > 100 {
             bail!("File list limit must be 1..100");
         }
+        if reach.all() {
+            let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT value FROM docs WHERE substr(key,1,15)='core_user_file:' ORDER BY key LIMIT ? OFFSET ?")
+                .bind(limit).bind(offset).fetch_all(self.pool).await?;
+            let files = rows
+                .iter()
+                .map(|b| self.codec.unseal(b).map(|v| metadata(&v)))
+                .collect::<Result<Vec<_>>>()?;
+            let next = (files.len() == limit as usize).then_some(offset.saturating_add(limit));
+            return Ok((files, next));
+        }
         let rows: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT value FROM docs WHERE substr(key,1,15)='core_user_file:' ORDER BY key LIMIT ? OFFSET ?")
-            .bind(limit).bind(offset).fetch_all(self.pool).await?;
-        rows.iter()
-            .map(|b| self.codec.unseal(b).map(|v| metadata(&v)))
-            .collect()
+            .bind(OWNER_SCAN_ROWS).bind(offset).fetch_all(self.pool).await?;
+        let mut files = Vec::new();
+        for (row, b) in (offset..).zip(&rows) {
+            let file = self.codec.unseal(b)?;
+            if !reach.admits(file["owner"].as_str()) {
+                continue;
+            }
+            files.push(metadata(&file));
+            if files.len() == limit as usize {
+                return Ok((files, Some(row.saturating_add(1))));
+            }
+        }
+        let scanned = u32::try_from(rows.len()).unwrap_or(OWNER_SCAN_ROWS);
+        let next = (scanned == OWNER_SCAN_ROWS).then_some(offset.saturating_add(scanned));
+        Ok((files, next))
     }
     /// File CAS and the exact invocation receipt commit together; retries cannot rewrite a newer file.
+    /// A file of the same name outside `reach` is never replaced (PERSONAL-REACH).
     pub async fn save(
         &self,
         record: &Value,
         expected: u64,
         invocation: &Invocation<'_>,
+        reach: &PersonalReach,
     ) -> Result<Value> {
         let filename = record["name"].as_str().context("File name required")?;
         let key = Self::key(filename)?;
@@ -158,6 +202,15 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         let old = old.map(|b| self.codec.unseal(&b)).transpose()?;
         if old
             .as_ref()
+            .is_some_and(|file| !reach.admits(file["owner"].as_str()))
+        {
+            bail!(
+                "invalid_arguments: This agent can't save under that name; save the file under \
+                 another name"
+            );
+        }
+        if old
+            .as_ref()
             .and_then(|v| v["revision"].as_u64())
             .unwrap_or(0)
             != expected
@@ -225,9 +278,13 @@ mod tests {
             generation: "generation",
             arguments: &args,
         };
-        let first = repo.save(&record, 0, &invocation).await.unwrap();
+        let all = PersonalReach::All;
+        let first = repo.save(&record, 0, &invocation, &all).await.unwrap();
         assert_eq!(first["revision"], 1);
-        assert_eq!(repo.save(&record, 0, &invocation).await.unwrap(), first);
+        assert_eq!(
+            repo.save(&record, 0, &invocation, &all).await.unwrap(),
+            first
+        );
         let mut next = run.clone();
         next["pending"]["id"] = json!("next");
         sqlx::query("UPDATE docs SET value=? WHERE key='run:run'")
@@ -239,22 +296,173 @@ mod tests {
             pending_id: "next",
             ..invocation
         };
-        assert!(repo.save(&record, 0, &next_call).await.is_err());
+        assert!(repo.save(&record, 0, &next_call, &all).await.is_err());
         next["status"] = json!("stopped");
         sqlx::query("UPDATE docs SET value=? WHERE key='run:run'")
             .bind(Codec.seal(&next).unwrap())
             .execute(&a)
             .await
             .unwrap();
-        assert!(repo.save(&record, 1, &next_call).await.is_err());
-        assert_eq!(repo.list(0, 20).await.unwrap().len(), 1);
+        assert!(repo.save(&record, 1, &next_call, &all).await.is_err());
+        assert_eq!(repo.list(0, 20, &all).await.unwrap().0.len(), 1);
         assert!(Repository::new(&b, &Codec)
-            .read("report.txt")
+            .read("report.txt", &all)
             .await
             .unwrap()
             .is_none());
         for path in ["../report", "/state/secret", "a\\b", ".", ".."] {
-            assert!(repo.read(path).await.is_err());
+            assert!(repo.read(path, &all).await.is_err());
         }
+    }
+
+    /// PERSONAL-REACH: a file saved through one owner's agent is invisible to another
+    /// owner's agent, and its name cannot be overwritten from there; files without an owner
+    /// (saved before owners were recorded) open only with the whole reach.
+    #[tokio::test]
+    async fn files_stay_with_the_owner_whose_agent_saved_them() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let file = |name: &str, owner: Option<&str>| {
+            let mut file = json!({"name":name,"media_type":"text/plain","bytes":1,"data":"eA==",
+                "sha256":"fixture","revision":1});
+            if let Some(owner) = owner {
+                file["owner"] = json!(owner);
+            }
+            file
+        };
+        let files = [
+            file("a-bob.txt", Some("bob")),
+            file("b-old.txt", None),
+            file("c-carol.txt", Some("carol")),
+            file("d-bob.txt", Some("bob")),
+        ];
+        for record in &files {
+            sqlx::query("INSERT INTO docs VALUES(?,?)")
+                .bind(Repository::<Codec>::key(record["name"].as_str().unwrap()).unwrap())
+                .bind(Codec.seal(record).unwrap())
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let repo = Repository::new(&pool, &Codec);
+        let (all, bob) = (PersonalReach::All, PersonalReach::Owner("bob".into()));
+        // Files are listed in key order (a digest of the name), so compare sorted names.
+        let names = |(listed, _): (Vec<Value>, Option<u32>)| -> Vec<String> {
+            let mut names: Vec<String> = listed
+                .iter()
+                .map(|f| f["name"].as_str().unwrap().to_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(repo.list(0, 10, &all).await.unwrap()).len(), 4);
+        assert_eq!(
+            names(repo.list(0, 10, &bob).await.unwrap()),
+            ["a-bob.txt", "d-bob.txt"]
+        );
+        // One file a page: each page's cursor leads to the next, and the pages hold each of
+        // Bob's files once.
+        let (mut seen, mut offset) = (Vec::new(), Some(0));
+        while let Some(at) = offset {
+            let (page, next) = repo.list(at, 1, &bob).await.unwrap();
+            assert!(page.len() <= 1 && seen.len() <= 2, "{seen:?}");
+            seen.extend(page.iter().map(|f| f["name"].as_str().unwrap().to_owned()));
+            offset = next;
+        }
+        seen.sort();
+        assert_eq!(seen, ["a-bob.txt", "d-bob.txt"]);
+        assert!(repo.read("a-bob.txt", &bob).await.unwrap().is_some());
+        for hidden in ["b-old.txt", "c-carol.txt"] {
+            assert!(repo.read(hidden, &bob).await.unwrap().is_none(), "{hidden}");
+            assert!(repo.read(hidden, &all).await.unwrap().is_some(), "{hidden}");
+        }
+        assert!(repo
+            .list(0, 10, &PersonalReach::Owner(String::new()))
+            .await
+            .unwrap()
+            .0
+            .is_empty());
+        // Bob's agent cannot replace a file it cannot see, even with the right revision.
+        let args = json!({});
+        let run = json!({"id":"run","session_id":"session","status":"running","generation":"g",
+            "pending":{"id":"p","state":"executing","name":"save_file","arguments":args}});
+        for (key, value) in [
+            ("session:session", json!({"id":"session","status":"active"})),
+            ("run:run", run),
+        ] {
+            sqlx::query("INSERT INTO docs VALUES(?,?)")
+                .bind(key)
+                .bind(Codec.seal(&value).unwrap())
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let invocation = Invocation {
+            session_id: "session",
+            run_id: "run",
+            pending_id: "p",
+            generation: "g",
+            arguments: &args,
+        };
+        let error = repo
+            .save(&file("c-carol.txt", Some("bob")), 1, &invocation, &bob)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "invalid_arguments: This agent can't save under that name; save the file under \
+             another name"
+        );
+        assert_eq!(
+            repo.read("c-carol.txt", &all).await.unwrap().unwrap()["owner"],
+            "carol"
+        );
+        let saved = repo
+            .save(&file("a-bob.txt", Some("bob")), 1, &invocation, &bob)
+            .await
+            .unwrap();
+        assert_eq!(saved["revision"], 2);
+        // Saved again on the person's own agent, the new content is hers: Bob's agent no longer
+        // reaches it.
+        let run = json!({"id":"run","session_id":"session","status":"running","generation":"g",
+            "pending":{"id":"p2","state":"executing","name":"save_file","arguments":args}});
+        sqlx::query("UPDATE docs SET value=? WHERE key='run:run'")
+            .bind(Codec.seal(&run).unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let again = Invocation {
+            pending_id: "p2",
+            ..invocation
+        };
+        repo.save(&file("a-bob.txt", Some("alice")), 2, &again, &all)
+            .await
+            .unwrap();
+        assert_eq!(
+            repo.read("a-bob.txt", &all).await.unwrap().unwrap()["owner"],
+            "alice"
+        );
+        assert!(repo.read("a-bob.txt", &bob).await.unwrap().is_none());
+        // One call looks at no more than OWNER_SCAN_ROWS stored files, then gives a cursor.
+        for n in 0..OWNER_SCAN_ROWS {
+            let record = file(&format!("carol-{n}.txt"), Some("carol"));
+            sqlx::query("INSERT INTO docs VALUES(?,?)")
+                .bind(Repository::<Codec>::key(record["name"].as_str().unwrap()).unwrap())
+                .bind(Codec.seal(&record).unwrap())
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let (first, next) = repo.list(0, 10, &bob).await.unwrap();
+        assert_eq!(next, Some(OWNER_SCAN_ROWS));
+        let (rest, end) = repo.list(OWNER_SCAN_ROWS, 10, &bob).await.unwrap();
+        assert_eq!(end, None);
+        // a-bob.txt is Alice's now, so d-bob.txt is all Bob's agent still reaches.
+        let mut seen = names((first, None));
+        seen.extend(names((rest, None)));
+        assert_eq!(seen, ["d-bob.txt"]);
     }
 }

@@ -306,6 +306,36 @@ pub fn allows_agent(grant: &Grant, agent: &str) -> bool {
     grant.agents.iter().any(|name| name == "*" || name == agent)
 }
 
+/// What a GitHub code search without a repository may cover for `agent` with the token named
+/// `credential`: the repositories of its live grants of that token, and whether one of them
+/// covers the whole account. Grants for other agents or other tokens never widen it.
+#[must_use]
+pub fn search_scope(
+    grants: &[Grant],
+    credential: &str,
+    agent: &str,
+    now: u64,
+) -> (Vec<String>, bool) {
+    let usable = grants.iter().filter(|grant| {
+        grant.provider == "github"
+            && grant.credential == credential
+            && is_active(grant, now)
+            && allows_agent(grant, agent)
+    });
+    let mut repos = Vec::new();
+    let mut account_wide = false;
+    for grant in usable {
+        match &grant.scope {
+            Scope::Account => account_wide = true,
+            Scope::Repos { repos: listed } => {
+                repos.extend(listed.iter().map(|repo| repo.name.clone()));
+            }
+            Scope::Branch { repo, .. } => repos.push(repo.name.clone()),
+        }
+    }
+    (repos, account_wide)
+}
+
 /// Resolve `check` against `grants`. The most specific matching grant decides; a more
 /// specific denial never falls back to a broader grant.
 pub fn authorize<'a>(
@@ -948,5 +978,52 @@ mod tests {
         ] {
             assert!(gitlab_origin(bad).is_err(), "{bad}");
         }
+    }
+
+    /// A search without a repository covers only this agent's live grants of this token.
+    #[test]
+    fn code_search_covers_only_this_agents_grants_of_this_token() {
+        let repos = |names: &[&str]| Scope::Repos {
+            repos: names
+                .iter()
+                .map(|name| RepoRef {
+                    name: (*name).to_owned(),
+                    id: None,
+                })
+                .collect(),
+        };
+        let mut site = grant(repos(&["alice/site"]), Access::Read);
+        site.agents = vec!["bobs".to_owned()];
+        let mut secret = grant(repos(&["alice/secret"]), Access::Read);
+        secret.agents = vec!["own".to_owned()];
+        let mut other_token = grant(repos(&["alice/other"]), Access::Read);
+        other_token.credential = "github_work".to_owned();
+        let mut expired = grant(repos(&["alice/old"]), Access::Read);
+        expired.expires_at = Some(5);
+        let mut gitlab = grant(repos(&["alice/lab"]), Access::Read);
+        gitlab.provider = "gitlab".to_owned();
+        let grants = [site, secret, other_token, expired, gitlab];
+        assert_eq!(
+            search_scope(&grants, "github", "bobs", 10),
+            (vec!["alice/site".to_owned()], false)
+        );
+        assert_eq!(
+            search_scope(&grants, "github", "own", 10),
+            (vec!["alice/secret".to_owned()], false)
+        );
+        assert_eq!(
+            search_scope(&grants, "github", "carols", 10),
+            (vec![], false)
+        );
+        let mut account = grant(Scope::Account, Access::Read);
+        account.agents = vec!["own".to_owned()];
+        assert_eq!(
+            search_scope(&[account.clone()], "github", "own", 10),
+            (vec![], true)
+        );
+        assert_eq!(
+            search_scope(&[account], "github", "bobs", 10),
+            (vec![], false)
+        );
     }
 }

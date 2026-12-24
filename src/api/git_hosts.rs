@@ -662,11 +662,14 @@ pub async fn save_token(
         .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| bad("Credential revision exhausted"))?;
+    // A replaced token keeps the owner of the agent it was first saved through (PERSONAL-REACH),
+    // so its grants keep working there; one first saved here has none.
     let record = json!({
         "name": name,
         "revision": revision,
         "origin": origin,
         "value": form.value,
+        "owner": prior["owner"],
     });
     store
         .put(&key, &record)

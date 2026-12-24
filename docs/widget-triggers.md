@@ -125,7 +125,8 @@ separate from the chat column: the widget's launcher and floating window with th
 mounted in place (no iframe, so it runs as the user, never as a guest). It appears only while
 `shared_default`'s widget allows the app's origin, and takes that agent's widget
 look from its public embed descriptor. It runs no page trigger rules and does not watch the page,
-for any agent, open or closed. It is locked to that agent (its session list has
+for any agent, open or closed. The descriptor itself carries trigger rules for the app's own
+origin only when an administrator owns the agent. It is locked to that agent (its session list has
 only that agent's sessions, in a session shelf that opens inside its window) and remembers its
 open session in the browser (`webagent.site-chat.session`). The widget's `window.theme` forces light
 or dark on its window and chat (`data-theme-mode`, which `web/shell/tokens.css` and the chat's

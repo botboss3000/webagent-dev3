@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio_util::sync::CancellationToken;
 use webagent_git_hosts as rules;
 use webagent_host_core::StoreCore;
+use webagent_native_tools::PersonalReach;
 use webagent_native_tools::{Call, NativeHost};
 
 /// Tools this adapter runs; each has its folder under the ability.
@@ -158,9 +159,41 @@ async fn execute_body(
     cancel: CancellationToken,
 ) -> Result<Value> {
     let run = host.authorize(call, name, args, &cancel).await?;
+    // Tokens and grants are the chat owner's: a shared chat's other people never use them.
+    if host.actor() != host.store().current_user_id() {
+        bail!(
+            "invalid_arguments: Use an owner-private conversation for your GitHub or GitLab access"
+        );
+    }
+    // PERSONAL-REACH: every token these tools use is the one `credential` names (or the
+    // default), so one check here covers them all. On another owner's agent only tokens saved
+    // through that owner's agents work, and grant lists show only this agent's grants of them.
+    // A missing token and one out of reach get the same answer. Listing grants and revoking
+    // one read no token: they see only the grants in reach instead.
+    let (reach, _) = webagent_native_tools::personal_reach(host, call.sid).await?;
+    let token = credential_name(args["credential"].as_str());
+    let tokenless = (matches!(name, "gh_access" | "gl_access") && args["action"] == "list")
+        || (matches!(name, "gh_access_write" | "gl_access_write") && args["action"] == "revoke");
+    if !reach.all()
+        && !tokenless
+        && rules::valid_credential(&token)
+        && !token_in_reach(host.store(), &reach, &token).await?
+    {
+        let detail = format!(
+            "No credential named \"{token}\" is available to this agent. If request_credential \
+             refuses that name, request the key under another name and pass that name."
+        );
+        return Ok(if name.starts_with("gl_") {
+            let origin = gl_origin(args["origin"].as_str())
+                .unwrap_or_else(|_| rules::GITLAB_ORIGIN.to_owned());
+            gl_credential_refusal("credential_missing", &token, &origin, &detail)
+        } else {
+            credential_refusal("credential_missing", &token, &detail)
+        });
+    }
     let result = match name {
-        "gh_access" => access_tool(host, &run, args).await,
-        "gh_access_write" => access_write_tool(host, call, &run, args, cancel).await,
+        "gh_access" => access_tool(host, &run, args, &reach).await,
+        "gh_access_write" => access_write_tool(host, call, &run, args, &reach, cancel).await,
         "gh_repos_read" => repos_read_tool(host, &run, args).await,
         "gh_checks_read" => checks_read_tool(host, &run, args).await,
         "gh_pr_read" => pr_read_tool(host, &run, args).await,
@@ -175,8 +208,8 @@ async fn execute_body(
         "gh_issues_write" => issues_write_tool(host, &run, args).await,
         "gh_releases_write" => releases_write_tool(host, &run, args).await,
         "gh_repo_create" => repo_create_tool(host, &run, args).await,
-        "gl_access" => gl_access_tool(host, &run, args).await,
-        "gl_access_write" => gl_access_write_tool(host, call, &run, args, cancel).await,
+        "gl_access" => gl_access_tool(host, &run, args, &reach).await,
+        "gl_access_write" => gl_access_write_tool(host, call, &run, args, &reach, cancel).await,
         "gl_repos_read" => gl_repos_read_tool(host, &run, args).await,
         "gl_pipeline_read" => gl_pipeline_read_tool(host, &run, args).await,
         "gl_pipeline_write" => gl_pipeline_write_tool(host, &run, args).await,
@@ -194,13 +227,21 @@ async fn execute_body(
         "gl_repo_create" => gl_repo_create_tool(host, &run, args).await,
         _ => Err(anyhow!("Unknown GitHub or GitLab tool")),
     }?;
-    Ok(expiry_note(host, args, result).await)
+    Ok(expiry_note(host, args, result, &reach).await)
 }
 
-/// Add the token-expiry warning to every successful result for that credential.
-async fn expiry_note(host: &dyn NativeHost, args: &Value, mut result: Value) -> Value {
-    if result["status"] == "success" {
-        let name = credential_name(args["credential"].as_str());
+/// Add the token-expiry warning to every successful result for that credential, when that
+/// token is within `reach` (PERSONAL-REACH: a hidden token is never mentioned).
+async fn expiry_note(
+    host: &dyn NativeHost,
+    args: &Value,
+    mut result: Value,
+    reach: &PersonalReach,
+) -> Value {
+    let name = credential_name(args["credential"].as_str());
+    if result["status"] == "success"
+        && matches!(token_in_reach(host.store(), reach, &name).await, Ok(true))
+    {
         if let Ok(meta) = stored_meta(host.store(), &name).await {
             if meta["expires_soon"] == true {
                 result["token_expires_soon"] = json!(true);
@@ -212,12 +253,49 @@ async fn expiry_note(host: &dyn NativeHost, args: &Value, mut result: Value) -> 
     result
 }
 
-async fn access_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+/// Whether saved token `name` is within `reach` (PERSONAL-REACH); a missing one is not.
+async fn token_in_reach(store: &StoreCore, reach: &PersonalReach, name: &str) -> Result<bool> {
+    Ok(reach.all()
+        || store
+            .get(&format!("core_vault:{name}"))
+            .await?
+            .is_some_and(|token| reach.admits(token["owner"].as_str())))
+}
+
+/// The grants a tool on `agent` may show: all with the whole reach, otherwise only this
+/// agent's grants of tokens within reach.
+async fn grants_in_reach(
+    store: &StoreCore,
+    reach: &PersonalReach,
+    agent: &str,
+    grants: Vec<rules::Grant>,
+) -> Result<Vec<rules::Grant>> {
+    if reach.all() {
+        return Ok(grants);
+    }
+    let mut kept = Vec::new();
+    for grant in grants {
+        if rules::allows_agent(&grant, agent)
+            && token_in_reach(store, reach, &grant.credential).await?
+        {
+            kept.push(grant);
+        }
+    }
+    Ok(kept)
+}
+
+async fn access_tool(
+    host: &dyn NativeHost,
+    run: &Value,
+    args: &Value,
+    reach: &PersonalReach,
+) -> Result<Value> {
     let q: AccessArgs = webagent_abilities::tool_arguments::read("gh_access", args)?;
     let store = host.store();
+    let agent = run["agent_id"].as_str().unwrap_or_default();
     match q.action.as_str() {
-        "connect" => connect(host, q.credential.as_deref()).await,
-        "list" => list_access(store, run["agent_id"].as_str().unwrap_or_default()).await,
+        "connect" => connect(host, q.credential.as_deref(), reach, agent).await,
+        "list" => list_access(store, agent, reach).await,
         other => bail!("action must be connect or list, not {other}"),
     }
 }
@@ -227,6 +305,7 @@ async fn access_write_tool(
     call: Call<'_>,
     run: &Value,
     args: &Value,
+    reach: &PersonalReach,
     cancel: CancellationToken,
 ) -> Result<Value> {
     let q: AccessWriteArgs = webagent_abilities::tool_arguments::read("gh_access_write", args)?;
@@ -300,7 +379,10 @@ async fn access_write_tool(
                 .ok_or_else(|| {
                     anyhow!("missing_argument: grant_id is a grant id from gh_access")
                 })?;
-            let grants = load_grants(host.store()).await?;
+            let agent = run["agent_id"].as_str().unwrap_or_default();
+            let grants =
+                grants_in_reach(host.store(), reach, agent, load_grants(host.store()).await?)
+                    .await?;
             let Some(grant) = grants.iter().find(|grant| grant.grant_id == grant_id) else {
                 bail!("invalid_arguments: no grant with that id belongs to you");
             };
@@ -501,7 +583,9 @@ fn gl_credential_refusal(kind: &str, name: &str, origin: &str, detail: &str) -> 
              read_api with read_repository and write_repository."
         ),
         "credential": name,
-        "next": "request_credential"
+        "next": "request_credential",
+        // Answered before any request to the Git host.
+        "no_effect": true
     })
 }
 
@@ -520,7 +604,9 @@ pub(crate) fn credential_refusal(kind: &str, name: &str, detail: &str) -> Value 
             detail = detail
         ),
         "credential": name,
-        "next": "request_credential"
+        "next": "request_credential",
+        // Answered before any request to the Git host.
+        "no_effect": true
     })
 }
 
@@ -605,11 +691,7 @@ pub async fn load_grants(store: &StoreCore) -> Result<Vec<rules::Grant>> {
 }
 
 /// Replace the grants when their stored revision is still `expected`.
-pub async fn save_grants(
-    store: &StoreCore,
-    expected: u64,
-    grants: &[rules::Grant],
-) -> Result<u64> {
+pub async fn save_grants(store: &StoreCore, expected: u64, grants: &[rules::Grant]) -> Result<u64> {
     if grants.len() > rules::MAX_GRANTS {
         bail!(
             "A user may hold at most {} grants per provider",
@@ -760,14 +842,20 @@ async fn api(
 }
 
 /// Verify the token, store its metadata and report what the token reaches.
-async fn connect(host: &dyn NativeHost, requested: Option<&str>) -> Result<Value> {
+async fn connect(
+    host: &dyn NativeHost,
+    requested: Option<&str>,
+    reach: &PersonalReach,
+    agent: &str,
+) -> Result<Value> {
     let credential = match credential(host, requested).await? {
         Ok(credential) => credential,
         Err(refusal) => return Ok(refusal),
     };
     let meta = verify(&credential).await?;
     save_meta(host.store(), &credential.name, &meta).await?;
-    let grants = load_grants(host.store()).await?;
+    let grants =
+        grants_in_reach(host.store(), reach, agent, load_grants(host.store()).await?).await?;
     Ok(json!({
         "status": "success",
         "output": {
@@ -842,8 +930,8 @@ pub async fn check_credential(store: &StoreCore, name: &str) -> Result<Value> {
     Ok(meta)
 }
 
-async fn list_access(store: &StoreCore, _agent: &str) -> Result<Value> {
-    let grants = load_grants(store).await?;
+async fn list_access(store: &StoreCore, agent: &str, reach: &PersonalReach) -> Result<Value> {
+    let grants = grants_in_reach(store, reach, agent, load_grants(store).await?).await?;
     let mut meta = Vec::new();
     for name in grants
         .iter()
@@ -1340,21 +1428,9 @@ async fn search(
     limit: u64,
 ) -> Result<std::result::Result<Value, Value>> {
     let grants = load_grants(store).await?;
-    let visible: Vec<String> = grants
-        .iter()
-        .flat_map(|grant| match &grant.scope {
-            rules::Scope::Account => Vec::new(),
-            rules::Scope::Repos { repos } => repos.iter().map(|repo| repo.name.clone()).collect(),
-            rules::Scope::Branch { repo, .. } => vec![repo.name.clone()],
-        })
-        .collect();
-    let account_wide = grants.iter().any(|grant| {
-        matches!(grant.scope, rules::Scope::Account)
-            && rules::is_active(grant, now())
-            && rules::allows_agent(grant, agent)
-            && grant.provider == "github"
-            && grant.credential == credential.name
-    });
+    // Only this agent's live grants of this token (PERSONAL-REACH: grants given to other
+    // agents never widen a search here).
+    let (visible, account_wide) = rules::search_scope(&grants, &credential.name, agent, now());
     let mut scope = String::new();
     match repo {
         Some(name) => {
@@ -1410,7 +1486,7 @@ async fn search(
         "status": "success",
         "output": {
             "items": items,
-            "total": value["total_count"],
+            "total": items.len(),
             "note": "Code search is limited to repositories a grant covers.",
         },
     })))
@@ -3604,7 +3680,12 @@ fn gl_row(value: &Value) -> Value {
     })
 }
 
-async fn gl_access_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+async fn gl_access_tool(
+    host: &dyn NativeHost,
+    run: &Value,
+    args: &Value,
+    reach: &PersonalReach,
+) -> Result<Value> {
     let q: GlAccessArgs = webagent_abilities::tool_arguments::read("gl_access", args)?;
     let store = host.store();
     let agent = run["agent_id"].as_str().unwrap_or_default();
@@ -3649,7 +3730,7 @@ async fn gl_access_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Res
                 "credential_revision": credential.revision,
             });
             save_meta(store, &credential.name, &meta).await?;
-            let grants = load_grants(store).await?;
+            let grants = grants_in_reach(store, reach, agent, load_grants(store).await?).await?;
             let grants: Vec<rules::Grant> = grants
                 .into_iter()
                 .filter(|grant| grant.provider == "gitlab")
@@ -3669,12 +3750,13 @@ async fn gl_access_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Res
             }))
         }
         "list" => {
-            let grants: Vec<rules::Grant> = load_grants(store)
-                .await?
-                .into_iter()
-                .filter(|grant| grant.provider == "gitlab")
-                .filter(|grant| rules::allows_agent(grant, agent))
-                .collect();
+            let grants: Vec<rules::Grant> =
+                grants_in_reach(store, reach, agent, load_grants(store).await?)
+                    .await?
+                    .into_iter()
+                    .filter(|grant| grant.provider == "gitlab")
+                    .filter(|grant| rules::allows_agent(grant, agent))
+                    .collect();
             Ok(json!({
                 "status": "success",
                 "output": {
@@ -3692,6 +3774,7 @@ async fn gl_access_write_tool(
     call: Call<'_>,
     run: &Value,
     args: &Value,
+    reach: &PersonalReach,
     cancel: CancellationToken,
 ) -> Result<Value> {
     let q: AccessWriteArgs = webagent_abilities::tool_arguments::read("gl_access_write", args)?;
@@ -3768,7 +3851,10 @@ async fn gl_access_write_tool(
                 .ok_or_else(|| {
                     anyhow!("missing_argument: grant_id is a grant id from gl_access")
                 })?;
-            let grants = load_grants(host.store()).await?;
+            let agent = run["agent_id"].as_str().unwrap_or_default();
+            let grants =
+                grants_in_reach(host.store(), reach, agent, load_grants(host.store()).await?)
+                    .await?;
             let Some(grant) = grants
                 .iter()
                 .find(|grant| grant.grant_id == grant_id && grant.provider == "gitlab")

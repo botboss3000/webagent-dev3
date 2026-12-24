@@ -161,6 +161,9 @@ mod billing_moved_tests;
 #[path = "access_moved_tests/owner_dashboard.rs"]
 mod owner_dashboard_moved_tests;
 #[cfg(test)]
+#[path = "access_moved_tests/personal_reach.rs"]
+mod personal_reach_moved_tests;
+#[cfg(test)]
 #[path = "access_moved_tests/phase3_api.rs"]
 mod phase3_api_moved_tests;
 #[cfg(test)]

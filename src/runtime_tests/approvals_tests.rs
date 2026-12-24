@@ -2591,6 +2591,35 @@ async fn a_protected_tool_called_with_an_action_id_runs_once() {
     }
 }
 
+/// A refusal whose text starts with `invalid_arguments:` (the PERSONAL-REACH refusals among
+/// them) reaches the agent as its own sentence with no effect, not as an unknown outcome.
+#[tokio::test]
+async fn a_tool_refusal_reaches_the_agent_as_its_sentence() {
+    let (_root, app) = fixture().await;
+    let args = json!({"name":"missing.txt"});
+    let (sid, rid) = approved_call(&app, "user_files", "read_user_file", &args).await;
+    let result = tools::call(
+        app.clone(),
+        sid,
+        rid,
+        "action-id".into(),
+        "read_user_file".into(),
+        args,
+        "action-id-pending".into(),
+        0,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["status"], "rejected", "{:?}", result.content);
+    assert_eq!(result["no_effect"], true, "{:?}", result.content);
+    assert_eq!(
+        result["output"], "User file not found",
+        "{:?}",
+        result.content
+    );
+}
+
 /// The recheck of an Agent Management call sets aside only the runtime's own fields: a changed,
 /// added or missing argument is still refused, and that refusal is known to have had no effect.
 #[tokio::test]

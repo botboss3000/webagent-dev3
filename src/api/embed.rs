@@ -397,6 +397,16 @@ async fn settings(app: &App, id: &str) -> std::result::Result<Value, ApiError> {
 fn is_app_origin(origin: &str, public: &str) -> bool {
     !origin.is_empty() && origin == public.trim_end_matches('/')
 }
+/// Whether an administrator owns `agent`; an owner that cannot be read is not one.
+async fn administrator_owned(app: &App, agent: &str) -> std::result::Result<bool, ApiError> {
+    let (owner, _) = agent_owner_tier(app, agent).await?;
+    Ok(match app.store.account_by_id(&owner).await? {
+        Some(account) => {
+            access::Principal::from_account(&account)?.tier_id == access::ADMINISTRATOR_TIER
+        }
+        None => false,
+    })
+}
 async fn allowed(app: &App, id: &str, origin: &str) -> std::result::Result<Value, ApiError> {
     if !origin_valid(origin) {
         return Err(denied());
@@ -605,8 +615,17 @@ pub(super) async fn descriptor(
     // chat-widget.json and of each chat file, resolved for this agent. No chat_common, so server
     // behaviour such as the execution mode never reaches an anonymous visitor.
     let (widget, web_chat) = widget_files(&app, &id).await?;
-    // The page events this widget turns into suggestions (public by design: no secrets).
+    // The page events this widget turns into suggestions (public by design: no secrets). On the
+    // app's own pages the rules would watch the person's other chats and pages, so there they
+    // come only from agents an administrator owns (PERSONAL-REACH, docs/widget-triggers.md).
     let triggers = triggers_record(&app, &id).await?;
+    let rules = if is_app_origin(origin, &webagent_webapp::pages::public_origin())
+        && !administrator_owned(&app, &id).await?
+    {
+        json!([])
+    } else {
+        triggers["rules"].clone()
+    };
     // The owner's welcome and starter questions (public by design, like the trigger rules), only
     // while the agent's website widget is enabled: an agent without one never shows it here.
     let welcome = if config["config"]["enabled"] == true {
@@ -629,7 +648,7 @@ pub(super) async fn descriptor(
         "triggers": {
             "revision": triggers["revision"],
             "routing": triggers.get("routing").cloned().unwrap_or_else(|| json!("open_chat")),
-            "rules": triggers["rules"],
+            "rules": rules,
         },
         "widget": widget,
         "web_chat": web_chat,
@@ -2745,6 +2764,58 @@ mod tests {
             "Hi! I answer questions about orders."
         );
         assert_eq!(body["welcome"]["starters"][0], "Where is my order?");
+    }
+    /// PERSONAL-REACH: on the app's own pages page-trigger rules come only from agents an
+    /// administrator owns, since they would watch the person's other chats and pages there;
+    /// another owner's rules still reach that owner's own allowed sites.
+    #[tokio::test]
+    async fn trigger_rules_reach_the_apps_own_pages_only_from_administrators_agents() {
+        use crate::plus_tier_moved_tests::{add_tier, member, owned_agent};
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        add_tier(&app, "plus").await;
+        let bob = member(&app, "trigger-owner", "plus").await;
+        let bobs = owned_agent(&app, &bob).await;
+        let rule = json!({"id":"chat-text","event":"chat_text","template":"{{ text }}",
+            "fields":[{"name":"text","max_length":500}],"mode":"auto_run",
+            "match":{"on":"view","selector":"#chat-panel .bubble","seconds":0}});
+        for (who, agent) in [("admin", "shared_default"), (bob.as_str(), bobs.as_str())] {
+            let _ = config_put(
+                State(app.clone()),
+                Extension(json!({"_user_id":who})),
+                Path(agent.into()),
+                Json(json!({"expected_revision":0,"config":{"enabled":true,
+                    "allowed_origins":["https://shop.example"]}})),
+            )
+            .await
+            .unwrap();
+            triggers_put(
+                State(app.clone()),
+                Extension(json!({"_user_id":who})),
+                Path(agent.into()),
+                Json(json!({"expected_revision":0,"rules":[rule]})),
+            )
+            .await
+            .unwrap();
+        }
+        let rules = |agent: &str, origin: String| {
+            let (app, agent) = (app.clone(), agent.to_owned());
+            async move {
+                let mut args = HashMap::new();
+                args.insert("origin".to_owned(), origin);
+                let answered = descriptor(State(app), Path(agent), Query(args), HeaderMap::new())
+                    .await
+                    .unwrap();
+                let bytes = axum::body::to_bytes(answered.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                body["triggers"]["rules"].as_array().unwrap().len()
+            }
+        };
+        let own_pages = webagent_webapp::pages::public_origin();
+        assert_eq!(rules("shared_default", own_pages.clone()).await, 1);
+        assert_eq!(rules(&bobs, own_pages).await, 0);
+        assert_eq!(rules(&bobs, "https://shop.example".into()).await, 1);
     }
     /// One request with a sign-in cookie or a widget bearer; returns the status and JSON body.
     async fn trial_call(

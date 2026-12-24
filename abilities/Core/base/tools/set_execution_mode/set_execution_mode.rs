@@ -152,8 +152,7 @@ pub async fn execute(
         }
         if matches!(action, Action::SavePlan) {
             result["plan"] = json!("saved");
-            result["note"] =
-                json!("Saved the session plan without changing the execution mode.");
+            result["note"] = json!("Saved the session plan without changing the execution mode.");
         }
         if to_ask {
             result["note"] = json!(

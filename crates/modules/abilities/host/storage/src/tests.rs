@@ -21,15 +21,20 @@ async fn core_vault_submission_is_nonce_revision_and_user_bound() {
         .unwrap();
     store.put("module_state:core_ui:source",&json!({"revision":1,"state":{"request_id":request,"destination":"credential","credential_name":"example","credential_origin":"https://example.test","actor_id":"admin","expected_revision":0}})).await.unwrap();
     assert!(store
-        .core_save_credential("source", "other", &request, 0, &value)
+        .core_save_credential("source", "other", &request, 0, &value, "bob")
         .await
         .is_err());
     let output = store
-        .core_save_credential("source", "example", &request, 0, &value)
+        .core_save_credential("source", "example", &request, 0, &value, "bob")
         .await
         .unwrap();
     assert_eq!(output["revision"], 1);
     assert!(output.get("value").is_none());
+    // PERSONAL-REACH: the key records the owner of the agent whose form asked for it.
+    assert_eq!(
+        store.get("core_vault:example").await.unwrap().unwrap()["owner"],
+        "bob"
+    );
     // The spent form is cleared so its card disappears everywhere; the replayed receipt still answers retries.
     let ui = store
         .get("module_state:core_ui:source")
@@ -40,13 +45,13 @@ async fn core_vault_submission_is_nonce_revision_and_user_bound() {
     assert_eq!(ui["revision"], 2);
     assert_eq!(
         store
-            .core_save_credential("source", "example", &request, 0, &value)
+            .core_save_credential("source", "example", &request, 0, &value, "bob")
             .await
             .unwrap(),
         output
     );
     assert!(store
-        .core_save_credential("source", "example", &request, 0, "different")
+        .core_save_credential("source", "example", &request, 0, "different", "bob")
         .await
         .is_err());
     let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key='core_vault:example'")

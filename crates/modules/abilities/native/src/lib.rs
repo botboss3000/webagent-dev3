@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::future::Future;
 use std::pin::Pin;
 use tokio_util::sync::CancellationToken;
+pub use webagent_access::personal_reach::PersonalReach;
 use webagent_access::{authority::LiveAccess, Relationship, ToolDecision};
 use webagent_assets_contracts as assets;
 use webagent_chat::shared::SharedChatPolicy;
@@ -75,6 +76,31 @@ pub mod wiki_markdown;
 
 /// A boxed `Send` future borrowed from the host.
 pub type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// PERSONAL-REACH: what tools of session `sid`'s agent may reach of the actor's own things
+/// (`webagent_access::personal_reach`), and that agent's owner, which a tool records on what
+/// it saves for the actor so later calls can tell which owner's agents it came through.
+pub async fn personal_reach(host: &dyn NativeHost, sid: &str) -> Result<(PersonalReach, String)> {
+    let agent = host.session_agent_id(sid).await?;
+    let access = host.live_access(host.actor(), &agent).await?;
+    Ok((access.personal_reach(), access.agent_owner_id))
+}
+
+/// Whether `agent`'s owner is within `reach`: the actor's chats, webhooks and automation
+/// events that belong to `agent` are in reach exactly when this holds. An agent that does not
+/// exist is outside every reach but the whole one; a failed read is an error, so a busy
+/// database never hides what is in reach.
+pub async fn agent_owner_in_reach(
+    host: &dyn NativeHost,
+    reach: &PersonalReach,
+    agent: &str,
+) -> Result<bool> {
+    if reach.all() {
+        return Ok(true);
+    }
+    let owner = host.agent_owner(agent).await?;
+    Ok(reach.admits(owner.as_deref()))
+}
 
 /// The run position of one native tool call.
 #[derive(Clone, Copy, Debug)]
@@ -192,6 +218,9 @@ pub trait NativeHost: Sync {
     fn session_agent_id<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<String>>;
     /// `user`'s live access to `agent`.
     fn live_access<'a>(&'a self, user: &'a str, agent: &'a str) -> Pending<'a, Result<LiveAccess>>;
+    /// `agent`'s owner from the agent directory; `None` when there is no such agent. A read
+    /// that fails is an error, never an unknown owner.
+    fn agent_owner<'a>(&'a self, agent: &'a str) -> Pending<'a, Result<Option<String>>>;
     /// The models `agent` can use: its owner's partition and its roster.
     fn agent_model_catalog<'a>(&'a self, agent: &'a str) -> Pending<'a, Result<Catalog>>;
     /// Credential `reference` of a model connection, read only from `owner`'s own model

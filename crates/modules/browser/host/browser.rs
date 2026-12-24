@@ -10,6 +10,7 @@ use crate::store::StoreRootExt;
 use crate::*;
 use axum::{http::HeaderMap, Extension};
 use tokio_util::sync::CancellationToken;
+use webagent_access::personal_reach::PersonalReach;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
@@ -518,11 +519,19 @@ fn consent_key(agent: &str, site: &str) -> String {
     format!("{CONSENTS}{}", digest(&json!([agent, site])))
 }
 
-/// Whether `user` must agree to each site before `agent` acts in their browser (D3): yes
-/// unless they own or operate the agent. Unreadable access fails the call.
+/// Whether `user` must agree to each site before `agent` acts in their own browser (D3): yes
+/// unless they own the agent. An operator the owner appointed still agrees, since only the
+/// person can open their browser to a site. Unreadable access fails the call.
 async fn needs_consent(store: &Store, user: &str, agent: &str) -> Result<bool> {
     let access = store.live_access(user, agent).await?;
-    Ok(access.agent_owner_id != user && !access.agent_administrator)
+    Ok(access.agent_owner_id != user)
+}
+
+/// Whether `user` may change `agent`'s list of sites: its owner or an operator they appointed.
+/// Unreadable access fails the call.
+async fn may_edit_sites(store: &Store, user: &str, agent: &str) -> Result<bool> {
+    let access = store.live_access(user, agent).await?;
+    Ok(access.agent_owner_id == user || access.agent_administrator)
 }
 
 /// The entries of `sites` that `store`'s user agreed `agent` may use.
@@ -930,12 +939,9 @@ async fn server_authority(
         }
     }
     let origin = webagent_webapp::pages::public_origin();
-    // The app's own address follows the same rule: never signed in unless it is allowed.
-    let app_allowed = rules::server_sites(&origin)
-        .first()
-        .is_some_and(|app_host| {
-            rules::site_standing(app_host, &allow, &block) == rules::SiteStanding::Allowed
-        });
+    // On another owner's agent the app opens signed out at most, and a sign-in this chat saved
+    // earlier ends below.
+    let app_allowed = app_may_sign_in(host, sid, &origin, &allow, &block).await?;
     if app_allowed {
         if let Some(authority) = persona_authority(host, app, sid, run_id, args).await? {
             return Ok(authority);
@@ -1003,6 +1009,23 @@ async fn server_authority(
         "allowed_session_ids": [sid],
         "sites": {"allow": allow, "block": block},
     }))
+}
+
+/// Whether chat `sid`'s server browser may be signed in to the app at `origin`: the app's own
+/// address follows the site rule (allowed, not blocked), and PERSONAL-REACH: a browser signed
+/// in to the app reaches all the person's chats and agents, so only the person's own agents and
+/// the app's sign it in.
+pub(crate) async fn app_may_sign_in(
+    host: &tools::native_host::Host<'_>,
+    sid: &str,
+    origin: &str,
+    allow: &[String],
+    block: &[String],
+) -> Result<bool> {
+    let listed = rules::server_sites(origin).first().is_some_and(|app_host| {
+        rules::site_standing(app_host, allow, block) == rules::SiteStanding::Allowed
+    });
+    Ok(listed && tools::native::personal_reach(host, sid).await?.0.all())
 }
 
 /// The test-account browser's authority while its sign-in belongs to this run, is unexpired
@@ -1084,20 +1107,41 @@ async fn persona_authority(
     })))
 }
 
-/// A saved site sign-in's key in its user's store.
-fn site_key(origin: &str) -> String {
-    format!("{}{}", rules::SITE_PREFIX, digest(&json!(origin)))
+/// A saved site sign-in's id, its key in its user's store after [`rules::SITE_PREFIX`]. On
+/// another owner's agent (a limited reach) the id also names that owner, so what that owner's
+/// agents save and renew never replaces or reaches the sign-ins of the person's own agents and
+/// the app's agents, nor theirs it (PERSONAL-REACH).
+fn site_id(origin: &str, reach: &PersonalReach) -> String {
+    match reach {
+        PersonalReach::All => digest(&json!(origin)),
+        PersonalReach::Owner(owner) => digest(&json!([owner, origin])),
+    }
+}
+
+/// A saved site sign-in's key in its user's store (see [`site_id`]).
+fn site_key(origin: &str, reach: &PersonalReach) -> String {
+    format!("{}{}", rules::SITE_PREFIX, site_id(origin, reach))
 }
 
 /// The caller's vault entries `names`, as the worker types them: `{name: {value, origin}}`.
-/// With `origin`, only entries for that site; entries without a site are never typed.
-async fn vault_values(store: &Store, names: &[String], origin: Option<&str>) -> Result<Value> {
+/// With `origin`, only entries for that site; entries without a site are never typed, nor
+/// entries outside `reach` (PERSONAL-REACH).
+async fn vault_values(
+    store: &Store,
+    names: &[String],
+    origin: Option<&str>,
+    reach: &PersonalReach,
+) -> Result<Value> {
     let mut values = serde_json::Map::new();
     for name in names
         .iter()
         .filter(|name| webagent_native_tools::vault::valid_name(name))
     {
-        let Some(entry) = store.get(&format!("core_vault:{name}")).await? else {
+        let Some(entry) = store
+            .get(&format!("core_vault:{name}"))
+            .await?
+            .filter(|entry| reach.admits(entry["owner"].as_str()))
+        else {
             continue;
         };
         let (Some(value), Some(site)) = (entry["value"].as_str(), entry["origin"].as_str()) else {
@@ -1122,11 +1166,13 @@ pub(crate) async fn sites(
         .iter()
         .filter_map(|site| {
             let origin = site["origin"].as_str()?;
-            Some(
-                json!({"id":digest(&json!(origin)),"origin":origin,"saved_at":site["saved_at"],
+            // Sign-ins saved before ids were recorded are keyed by their site alone.
+            let own = digest(&json!(origin));
+            let id = site["id"].as_str().unwrap_or(&own);
+            Some(json!({"id":id,"origin":origin,"saved_at":site["saved_at"],
                 "last_used":site["last_used"],"status":site["status"],"vault":site["vault"],
-                "steps":site["steps"].as_array().map_or(0, Vec::len)}),
-            )
+                "other_owner":id != own,
+                "steps":site["steps"].as_array().map_or(0, Vec::len)}))
         })
         .collect();
     Ok(Json(json!({"sites":sites})))
@@ -1153,8 +1199,16 @@ pub(crate) async fn forget_site(
     Ok(Json(json!({"removed":true})))
 }
 
-/// Keep the sign-in the worker returned from an approved `save_login`, in the caller's store.
-async fn save_site(store: &Store, args: &Value, login: &Value) -> Result<Value> {
+/// Keep the sign-in the worker returned from an approved `save_login`, in the caller's store,
+/// under `reach`'s key with the owner of the agent that saved it (PERSONAL-REACH, see
+/// [`site_id`]). A saved sign-in outside `reach` is never replaced.
+async fn save_site(
+    store: &Store,
+    args: &Value,
+    login: &Value,
+    reach: &PersonalReach,
+    owner: &str,
+) -> Result<Value> {
     let origin = login["origin"].as_str().unwrap_or("");
     if args["origin"] != origin || rules::site_origin(origin).as_deref() != Some(origin) {
         return Ok(
@@ -1162,16 +1216,27 @@ async fn save_site(store: &Store, args: &Value, login: &Value) -> Result<Value> 
             "output":"The saved sign-in does not match the site asked for"}),
         );
     }
+    if store
+        .get(&site_key(origin, reach))
+        .await?
+        .is_some_and(|saved| !reach.admits(saved["owner"].as_str()))
+    {
+        return Ok(
+            json!({"status":"error","error_kind":"browser_invalid_request",
+            "output":"This agent can't save a sign-in for this site"}),
+        );
+    }
     let record = json!({"origin":origin,"cookies":login["cookies"],"steps":login["steps"],
         "login_url":login["login_url"],"vault":rules::step_vaults(&login["steps"]),
-        "saved_at":now(),"last_used":now(),"status":"signed_in"});
+        "saved_at":now(),"last_used":now(),"status":"signed_in","owner":owner,
+        "id":site_id(origin, reach)});
     if serde_json::to_vec(&record)?.len() > rules::SITE_MAX_BYTES {
         return Ok(
             json!({"status":"error","error_kind":"browser_invalid_request",
             "output":"This site's sign-in is too large to save"}),
         );
     }
-    store.put(&site_key(origin), &record).await?;
+    store.put(&site_key(origin, reach), &record).await?;
     Ok(Value::Null)
 }
 
@@ -1246,19 +1311,26 @@ async fn execute_server(
         Err(error) => return Err(error),
     };
     // Signed out, the caller's own vault values and saved sign-in go to the worker for this
-    // call only; the model never sees them.
+    // call only; the model never sees them. On another owner's agent only those saved
+    // through that owner's agents (PERSONAL-REACH).
     let store = app.store.for_user(host.actor()).await?;
+    let (reach, owner) = tools::native::personal_reach(&host, call.sid).await?;
     let mut trusted = authority.clone();
     let mut site = None;
     if authority["cookie"].is_null() {
         if let Some(vault) = args["vault"].as_str().filter(|_| name == "browser_input") {
-            trusted["secrets"] = vault_values(&store, &[vault.to_owned()], None).await?;
+            trusted["secrets"] = vault_values(&store, &[vault.to_owned()], None, &reach).await?;
         } else if name == "browser_read" && args["action"] == "navigate" {
             let origin = args["url"].as_str().and_then(rules::site_origin);
             if let Some(origin) = origin {
-                if let Some(record) = store.get(&site_key(&origin)).await? {
+                if let Some(record) = store
+                    .get(&site_key(&origin, &reach))
+                    .await?
+                    .filter(|record| reach.admits(record["owner"].as_str()))
+                {
                     let names = rules::step_vaults(&record["steps"]);
-                    trusted["secrets"] = vault_values(&store, &names, Some(&origin)).await?;
+                    trusted["secrets"] =
+                        vault_values(&store, &names, Some(&origin), &reach).await?;
                     trusted["site"] = json!({"origin":origin,"cookies":record["cookies"],
                         "steps":record["steps"],"login_url":record["login_url"]});
                     site = Some((origin, record));
@@ -1291,6 +1363,11 @@ async fn execute_server(
         },
     )
     .await?;
+    // Renewed cookies of a saved sign-in are for its record only: the model never sees them,
+    // whether or not they are written back below.
+    let renewed_cookies = output
+        .as_object_mut()
+        .and_then(|o| o.remove("site_cookies"));
     if let Some(fields) = output.as_object_mut() {
         fields.insert("test_sign_in".into(), test_sign_in);
         // `user_id` names the browser's owner; a test-account browser's page is signed in as
@@ -1299,19 +1376,25 @@ async fn execute_server(
             fields.insert("signed_in_as".into(), json!(account));
         }
     }
-    if let Some(login) = output.as_object_mut().and_then(|o| o.remove("site_login")) {
-        let refused = save_site(&store, args, &login).await?;
+    // A sign-in to save arrives as an object; on navigate the worker reports how a saved one
+    // went as text ("restored", "signed_in_again", "expired"), which only updates its record.
+    if output["site_login"].is_object() {
+        let login = output
+            .as_object_mut()
+            .and_then(|o| o.remove("site_login"))
+            .unwrap_or_default();
+        let refused = save_site(&store, args, &login, &reach, &owner).await?;
         if refused.is_null() {
             output["saved"] = json!(true);
         } else {
             output = refused;
         }
     }
+    // PERSONAL-REACH: renewed cookies go back only into the record they came from, under this
+    // reach's key, so a sign-in renewed through one owner's agent never reaches another
+    // owner's agents.
     if let Some((origin, mut record)) = site {
-        if let Some(cookies) = output
-            .as_object_mut()
-            .and_then(|o| o.remove("site_cookies"))
-        {
+        if let Some(cookies) = renewed_cookies {
             record["cookies"] = cookies;
         }
         record["status"] = match (output["site_login"].as_str(), output["error_kind"].as_str()) {
@@ -1321,7 +1404,7 @@ async fn execute_server(
             _ => record["status"].clone(),
         };
         record["last_used"] = json!(now());
-        store.put(&site_key(&origin), &record).await?;
+        store.put(&site_key(&origin, &reach), &record).await?;
     }
     let entry = |shot: &Value| {
         shot["artifact_id"]
@@ -1482,7 +1565,7 @@ async fn request_site(
         }
         rules::SiteStanding::Missing => {}
     }
-    if needs_consent(&store, &user, &agent).await? {
+    if !may_edit_sites(&store, &user, &agent).await? {
         return reply("owner_needed", format!("Only the agent's owner or an administrator can allow sites. Ask the user to have the owner add {site} under Browser Control, Allowed sites."));
     }
     let request_id = digest(&json!([call.sid, call.run_id, call.pending_id]));
@@ -1606,7 +1689,7 @@ pub(crate) async fn decide_site(
             json!({"allowed": true, "saved": added, "site": site})
         }
         "once" | "remember" => {
-            if needs_consent(&store, &actor, &agent).await? {
+            if !may_edit_sites(&store, &actor, &agent).await? {
                 return Err(ApiError(
                     StatusCode::FORBIDDEN,
                     "Only the agent's owner or an administrator can allow sites".into(),
@@ -1710,6 +1793,14 @@ pub(crate) async fn execute(
         .iter()
         .any(|d| d["online"] == true && d["outdated"] != true);
     let outdated = !online && devices.iter().any(|d| d["online"] == true);
+    // PERSONAL-REACH: on another owner's agent the person's devices and the tabs her other
+    // agents opened stay hers: status gives only its word, sites and next step, and the
+    // shared tab list and close are not offered (the extension cannot tell yet which agent
+    // opened a tab).
+    let whole = tools::native::personal_reach(&host, call.sid)
+        .await?
+        .0
+        .all();
     if name == "browser_extension_status" {
         let status = match (devices.is_empty(), online, outdated) {
             (true, _, _) => "not_linked",
@@ -1717,7 +1808,10 @@ pub(crate) async fn execute(
             (false, false, true) => "outdated",
             (false, false, false) => "offline",
         };
-        let mut output = json!({"status":status,"devices":devices,"sites":sites});
+        let mut output = json!({"status":status,"sites":sites});
+        if whole {
+            output["devices"] = json!(devices);
+        }
         if !refused.is_empty() {
             output["refused_sites"] = json!(refused);
             output["refused_reason"] = json!("The extension never acts on this app's own address, loopback, private-network or Tailscale hosts, or IP addresses, even when an operator lists them.");
@@ -1734,6 +1828,11 @@ pub(crate) async fn execute(
         }
         return Ok(json!({"status":"success","output":output}));
     }
+    if !whole && matches!(args["action"].as_str(), Some("tabs" | "close")) {
+        return Ok(
+            json!({"status":"denied","no_effect":true,"output":"Listing and closing the browser's agent tabs works only on the person's own agents and the app's; open a site's page with another action instead"}),
+        );
+    }
     if sites.is_empty() {
         return Ok(
             json!({"status":"denied","output":"No sites are allowed for this agent yet; an operator adds them in the Browser Extension ability settings"}),
@@ -1742,8 +1841,9 @@ pub(crate) async fn execute(
     if let Err(error) = rules::check_action(args, &sites, &blocked) {
         return Ok(json!({"status":"denied","output":error.to_string()}));
     }
-    // A member of someone else's agent agrees to each listed site first (D3); the extension
-    // checks the same agreed entries against the tab at every action.
+    // Everyone but the agent's owner agrees to each listed site first (D3), operators the
+    // owner appointed included; the extension checks the same agreed entries against the tab
+    // at every action.
     let agent = host.session_agent_id(call.sid).await?;
     let consent = if needs_consent(&app.store, &user, &agent).await? {
         let store = app.store.for_user(&user).await?;
@@ -1905,6 +2005,109 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    /// PERSONAL-REACH: on another owner's agent, saved keys that came through other owners'
+    /// agents are not used, and site sign-ins live under that owner's own key: they never
+    /// replace or reach the person's own, nor hers them, and her sign-ins page lists both.
+    #[tokio::test]
+    async fn saved_keys_and_sign_ins_stay_with_their_owners_agents() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let site = "https://example.com";
+        for (name, owner) in [
+            ("mine", json!("bob")),
+            ("theirs", json!("carol")),
+            ("older", Value::Null),
+        ] {
+            let entry = json!({"value":"v","origin":site,"owner":owner});
+            app.store
+                .put(&format!("core_vault:{name}"), &entry)
+                .await
+                .unwrap();
+        }
+        let names = ["mine", "theirs", "older"].map(str::to_owned);
+        let bob = PersonalReach::Owner("bob".to_owned());
+        let used = vault_values(&app.store, &names, None, &bob).await.unwrap();
+        assert_eq!(
+            used.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["mine"]
+        );
+        let used = vault_values(&app.store, &names, None, &PersonalReach::All)
+            .await
+            .unwrap();
+        assert_eq!(used.as_object().unwrap().len(), 3);
+        let user = app.store.current_user_id().to_owned();
+        let store = app.store.for_user(&user).await.unwrap();
+        let mine = json!({"origin":site,"owner":user,"cookies":["mine"],"id":site_id(site, &PersonalReach::All)});
+        store
+            .put(&site_key(site, &PersonalReach::All), &mine)
+            .await
+            .unwrap();
+        let login = json!({"origin":site,"cookies":["bobs"],"steps":[],"login_url":site});
+        let args = json!({"origin":site});
+        assert!(save_site(&store, &args, &login, &bob, "bob")
+            .await
+            .unwrap()
+            .is_null());
+        assert_ne!(site_key(site, &bob), site_key(site, &PersonalReach::All));
+        assert_eq!(
+            store
+                .get(&site_key(site, &PersonalReach::All))
+                .await
+                .unwrap()
+                .unwrap(),
+            mine
+        );
+        let saved = store.get(&site_key(site, &bob)).await.unwrap().unwrap();
+        assert_eq!(
+            (saved["owner"].as_str(), &saved["cookies"]),
+            (Some("bob"), &json!(["bobs"]))
+        );
+        let carol = PersonalReach::Owner("carol".to_owned());
+        assert!(store.get(&site_key(site, &carol)).await.unwrap().is_none());
+        // Her own agents' save replaces only her own sign-in.
+        let again = json!({"origin":site,"cookies":["again"],"steps":[],"login_url":site});
+        assert!(save_site(&store, &args, &again, &PersonalReach::All, &user)
+            .await
+            .unwrap()
+            .is_null());
+        let saved = store.get(&site_key(site, &bob)).await.unwrap().unwrap();
+        assert_eq!(saved["cookies"], json!(["bobs"]));
+        let Json(listed) = sites(State(app.clone()), Extension(json!({"_user_id":user})))
+            .await
+            .unwrap();
+        let mut rows: Vec<(String, bool)> = listed["sites"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["id"].as_str().unwrap().to_owned(),
+                    row["other_owner"] == true,
+                )
+            })
+            .collect();
+        rows.sort();
+        let mut expected = vec![
+            (site_id(site, &PersonalReach::All), false),
+            (site_id(site, &bob), true),
+        ];
+        expected.sort();
+        assert_eq!(rows, expected);
+        let Json(removed) = forget_site(
+            State(app.clone()),
+            Extension(json!({"_user_id":user})),
+            Path(site_id(site, &bob)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(removed["removed"], true);
+        assert!(store.get(&site_key(site, &bob)).await.unwrap().is_none());
+        assert!(store
+            .get(&site_key(site, &PersonalReach::All))
+            .await
+            .unwrap()
+            .is_some());
     }
 
     #[tokio::test]
@@ -2085,6 +2288,40 @@ mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(call(1, "DELETE", path, true).await.0, StatusCode::NOT_FOUND);
+        // An operator the owner appoints may change the agent's site list, but still agrees
+        // to each site before the agent acts in their own browser: the owner alone cannot
+        // switch that question off for them.
+        assert!(!may_edit_sites(&app.store, &member, "shared_default")
+            .await
+            .unwrap());
+        let revision = app
+            .store
+            .agent_membership(&member, "shared_default")
+            .await
+            .unwrap()
+            .unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        app.store
+            .assign_agent_membership(
+                "admin",
+                &member,
+                "shared_default",
+                crate::access::Relationship::Member,
+                true,
+                revision,
+            )
+            .await
+            .unwrap();
+        assert!(may_edit_sites(&app.store, &member, "shared_default")
+            .await
+            .unwrap());
+        assert!(needs_consent(&app.store, &member, "shared_default")
+            .await
+            .unwrap());
+        assert!(may_edit_sites(&app.store, "admin", "shared_default")
+            .await
+            .unwrap());
     }
 
     /// Restricted credentials never answer the Allow site panel.

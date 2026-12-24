@@ -1,5 +1,5 @@
 //! promote_spawn: turn a sub agent session into a reusable agent.
-use super::{agent_authority, in_scope, Args};
+use super::{agent_authority, in_scope, reach, Args};
 use crate::{Call, NativeHost};
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -29,6 +29,13 @@ pub(super) async fn run(
         .as_deref()
         .ok_or_else(|| anyhow!("Sub agent session required"))?;
     require_child(host, sid, child).await?;
+    // The new agent would belong to the person (PERSONAL-REACH).
+    if !reach(host, sid).await?.all() {
+        return Err(anyhow!(
+            "invalid_arguments: promote_spawn works only on the person's own agents and the \
+             app's agents"
+        ));
+    }
     let name = q
         .name
         .filter(|v| !v.trim().is_empty() && v.len() <= 200)

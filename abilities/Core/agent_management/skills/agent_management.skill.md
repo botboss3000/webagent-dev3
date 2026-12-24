@@ -23,6 +23,10 @@ recipient agent's own configured capabilities; they never grant this session
 other abilities. Messaging needs an approved route or exact owner approval, and
 every new session needs exact owner approval, even in Auto mode.
 
+On an agent another owner runs, these tools reach only that owner's agents and the
+user's chats with them; promote_spawn, agent creation and listing all of the user's
+chats need the user's own agent or one an administrator owns.
+
 Agents: use list_my_agents/get_agent before updates and provide the current
 owning API revision. create_agent uses safe platform defaults; models and
 permissions remain separate. One call changes only its named ability or tool.

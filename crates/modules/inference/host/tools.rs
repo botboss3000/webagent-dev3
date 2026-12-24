@@ -112,6 +112,22 @@ pub async fn execute(
         "app" | "user" => layer.clone(),
         _ => return Ok(json!({"status": "error", "output": "layer must be app, agent or user"})),
     };
+    // PERSONAL-REACH: on another owner's agent only that owner's agents; the person's own
+    // settings and the app's need the person's own agent or the app's.
+    let host = crate::tools::native_host::Host(app);
+    let in_reach = match page.strip_prefix("agent:") {
+        Some(target) => {
+            crate::tools::native::orchestration::agent_in_reach(&host, sid, target).await?
+        }
+        None => crate::tools::native::personal_reach(&host, sid)
+            .await?
+            .0
+            .all(),
+    };
+    if !in_reach {
+        return Ok(json!({"status": "error", "no_effect": true, "output":
+            "That layer is not available on this agent: on another owner's agent only that owner's agents' settings"}));
+    }
     body["page"] = json!(page);
     let answer = match name {
         "find_setting" => {

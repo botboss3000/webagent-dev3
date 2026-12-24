@@ -191,14 +191,25 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
         }
 
         let agent = a.agent_id.unwrap_or_else(|| source_agent.into());
-        // Access first, so the sharing text below speaks only of agents the user can use.
+        // Access first, so the sharing text below speaks only of agents the user can use;
+        // another owner's agent starts chats only with agents of that owner (PERSONAL-REACH).
         if !app
             .store
             .live_access(app.store.current_user_id(), &agent)
             .await?
             .admitted()
+            || !tools::native::orchestration::agent_in_reach(
+                &tools::native_host::Host(app),
+                source,
+                &agent,
+            )
+            .await?
         {
-            bail!("Agent unavailable");
+            return Err(webagent_access::PublicRefusal(
+                "That agent is unavailable here; list_delegatable_agents shows the agents this chat can \
+                 start chats with.",
+            )
+            .into());
         }
         let policy = shared_chat::policy(&app.store, &agent).await?;
         if policy.shareable || policy.admin_view || policy.admin_join {
@@ -689,7 +700,11 @@ async fn revalidate_inner(app: &App, sid: &str) -> Result<()> {
                     b["target_agent_id"].as_str().unwrap_or(""),
                 )
                 .await?;
-            if json!(a.revision) != b["target_access_revision"] {
+            if json!(a.revision) != b["target_access_revision"]
+                || !source_access
+                    .personal_reach()
+                    .admits(Some(&a.agent_owner_id))
+            {
                 return Err(authority_changed("Recipient access changed"));
             }
             if let Some(k) = e["messaging_route"]["key"].as_str() {
@@ -931,6 +946,48 @@ async fn record_deferral(app: &App, parent: &str, step: &str, took: std::time::D
 /// How long one conversation's notice delivery may take in a dispatcher pass.
 const NOTICE_DELIVERY_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The notices that may go into the active chat `session` (PERSONAL-REACH): a chat started
+/// from another owner's agent before the reach rule still runs, and its reports go back only
+/// while its agent's owner is within the receiving chat's reach; the others are dropped.
+/// Notices of other kinds (actions, builds) belong to the receiving chat itself.
+async fn notices_in_reach(app: &App, session: &Value, notices: Vec<Value>) -> Result<Vec<Value>> {
+    let agent = session["agent_id"].as_str().unwrap_or("shared_default");
+    let reach = app
+        .store
+        .live_access(app.store.current_user_id(), agent)
+        .await?
+        .personal_reach();
+    if reach.all() {
+        return Ok(notices);
+    }
+    let mut kept = Vec::new();
+    for notice in notices {
+        // A report of another chat carries its id; the chat's agent decides (a notice that
+        // names no agent is read from the chat, and one whose agent is unknown is dropped).
+        let Some(child_sid) = notice["child_session_id"].as_str() else {
+            kept.push(notice);
+            continue;
+        };
+        let child = match notice["child_agent_id"].as_str() {
+            Some(agent) => Some(agent.to_owned()),
+            None => app
+                .store
+                .get(&key("session", child_sid))
+                .await?
+                .and_then(|s| s["agent_id"].as_str().map(str::to_owned)),
+        };
+        let owner = match child {
+            Some(agent) => tools::native_host::agent_owner(app, &agent).await?,
+            None => None,
+        };
+        if owner.is_some() && reach.admits(owner.as_deref()) {
+            kept.push(notice);
+        } else if let Some(key) = notice["key"].as_str() {
+            app.store.delete(key).await?;
+        }
+    }
+    Ok(kept)
+}
 /// Deliver one conversation's staged notices as one steer message (see [`deliver_notices`]).
 async fn deliver_conversation(
     app: &App,
@@ -939,7 +996,6 @@ async fn deliver_conversation(
     stage: &Stage,
 ) -> Result<()> {
     let parent = parent.to_owned();
-    let keys: Vec<&str> = notices.iter().filter_map(|n| n["key"].as_str()).collect();
     let session = stage
         .run(
             "read session",
@@ -948,11 +1004,22 @@ async fn deliver_conversation(
         )
         .await?;
     let Some(session) = session.filter(|s| s["status"] == "active") else {
-        for k in &keys {
+        for k in notices.iter().filter_map(|n| n["key"].as_str()) {
             app.store.delete(k).await?;
         }
         return Ok(());
     };
+    let notices = stage
+        .run(
+            "check reach",
+            &parent,
+            notices_in_reach(app, &session, notices),
+        )
+        .await?;
+    if notices.is_empty() {
+        return Ok(());
+    }
+    let keys: Vec<&str> = notices.iter().filter_map(|n| n["key"].as_str()).collect();
     let mut target = app.clone();
     target.store = stage
         .run(

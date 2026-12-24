@@ -5,6 +5,7 @@
 //! in the plugin's `plugin.json`, and it runs as the chatting user with that user's
 //! permissions.
 use crate::store::StoreRootExt;
+use crate::tools::native::orchestration;
 use crate::{ability_controls, digest, modules, now, shared_chat, tools, App};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Map, Value};
@@ -291,10 +292,18 @@ impl Host<'_> {
                     .await
                     .map_err(|error| format!("{error:#}"))?;
                 }
+                self.within_reach(&request.name, &request.params, &request.body)
+                    .await
+                    .map_err(|error| format!("{error:#}"))?;
                 let path =
                     requests::path(template, &request.params).map_err(|error| error.to_string())?;
                 let body = object(request.body)?;
-                tools::core_agent_management::request(self.call.app, method, path, body).await
+                let answer =
+                    tools::core_agent_management::request(self.call.app, method, path, body).await;
+                match answer {
+                    Ok(list) if request.name == "agents.list" => self.agents_in_reach(list).await,
+                    answer => answer,
+                }
             }
             Kind::Skills(action) => self.skills(action, &request.params, &request.body).await,
             Kind::Settings => ability_controls(self.call.app, self.call.sid)
@@ -306,6 +315,56 @@ impl Host<'_> {
             Kind::TestLogin => Ok(self.test_login(&request.body).await),
         };
         result.map_err(|error| format!("{error:#}"))
+    }
+
+    /// PERSONAL-REACH: a route request reaches the person's agents and sessions only within
+    /// this agent's reach (`orchestration::reach`). An agent a request names must have its
+    /// owner in reach; what else the route needs is [`route_need`], which fails closed.
+    async fn within_reach(&self, name: &str, params: &Value, body: &Value) -> Result<()> {
+        let host = tools::native_host::Host(self.call.app);
+        let sid = self.call.sid;
+        let mut named = false;
+        for agent in [&params["agent_id"], &body["agent_id"]] {
+            if let Some(agent) = agent.as_str() {
+                if !orchestration::agent_in_reach(&host, sid, agent).await? {
+                    bail!("invalid_arguments: Agent unavailable");
+                }
+                named = true;
+            }
+        }
+        match route_need(name, named) {
+            RouteNeed::Checked => Ok(()),
+            RouteNeed::Session => {
+                let target = params["session_id"].as_str().unwrap_or("");
+                orchestration::session_in_reach(&host, sid, target).await
+            }
+            RouteNeed::Whole if orchestration::reach(&host, sid).await?.all() => Ok(()),
+            RouteNeed::Whole => {
+                bail!(
+                    "invalid_arguments: {name} works only on the person's own agents and the \
+                     app's agents"
+                )
+            }
+        }
+    }
+
+    /// The agents of an `agents.list` answer whose owners are within this agent's reach.
+    async fn agents_in_reach(&self, mut list: Value) -> Result<Value> {
+        let host = tools::native_host::Host(self.call.app);
+        let sid = self.call.sid;
+        let reach = orchestration::reach(&host, sid).await?;
+        if reach.all() {
+            return Ok(list);
+        }
+        let mut kept = Vec::new();
+        for agent in list["agents"].as_array().cloned().unwrap_or_default() {
+            let id = agent["id"].as_str().unwrap_or("");
+            if tools::native::agent_owner_in_reach(&host, &reach, id).await? {
+                kept.push(agent);
+            }
+        }
+        list["agents"] = Value::Array(kept);
+        Ok(list)
     }
 
     /// Whether the caller holds administrator authority in this session.
@@ -435,19 +494,23 @@ impl Host<'_> {
         let store = self.call.app.store.for_user(self.actor).await?;
         let credential = match &provider.credential {
             Some(credential) => {
+                // PERSONAL-REACH: on another owner's agent only a key saved through that
+                // owner's agents.
+                let (reach, _) = tools::native::personal_reach(
+                    &tools::native_host::Host(self.call.app),
+                    self.call.sid,
+                )
+                .await?;
+                let name = provider_key_name(&credential.name, &reach);
                 let record = store
-                    .get(&format!("core_vault:{}", credential.name))
+                    .get(&format!("core_vault:{name}"))
                     .await?
+                    .filter(|record| reach.admits(record["owner"].as_str()))
                     .unwrap_or(Value::Null);
                 let key = record["value"]
                     .as_str()
                     .filter(|key| !key.is_empty())
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "credential_missing: no {} credential is saved",
-                            credential.name
-                        )
-                    })?;
+                    .ok_or_else(|| anyhow!("credential_missing: no {name} credential is saved"))?;
                 Some((credential, format!("{}{key}", credential.prefix)))
             }
             None => None,
@@ -506,7 +569,13 @@ impl Host<'_> {
         }
         let app = self.call.app;
         if app.store.agent_authority(self.actor, agent).await?["can_manage"] != true {
-            return Err(anyhow!("Agent administration required"));
+            return Err(anyhow!("invalid_arguments: Agent administration required"));
+        }
+        // PERSONAL-REACH: only agents whose owner is within this agent's reach.
+        if !orchestration::agent_in_reach(&tools::native_host::Host(app), self.call.sid, agent)
+            .await?
+        {
+            return Err(anyhow!("invalid_arguments: Agent administration required"));
         }
         let store = app
             .store
@@ -559,6 +628,8 @@ impl Host<'_> {
             .as_str()
             .filter(|value| requests::valid_uuid(value))
             .ok_or_else(|| anyhow!("Invalid session"))?;
+        // PERSONAL-REACH: a watched session's agent must be within this agent's reach.
+        orchestration::session_in_reach(&tools::native_host::Host(app), sid, target).await?;
         let prompt = body["prompt"]
             .as_str()
             .filter(|prompt| !prompt.trim().is_empty() && prompt.len() <= MAX_WATCH_PROMPT)
@@ -605,10 +676,115 @@ fn object(body: Value) -> Result<Value, String> {
     }
 }
 
+/// What a route request needs of the calling agent's reach (PERSONAL-REACH).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RouteNeed {
+    /// Nothing more: an agent it names is already in reach, or the route is checked before
+    /// (`in_scope` for session changes) or filtered after (`agents_in_reach` for agents.list).
+    Checked,
+    /// The session it names must be in reach.
+    Session,
+    /// The whole reach: the person's own agent or an administrator's.
+    Whole,
+}
+
+/// The reach route `name` needs; `named` is whether it named an agent (already found in
+/// reach). Creating an agent the person would own, listing or creating the person's sessions,
+/// and every route this list does not know, need the whole reach.
+fn route_need(name: &str, named: bool) -> RouteNeed {
+    match name {
+        "agents.create" | "sessions.list" | "sessions.create" => RouteNeed::Whole,
+        "sessions.read" => RouteNeed::Session,
+        "agents.list" | "sessions.update" | "sessions.archive" | "sessions.unarchive" => {
+            RouteNeed::Checked
+        }
+        _ if named => RouteNeed::Checked,
+        _ => RouteNeed::Whole,
+    }
+}
+
+/// The vault name a provider key is read under. On another owner's agent (a limited reach) it
+/// carries a short digest of that owner, so each owner's agents use their own key and the
+/// person's own key under the plain name stays theirs (PERSONAL-REACH).
+fn provider_key_name(name: &str, reach: &tools::native::PersonalReach) -> String {
+    match reach {
+        tools::native::PersonalReach::All => name.to_owned(),
+        tools::native::PersonalReach::Owner(owner) => {
+            format!("{name}-{}", &digest(&json!(["provider_key", owner]))[..8])
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+    #[test]
+    fn provider_keys_are_named_per_owner_on_other_owners_agents() {
+        use crate::tools::native::PersonalReach;
+        assert_eq!(
+            super::provider_key_name("tavily_api_key", &PersonalReach::All),
+            "tavily_api_key"
+        );
+        let bob = super::provider_key_name("tavily_api_key", &PersonalReach::Owner("bob".into()));
+        let carol =
+            super::provider_key_name("tavily_api_key", &PersonalReach::Owner("carol".into()));
+        assert!(bob.starts_with("tavily_api_key-") && bob.len() == "tavily_api_key-".len() + 8);
+        assert_ne!(bob, carol);
+        assert!(bob
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')));
+    }
     use super::*;
+
+    /// PERSONAL-REACH: every offered route either names its agent (checked against the reach)
+    /// or is one route_need knows; anything else, a new route included, needs the whole reach.
+    #[test]
+    fn routes_fail_closed_to_the_whole_reach() {
+        for name in ["agents.create", "sessions.list", "sessions.create"] {
+            assert_eq!(route_need(name, true), RouteNeed::Whole, "{name}");
+        }
+        assert_eq!(route_need("sessions.read", false), RouteNeed::Session);
+        for name in [
+            "agents.list",
+            "sessions.update",
+            "sessions.archive",
+            "sessions.unarchive",
+        ] {
+            assert_eq!(route_need(name, false), RouteNeed::Checked, "{name}");
+        }
+        assert_eq!(
+            route_need("agents.identity.update", true),
+            RouteNeed::Checked
+        );
+        for name in [
+            "agents.identity.update",
+            "agents.new_route",
+            "sessions.export",
+            "x",
+        ] {
+            assert_eq!(route_need(name, false), RouteNeed::Whole, "{name}");
+        }
+        // Every offered route without an agent in its path is one route_need knows by name, so
+        // a new route has to be placed there on purpose.
+        let known = [
+            "agents.create",
+            "sessions.list",
+            "sessions.create",
+            "sessions.read",
+            "agents.list",
+            "sessions.update",
+            "sessions.archive",
+            "sessions.unarchive",
+        ];
+        for (name, kind) in requests::OFFERED {
+            if let Kind::Route(_, template) = kind {
+                assert!(
+                    template.contains("{agent_id}") || known.contains(&name),
+                    "{name} {template}"
+                );
+            }
+        }
+    }
 
     #[tokio::test]
     async fn host_requests_must_be_declared_and_run_as_the_caller() {

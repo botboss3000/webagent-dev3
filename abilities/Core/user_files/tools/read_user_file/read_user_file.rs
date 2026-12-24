@@ -4,6 +4,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use webagent_abilities::user_files::{metadata, Repository};
+use webagent_access::personal_reach::PersonalReach;
 use webagent_host_core::StoreCore;
 
 #[derive(Deserialize)]
@@ -13,12 +14,16 @@ pub(super) struct Read {
     offset: Option<usize>,
     limit: Option<usize>,
 }
-pub(super) async fn run(args: &Value, repo: &Repository<'_, StoreCore>) -> Result<Value> {
+pub(super) async fn run(
+    args: &Value,
+    repo: &Repository<'_, StoreCore>,
+    reach: &PersonalReach,
+) -> Result<Value> {
     let q: Read = serde_json::from_value(args.clone())?;
     let file = repo
-        .read(&q.name)
+        .read(&q.name, reach)
         .await?
-        .ok_or_else(|| anyhow!("User file not found"))?;
+        .ok_or_else(|| super::not_found(reach))?;
     let bytes = STANDARD.decode(file["data"].as_str().unwrap_or(""))?;
     let start = q.offset.unwrap_or(0).min(bytes.len());
     let limit = q.limit.unwrap_or(16384);

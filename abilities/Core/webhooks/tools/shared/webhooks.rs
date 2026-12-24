@@ -89,6 +89,10 @@ pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = 
     webagent_abilities::argument_type!("list_webhooks", Args),
     webagent_abilities::argument_type!("register_webhook", Args),
 ];
+/// The agent that registered a stored webhook record (kept when it is revoked).
+pub(super) fn agent_of(record: &Value) -> &str {
+    record["artifact"]["agent_id"].as_str().unwrap_or_default()
+}
 pub(super) fn public(record: &Value) -> Value {
     json!({"webhook_id":record["id"],"revision":record["revision"],"name":record["artifact"]["name"],"expires_at":record["artifact"]["expires_at"],"active":record["artifact"]["deleted"]!=true&&record["artifact"]["expires_at"].as_u64().unwrap_or(0)>now(),"setup_url":format!("/api/v3/core/webhooks/{}/setup",record["id"].as_str().unwrap_or(""))})
 }
@@ -117,8 +121,10 @@ pub async fn execute(
         ));
     }
     let q: Args = serde_json::from_value(args.clone())?;
+    // PERSONAL-REACH: on another owner's agent only webhooks registered by that owner's agents.
+    let (reach, _) = crate::personal_reach(host, call.sid).await?;
     let output = match name {
-        "list_webhooks" => list_webhooks::list(host).await?,
+        "list_webhooks" => list_webhooks::list(host, &reach).await?,
         "register_webhook" => register_webhook::register(host, call, &run, args, &q).await?,
         "delete_webhook" | "get_webhook_log" => {
             let id = q
@@ -129,9 +135,13 @@ pub async fn execute(
             let record = store
                 .get(&format!("core_webhook:{id}"))
                 .await?
-                .ok_or_else(|| anyhow!("Webhook not found"))?;
+                .ok_or_else(|| anyhow!("invalid_arguments: Webhook not found"))?;
+            let agent = agent_of(&record);
+            if !crate::agent_owner_in_reach(host, &reach, agent).await? {
+                return Err(anyhow!("invalid_arguments: Webhook not found"));
+            }
             if name == "delete_webhook" {
-                delete_webhook::delete(host, call, &run, id, &q).await?
+                delete_webhook::delete(host, call, &run, id, agent, &q).await?
             } else {
                 get_webhook_log::log(host, id, &record, &q).await?
             }

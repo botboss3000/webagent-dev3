@@ -27,6 +27,7 @@ export function buildBrowserSites({ request }) {
         card.append(node('strong', '', site.origin),
           node('p', 'ac-hint', (states[site.status] || 'Saved') + ' · ' + steps),
           node('p', 'ac-hint', 'Saved ' + when(site.saved_at) + ' · last used ' + when(site.last_used)));
+        if (site.other_owner) card.append(node('p', 'ac-hint', 'Saved through another owner\'s agent; only agents of that owner use it.'));
         if (site.vault?.length) card.append(node('p', 'ac-hint', 'Vault entries: ' + site.vault.join(', ')));
         const remove = node('button', 'ac-btn ac-btn-sm', 'Remove sign-in'); remove.type = 'button';
         remove.onclick = async event => {

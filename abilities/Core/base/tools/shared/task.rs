@@ -15,10 +15,7 @@ mod ask_user_form;
 /// Argument types of this family's tools, checked against their tool.json by the crate test.
 pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[
     webagent_abilities::argument_type!("action_ledger_read", action_ledger_read::LedgerArgs),
-    webagent_abilities::argument_type!(
-        "ask_user_form",
-        ask_user_form::ComponentArgs
-    ),
+    webagent_abilities::argument_type!("ask_user_form", ask_user_form::ComponentArgs),
 ];
 
 pub use ask_user_form::answer_text;
@@ -237,8 +234,7 @@ async fn work(
             action_ledger_read::run(host, sid, rid, pending_id, name, &generation, args).await
         }
         "ask_user_form" => {
-            ask_user_form::run(host, call, sid, rid, pending_id, name, &generation, args)
-                .await
+            ask_user_form::run(host, call, sid, rid, pending_id, name, &generation, args).await
         }
         _ => bail!("Unknown Base task tool"),
     }

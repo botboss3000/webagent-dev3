@@ -76,6 +76,7 @@ pub async fn save(
             &body.request_id,
             body.expected_revision,
             &body.value,
+            &access.agent_owner_id,
         )
         .await
         .map_err(|_| {

@@ -131,9 +131,15 @@ mod tests {
             scan(concat!("-----BEGIN ", "OPENSSH PRIVATE KEY-----")),
             vec![1]
         );
-        assert_eq!(scan(concat!("password = \"", "hunter2hunter2", "\"")), vec![1]);
+        assert_eq!(
+            scan(concat!("password = \"", "hunter2hunter2", "\"")),
+            vec![1]
+        );
         assert_eq!(scan("password = \"short\""), Vec::<usize>::new());
-        assert_eq!(scan(concat!("https://user", ":secret123@example.com/x")), vec![1]);
+        assert_eq!(
+            scan(concat!("https://user", ":secret123@example.com/x")),
+            vec![1]
+        );
         assert_eq!(scan("https://example.com/a:b@c"), Vec::<usize>::new());
     }
 

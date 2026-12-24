@@ -1,0 +1,385 @@
+//! PERSONAL-REACH through the real host (`docs/security-spec.md` DATA-14): Alice chats on Bob's
+//! agent and reaches only what came through Bob's agents; on her own agent and the app's she
+//! reaches all of hers.
+use crate::access::capabilities::Exposure;
+use crate::access::{Permission, Relationship};
+use crate::plus_tier_moved_tests::{add_tier, member, owned_agent};
+use crate::runtime_tests::fixture;
+use crate::store::session::FollowupQueueStoreExt;
+use crate::store::StoreRootExt;
+use crate::tools::native::{Call, NativeHost, PersonalReach};
+use crate::tools::native_host::Host;
+use crate::App;
+use crate::State;
+use anyhow::Result;
+use axum::Json;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use tokio_util::sync::CancellationToken;
+use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, CapabilityStore};
+
+const WEBHOOK_TOOLS: [&str; 4] = [
+    "register_webhook",
+    "list_webhooks",
+    "get_webhook_log",
+    "delete_webhook",
+];
+/// An agent id that is well formed but not in the directory.
+const GONE: &str = "agent-00000000000000000000000000000000";
+
+/// Alice, Bob, and an agent each of Alice, Bob and Carol; all on Plus, none an administrator.
+struct People {
+    alice: String,
+    bob: String,
+    own: String,
+    bobs: String,
+    carols: String,
+}
+
+async fn people(app: &App) -> People {
+    add_tier(app, "plus").await;
+    let alice = member(app, "reach-alice", "plus").await;
+    let bob = member(app, "reach-bob", "plus").await;
+    let carol = member(app, "reach-carol", "plus").await;
+    app.store
+        .set_agent_membership(&alice, "shared_default", Relationship::Member, 0)
+        .await
+        .unwrap();
+    People {
+        own: owned_agent(app, &alice).await,
+        bobs: owned_agent(app, &bob).await,
+        carols: owned_agent(app, &carol).await,
+        alice,
+        bob,
+    }
+}
+
+/// `app` acting for `user`, as one of their requests does.
+async fn as_user(app: &App, user: &str) -> App {
+    let mut view = app.clone();
+    view.store = app.store.for_user(user).await.unwrap();
+    view.chat_actor = Some(user.to_owned());
+    view.chat_access = None;
+    view
+}
+
+/// A new chat of `view`'s person with `agent`.
+async fn chat_with(view: &App, agent: &str) -> String {
+    let Json(created) = crate::api::chat_sessions::create_session(
+        State(view.clone()),
+        Json(json!({"client_request_id": crate::uuid(), "title": "Reach", "agent_id": agent})),
+    )
+    .await
+    .unwrap();
+    created["id"].as_str().unwrap().to_owned()
+}
+
+/// Whether `agent`'s owner is within `reach`, read through `view`'s host.
+async fn in_reach(view: &App, reach: &PersonalReach, agent: &str) -> bool {
+    crate::tools::native::agent_owner_in_reach(&Host(view), reach, agent)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_reach_follows_the_owner_of_each_chats_agent() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    let view = as_user(&app, &p.alice).await;
+    let host = Host(&view);
+    for (agent, expected) in [
+        ("shared_default", PersonalReach::All),
+        (p.own.as_str(), PersonalReach::All),
+        (p.bobs.as_str(), PersonalReach::Owner(p.bob.clone())),
+    ] {
+        let sid = chat_with(&view, agent).await;
+        let (reach, _) = crate::tools::native::personal_reach(&host, &sid)
+            .await
+            .unwrap();
+        assert_eq!(reach, expected, "{agent}");
+    }
+    // On Bob's agent only Bob's agents are in reach; an agent that is not there has no owner
+    // and is in no reach but the whole one.
+    let on_bobs = PersonalReach::Owner(p.bob.clone());
+    assert!(in_reach(&view, &on_bobs, &p.bobs).await);
+    for other in [
+        p.own.as_str(),
+        p.carols.as_str(),
+        "shared_default",
+        GONE,
+        "not an agent",
+    ] {
+        assert!(!in_reach(&view, &on_bobs, other).await, "{other}");
+    }
+    assert!(in_reach(&view, &PersonalReach::All, GONE).await);
+    assert_eq!(
+        host.agent_owner(&p.bobs).await.unwrap(),
+        Some(p.bob.clone())
+    );
+    assert_eq!(host.agent_owner(GONE).await.unwrap(), None);
+}
+
+/// Whether chat `sid`'s server browser signs in to the app at a test address.
+async fn signs_in(host: &Host<'_>, sid: &str, allow: &[&str], block: &[&str]) -> bool {
+    let list = |sites: &[&str]| sites.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    crate::browser::app_may_sign_in(
+        host,
+        sid,
+        "https://app.example.test",
+        &list(allow),
+        &list(block),
+    )
+    .await
+    .unwrap()
+}
+
+/// A browser signed in to the app reaches all the person's chats and agents, so the server
+/// browser signs in only on the person's own agents and the app's, and only where the app's
+/// address is an allowed site that is not blocked.
+#[tokio::test]
+async fn only_the_persons_own_agents_and_the_apps_sign_the_browser_in_to_the_app() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    let view = as_user(&app, &p.alice).await;
+    let host = Host(&view);
+    let site = ["app.example.test"];
+    for (agent, expected) in [
+        ("shared_default", true),
+        (p.own.as_str(), true),
+        (p.bobs.as_str(), false),
+    ] {
+        let sid = chat_with(&view, agent).await;
+        assert_eq!(signs_in(&host, &sid, &site, &[]).await, expected, "{agent}");
+        assert!(!signs_in(&host, &sid, &[], &[]).await, "{agent}");
+        assert!(!signs_in(&host, &sid, &site, &site).await, "{agent}");
+    }
+}
+
+/// Turns Webhooks on at every level of `agent` and lets its tools run without asking, as its
+/// owner can on the Abilities page.
+async fn allow_webhooks(app: &App, agent: &str) {
+    let mut levels = app.store.capability_levels(agent).await.unwrap();
+    for id in ["operator", "member", "visitor"] {
+        let mut level = levels.levels[id].clone();
+        level
+            .ability_exposure
+            .insert("webhooks".into(), Exposure::Loaded);
+        for tool in WEBHOOK_TOOLS {
+            level.tool_permissions.insert(tool.into(), Permission::Auto);
+        }
+        levels = app
+            .store
+            .save_capability_level(agent, level, levels.revision)
+            .await
+            .unwrap();
+    }
+    let grants = app.store.agent_ability_permissions(agent).await.unwrap();
+    let mut permissions: BTreeMap<String, Permission> =
+        serde_json::from_value(grants["ability_permissions"].clone()).unwrap();
+    permissions.insert("webhooks".into(), Permission::Auto);
+    app.store
+        .set_agent_ability_permissions(agent, grants["revision"].as_u64().unwrap(), permissions)
+        .await
+        .unwrap();
+}
+
+/// Runs webhook tool `name` in chat `sid` of `view`'s person as an approved, running call.
+async fn webhook_tool(
+    view: &App,
+    sid: &str,
+    agent: &str,
+    name: &str,
+    args: Value,
+) -> Result<Value> {
+    for (key, value) in [
+        (
+            format!("session_ability_state:{sid}"),
+            json!({"revision":1,"active":["base","webhooks"],"suppressed":[]}),
+        ),
+        (
+            format!("session_mode:{sid}"),
+            json!({"execution_mode":"ask","revision":1}),
+        ),
+    ] {
+        view.store.put(&key, &value).await.unwrap();
+    }
+    let (rid, pending) = (crate::uuid(), crate::uuid());
+    let run = json!({"id":rid,"session_id":sid,"agent_id":agent,"status":"running",
+        "generation":"fixture","loaded_abilities":["webhooks"],
+        "pending":{"id":pending,"name":name,"state":"executing","arguments":args,
+            "human_approved":true}});
+    view.store.put(&format!("run:{rid}"), &run).await.unwrap();
+    crate::tools::native::webhooks::execute(
+        &Host(view),
+        Call {
+            sid,
+            run_id: &rid,
+            generation: "fixture",
+            pending_id: &pending,
+        },
+        name,
+        &args,
+        CancellationToken::new(),
+    )
+    .await
+}
+
+/// The ids of the webhooks `list_webhooks` shows in chat `sid`, sorted.
+async fn listed(view: &App, sid: &str, agent: &str) -> Vec<String> {
+    let listed = webhook_tool(view, sid, agent, "list_webhooks", json!({}))
+        .await
+        .unwrap();
+    let mut ids: Vec<String> = listed["output"]["webhooks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|webhook| webhook["webhook_id"].as_str().unwrap().to_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// A webhook registered on Bob's agent is listed, read and revoked there; one registered on
+/// Carol's agent stays hidden there; Alice's own agent sees both.
+#[tokio::test]
+async fn webhooks_stay_with_the_owner_whose_agent_registered_them() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    for agent in [&p.own, &p.bobs, &p.carols] {
+        allow_webhooks(&app, agent).await;
+    }
+    let view = as_user(&app, &p.alice).await;
+    let on_bobs = chat_with(&view, &p.bobs).await;
+    let on_carols = chat_with(&view, &p.carols).await;
+    let on_own = chat_with(&view, &p.own).await;
+    let mut ids = Vec::new();
+    for (sid, agent) in [(&on_bobs, &p.bobs), (&on_carols, &p.carols)] {
+        let made = webhook_tool(
+            &view,
+            sid,
+            agent,
+            "register_webhook",
+            json!({"name":"Inbox"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(made["status"], "success", "{made}");
+        ids.push(made["output"]["webhook_id"].as_str().unwrap().to_owned());
+    }
+    let (bobs_hook, carols_hook) = (ids[0].clone(), ids[1].clone());
+    assert_eq!(listed(&view, &on_bobs, &p.bobs).await, [bobs_hook.clone()]);
+    ids.sort();
+    assert_eq!(listed(&view, &on_own, &p.own).await, ids);
+    let log = webhook_tool(
+        &view,
+        &on_bobs,
+        &p.bobs,
+        "get_webhook_log",
+        json!({"webhook_id": bobs_hook}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(log["status"], "success", "{log}");
+    for (name, args) in [
+        ("get_webhook_log", json!({"webhook_id": carols_hook})),
+        (
+            "delete_webhook",
+            json!({"webhook_id": carols_hook, "expected_revision": 1}),
+        ),
+    ] {
+        let hidden = webhook_tool(&view, &on_bobs, &p.bobs, name, args)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            hidden.to_string(),
+            "invalid_arguments: Webhook not found",
+            "{name}"
+        );
+    }
+    let revoked = webhook_tool(
+        &view,
+        &on_bobs,
+        &p.bobs,
+        "delete_webhook",
+        json!({"webhook_id": bobs_hook, "expected_revision": 1}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(revoked["output"]["revoked"], true, "{revoked}");
+    // The revoked webhook keeps its agent, so Bob's agent still lists it, as inactive.
+    assert_eq!(listed(&view, &on_bobs, &p.bobs).await, [bobs_hook]);
+    assert_eq!(listed(&view, &on_own, &p.own).await, ids);
+}
+
+/// A chat that Bob's agent started on Alice's own agent before the reach rule no longer
+/// reports into her chat with Bob's agent; the report is dropped. A report from a chat on
+/// Bob's agents is still for that chat (delivered, or staged for a later pass).
+#[tokio::test]
+async fn started_chats_report_back_only_within_the_receiving_chats_reach() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    let view = as_user(&app, &p.alice).await;
+    let on_bobs = chat_with(&view, &p.bobs).await;
+    let staged = |event: &str| format!("background_notice:{on_bobs}:{event}");
+    for (child_agent, event, title) in [
+        (&p.own, "own", "From her own agent"),
+        (&p.bobs, "bobs", "From Bob's agent"),
+    ] {
+        let key = staged(event);
+        view.store
+            .put(
+                &key,
+                &json!({"key":key,"event_key":event,"session_id":on_bobs,"source":"session",
+                    "child_session_id":crate::uuid(),"child_title":title,
+                    "child_agent_id":child_agent,"spawn":false,"status":"completed",
+                    "run_id":crate::uuid(),"reply":"Done.","attachments":[],
+                    "created_at":crate::now()}),
+            )
+            .await
+            .unwrap();
+    }
+    crate::session_messaging::deliver_notices(&view)
+        .await
+        .unwrap();
+    let queue = view.store.followup_queue(&on_bobs).await.unwrap();
+    let queued = queue.to_string();
+    assert!(view.store.get(&staged("own")).await.unwrap().is_none());
+    assert!(!queued.contains("From her own agent"), "{queued}");
+    assert!(
+        view.store.get(&staged("bobs")).await.unwrap().is_some()
+            || queued.contains("From Bob's agent"),
+        "{queued}"
+    );
+}
+
+/// Replacing a token on the abilities page keeps the owner it was first saved through, so the
+/// grants that owner's agent holds keep working; a token first saved there has no owner.
+#[tokio::test]
+async fn a_token_replaced_on_the_page_keeps_its_first_owner() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    let store = app.store.for_user(&p.alice).await.unwrap();
+    store
+        .put(
+            "core_vault:github",
+            &json!({"name":"github","revision":1,"origin":"https://github.com","value":"old","owner":p.bob}),
+        )
+        .await
+        .unwrap();
+    let save = |name: &str, value: &str| {
+        crate::api::git_hosts::save_token(
+            State(app.clone()),
+            axum::Extension(json!({"_user_id":p.alice})),
+            axum::extract::Path(name.to_owned()),
+            Json(serde_json::from_value(json!({"value":value})).unwrap()),
+        )
+    };
+    save("github", "new").await.unwrap();
+    let kept = store.get("core_vault:github").await.unwrap().unwrap();
+    assert_eq!(
+        (kept["owner"].as_str(), kept["value"].as_str()),
+        (Some(p.bob.as_str()), Some("new"))
+    );
+    save("github_work", "first").await.unwrap();
+    assert!(store.get("core_vault:github_work").await.unwrap().unwrap()["owner"].is_null());
+}

@@ -27,6 +27,20 @@ use webagent_native_tools::{Call, NativeHost, Pending};
 
 pub(crate) struct Host<'a>(pub(crate) &'a App);
 
+/// `agent`'s owner from the agent directory (PERSONAL-REACH): `None` for an agent id that is
+/// malformed or not there; a failed read is an error.
+pub(crate) async fn agent_owner(app: &App, agent: &str) -> Result<Option<String>> {
+    if !webagent_access::valid_agent_id(agent) {
+        return Ok(None);
+    }
+    Ok(
+        sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+            .bind(agent)
+            .fetch_optional(&app.store.app_pool)
+            .await?,
+    )
+}
+
 impl NativeHost for Host<'_> {
     fn store(&self) -> &StoreCore {
         &self.0.store
@@ -244,6 +258,9 @@ impl NativeHost for Host<'_> {
     }
     fn live_access<'a>(&'a self, user: &'a str, agent: &'a str) -> Pending<'a, Result<LiveAccess>> {
         Box::pin(self.0.store.live_access(user, agent))
+    }
+    fn agent_owner<'a>(&'a self, agent: &'a str) -> Pending<'a, Result<Option<String>>> {
+        Box::pin(agent_owner(self.0, agent))
     }
     fn agent_model_catalog<'a>(&'a self, agent: &'a str) -> Pending<'a, Result<Catalog>> {
         Box::pin(self.0.store.agent_model_catalog(agent))

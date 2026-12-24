@@ -1,10 +1,11 @@
 //! attach_file: attaches a saved file to the current session.
 use super::{Call, NativeHost};
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 use webagent_abilities::user_files::Repository;
+use webagent_access::personal_reach::PersonalReach;
 use webagent_host_core::StoreCore;
 
 #[derive(Deserialize)]
@@ -22,13 +23,14 @@ pub(super) async fn run(
     call: Call<'_>,
     args: &Value,
     repo: &Repository<'_, StoreCore>,
+    reach: &PersonalReach,
 ) -> Result<Value> {
     let sid = call.sid;
     let q: Attach = serde_json::from_value(args.clone())?;
     let file = repo
-        .read(&q.name)
+        .read(&q.name, reach)
         .await?
-        .ok_or_else(|| anyhow!("User file not found"))?;
+        .ok_or_else(|| super::not_found(reach))?;
     let id = stable_uuid(&format!("{sid}:{}:{}", call.run_id, call.pending_id));
     let info = host
         .upload(

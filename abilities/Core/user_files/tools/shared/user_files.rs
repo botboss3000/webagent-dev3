@@ -19,6 +19,20 @@ pub const TOOLS: &[&str] = &[
     "read_user_file",
     "attach_file",
 ];
+/// The answer for a file that cannot be read: on another owner's agent (PERSONAL-REACH) the
+/// same plain text whether no file has that name or one was saved through other agents. The
+/// `invalid_arguments:` start makes the engine pass it on as a refusal with no effect.
+fn not_found(reach: &webagent_access::personal_reach::PersonalReach) -> anyhow::Error {
+    if reach.all() {
+        anyhow!("invalid_arguments: User file not found")
+    } else {
+        anyhow!(
+            "invalid_arguments: No file of that name is available to this agent; files saved \
+             while chatting with other agents stay with them. Save one here with save_file, \
+             under a name this agent can use."
+        )
+    }
+}
 #[path = "../attach_file/attach_file.rs"]
 mod attach_file;
 #[path = "../list_user_files/list_user_files.rs"]
@@ -54,11 +68,14 @@ pub async fn execute(
     }
     let user = host.user_store(actor).await?;
     let repo = Repository::new(&user.pool, &user);
+    // PERSONAL-REACH: on another owner's agent only files saved through that owner's agents;
+    // a saved file records the owner of the agent that saved it.
+    let (reach, owner) = crate::personal_reach(host, call.sid).await?;
     let output = match name {
-        "save_file" => save_file::run(host, call, &run, args, &repo).await?,
-        "list_user_files" => list_user_files::run(args, &repo).await?,
-        "read_user_file" => read_user_file::run(args, &repo).await?,
-        "attach_file" => attach_file::run(host, call, args, &repo).await?,
+        "save_file" => save_file::run(host, call, &run, args, &repo, &reach, &owner).await?,
+        "list_user_files" => list_user_files::run(args, &repo, &reach).await?,
+        "read_user_file" => read_user_file::run(args, &repo, &reach).await?,
+        "attach_file" => attach_file::run(host, call, args, &repo, &reach).await?,
         _ => return Err(anyhow!("Unknown User Files tool")),
     };
     Ok(json!({"status":"success","output":output}))

@@ -966,6 +966,9 @@ async fn execute_body(
     if let Some(reply) = action_problem(name, args) {
         return Ok(reply);
     }
+    if let Some(reply) = key_outside_reach(host, call.sid, name, args).await? {
+        return Ok(reply);
+    }
     match name {
         "cf_account" => account_tool(host, args).await,
         "cf_pages_read" => pages_read_tool(host, args).await,
@@ -1685,8 +1688,68 @@ fn credential_refusal(kind: &str, name: &str, detail: &str) -> Value {
             rules::CREDENTIAL_ORIGIN
         ),
         "credential": name,
-        "next": "request_credential"
+        "next": "request_credential",
+        // Answered before any request to Cloudflare.
+        "no_effect": true
     })
+}
+
+/// The vault entry a `credential` argument names, or the default one.
+fn credential_name(requested: Option<&str>) -> String {
+    requested
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(rules::DEFAULT_CREDENTIAL)
+        .to_owned()
+}
+
+/// PERSONAL-REACH: on another owner's agent only keys saved through that owner's agents work.
+/// Every key this family reads is the one `credential` names (or the default) or `vault_key`,
+/// both taken from the call's top-level arguments, so one check here covers every tool but
+/// `cf_embed_snippet`, which edits sandbox files and reads no key. A key that is missing and
+/// one saved through other agents get the same answer.
+async fn key_outside_reach(
+    host: &dyn NativeHost,
+    sid: &str,
+    name: &str,
+    args: &Value,
+) -> Result<Option<Value>> {
+    if name == "cf_embed_snippet" {
+        return Ok(None);
+    }
+    let (reach, _) = webagent_native_tools::personal_reach(host, sid).await?;
+    if reach.all() {
+        return Ok(None);
+    }
+    let token = credential_name(args["credential"].as_str());
+    let value = args["vault_key"].as_str().map(str::to_owned);
+    for (key, is_token) in [(Some(token), true), (value, false)] {
+        let Some(key) = key.filter(|key| webagent_native_tools::vault::valid_name(key)) else {
+            continue;
+        };
+        let usable = host
+            .store()
+            .get(&format!("core_vault:{key}"))
+            .await?
+            .is_some_and(|entry| reach.admits(entry["owner"].as_str()));
+        if usable {
+            continue;
+        }
+        let detail = format!(
+            "No credential named \"{key}\" is available to this agent. If request_credential \
+             refuses that name, request the key under another name and pass that name."
+        );
+        return Ok(Some(if is_token {
+            credential_refusal("credential_missing", &key, &detail)
+        } else {
+            json!({"status": "error", "error_kind": "credential_missing", "no_effect": true,
+                "output": format!(
+                "{detail} Ask the user to save it with request_credential in this chat, under a \
+                 name this agent can use."
+            )})
+        }));
+    }
+    Ok(None)
 }
 
 /// The caller's credential, resolved only in an owner-private conversation.
@@ -1694,11 +1757,7 @@ async fn credential(
     host: &dyn NativeHost,
     requested: Option<&str>,
 ) -> Result<std::result::Result<Credential, Value>> {
-    let name = requested
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .unwrap_or(rules::DEFAULT_CREDENTIAL)
-        .to_owned();
+    let name = credential_name(requested);
     if !webagent_native_tools::vault::valid_name(&name) {
         bail!("credential must be 1 to 64 letters, digits, \"_\" or \"-\"");
     }
