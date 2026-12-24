@@ -703,7 +703,7 @@ export async function renderAbilities(host, send, options) {
     + '.v3-abilities-page .ab-page{padding:0;margin:0}';
   page.append(style);
   // The hero's chips: abilities on, the level being edited, and read-only access.
-  const levelName = levelId === 'operator' ? '' : (selectedLevel?.name || levelId);
+  const levelName = levelId === 'operator' ? '' : (data.capability_levels?.levels?.[levelId]?.name || levelId);
   paintHeroStats = () => hero.setStats([{ text: abilities.filter(ability => ability.visibility !== 'off').length + ' of ' + count(abilities.length, 'ability', 'abilities') + ' on', tone: 'accent' },
     count(groups.size, 'group'),
     slots.length ? count(slots.length, 'prompt slot') : null,
@@ -731,8 +731,13 @@ export async function renderAbilities(host, send, options) {
     draft.onChange(showChanges);
     showChanges();
     const ladder = data.capability_levels || {};
-    if (ladder.order?.length) shelf.setLevel({ levels: ladder.order.map(id => ({ id, name: ladder.levels?.[id]?.name || id })), value: levelId,
-      label: 'Capability level to configure', onChange: id => rerender({ levelId: id, administratorNotice: '' }).catch(error => { status.textContent = error.message; }) });
+    const showLevel = () => ladder.order?.length && shelf.setLevel({ levels: ladder.order.map(id => ({ id, name: ladder.levels?.[id]?.name || id })), value: levelId,
+      label: 'Capability level to configure', onChange: id => rerender({ levelId: id, administratorNotice: '' }).catch(error => {
+        // The page still edits the old level, so the picker says so.
+        status.textContent = error.message;
+        showLevel();
+      }) });
+    showLevel();
   }
   window.lucide?.createIcons({ nodes: [...page.querySelectorAll('[data-lucide]:not(.lucide)')] });
   register.present();

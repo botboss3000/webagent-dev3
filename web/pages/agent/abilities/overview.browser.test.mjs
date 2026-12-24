@@ -38,7 +38,7 @@ const data = () => ({
   agent_id:'a',
   revision,
   permissions:{revision:1,ability_permissions:{},tool_permissions:{}},
-  capability_levels:{revision:levelsRevision,order:['operator'],levels:{operator:clone(operatorLevel)}},
+  capability_levels:{revision:levelsRevision,order:['operator','visitor'],levels:{operator:clone(operatorLevel),visitor:{id:'visitor',name:'Visitor'}}},
   // The server resolves each ability's mode from the saved level.
   abilities:abilityRows().map(row => ({...row, visibility: operatorLevel.ability_exposure?.[row.id] || row.visibility})),
 });
@@ -92,7 +92,7 @@ const request = async (url, method = 'GET', body) => {
     if (body.expected_revision !== levelsRevision) { const error = Error('revision changed'); error.status = 409; throw error; }
     levelsRevision += 1;
     operatorLevel = clone(body.level);
-    return {capability_levels:{revision:levelsRevision,order:['operator'],levels:{operator:clone(operatorLevel)}}};
+    return {capability_levels:{revision:levelsRevision,order:['operator','visitor'],levels:{operator:clone(operatorLevel),visitor:{id:'visitor',name:'Visitor'}}}};
   }
   throw new Error('Unexpected ' + method + ' ' + url);
 };
@@ -176,6 +176,13 @@ test('a save repaints only the chart, not the abilities page', async () => {
     await page.waitForFunction(() => document.querySelector('.save-shelf-count')?.hidden === true);
     assert.equal(await page.evaluate(() => performance.timeOrigin), baseline.origin, 'browser page must not reload');
     assert.equal(await page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').checked), false);
+    // Another level draws that level: the hero, the hint and a change all name it.
+    await page.locator('.save-shelf-level select').selectOption('visitor');
+    await page.waitForFunction(() => /Editing level: Visitor/.test(document.querySelector('.v3-abilities-page').textContent));
+    await page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').click());
+    await count.waitFor();
+    await count.click();
+    assert.match(await page.locator('.save-shelf-list').textContent(), /^Visitor: /);
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
