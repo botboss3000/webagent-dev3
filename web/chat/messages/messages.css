@@ -122,11 +122,12 @@ body.light-mode .bubble-md .md-table > table:not(:where([data-theme-mode="dark"]
 .bubble-md .md-table:focus-visible { outline: 2px solid var(--accent, var(--brand)); outline-offset: -2px; }
 /* The agent's welcome and starter questions in an empty chat (messages/welcome.js): agent-styled,
    gone once the transcript has a row or shows a status line. */
-.chat-welcome { margin: 24px var(--bubble-pad) 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md, 12px); background: var(--bg-elev); color: var(--fg-1); }
+.chat-welcome { margin: calc(var(--chat-messages-pad-top, 0px) + 24px) var(--bubble-pad) 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md, 12px); background: var(--bg-elev); color: var(--fg-1); }
 #chat-messages:has([data-public-id]) .chat-welcome, #chat-messages[data-transcript="status"] .chat-welcome { display: none; }
-/* While the welcome shows (empty chat) the transcript below it drops its full height, so the end the
+/* While the welcome shows (empty chat) the transcript below it drops its full height and the top spacer (transcript-anchor.js), so the end the
    chat scrolls to is the welcome itself and not a blank area under it (#603). */
 #chat-messages:not(:has([data-public-id])):not([data-transcript="status"]) > .chat-welcome ~ .chat-messages-inner { min-height: 0; }
+#chat-messages:not(:has([data-public-id])):not([data-transcript="status"]) > .chat-welcome ~ .chat-messages-inner::before { height: 0; }
 .chat-welcome-text { margin: 0; white-space: pre-line; overflow-wrap: anywhere; font-size: calc(14px * var(--font-scale, 1)); line-height: 1.45;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
 .chat-welcome-text.chat-welcome-open { display: block; -webkit-line-clamp: none; line-clamp: none; }

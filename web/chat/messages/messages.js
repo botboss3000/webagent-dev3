@@ -56,6 +56,8 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
   // follows the composer's height (the anchor's setBottomGap, after the scroll mounts).
   const sizePx = (key) => (typeof spec[key] === 'number' && spec[key] >= 0 ? spec[key] : null);
   list.style.paddingTop = sizePx('padding_top_px') === null ? '' : `${sizePx('padding_top_px')}px`;
+  // The welcome sits above the list, outside its padding: it reads the same room (#603).
+  host.style.setProperty('--chat-messages-pad-top', list.style.paddingTop);
   // Messages fade out over the top and bottom edges of the scroll, fixed to the edges as they
   // scroll, so text dissolves under the header and composer instead of being cut. 0 is no fade.
   const fade = (key) => (typeof spec[key] === 'number' && spec[key] > 0 ? spec[key] : 0);

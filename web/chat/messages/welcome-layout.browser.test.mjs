@@ -1,7 +1,8 @@
 // Browser fixture (#603): in a new empty chat the welcome must be visible at the top. It mounts the
 // real welcome.js inside the real transcript layout (chat.css + messages.css), scrolls to the end as
 // the chat does, and checks the welcome's top edge is inside the message area at phone and desktop
-// sizes, with a short and a long text. A chat with messages keeps its full-height transcript.
+// sizes, with a short and a long text. The inner keeps the top spacer and padding the live chat
+// sets (transcript-anchor.js), which hid the welcome after the first fix. A chat with messages keeps its full-height transcript.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +15,7 @@ const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..
 const PAGE = `<!doctype html><meta charset="utf-8">
 <link rel="stylesheet" href="/web/chat/chat.css"><link rel="stylesheet" href="/web/chat/messages/messages.css">
 <style>html,body{margin:0;height:100%}#surface{position:relative;height:100%}</style>
-<body><div id="surface"><div id="chat-messages" class="chat-messages"><div class="chat-messages-inner"></div></div></div>
+<body><div id="surface"><div id="chat-messages" class="chat-messages" style="--chat-messages-pad-top:72px;--bubble-pad:12px"><div class="chat-messages-inner" style="--v3-anchor-top:561px;padding:72px 0 74px"></div></div></div>
 <script type="module">
 import { mountWelcome } from '/web/chat/messages/welcome.js';
 window.mountWelcome = mountWelcome;
@@ -59,7 +60,7 @@ test('the welcome is visible at the top of a new empty chat at phone and desktop
           return { listTop: box.top, listBottom: box.bottom, top: card.top, starterBottom: starter.bottom };
         }, text);
         const where = `${width}x${height}, ${text.length} characters`;
-        assert.ok(seen.top >= seen.listTop, `${where}: welcome top ${seen.top} above the message area ${seen.listTop}`);
+        assert.ok(seen.top >= seen.listTop + 72, `${where}: welcome top ${seen.top} above the message area ${seen.listTop} plus the header room 72`);
         assert.ok(seen.starterBottom <= seen.listBottom, `${where}: a starter is below the message area`);
         await page.close();
       }
