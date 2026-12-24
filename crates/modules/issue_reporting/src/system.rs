@@ -26,8 +26,6 @@ const FLUSH_SECONDS: u64 = 300;
 const FLUSH_LIMIT: usize = 50;
 /// Temporary errors of one provider in one clock hour before they are filed.
 pub const TEMPORARY_PER_HOUR: u32 = 20;
-/// Warning lines of one call site in one UTC day before it is filed (errors file at once).
-pub const WARNINGS_PER_DAY: u32 = 20;
 /// Log targets the log counter leaves out: the intake itself, and the HTTP error line whose
 /// request is filed by route instead ([`report_http_500`]).
 const UNCOUNTED_TARGETS: [&str; 2] = ["webagent_issue_reporting", "webagent_host_core::error"];
@@ -66,13 +64,15 @@ pub struct Report {
     pub cause: String,
     pub meta: Value,
     pub owner: Owner,
+    /// When a new entry opens: at once, or on repeat ([`crate::Open`]).
+    pub open: crate::Open,
+    /// Tells apart sightings that share a key (a log error's line); empty for most reports.
+    pub sighting: String,
 }
 
 static QUEUE: Mutex<VecDeque<(Report, usize)>> = Mutex::new(VecDeque::new());
 /// Temporary provider errors per provider: the clock hour and its count.
 static TEMPORARY: Mutex<BTreeMap<String, (u64, u32)>> = Mutex::new(BTreeMap::new());
-/// Warning lines per call site: the UTC day and its count.
-static WARNINGS: Mutex<BTreeMap<String, (u64, u32)>> = Mutex::new(BTreeMap::new());
 
 /// What the request being answered noted: its error type and who made it.
 #[derive(Default)]
@@ -177,7 +177,10 @@ pub fn report(found: Report) {
 fn report_count(found: Report, count: usize) {
     let mut queue = QUEUE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, seen)) = queue.iter_mut().find(|(queued, _)| {
-        queued.place == found.place && queued.cause == found.cause && queued.owner == found.owner
+        queued.place == found.place
+            && queued.cause == found.cause
+            && queued.sighting == found.sighting
+            && queued.owner == found.owner
     }) {
         *seen = seen.saturating_add(count);
     } else if queue.len() < QUEUE_LIMIT {
@@ -208,6 +211,8 @@ pub fn report_failed_run(phase: &str, error: &str, run_id: &str, owner: Owner) {
         cause: error.to_owned(),
         meta: json!({"run_id": run_id}),
         owner,
+        open: crate::Open::AtOnce,
+        sighting: String::new(),
     });
 }
 
@@ -239,6 +244,8 @@ pub fn report_provider(provider: &str, kind: &str, run_id: &str, now: u64, owner
         cause: String::new(),
         meta: json!({"run_id": run_id}),
         owner,
+        open: crate::Open::AtOnce,
+        sighting: String::new(),
     });
 }
 
@@ -272,6 +279,8 @@ pub fn report_http_500(method: &str, route: &str, error_type: &str, owner: Optio
         cause: error_type.to_owned(),
         meta: json!({}),
         owner,
+        open: crate::Open::AtOnce,
+        sighting: String::new(),
     });
 }
 
@@ -286,6 +295,8 @@ pub fn report_uncertain_action(tool: &str, action_id: &str, owner: Owner) {
         cause: String::new(),
         meta: json!({"action_id": action_id}),
         owner,
+        open: crate::Open::AtOnce,
+        sighting: String::new(),
     });
 }
 
@@ -300,29 +311,66 @@ pub fn report_host(place: &str, cause: &str) {
         cause: cause.to_owned(),
         meta: json!({}),
         owner: Owner::System,
+        open: crate::Open::AtOnce,
+        sighting: String::new(),
     });
 }
 
-/// The key of an error or warning log line: level and code location, never its text (which
-/// can carry user content). None for other levels and uncounted targets.
-fn log_place(
-    level: tracing::Level,
-    target: &str,
-    file: Option<&str>,
-    line: Option<u32>,
-) -> Option<String> {
-    if level > tracing::Level::WARN
+/// The start of an error log line's key: level and file, never its text (which can carry user
+/// content) or line (which moves between releases). None for other levels and uncounted targets.
+fn log_place(level: tracing::Level, target: &str, file: Option<&str>) -> Option<String> {
+    if level != tracing::Level::ERROR
         || UNCOUNTED_TARGETS
             .iter()
             .any(|skip| target == *skip || target.starts_with(&format!("{skip}::")))
     {
         return None;
     }
-    Some(format!(
-        "log {level} at {}:{}",
-        file.unwrap_or(target),
-        line.unwrap_or(0)
-    ))
+    Some(format!("log {level} in {}", file.unwrap_or(target)))
+}
+
+/// The key of an error log event: its file and the names of its fields, which the code fixes
+/// and a release moving the line does not change. The message is formatted text that can hold
+/// values, so neither it nor any field value is read.
+fn log_key(place: String, fields: &tracing::field::FieldSet) -> String {
+    let mut names: Vec<&str> = fields
+        .iter()
+        .map(|field| field.name())
+        .filter(|name| *name != "message")
+        .collect();
+    names.sort_unstable();
+    if names.is_empty() {
+        format!("{place} (no fields)")
+    } else {
+        format!("{place} ({})", names.join(", "))
+    }
+}
+
+/// The commit the live checkout is at (`V3_CHECKOUT_ROOT`, else `/code`), for an entry's
+/// reader to find a logged line; empty when it cannot be read.
+fn checkout_commit() -> String {
+    let root = PathBuf::from(std::env::var("V3_CHECKOUT_ROOT").unwrap_or_else(|_| "/code".into()));
+    let git = root.join(".git");
+    let Ok(head) = std::fs::read_to_string(git.join("HEAD")) else {
+        return String::new();
+    };
+    let head = head.trim();
+    let Some(reference) = head.strip_prefix("ref: ") else {
+        return head.chars().take(40).collect();
+    };
+    if let Ok(commit) = std::fs::read_to_string(git.join(reference)) {
+        return commit.trim().chars().take(40).collect();
+    }
+    std::fs::read_to_string(git.join("packed-refs"))
+        .unwrap_or_default()
+        .lines()
+        .find_map(|line| {
+            line.split_once(' ')
+                .filter(|(_, name)| *name == reference)
+                .map(|(sha, _)| sha)
+        })
+        .map(|commit| commit.chars().take(40).collect())
+        .unwrap_or_default()
 }
 
 /// Whose work the current task does: the request's noted owner, else a [`with_owner`] mark.
@@ -337,41 +385,36 @@ fn current_owner() -> Option<Owner> {
     WORK.try_with(|work| work.borrow().clone()).ok().flatten()
 }
 
-/// Counts error and warning log lines that pass the process's log filter, for the owner of
-/// the work that logged them; lines of unmarked work are not counted.
+/// Counts error log lines that pass the process's log filter, for the owner of the work that
+/// logged them; lines of unmarked work are not counted.
 pub struct LogCounter;
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for LogCounter {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
         let meta = event.metadata();
-        let Some(place) = log_place(*meta.level(), meta.target(), meta.file(), meta.line()) else {
+        let Some(place) = log_place(*meta.level(), meta.target(), meta.file()) else {
             return;
         };
         let Some(owner) = current_owner() else {
             return;
         };
-        // An error files at once; a warning call site only past its daily limit, at low priority.
-        let priority = if *meta.level() == tracing::Level::ERROR {
-            "normal"
-        } else {
-            let day = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_secs() / 86_400);
-            let mut counts = WARNINGS.lock().unwrap_or_else(PoisonError::into_inner);
-            if !over_limit(&mut counts, &place, day, WARNINGS_PER_DAY) {
-                return;
-            }
-            "low"
-        };
+        // Only errors, and only on their second sighting within seven days (the intake rules in
+        // docs/issue-reporting.md): a one-off retried error is not filed, a warning never is.
+        // The key is the file and the event's field names (`log_key`); the line tells apart
+        // two errors of one file within a release, as their sightings, and goes with the
+        // occurrence so a reader finds the source line.
+        let line = meta.line().unwrap_or(0);
         report(Report {
             source: "the app's log",
             feature: "Logs",
             kind: "bug",
-            priority,
-            place,
+            priority: "normal",
+            place: log_key(place, meta.fields()),
             cause: String::new(),
-            meta: json!({"target": meta.target()}),
+            meta: json!({"target": meta.target(), "file": meta.file(), "line": line}),
             owner,
+            open: crate::Open::ON_REPEAT,
+            sighting: line.to_string(),
         });
     }
 }
@@ -421,7 +464,20 @@ async fn flush(root: &std::path::Path, consent: &Consent) {
             continue;
         }
         filed += 1;
-        let evidence = format!("Seen {count} time(s) in {} minutes", FLUSH_SECONDS / 60);
+        let mut evidence = format!("Seen {count} time(s) in {} minutes", FLUSH_SECONDS / 60);
+        let mut meta = found.meta.clone();
+        if let (Some(file), Some(line)) = (meta["file"].as_str(), meta["line"].as_u64()) {
+            // No message text is stored; the commit and line lead to the source line itself.
+            let commit = checkout_commit();
+            if !commit.is_empty() {
+                evidence = format!(
+                    "{evidence}. Source line: git show {commit}:{file}, line {line} (if it \
+                     does not fit, the release was committed after {commit}: use the next \
+                     commit that changed {file})"
+                );
+                meta["commit"] = json!(commit);
+            }
+        }
         let detected = Detected {
             source: found.source,
             feature: found.feature,
@@ -430,8 +486,9 @@ async fn flush(root: &std::path::Path, consent: &Consent) {
             place: &found.place,
             cause: &found.cause,
             evidence: &evidence,
-            meta: &found.meta,
-            at_once: true,
+            meta: &meta,
+            open: found.open,
+            sighting: &found.sighting,
         };
         // Bookkeeping: a failed filing is dropped, never retried or logged. The account is
         // never passed on: every filing is the system's.
@@ -552,20 +609,17 @@ mod tests {
     fn log_lines_are_keyed_by_level_and_place() {
         use tracing::Level;
         assert_eq!(
-            log_place(
-                Level::ERROR,
-                "webagent_engine::run",
-                Some("src/run.rs"),
-                Some(7)
-            )
-            .unwrap(),
-            "log ERROR at src/run.rs:7"
+            log_place(Level::ERROR, "webagent_engine::run", Some("src/run.rs")).unwrap(),
+            "log ERROR in src/run.rs"
         );
-        assert!(log_place(Level::WARN, "x", None, None).is_some());
-        assert!(log_place(Level::INFO, "x", None, None).is_none());
-        assert!(log_place(Level::ERROR, "webagent_issue_reporting", None, None).is_none());
-        assert!(log_place(Level::ERROR, "webagent_host_core::error", None, None).is_none());
-        assert!(log_place(Level::ERROR, "webagent_host_core::errors", None, None).is_some());
+        assert!(
+            log_place(Level::WARN, "x", None).is_none(),
+            "a warning is never filed"
+        );
+        assert!(log_place(Level::INFO, "x", None).is_none());
+        assert!(log_place(Level::ERROR, "webagent_issue_reporting", None).is_none());
+        assert!(log_place(Level::ERROR, "webagent_host_core::error", None).is_none());
+        assert!(log_place(Level::ERROR, "webagent_host_core::errors", None).is_some());
     }
 
     fn queued_logs() -> Vec<Report> {
@@ -580,8 +634,9 @@ mod tests {
 
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
-    /// Lines of unmarked work are not counted; marked work is counted for its owner. A warning
-    /// call site files once, after its 21st line of a day, at low priority; an error at once.
+    /// Lines of unmarked work are not counted; marked work is counted for its owner. Warnings
+    /// are never queued; an error is queued to open on repeat, keyed by its call site, with no
+    /// text or value from its message or fields.
     async fn log_lines_count_only_for_marked_work() {
         use tracing::instrument::WithSubscriber;
         use tracing_subscriber::layer::SubscriberExt;
@@ -603,22 +658,33 @@ mod tests {
             for _ in 0..25 {
                 tracing::warn!(target: "webagent_test_site", "routine");
             }
-            tracing::error!(target: "webagent_test_site", "broken");
+            tracing::error!(target: "webagent_test_site", detail = "VALUE-7f3a", "broken {}", "VALUE-7f3a");
         })
         .with_subscriber(subscriber())
         .await;
         let queued = queued_logs();
-        let warnings: Vec<&Report> = queued
+        assert!(!queued
             .iter()
-            .filter(|found| found.place.starts_with("log WARN at"))
-            .collect();
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].priority, "low");
-        assert!(queued
+            .any(|found| found.place.starts_with("log WARN")));
+        let error = queued
             .iter()
-            .any(|found| found.place.starts_with("log ERROR at")
-                && found.priority == "normal"
-                && found.owner == account(OWNER, Some("a"))));
+            .find(|found| found.place.starts_with("log ERROR in"))
+            .expect("the error, keyed by its call site");
+        assert!(
+            !error.place.contains("broken"),
+            "the message is not part of the key"
+        );
+        assert!(error.place.ends_with(" (detail)"), "{}", error.place);
+        assert!(!error.sighting.is_empty());
+        assert_eq!(
+            (error.priority, error.open),
+            ("normal", crate::Open::ON_REPEAT)
+        );
+        assert_eq!(error.owner, account(OWNER, Some("a")));
+        assert!(
+            !format!("{queued:?}").contains("VALUE-7f3a"),
+            "field values are not kept"
+        );
         QUEUE
             .lock()
             .unwrap()

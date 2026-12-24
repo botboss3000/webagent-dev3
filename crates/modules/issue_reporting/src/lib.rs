@@ -154,6 +154,39 @@ pub const OPEN_HITS: i64 = 5;
 pub const OPEN_SESSIONS: i64 = 3;
 /// Days within which they must fall; older hits below the line are forgotten.
 pub const OPEN_DAYS: i64 = 7;
+
+/// When a detected problem that has no entry yet opens one (docs/issue-reporting.md, "When the
+/// app files"). Below its line a hit is kept only as a content-free sighting (key, chat, day).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Open {
+    /// The first hit opens it.
+    AtOnce,
+    /// `hits` hits from at least `chats` chats within `days` days (at most [`OPEN_DAYS`]).
+    After { hits: i64, chats: i64, days: i64 },
+}
+
+impl Open {
+    /// Friction: [`OPEN_HITS`] hits from [`OPEN_SESSIONS`] chats within [`OPEN_DAYS`] days.
+    pub const FRICTION: Self = Self::After {
+        hits: OPEN_HITS,
+        chats: OPEN_SESSIONS,
+        days: OPEN_DAYS,
+    };
+    /// A log error or a browser script error: its second sighting within seven days, so a
+    /// rare but real error is not lost and a one-off is not filed.
+    pub const ON_REPEAT: Self = Self::After {
+        hits: 2,
+        chats: 1,
+        days: 7,
+    };
+    /// A tool refusal that already tells the agent what to do: the same refusal in five
+    /// different chats in one day, when the tool's own description is the likely cause.
+    pub const ACROSS_CHATS: Self = Self::After {
+        hits: 5,
+        chats: 5,
+        days: 1,
+    };
+}
 /// Occurrences an entry stores one by one; later hits are rate limited.
 const FULL_OCCURRENCES: i64 = 5;
 /// Past [`FULL_OCCURRENCES`], one chat's hits within this many seconds share one row.
@@ -390,7 +423,13 @@ pub struct ManageArgs {
     /// `resolve_cause`: the cause key, as `issue_read` `get` lists it under `causes`.
     #[serde(default)]
     pub cause: Option<String>,
+    /// `clear_tool_text`: carry it out; without it the action only counts what it would clear.
+    #[serde(default)]
+    pub confirm: Option<bool>,
 }
+
+/// What [`Tracker::clear_tool_text`] leaves in place of tool output text.
+pub const TOOL_TEXT_REMOVED: &str = "[tool output removed]";
 
 /// Why `args` cannot be written, or `None` when they can.
 #[must_use]
@@ -655,6 +694,7 @@ pub fn check_manage(args: &ManageArgs) -> Option<String> {
                 other => Some(format!("status must be resolved or expected, not {other}")),
             }
         }
+        "clear_tool_text" => required_entries(entries),
         "set_priority" => required_entries(entries).or_else(|| {
             match args.priority.as_deref().unwrap_or("").trim() {
                 priority if PRIORITIES.contains(&priority) => None,
@@ -923,8 +963,11 @@ pub struct Detected<'a> {
     pub evidence: &'a str,
     /// Content-free pointers (docs/issue-reporting.md, "Occurrence pointers").
     pub meta: &'a Value,
-    /// Whether the first hit opens an entry; otherwise [`OPEN_HITS`] decide.
-    pub at_once: bool,
+    /// When a new entry opens ([`Open`]).
+    pub open: Open,
+    /// Tells apart sightings that share the key, such as a log error's line, so two different
+    /// problems under one key do not open its entry together; empty for most.
+    pub sighting: &'a str,
 }
 
 /// The shared issue tracker for one state root.
@@ -1210,18 +1253,46 @@ impl Issues {
         let feature_id = self.ensure_feature(feature).await?;
         let text = format!("{title} {body} {detail}");
         let matches = self.duplicate_matches(feature_id, &text, signature).await?;
-        // Deterministic first: an exact signature match against a live or fixed row is the
-        // same failure, so it becomes an occurrence there (a fixed row comes back) and no
-        // second row is filed. A filer who disagrees passes confirm_new, which files a
-        // separate row linked to it.
+        // Deterministic first: an exact signature match against a live row is the same
+        // failure, so it becomes an occurrence there and no second row is filed. A match
+        // against a fixed row files a row of its own that names it ("looks like #N, resolved
+        // by <commit>"), so a report after a fix is read as new evidence, never folded into
+        // the closed work (docs/issue-reporting.md, "When a report matches a fixed entry").
+        // A filer who disagrees with a live match passes confirm_new, which files a separate
+        // row linked to it.
         let by_signature = |statuses: &[&str]| {
             matches.iter().find(|hit| {
                 hit["matched_on"] == "error_signature"
                     && statuses.contains(&hit["status"].as_str().unwrap_or(""))
             })
         };
-        let signature_hit = by_signature(&["open", "in_progress"])
-            .or_else(|| by_signature(&["resolved", "unverified"]));
+        let live_hit = by_signature(&["open", "in_progress"]);
+        let fixed_hit = live_hit
+            .is_none()
+            .then(|| by_signature(&["resolved", "unverified"]))
+            .flatten();
+        let signature_hit = live_hit.or(fixed_hit);
+        let mut looks_like = Value::Null;
+        let mut body = body.to_owned();
+        if let Some(hit) = fixed_hit {
+            let target = hit["entry"].as_i64().unwrap_or_default();
+            let commit: String =
+                sqlx::query_scalar("SELECT resolution_commit FROM entries WHERE id=?")
+                    .bind(target)
+                    .fetch_optional(&self.pool)
+                    .await?
+                    .unwrap_or_default();
+            let by = if commit.is_empty() {
+                String::new()
+            } else {
+                format!(", resolved by {commit}")
+            };
+            body = format!("{body}\n\nLooks like #{target}{by}.")
+                .trim()
+                .to_owned();
+            looks_like = json!({"entry": target, "resolution_commit": commit});
+        }
+        let body = body.as_str();
         // Every write of one filing is one transaction, so a stop part-way leaves nothing behind
         // and a sent report's retry either finds it filed or files it whole (never twice).
         let meta = if meta.is_object() {
@@ -1240,7 +1311,7 @@ impl Issues {
         }
         let now = unix_now();
         if args.confirm_new != Some(true) {
-            if let Some(hit) = signature_hit {
+            if let Some(hit) = live_hit {
                 let entry = hit["entry"].as_i64().unwrap_or_default();
                 let came_back = reopen(&mut tx, entry, user, now).await?;
                 let occurrence = insert_occurrence(
@@ -1331,27 +1402,33 @@ impl Issues {
             }));
         }
         if let Some(hit) = signature_hit {
+            let link = if fixed_hit.is_some() {
+                "regards"
+            } else {
+                "suggested"
+            };
             let target = hit["entry"].as_i64().unwrap_or_default();
             sqlx::query(
                 "INSERT INTO links(entry_id,related_id,kind,score,created_by,created_at)
-                 VALUES(?,?, 'suggested',1.0,?,?) ON CONFLICT(entry_id,related_id) DO NOTHING",
+                 VALUES(?,?,?,1.0,?,?) ON CONFLICT(entry_id,related_id) DO NOTHING",
             )
             .bind(entry)
             .bind(target)
+            .bind(link)
             .bind(user)
             .bind(now)
             .execute(&mut *tx)
             .await?;
             related.push(json!({
                 "entry": target, "title": hit["title"].clone(),
-                "status": hit["status"].clone(), "kind": "suggested",
+                "status": hit["status"].clone(), "kind": link,
                 "score": 1.0, "matched_on": "error_signature",
             }));
         }
         tx.commit().await?;
         Ok(Some(json!({
             "created": true, "entry": entry, "feature": feature, "kind": kind,
-            "related": related, "similar_features": similar,
+            "related": related, "similar_features": similar, "looks_like": looks_like,
         })))
     }
 
@@ -2339,8 +2416,76 @@ impl Issues {
                 )
                 .await
             }
+            "clear_tool_text" => {
+                self.clear_tool_text(entries, args.confirm == Some(true))
+                    .await
+            }
             other => Err(anyhow::anyhow!("Unknown issue_manage action {other}")),
         }
+    }
+
+    /// Replace tool output text kept by older intake rules in the app-filed `entries` (their
+    /// detail and occurrence notes) with [`TOOL_TEXT_REMOVED`]. Without `confirm` it changes
+    /// nothing and returns what it would clear, counts only. Entries a person or agent filed are
+    /// refused: their text is the reporter's own. Nothing is deleted; occurrences keep their
+    /// pointers and hit counts, and causes derived from the cleared notes merge into one.
+    pub async fn clear_tool_text(&self, entries: &[i64], confirm: bool) -> Result<Value> {
+        // Only the confirmed run writes; the dry run reads without taking the write lock.
+        let mut tx = if confirm {
+            self.pool.begin_with("BEGIN IMMEDIATE").await?
+        } else {
+            self.pool.begin().await?
+        };
+        let mut found = Vec::new();
+        let mut refused = Vec::new();
+        for &entry in entries {
+            let app_filed: Option<bool> = sqlx::query_scalar(
+                "SELECT body LIKE 'Detected by the app in %' FROM entries WHERE id=?",
+            )
+            .bind(entry)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if app_filed != Some(true) {
+                refused.push(entry);
+                continue;
+            }
+            let detail: bool =
+                sqlx::query_scalar("SELECT detail<>'' AND detail<>? FROM entries WHERE id=?")
+                    .bind(TOOL_TEXT_REMOVED)
+                    .bind(entry)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            let notes: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM occurrences WHERE entry_id=? AND note<>'' AND note<>?",
+            )
+            .bind(entry)
+            .bind(TOOL_TEXT_REMOVED)
+            .fetch_one(&mut *tx)
+            .await?;
+            found.push(json!({"entry": entry, "detail": detail, "notes": notes}));
+        }
+        if !refused.is_empty() {
+            return Err(anyhow::anyhow!(
+                "Not filed by the app, so left alone: {refused:?}. Clear only entries the app \
+                 filed itself."
+            ));
+        }
+        if confirm {
+            for &entry in entries {
+                sqlx::query("UPDATE entries SET detail=? WHERE id=? AND detail<>''")
+                    .bind(TOOL_TEXT_REMOVED)
+                    .bind(entry)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("UPDATE occurrences SET note=? WHERE entry_id=? AND note<>''")
+                    .bind(TOOL_TEXT_REMOVED)
+                    .bind(entry)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            tx.commit().await?;
+        }
+        Ok(json!({"cleared": confirm, "entries": found}))
     }
 
     /// Every entry with its feature, occurrence and comment counts, latest activity first
@@ -2390,8 +2535,8 @@ impl Issues {
     /// cause derived from `cause`, and the entry with that key takes it: a live or parked one
     /// counts it, a fixed one comes back open with a comment naming the old fix, and one
     /// closed as won't fix, or whose cause is `expected`, only counts it. Without an entry it
-    /// opens one at once, or, below the line, is remembered until [`OPEN_HITS`] hits from
-    /// [`OPEN_SESSIONS`] chats within [`OPEN_DAYS`] days. Returns `entry` (null below the
+    /// opens one at once, or, below its [`Open`] line, is remembered as a sighting until it
+    /// passes. Returns `entry` (null below the
     /// line), `created` and `came_back`. Everything runs in one `BEGIN IMMEDIATE`
     /// transaction, so concurrent filings of one key share a single entry.
     pub async fn file_detected(
@@ -2437,16 +2582,39 @@ impl Issues {
         }
         let mut hits = 1;
         let mut before = String::new();
-        if !found.at_once {
+        if let Open::After {
+            hits: need,
+            chats,
+            days,
+        } = found.open
+        {
             let sessions;
-            (hits, sessions) = sight(&mut tx, &key, sid, now / 86_400).await?;
-            if hits < OPEN_HITS || sessions < OPEN_SESSIONS {
+            let sighted = if found.sighting.is_empty() {
+                key.clone()
+            } else {
+                format!(
+                    "{}#{}",
+                    clip(&key, SIGNATURE_LIMIT - 12),
+                    clip(found.sighting, 11)
+                )
+            };
+            (hits, sessions) = sight(&mut tx, &sighted, sid, now / 86_400, days).await?;
+            if hits < need || sessions < chats {
                 tx.commit().await?;
                 return Ok(json!({"entry": null, "created": false, "came_back": false}));
             }
-            before = format!(". Seen {hits} times in {sessions} chats before this entry opened");
-            sqlx::query("DELETE FROM sightings WHERE signature=?")
+            before = if found.open == Open::ACROSS_CHATS {
+                format!(
+                    ". Refused the same way in {sessions} different chats within a day before this \
+                     entry opened: the refusal says what to do, so the tool's description or hints \
+                     are the likely cause"
+                )
+            } else {
+                format!(". Seen {hits} times in {sessions} chats before this entry opened")
+            };
+            sqlx::query("DELETE FROM sightings WHERE signature=? OR signature=?")
                 .bind(&key)
+                .bind(&sighted)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -2484,7 +2652,8 @@ impl Issues {
                     cause: "",
                     evidence: &note,
                     meta: found.meta,
-                    at_once: true,
+                    open: Open::AtOnce,
+                    sighting: "",
                 };
                 return Box::pin(self.file_detected(&over, sid, user)).await;
             }
@@ -2660,6 +2829,7 @@ async fn sight(
     key: &str,
     sid: &str,
     day: i64,
+    days: i64,
 ) -> Result<(i64, i64)> {
     sqlx::query("DELETE FROM sightings WHERE day<=?")
         .bind(day - OPEN_DAYS)
@@ -2674,10 +2844,12 @@ async fn sight(
     .bind(day)
     .execute(&mut *connection)
     .await?;
+    // Every rule keeps its sightings for [`OPEN_DAYS`]; a shorter rule counts only its own days.
     Ok(sqlx::query_as(
-        "SELECT SUM(hits),COUNT(DISTINCT session_id) FROM sightings WHERE signature=?",
+        "SELECT SUM(hits),COUNT(DISTINCT session_id) FROM sightings WHERE signature=? AND day>?",
     )
     .bind(key)
+    .bind(day - days.clamp(1, OPEN_DAYS))
     .fetch_one(connection)
     .await?)
 }
@@ -2968,7 +3140,8 @@ mod tests {
             cause,
             evidence: cause,
             meta,
-            at_once: true,
+            open: Open::AtOnce,
+            sighting: "",
         }
     }
 
@@ -3646,7 +3819,7 @@ mod tests {
         let (_root, issues) = tracker().await;
         let none = json!({});
         let minor = Detected {
-            at_once: false,
+            open: Open::FRICTION,
             priority: "low",
             ..detected("t: not_found", "No such file", &none)
         };
@@ -3676,6 +3849,165 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    /// The clearing action counts first and changes nothing; confirmed, it replaces only the
+    /// app-filed entry's detail and notes, keeps every occurrence and its hits, and refuses an
+    /// entry a person filed.
+    #[tokio::test]
+    async fn tool_text_is_cleared_only_when_confirmed_and_only_on_app_entries() {
+        let (_root, issues) = tracker().await;
+        let none = json!({});
+        let filed = issues
+            .file_detected(&detected("t: failed", "TOOL-TEXT-9c1e", &none), "s1", "u")
+            .await
+            .unwrap();
+        let entry = only_entry(&filed);
+        issues
+            .file_detected(&detected("t: failed", "TOOL-TEXT-9c1e", &none), "s2", "u")
+            .await
+            .unwrap();
+        let person = issues
+            .submit(
+                &submission("bug", "Saving fails", "Settings"),
+                "s1",
+                "admin",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let clear = |entries: Vec<i64>, confirm: bool| ManageArgs {
+            action: "clear_tool_text".to_owned(),
+            entries: Some(entries),
+            confirm: Some(confirm),
+            ..ManageArgs::default()
+        };
+        assert!(check_manage(&clear(vec![], false)).is_some());
+        let dry = issues
+            .manage(&clear(vec![entry], false), "admin")
+            .await
+            .unwrap();
+        assert_eq!(dry["cleared"], false);
+        assert_eq!(dry["entries"][0]["notes"], 2);
+        let kept = format!("{}", issues.get(entry).await.unwrap().unwrap());
+        assert!(kept.contains("TOOL-TEXT-9c1e"), "a dry run changes nothing");
+        assert!(issues
+            .manage(&clear(vec![entry, only_entry(&person)], true), "admin")
+            .await
+            .is_err());
+        assert!(format!("{}", issues.get(entry).await.unwrap().unwrap()).contains("TOOL-TEXT-9c1e"));
+        let done = issues
+            .manage(&clear(vec![entry], true), "admin")
+            .await
+            .unwrap();
+        assert_eq!(done["cleared"], true);
+        let read = issues.get(entry).await.unwrap().unwrap();
+        assert!(!format!("{read}").contains("TOOL-TEXT-9c1e"));
+        let occurrences = read["occurrences"].as_array().unwrap();
+        assert_eq!(occurrences.len(), 2);
+        assert!(occurrences.iter().all(|o| o["note"] == TOOL_TEXT_REMOVED));
+    }
+
+    /// An error opens on its second sighting within seven days, from any chat; a one-off is
+    /// only a sighting, and one older than the window does not count.
+    #[tokio::test]
+    async fn an_error_opens_on_its_second_sighting() {
+        let (_root, issues) = tracker().await;
+        let none = json!({});
+        let error = Detected {
+            open: Open::ON_REPEAT,
+            ..detected("log ERROR at src/x.rs:1: broken pipe", "", &none)
+        };
+        let first = issues.file_detected(&error, "s1", "u").await.unwrap();
+        assert_eq!(first["entry"], Value::Null);
+        sqlx::query("UPDATE sightings SET day=day-7")
+            .execute(&issues.pool)
+            .await
+            .unwrap();
+        let again = issues.file_detected(&error, "s1", "u").await.unwrap();
+        assert_eq!(
+            again["entry"],
+            Value::Null,
+            "the old sighting is out of the window"
+        );
+        let opened = issues.file_detected(&error, "s1", "u").await.unwrap();
+        assert_eq!(opened["created"], true);
+    }
+
+    /// A log error keyed by file and field names: after a release moves its line it is still
+    /// one entry, while two different errors of one file in one release (two lines) do not
+    /// open it together.
+    #[tokio::test]
+    async fn a_log_error_keeps_its_entry_when_its_line_moves() {
+        let (_root, issues) = tracker().await;
+        let none = json!({});
+        let at = |line: &'static str| Detected {
+            open: Open::ON_REPEAT,
+            sighting: line,
+            ..detected("log ERROR in src/x.rs (path)", "", &none)
+        };
+        let first = issues.file_detected(&at("10"), "", "system").await.unwrap();
+        assert_eq!(first["entry"], Value::Null);
+        let other = issues.file_detected(&at("40"), "", "system").await.unwrap();
+        assert_eq!(
+            other["entry"],
+            Value::Null,
+            "a different line is a different error"
+        );
+        let opened = issues.file_detected(&at("10"), "", "system").await.unwrap();
+        assert_eq!(opened["created"], true);
+        let entry = only_entry(&opened);
+        // A later release moved the line: the same key counts on the same entry.
+        let moved = issues.file_detected(&at("12"), "", "system").await.unwrap();
+        assert_eq!(
+            (moved["entry"].as_i64(), moved["created"].clone()),
+            (Some(entry), json!(false))
+        );
+        let entries = issues.table().await.unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(entries, 1);
+    }
+
+    /// A refusal opens only when five different chats hit it within a day; repeats in fewer
+    /// chats, or chats on an earlier day, open nothing. The entry names the tool's own text
+    /// as the likely cause.
+    #[tokio::test]
+    async fn a_refusal_opens_only_across_five_chats_in_a_day() {
+        let (_root, issues) = tracker().await;
+        let none = json!({});
+        let refused = Detected {
+            open: Open::ACROSS_CHATS,
+            ..detected("t: invalid_arguments", "Unknown option", &none)
+        };
+        for sid in ["s1", "s1", "s1", "s2", "s3", "s4"] {
+            let filed = issues.file_detected(&refused, sid, "u").await.unwrap();
+            assert_eq!(filed["entry"], Value::Null);
+        }
+        sqlx::query("UPDATE sightings SET day=day-1")
+            .execute(&issues.pool)
+            .await
+            .unwrap();
+        let next_day = issues.file_detected(&refused, "s5", "u").await.unwrap();
+        assert_eq!(
+            next_day["entry"],
+            Value::Null,
+            "yesterday's chats do not count today"
+        );
+        for sid in ["s6", "s7", "s8"] {
+            let filed = issues.file_detected(&refused, sid, "u").await.unwrap();
+            assert_eq!(filed["entry"], Value::Null);
+        }
+        let opened = issues.file_detected(&refused, "s9", "u").await.unwrap();
+        assert_eq!(opened["created"], true);
+        let body: String = sqlx::query_scalar("SELECT body FROM entries WHERE id=?")
+            .bind(only_entry(&opened))
+            .fetch_one(&issues.pool)
+            .await
+            .unwrap();
+        assert!(body.contains("5 different chats"), "{body}");
+        assert!(body.contains("description"), "{body}");
     }
 
     /// Past the first five, one chat's hits within an hour share a row but still count.
@@ -3709,8 +4041,10 @@ mod tests {
         assert_eq!(read["occurrences"].as_array().unwrap().len(), 7);
     }
 
+    /// A report whose signature matches a fixed entry gets its own entry naming that entry and
+    /// its fix; the fixed entry stays resolved. A live match still only counts there.
     #[tokio::test]
-    async fn a_submission_with_a_fixed_signature_brings_the_entry_back() {
+    async fn a_submission_with_a_fixed_signature_files_its_own_entry() {
         let (_root, issues) = tracker().await;
         let mut report = submission("bug", "Settings crash on save", "Settings");
         report.error_signature = Some("panic: index out of bounds".to_owned());
@@ -3731,11 +4065,30 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(again["entry"], entry);
-        assert_eq!(again["came_back"], true);
-        let read = issues.get(entry).await.unwrap().unwrap();
-        assert_eq!(read["entry"]["status"], "open");
+        assert_eq!(again["created"], true);
+        let new = only_entry(&again);
+        assert_ne!(new, entry);
+        assert_eq!(again["looks_like"]["entry"], entry);
+        assert_eq!(again["looks_like"]["resolution_commit"], "abc123");
+        let old = issues.get(entry).await.unwrap().unwrap();
+        assert_eq!(old["entry"]["status"], "resolved");
+        let read = issues.get(new).await.unwrap().unwrap();
         assert_eq!(read["entry"]["priority"], "high");
+        let body = read["entry"]["body"].as_str().unwrap();
+        assert!(
+            body.ends_with(&format!("Looks like #{entry}, resolved by abc123.")),
+            "{body}"
+        );
+        // The next report with that signature counts on the live new entry.
+        let third = issues
+            .submit(&report, "s3", "admin")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (third["created"].clone(), third["entry"].clone()),
+            (json!(false), json!(new))
+        );
         report.priority = Some("urgent".to_owned());
         assert!(check_write(&report).is_some());
     }

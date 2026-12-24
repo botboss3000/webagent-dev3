@@ -63,9 +63,10 @@ fn refusals_are_keys_and_measurements_are_not() {
 #[test]
 fn causes_hold_no_argument_values() {
     let mut run = json!({});
-    let mut cause = |name: &str, args: Value, output: &str| {
+    // The refusal text comes in `error`: `output` is never read for a cause (#462 rule).
+    let mut cause = |name: &str, args: Value, error: &str| {
         run["pending"] = json!({"name":name,"arguments":args.to_string(),"call_id":"c1"});
-        let noted = events(&mut run, &json!({"status":"error","output":output}));
+        let noted = events(&mut run, &json!({"status":"error","error":error}));
         noted[0]["cause"].as_str().unwrap().to_owned()
     };
     assert_eq!(
@@ -91,7 +92,10 @@ fn hits_carry_their_cause_priority_and_threshold() {
     };
     let refused = hit(json!({"status":"rejected","error_kind":"stale","error":"File changed"}));
     assert_eq!(refused.cause, "File changed");
-    assert_eq!((refused.priority, refused.at_once), ("normal", false));
+    assert_eq!(
+        (refused.priority, refused.open),
+        ("normal", Open::AcrossChats)
+    );
     let opaque = hit(json!({"status":"error","output":{"text":"private words"}}));
     assert_eq!(opaque.cause, "");
     let printed = hit(json!({"status":"failed","output":"private words"}));
@@ -102,7 +106,7 @@ fn hits_carry_their_cause_priority_and_threshold() {
         ("too_large", "normal"),
     ] {
         let serious = hit(json!({"status":"error","error_kind":kind}));
-        assert_eq!((serious.priority, serious.at_once), (priority, true));
+        assert_eq!((serious.priority, serious.open), (priority, Open::AtOnce));
     }
 }
 
@@ -111,15 +115,23 @@ fn hits_carry_their_cause_priority_and_threshold() {
 #[test]
 fn token_waste_kinds_are_noted() {
     let mut run = json!({});
-    assert_eq!(
+    // Paging back a cut result is the designed path: only the third recall of one call counts.
+    let recall = |run: &mut Value, id: &str| {
         keys(
-            &mut run,
+            run,
             "recall_compacted",
-            json!({"tool_call_id":"c1"}),
-            json!({"status":"success"})
-        ),
-        ["recall_compacted: cut result paged back"]
+            json!({"tool_call_id":id}),
+            json!({"status":"success"}),
+        )
+    };
+    assert!(recall(&mut run, "c1").is_empty());
+    assert!(recall(&mut run, "c9").is_empty());
+    assert!(recall(&mut run, "c1").is_empty());
+    assert_eq!(
+        recall(&mut run, "c1"),
+        ["recall_compacted: the same cut result paged back 3 times"]
     );
+    assert!(recall(&mut run, "c1").is_empty(), "noted once per call");
     let write = |before: u64, added: u64| {
         json!({"status":"success","output":{"write_receipt":{
         "mode":"replace","lines_before":before,"diff_summary":{"added":added,"removed":added}}}})
@@ -191,8 +203,8 @@ fn metrics_become_hits_at_their_thresholds() {
     assert_eq!(found[0].call.as_deref(), Some("c1"));
     assert_eq!(found[0].evidence, "bad path");
     let size = &found[3];
-    assert_eq!((size.priority, size.at_once), ("low", true));
-    assert!(!found[4].at_once);
+    assert_eq!((size.priority, size.open), ("low", Open::AtOnce));
+    assert_eq!(found[4].open, Open::Friction);
 }
 
 /// Thresholds and the switch come from the agent's settings; the ability is off by default.
@@ -224,7 +236,7 @@ fn hit(key: &str, call: &str) -> Hit {
         evidence: format!("said at {call}"),
         cause: String::new(),
         priority: "normal",
-        at_once: false,
+        open: Open::Friction,
         meta: Value::Null,
     }
 }
@@ -448,7 +460,7 @@ fn facts_keep_tokens_and_drop_free_text() {
     let meta = facts(
         "build_work",
         &json!({"action": "finish", "broker_id": "my task with spaces", "task_id": "fix-1"}),
-        &json!({"status": "error", "error_kind": "outcome_unknown", "job_id": "a1b2-c3", "elapsed_ms": 1500, "error": "secret text"}),
+        &json!({"status": "error", "error_kind": "outcome_unknown", "job_id": "a1b2-c3", "elapsed_ms": 1500, "error": "marker text"}),
     );
     assert_eq!(
         meta,
@@ -456,4 +468,45 @@ fn facts_keep_tokens_and_drop_free_text() {
                "error_kind": "outcome_unknown", "task_id": "fix-1", "job_id": "a1b2-c3",
                "elapsed_ms": 1500})
     );
+}
+
+/// #462 rule: no tool output text reaches an entry. A refusal's own text is kept with the
+/// call's values masked; a result's output, a successful result and token waste keep none.
+#[test]
+fn no_tool_output_text_is_kept_as_evidence_or_cause() {
+    let marker = "RESULT-TEXT-MARKER-7f3a";
+    let all = |run: &mut Value, name: &str, args: Value, result: Value| {
+        run["pending"] = json!({"name":name,"arguments":args.to_string(),"call_id":"c1"});
+        events(run, &result)
+    };
+    let mut run = json!({});
+    let mut seen = Vec::new();
+    seen.extend(all(
+        &mut run,
+        "file_read",
+        json!({"path":marker}),
+        json!({"status":"rejected","error_kind":"invalid_arguments",
+            "error":format!("file_read could not open {marker}"),"output":marker}),
+    ));
+    seen.extend(all(
+        &mut run,
+        "file_read",
+        json!({}),
+        json!({"status":"failed","error_kind":"read_failed","output":format!("{marker} body")}),
+    ));
+    for _ in 0..3 {
+        seen.extend(all(
+            &mut run,
+            "recall_compacted",
+            json!({"tool_call_id":"c7"}),
+            json!({"status":"success","output":{"content":marker}}),
+        ));
+    }
+    assert!(!seen.is_empty());
+    for event in &seen {
+        assert!(!event.to_string().contains(marker), "{event}");
+    }
+    assert!(seen
+        .iter()
+        .any(|event| event["said"] == "file_read could not open …"));
 }

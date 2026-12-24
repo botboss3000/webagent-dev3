@@ -29,9 +29,11 @@ Do not file:
   with that exact name.
 - `error_signature` is the exact error text. An exact signature match on a live row is
   always the same failure, whatever the title: the tracker appends an occurrence there
-  (`created: false`) instead of filing a second row. On a fixed row it does the same and opens
-  the row again (`came_back: true`). Pass `confirm_new: true` only when
-  they really differ; the separate row then keeps a suggested link to the one it matched.
+  (`created: false`) instead of filing a second row. On a fixed row it files a row of its
+  own that names the fixed one (`looks_like`: its entry and fix commit); tell the person it
+  looks like #N, fixed by that commit, and that their report is kept as a new sighting. Pass
+  `confirm_new: true` only when a live match really differs; the separate row then keeps a
+  suggested link to the one it matched.
 - Similar wording does not block a filing: the new row is filed with `related` links —
   `suggested` to rows still being worked, `regards` to closed ones (a report that
   resembles a fix is told which one, and similar wording never reopens it).

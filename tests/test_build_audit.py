@@ -802,6 +802,17 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
             },
         }
 
+    def test_task_view_takes_path_and_the_offset_of_a_cut_note(self):
+        """#472: a long diff comes in pages; the runner lets the offset a cut note names through, only with path."""
+        view = lambda arguments: self.run_runner({"protocol": 1, "invocation_id": "inv-1",
+                                                  "tool": "prebuild_audit_task_view", "arguments": arguments})["status"]
+        self.assertEqual(view({}), "success")
+        self.assertEqual(view({"path": "docs/a.md"}), "success")
+        self.assertEqual(view({"path": "docs/a.md", "offset": 120}), "success")
+        self.assertEqual(view({"offset": 120}), "failed")
+        self.assertEqual(view({"path": "docs/a.md", "offset": -1}), "failed")
+        self.assertEqual(view({"path": "docs/a.md", "other": 1}), "failed")
+
     def test_package_manifest_plugin_and_schemas_match_the_isolated_contract(self):
         manifest = json.loads((self.package / "prebuild_audit.json").read_text())
         plugin = json.loads((self.package / "plugin.json").read_text())

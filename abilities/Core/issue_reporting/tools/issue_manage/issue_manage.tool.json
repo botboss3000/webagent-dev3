@@ -14,7 +14,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["claim", "revise", "resolve", "relate", "unlink", "verify", "set_status", "merge", "feature_rename", "feature_merge", "set_priority", "resolve_cause"]
+        "enum": ["claim", "revise", "resolve", "relate", "unlink", "verify", "set_status", "merge", "feature_rename", "feature_merge", "set_priority", "resolve_cause", "clear_tool_text"]
       },
       "entries": {
         "type": "array",
@@ -76,6 +76,10 @@
         "minLength": 1,
         "maxLength": 200,
         "description": "resolve_cause: the cause text exactly as issue_read get lists it under causes."
+      },
+      "confirm": {
+        "type": "boolean",
+        "description": "clear_tool_text: true carries it out; without it the action only counts what it would clear."
       },
       "feature": {
         "type": "string",

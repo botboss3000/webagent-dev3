@@ -182,11 +182,17 @@ and `evidence`, an `improvement` needs `proposed_change` and `benefit`, a `frict
 case-insensitive) or text overlap (token Jaccard similarity at or above `MATCH_SCORE`,
 0.34), and the match's `status` decides what happens:
 
-- An exact signature match on a live row (`open` or `in_progress`), else on a fixed one
-  (`resolved` or `unverified`), is the same failure, whatever the title: `submit` appends an
-  occurrence there and returns `created: false` with that entry. A fixed row opens again
-  (`came_back: true`) with a comment naming the old fix. A filer who really disagrees passes `confirm_new: true`; the separate
-  row is then filed with a `suggested` link to the row it duplicated, at score 1.0.
+- An exact signature match on a live row (`open` or `in_progress`) is the same failure,
+  whatever the title: `submit` appends an occurrence there and returns `created: false` with
+  that entry. A filer who really disagrees passes `confirm_new: true`; the separate row is
+  then filed with a `suggested` link to the row it duplicated, at score 1.0.
+- **When a report matches a fixed entry.** An exact signature match on a fixed row (`resolved`
+  or `unverified`), with no live match, files a row of its own: its body ends "Looks like #N,
+  resolved by <commit>." and it gets a `regards` link to #N, which stays resolved. The answer
+  carries `looks_like` (`entry`, `resolution_commit`) so the agent can tell the person. A
+  person's report after a fix is new evidence to check, not a reason to undo the fix's
+  closing; the app's own keyed filings (Detected friction, System failures) still reopen a
+  fixed entry, except one closed as `wontfix`.
 - A word-overlap match never blocks the filing. The new row is created with `related`
   links: `suggested` to rows still being worked (`open`, `in_progress`, `deferred`) and
   `regards` to fixed or closed ones (`unverified`, `resolved`, `wontfix`, `duplicate`),
@@ -262,6 +268,17 @@ cause only counts. Verdicts do not change the entry's status;
 resolve the entry once every cause is settled. The tracker page lists the causes above the
 occurrences, with Fixed and Expected controls on each open or came-back cause.
 
+## Clearing old tool text
+
+Older intake rules kept tool output text in some app-filed entries. `issue_manage`
+`clear_tool_text` (`entries`; `Tracker::clear_tool_text`) replaces their detail and occurrence
+notes with `[tool output removed]` (`TOOL_TEXT_REMOVED`). Without `confirm: true` it only
+returns the counts per entry (`detail`, `notes`). It refuses any entry not filed by the app,
+deletes no row and keeps every pointer and hit count; causes derived from the cleared notes
+merge into one, their counts summed. Copies outside the tracker (the hourly
+`state/db/issues-backup.db`, task inspection snapshots) are not touched. It runs only when an
+administrator decides to.
+
 ## Occurrence pointers
 
 A detected occurrence records where to find the call, not what it said. `facts` in
@@ -303,10 +320,16 @@ report steps enter its context, and nothing holds a turn or a task section open.
   with no error text, a failed command's own output, or an MCP server's text adds no cause: it
   can hold user content and is kept only as the occurrence's evidence. Values the call sent
   are masked in the cause for the same reason.
-- **When an entry opens.** `outcome_unknown` (priority `high`), `read_failed` and `too_large`
-  (`normal`) and a result over 32 KB (`low`) open one at the first hit. Everything else
-  (`normal`) opens one after 5 hits from 3 chats within 7 days; until then hits are only
-  remembered in `sightings`, and the entry's first occurrence carries their total.
+- **When an entry opens** (`Open`, the intake rules). Below its line a hit is only a
+  content-free sighting (key, chat, day) in `sightings`, kept at most 7 days; the entry's first
+  occurrence carries the total.
+
+  | Rule | Opens | Used for |
+  |---|---|---|
+  | `AtOnce` | the first hit | `outcome_unknown` (`high`), `read_failed`, `too_large`, a result over 32 KB (`low`), and every System failures source except log errors |
+  | `FRICTION` | 5 hits from 3 chats within 7 days | other failed tool results, empty-search streaks, slow calls, a build's background notice |
+  | `ACROSS_CHATS` | the same refusal in 5 different chats within one UTC day | a tool result with status `rejected`: the refusal already tells the agent what to do, so only many chats making the same mistake point at the tool's description or hints, which the entry names as the likely cause |
+  | `ON_REPEAT` | the second sighting within 7 days, from any chat; the System failures queue files a key once per 5-minute pass, so repeats inside one pass are one sighting | an error log line (and browser script errors, Issue fix 5) |
 - **Seen again.** An open, in-progress or deferred entry with the key counts it. A fixed one
   (`resolved` or `unverified`) opens again with a comment naming the old status, commit and
   note. One closed as `wontfix`, or whose cause has an `expected` verdict, only counts. A
@@ -346,15 +369,15 @@ a repeat only counts, new keys past it are dropped), so filing never blocks or f
 One task per process (API and each loop, `system::spawn`) wakes every 5 minutes, asks the rule
 once per owner, groups the queue by key and files each key once, with its count as evidence
 (at most 50 keys a pass; the rest wait). Lines logged by the filing task itself are not counted,
-and a failed filing is dropped. Every key opens an entry at once; repeats count on it as above.
+and a failed filing is dropped. Every key opens an entry at once (`AtOnce`), except an error log
+line, which opens on its second sighting within 7 days (`ON_REPEAT`); repeats count on it as above.
 
 | Source | Where it is noticed | Key | Priority |
 |---|---|---|---|
 | A run that ends `failed` | `save_run` in `crates/store-host/src/store.rs`, once per failure (`failure_filed` on the run) | `run failed: <phase>: <cause of its error>` | high |
 | Model unavailable, protocol error | `model_failure` in the engine's `failure.rs` | `model provider <id>: model_unavailable` / `protocol` | normal |
 | Temporary provider errors | same, counted per provider per clock hour in each process (each loop counts its own) | `model provider <id>: temporary errors over 20 an hour` | normal |
-| An error log line | `system::LogCounter`, beside the log output | `log ERROR at <file>:<line>` | normal |
-| A warning call site past 20 lines in a UTC day (`WARNINGS_PER_DAY`), once that day | same | `log WARN at <file>:<line>` | low |
+| An error log line, on its second sighting within 7 days; warnings are never filed | `system::LogCounter`, beside the log output | `log ERROR in <file> (<the event's field names>)`: names fixed in the code, so a release moving the line keeps the entry. The message is formatted text that can hold values, so neither it nor any field value is read. Two errors of one file are told apart by line as sightings (`Detected.sighting`), so they do not open the entry together. Each occurrence keeps `file`, `line` and `commit` (the live checkout's HEAD when filed), and its evidence says how to read the line: `git show COMMIT:FILE, line N`, or the next commit that changed the file when the release was committed after it | normal |
 | An HTTP 500 answer to a signed-in account | `file_server_errors` in host-core `error.rs` | `HTTP 500 <METHOD> <route template>: <error type>` | normal |
 | An action that settles uncertain | `notify_uncertain` in `crates/store-host/src/actions_ledger.rs` | `action uncertain: <tool>` | high |
 | A failed dependency scan, failed nightly tests | the supply-chain and opt-in test watches, whatever the alert settings | `dependency scan failed`, `nightly tests failed: <tests>` | normal |
@@ -375,7 +398,7 @@ run spawns for itself (its lease watcher included).
 Cancelled, stopped and paused runs, quota errors, a check's own failing tests and compile
 errors are not filed. A run already `failed` before this intake shipped is filed if it is
 saved again. Log lines are keyed by code location only: their text can hold user
-content. The 500 log line of `error.rs` is not counted twice; its request is filed by route.
+content. The 500 log line of `error.rs` is not counted twice; its request is filed by route. The error type is the database or I/O cause, `broker call failed: <stage>/<code>` for a broker call that got no answer (`BrokerUnreachable`), or `not a database or I/O error`. A Builds page read that gets no broker answer (an install restarting it) answers 503, not 500, so it is not filed (#403).
 
 **Daily cap.** At most 20 new detected entries open per UTC day (`DAILY_DETECTED`); past it,
 each new cause is counted on one entry, `intake overflow: new detected entries over the daily

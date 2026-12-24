@@ -1416,7 +1416,18 @@ impl<
                 cause: &hit.cause,
                 evidence: &hit.evidence,
                 meta: &Value::Object(meta),
-                at_once: hit.at_once,
+                open: match hit.open {
+                    webagent_improvement_reports::Open::AtOnce => {
+                        webagent_issue_reporting::Open::AtOnce
+                    }
+                    webagent_improvement_reports::Open::Friction => {
+                        webagent_issue_reporting::Open::FRICTION
+                    }
+                    webagent_improvement_reports::Open::AcrossChats => {
+                        webagent_issue_reporting::Open::ACROSS_CHATS
+                    }
+                },
+                sighting: "",
             };
             let _ = tracker.file_detected(&found, sid, user).await;
         }

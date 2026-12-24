@@ -86,32 +86,32 @@ async fn tick(app: &App) -> anyhow::Result<()> {
         if let Err(error) = start_launch(&caller, &launch).await {
             // The launch stays pending; the next poll retries it (session and message
             // creation are receipt-idempotent, so a retry never starts a second chat).
-            tracing::error!(%error, "Build audit launch deferred");
+            tracing::warn!(%error, "Build audit launch deferred");
         }
     }
     for card in page["cards"].as_array().cloned().unwrap_or_default() {
         if let Err(error) = deliver_card(&caller, app, &card).await {
             // The card stays open on the broker; the next poll retries its delivery.
-            tracing::error!(%error, "Build audit card delivery deferred");
+            tracing::warn!(%error, "Build audit card delivery deferred");
         }
     }
     for item in page["feedback"].as_array().cloned().unwrap_or_default() {
         if let Err(error) = file_feedback(&caller, &item).await {
             // The occurrence stays pending on the broker; the next poll files it again.
-            tracing::error!(%error, "Build audit feedback filing deferred");
+            tracing::warn!(%error, "Build audit feedback filing deferred");
         }
     }
     for verdict in page["verdicts"].as_array().cloned().unwrap_or_default() {
         if let Err(error) = deliver_verdict(&caller, &verdict).await {
             // The verdict stays undelivered on the broker; the next poll retries it (the
             // message is receipt-idempotent, so a retry never posts it twice).
-            tracing::error!(%error, "Build audit verdict delivery deferred");
+            tracing::warn!(%error, "Build audit verdict delivery deferred");
         }
     }
     for open in page["open_audits"].as_array().cloned().unwrap_or_default() {
         if let Err(error) = forward_later_messages(&caller, app, &open).await {
             // The messages stay in the chat; the next poll sends them again and the broker drops repeats.
-            tracing::error!(%error, "Build audit later messages deferred");
+            tracing::warn!(%error, "Build audit later messages deferred");
         }
     }
     for launch in page["running"].as_array().cloned().unwrap_or_default() {
@@ -229,6 +229,12 @@ async fn report_ended_docs_review(app: &App, launch: &Value) -> anyhow::Result<(
     Ok(())
 }
 
+/// Whether an auditor run ended only because its model could not be reached.
+fn model_unreachable(reason: &str) -> bool {
+    // The engine's stop text, webagent_engine runtime/failure.rs MODEL_UNREACHABLE.
+    reason.contains("The model is unreachable")
+}
+
 /// The launch id and chat of one started auditor.
 fn running_chat(launch: &Value) -> anyhow::Result<(&str, &str)> {
     let id = launch["id"].as_str().unwrap_or_default();
@@ -243,6 +249,12 @@ fn running_chat(launch: &Value) -> anyhow::Result<(&str, &str)> {
 /// never keeps the broker from hearing about the failure.
 async fn file_failed_run(app: &App, who: &str, sid: &str, reason: &str) {
     use webagent_issue_reporting as issues;
+    // #448: an auditor run that stopped only because its model was unreachable is one provider
+    // outage, which the provider rule already files once ("model provider <id>: model_unavailable");
+    // filing every auditor run again split one outage into an entry per run.
+    if model_unreachable(reason) {
+        return;
+    }
     let place = format!("{who}: run failed");
     let evidence = format!("The {who} chat ended without a result: {reason}");
     let meta = json!({"session_id": sid});
@@ -255,7 +267,8 @@ async fn file_failed_run(app: &App, who: &str, sid: &str, reason: &str) {
         cause: reason,
         evidence: &evidence,
         meta: &meta,
-        at_once: true,
+        open: webagent_issue_reporting::Open::AtOnce,
+        sighting: "",
     };
     let filed = match issues::Issues::open(&app.store.root).await {
         Ok(tracker) => tracker.file_detected(&found, sid, "system").await,
@@ -1104,9 +1117,21 @@ mod owner_tests {
 mod tests {
     use super::{
         auditor_session, card_spec, component_id, later_messages_request, launch_rows,
-        model_family, pass_text, session_id, verdict_needs_builder, verdict_note,
+        model_family, model_unreachable, pass_text, session_id, verdict_needs_builder,
+        verdict_note,
     };
     use serde_json::{json, Value};
+
+    #[test]
+    fn an_unreachable_model_is_left_to_the_provider_rule() {
+        // #448: one outage, one provider entry, not an entry per auditor run.
+        assert!(model_unreachable(
+            "its run stopped: The model is unreachable"
+        ));
+        assert!(!model_unreachable(
+            "its run stopped: the context window is full"
+        ));
+    }
 
     #[test]
     fn later_messages_carry_only_the_users_newest_words_with_their_send_time() {

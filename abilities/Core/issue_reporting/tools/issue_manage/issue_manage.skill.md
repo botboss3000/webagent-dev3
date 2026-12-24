@@ -45,6 +45,11 @@ Work the queue in this order, and write what you actually verified.
   defect (fix it); unclear guidance or refusal text making agents call wrong (fix the
   skill, `hints` or the refusal so it names the bad argument and the next step); or correct
   behaviour (`expected`, only when the refusal already names the problem and next step).
+- `clear_tool_text` (`entries`) replaces tool output text that older intake rules kept in
+  app-filed entries (detail and occurrence notes) with `[tool output removed]`. Run it first
+  without `confirm` to see the counts, then with `confirm: true`. It refuses entries a person
+  or agent filed, deletes nothing, and the cleared notes' causes merge into one. Only on the
+  administrator's instruction.
 - `resolve` needs a `commit`. A resolved entry is never reopened: later occurrences file a
   new entry, so resolving every entry starts a fresh baseline. When nothing was fixed, the
   note must say so and the commit is only the baseline point.

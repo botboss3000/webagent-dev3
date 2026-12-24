@@ -19,6 +19,8 @@ const MAX_ENTRIES: usize = 32;
 const MAX_EVIDENCE: usize = 8;
 /// Call ids one entry keeps for compaction retention.
 const MAX_CALLS: usize = 8;
+/// Recalls of the same cut result in one run that count as friction: the cut was too small (#462 rule).
+const RECALLS_BEFORE_FRICTION: u64 = 3;
 /// The words of the section close refusal ([`blocking`]); a result saying them is the
 /// reports' own gate, not friction.
 const GATE_REFUSAL: &str = "cannot close while its improvement reports are unsettled";
@@ -204,6 +206,17 @@ pub fn pending_key(sid: &str) -> String {
     format!("improvement_pending:{sid}")
 }
 
+/// When a hit with no entry yet opens one (docs/issue-reporting.md, "When the app files").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Open {
+    /// The first hit.
+    AtOnce,
+    /// Friction: repeats from several chats within a week.
+    Friction,
+    /// A refusal: the same one in several different chats within a day.
+    AcrossChats,
+}
+
 /// One friction occurrence ready to record: its key, the call that showed it and a snippet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
@@ -215,8 +228,8 @@ pub struct Hit {
     pub cause: String,
     /// The priority a new entry gets: `high`, `normal` or `low`.
     pub priority: &'static str,
-    /// Whether one hit opens an entry; otherwise the tracker waits for repeats.
-    pub at_once: bool,
+    /// When a new entry opens ([`Open`]); the engine maps it to the tracker's rule.
+    pub open: Open,
     /// Content-free facts about the call ([`facts`]): tool, action, error code, broker
     /// task and job ids, duration. Never arguments or result text.
     pub meta: Value,
@@ -322,14 +335,16 @@ mod user_side_tests {
 
 /// The error text of a tool result: its error, message, reason or text output.
 fn error_text(result: &Value) -> Option<&str> {
-    ["error", "message", "reason", "output"]
+    // Never `output` (#462 rule): that is the tool's own result text, which can hold content.
+    ["error", "message", "reason"]
         .iter()
         .find_map(|field| result[*field].as_str().filter(|text| !text.is_empty()))
 }
 
-/// What a tool result said, for evidence: its error text, else the whole result, cut short.
-fn said(result: &Value) -> String {
-    error_text(result).map_or_else(|| cut(&result.to_string(), 300), |text| cut(text, 300))
+/// What a tool result said, for evidence: its error text with the call's values masked, cut
+/// short. Never the result's output or the whole result: a tracker entry holds no tool output.
+fn said(result: &Value, args: &Value) -> String {
+    error_text(result).map_or_else(String::new, |text| cut(&mask_arguments(text, args), 300))
 }
 
 /// `text` with every value the call sent, and every key inside a nested value, replaced by
@@ -376,11 +391,14 @@ fn mask_arguments(text: &str, args: &Value) -> String {
 
 /// The priority of a new entry for error kind `kind`, and whether its first hit opens one:
 /// an uncertain effect, an unreadable file or a refused size stops work the first time.
-fn weight(kind: &str) -> (&'static str, bool) {
+fn weight(kind: &str, refused: bool) -> (&'static str, Open) {
     match kind {
-        "outcome_unknown" => ("high", true),
-        "read_failed" | "too_large" => ("normal", true),
-        _ => ("normal", false),
+        "outcome_unknown" => ("high", Open::AtOnce),
+        "read_failed" | "too_large" => ("normal", Open::AtOnce),
+        // A refusal tells the agent what to do; only many different chats making the same
+        // mistake in a day point at the tool's own description (docs/issue-reporting.md).
+        _ if refused => ("normal", Open::AcrossChats),
+        _ => ("normal", Open::Friction),
     }
 }
 
@@ -412,7 +430,8 @@ pub fn events(run: &mut Value, result: &Value) -> Vec<Value> {
         return events;
     }
     let keyed = |key: String, events: &mut Vec<Value>| {
-        events.push(json!({"key":key,"call":call,"said":said(result),"meta":meta}));
+        // Token waste is about the size or the pattern, never the text (#462 rule).
+        events.push(json!({"key":key,"call":call,"said":"","meta":meta}));
     };
     if matches!(
         status,
@@ -431,7 +450,8 @@ pub fn events(run: &mut Value, result: &Value) -> Vec<Value> {
             let text = error_text(result).filter(|_| !foreign).unwrap_or("");
             let cause = cut(&mask_arguments(text, &args), 300);
             events.push(json!({"key":format!("{name}: {kind}"),"call":call,
-                "said":said(result),"cause":cause,"kind":kind,"meta":meta}));
+                "said":said(result, &args),"cause":cause,"kind":kind,
+                "refused":status == "rejected","meta":meta}));
         }
     }
     // Token waste: the result's full size, a cut result paged back, a whole-file rewrite
@@ -440,11 +460,23 @@ pub fn events(run: &mut Value, result: &Value) -> Vec<Value> {
         .as_u64()
         .unwrap_or_else(|| result.to_string().len() as u64);
     events.push(json!({"metric":"bytes","tool":name,"n":bytes,"call":call,"meta":meta}));
-    if name == "recall_compacted" && args["tool_call_id"].is_string() {
-        keyed(
-            "recall_compacted: cut result paged back".into(),
-            &mut events,
-        );
+    // Paging back a cut result is the designed way to read it; only the same call recalled a
+    // third time in one run says its cut is too small.
+    if let Some(recalled) = args["tool_call_id"]
+        .as_str()
+        .filter(|_| name == "recall_compacted")
+    {
+        if !run["friction_recalls"].is_object() {
+            run["friction_recalls"] = json!({});
+        }
+        let seen = run["friction_recalls"][recalled].as_u64().unwrap_or(0) + 1;
+        run["friction_recalls"][recalled] = json!(seen);
+        if seen == RECALLS_BEFORE_FRICTION {
+            keyed(
+                "recall_compacted: the same cut result paged back 3 times".into(),
+                &mut events,
+            );
+        }
     }
     if name == "file_write" && status == "success" {
         let receipt = &result["output"]["write_receipt"];
@@ -492,14 +524,17 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
     for event in events {
         let call = event["call"].as_str().map(str::to_owned);
         if let Some(key) = event["key"].as_str() {
-            let (priority, at_once) = weight(event["kind"].as_str().unwrap_or(""));
+            let (priority, open) = weight(
+                event["kind"].as_str().unwrap_or(""),
+                event["refused"].as_bool().unwrap_or(false),
+            );
             hits.push(Hit {
                 key: key.to_owned(),
                 call,
                 evidence: event["said"].as_str().unwrap_or("").to_owned(),
                 cause: event["cause"].as_str().unwrap_or("").to_owned(),
                 priority,
-                at_once,
+                open,
                 meta: event["meta"].clone(),
             });
             continue;
@@ -526,7 +561,11 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
             evidence: format!("{metric} {n}"),
             cause: String::new(),
             priority: if metric == "bytes" { "low" } else { "normal" },
-            at_once: metric == "bytes",
+            open: if metric == "bytes" {
+                Open::AtOnce
+            } else {
+                Open::Friction
+            },
             meta: event["meta"].clone(),
         });
     }
@@ -543,7 +582,7 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
                 evidence: "Reported by the build's background notice".into(),
                 cause: String::new(),
                 priority: "normal",
-                at_once: false,
+                open: Open::Friction,
                 meta: Value::Null,
             }),
     );
