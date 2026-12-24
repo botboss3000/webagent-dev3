@@ -87,13 +87,13 @@ role, which is why the account generation rotates and old guest sessions end.
 ## Signing in instead of signing up
 
 Signing in to an existing account attaches the browser to that account; chats made as a guest stay on
-the guest account and do not follow. The sidebar sign-in form therefore warns once, before sending
-anything (`web/shell/account-panel.js` `sidebarSignIn`): the first press shows "Your guest chats stay
-on this guest account and will not open after you sign in. Press Sign in again to continue." and only
-the second press submits. "Sign in with a passkey" in the same form shares the warning: whichever of
-the two is pressed first only warns (ending "Press Sign in with a passkey again to continue." for the
-passkey button), and nothing is sent until a second press. The warning is shown in sign-in mode only
-and does not look the username up.
+the guest account and do not follow. When this browser's guest has any chat, open or archived, the
+sidebar sign-in form therefore asks in a dialog before sending the sign-in (`web/shell/account-panel.js`
+`sidebarSignIn`, the shared `confirmDialog`): "Leave your guest chats?", with Cancel and Sign in.
+Cancel or Escape sends nothing and keeps what was typed; Sign in continues, and the dialog is not
+shown again on that page. "Sign in with a passkey" asks the same way. With no guest account or no
+chats there is no dialog and the first press signs in; if the chat list cannot be read, it asks.
+Create account never asks, and nothing looks the username up.
 
 ## Bounds
 

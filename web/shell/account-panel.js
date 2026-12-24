@@ -5,6 +5,7 @@
 import { icon } from '../components/icon/icon.js';
 import { api } from './api.js';
 import { createConfigForm, createConfigList, createTextRow } from '../components/config-rows/config-rows.js';
+import { confirmDialog } from '../components/confirm-dialog/confirm-dialog.js';
 import { mountPasskeyLogin } from '../components/passkey/passkey.js';
 
 const THEMES = [
@@ -90,8 +91,25 @@ function feedbackForm(onDone) {
   return { form, reset, focus: () => body.focus() };
 }
 
+// Whether this browser is signed in as a guest with any chat, open or archived. No guest account
+// (401) means none; a list that cannot be read counts as some, so chats are never left unsaid.
+async function hasGuestChats() {
+  try {
+    const lists = await Promise.all(['active', 'archived'].map((status) => api(`/sessions?status=${status}&limit=1`)));
+    return lists.some((list) => list.sessions.length > 0);
+  } catch (error) {
+    return error.status !== 401;
+  }
+}
+
+const LEAVE_GUEST_CHATS = {
+  title: 'Leave your guest chats?',
+  text: 'Your guest chats stay on this guest account and will not open after you sign in.',
+  approveLabel: 'Sign in',
+};
+
 /* The sidebar footer's sign-in and create-account form for a signed-out visitor; a finished sign-in
-   reloads, and a sign-in first warns that this browser's guest chats stay on the guest account. */
+   reloads, and a sign-in that would leave guest chats behind asks first. */
 function sidebarSignIn() {
   const box = element('div', 'account-sign-in');
   const list = createConfigList(box, { label: 'Sign in', plain: true });
@@ -144,23 +162,27 @@ function sidebarSignIn() {
   });
   // At the daily guest cap (chat/session/session.js) the form switches to Create account.
   window.addEventListener('v3-guest-cap', () => { if (!register) toggle.click(); });
-  // A sign-in keeps this browser's guest chats on the guest account, so the first Save only warns
-  // (never asking the server whether the username exists) and a second Save signs in.
-  // The passkey button signs in too, so its first press warns the same way (one shared flag).
-  const warning = element('div', 'account-sign-in-warning');
-  warning.hidden = true;
-  box.insertBefore(warning, toggle);
-  let warned = false;
-  box.addEventListener('click', (event) => {
-    // The passkey button signs in also while the form shows Create account, so it warns there too.
-    const byPasskey = !!event.target.closest('.account-sign-in-passkey');
-    if (warned || (!byPasskey && (register || !event.target.closest('.cfr-form-bar .ac-btn-primary')))) return;
+  // A sign-in leaves this browser's guest chats on the guest account, so with any there it asks
+  // first (password or passkey button alike). Creating an account keeps the chats and never asks.
+  let approved = false;
+  let asking = false;
+  box.addEventListener('click', async (event) => {
+    // The passkey button signs in also while the form shows Create account, so it asks there too.
+    const button = event.target.closest('.account-sign-in-passkey')
+      || (!register && event.target.closest('.cfr-form-bar .ac-btn-primary'));
+    if (approved || !button) return;
     event.preventDefault();
     event.stopPropagation();
-    warned = true;
-    warning.textContent = 'Your guest chats stay on this guest account and will not open after you sign in. '
-      + (byPasskey ? 'Press Sign in with a passkey again to continue.' : 'Press Sign in again to continue.');
-    warning.hidden = false;
+    if (asking) return;
+    asking = true;
+    const chats = await hasGuestChats();
+    const proceed = !chats || (await confirmDialog(LEAVE_GUEST_CHATS));
+    asking = false;
+    if (!proceed) return;
+    approved = true;
+    button.click();
+    // Asked once per page; with no chats yet, a later press looks again.
+    approved = chats;
   }, true);
 
   async function submit(values) {

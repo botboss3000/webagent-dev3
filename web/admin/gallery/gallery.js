@@ -226,6 +226,14 @@ const SPECIMENS = {
       createActionButton({ label: 'Archive', iconHtml: icon('archive', 18), tone: 'danger', confirm: 'Archive?', onPress: () => {} }).element);
     body.append(row);
   }),
+  'confirm-dialog': (body) => live(body, '../../components/confirm-dialog/confirm-dialog.js', ({ confirmDialog }) => {
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'btn';
+    open.textContent = 'Open the dialog';
+    open.addEventListener('click', () => void confirmDialog({ title: 'Try the dialog?', text: 'Nothing happens either way.' }));
+    body.append(open);
+  }),
   // The context panel's footer: the pencil grows into a note composer over its neighbour; sending does nothing here.
   'expanding-composer': (body) => live(body, '../../components/expanding-composer/expanding-composer.js', ({ createExpandingComposer }) => {
     const row = document.createElement('div');

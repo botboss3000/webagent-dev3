@@ -110,6 +110,13 @@ export const components = [
     css: 'card/card.css',
   },
   {
+    id: 'confirm-dialog',
+    title: 'Confirm dialog',
+    summary: 'A modal question with Cancel and one approving button; resolves true or false (signing in over guest chats).',
+    css: 'confirm-dialog/confirm-dialog.css',
+    js: 'confirm-dialog/confirm-dialog.js',
+  },
+  {
     id: 'drawer-swipe',
     title: 'Drawer swipe',
     summary: 'Phone gesture for the sidebar and chat shelves: the drawer follows the finger in from its screen edge and back out from anywhere on screen, and settles the way the finger last moved; tuned in config/web/rubber-band.json (edge_swipe).',

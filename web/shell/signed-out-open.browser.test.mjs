@@ -16,6 +16,8 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const apiCalls = [];
 let guest = false;
+// The guest's chats by list status, as GET /sessions answers.
+let chats = { active: [], archived: [] };
 const guestBodies = [];
 // A passkey as the second step after a password (a virtual authenticator holds its key).
 const CREDENTIAL = randomBytes(16);
@@ -53,6 +55,7 @@ const server = createServer(async (request, response) => {
       secondSteps.push(JSON.parse(body || '{}'));
       return json(200, { ok: true });
     }
+    if (url.pathname === '/api/v3/sessions' && request.method === 'GET' && guest) return json(200, { sessions: chats[url.searchParams.get('status') || 'active'] });
     if (url.pathname === '/api/v3/auth/me') return guest ? json(200, { user: 'guest-1', role: 'guest', csrf_token: 't' }) : json(401, { error: 'Sign in required' });
     return json(401, { error: 'Sign in required' });
   }
@@ -78,6 +81,12 @@ const closePage = async (page) => {
   await within(page.close(), 5000, 'closing the page').catch(() => {});
 };
 const LIMIT = { timeout: 30000 };
+// Waits until the server has seen `call` `count` times, and no more.
+const waitForCalls = async (call, count) => {
+  const seen = () => apiCalls.filter((entry) => entry === call).length;
+  for (const end = Date.now() + 8000; seen() < count && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(seen(), count, `${call} was sent ${count} times`);
+};
 test.after(async () => {
   await within(browser.close(), 10000, 'closing the browser').catch(() => {});
   server.closeAllConnections();
@@ -98,6 +107,7 @@ test('a shared /app#/chat/<agent> link opens that agent\'s chat', LIMIT, async (
 for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 720 }]) {
   test(`open mode, signed out at ${viewport.name} width: member app, sign-in form in the account section, guest made on first send`, LIMIT, async () => {
     guest = false;
+    chats = { active: [], archived: [] };
     apiCalls.length = 0;
     const page = await browser.newPage({ viewport });
     page.setDefaultTimeout(8000);
@@ -153,14 +163,40 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.equal(await inputs.nth(1).getAttribute('type'), 'password');
     assert.equal(await form.locator('.cfr-form-state').textContent(), '', 'no unsaved-changes note');
     assert.equal(await form.locator('.cfr-form-bar .ac-btn-primary').isDisabled(), false, 'Sign in is ready after typing');
-    // A sign-in warns first that this browser's guest chats stay behind; nothing is sent yet.
     assert.equal(apiCalls.includes('POST /api/v3/auth/login'), false, 'typing sends nothing');
-    await form.locator('.cfr-form-bar .ac-btn-primary').click();
-    await form.getByText('Your guest chats stay on this guest account').waitFor();
-    assert.equal(apiCalls.includes('POST /api/v3/auth/login'), false, 'the first click only warns');
+    // No guest account, so no warning: the first click signs in.
     await form.locator('.cfr-form-bar .ac-btn-primary').click();
     await form.getByText('Incorrect username or password').waitFor();
-    assert.equal(apiCalls.includes('POST /api/v3/auth/login'), true, 'the second click signs in');
+    assert.equal(apiCalls.filter((call) => call === 'POST /api/v3/auth/login').length, 1, 'the first click signs in');
+    assert.equal(await page.getByText('Your guest chats stay').count(), 0, 'no warning without guest chats');
+    // A guest without a chat is not asked either.
+    guest = true;
+    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await waitForCalls('POST /api/v3/auth/login', 2);
+    assert.equal(await page.getByText('Your guest chats stay').count(), 0, 'no warning for a guest with no chats');
+    // With a guest chat (here an archived one) a dialog asks first; Cancel and Escape send nothing.
+    chats = { active: [], archived: [{ id: 'chat-1' }] };
+    const dialog = page.getByRole('dialog', { name: 'Leave your guest chats?' });
+    for (const leave of [() => dialog.getByRole('button', { name: 'Cancel' }).click(), () => page.keyboard.press('Escape')]) {
+      await form.locator('.cfr-form-bar .ac-btn-primary').click();
+      await dialog.waitFor();
+      const box = await dialog.boundingBox();
+      assert.equal(box.x >= 0 && box.x + box.width <= viewport.width, true, 'the dialog fits the screen');
+      assert.equal(await form.getByText('Your guest chats stay').count(), 0, 'the form itself shows no warning');
+      await leave();
+      await dialog.waitFor({ state: 'detached' });
+    }
+    assert.equal(apiCalls.filter((call) => call === 'POST /api/v3/auth/login').length, 2, 'cancelling sends nothing');
+    assert.equal(await inputs.nth(0).inputValue(), 'someone', 'cancelling keeps what was typed');
+    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await dialog.getByRole('button', { name: 'Sign in' }).click();
+    await waitForCalls('POST /api/v3/auth/login', 3);
+    // Approved once: another try is not asked again.
+    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await waitForCalls('POST /api/v3/auth/login', 4);
+    assert.equal(await dialog.count(), 0, 'asked once per page');
+    guest = false;
+    chats = { active: [], archived: [] };
     // Create account shares the same plain form and rows.
     await form.locator('.account-sign-in-toggle').click();
     assert.equal(await form.locator('.cfr-stage').getAttribute('aria-label'), 'Create account');
@@ -186,9 +222,9 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
   });
 }
 
-// The passkey button signs in too, so its first press only warns that guest chats stay behind,
-// and sends nothing; the second press asks for the challenge.
-test('the sidebar passkey button warns first and asks nothing on page open', LIMIT, async () => {
+// The passkey button signs in too, so with guest chats it opens the same dialog and sends nothing
+// until that is approved.
+test('the sidebar passkey button asks about guest chats first and requests nothing on page open', LIMIT, async () => {
   guest = false;
   apiCalls.length = 0;
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -200,13 +236,17 @@ test('the sidebar passkey button warns first and asks nothing on page open', LIM
   if (!(await passkey.isVisible())) { await closePage(page); return; }
   const options = 'POST /api/v3/auth/passkeys/login/options';
   assert.equal(apiCalls.includes(options), false, 'no passkey request on page open');
+  guest = true;
+  chats = { active: [{ id: 'chat-1' }], archived: [] };
   await passkey.click();
-  await form.getByText('Press Sign in with a passkey again to continue.').waitFor();
-  assert.equal(apiCalls.includes(options), false, 'the first press only warns');
-  await passkey.click();
-  await page.waitForFunction(() => !document.querySelector('.account-sign-in-passkey')?.disabled);
-  assert.equal(apiCalls.filter((call) => call === options).length, 1, 'the second press asks once');
-  // The second press left a passkey request open (no authenticator here): leave the page first.
+  const dialog = page.getByRole('dialog', { name: 'Leave your guest chats?' });
+  await dialog.waitFor();
+  assert.equal(apiCalls.includes(options), false, 'nothing is requested before the answer');
+  await dialog.getByRole('button', { name: 'Sign in' }).click();
+  await waitForCalls(options, 1);
+  guest = false;
+  chats = { active: [], archived: [] };
+  // The approved press left a passkey request open (no authenticator here): leave the page first.
   await closePage(page);
 });
 
@@ -230,8 +270,6 @@ test('a password sign-in finishes with a passkey as the second step', LIMIT, asy
   const inputs = form.locator('.cfr-row:not([hidden]) input');
   await inputs.nth(0).fill('passkey-owner');
   await inputs.nth(1).fill('fixture-words');
-  await form.locator('.cfr-form-bar .ac-btn-primary').click();
-  await form.getByText('Your guest chats stay on this guest account').waitFor();
   await form.locator('.cfr-form-bar .ac-btn-primary').click();
   await page.getByRole('button', { name: 'Use your passkey' }).click();
   await new Promise((resolve) => { const started = Date.now(); const poll = () => (secondSteps.length || Date.now() - started > 8000 ? resolve() : setTimeout(poll, 50)); poll(); });

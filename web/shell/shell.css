@@ -1017,8 +1017,7 @@ body.page-full-bleed .content-body {
   padding-inline: var(--nav-pad-x);
 }
 
-.account-sign-in .cfr-row,
-.account-sign-in .account-sign-in-warning {
+.account-sign-in .cfr-row {
   padding-inline: 0;
 }
 
@@ -1045,15 +1044,6 @@ body.page-full-bleed .content-body {
 
 .account-sign-in-status:empty {
   display: none;
-}
-
-/* The note above the sidebar sign-in form's toggle: signing in leaves this browser's guest chats behind. */
-.account-sign-in-warning {
-  padding: 0 var(--nav-pad-x) var(--space-1);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--fg-3);
 }
 
 .account-theme {
