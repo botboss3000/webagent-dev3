@@ -4740,6 +4740,9 @@ _TREE_AHEAD = threading.local()
 # How many requests may hold a tree read ahead at once (about 40 MB each while they wait for the lock); one more reads
 # its tree under the lock, as before.
 _TREE_AHEAD_SLOTS = threading.BoundedSemaphore(4)
+# The checkout as this thread's preflight read it before the lock, for its advisory reports (Broker._preflight_checkout).
+_PREFLIGHT_LOCAL = threading.local()
+_PREFLIGHT_SLOTS = threading.BoundedSemaphore(2)  # its own, so waiting preflights never take a closeout's read-ahead
 
 
 def call_labelled(label, function, *args):
@@ -6004,6 +6007,7 @@ class Broker:
                 if job.get("batch_members") and job["status"] not in ("queued", "running"):
                     self._mirror_batch(job)
             self.scheduler.migrate_legacy()
+            self._drop_unfinished_preparations()
             # #408: the start-up pass holds the broker lock like every other caller. A job it admits can end and run
             # admission from its own thread while this pass still runs, and admit the same queued job again.
             with self.lock:
@@ -7734,7 +7738,7 @@ class Broker:
         return job["job_id"]
 
     def _current_release_blob(self):
-        completed = sorted((job for job in self.jobs.values()
+        completed = sorted((job for job in list(self.jobs.values())  # also read without the lock
                             if job.get("isolated") and (job["status"] == "completed"
                             or job.get("operator_adopted_at"))),
                            key=lambda job: (job.get("finished_at", job["created_at"]), job["job_id"]))
@@ -7970,8 +7974,9 @@ class Broker:
                              "Begin a new task from the current release and reapply this task's edits (or copy the changed files), "
                              "then run preflight/ui_test again. Do not finish this task assuming it includes those released changes.")}
 
-    def _sync_report(self, live, candidate, changed, offset=0, base=None):
-        return release.checkout_drift(live, self.runner.snapshot(), candidate,
+    def _sync_report(self, live, candidate, changed, offset=0, base=None, checkout=None):
+        """checkout: its bytes when the caller read them already; only preflight, whose reports are advice, does."""
+        return release.checkout_drift(live, self.runner.snapshot() if checkout is None else checkout, candidate,
                                       changed, context_digest, offset, base)
 
     def _other_task_row(self, item):
@@ -8164,11 +8169,12 @@ class Broker:
         entries[docs_index.INDEX_PATH] = updated
         return release.archive(entries, context_digest), sorted(set(changed) | {docs_index.INDEX_PATH})
 
-    def _sync_job(self, job, live, candidate, changed):
+    def _sync_job(self, job, live, candidate, changed, report=None):
         # Recheck at admission and before the first external effect. docs/index.md never
         # pauses a release: the broker rewrites it from the candidate's documents.
         changed = [path for path in changed if path != docs_index.INDEX_PATH]
-        report = self._sync_report(live, candidate, changed, base=self._task_base(job))
+        # report: worked out ahead from these same bytes (_prepare_start).
+        report = report or self._sync_report(live, candidate, changed, base=self._task_base(job))
         job["synchronization"] = report
         # Drift in files this release does not change never pauses it; the report still lists it.
         if report["affected"] and job.get("sync_ack_digest") != report["digest"]:
@@ -9803,6 +9809,89 @@ class Broker:
         with self.lock:
             self.scheduler.housekeeping()
 
+    # Prepare a release's start outside the broker lock (#468). Tests that need a start in the same call switch it off.
+    prepare_starts = True
+    PREPARE_SECONDS = 120  # a preparation that takes longer is given up: the next pass does the work itself
+
+    def _prepared_start(self, job):
+        """What _prepare_start worked out for this release, None when this pass must do the work itself, or False while it
+        is being prepared (the caller leaves the release queued). One preparation at a time, so at most one candidate is
+        kept, and only until the pass that follows it. Caller holds self.lock."""
+        if not self.prepare_starts:
+            return None
+        record = self.__dict__.get("_start_ahead")
+        if record is not None and record["thread"].is_alive():
+            if not record["done"]:
+                if time.monotonic() - record["at"] > self.PREPARE_SECONDS:
+                    self._start_ahead = None  # given up; when it ends after all, it starts nothing
+                    return None
+                record["again"] = record["again"] or record["job_id"] != job["job_id"]
+                return False
+            if record["job_id"] == job["job_id"]:
+                record["job_id"] = None  # used once
+                return record["result"]
+            record["again"] = True  # its own pass is still to come or running; this release is prepared after it
+            return False
+        record = {"job_id": job["job_id"], "at": time.monotonic(), "done": False, "again": False, "result": None}
+        record["thread"] = threading.Thread(target=self._prepare_start, args=(record, job), name="start-prepare", daemon=True)
+        try:
+            record["thread"].start()
+        except RuntimeError:  # no thread to be had
+            return None
+        self._start_ahead = record
+        return False
+
+    def _prepare_start(self, record, job):
+        """Without the lock: the slow part of starting one release (6-9 s, 12-24): its candidate, drift report and
+        unpacked files. Then one queue pass, which uses the result only if everything it was made from is unchanged
+        (_start_inputs); any error or difference means that pass works it out under the lock as before."""
+        staged = self.state / job["job_id"] / ("prepared-" + uuid.uuid4().hex)
+        started, read, written = time.monotonic(), *_process_io()
+        try:
+            folder = self.state / job["job_id"]
+            base, task = (folder / "base.tar").read_bytes(), (folder / "task.tar").read_bytes()
+            live, checkout = self._current_release_blob(), self.runner.snapshot()
+            result = {"inputs": self._start_inputs(base, task, live, checkout), "staged": staged}
+            candidate, changed = self._docs_index_candidate(*release.candidate(base, task, live, context_digest, allow_empty=True,
+                                                                              checkout=checkout))
+            result["report"] = self._sync_report(live, candidate, [p for p in changed if p != docs_index.INDEX_PATH],
+                                                 base=self._task_base(job), checkout=checkout)
+            result.update(candidate=candidate, changed=changed, digest=context_digest(candidate)[0])
+            del base, task, live, checkout
+            if not self.stopping:
+                release.extract(staged, candidate, context_digest)
+                record["result"] = result
+        except Exception as error:  # noqa: BLE001 - a head start only; the pass reports a real fault itself
+            broker_log("start of " + job["job_id"][:8] + " not prepared: " + type(error).__name__)
+        _record_step("start_prepare", started, read, written)
+        try:
+            with self.lock:
+                record["done"] = True
+                if self.__dict__.get("_start_ahead") is not record or self.stopping:
+                    return
+                self._start_next()
+        except Exception as error:  # noqa: BLE001 - the 60 s tick tries again
+            broker_log("queue pass after a prepared start failed: " + type(error).__name__ + ": " + str(error)[:200])
+        finally:
+            with self.lock:
+                record["result"] = None
+                if self.__dict__.get("_start_ahead") is record:
+                    self._start_ahead = None
+                    if record["again"] and not self.stopping:
+                        self._wake_queue_at(time.time() - 1)
+            shutil.rmtree(staged, ignore_errors=True)  # renamed away when it was used
+
+    def _drop_unfinished_preparations(self):
+        """At start-up, before any runs: a broker stopped during a preparation left its unpacked files behind."""
+        for job_id in self.jobs:
+            for left in (self.state / job_id).glob("prepared-*"):
+                shutil.rmtree(left, ignore_errors=True)
+
+    @staticmethod
+    def _start_inputs(*blobs):
+        """Identity of the archives a start is worked out from: the release's base and task, the live release, the checkout."""
+        return [hashlib.blake2b(blob, digest_size=32).digest() for blob in blobs]
+
     def _start_next(self):
         # The time from a release freeing the slot to the next start is recorded step by step on the started job
         # (start_gap, README "Waiting reasons"), so a gap explains itself.
@@ -9917,6 +10006,13 @@ class Broker:
                     self._waiting(job,self._drain_reason());continue
                 self._lease(job)
                 folder = self.state / job["job_id"]
+                ready = self._prepared_start(job) if controlled and not job.get("sync_resume") else None
+                if ready is False:
+                    # Its scopes stay kept for it, so nothing behind it in the queue takes them meanwhile.
+                    with contextlib.suppress(ValueError, PermissionError):
+                        reserved |= self.scheduler.job_scopes(job)
+                    self._waiting(job, "is being prepared to start")
+                    continue
                 base = (folder / "base.tar").read_bytes()
                 task = (folder / "task.tar").read_bytes()
                 live = self._current_release_blob()
@@ -9924,10 +10020,16 @@ class Broker:
                 if resuming:
                     base = (folder / "admitted_base.tar").read_bytes()
                     task = (folder / "candidate.tar").read_bytes()
-                candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True,
-                                                       checkout=self._checkout_live())
-                candidate, changed = self._docs_index_candidate(candidate, changed)
-                if not self._sync_job(job, live, candidate, changed):
+                checkout = self._checkout_live()  # always read here: a preparation counts only for these very files
+                if ready is not None and (checkout is None or ready["inputs"] != self._start_inputs(base, task, live, checkout)):
+                    ready = None
+                    _record_cost("start_prepare.stale", 0, 0, 0)
+                if ready is not None:
+                    candidate, changed = ready["candidate"], ready["changed"]
+                else:
+                    candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True, checkout=checkout)
+                    candidate, changed = self._docs_index_candidate(candidate, changed)
+                if not self._sync_job(job, live, candidate, changed, report=ready and ready["report"]):
                     continue
                 members = [self.jobs[jid] for jid in job.get("batch_members", ())] if resuming else []
                 if not controlled and not resuming and job["operation"] == "build_deploy" and not job["synchronization"]["total"]:
@@ -9998,7 +10100,12 @@ class Broker:
                     if context_digest(release.snapshot(release_root, CONTEXT, context_digest))[0] != digest:
                         raise ValueError("prepared release changed across broker restart")
                 else:
-                    release.extract(release_root, candidate, context_digest)
+                    moved = False
+                    if ready is not None and ready["digest"] == digest:
+                        with contextlib.suppress(OSError):
+                            os.rename(ready["staged"], release_root);moved = True
+                    if not moved:
+                        release.extract(release_root, candidate, context_digest)
                 if resuming:  # resumed from its own candidate (a decision): not bumpable, a reset would lose it
                     (folder / "queued.json").unlink(missing_ok=True)
                 else:
@@ -17534,6 +17641,7 @@ class Broker:
                 raise ValueError("pending_requests takes only backlog")
             return {"pending": self.scheduler.reconcile_pending(dry_run=True, backlog=True)}
         self._preflight_prewarm(request)
+        checkout = self._preflight_checkout(request)
         outer = getattr(_PERF_LOCAL, "active", None)
         staged = self._begin_stage(request)
         ahead = getattr(_TREE_AHEAD, "value", None)
@@ -17550,6 +17658,9 @@ class Broker:
             if ahead is None and _TREE_AHEAD.value is not None:
                 _TREE_AHEAD_SLOTS.release()  # taken in _tree_prewarm
             _TREE_AHEAD.value = ahead  # the read-ahead lasts one request; a nested one keeps its caller's
+            if checkout:
+                _PREFLIGHT_LOCAL.checkout = None
+                _PREFLIGHT_SLOTS.release()
             if staged is not None:
                 _BEGIN_LOCAL.staged = None
                 shutil.rmtree(staged, ignore_errors=True)
@@ -17669,6 +17780,34 @@ class Broker:
                 self._cached_release_plan(own_changed, edited, candidate, blobs[0], request["trusted"])
         except Exception:  # noqa: BLE001 - a warm-up only; the locked preflight computes everything itself
             return
+
+    def _preflight_checkout(self, request):
+        """Before the broker lock: read the checkout once for a preflight's two drift reports, which each read it under the
+        lock (about 1.2 s each, 12-24). Only preflight may use it, because its reports are advice: finish, decide, admission
+        and promotion always read the checkout themselves. True when it is kept for this request (handle drops it)."""
+        args = request.get("arguments") if isinstance(request, dict) else None
+        if (not isinstance(args, dict) or request.get("name") not in {"build_work", "v3_build_work"}
+                or args.get("action") != "preflight" or getattr(_PREFLIGHT_LOCAL, "checkout", None) is not None
+                or getattr(self.lock, "holder_ident", None) == threading.get_ident()
+                or not any(i.get("task_id") == args.get("task_id") and i.get("workspace") == request.get("workspace")
+                           and i.get("user_id") == (request.get("trusted") or {}).get("user_id") for i in list(self.work.values()))
+                or not _PREFLIGHT_SLOTS.acquire(blocking=False)):
+            return False
+        started, read, written = time.monotonic(), *_process_io()
+        try:
+            release_id = self._release_id()
+            _PREFLIGHT_LOCAL.checkout = (release_id, self.runner.snapshot())
+        except Exception:  # noqa: BLE001 - a head start only; the locked reports read it themselves
+            _PREFLIGHT_SLOTS.release()
+            return False
+        _record_step("checkout_read_ahead", started, read, written)
+        return True
+
+    def _preflight_early(self):
+        """The checkout this request's preflight read early, or None: not a preflight, or a release finished meanwhile
+        (compared with the new live release, the old checkout would show drift that is not there)."""
+        early = getattr(_PREFLIGHT_LOCAL, "checkout", None)
+        return early[1] if early is not None and early[0] == self._release_id() else None
 
     def _tree_prewarm(self, request):
         """Before the broker lock (#474): read the task tree a request reads under it, so the locked step only takes its
@@ -18749,7 +18888,8 @@ class Broker:
                     if type(offset) is not int or offset < 0:
                         raise ValueError("Nonnegative offset required")
                     report = self._sync_report(live, candidate, changed, offset,
-                                               self._task_base(job) if job else base)
+                                               self._task_base(job) if job else base,
+                                               checkout=self._preflight_early())
                     perf_mark("sync_report")
                     if action == "preflight":
                         if job:
@@ -18777,7 +18917,7 @@ class Broker:
                             refusal = ("Checkout paths changed with no authorship entry: " + ", ".join(authorship.get("unjournaled", [])[:10])
                                        + "; record operator edits with buildctl authorship-adopt PATH --reason TEXT")
                         # rebuild_checkout quotes the checkout's own drift (live against live), not this task's.
-                        own_drift = self._sync_report(live, live, (), base=None)
+                        own_drift = self._sync_report(live, live, (), base=None, checkout=self._preflight_early())
                         checkout_drift = ({"checkout_drift": {"digest": own_drift["digest"], "total": own_drift["total"],
                                                               "paths": [row["path"] for row in own_drift["files"]]}}
                                           if own_drift["total"] else {})

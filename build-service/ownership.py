@@ -996,7 +996,7 @@ STEWARD_SCAN_SECONDS=2*86400
 # A maintenance drain older than this has outlived any install (its trial and drain waits are 10 minutes each).
 DRAIN_LEFT_SECONDS=45*60
 # Queue reasons that are only the queue's own order: a build slot or compile token, never a blocker.
-SLOT_WAITS=("waits for a free build","waits until no release build runs")
+SLOT_WAITS=("waits for a free build","waits until no release build runs","is being prepared to start")
 # The task whose broker install a queued job waits for (host.py _check_held, _release_held and the drain wait).
 INSTALL_WAIT=re.compile(r"(?:install pending \(task |broker install of task |release of task )([^\s,:;)]+)")
 # How long an incident stays open, after it began and after the broker's own act on it, before a Steward agent run looks at

@@ -2448,7 +2448,11 @@ plan is stored only when that context read without error and was the same before
 plan silently fell back (`plan_fallback`: compiler inputs or engine modes unavailable), so a transient docker
 failure never pins the slower lane. A plan that compared a stacked install with the checkout, or that
 changes an engine (it asks the boot supervisor), is not stored either: that context covers neither. The candidates themselves and the checkout-reading steps (synchronization
-report, checkout drift, base-behind) are still computed under the lock.
+report, checkout drift, base-behind) are still computed under the lock. Since 12-24 those two reports of a preflight
+share one read of the checkout, taken just before the lock (`_preflight_checkout`, step `checkout_read_ahead`) and
+dropped with the request. Only preflight uses it, because its reports are advice: finish, decide, admission, promotion
+and the checks before a deployment always read the checkout themselves, so a file that changed after a preflight's read
+is still seen there. A copy kept between requests was considered and left out for that reason.
 
 Task trees are read before the broker lock too (#474). A request whose locked step reads a whole task tree reads it
 first (`Broker._tree_prewarm` in `handle`, then `_tree_read_ahead`), for the caller's own task only: the release
@@ -3484,6 +3488,17 @@ release of a live uncommitted broker install first, then queue place: hot releas
 oldest first, unless moved by hand, see "Manual queue order"). A queued job that cannot start reserves its scopes
 (`Scheduler.queue_eligible`), so no later job takes them first and no wait cycle can form.
 `wait_cycles` is a diagnostic only; nothing breaks cycles.
+
+Prepared starts (12-24, #468): starting one release alone (its candidate, drift report and about 3,000 unpacked, synced
+files) took 6-9 s under the broker lock, inside whichever call ran the queue (a finish or a closeout, up to 15.6 s). The
+pass that reaches a release now hands that work to a `start-prepare` thread (`_prepare_start`) and leaves it queued with
+"is being prepared to start", its scopes kept for it. The thread then runs one queue pass, which applies every rule again
+(cancel, lost claims, holds, slots), reads the live release and the checkout itself, and uses the preparation only if
+those and the release's base and task archives are byte for byte the ones it was made from. Otherwise, after an error, or
+when a preparation takes over `PREPARE_SECONDS` (120), the pass does the work under the lock as before
+(`start_prepare.stale` counts changed inputs). One release is prepared at a time, so normally one candidate (about 40 MB)
+is kept, until that pass ends. Choosing the members of a merged release, and resuming a release after a decision, still
+run under the lock. Step `start_prepare` in `performance.json` is the preparation.
 
 Waiting reasons (12-20): a queued release that `_start_next` skips carries why on its record
 (`waiting_reason`, `waiting_since`), saved only when the text changes and cleared at admission; every queue

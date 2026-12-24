@@ -24,6 +24,7 @@ host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
 # Fixtures read the dashboard right after changing jobs; the read cache would hide that.
 host.READ_CACHE_SECONDS = 0
+host.Broker.prepare_starts = False  # these suites expect a start within the call; test_prepared_start covers the default
 
 
 def context(version="one", extra=None):
@@ -463,6 +464,61 @@ class BuildTests(unittest.TestCase):
                 self.call("v3_build_work", {"action":"finish", "task_id":"plan-task", "expected_inputs_sha256":second["inputs_sha256"]})
             self.assertEqual(held, [False, False])  # both of finish's plans came from the preflight
         self.assertNotEqual(first["inputs_sha256"], second["inputs_sha256"])
+
+    def test_preflight_reads_the_checkout_once_before_the_lock_and_finish_never_uses_that_read(self):
+        """12-24: preflight's drift reports are advice and share one early read. A checkout that changed since must still
+        be seen by finish, which decides what is released."""
+        _, digest = self.drift_fixture()
+        read, held = self.runner.snapshot, []
+        def counted(*args, **kwargs):
+            held.append(self.broker.lock.held_here())
+            return read(*args, **kwargs)
+        with patch.object(self.runner, "snapshot", counted):
+            before = self.call("v3_build_work", {"action":"preflight", "task_id":"sync-task"})
+            self.assertEqual([False], held)
+            self.assertIsNone(host._PREFLIGHT_LOCAL.checkout)
+            # The checkout moves during a preflight, after its read: that preflight reports the old state ...
+            files = host.release.entries(self.runner.blob, host.context_digest)
+            files["v3/README.md"] = (files["v3/README.md"][0], b"edited in the checkout meanwhile")
+            real = self.broker._handle
+            def moved(request):
+                self.runner.blob = host.release.archive(files, host.context_digest)
+                return real(request)
+            with patch.object(self.broker, "_handle", moved):
+                stale = self.call("v3_build_work", {"action":"preflight", "task_id":"sync-task"})
+            self.assertEqual(before["synchronization"]["digest"], stale["synchronization"]["digest"])
+            # ... and finish, told to go on with that report, reads the files as they are now and stops.
+            held.clear()
+            result = self.call("v3_build_work", dict(action="finish", task_id="sync-task", expected_inputs_sha256=digest,
+                                                     expected_sync_digest=stale["synchronization"]["digest"], sync_decision="proceed"))
+            self.assertIn(True, held)
+        self.assertEqual("needs_decision", result["status"])
+        self.assertNotEqual(stale["synchronization"]["digest"], result["synchronization"]["digest"])
+        slots = [host._PREFLIGHT_SLOTS.acquire(blocking=False) for _ in range(2)]
+        for taken in slots:
+            if taken:host._PREFLIGHT_SLOTS.release()
+        self.assertEqual([True] * 2, slots)  # every slot was given back
+
+    def test_a_release_that_finishes_after_the_early_read_causes_no_false_drift(self):
+        self.drift_fixture()
+        read = self.runner.snapshot
+        held = []
+        def counted(*args, **kwargs):
+            held.append(self.broker.lock.held_here())
+            return read(*args, **kwargs)
+        ids = iter(["before"])
+        with patch.object(self.runner, "snapshot", counted), \
+                patch.object(self.broker, "_release_id", lambda: next(ids, "after")):
+            self.call("v3_build_work", {"action":"preflight", "task_id":"sync-task"})
+        self.assertEqual(False, held[0])
+        self.assertEqual(2, held.count(True))  # both reports read the checkout again, under the lock
+
+    def test_another_owners_task_is_not_read_ahead(self):
+        self.drift_fixture()
+        request = {"name":"v3_build_work", "arguments":{"action":"preflight", "task_id":"sync-task"},
+                   "trusted":{"user_id":"someone-else"}, "workspace":"elsewhere"}
+        with patch.object(self.runner, "snapshot", side_effect=AssertionError("read")):
+            self.assertFalse(self.broker._preflight_checkout(request))
 
     def test_finish_refuses_a_mismatched_plan_before_any_job(self):
         self.runner.blob = context(extra={"v3/README.md":"released"})
