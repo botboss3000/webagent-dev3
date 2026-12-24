@@ -37,6 +37,10 @@ TEST_COVERAGE = ("adequate", "weak", "missing", "not needed")
 # Root causes a better prompt, skill or tool can fix, as opposed to a model limitation or an
 # auditor mistake; the performance tracker counts problems by this split.
 FIXABLE_CAUSES = ("unclear intent", "missing guidance", "missing or weak tool")
+# Causes that belong in the auditors' statistics only: no change to the app or the auditors settles them.
+UNFILED_CAUSES = ("model limitation", "unclear intent")
+# One audit's finding is its builder's to fix; an Issue is for what keeps coming back in this many audits.
+FEEDBACK_MIN_AUDITS = 3
 TRACKER_WINDOWS = (7, 30, 90, 365)
 ACCURACY_KINDS = ("user_override", "bug_after_pass")
 SHADOW_CONTROLS = ("path_rules", "permission_detectors", "coverage_gate", "diff_size_limit")
@@ -94,6 +98,20 @@ SECOND_AUDITOR_INSTRUCTIONS = (
     "evidence, required_change and user_input_needed. Never talk to the builder and never "
     "relay card wording; the broker routes audit cards to the user."
 )
+
+
+# How often in a row an auditor whose run failed starts again before the user is asked (12-23: the app briefly had no
+# free database connection, and three audits became questions although the model was fine).
+AUDITOR_RETRIES = 2
+# What a required change is about. Only a finding that names real harm (or, from an older auditor, names nothing) sends
+# a release back; "none" makes it a follow-up (12-23: a third of the change requests were wording or tests only).
+HARMS = ("none", "broken behaviour", "security", "data loss", "failed build")
+# The off switch: this many audits without a verdict, or releases kept waiting, stop the pre-build audits from holding
+# releases for AUDIT_PAUSE_SECONDS; then they are tried again. High-tier changes still wait for the user.
+AUDIT_PAUSE_SECONDS = 3600
+AUDIT_PAUSE_FAILURES = 3
+AUDIT_PAUSE_WAITING = 3
+PAUSED_AUDITOR = "broker (audits paused)"
 
 
 class AuditError(ValueError):
@@ -186,6 +204,11 @@ def _validate_criteria(criteria):
     return output
 
 
+def _unmet(item):
+    """Whether a finding asks for a change."""
+    return item["verdict"] not in ("met", "out of scope") and bool(item["required_change"])
+
+
 def _validate_findings(findings, criteria):
     ids = {item["id"] for item in criteria}
     if not isinstance(findings, list) or not findings:
@@ -223,6 +246,10 @@ def _validate_findings(findings, criteria):
         tests = item.get("tests")
         if tests is not None:
             row["tests"] = _validate_tests(tests)
+        if item.get("harm") is not None:
+            if item["harm"] not in HARMS:
+                raise AuditError("finding harm must be one of: " + ", ".join(HARMS))
+            row["harm"] = item["harm"]
         question, choices = item.get("question"), item.get("choices")
         if question is not None or choices is not None:
             if not isinstance(question, str) or not 1 <= len(question.strip()) <= 200:
@@ -291,6 +318,8 @@ class AuditStore:
         self.db.executescript(SCHEMA)
         # Which questions and verdicts were already posted on a local operator task's blocker board.
         self.db.execute("CREATE TABLE IF NOT EXISTS operator_notices(key TEXT PRIMARY KEY, posted_at REAL NOT NULL)")
+        # Each time the audits stopped holding releases (check_pause), and why.
+        self.db.execute("CREATE TABLE IF NOT EXISTS audit_pauses(at REAL NOT NULL, reason TEXT NOT NULL)")
         # Added after the first release: the inputs digest the pre-build auditor was given.
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(audits)")}
         if "audited_inputs" not in columns:
@@ -981,7 +1010,8 @@ class AuditStore:
         return [{"id": row["id"], "session_id": row["session_id"]} for row in rows]
 
     def fail_launch(self, launch_id, reason):
-        """Settle an auditor whose run ended without a verdict now, under the timeout policy, with the reason."""
+        """An auditor's run ended without a verdict: start it again up to AUDITOR_RETRIES times in a row, then settle
+        it under the timeout policy with the reason, which asks the user on the high tier only."""
         row = self._row("auditor_launches", "id", launch_id)
         if row is None:
             raise AuditError("unknown auditor launch")
@@ -991,8 +1021,38 @@ class AuditStore:
             return self._launch_view(row)
         with self.db:
             self.db.execute("UPDATE auditor_launches SET status='failed',finished_at=? WHERE id=?", (_now(), launch_id))
+        ended = [r["status"] for r in self.db.execute(
+            "SELECT status FROM auditor_launches WHERE audit_id=? AND role=? AND kind='launch' ORDER BY created_at DESC,"
+            "rowid DESC LIMIT ?", (row["audit_id"], row["role"], AUDITOR_RETRIES + 1))]
+        if ended != ["failed"] * (AUDITOR_RETRIES + 1):
+            self.enqueue_launch(row["audit_id"], row["role"], row["agent_id"], row["message"], user_id=row["user_id"],
+                                timeout_seconds=row["deadline_at"] - row["created_at"] if row["deadline_at"] else None)
+            return self.launch_view(launch_id)
         self.record_timeout(row["audit_id"], row["stage"], row["agent_id"], reason=_clip(reason, 300))
         return self.launch_view(launch_id)
+
+    def reopen_unanswered(self, audit_id):
+        """Take an audit back from the question opened because its auditor gave no verdict, so the stage can run
+        again. Returns the role to launch. A question an auditor asked itself stays the user's to answer."""
+        row = self._audit(audit_id)
+        last = (self.verdicts(audit_id) or [None])[-1]
+        cards = self.cards(audit_id, "open")
+        if row["state"] != "awaiting_user" or last is None or not last["timed_out"] or any(
+                card["batch"] != "stage" for card in cards):
+            raise AuditError("only an audit whose auditor failed or was too slow can run again; this one is in state "
+                             + row["state"] + (" with a question for the user" if cards else ""))
+        state, role = {"pre": ("building", "prebuild"), "post": ("postbuilding", "postbuild"),
+                       "second": ("second_review", "second")}[last["stage"]]
+        now = _now()
+        with self.db:
+            self.db.execute("UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE audit_id=? AND status='open'",
+                            (_canonical({"choice": None, "text": "closed: the auditor runs again", "user_id": None,
+                                         "automatic": True}), now, audit_id))
+            self.db.execute("UPDATE audits SET state=?,updated_at=? WHERE id=?", (state, now, audit_id))
+            # The runs before this one no longer count, so the new one has its own AUDITOR_RETRIES.
+            self.db.execute("UPDATE auditor_launches SET status='superseded' WHERE audit_id=? AND role=? AND status IN "
+                            "('failed','timed_out')", (audit_id, role))
+        return role
 
     def operator_notice_posted(self, key):
         """Whether this board notice was already posted."""
@@ -1051,6 +1111,12 @@ class AuditStore:
                  now, now if status == "done" else None, launch_id),
             )
         return self.launch_view(launch_id)
+
+    def newest_launch(self, launch):
+        """Whether no later auditor of the same role was opened for this audit."""
+        return self.db.execute(
+            "SELECT id FROM auditor_launches WHERE audit_id=? AND role=? AND kind='launch' ORDER BY created_at DESC,rowid DESC "
+            "LIMIT 1", (launch["audit_id"], launch["role"])).fetchone()["id"] == launch["id"]
 
     def finish_launches(self, audit_id, role, status="finished"):
         """Close the open launch of an auditor role once its verdict arrived or the stage is over."""
@@ -1178,8 +1244,9 @@ class AuditStore:
             })
         return expired
 
-    def record_verdict(self, audit_id, stage, auditor, verdict, findings, *, timed_out=False):
-        """Apply a pre-build, post-build or second-auditor verdict mapped to frozen criteria."""
+    def record_verdict(self, audit_id, stage, auditor, verdict, findings, *, timed_out=False, correction=False):
+        """Apply a pre-build, post-build or second-auditor verdict mapped to frozen criteria. With correction, the
+        auditor that passed the pre-build stage may take its pass back until the release is live."""
         if stage not in ("pre", "post", "second"):
             raise AuditError("stage must be pre, post or second")
         if verdict not in VERDICTS:
@@ -1190,7 +1257,9 @@ class AuditStore:
         criteria = self._version(audit_id)
         checked = _validate_findings(findings, criteria)
         round_counts = json.loads(row["rounds"])
-        if stage == "pre" and row["state"] not in ("intent_frozen", "building", "revising", "awaiting_user", "prebuild_hold"):
+        withdraws = correction and row["state"] == "prebuild_passed" and verdict != "pass"
+        if stage == "pre" and not withdraws and row["state"] not in (
+                "intent_frozen", "building", "revising", "awaiting_user", "prebuild_hold"):
             raise AuditError("pre-build verdict is not valid in state " + row["state"])
         if stage == "post" and row["state"] not in ("deployed", "postbuilding", "revising", "awaiting_user"):
             raise AuditError("post-build verdict is not valid in state " + row["state"])
@@ -1199,15 +1268,11 @@ class AuditStore:
                 "second auditor verdict is valid only after the post-build auditor passes on the high tier"
             )
         if timed_out:
-            if row["tier"] == "low":
-                verdict = "pass"
-                checked = [{
-                    "criterion": criteria[0]["id"], "verdict": "unclear",
-                    "evidence": "auditor timed out; low tier proceeds on the timeout policy",
-                    "required_change": "", "user_input_needed": False,
-                }]
-            else:
-                verdict = "ask"
+            verdict = "ask" if row["tier"] == "high" else "pass"
+        elif stage == "pre" and verdict == "revise":
+            wanted = [item for item in checked if _unmet(item)]
+            if wanted and all(item.get("harm") == "none" for item in wanted):
+                verdict = "pass"  # Nothing harmful: the release goes on and the findings are its follow-ups.
         opened_cards = []
         state = row["state"]
         if verdict == "pass":
@@ -1295,24 +1360,24 @@ class AuditStore:
         return self.snapshot(audit_id)
 
     def record_timeout(self, audit_id, stage, auditor, reason=""):
-        """Apply the auditor timeout policy: low tier passes, normal and high hold for the user.
+        """Apply the auditor timeout policy: the release goes on marked not audited; the high tier (access, payment,
+        deletion, tool permission, broker authority) holds for the user.
         reason says why an auditor whose run failed gives no verdict; empty means it was only too slow."""
         row = self._audit(audit_id)
         criteria = self._version(audit_id)
-        low = row["tier"] == "low"
+        high = row["tier"] == "high"
         findings = [{
             "criterion": criteria[0]["id"], "verdict": "unclear",
             "evidence": ("the auditor could not run (" + reason + "); " if reason else "auditor timed out; ") + (
-                "low tier proceeds on the timeout policy" if low
-                else "normal or high tier holds the verdict"
+                "a high-tier change waits for the user" if high else "the release goes on without this check"
             ),
-            "required_change": "", "user_input_needed": not low,
+            "required_change": "", "user_input_needed": high,
         }]
         result = self.record_verdict(
-            audit_id, stage, auditor, "pass" if low else "ask", findings, timed_out=True
+            audit_id, stage, auditor, "ask" if high else "pass", findings, timed_out=True
         )
-        if not low:
-            # Normal and high tier hold for the user: give them a card to answer.
+        if high:
+            # Held for the user: give them a card to answer.
             self.open_card(audit_id, criteria[0]["id"], "pre" if stage == "pre" else "post",
                            ("The auditor could not run (" + reason + ")" if reason else "The auditor did not reply in time")
                            + ", so nobody has checked this change against "
@@ -1468,7 +1533,7 @@ class AuditStore:
         if state == "prebuild_passed":
             return {
                 "decision": "allow", "deploy": True, "cancel_job": False,
-                "reason": "pre-build audit passed",
+                "reason": self.pass_note(audit_id) or "pre-build audit passed",
             }
         if state == "stopped":
             return {
@@ -1501,6 +1566,57 @@ class AuditStore:
             "decision": "hold", "deploy": False, "cancel_job": False,
             "reason": "pre-build audit has not passed (state " + state + "); deployment held",
         }
+
+    def pass_note(self, audit_id):
+        """What the user should know about a passed pre-build audit: nobody judged it, or its follow-ups; else ""."""
+        latest = next((v for v in reversed(self.verdicts(audit_id)) if v["stage"] == "pre"), None)
+        if latest is None or latest["verdict"] != "pass":
+            return ""
+        if latest["timed_out"]:
+            return "not audited: " + latest["findings"][0]["evidence"]
+        wanted = [item for item in latest["findings"] if _unmet(item)]
+        return "" if not wanted else "pre-build audit passed with follow-ups that do not hold the release:\n" + "\n".join(
+            "- [" + item["criterion"] + "] " + item["required_change"][:600] for item in wanted[:20])
+
+    def pause(self, now=None):
+        """The active pause {at, reason, until}: while it lasts, no pre-build audit below the high tier holds a release."""
+        row = self.db.execute("SELECT at,reason FROM audit_pauses ORDER BY at DESC LIMIT 1").fetchone()
+        if row is None or row["at"] + AUDIT_PAUSE_SECONDS <= (_now() if now is None else now):
+            return None
+        return {"at": row["at"], "reason": row["reason"], "until": row["at"] + AUDIT_PAUSE_SECONDS}
+
+    def check_pause(self, waiting, now=None):
+        """Start a pause when auditors keep giving no verdict or keep several releases waiting; the active one or None."""
+        now = _now() if now is None else now
+        active = self.pause(now)
+        if active:
+            return active
+        # Failures from before or during the last pause were already answered by it.
+        last = self.db.execute("SELECT MAX(at) FROM audit_pauses").fetchone()[0]
+        since = max(now - AUDIT_PAUSE_SECONDS, (last or 0) + AUDIT_PAUSE_SECONDS)
+        failed = self.db.execute("SELECT COUNT(DISTINCT audit_id) FROM verdicts WHERE timed_out=1 AND auditor<>? "
+                                 "AND created_at>?", (PAUSED_AUDITOR, since)).fetchone()[0]
+        if failed < AUDIT_PAUSE_FAILURES and waiting < AUDIT_PAUSE_WAITING:
+            return None
+        reason = (str(failed) + " audits ended without a verdict within an hour" if failed >= AUDIT_PAUSE_FAILURES
+                  else str(waiting) + " releases were kept waiting past their audits' deadlines")
+        with self.db:
+            self.db.execute("INSERT INTO audit_pauses(at,reason) VALUES(?,?)", (now, reason))
+        return self.pause(now)
+
+    def overdue(self, audit_id, now=None):
+        """Whether an undecided pre-build audit is past the deadline its first auditor had: that run failed or was never
+        picked up, and a later one is still owed. An audit that is only slow is not."""
+        last = self.db.execute("SELECT MAX(created_at) FROM verdicts WHERE audit_id=? AND stage='pre'", (audit_id,)).fetchone()[0]
+        return self.db.execute(
+            "SELECT 1 FROM auditor_launches WHERE audit_id=? AND role='prebuild' AND kind='launch' AND deadline_at<? "
+            "AND created_at>? AND status IN ('pending','launched','failed') LIMIT 1",
+            (audit_id, _now() if now is None else now, last or 0)).fetchone() is not None
+
+    def settle_paused(self, audit_id, reason):
+        """Let one release go on unjudged during a pause. Its newest auditor may still send a verdict until it is live."""
+        self.finish_launches(audit_id, "prebuild", "failed")
+        return self.record_timeout(audit_id, "pre", PAUSED_AUDITOR, reason="audits are paused: " + reason)
 
     def deployment_allowed(self, audit_id):
         """Deploy only after a pre-build pass; an open ask, revise or card holds it."""
@@ -1540,7 +1656,7 @@ class AuditStore:
         } for row in rows]
 
     def record_audit_feedback(self, audit_id, criterion, cause, area, note=""):
-        """Group a finding's root cause and area into one Issue draft or add an occurrence."""
+        """Count one finding under its root cause and area; pending_feedback decides when that becomes an Issue."""
         self._audit(audit_id)
         criteria = self._version(audit_id)
         if criterion not in {item["id"] for item in criteria}:
@@ -1575,24 +1691,7 @@ class AuditStore:
                     (now, feedback_id),
                 )
                 self._insert_occurrence(feedback_id, audit_id, criterion, note, now)
-        item = self.feedback_item(feedback_id)
-        if item["issue_entry"]:
-            request = {
-                "action": "occurrence", "entry": item["issue_entry"],
-                "note": (cause + " / " + area + (": " + note if note else ""))[:2000],
-            }
-            action = "occurrence"
-        else:
-            request = {
-                "action": "submit", "kind": "improvement", "feature": area, "title": item["title"],
-                "proposed_change": "Fix the recurring audit root cause '" + cause + "' in " + area + ".",
-                "benefit": "A finding with root cause '" + cause + "' in " + area + " stops recurring.",
-            }
-            action = "submit"
-        return {
-            "feedback": item, "action": action, "issue_request": request,
-            "labels": [FEEDBACK_LABEL],
-        }
+        return {"feedback": self.feedback_item(feedback_id)}
 
     def _insert_occurrence(self, feedback_id, audit_id, criterion, note, now):
         self.db.execute(
@@ -1616,24 +1715,29 @@ class AuditStore:
         return self.feedback_item(feedback_id)
 
     def record_verdict_feedback(self, audit_id, findings):
-        """Group every finding that names a root cause (all but `met`) into audit feedback."""
+        """Group every finding that names a root cause (all but `met`) and the change it needs into audit
+        feedback. One without a change stays in the verdict only: nobody could act on an Issue from it."""
         recorded = []
+        task_id = self._audit(audit_id)["task_id"]
         for item in findings:
-            if item.get("cause") and item.get("verdict") != "met":
+            if item.get("cause") and item.get("verdict") != "met" and item.get("required_change"):
+                note = ("task " + str(task_id) + ", " + item["criterion"] + ": " + item["required_change"][:900]
+                        + "\nEvidence: " + item.get("evidence", ""))
                 recorded.append(self.record_audit_feedback(
-                    audit_id, item["criterion"], item["cause"], item["area"],
-                    item.get("evidence", "")[:2000],
+                    audit_id, item["criterion"], item["cause"], item["area"], note[:2000],
                 ))
         return recorded
 
     def pending_feedback(self):
-        """Feedback the app still has to file: one Issue per unlinked record (from its first
-        occurrence) and one Issue occurrence for each later occurrence once the record is linked."""
+        """Feedback the app still has to file: one Issue per cause and area found in FEEDBACK_MIN_AUDITS
+        different audits, listing those findings, then one Issue occurrence for each further one."""
         rows = self.db.execute(
             "SELECT o.id AS occurrence_id, o.note, o.created_at, f.* FROM feedback_occurrences o "
             "JOIN feedback f ON f.id=o.feedback_id "
             "LEFT JOIN feedback_deliveries d ON d.occurrence_id=o.id "
-            "WHERE d.occurrence_id IS NULL ORDER BY o.created_at,o.id"
+            "WHERE d.occurrence_id IS NULL AND f.cause NOT IN (" + ",".join("?" * len(UNFILED_CAUSES)) + ") "
+            "AND (SELECT COUNT(DISTINCT audit_id) FROM feedback_occurrences WHERE feedback_id=f.id)>=? "
+            "ORDER BY o.created_at,o.id", (*UNFILED_CAUSES, FEEDBACK_MIN_AUDITS)
         ).fetchall()
         pending, submitting = [], set()
         for row in rows:
@@ -1652,10 +1756,7 @@ class AuditStore:
                 request = {
                     "action": "submit", "kind": "improvement", "feature": row["area"],
                     "title": row["title"],
-                    "proposed_change": "Fix the recurring audit root cause '" + row["cause"]
-                                       + "' in " + row["area"] + ".",
-                    "benefit": "A finding with root cause '" + row["cause"] + "' in "
-                               + row["area"] + " stops recurring.",
+                    **self._feedback_text(row["id"], row["cause"], row["area"]),
                     "error_signature": signature,
                 }
             pending.append({
@@ -1663,6 +1764,21 @@ class AuditStore:
                 "labels": [FEEDBACK_LABEL], "issue_request": request,
             })
         return pending
+
+    def _feedback_text(self, feedback_id, cause, area):
+        """The text of an audit-feedback Issue: what each audit found, with its task and job, and what is asked for."""
+        rows = self.db.execute(
+            "SELECT o.note, a.job_id FROM feedback_occurrences o JOIN audits a ON a.id=o.audit_id "
+            "WHERE o.feedback_id=? ORDER BY o.created_at DESC,o.id LIMIT 8", (feedback_id,)
+        ).fetchall()
+        findings = ["- " + ("job " + row["job_id"][:8] + ", " if row["job_id"] else "")
+                    + _clip(" ".join(str(row["note"]).split("\nEvidence: ")[0].split()), 400) for row in rows]
+        return {
+            "proposed_change": "Separate audits keep finding '" + cause + "' in " + area + ". Name one change that prevents "
+                               "it: an instruction for the auditors, a doc, or a rule of the audit brief.\n"
+                               "Findings, newest first:\n" + "\n".join(findings),
+            "benefit": "Releases stop being sent back for '" + cause + "' in " + area + ".",
+        }
 
     def feedback_filed(self, occurrence_id, issue_entry):
         """The app filed one pending occurrence as Issue entry `issue_entry`: link the record
@@ -2387,7 +2503,7 @@ def _task_list_lines(task_list):
 
 
 def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note="",
-                    other_requests=(), request_source="finish", later_messages=()):
+                    other_requests=(), request_source="finish", later_messages=(), earlier=None):
     """The opening message for an auditor session: instructions, intent, change and evidence, then the raw request."""
     spec = auditor_spec(role)
     if not criteria:
@@ -2430,6 +2546,16 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
         lines.append("Not criteria. If one looks like a requirement this change forgot, say so as a finding; "
                      "it is not a failure by itself.")
         lines.extend("- " + text for text in others)
+    if earlier is not None:
+        # A second look: {"findings": text, "changed": paths} since the version an auditor last judged.
+        lines.extend(["", "## Second look",
+                      "An auditor already judged an earlier version of this change. Check only that what it asked for is done "
+                      "and that what changed since then is right. Raise nothing new about unchanged parts unless it is real "
+                      "harm: broken behaviour, security, data loss or a failed build."])
+        if earlier["findings"]:
+            lines.extend(["It asked for:", earlier["findings"]])
+        lines.append("Files changed since: " + (", ".join(
+            p[3:] if p.startswith("v3/") else p for p in earlier["changed"][:60]) or "none (new evidence only)") + ".")
     lines.append("")
     lines.append("## Changed paths")
     # Broker archives name files under a virtual v3/ prefix; auditors read checkout paths.
@@ -2453,7 +2579,9 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     if isinstance(note, str) and note.strip():
         lines.extend(["", "## Diff summary", note.strip()[:2 * AUDIT_DIFF_BYTES]])
     lines.extend(["", "Write your verdict by calling the " + spec["tools"][0]
-                  + " tool with the criteria, verdict and findings.", ""])
+                  + " tool with the criteria, verdict and findings. Call it in a step of its own, after the results of "
+                  "your reads have come back, and cite only what those results show. A first pass is answered with a "
+                  "request to check it; do that and send it again. If you find your pass was wrong, send the corrected verdict.", ""])
     # The raw request comes last, each message capped, and only it is cut to fit the message limit,
     # so criteria, changed paths and evidence always reach the auditor whole.
     raw = ["## Raw user request (authoritative, each message capped at 1500 characters)"]

@@ -636,6 +636,25 @@ def tree_base(tree):
  with tarfile.open(Path(tree)/"baseline.tar") as archive:
   return {m.name[len("v3/build-service/"):]:archive.extractfile(m).read() for m in archive.getmembers()
           if m.isfile() and m.name.startswith("v3/build-service/") and "/" not in m.name[len("v3/build-service/"):]}
+def audit_gate(value,config_path,task):
+ """The running broker's pre-build audit gate for a task's install, asked through its CLI as the operator. Only a broker
+ that is down (audit --install-gate says unreachable) lets it go on unjudged, or no install could repair that broker: a
+ slow one is asked again, and an answered error refuses the install."""
+ if not task:return {"decision":"hold","reason":"the broker's task list does not name this tree's task"}
+ owner=pwd.getpwuid(Path(value["checkout_root"]).stat().st_uid).pw_name
+ try:
+  result=subprocess.run(["runuser","-u",owner,"--","env","WEBAGENT_BUILD_CONFIG="+str(config_path),"python3","-B",
+                         str(Path(value["service_dir"])/"buildctl.py"),"audit",task,"--install-gate"],capture_output=True,text=True,timeout=300)
+ except subprocess.TimeoutExpired:return {"decision":"hold","reason":"the broker is too busy to answer; it is asked again"}
+ if result.returncode:return {"decision":"revise","reason":"the build audit could not start: "+(result.stderr or result.stdout).strip()[-600:]}
+ try:gate=json.loads(result.stdout);decision=gate["decision"]
+ except (ValueError,KeyError,TypeError):decision=None
+ if decision=="unreachable":
+  text="not audited: the broker is down"
+  board_note(value,task,"Automatic: your broker install goes on "+text+", so nobody judged it before going live.")
+  return {"decision":"allow","reason":text}
+ if decision in ("allow","hold","revise","cancel"):return gate
+ return {"decision":"revise","reason":"the build audit gave an unreadable answer: "+result.stdout.strip()[-300:]}
 def trial(args):
  """`lifecycle.py trial --install-tree HASH` (root; the host helper runs it before draining for broker_install):
  check the install queue and the holders first, then try the broker code an install of that tree would run (stacked
@@ -647,6 +666,13 @@ def trial(args):
  value=cfg.load(args.config);tree_dir=Path(value["state_root"])/"coordination/trees"/args.install_tree
  installed=Path(value["service_dir"]);code=tree_dir/"v3/build-service"
  states=task_states(value["state_root"]);front_seconds=60*int(((value.get("scheduler")or{}).get("park_after_minutes"))or 15)
+ # The audit comes first: an install that waits for it has no place in the install queue, so others go ahead.
+ task=(states.get(args.install_tree) or (None,))[0];gate=audit_gate(value,args.config,task)
+ if gate["decision"]=="hold":return {"waiting":"for its build audit before going live: "+str(gate.get("reason"))[:300]}
+ if gate["decision"] in ("revise","cancel"):
+  text="your broker install was not started: "+str(gate.get("reason"))
+  board_note(value,task,"Automatic: "+text)
+  raise RuntimeError(text[:1400])
  if not args.allow_stale_tree:
   conflict=install_conflict(tree_dir,installed,Path(value["checkout_root"]),value["install_root"],value["state_root"])
   if conflict["stale"]:
@@ -669,7 +695,7 @@ def trial(args):
   steward_spool(value["state_root"],"install_trial_failed",{"tree":tree_dir.name,"task":task,"error":str(error)[-300:]})
   board_note(value,task,"Automatic: your broker install was refused before going live: "+str(error)[-700:]+". Nothing changed for other sessions.")
   raise
- return {**ensure_trial(value,code,tree_dir,install_safety(value.get("scheduler")),args.config),"config_dry_run":dry}
+ return {**ensure_trial(value,code,tree_dir,install_safety(value.get("scheduler")),args.config),"config_dry_run":dry,"audit":str(gate.get("reason"))[:300]}
 ROLLBACK_REQUEST="coordination/broker-rollback.json"
 # The host helper's answer to the last request (Helper.auto_revert), readable by the broker: one request per running release.
 ROLLBACK_DONE="broker-rollback.done.json"

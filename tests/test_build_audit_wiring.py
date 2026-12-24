@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -261,7 +262,7 @@ class LaunchQueueTests(unittest.TestCase):
         self.assertTrue(plan["same_family"])
         self.assertIn("only one frontier model family", plan["warning"])
 
-    def test_timeout_sweep_passes_low_tier_and_holds_normal_tier(self):
+    def test_timeout_sweep_passes_low_tier_and_holds_high_tier(self):
         low = self.make_audit(("docs/a.md",), "task-low")
         launch = self.store.enqueue_launch(low, "prebuild", "agent-pre", "Check", timeout_seconds=0)
         expired = self.store.sweep_timeouts(time.time() + 1)
@@ -270,12 +271,12 @@ class LaunchQueueTests(unittest.TestCase):
         self.assertEqual(expired[0]["result"]["audit"]["state"], "prebuild_passed")
         self.assertEqual(self.store.launch_view(launch["id"])["status"], "timed_out")
         self.assertEqual(self.store.launch_view(launch["id"])["status"], "timed_out")
-        normal = self.make_audit(("src/feature.rs",), "task-normal")
-        self.assertEqual(self.store.snapshot(normal)["tier"], "normal")
-        held = self.store.enqueue_launch(normal, "prebuild", "agent-pre", "Check", timeout_seconds=0)
+        high = self.make_audit(("crates/modules/access/feature.rs",), "task-high")
+        self.assertEqual(self.store.snapshot(high)["tier"], "high")
+        held = self.store.enqueue_launch(high, "prebuild", "agent-pre", "Check", timeout_seconds=0)
         expired = self.store.sweep_timeouts(time.time() + 1)
         self.assertEqual(expired[0]["result"]["audit"]["state"], "awaiting_user")
-        self.assertEqual(self.store.deploy_gate(normal)["decision"], "hold")
+        self.assertEqual(self.store.deploy_gate(high)["decision"], "hold")
         self.assertTrue(self.store.launch_for_session("missing") is None)
         self.assertEqual(self.store.launch_view(held["id"])["status"], "timed_out")
 
@@ -349,6 +350,12 @@ class FakeBroker:
     def _audit_begin(self, *args):
         return host.Broker._audit_begin(self, *args)
 
+    def _audit_confirm_pass(self, *args):
+        return host.Broker._audit_confirm_pass(self, *args)
+
+    def _audit_deploy_allowed(self, *args):
+        return host.Broker._audit_deploy_allowed(self, *args)
+
     def _audit_skip_unassigned(self, audit_id):
         return host.Broker._audit_skip_unassigned(self, audit_id)
 
@@ -407,8 +414,11 @@ class HostAuditRequestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no launched auditor session"):
             self.call({"action": "verdict", "session_id": "nope", "verdict": "pass",
                        "findings": [finding("guide")]})
-        answered = self.call({"action": "verdict", "session_id": "sess-pre", "verdict": "pass",
-                              "findings": [finding("guide")]})
+        verdict = {"action": "verdict", "session_id": "sess-pre", "verdict": "pass", "findings": [finding("guide")]}
+        with self.assertRaisesRegex(ValueError, "not recorded yet"):
+            self.call(verdict)
+        self.broker._audit_pass_asked[launch["id"]] -= host.AUDIT_CONFIRM_SECONDS
+        answered = self.call(verdict)
         self.assertEqual(answered["audit"]["state"], "prebuild_passed")
         self.assertEqual(len(answered["audit"]["shadow_controls"]), 4)
         self.assertEqual(self.store.launch_view(launch["id"])["status"], "finished")
@@ -416,6 +426,79 @@ class HostAuditRequestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "verdict takes"):
             self.call({"action": "verdict", "session_id": "sess-pre", "verdict": "pass",
                        "findings": [finding("guide")], "extra": 1})
+
+    def pre_auditor(self, session="sess-pre"):
+        launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "Check")
+        self.call({"action": "ack", "launch_id": launch["id"], "session_id": session, "model": "m", "family": "gpt"})
+        return launch["id"]
+
+    def test_a_first_pass_is_asked_to_check_itself_and_names_files_that_do_not_exist(self):
+        launch = self.pre_auditor()
+        self.store.start_build(self.aid)
+        tree = Path(self.temp.name) / "v3"
+        (tree / "docs").mkdir(parents=True)
+        (tree / "docs/a.md").write_text("x")
+        self.broker.work["k"] = {"audit_id": self.aid, "workspace_path": str(tree)}
+        found = dict(finding("guide"), evidence="docs/a.md is right; build-service/steward.py and tests/test_x.py cover it.")
+        verdict = {"action": "verdict", "session_id": "sess-pre", "verdict": "pass", "findings": [found]}
+        for _ in range(2):  # a second pass from the same step is refused as well
+            with self.assertRaisesRegex(ValueError, r"not in the task's source: build-service/steward\.py, tests/test_x\.py\. "):
+                self.call(verdict)
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "building")
+        self.broker._audit_pass_asked[launch] -= host.AUDIT_CONFIRM_SECONDS
+        self.assertEqual(self.call(verdict)["audit"]["state"], "prebuild_passed")
+
+    def test_a_verdict_that_holds_the_release_is_recorded_at_once(self):
+        self.pre_auditor()
+        self.store.start_build(self.aid)
+        held = self.call({"action": "verdict", "session_id": "sess-pre", "verdict": "revise",
+                          "findings": [finding("guide", "not met", "add the index")]})
+        self.assertEqual(held["audit"]["state"], "revising")
+
+    def test_a_late_verdict_from_a_failed_run_does_not_count(self):
+        launch = self.pre_auditor()
+        self.store.start_build(self.aid)
+        self.call({"action": "launch_failed", "launch_id": launch, "reason": "no connection"})
+        retry = self.store.pending_launches()[0]
+        late = {"action": "verdict", "session_id": "sess-pre", "verdict": "pass", "findings": [finding("guide")]}
+        for asked in ({}, {launch: 0}):  # neither as a first pass nor as a confirmed one
+            self.broker._audit_pass_asked = asked
+            with self.assertRaisesRegex(ValueError, "another auditor now judges"):
+                self.call(late)
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "building")
+        self.assertEqual(self.store.launch_view(retry["id"])["status"], "pending")
+        # Without a newer run its pass counts, after the same check as any first pass.
+        with self.store.db:
+            self.store.db.execute("DELETE FROM auditor_launches WHERE id=?", (retry["id"],))
+        self.broker._audit_pass_asked = {}
+        with self.assertRaisesRegex(ValueError, "not recorded yet"):
+            self.call(late)
+
+    def test_an_auditor_takes_its_own_pass_back_until_the_release_is_live(self):
+        launch = self.pre_auditor()
+        self.store.start_build(self.aid)
+        self.broker._audit_pass_asked = {launch: 0}
+        self.call({"action": "verdict", "session_id": "sess-pre", "verdict": "pass", "findings": [finding("guide")]})
+        self.assertTrue(self.store.deploy_gate(self.aid)["deploy"])
+        revise = {"action": "verdict", "session_id": "sess-pre", "verdict": "revise",
+                  "findings": [finding("guide", "not met", "add the index")]}
+        for live in ({"audit_gate": {"deploy": True}}, {"phase": "batched_waiting"}):  # alone, in a merged build
+            self.broker.jobs["j"] = {"audit_id": self.aid, "status": "running", **live}
+            with self.assertRaisesRegex(ValueError, "already going live"):
+                self.call(revise)
+        self.broker.jobs.clear()
+        self.call(revise)
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual((gate["deploy"], gate["decision"]), (False, "revise"))
+        # A later auditor of the same stage passed: the earlier chat no longer decides.
+        later = self.pre_auditor("sess-later")
+        self.broker._audit_pass_asked = {later: 0}
+        self.call({"action": "verdict", "session_id": "sess-later", "verdict": "pass", "findings": [finding("guide")]})
+        with self.assertRaisesRegex(ValueError, "not valid in state prebuild_passed"):
+            self.call(revise)
+        self.store.mark_deployed(self.aid, "job")
+        with self.assertRaisesRegex(ValueError, "not valid in state deployed"):
+            self.call(dict(revise, session_id="sess-later"))
 
     def test_snapshot_is_readable_by_the_owning_builder_or_an_administrator(self):
         self.broker.work["k"] = {"audit_id": self.aid, "user_id": "builder"}
@@ -450,6 +533,10 @@ class HostAuditRequestTests(unittest.TestCase):
                        "answer": {"text": "again"}, "extra": 1})
 
     def test_pending_lists_feedback_and_feedback_filed_links_the_issue(self):
+        with unittest.mock.patch.object(audit, "FEEDBACK_MIN_AUDITS", 1):
+            self.check_feedback_filing()
+
+    def check_feedback_filing(self):
         self.store.record_audit_feedback(self.aid, "guide", "missing guidance", "docs", "no template")
         page = self.call({"action": "pending"})
         self.assertEqual([item["issue_request"]["action"] for item in page["feedback"]], ["submit"])
@@ -630,6 +717,23 @@ class DeployHoldTests(unittest.TestCase):
         self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
         self.assertIsNone(host.Broker._audit_queue_wait(self.broker, job))
 
+    def test_a_pass_taken_back_between_the_gates_read_and_its_save_holds_the_release(self):
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
+        job, read, reads = {"audit_id": self.aid, "status": "running"}, self.store.deploy_gate, []
+
+        def gate(audit_id):
+            answer = read(audit_id)
+            reads.append(answer["decision"])
+            if len(reads) == 1:  # the auditor's correction lands right after the gate read its pass
+                self.store.record_verdict(self.aid, "pre", "auditor", "revise",
+                                          [finding("guide", "not met", "add the index")], correction=True)
+            return answer
+        with unittest.mock.patch.object(self.store, "deploy_gate", gate):
+            self.assertFalse(host.Broker._audit_deploy_allowed(self.broker, job))
+        self.assertEqual(reads[:2], ["allow", "revise"])
+        self.assertEqual((job["status"], job["audit_gate"]["deploy"]), ("failed", False))
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "revising")
+
     def test_only_a_passed_release_may_join_a_merged_build(self):
         job = {"audit_id": self.aid, "status": "queued", "operation": "build_deploy", "isolated": True,
                "check_evidence": {"status": "passed"}}
@@ -641,6 +745,184 @@ class DeployHoldTests(unittest.TestCase):
         host.Broker._audit_mark_passed(self.broker)
         self.assertTrue(host.scheduler_module.merge_eligible(job))
         self.assertIsNone(host.scheduler_module.merge_ineligible_reason(job))
+
+    def revise(self, *harms):
+        """One revise verdict whose findings name these harms (None: an auditor that names none)."""
+        return self.store.record_verdict(self.aid, "pre", "auditor", "revise", [
+            dict(finding("guide", "partly", "change %d" % n), **({"harm": h} if h else {})) for n, h in enumerate(harms)])
+
+    def test_only_a_harmful_finding_sends_a_release_back(self):
+        self.revise("none", "none")
+        gate = self.store.deploy_gate(self.aid)
+        self.assertTrue(gate["deploy"])
+        self.assertIn("follow-ups", gate["reason"])
+        self.assertIn("change 1", gate["reason"])
+        for harms in (("none", "security"), (None,)):
+            self.store.db.execute("UPDATE audits SET state='building'")
+            self.revise(*harms)
+            self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "revise", harms)
+        with self.assertRaisesRegex(audit.AuditError, "harm must be one of"):
+            self.revise("style")
+
+    def test_a_release_sent_back_ends_at_once_and_keeps_its_queue_place(self):
+        now = time.time()
+        old = {"job_id": "old", "task_id": "t", "operation": "build_deploy", "created_at": now - 50, "status": "queued",
+               "audit_id": self.aid}
+        self.broker.jobs, self.broker.active_jobs = {"old": old}, set()
+        place = lambda operation="build_deploy": host.Broker._audit_kept_place(self.broker, "t", operation)
+        self.revise("security")
+        self.assertEqual(place(), {})  # still queued
+        host.Broker._audit_mark_passed(self.broker)
+        self.assertEqual((old["status"], old["ended_by_audit"]), ("failed", True))
+        self.assertIn("change 0", old["reason"])
+        self.assertEqual(place(), {"queued_since": now - 50, "queue_key": now - 50})
+        # A page release never lends its fast lane to a full build, nor loses it the other way round.
+        self.assertEqual(place("ui_deploy")["queue_key"], now - 50 - host.scheduler_module.QUEUE_HOT_LEAD)
+        # Sent back twice: still the first place, also after the user moved it.
+        old.update(queue_key=5.0, queued_since=now - 500)
+        self.assertEqual(place(), {"queue_key": 5.0, "queued_since": now - 500})
+        # Its builder's cancel, its own compile failure after a revise, a late finish or endless rounds lose it.
+        for change in ({"status": "cancelled", "ended_by_audit": None}, {"ended_by_audit": None}, {"status": "completed"},
+                       {"finished_at": now - host.AUDIT_PLACE_SECONDS - 1}, {"queued_since": now - host.AUDIT_PLACE_LIMIT - 1}):
+            self.broker.jobs = {"old": {**old, **change}}
+            self.assertEqual(place(), {}, change)
+
+    def test_only_the_audit_itself_marks_a_release_as_sent_back(self):
+        job = {"audit_id": self.aid, "cancel_request": {"requested_at": 1}}
+        host.Broker._audit_deploy_allowed(self.broker, job)
+        self.assertFalse(job["ended_by_audit"])  # cancelled while its audit still held it
+        self.revise("security")
+        job = {"audit_id": self.aid}
+        host.Broker._audit_deploy_allowed(self.broker, job)
+        self.assertTrue(job["ended_by_audit"])
+
+    def test_a_release_waiting_for_the_users_answer_waits_in_the_queue_however_long(self):
+        broker, job = self.parked_broker()
+        self.store.record_verdict(self.aid, "pre", "auditor", "ask", [
+            dict(finding("guide", "unclear"), question="Keep it?", choices=["Yes", "No"])])
+        job.update(operation="build_deploy", audit_wait_until=1, park_expires_at=1)
+        host.Broker._resume_parked(broker, False)
+        self.assertEqual((job["status"], broker.submitted), ("queued", []))
+        self.assertNotIn("audit_resume", job)
+        for operation in ("build_deploy", "ui_deploy"):
+            self.assertIn("waits for the build audit", host.Broker._audit_queue_wait(broker, dict(job, operation=operation)))
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
+        self.assertIsNone(host.Broker._audit_queue_wait(broker, job))
+
+    def real_skip(self):
+        self.broker._audit_skip_unassigned = host.Broker._audit_skip_unassigned.__get__(self.broker)
+        self.broker._audit_mark_passed = host.Broker._audit_mark_passed.__get__(self.broker)
+        self.broker._audit_stages = lambda: {"prebuild": True, "postbuild": True, "second": True}
+
+    def make(self, name, path):
+        aid = self.store.create_audit(name, "s", None, [path], name)["id"]
+        self.store.snapshot_intent(aid, [{"role": "user", "text": name}], {})
+        self.store.freeze_intent(aid, [{"id": "guide", "text": name}], "broker", "frozen")
+        self.store.start_build(aid)
+        return aid
+
+    def test_audits_that_keep_failing_stop_holding_releases_but_not_security_changes(self):
+        self.real_skip()
+        for n in range(audit.AUDIT_PAUSE_FAILURES - 1):
+            self.store.record_timeout(self.make("f%d" % n, "crates/a.rs"), "pre", "agent-pre", "no connection")
+        secure = self.make("secure", "crates/modules/access/a.rs")
+        self.broker.jobs = {a: {"audit_id": a, "status": "queued"} for a in (self.aid, secure)}
+        self.broker._audit_mark_passed()
+        self.assertFalse(self.broker.jobs[self.aid]["audit_passed"])
+        self.store.record_timeout(self.make("last", "crates/a.rs"), "pre", "agent-pre", "no connection")
+        self.broker._audit_mark_passed()
+        self.assertTrue(self.broker.jobs[self.aid]["audit_passed"])
+        self.assertRegex(self.store.deploy_gate(self.aid)["reason"], "not audited.*paused")
+        self.assertFalse(self.broker.jobs[secure]["audit_passed"])
+        incident = next(iter(host.Broker._audit_incidents(self.broker, time.time()).values()))
+        self.assertEqual((incident["rule"], incident["waiting_on_user"]), ("audit_paused", True))
+        # It ends by itself; its own unjudged releases and the old failures never start the next one.
+        later = time.time() + audit.AUDIT_PAUSE_SECONDS + 1
+        self.assertIsNone(self.store.pause(later))
+        self.assertIsNone(self.store.check_pause(0, later))
+
+    def test_overdue_audits_pause_but_slow_healthy_ones_never_do(self):
+        self.real_skip()
+        ids = [self.make("w%d" % n, "crates/a.rs") for n in range(audit.AUDIT_PAUSE_WAITING)]
+        self.broker.jobs = {a: {"audit_id": a, "status": "queued"} for a in ids}
+        launches = [self.store.enqueue_launch(a, "prebuild", "agent-pre", "judge", timeout_seconds=900) for a in ids]
+        self.store.db.execute("UPDATE audits SET updated_at=updated_at-890")
+        self.store.db.execute("UPDATE auditor_launches SET created_at=created_at-890,deadline_at=deadline_at-890")
+        self.broker._audit_mark_passed()
+        self.assertIsNone(self.store.pause())  # long, but each within its own deadline
+        for launch in launches:  # each run failed and was started again, past the first deadline
+            self.store.acknowledge_launch(launch["id"], "chat-" + launch["id"], "model")
+            self.store.fail_launch(launch["id"], "no connection")
+        self.store.db.execute("UPDATE auditor_launches SET deadline_at=deadline_at-20 WHERE status='failed'")
+        self.broker._audit_mark_passed()
+        self.assertIn("past their audits' deadlines", self.store.pause()["reason"])
+        self.assertTrue(all(job["audit_passed"] for job in self.broker.jobs.values()))
+
+    def install_broker(self):
+        broker = self.broker
+        self.item = {"task_id": "task-1", "user_id": "t480", "status": "open", "summary": "Fix the broker",
+                     "workspace_path": self.temp.name + "/tree/v3", "workspace": "w"}
+        broker.work, broker.launched = {"k": self.item}, []
+        broker._save_work = lambda: None
+        broker._audit_applies = lambda item: True
+        broker._audit_stages = lambda: {"prebuild": True}
+        broker._audit_changes = lambda item: [("v3/build-service/host.py", "a", "b")]
+        broker._audit_enqueue_launch = lambda aid, role, paths=(): broker.launched.append(self.store.enqueue_launch(
+            aid, role, "agent-pre", "judge"))
+        for name in ("_audit_open", "_audit_begin"):
+            setattr(broker, name, getattr(host.Broker, name).__get__(broker))
+        self.inputs = "a" * 64
+        for target, name, value in ((host.release, "snapshot", lambda *a: b""), (host, "context_digest", lambda b: (self.inputs, 1))):
+            patch = unittest.mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        return lambda: host.Broker._audit_install_gate(
+            broker, {"action": "install_gate", "task_id": "task-1"}, {"local_caller": True})
+
+    def test_a_broker_install_is_judged_before_it_goes_live(self):
+        self.store.supersede(self.aid)
+        gate = self.install_broker()
+        self.assertEqual([gate()["decision"], gate()["decision"]], ["hold", "hold"])
+        self.assertEqual(len(self.broker.launched), 1)
+        aid = self.item["audit_id"]
+        self.store.record_verdict(aid, "pre", "auditor", "revise", [finding("request-u1", "not met", "keep the lock")])
+        self.store.finish_launches(aid, "prebuild")
+        self.assertEqual(gate()["decision"], "revise")
+        self.assertIn("keep the lock", gate()["reason"])
+        self.inputs = "b" * 64  # the fix
+        self.assertEqual(gate()["decision"], "hold")
+        self.assertEqual(len(self.broker.launched), 2)
+        self.store.record_verdict(aid, "pre", "auditor", "pass", [finding("request-u1")])
+        self.store.finish_launches(aid, "prebuild")
+        self.assertEqual(gate()["decision"], "allow")
+        # Its release keeps that verdict, and the gate is the local operator's alone.
+        self.broker._audit_begin(aid, self.inputs, [], "host_service_deploy")
+        self.assertEqual(self.store.snapshot(aid)["prebuild_verdict"], "pass")
+        with self.assertRaises(PermissionError):
+            host.Broker._audit_install_gate(self.broker, {"action": "install_gate", "task_id": "task-1"}, {})
+
+    def test_an_install_goes_ahead_while_no_prebuild_auditor_is_assigned(self):
+        gate = self.install_broker()
+        self.broker._audit_stages = lambda: {"prebuild": False}
+        self.assertEqual(gate()["decision"], "allow")
+        self.assertNotIn("audit_id", self.item)
+
+    def test_a_second_audit_names_what_was_asked_and_what_changed(self):
+        broker, files = self.broker, [("v3/a.rs", "", "1"), ("v3/b.rs", "", "1")]
+        item = {"task_id": "task-1", "audit_id": self.aid}
+        broker.work = {"k": item}
+        broker._audit_changes = lambda _item: files
+        broker._audit_diff = lambda *_: ""
+        send = lambda: host.Broker._audit_enqueue_launch(broker, self.aid, "prebuild", ["v3/a.rs", "v3/b.rs"])["message"]
+        self.assertNotIn("Second look", send())
+        self.revise("security")
+        item["audit_judged"] = item.pop("audit_sent")  # as the verdict action does
+        self.store.finish_launches(self.aid, "prebuild")
+        files[1] = ("v3/b.rs", "", "2")
+        text = send()
+        self.assertIn("Second look", text)
+        self.assertIn("Required change: change 0", text)
+        self.assertIn("Files changed since: b.rs.", text)
 
     def test_a_cancelled_release_stops_waiting(self):
         job = {"audit_id": self.aid, "cancel_request": {"requested_at": 1}}
@@ -842,7 +1124,10 @@ class OperatorAuditTests(HostAuditRequestTests):
         cited, _, _, source = audit.operator_requests(None, "Fix login [origin=claude-code; session=Login; session_id=1]")
         self.assertEqual((cited[0]["text"], source), ("Fix login", "summary"))
         self.item["status"] = "closed"
-        with self.assertRaisesRegex(ValueError, "before finish"):
+        with self.assertRaisesRegex(ValueError, "before finish.*not audited and needs no request"):
+            self.call({"action": "operator_requests", "task_id": "task-1", "requests": texts}, self.LOCAL)
+        self.item["audit_id"] = self.aid
+        with self.assertRaisesRegex(ValueError, "already judges the requests it had at finish"):
             self.call({"action": "operator_requests", "task_id": "task-1", "requests": texts}, self.LOCAL)
 
     def test_an_operator_answers_only_its_own_tasks_questions(self):
@@ -981,15 +1266,42 @@ class OperatorAuditTests(HostAuditRequestTests):
     def test_a_failed_auditor_run_settles_at_once_with_its_reason(self):
         self.store.start_build(self.aid)
         with self.store.db:
-            self.store.db.execute("UPDATE audits SET tier='normal' WHERE id=?", (self.aid,))
+            self.store.db.execute("UPDATE audits SET tier='high' WHERE id=?", (self.aid,))
         launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")
         self.store.acknowledge_launch(launch["id"], "chat-1", "model")
         self.assertEqual(self.call({"action": "pending"})["running"], [{"id": launch["id"], "session_id": "chat-1"}])
+        for again in range(audit.AUDITOR_RETRIES):  # it starts again before anyone is asked
+            self.call({"action": "launch_failed", "launch_id": launch["id"], "reason": "no connection"})
+            self.assertEqual(self.store.cards(self.aid, "open"), [])
+            retry = self.store.pending_launches()[0]
+            self.assertEqual((retry["agent_id"], retry["message"]), ("agent-pre", "judge"))
+            launch = self.store.acknowledge_launch(retry["id"], "chat-again-%d" % again, "model")
+        self.broker.woken = 0
         self.call({"action": "launch_failed", "launch_id": launch["id"], "reason": "login expired"})
         self.assertIn("login expired", self.store.cards(self.aid, "open")[0]["question"])
         self.assertEqual(self.broker.woken, 1)
         self.call({"action": "launch_failed", "launch_id": launch["id"], "reason": "again"})
         self.assertEqual(len(self.store.cards(self.aid)), 1)
+        # The operator runs it again without answering; a question the auditor asked stays open.
+        self.broker.work["k"] = {"task_id": "task-1", "audit_id": self.aid, "user_id": "t480", "status": "open"}
+        rerun = {"action": "operator_rerun", "task_id": "task-1"}
+        with self.assertRaises(PermissionError):
+            self.call(rerun, ADMIN)
+        started = []
+        self.broker._audit_enqueue_launch = lambda aid, role: started.append((aid, role))
+        self.call(rerun, self.LOCAL)
+        self.assertEqual(started, [(self.aid, "prebuild")])
+        self.assertEqual((self.store.cards(self.aid, "open"), self.store.snapshot(self.aid)["state"]), ([], "building"))
+        self.assertFalse(self.store.deploy_gate(self.aid)["deploy"])
+        launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")
+        self.store.acknowledge_launch(launch["id"], "chat-rerun", "model")
+        self.call({"action": "launch_failed", "launch_id": launch["id"], "reason": "no connection"})
+        self.assertEqual((self.store.cards(self.aid, "open"), len(self.store.pending_launches())), ([], 1))  # retried again
+        self.store.record_verdict(self.aid, "pre", "auditor", "ask", [
+            dict(finding("guide", "unclear"), question="Keep it?", choices=["Yes", "No"])])
+        with self.assertRaisesRegex(ValueError, "only an audit whose auditor failed"):
+            self.call(rerun, self.LOCAL)
+        self.assertEqual(len(started), 1)
 
     def test_the_command_waits_until_someone_must_act(self):
         views = [{"audit": "a", "state": "building", "cards": []},
@@ -1000,6 +1312,53 @@ class OperatorAuditTests(HostAuditRequestTests):
         self.assertEqual(buildctl.audit_exit({"audit": "a", "state": "complete"}), 0)
         self.assertEqual(buildctl.audit_exit({"audit": "a", "state": "revising", "launches": [{"status": "finished"}]}), 1)
         self.assertIsNone(buildctl.audit_exit({"audit": "a", "state": "revising", "launches": [{"status": "launched"}]}))
+
+    def test_a_silent_or_restarting_broker_never_reads_as_a_refused_release(self):
+        args = types.SimpleNamespace(task_id="task-1", request=None, evidence=None, answer=None, wait=True, timeout=60)
+        replies = [ConnectionRefusedError("refused"), buildctl.BrokerUnresponsive("no reply"),
+                   {"audit": "a", "state": "complete", "cards": []}]
+        def request(*_):
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        with unittest.mock.patch("builtins.print"):
+            self.assertEqual(buildctl.audit_command(args, request, lambda _s: None), 0)
+            down = unittest.mock.Mock(side_effect=ConnectionRefusedError("refused"))
+            clock = iter(range(0, 1000, 20))
+            self.assertEqual(buildctl.audit_command(args, down, lambda _s: None, lambda: next(clock)), 2)
+            args.evidence = [("guide", "seen")]
+            self.assertEqual(buildctl.audit_command(args, down, lambda _s: None), 2)
+            args.wait = False
+            with self.assertRaises(ConnectionRefusedError):
+                buildctl.audit_command(args, down, lambda _s: None)
+
+    def test_a_connection_closed_without_a_reply_is_caught_by_old_and_new_handlers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = str(Path(temp) / "s")
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.addCleanup(listener.close)
+            listener.bind(path)
+            listener.listen(2)
+            def close_unanswered():
+                for _ in range(2):
+                    connection = listener.accept()[0]
+                    connection.recv(65536)
+                    connection.close()
+            worker = threading.Thread(target=close_unanswered, daemon=True)
+            worker.start()
+            with unittest.mock.patch.object(buildctl, "SOCKET", path):
+                for kind in (RuntimeError, OSError):
+                    with self.assertRaisesRegex(kind, "without a reply"):
+                        buildctl.call("v3_build_work", {})
+            worker.join(5)
+
+    def test_a_finding_that_files_no_issue_keeps_its_cause_in_the_verdict(self):
+        self.store.start_build(self.aid)
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass", [
+            dict(finding("guide", "partly"), cause="missing guidance", area="docs")])
+        shown = self.call({"action": "operator_view", "task_id": "task-1"}, self.LOCAL)["verdicts"][-1]["findings"][0]
+        self.assertEqual((shown["cause"], shown["area"]), ("missing guidance", "docs"))
 
 
 class EvidenceNextTests(unittest.TestCase):

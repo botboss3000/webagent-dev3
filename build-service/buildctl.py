@@ -127,6 +127,11 @@ def docs_daily():
             time.sleep(10)
 
 
+class BrokerRestarting(ConnectionResetError, RuntimeError):
+    """The broker closed the connection without a reply. Also a RuntimeError, which this was before, so older
+    handlers around call() still catch it."""
+
+
 class BrokerUnresponsive(TimeoutError):
     """The broker accepted the request but sent no reply; distinct from a slow build stage."""
 
@@ -147,6 +152,8 @@ def call(name, arguments):
         except TimeoutError:
             raise BrokerUnresponsive(f"broker unresponsive: no reply to {name} within 75s; "
                                      "slow requests are listed in runtime/build/broker-error.log") from None
+    if not raw:
+        raise BrokerRestarting("the broker closed the connection without a reply; it may be restarting")
     if not raw.endswith(b"\n") or len(raw) > 2*1024*1024:
         raise RuntimeError("bounded broker response unavailable")
     response = json.loads(raw)
@@ -729,9 +736,54 @@ def audit_exit(view):
 
 
 def audit_command(args, request=call, pause=time.sleep, clock=time.time):
-    """Record requests, evidence or the user's answer on an operator task's audit, then print where it stands."""
+    """Record requests, evidence or the user's answer on an operator task's audit, then print where it stands.
+    With --wait a broker that does not answer means undecided (2), never 1, which says the audit refused the release."""
+    if getattr(args, "install_gate", False):
+        for attempt in range(12):  # a restarting broker refuses connections for a while; one that is down keeps doing so
+            try:
+                gate = request("v3_build_audit", {"action": "install_gate", "task_id": args.task_id})
+                break
+            except (ConnectionRefusedError, FileNotFoundError):
+                gate = {"decision": "unreachable"}
+                pause(5)
+            except (BrokerUnresponsive, BrokerRestarting, TimeoutError):
+                gate = {"decision": "hold", "reason": "the broker is too busy to answer; it is asked again"}
+                break
+        print(json.dumps(gate, sort_keys=True))
+        return 0
+    end = clock() + args.timeout
+    try:
+        _audit_record(args, request)
+    except OSError as error:
+        if not args.wait:
+            raise
+        print(f"{error}\nIt is unknown whether that was recorded: look with 'audit {args.task_id}', then send it again if missing.",
+              file=sys.stderr)
+        return 2
+    view = None
+    while True:
+        try:
+            view = request("v3_build_audit", {"action": "operator_view", "task_id": args.task_id})
+        except OSError as error:  # silent or restarting broker: the audit itself goes on
+            if not args.wait:
+                raise
+            print(f"{error}; asking again", file=sys.stderr)
+        if not args.wait or (view and audit_exit(view) is not None) or clock() >= end:
+            break
+        pause(10)
+    if view is None:
+        return 2
+    print(json.dumps(view, indent=1, sort_keys=True))
+    code = audit_exit(view)
+    return (2 if code is None else code) if args.wait else 0
+
+
+def _audit_record(args, request):
+    """Send what the audit command was given: requests, evidence, then the user's answer."""
     if args.request:
         request("v3_build_audit", {"action": "operator_requests", "task_id": args.task_id, "requests": args.request})
+    if getattr(args, "rerun", False):
+        request("v3_build_audit", {"action": "operator_rerun", "task_id": args.task_id})
     def read():
         return request("v3_build_audit", {"action": "operator_view", "task_id": args.task_id})
     for criterion, text in args.evidence or []:
@@ -740,13 +792,6 @@ def audit_command(args, request=call, pause=time.sleep, clock=time.time):
     if args.answer:
         request("v3_build_audit", {"action": "answer_card", "card_id": args.answer,
                                    "answer": {"choice": args.choice, "text": args.text}})
-    view, end = read(), clock() + args.timeout
-    while args.wait and audit_exit(view) is None and clock() < end:
-        pause(10)
-        view = read()
-    print(json.dumps(view, indent=1, sort_keys=True))
-    code = audit_exit(view)
-    return (2 if code is None else code) if args.wait else 0
 
 
 def board_or_direct(through_broker, direct):
@@ -926,6 +971,10 @@ def main():
     audit.add_argument("--answer", metavar="CARD", help="send the user's own answer to an open auditor question")
     audit.add_argument("--choice", help="with --answer: one of the question's choices")
     audit.add_argument("--text", default="", help="with --answer: the user's free text")
+    audit.add_argument("--rerun", action="store_true", help="start the auditor again after its run failed or was too slow; "
+                       "closes the question that opened, but never one the auditor asked")
+    audit.add_argument("--install-gate", action="store_true", help="for the installer: start the audit of a broker "
+                       "task's draft and print whether its install may go live")
     audit.add_argument("--wait", action="store_true", help="wait for the audit: exit 0 complete, 1 revise or stopped, "
                        "2 still undecided at the timeout, 3 a question for the user, 4 evidence is missing")
     audit.add_argument("--timeout", type=int, default=3600, help="seconds --wait lasts")

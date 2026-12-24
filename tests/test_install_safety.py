@@ -167,6 +167,51 @@ class DecisionParkTests(unittest.TestCase):
     """Item 5: a release paused on a UI-test decision gives up its place after decision_hold_seconds."""
     HOLD = SETTINGS["decision_hold_seconds"]
 
+
+    def test_only_a_broker_that_is_down_lets_an_unjudged_install_go_on(self):
+        source = (ROOT / "build-service/lifecycle.py").read_text()
+        trial = source[source.index("\ndef trial(args):"):source.index("\nROLLBACK_REQUEST")]
+        self.assertLess(trial.index("audit_gate("), trial.index("install_turn("))
+        value, notes = {"checkout_root": str(ROOT), "service_dir": "/nowhere"}, []
+        def gate(code=0, out="", error=None, task="task-1"):
+            result = types.SimpleNamespace(returncode=code, stdout=out, stderr="no open task has that task_id")
+            with patch.object(lifecycle.subprocess, "run", return_value=result, side_effect=error), \
+                    patch.object(lifecycle, "board_note", lambda _v, _t, text: notes.append(text)):
+                return lifecycle.audit_gate(value, "/config", task)
+        refused = gate(1)
+        self.assertEqual(refused["decision"], "revise")
+        self.assertIn("no open task", refused["reason"])
+        for out in ("not json", "[]", "{}"):
+            self.assertEqual(gate(0, out)["decision"], "revise", out)
+        self.assertEqual(gate(error=lifecycle.subprocess.TimeoutExpired("buildctl", 1))["decision"], "hold")
+        self.assertEqual(gate(task=None)["decision"], "hold")
+        self.assertEqual(gate(0, '{"decision": "hold", "reason": "judging"}')["decision"], "hold")
+        self.assertEqual(notes, [])
+        down = gate(0, '{"decision": "unreachable"}')
+        self.assertEqual((down["decision"], len(notes)), ("allow", 1))
+        self.assertIn("not audited", down["reason"])
+
+    def test_the_gate_command_tells_a_broker_that_is_down_from_one_that_is_busy_or_refuses(self):
+        import contextlib
+        buildctl = module("install_safety_buildctl", ROOT / "build-service/buildctl.py")
+        args = types.SimpleNamespace(install_gate=True, task_id="task-1")
+        def ask(*answers):
+            queue = list(answers)
+            def request(*_):
+                answer = queue.pop(0) if len(queue) > 1 else queue[0]
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                buildctl.audit_command(args, request, pause=lambda _s: None)
+            return json.loads(out.getvalue())["decision"]
+        self.assertEqual(ask(ConnectionRefusedError()), "unreachable")
+        self.assertEqual(ask(ConnectionRefusedError(), {"decision": "hold"}), "hold")  # it was only restarting
+        for busy in (buildctl.BrokerUnresponsive("75s"), buildctl.BrokerRestarting("closed"), TimeoutError()):
+            self.assertEqual(ask(busy), "hold")
+        with self.assertRaises(RuntimeError):
+            ask(RuntimeError("no open task"))
+
     def paused(self, at, **extra):
         return {"status": "needs_decision", "phase": "awaiting_ui_test_decision", "operation": "ui_deploy",
                 "ui_test_failure": {"at": at}, "created_at": at - 500, **extra}

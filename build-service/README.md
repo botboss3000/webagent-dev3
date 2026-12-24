@@ -1879,25 +1879,57 @@ Releases by local operators (Claude Code, Codex, OpenCode; `LOCAL_OPERATORS`) ar
 ones while an auditor is assigned. They have no app chat, so `buildctl audit TASK` carries everything:
 
 - **Before finish:** `--request "TEXT"` (repeatable) records the user's own words, which become the
-  criteria. Without it the audit judges the task summary and tells the auditor it is not the user's words.
+  criteria. When the user picked an option, include the question: an auditor cannot tell what a bare
+  "Yes" or option label asked for. Without it the audit judges the task summary and tells the auditor it is not the user's words.
 - **A question or a failing post-build verdict** is posted once on the task's blocker board. Ask the user, then
   send their answer: `--answer CARD --choice "..."` or `--text "..."`. Never answer for them.
 - **After release:** `--evidence CRITERION "what you checked and saw"` for each criterion (`all` for every
   missing one) starts the post-build auditor. The completed job's `next_step` names what is missing.
+- **After a release that nobody judged, or that passed with follow-ups**, the board says so once.
 - `--wait` (run it in the background) exits 0 complete, 1 revise or stopped, 2 undecided at the timeout,
-  3 a question for the user, 4 evidence is missing. Without options the command prints state and findings.
+  3 a question for the user, 4 evidence is missing. A broker that is silent or restarting is asked again
+  until the timeout and never gives 1. Without options the command prints state and findings.
 
 ### When the audit runs
 
 `finish` starts the pre-build auditor (`_audit_begin`) for the task's own inputs digest, so it works
 while the release waits its turn. A live-asset release (`HOT_OPERATIONS`) stays queued until the
-verdict (`_audit_queue_wait`) instead of waiting under the publication lock. A `host_service_deploy`
-skips the pre-build stage, because its broker is already installed and holding it would hold the
-queue; the post-build auditor judges it. An auditor chat whose run ended without a verdict is reported
-by the app (`launch_failed`) and settled at once under the timeout policy, with the reason in the question.
+verdict (`_audit_queue_wait`) instead of waiting under the publication lock. A broker change is judged
+before its install goes live: `lifecycle.py trial` asks `buildctl.py audit TASK --install-gate`
+(`_audit_install_gate`) before anything stops or drains. While the audit is undecided the install waits outside the
+install queue and the helper tries again; a revise or stop verdict refuses it with the findings; an answered error refuses it
+too, and a busy broker is asked again. Only a broker that is down (no connection for a minute) lets it go on, with a
+line on the board, or no install could repair that broker. Reverts and `MANUAL_INSTALL=1` ask nothing. The
+`host_service_deploy` afterwards is never held, because its broker is already live. An auditor chat whose run ended without a verdict is reported
+by the app (`launch_failed`) and starts again, up to `AUDITOR_RETRIES` times in a row; then it is settled under the
+timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
+deletion, tool permission or broker authority; `HIGH_RULES`), which waits for the user. `buildctl.py audit TASK --rerun` starts it once more, with its own
+retries, without answering that question; a question the auditor asked itself stays the user's.
+An auditor's first `pass` is not recorded: the broker names cited files that are not in the task's source and asks
+it to check its evidence, then takes the second one (`_audit_confirm_pass`; a pass once came in the same step as
+the reads, before any result). A broker restart in between only makes it ask once more. Until the release is live
+the newest pre-build auditor may take its pass back.
 Finishing again with changed inputs ends the running auditor (`superseded`; its late verdict is refused)
 and starts another. A continued task's next release closes the earlier audit (`supersede`) and opens its
 own. `retry_verified_failed_release` keeps the failed job's audit, so a revise or stop verdict still holds.
+
+What a verdict does to the queue:
+
+- **Only real harm sends a release back.** Each finding may name its `harm` (`HARMS`). When every required change of a
+  pre-build revise says `none`, the release passes and the changes are its follow-ups. A finding without `harm` counts
+  as harmful.
+- **A release sent back keeps its place.** The broker ends a queued release as soon as its audit asks for a change
+  (`ended_by_audit`), so its builder need not cancel it. Finished again within `AUDIT_PLACE_SECONDS` (4 h), its new job
+  takes over the old one's queue place (`_audit_kept_place`), until `AUDIT_PLACE_LIMIT` (8 h) after it first queued.
+  A release that its builder cancelled or that failed its own build starts at the back as before.
+- **A second audit is short.** Its brief lists what the last one asked for and the files changed since the version
+  that was judged (`audit_judged` on the task), and asks for nothing new about unchanged parts unless it is harm.
+- **A question for the user holds only its own release.** It waits in the queue without a time limit, not in a build
+  slot; a parked release goes back to its place and builds again after the answer.
+- **The off switch.** When `AUDIT_PAUSE_FAILURES` audits end without a verdict within an hour, or `AUDIT_PAUSE_WAITING`
+  releases still wait past the deadline of their first auditor (`AuditStore.overdue`; slow is not overdue), pre-build audits stop holding releases for
+  `AUDIT_PAUSE_SECONDS` (`AuditStore.check_pause`) and then start again by themselves. High-tier changes, questions
+  and recorded revise verdicts still hold. The Builds page's Steward card shows it (`audit_paused`).
 
 ### Parked releases
 

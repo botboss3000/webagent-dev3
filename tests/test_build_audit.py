@@ -199,7 +199,7 @@ class StateMachineTests(unittest.TestCase):
             self.aid, "pre", "auditor", "ask", [finding("guide", "unclear")], timed_out=True
         )
         self.assertEqual(result["audit"]["state"], "prebuild_passed")
-        regular = self.store.create_audit("task-2", "s2", None, ["src/feature.rs"], "code")
+        regular = self.store.create_audit("task-2", "s2", None, ["crates/modules/access/feature.rs"], "code")
         rid = regular["id"]
         self.store.snapshot_intent(rid, [{"role": "user", "text": "Add feature"}], {"steps": []})
         self.store.freeze_intent(rid, [{"id": "feature", "text": "Add feature"}], "a", "r")
@@ -294,8 +294,8 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(self.store.snapshot(rid)["held_criteria"], ["feature"])
         self.assertFalse(self.store.deployment_allowed(rid))
 
-    def test_a_normal_tier_timeout_opens_a_card_the_user_can_answer(self):
-        other = self.store.create_audit("task-2", "session-2", None, ["src/feature.rs"], "code")
+    def test_a_high_tier_timeout_opens_a_card_the_user_can_answer(self):
+        other = self.store.create_audit("task-2", "session-2", None, ["crates/modules/access/feature.rs"], "code")
         rid = other["id"]
         self.store.snapshot_intent(rid, [{"role": "user", "text": "Add feature"}], {"steps": []})
         self.store.freeze_intent(rid, [{"id": "feature", "text": "Add feature"}], "a", "r")
@@ -758,7 +758,7 @@ class PrebuildTests(unittest.TestCase):
         self.assertEqual(result["audit"]["state"], "awaiting_user")
         self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "hold")
 
-    def test_timeout_policy_low_passes_and_normal_and_high_hold(self):
+    def test_without_a_verdict_only_the_high_tier_waits_for_the_user(self):
         low = self.started("task-low", ["docs/a.md"])
         normal = self.started("task-normal", ["build-service/audit.py"])
         high = self.started("task-high", ["config/access/policy.json"])
@@ -766,7 +766,12 @@ class PrebuildTests(unittest.TestCase):
         self.assertEqual(low_result["audit"]["tier"], "low")
         self.assertEqual(low_result["audit"]["state"], "prebuild_passed")
         self.assertEqual(low_result["audit"]["prebuild_verdict"], "pass")
-        for aid in (normal, high):
+        self.assertEqual(self.store.record_timeout(normal, "pre", "prebuild-auditor", "no connection")["audit"]["state"],
+                         "prebuild_passed")
+        gate = self.store.deploy_gate(normal)
+        self.assertTrue(gate["deploy"])
+        self.assertRegex(gate["reason"], "^not audited: .*no connection")
+        for aid in (high,):
             result = self.store.record_timeout(aid, "pre", "prebuild-auditor")
             self.assertEqual(result["audit"]["state"], "awaiting_user")
             self.assertEqual(result["audit"]["prebuild_verdict"], "ask")
@@ -871,33 +876,54 @@ class FeedbackTests(unittest.TestCase):
         self.store.close()
         self.temp.cleanup()
 
-    def test_verdict_findings_with_a_cause_queue_one_issue_then_occurrences(self):
-        findings = [
-            {"criterion": "guide", "verdict": "not met", "evidence": "no template",
-             "required_change": "add it", "cause": "missing guidance", "area": "docs"},
-        ]
-        result = self.store.record_verdict(self.aid, "pre", "auditor", "revise", findings)
-        self.assertEqual(result["findings"][0]["cause"], "missing guidance")
-        self.store.record_verdict_feedback(self.aid, result["findings"])
-        self.store.record_verdict_feedback(self.aid, result["findings"])
+    def judged(self, task, cause="missing guidance"):
+        """Another task's audit whose auditor names the same cause in docs."""
+        aid = self.store.create_audit(task, "session-1", None, ["docs/a.md"], "docs change")["id"]
+        self.store.snapshot_intent(aid, [{"role": "user", "text": "Write"}], {})
+        self.store.freeze_intent(aid, [{"id": "guide", "text": "Write"}], "prebuild-auditor", "raw request")
+        self.store.start_build(aid)
+        result = self.store.record_verdict(aid, "pre", "auditor", "revise", [
+            {"criterion": "guide", "verdict": "not met", "evidence": "no template", "required_change": "add it to " + task,
+             "cause": cause, "area": "docs"}])
+        self.store.record_verdict_feedback(aid, result["findings"])
+        return aid, result["findings"]
+
+    def test_only_a_cause_seen_in_three_audits_becomes_an_issue_with_its_findings(self):
+        aid, findings = self.judged("task-a")
+        self.store.record_verdict_feedback(aid, findings)
+        self.store.record_verdict_feedback(aid, findings)
+        self.judged("task-b")
+        self.assertEqual(self.store.pending_feedback(), [])  # four findings, but only two audits
+        self.judged("task-c")
         pending = self.store.pending_feedback()
-        # The second occurrence waits until the first has filed the Issue.
         self.assertEqual([item["issue_request"]["action"] for item in pending], ["submit"])
-        self.assertEqual(pending[0]["issue_request"]["error_signature"],
-                         "audit-feedback:missing guidance:docs")
+        request = pending[0]["issue_request"]
+        self.assertEqual(request["error_signature"], "audit-feedback:missing guidance:docs")
         self.assertEqual(pending[0]["labels"], ["audit-feedback"])
+        for task in ("task-a", "task-b", "task-c"):
+            self.assertIn("task " + task + ", guide: add it to " + task, request["proposed_change"])
         self.store.feedback_filed(pending[0]["occurrence_id"], 41)
         again = self.store.pending_feedback()
-        self.assertEqual([(item["issue_request"]["action"], item["issue_request"]["entry"])
-                          for item in again], [("occurrence", 41)])
-        self.store.feedback_filed(again[0]["occurrence_id"], 41)
+        self.assertEqual({(i["issue_request"]["action"], i["issue_request"]["entry"]) for i in again}, {("occurrence", 41)})
+        for item in again:
+            self.store.feedback_filed(item["occurrence_id"], 41)
         self.assertEqual(self.store.pending_feedback(), [])
         self.assertEqual(self.store.feedback()[0]["issue_entry"], 41)
 
-    def test_met_findings_and_findings_without_a_cause_file_nothing(self):
+    def test_a_cause_no_change_can_settle_is_counted_but_never_filed(self):
+        for cause in ("model limitation", "unclear intent"):
+            for n in range(3):
+                self.judged(cause[:5] + str(n), cause)
+        self.assertEqual(self.store.pending_feedback(), [])
+        self.assertEqual({row["cause"]: row["occurrences"] for row in self.store.feedback()},
+                         {"model limitation": 3, "unclear intent": 3})
+
+    def test_findings_without_a_cause_or_a_change_file_nothing(self):
         findings = [{"criterion": "guide", "verdict": "met", "evidence": "fine",
                      "cause": "auditor false positive", "area": "docs"},
-                    {"criterion": "guide", "verdict": "partly", "evidence": "half"}]
+                    {"criterion": "guide", "verdict": "partly", "evidence": "half"},
+                    {"criterion": "guide", "verdict": "partly", "evidence": "half",
+                     "cause": "missing or weak tool", "area": "docs"}]
         result = self.store.record_verdict(self.aid, "pre", "auditor", "pass", findings)
         self.assertEqual(self.store.record_verdict_feedback(self.aid, result["findings"]), [])
         self.assertEqual(self.store.pending_feedback(), [])
@@ -911,45 +937,17 @@ class FeedbackTests(unittest.TestCase):
         with self.assertRaisesRegex(audit.AuditError, "needs an area"):
             self.store.record_verdict(self.aid, "pre", "auditor", "stop", bad)
 
-    def test_one_grouped_issue_per_cause_and_area_adds_occurrences(self):
-        first = self.store.record_audit_feedback(
-            self.aid, "guide", "missing guidance", "docs", "no template"
-        )
-        self.assertEqual(first["action"], "submit")
-        self.assertEqual(first["labels"], ["audit-feedback"])
-        self.assertEqual(audit.FEEDBACK_LABEL, "audit-feedback")
-        request = first["issue_request"]
-        self.assertEqual(request["action"], "submit")
-        self.assertEqual(request["kind"], "improvement")
-        self.assertEqual(request["feature"], "docs")
-        allowed = {"action", "kind", "feature", "title", "symptom", "evidence",
-                   "proposed_change", "benefit", "awkward", "cost", "error_signature",
-                   "confirm_new", "add_to", "entry", "note", "body"}
-        self.assertTrue(set(request) <= allowed)
-        item = first["feedback"]
-        self.assertEqual(item["occurrences"], 1)
-        self.assertIsNone(item["issue_entry"])
-        linked = self.store.link_feedback(item["id"], 42)
-        self.assertEqual(linked["issue_entry"], 42)
-        self.assertEqual(linked["status"], "filed")
-        second = self.store.record_audit_feedback(
-            self.aid, "guide", "missing guidance", "docs", "still missing"
-        )
-        self.assertEqual(second["action"], "occurrence")
-        self.assertEqual(second["issue_request"]["entry"], 42)
-        self.assertIn("still missing", second["issue_request"]["note"])
+    def test_one_record_per_cause_and_area_counts_occurrences(self):
+        first = self.store.record_audit_feedback(self.aid, "guide", "missing guidance", "docs", "no template")
+        self.assertEqual((first["feedback"]["occurrences"], first["feedback"]["issue_entry"]), (1, None))
+        linked = self.store.link_feedback(first["feedback"]["id"], 42)
+        self.assertEqual((linked["issue_entry"], linked["status"]), (42, "filed"))
+        second = self.store.record_audit_feedback(self.aid, "guide", "missing guidance", "docs", "still missing")
         self.assertEqual(second["feedback"]["occurrences"], 2)
-        self.assertEqual(len(self.store.feedback()), 1)
-        other_area = self.store.record_audit_feedback(
-            self.aid, "guide", "missing guidance", "web/chat", ""
-        )
-        self.assertEqual(other_area["action"], "submit")
-        other_cause = self.store.record_audit_feedback(
-            self.aid, "guide", "model limitation", "docs", ""
-        )
-        self.assertEqual(other_cause["action"], "submit")
+        self.store.record_audit_feedback(self.aid, "guide", "missing guidance", "web/chat", "")
+        self.store.record_audit_feedback(self.aid, "guide", "model limitation", "docs", "")
         self.assertEqual(len(self.store.feedback()), 3)
-        self.assertEqual(len(self.store.feedback_occurrences(item["id"])), 2)
+        self.assertEqual(len(self.store.feedback_occurrences(first["feedback"]["id"])), 2)
 
     def test_feedback_validates_cause_criterion_and_area(self):
         with self.assertRaisesRegex(audit.AuditError, "feedback cause must be one of"):
