@@ -4,7 +4,18 @@
 /** Shows the dialog; resolves true when approved, false on Cancel, Escape or a page change.
  *  `text` may hold paragraphs separated by an empty line; `danger` makes the approving button red; `cancelLabel: null`
  *  leaves one button, for a message with nothing to refuse. */
-export function confirmDialog({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Cancel', danger = false }) {
+export async function confirmDialog(options) {
+  return (await show(options)) !== null;
+}
+
+/** The same dialog with one text field, starting with `value` selected; resolves the trimmed text, or null
+ *  when refused. Enter approves, and nothing can be approved while the field is empty. */
+export function promptDialog({ label, value = '', ...options }) {
+  return show({ ...options, field: { label, value } });
+}
+
+// Resolves null when refused, else the field's text ('' without a field).
+function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Cancel', danger = false, field = null }) {
   return new Promise((resolve) => {
     const dialog = document.createElement('dialog');
     dialog.className = 'confirm-dialog';
@@ -18,10 +29,25 @@ export function confirmDialog({ title, text = '', approveLabel = 'Continue', can
     };
     const actions = Object.assign(document.createElement('div'), { className: 'confirm-dialog-actions' });
     if (cancelLabel) actions.append(button(cancelLabel, 'btn', ''));
-    actions.append(button(approveLabel, danger ? 'btn btn-danger' : 'btn btn-primary', 'approve'));
+    const approve = button(approveLabel, danger ? 'btn btn-danger' : 'btn btn-primary', 'approve');
+    actions.append(approve);
+    let input = null;
+    const row = document.createElement('label');
+    if (field) {
+      input = Object.assign(document.createElement('input'), { type: 'text', value: field.value, autocomplete: 'off', spellcheck: false });
+      input.setAttribute('autocapitalize', 'off');
+      const ready = () => { approve.disabled = !input.value.trim(); };
+      input.addEventListener('input', ready);
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); approve.click(); }
+      });
+      ready();
+      row.append(field.label, input);
+    }
     dialog.append(
       Object.assign(document.createElement('h2'), { textContent: title }),
       ...text.split('\n\n').filter(Boolean).map((part) => Object.assign(document.createElement('p'), { textContent: part })),
+      ...(field ? [row] : []),
       actions,
     );
     // A press or Escape here is not one outside the menu, drawer or popover behind the dialog, so none
@@ -38,10 +64,11 @@ export function confirmDialog({ title, text = '', approveLabel = 'Continue', can
       window.removeEventListener('keydown', hold, true);
       window.removeEventListener('hashchange', leave);
       dialog.remove();
-      resolve(dialog.returnValue === 'approve');
+      resolve(dialog.returnValue === 'approve' ? (input?.value.trim() ?? '') : null);
     }, { once: true });
     document.body.append(dialog);
     dialog.showModal();
-    actions.firstElementChild.focus();
+    (input || actions.firstElementChild).focus();
+    input?.select();
   });
 }

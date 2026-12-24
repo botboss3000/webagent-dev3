@@ -1,6 +1,6 @@
 'use strict';
 
-import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
+import { confirmDialog, promptDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 
 const mib = bytes => Number.isFinite(bytes) ? (bytes / 1024 ** 2).toFixed(1) + ' MiB' : '—';
 const label = value => String(value || 'waiting').replaceAll('_', ' ');
@@ -172,16 +172,16 @@ export function schedulerPanel() {
           () => send(taskArgs(task, task.state === 'orphaned' ? 'recover' : 'heartbeat')));
         button(controls, 'Continue corrections', () => send(taskArgs(task, 'continue')), !['owned', 'validating'].includes(task.state));
         button(controls, 'Hand off', async () => {
-          const target = window.prompt('Existing empty followup task ID');
+          const target = await promptDialog({title: 'Hand off ' + task.label, label: 'Existing empty followup task ID', approveLabel: 'Hand off'});
           if (target) await send(taskArgs(task, 'handoff', {target_task_id: target}));
         }, !['owned', 'validating', 'orphaned'].includes(task.state));
         button(controls, 'Verify and complete', async () => {
           if (task.state === 'validating') { await send(taskArgs(task, 'complete')); return; }
-          const jobId = window.prompt('Latest synchronized release job ID');
+          const jobId = await promptDialog({title: 'Verify and complete ' + task.label, text: 'Step 1 of 3', label: 'Latest synchronized release job ID', approveLabel: 'Next'});
           if (!jobId) return;
-          const commit = window.prompt('Exact verified release commit (40 hexadecimal characters)');
+          const commit = await promptDialog({title: 'Verify and complete ' + task.label, text: 'Step 2 of 3', label: 'Exact verified release commit (40 hexadecimal characters)', approveLabel: 'Next'});
           if (!commit) return;
-          const check = window.prompt('Acceptance check you performed successfully');
+          const check = await promptDialog({title: 'Verify and complete ' + task.label, text: 'Step 3 of 3', label: 'Acceptance check you performed successfully', approveLabel: 'Complete'});
           if (!check) return;
           const accepted = await send(taskArgs(task, 'acceptance', {job_id: jobId, commit, acceptance: [{check, passed: true}]}));
           await send(taskArgs({...task, revision: accepted.revision, epoch: accepted.epoch}, 'complete'));
@@ -189,9 +189,8 @@ export function schedulerPanel() {
       } else paragraph(card, 'The owning agent completes acceptance. Administrator takeover is available after execution and effects are reconciled.');
       button(controls, 'Administrator takeover', async () => {
         const preview = await takeoverPreview(task);
-        const reason = window.prompt('Reason for administrator takeover (required)');
+        const reason = await promptDialog({title: 'Transfer ' + task.label + ' to a new followup task?', text: 'Previous writers will be fenced.', label: 'Reason for the takeover', approveLabel: 'Take over', danger: true});
         if (!reason) return;
-        if (!await confirmDialog({title: 'Transfer ' + task.label + ' to a new followup task?', text: 'Previous writers will be fenced.', approveLabel: 'Take over', danger: true})) return;
         await takeOver(task, preview, reason);
       }, !['owned', 'validating', 'orphaned'].includes(task.state));
       // Administrator release of a whole task: suspend frees its claims and keeps its edits;
@@ -201,8 +200,8 @@ export function schedulerPanel() {
         ['Suspend (free claims)', 'suspend', {title: 'Free every claim of ' + task.label + '?', text: 'Its edits stay; its owner reapplies to continue.', approveLabel: 'Suspend'}],
         ['Abandon task', 'abandon', {title: 'Abandon ' + task.label + '?', text: 'Its claims, queued requests and unfinished edits are dropped.', approveLabel: 'Abandon', danger: true}]
       ]) button(controls, text, async () => {
-        const reason = window.prompt('Reason, sent to the owning chat (required)');
-        if (!reason || !await confirmDialog(question)) return;
+        const reason = await promptDialog({...question, label: 'Reason, sent to the owning chat'});
+        if (!reason) return;
         await control(task, action, reason);
       }, action === 'suspend' && !held);
       card.append(controls); taskList.append(card);

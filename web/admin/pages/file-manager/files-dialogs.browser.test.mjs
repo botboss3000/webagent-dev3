@@ -18,7 +18,7 @@ const server=http.createServer(async(req,res)=>{
    let body='';for await(const part of req)body+=part;const call=JSON.parse(body);
    if(call.action==='tree')return json(res,{path:'/code',project_root:'/code',parent:null,entries:[{name:'notes.txt',path:'/code/notes.txt',is_dir:false,size:5}]});
    if(call.action==='read')return json(res,{path:'/code/notes.txt',content:'hello',binary:false,encoding:'utf-8',size:5,sha256:'a'});
-   if(['write','delete'].includes(call.action)){calls.push(call.action);return refuse?json(res,{error:refuse},403):json(res,{path:call.path,sha256:'b'});}
+   if(['write','delete','rename'].includes(call.action)){calls.push(call.new_path||call.action);return refuse?json(res,{error:refuse},403):json(res,{path:call.path,sha256:'b'});}
    return json(res,{});
   }
   if(!u.startsWith('/web/'))return json(res,{},404);
@@ -57,9 +57,18 @@ try{
   await remove();await dialog.getByRole('button',{name:'Delete'}).click();
   await page.locator('.files-toast-grant .files-toast-form').waitFor();
   assert.equal(await page.getByText('Delete failed').count(),0);
+  // Another failure leaves the open form, and what is typed in it, alone.
+  await page.getByLabel('Host approval passphrase').fill('typed');refuse='The file is locked';
+  await remove();await dialog.getByRole('button',{name:'Delete'}).click();
+  const failure=page.getByRole('dialog',{name:'Delete failed: The file is locked'});await failure.waitFor();
+  await failure.getByRole('button',{name:'OK'}).click();await gone();
+  assert.equal(await page.getByLabel('Host approval passphrase').inputValue(),'typed');
   refuse='';
   await remove();await dialog.getByRole('button',{name:'Delete'}).click();await gone();
-  await page.waitForTimeout(100);assert.equal(calls.length,3);
+  await page.waitForTimeout(100);assert.equal(calls.length,4);
+  await row.click({button:'right'});await page.getByRole('menuitem',{name:'Rename…'}).click();
+  await page.getByLabel('New name').fill('later.txt');await page.keyboard.press('Enter');await gone();
+  for(let i=0;i<50&&calls.length<5;i++)await page.waitForTimeout(20);assert.equal(calls[4],'/code/later.txt');
   assert.deepEqual(errors,[]);await context.close();
  }
  console.log('File Manager dialogs: delete question, failure notice and approval form at phone and desktop width.');

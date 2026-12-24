@@ -23,7 +23,7 @@
 
 import { copyText, _refreshLucideIcons, openFloatingMenu, closeFloatingMenu,
   makeCarousel, authHeaders, isAdmin, kvRead, kvWrite, kvDelete } from './files-shims.js';
-import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
+import { confirmDialog, promptDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { mountTerminal, showTerminal, disposeTerminal } from './files-terminal.js';
 import {
   streamCopy, streamPush, streamRelease, restartServerAndReload, _RELEASE_PHASE_LABELS,
@@ -111,7 +111,12 @@ function toastBox() {
 }
 
 // A short notice at the bottom of the File Manager (role=status, so screen readers hear it).
+// An open approval or password form keeps that place, and the notice is a dialog instead.
 function showToast(message) {
+  if (document.querySelector('#files-toast.files-toast-grant:not([hidden])')) {
+    void confirmDialog({ title: message, approveLabel: 'OK', cancelLabel: null });
+    return;
+  }
   const box = toastBox();
   if (!box) return;
   box.textContent = message;
@@ -1852,7 +1857,7 @@ function showTreeContextMenu(entry, x, y) {
 // ── Tree actions (rename / delete / new-in-folder / copy path) ────
 
 async function renameEntry(entry) {
-  const newName = prompt('Rename to:', entry.name);
+  const newName = await promptDialog({ title: 'Rename “' + entry.name + '”', label: 'New name', value: entry.name, approveLabel: 'Rename' });
   if (!newName || newName === entry.name) return;
   // Replace the basename in the absolute path
   const parts = entry.path.split('/');
@@ -1917,7 +1922,7 @@ async function deleteEntry(entry) {
 }
 
 async function newInFolder(folderPath, kind) {
-  const name = prompt('New ' + (kind === 'dir' ? 'folder' : 'file') + ' name:');
+  const name = await promptDialog({ title: 'New ' + (kind === 'dir' ? 'folder' : 'file'), text: 'In ' + folderPath, label: 'Name', approveLabel: 'Create' });
   if (!name) return;
   const newPath = folderPath.replace(/\/+$/, '') + '/' + name;
   try {
@@ -1937,18 +1942,18 @@ async function newInFolder(folderPath, kind) {
 
 async function copyPath(path) {
   // copyText handles insecure http://<ip> contexts (e.g. phones on the LAN)
-  // via an execCommand fallback; prompt() is the last resort if even that fails.
+  // via an execCommand fallback; showing it selected is the last resort if even that fails.
   try {
     await copyText(path);
   } catch (_) {
-    prompt('Copy path:', path);
+    await promptDialog({ title: 'Copy this path', label: 'Path', value: path, approveLabel: 'Done', cancelLabel: null });
   }
 }
 
 async function renameTab(path) {
   const tab = openTabs.find((t) => t.path === path);
   if (!tab) return;
-  const newPath = prompt('Rename to (absolute or relative to project root):', tab.path);
+  const newPath = await promptDialog({ title: 'Rename “' + tab.name + '”', label: 'New path, absolute or relative to the project root', value: tab.path, approveLabel: 'Rename' });
   if (!newPath || newPath === tab.path) return;
   try {
     const r = await apiFetch('/rename', {
@@ -3114,7 +3119,7 @@ async function saveTab(path) {
 // ── New file / folder ─────────────────────────────────────────────
 
 async function promptNew(kind) {
-  const name = prompt('New ' + kind + ' path (relative to project root):');
+  const name = await promptDialog({ title: 'New ' + (kind === 'dir' ? 'folder' : kind), label: 'Path, relative to the project root', approveLabel: 'Create' });
   if (!name) return;
   try {
     await apiFetch('/create', {

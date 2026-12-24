@@ -14,7 +14,7 @@
 // Safety: every string from the API is inserted with textContent; only the
 // server-rendered, already-escaped article `html` field goes through innerHTML.
 
-import { confirmDialog } from '../../components/confirm-dialog/confirm-dialog.js';
+import { confirmDialog, promptDialog } from '../../components/confirm-dialog/confirm-dialog.js';
 
 const API = '/api/v3/wiki';
 const UNCATEGORIZED = 'General';
@@ -568,7 +568,7 @@ export async function start(mount) {
       await navigator.clipboard.writeText(link);
       toast('Link copied.');
     } catch {
-      window.prompt('Copy this link:', link);
+      await promptDialog({title: 'Copy this link', label: 'Link', value: link, approveLabel: 'Done', cancelLabel: null});
     }
   }
 

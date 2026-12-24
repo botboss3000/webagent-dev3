@@ -1,5 +1,6 @@
 // Browser fixture: App Administrator appointments ask in the shared confirm dialog. Cancel puts the
-// tier select back; approving sends one change. Account levels ask before they move.
+// tier select back; approving sends one change. Ending an appointment, removing passkeys, moving account
+// levels and uninstalling a module ask the same way.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -10,14 +11,15 @@ const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','comp
 const tier=(id,name)=>({id,name,revision:1,max_sessions:5,max_active_runs:1,model_policy:null});
 const TIERS={revision:3,order:['administrator','plus','pro','free','anonymous'],tiers:[tier('administrator','Administrator'),tier('plus','Plus'),tier('pro','Pro'),tier('free','Free'),tier('anonymous','Anonymous')]};
 const ANSWERS={'/api/v3/auth/me':{user_id:'admin',is_admin:true,csrf_token:'fixture'},'/api/v3/admin/access/tiers':TIERS,'/api/v3/admin/access/registration':{access_mode:'admin_approval',revision:1},'/api/v3/abilities':{abilities:[]},
- '/api/v3/admin/access/accounts':{accounts:[{user_id:'ann',username:'ann',role:'user',tier_id:'free',status:'active',access_revision:2}]}};
+ '/api/v3/admin/access/accounts':{accounts:[{user_id:'ann',username:'ann',role:'user',tier_id:'free',status:'active',access_revision:2},{user_id:'bob',username:'bob',role:'administrator',tier_id:'administrator',status:'active',access_revision:4}]},
+ '/api/v3/admin/modules':{modules:[{id:'automation',label:'Automation',installed:true,available:true}]}};
 let sent=[];
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
   if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>`<link rel="stylesheet" href="/web/${c}">`).join('')+'<body><main id="host"></main></body>');return;}
   if(u.startsWith('/api/')){
-   if(req.method==='PUT'){let body='';for await(const part of req)body+=part;sent.push([u.slice(7),JSON.parse(body)]);}
+   if(req.method!=='GET'){let body='';for await(const part of req)body+=part;sent.push([u.slice(7),body?JSON.parse(body):null,req.method]);}
    res.setHeader('content-type','application/json');res.end(JSON.stringify(ANSWERS[u]||{}));return;
   }
   const file=path.resolve(root,'.'+u);
@@ -43,6 +45,18 @@ try{
   assert.equal(sent.length,0);
   await select.selectOption('administrator');await dialog.getByRole('button',{name:'Appoint'}).click();await until(1);
   assert.equal(sent[0][1].tier_id,'administrator');
+  // Each question: Cancel and Escape send nothing, its red button sends one request.
+  const asks=async(open,title,approve)=>{const before=sent.length;
+   for(const refuse of [()=>dialog.getByRole('button',{name:'Cancel'}).click(),()=>page.keyboard.press('Escape')]){
+    await open();await dialog.waitFor();assert.equal(await dialog.getAttribute('aria-label'),title);await refuse();await gone();}
+   assert.equal(sent.length,before);
+   await open();await dialog.getByRole('button',{name:approve}).and(page.locator('.btn-danger')).click();await gone();await until(before+1);return sent.at(-1);};
+  const bob=page.getByRole('row').filter({hasText:'bob'});
+  assert.equal((await asks(()=>bob.getByRole('button',{name:'Remove admin'}).click(),'End the App Administrator appointment of bob?','Remove admin'))[1].tier_id,'free');
+  assert.deepEqual(await asks(()=>bob.getByRole('button',{name:'Remove passkeys & authenticator'}).click(),'Remove every passkey and the authenticator app of bob?','Remove'),['/admin/access/accounts/bob/second-factors',null,'DELETE']);
+  await page.evaluate(async()=>{const {mountModules}=await import('/web/admin/pages/modules/modules-page.js');await mountModules(document.querySelector('#host'));});
+  assert.equal((await asks(()=>page.getByRole('button',{name:'Uninstall'}).click(),'Uninstall Automation?','Uninstall'))[1].action,'uninstall');
+  sent.length=1;
   await page.evaluate(async()=>{const {mountPolicies}=await import('/web/admin/pages/user-policies/user-policies-page.js');await mountPolicies(document.querySelector('#host'));});
   await page.locator('details.ac-row > summary',{hasText:'Plus'}).click();
   const move=page.getByRole('button',{name:'Move down'}).first();

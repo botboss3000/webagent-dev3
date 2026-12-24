@@ -226,14 +226,15 @@ const SPECIMENS = {
       createActionButton({ label: 'Archive', iconHtml: icon('archive', 18), tone: 'danger', confirm: 'Archive?', onPress: () => {} }).element);
     body.append(row);
   }),
-  'confirm-dialog': (body) => live(body, '../../components/confirm-dialog/confirm-dialog.js', ({ confirmDialog }) => {
+  'confirm-dialog': (body) => live(body, '../../components/confirm-dialog/confirm-dialog.js', ({ confirmDialog, promptDialog }) => {
     const text = 'Nothing happens either way.';
     for (const [label, options] of [
       ['Open the dialog', { title: 'Try the dialog?', text }],
       ['Open a delete question', { title: 'Delete this sample?', text: 'It holds nothing.\n\n' + text, approveLabel: 'Delete', danger: true }],
+      ['Open a text question', { title: 'Name this sample', label: 'Name', value: 'Sample', approveLabel: 'Save' }],
     ]) {
       const open = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: label });
-      open.addEventListener('click', () => void confirmDialog(options));
+      open.addEventListener('click', () => void (options.label ? promptDialog : confirmDialog)(options));
       body.append(open);
     }
   }),

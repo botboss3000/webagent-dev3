@@ -56,6 +56,16 @@ try{
   assert.equal(await page.evaluate(()=>outside),0,'menus behind the dialog see no outside press or Escape');
   await page.keyboard.press('Escape');assert.equal(await page.evaluate(()=>outside),1,'and hear them again afterwards');
 
+  // The text question: nothing to approve while empty, Enter approves, Escape refuses.
+  await page.evaluate(async()=>{const {promptDialog}=await import('/web/components/confirm-dialog/confirm-dialog.js');
+   window.askText=value=>{window.answer=undefined;void promptDialog({title:'Rename it',label:'New name',value,approveLabel:'Rename'}).then(text=>{window.answer=text;});};askText('old');});
+  const field=page.getByLabel('New name');
+  assert.deepEqual(await field.evaluate(n=>[document.activeElement===n,n.value.slice(n.selectionStart,n.selectionEnd)]),[true,'old']);
+  await field.fill('  ');assert.equal(await dialog.getByRole('button',{name:'Rename'}).isDisabled(),true);
+  await page.keyboard.press('Enter');assert.equal(await dialog.isVisible(),true);
+  await field.fill(' new ');await page.keyboard.press('Enter');await gone();assert.equal(await page.evaluate(()=>answer),'new');
+  await page.evaluate(()=>askText('old'));await page.keyboard.press('Escape');await gone();assert.equal(await page.evaluate(()=>answer),null);
+
   // The save shelf: a link waits for the answer, then opens once.
   await page.evaluate(async()=>{
    const {mountSaveShelf}=await import('/web/components/save-shelf/save-shelf.js');
