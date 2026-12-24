@@ -3560,11 +3560,21 @@ files) took 6-9 s under the broker lock, inside whichever call ran the queue (a 
 pass that reaches a release now hands that work to a `start-prepare` thread (`_prepare_start`) and leaves it queued with
 "is being prepared to start", its scopes kept for it. The thread then runs one queue pass, which applies every rule again
 (cancel, lost claims, holds, slots), reads the live release and the checkout itself, and uses the preparation only if
-those and the release's base and task archives are byte for byte the ones it was made from. Otherwise, after an error, or
-when a preparation takes over `PREPARE_SECONDS` (120), the pass does the work under the lock as before
-(`start_prepare.stale` counts changed inputs). One release is prepared at a time, so normally one candidate (about 40 MB)
-is kept, until that pass ends. Choosing the members of a merged release, and resuming a release after a decision, still
-run under the lock. Step `start_prepare` in `performance.json` is the preparation.
+those and the release's base and task archives are byte for byte the ones it was made from. When they changed
+(`start_prepare.stale`) the release is prepared again, twice at most. After that, after an error, or when a preparation
+takes over `PREPARE_SECONDS` (120), the pass does the work under the lock and the release builds alone. One release is
+prepared at a time, so normally one candidate (about 40 MB) and one merged build are kept, until that pass ends.
+Resuming a release after a decision still runs under the lock. Step `start_prepare` in `performance.json` is the
+preparation.
+
+A merged build is prepared in the same thread (`_prepare_group`, #563: one of 2 releases held the lock 19.1 s on
+12-24). It chooses the members, merges them, checks that no member's change is lost and unpacks the result into
+`prepared-*-group`. The pass that follows chooses the members again with every rule, from those the preparation knew (a
+release queued since joins a later build), and takes the group only for exactly these members, their unchanged archives,
+the same live source and the same checkout. Otherwise it drops it and has the release prepared again without the lock,
+twice at most (`start_prepare.again`); then the head builds alone. The pass itself never works out a merged build; when
+the head builds alone although a group was prepared (merging switched off meanwhile, a UI waiver added), it unpacks the
+head's own files under the lock.
 
 Waiting reasons (12-20): a queued release that `_start_next` skips carries why on its record
 (`waiting_reason`, `waiting_since`), saved only when the text changes and cleared at admission; every queue

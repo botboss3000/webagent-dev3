@@ -9842,7 +9842,7 @@ class Broker:
     prepare_starts = True
     PREPARE_SECONDS = 120  # a preparation that takes longer is given up: the next pass does the work itself
 
-    def _prepared_start(self, job):
+    def _prepared_start(self, job, pending=(), reserved=()):
         """What _prepare_start worked out for this release, None when this pass must do the work itself, or False while it
         is being prepared (the caller leaves the release queued). One preparation at a time, so at most one candidate is
         kept, and only until the pass that follows it. Caller holds self.lock."""
@@ -9861,7 +9861,8 @@ class Broker:
                 return record["result"]
             record["again"] = True  # its own pass is still to come or running; this release is prepared after it
             return False
-        record = {"job_id": job["job_id"], "at": time.monotonic(), "done": False, "again": False, "result": None}
+        record = {"job_id": job["job_id"], "at": time.monotonic(), "done": False, "again": False, "result": None,
+                  "pending": list(pending), "reserved": set(reserved)}
         record["thread"] = threading.Thread(target=self._prepare_start, args=(record, job), name="start-prepare", daemon=True)
         try:
             record["thread"].start()
@@ -9870,11 +9871,69 @@ class Broker:
         self._start_ahead = record
         return False
 
+    def _prepare_again(self, job, members=None):
+        """Prepare this release's start once more without the lock, because the source or its merged build's members
+        (members: their job IDs) are not those it was prepared for (#563). False after two such tries: it then starts
+        with what there is. Caller holds self.lock and has just taken this release's preparation."""
+        record, tries = self.__dict__.get("_start_ahead"), self.__dict__.setdefault("_start_tries", {})
+        count = tries.get(job["job_id"], (0, None))[0]
+        if not self.prepare_starts or record is None or count >= 2:
+            tries.pop(job["job_id"], None)
+            return False
+        for other in [key for key in tries if (self.jobs.get(key) or {}).get("status") != "queued"]:
+            tries.pop(other)
+        tries[job["job_id"]] = (count + 1, members)
+        record["again"] = True
+        _record_cost("start_prepare.again", 0, 0, 0)
+        return True
+
+    def _merge_mark(self, job):
+        """A queued release and its frozen archives, which are written once before it is queued."""
+        stats = [os.stat(self.state / job["job_id"] / name) for name in ("base.tar", "task.tar")]
+        return (job["job_id"], *((s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for s in stats))
+
+    def _prepare_group(self, head, pending, reserved, live, checkout, changed, report, folder):
+        """Without the lock (#563; a merged build of 2 held it 19.1 s on 12-24): what _merge_form needs. memo holds, for
+        each queued release that could join, its changed paths and whether it fits; group the finished merged build of the
+        members it would take now, its files in folder. _merge_form decides again under the lock and takes the group only
+        for exactly its members. None when this release builds alone."""
+        with self.lock:
+            on, size = self._merge_policy()
+            if not on or not pending or self.task_ui_waivers(head) or not self._merge_eligible(head):
+                return None
+            tries = self.__dict__.get("_start_tries", {})
+            count, wanted = tries.get(head["job_id"], (0, None))
+            if wanted:
+                tries[head["job_id"]] = (count, None)  # for this preparation only
+        memo = {"paths": {self._merge_mark(head): (list(changed), report)}, "fits": {}, "closed": False, "group": None}
+        members = self._merge_members(head, pending, live, size, changed, reserved, checkout, memo)[0]
+        if wanted:
+            queued = {job["job_id"]: job for job in pending if job.get("status") == "queued"}
+            members = [queued[key] for key in wanted if key in queued]
+        if len(members) >= 2 and members[0] is head:
+            key = [self._merge_mark(member) for member in members]
+            merged, union, base_entries = self._merge_candidate(members, live, checkout)
+            self._write_group(folder, merged, base_entries, live)
+            memo["group"] = {"key": key, "folder": folder, "merged": merged, "union": union}
+        memo["closed"] = True
+        return memo
+
+    @staticmethod
+    def _write_group(folder, merged, base_entries, live):
+        """A merged build's folder: its archives and unpacked release."""
+        folder.mkdir(mode=0o700)
+        (folder / "base.tar").write_bytes(release.archive(base_entries, context_digest))
+        (folder / "task.tar").write_bytes(merged)
+        (folder / "candidate.tar").write_bytes(merged)
+        (folder / "admitted_base.tar").write_bytes(live)
+        release.extract(folder / "release", merged, context_digest)
+
     def _prepare_start(self, record, job):
         """Without the lock: the slow part of starting one release (6-9 s, 12-24): its candidate, drift report and
         unpacked files. Then one queue pass, which uses the result only if everything it was made from is unchanged
         (_start_inputs); any error or difference means that pass works it out under the lock as before."""
         staged = self.state / job["job_id"] / ("prepared-" + uuid.uuid4().hex)
+        group = staged.with_name(staged.name + "-group")
         started, read, written = time.monotonic(), *_process_io()
         try:
             folder = self.state / job["job_id"]
@@ -9886,9 +9945,16 @@ class Broker:
             result["report"] = self._sync_report(live, candidate, [p for p in changed if p != docs_index.INDEX_PATH],
                                                  base=self._task_base(job), checkout=checkout)
             result.update(candidate=candidate, changed=changed, digest=context_digest(candidate)[0])
+            try:
+                result["merge"] = None if self.stopping else self._prepare_group(
+                    job, record["pending"], record["reserved"], live, checkout, changed, result["report"], group)
+            except Exception as error:  # noqa: BLE001 - merging is optional; the release builds alone
+                result["merge"] = None
+                broker_log("merged build not prepared: " + type(error).__name__ + ": " + scrub(str(error), self.runner.secrets)[:200])
             del base, task, live, checkout
             if not self.stopping:
-                release.extract(staged, candidate, context_digest)
+                if not (result["merge"] or {}).get("group"):
+                    release.extract(staged, candidate, context_digest)
                 record["result"] = result
         except Exception as error:  # noqa: BLE001 - a head start only; the pass reports a real fault itself
             broker_log("start of " + job["job_id"][:8] + " not prepared: " + type(error).__name__)
@@ -9909,6 +9975,7 @@ class Broker:
                     if record["again"] and not self.stopping:
                         self._wake_queue_at(time.time() - 1)
             shutil.rmtree(staged, ignore_errors=True)  # renamed away when it was used
+            shutil.rmtree(group, ignore_errors=True)
 
     def _drop_unfinished_preparations(self):
         """At start-up, before any runs: a broker stopped during a preparation left its unpacked files behind."""
@@ -10037,7 +10104,7 @@ class Broker:
                     self._waiting(job,self._drain_reason());continue
                 self._lease(job)
                 folder = self.state / job["job_id"]
-                ready = self._prepared_start(job) if controlled and not job.get("sync_resume") else None
+                ready = self._prepared_start(job, pending, reserved) if controlled and not job.get("sync_resume") else None
                 if ready is False:
                     # Its scopes stay kept for it, so nothing behind it in the queue takes them meanwhile.
                     with contextlib.suppress(ValueError, PermissionError):
@@ -10055,6 +10122,11 @@ class Broker:
                 if ready is not None and (checkout is None or ready["inputs"] != self._start_inputs(base, task, live, checkout)):
                     ready = None
                     _record_cost("start_prepare.stale", 0, 0, 0)
+                    if self._prepare_again(job):
+                        with contextlib.suppress(ValueError, PermissionError):
+                            reserved |= self.scheduler.job_scopes(job)
+                        self._waiting(job, "is being prepared to start")
+                        continue
                 if ready is not None:
                     candidate, changed = ready["candidate"], ready["changed"]
                 else:
@@ -10108,7 +10180,12 @@ class Broker:
                                          +") builds alone because "+str(scheduler_module.merge_ineligible_reason(job, self._merge_unchecked())))
                 if controlled and not resuming and self._merge_eligible(job):
                     # Merged releases (README "Merged releases"): None builds this head alone, exactly as before.
-                    group = self._merge_form(job, pending, live, changed, reserved)
+                    group = self._merge_form(job, pending, live, changed, reserved, checkout, ready and ready["merge"])
+                    if group is False:  # other members than were prepared for
+                        with contextlib.suppress(ValueError, PermissionError):
+                            reserved |= self.scheduler.job_scopes(job)
+                        self._waiting(job, "is being prepared to start")
+                        continue
                     self._merge_wait_settle(job, group)
                     if group is not None:
                         self._record_start_gap(group[0])  # a merged group's start has its gap too
@@ -10142,6 +10219,7 @@ class Broker:
                 else:
                     self._queued_snapshot(job)
                 job.pop("waiting_reason", None);job.pop("waiting_since", None)
+                self.__dict__.get("_start_tries", {}).pop(job["job_id"], None)
                 self._record_start_gap(job)
                 job.update(inputs_sha256=digest, base_inputs_sha256=context_digest(live)[0],
                            changed_paths=changed, release_root=str(release_root),
@@ -11255,50 +11333,79 @@ class Broker:
         item = self.work.get(job.get("ownership_id")) or {}
         return (item.get("provenance") or {}).get("session_id") or task_session(item) or job.get("workspace")
 
-    def _merge_form(self, head, pending, live, head_changed, reserved):
+    def _merge_members(self, head, pending, live, size, head_changed, reserved, checkout, memo=None):
+        """(members, their prepared paths and reports, ahead-of-time check, how many fitted before a check split them)."""
+        settings = self._merge_settings() or {}
+        light, shared = scheduler_module.merge_light_size(settings), scheduler_module.merge_shared_paths(settings)
+        with self.lock:
+            known = self._precheck_known(live)
+        if known:
+            # A full-size set (or its passing half) that passed its ahead-of-time check on this live source.
+            wide, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved, light, shared, pretest=True,
+                                                   checkout=checkout, memo=memo)
+            with self.lock:
+                members, precheck = self._precheck_choose(wide, live)
+            if precheck is not None:
+                return members, prepared, precheck, len(wide)
+        members, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved, light, shared,
+                                                  checkout=checkout, memo=memo)
+        fitted = len(members)
+        if fitted < 2:
+            return members, prepared, None, fitted
+        # An ahead-of-time check's verdict for exactly this set (or a passing half after a split) decides it.
+        with self.lock:
+            members, precheck = self._precheck_choose(members, live)
+        return members, prepared, precheck, fitted
+
+    def _merge_form(self, head, pending, live, head_changed, reserved, checkout=None, memo=None):
         """Form a merged build headed by head from releases queued right now (README "Merged releases").
 
         Returns (group, candidate) with the group record saved and its members waiting quietly, or None so the
-        head builds alone exactly as before. Nothing is changed on any job until the group is fully prepared."""
+        head builds alone exactly as before. Nothing is changed on any job until the group is fully prepared.
+        memo: what _prepare_group worked out before the lock, on this same live source and checkout. The members are
+        chosen here as always, from those it knows (a release queued since joins a later build); False when they are not
+        the ones it built and another preparation was asked for. With preparations on, nothing is built here."""
         on, size = self._merge_policy()
-        if not on or self.task_ui_waivers(head):
+        if not on or self.task_ui_waivers(head) or self.prepare_starts and memo is None:
             return None
         try:
-            checkout = self._checkout_live()
-            settings = self._merge_settings() or {}
-            light, shared = scheduler_module.merge_light_size(settings), scheduler_module.merge_shared_paths(settings)
-            precheck = None
-            if self._precheck_known(live):
-                # A full-size set (or its passing half) that passed its ahead-of-time check on this live source.
-                wide, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved, light, shared, pretest=True)
-                members, precheck = self._precheck_choose(wide, live)
-            if precheck is None:
-                members, prepared = self._merge_selection(head, pending, live, size, head_changed, reserved, light, shared)
-            if len(members) < 2:
+            checkout = checkout if checkout is not None else self._checkout_live()
+            members, prepared, precheck, fitted = self._merge_members(head, pending, live, size, head_changed, reserved, checkout, memo)
+            group = memo and memo["group"]
+            alone = len(members) < 2
+            if group and (alone or group["key"] != [self._merge_mark(member) for member in members]) or (
+                    memo is not None and not group and not alone):
+                # Not what was prepared, also when it builds alone after all: once more without the lock.
+                # Alone: chosen afresh first (a member's files may have changed), then prepared as a single release.
+                afresh = alone and head["job_id"] not in self.__dict__.get("_start_tries", {})
+                if self._prepare_again(head, None if afresh else [member["job_id"] for member in members]):
+                    return False
+                if not alone:
+                    self._merge_left_out(head, pending, "the group headed by "+str(head.get("task_id"))+" (job "+head["job_id"][:8]
+                                         +") kept changing while it was prepared")
+                    return None
+            if fitted < 2:
                 self._merge_left_out(head, pending, "it did not fit the group headed by "+str(head.get("task_id"))+" (job "
                                      +head["job_id"][:8]+"): changed paths overlap, a shared build file conflicts, the route or "
                                      "session limit was reached, or its own admission checks refused it now")
                 return None
-            # An ahead-of-time check's verdict for exactly this set (or a passing half after a split) decides it.
-            if precheck is None:
-                members, precheck = self._precheck_choose(members, live)
             if len(members) < 2:
                 return None
-            merged, union, base_entries = self._merge_candidate(members, live, checkout)
-            digest, _ = context_digest(merged)
             identity = str(uuid.uuid4())
             folder = self.state / identity
-            folder.mkdir(mode=0o700)
-            (folder / "base.tar").write_bytes(release.archive(base_entries, context_digest))
-            (folder / "task.tar").write_bytes(merged)
-            (folder / "candidate.tar").write_bytes(merged)
-            (folder / "admitted_base.tar").write_bytes(live)
-            release.extract(folder / "release", merged, context_digest)
+            if group:
+                merged, union = group["merged"], group["union"]
+                os.rename(group["folder"], folder)
+            else:
+                merged, union, base_entries = self._merge_candidate(members, live, checkout)
+                self._write_group(folder, merged, base_entries, live)
+            digest, _ = context_digest(merged)
         except Exception as error:  # noqa: BLE001 - merging is optional; the head builds alone
             broker_log("merge not formed: " + type(error).__name__ + ": " + scrub(str(error), self.runner.secrets)[:200])
             return None
         for member in members:
             self._merge_note_keep(member)  # in a group now: an earlier left-out note no longer applies
+            self.__dict__.get("_start_tries", {}).pop(member["job_id"], None)
         return self._merge_record(head, members, prepared, identity, folder, merged, union, digest, live, precheck)
 
     def _write_formatted(self, job, root, blob):
@@ -11418,29 +11525,41 @@ class Broker:
             self._save(job)
 
     def _merge_selection(self, head, pending, live, size, head_changed=None, reserved=None, light=1, shared=frozenset(),
-                         pretest=False):
+                         pretest=False, checkout=None, memo=None):
         """(members, prepared): the head and the queued releases that would join it now (scheduler.merge_select).
-        reserved None (an ahead-of-time check while the slot is busy) skips the queue-token check only."""
-        checkout = self._checkout_live()
+        reserved None (an ahead-of-time check while the slot is busy) skips the queue-token check only.
+        memo (_prepare_group) keeps each release's paths and fit; once closed, what it lacks does not join."""
+        checkout = checkout if checkout is not None else self._checkout_live()
         unchecked = self._merge_unchecked()
         if pretest:  # the set an ahead-of-time check tests: full size, since its own pass stands in for each check
             unchecked, light = (size if unchecked > 1 else 1), (size if light > 1 else 1)
-        active = [self.jobs[key] for key in self.active_jobs] if reserved is not None else []
+        with self.lock:
+            active = [self.jobs[key] for key in self.active_jobs] if reserved is not None else []
         prepared = {} if head_changed is None else {head["job_id"]: (list(head_changed), head.get("synchronization"))}
         def admit(job):
             # The same per-job checks the job's own admission makes: queue order, drain, lease and authority.
             try:
                 # A release with its own UI waivers builds alone: a merged build's UI tests honour none.
-                return (job.get("publication_policy_version", 0) == head.get("publication_policy_version", 0)
-                        and not self.task_ui_waivers(job)
-                        and (reserved is None or self.scheduler.queue_eligible(job, active, set(reserved)))
-                        and self._maintenance_allowed({"local_caller": job.get("user_id") in scheduler_module.LOCAL_OPERATORS},
-                                                      {"task_id": job.get("task_id")})
-                        and self._lease(job) is None)
+                with self.lock:  # _prepare_group chooses without it
+                    return (job.get("publication_policy_version", 0) == head.get("publication_policy_version", 0)
+                            and not self.task_ui_waivers(job)
+                            and (reserved is None or self.scheduler.queue_eligible(job, active, set(reserved)))
+                            and self._maintenance_allowed({"local_caller": job.get("user_id") in scheduler_module.LOCAL_OPERATORS},
+                                                          {"task_id": job.get("task_id")})
+                            and self._lease(job) is None)
             except (ValueError, PermissionError):
                 return False
 
         def paths_of(job):
+            if job["job_id"] not in prepared and memo is not None:
+                try:
+                    known = memo["paths"].get(self._merge_mark(job))
+                except OSError:
+                    known = None
+                if known is not None:
+                    prepared[job["job_id"]] = known
+                elif memo["closed"]:
+                    return None
             if job["job_id"] not in prepared:
                 try:
                     folder = self.state / job["job_id"]
@@ -11448,11 +11567,14 @@ class Broker:
                     candidate, changed = release.candidate(base, (folder / "task.tar").read_bytes(), live, context_digest,
                                                            allow_empty=True, checkout=checkout)
                     candidate, changed = self._docs_index_candidate(candidate, changed)
-                    report = self._sync_report(live, candidate, [p for p in changed if p != docs_index.INDEX_PATH], base=base)
+                    report = self._sync_report(live, candidate, [p for p in changed if p != docs_index.INDEX_PATH], base=base,
+                                               checkout=checkout)
                 except Exception:  # noqa: BLE001 - a draft that does not fit now is admitted alone at its own turn
                     return None
                 # Joining never pauses a release: one that needs a decision gets it at its own turn.
                 prepared[job["job_id"]] = (changed, report) if not report["affected"] else ([], None)
+                if memo is not None:
+                    memo["paths"][self._merge_mark(job)] = prepared[job["job_id"]]
             return [p for p in prepared[job["job_id"]][0] if p != docs_index.INDEX_PATH]
 
         # Shared build files: a release joins only if its draft applies onto the merged candidate so far.
@@ -11464,6 +11586,16 @@ class Broker:
                                      context_digest, allow_empty=True, checkout=checkout)[0]
 
         def fits(job, members):
+            if memo is None:
+                return applies(job, members)
+            marks = tuple(self._merge_mark(m) for m in (*members, job))
+            if marks not in memo["fits"]:
+                if memo["closed"]:
+                    return False
+                memo["fits"][marks] = applies(job, members)
+            return memo["fits"][marks]
+
+        def applies(job, members):
             key = tuple(m["job_id"] for m in members)
             try:
                 if key not in merged_by_members:

@@ -103,6 +103,8 @@ class PreparedStartTests(unittest.TestCase):
         files["v3/README.md"] = (files["v3/README.md"][0], b"changed in the checkout meanwhile")
         self.runner.blob = host.release.archive(files, host.context_digest)
         go.set();self.settle()
+        self.assertEqual("queued", job["status"])  # prepared once more, again without the lock
+        self.start();self.settle()
         self.assertEqual("needs_decision", job["status"], job.get("reason"))
         self.assertEqual(["README.md"], [row["path"] for row in job["synchronization"]["files"]])
         self.assertEqual([], self.submitted)
@@ -115,7 +117,9 @@ class PreparedStartTests(unittest.TestCase):
         files["v3/README.md"] = (files["v3/README.md"][0], b"newer edit")
         path.write_bytes(host.release.archive(files, host.context_digest))
         go.set();self.settle()
-        self.assertEqual((True, "release"), self.unpacked[-1])  # done again, under the lock
+        self.assertEqual([], self.submitted)
+        self.start();self.settle()
+        self.assertEqual([(False, "prepared")] * 2, self.unpacked)  # done again, without the lock
         self.assertEqual(b"newer edit", self.tree(job)["v3/README.md"])
 
     def test_a_cancel_meanwhile_wins_and_leaves_no_files(self):
