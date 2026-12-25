@@ -35,7 +35,9 @@ An agent's **people at once** is the lower of its owner's tier `owner_limits.age
 and the agent's own `member_access.max_users_at_once` (Agents → Identity → Member access;
 `AgentLimits::users_at_once` in `crates/modules/access/src/authority.rs`). People are counted by
 their held run slots on the agent (`requester_run_slots` in `app.db`: runs queued, running or
-waiting for a tool or approval), leaving out the owner and administrators. Operators and
+waiting for a tool or approval), leaving out the owner and administrators. A run of an outside
+agent (`docs/outside-agents.md`) that waits for an approval gives its slot back until the person
+decides, so open questions never fill anyone's runs at once. Operators and
 administrators are never limited.
 
 - **Admission never refuses for it.** A message from a person past the limit is admitted like any

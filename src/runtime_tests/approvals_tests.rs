@@ -157,6 +157,84 @@ async fn saved_approval_lets_matching_calls_run_without_asking() {
     );
     assert!(counted[0]["last_used_at"].as_i64().unwrap() > 0);
     server.abort();
+    // The same call answers itself for the person's own run, never for an outside agent's.
+    let engine = app.engine();
+    let access = app
+        .store
+        .live_access(app.store.current_user_id(), agent)
+        .await
+        .unwrap();
+    let mode = engine.session_mode(&sid).await.unwrap();
+    let (_, visibility, state) = engine.ability_controls(&sid).await.unwrap();
+    let mut run = done.clone();
+    for outside in [Value::Null, json!({"kind":"ask","connection_id":"c"})] {
+        run["outside"] = outside.clone();
+        let mut pending = json!({"id":"next","call_id":"next","name":"get_time","arguments":{}});
+        let answered = engine
+            .saved_approval(&access, &run, &mut pending, &mode, &visibility, &state)
+            .await
+            .unwrap();
+        assert_eq!(answered.is_some(), outside.is_null());
+        assert_eq!(pending["remember"].is_object(), outside.is_null());
+    }
+}
+/// An outside agent waits for the result of its own run, so the person's message does not move
+/// the run aside; its question is stored with the run and settled with the decision, while an
+/// ordinary run touches no request row.
+#[tokio::test]
+async fn an_outside_agents_run_waits_unparked_with_its_question_stored() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use webagent_storage::statement_trace;
+    async fn wait(app: &App, outside: Value) -> (String, String) {
+        let sid = conversation(app).await;
+        let id = queued(app, &sid).await;
+        let mut run = app.run(&id).await.unwrap();
+        run["outside"] = outside;
+        run["phase"] = json!("tools");
+        run["status"] = json!("waiting_approval");
+        run["calls"] = json!([{"call_id":"c1","name":"file_write","arguments":"{}"}]);
+        run["call_index"] = json!(0);
+        run["input"] =
+            json!([{"type":"function_call","call_id":"c1","name":"file_write","arguments":"{}"}]);
+        run["pending"] = json!({"id":format!("approval-{id}"),"name":"file_write","call_id":"c1",
+            "arguments":{"path":"a.txt"},"state":"waiting","decision":null});
+        app.save(&mut run).await.unwrap();
+        (sid, id)
+    }
+    async fn state(app: &App, id: &str) -> Option<String> {
+        sqlx::query_scalar("SELECT state FROM person_requests WHERE run_id=?")
+            .bind(id)
+            .fetch_optional(&app.store.pool)
+            .await
+            .unwrap()
+    }
+    let (_root, app) = fixture().await;
+    let counter: &'static AtomicU64 = statement_trace::counter();
+    statement_trace::attach_pool_matching(&app.store.pool, counter, "person_requests")
+        .await
+        .unwrap();
+    let (_, ordinary) = wait(&app, Value::Null).await;
+    assert_eq!(counter.swap(0, Ordering::Relaxed), 0);
+    assert_eq!(state(&app, &ordinary).await, None);
+    let outside = json!({"kind":"ask","connection_id":"c","way":"a2a"});
+    let (sid, id) = wait(&app, outside).await;
+    assert_eq!(state(&app, &id).await.as_deref(), Some("waiting"));
+    let entry = json!({"id":"m1","message_id":"user:m1","session_id":sid,
+        "agent_id":"shared_default","revision":0,"choice":"steer","status":"pending",
+        "review_status":"acceptable","content":"meanwhile","context_content":"meanwhile",
+        "attachments":[]});
+    app.store
+        .followup_submit(&sid, entry, vec![], "m1", "digest", &json!({}))
+        .await
+        .unwrap();
+    requeue_auto_approval(&app, &id).await.unwrap();
+    let mut run = app.run(&id).await.unwrap();
+    assert!(run["parked"].is_null());
+    assert_eq!(run["status"], "waiting_approval");
+    run["pending"]["decision"] = json!("deny");
+    run["status"] = json!("queued");
+    app.save(&mut run).await.unwrap();
+    assert_eq!(state(&app, &id).await.as_deref(), Some("denied"));
 }
 
 /// Leaving Plan needs the agreed plan: without one the call is refused before any approval

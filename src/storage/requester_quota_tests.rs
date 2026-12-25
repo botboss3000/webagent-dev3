@@ -1043,6 +1043,53 @@ mod tests {
         assert_eq!(kept, 0);
     }
 
+    /// An outside agent's run gives its slot back while a person has to answer, so open
+    /// questions never fill the runs at once; the answer takes it again.
+    #[tokio::test]
+    async fn an_outside_agents_run_holds_no_slot_while_it_waits_for_the_person() {
+        let (_root, store) = opened().await;
+        level_runs(&store, "shared_default", 1).await;
+        let user = &free_accounts(&store, &["visitor"]).await[0];
+        let me = user.current_user_id().to_owned();
+        let mut asked = run_on("asked", &me, "shared_default");
+        asked["outside"] = json!({"kind":"ask","connection_id":"c"});
+        user.reserve_requester_run(&asked).await.unwrap();
+        user.put("run:asked", &asked).await.unwrap();
+        let next = run_on("next", &me, "shared_default");
+        assert!(user.reserve_requester_run(&next).await.is_err());
+        asked["status"] = json!("waiting_approval");
+        user.put("run:asked", &asked).await.unwrap();
+        // The refusal's own pass sees that the first run waits.
+        user.reserve_requester_run(&next).await.unwrap();
+        user.put("run:next", &next).await.unwrap();
+        user.reconcile_requester_slots().await.unwrap();
+        assert_eq!(slot(&store, "asked").await, 2, "still set aside");
+        // Decided: it is counted again, behind the run that started meanwhile.
+        asked["status"] = json!("queued");
+        user.put("run:asked", &asked).await.unwrap();
+        assert!(!user
+            .requester_claim_ready_within(&asked, "loop-test", capacity(10))
+            .await
+            .unwrap());
+        assert_eq!(slot(&store, "asked").await, 0);
+        let mut done = next.clone();
+        done["status"] = json!("completed");
+        user.put("run:next", &done).await.unwrap();
+        user.reconcile_requester_slots().await.unwrap();
+        assert!(user
+            .requester_claim_ready_within(&asked, "loop-test", capacity(10))
+            .await
+            .unwrap());
+    }
+
+    async fn slot(store: &Store, rid: &str) -> i64 {
+        sqlx::query_scalar("SELECT released FROM requester_run_slots WHERE run_id=?")
+            .bind(rid)
+            .fetch_one(&store.app_pool)
+            .await
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn a_run_in_recovery_gives_its_slot_back_and_waits_its_turn_when_retried() {
         let (_root, store) = opened().await;

@@ -284,6 +284,16 @@ impl AdmissionEffects for Store {
     }
 }
 impl NotificationEffects for Store {
+    fn sync_person_requests<'a, 'c>(
+        &'a self,
+        tx: &'a mut sqlx::Transaction<'c, sqlx::Sqlite>,
+        run: &'a Value,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a
+    where
+        'c: 'a,
+    {
+        webagent_person_requests::requests::sync_run_in(tx, self, run)
+    }
     fn stage_run_notification<'a, 'c>(
         &'a self,
         tx: &'a mut sqlx::Transaction<'c, sqlx::Sqlite>,

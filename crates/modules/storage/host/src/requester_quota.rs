@@ -210,6 +210,9 @@ impl StorageStore {
             // (0 Administrator, 1 Plus, 2 Free, 3 guest-owned), set each time the slot is
             // taken; rows from before this column count as Free.
             ("queue_level", "INTEGER NOT NULL DEFAULT 2"),
+            // 1 when an outside agent started the run (`run.outside`): while it waits for an
+            // approval its slot is set aside, so open questions never fill the owner's runs.
+            ("outside", "INTEGER NOT NULL DEFAULT 0"),
         ] {
             let has: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM pragma_table_info('requester_run_slots') WHERE name=?",
@@ -382,14 +385,15 @@ impl StorageStore {
             // finished run releases its unreleased slot, and only an unfinished run without a
             // slot is decrypted, to name its requester. This is what decrypting every run
             // record and releasing or inserting each did, since both writes were idempotent.
-            let unreleased: Vec<String> = sqlx::query_scalar(
-                "SELECT run_id FROM requester_run_slots WHERE owner_id=? AND released=0",
+            let unreleased: Vec<(String, bool)> = sqlx::query_as(
+                "SELECT run_id,outside FROM requester_run_slots WHERE owner_id=? AND released=0",
             )
             .bind(&owner)
             .fetch_all(&self.app_pool)
             .await?;
-            let held: std::collections::HashSet<String> = unreleased.iter().cloned().collect();
-            for rid in unreleased {
+            let held: std::collections::HashSet<String> =
+                unreleased.iter().map(|(rid, _)| rid.clone()).collect();
+            for (rid, outside) in unreleased {
                 let status: Option<String> =
                     sqlx::query_scalar("SELECT status FROM run_index WHERE id=?")
                         .bind(&rid)
@@ -410,24 +414,28 @@ impl StorageStore {
                     Some("stopped" | "paused" | "parked" | "recovery") => {
                         records.push((rid, owner.clone(), owner.clone(), String::new(), Slot::Set));
                     }
+                    Some("waiting_approval") if outside => {
+                        records.push((rid, owner.clone(), owner.clone(), String::new(), Slot::Set));
+                    }
                     _ => {}
                 }
             }
             // A run that resumed (back to queued, running or waiting) takes its slot again,
             // at the end of the line, without the admission limit: it waits its turn at claim.
-            let set_aside: Vec<String> = sqlx::query_scalar(
-                "SELECT run_id FROM requester_run_slots WHERE owner_id=? AND released=2",
+            let set_aside: Vec<(String, bool)> = sqlx::query_as(
+                "SELECT run_id,outside FROM requester_run_slots WHERE owner_id=? AND released=2",
             )
             .bind(&owner)
             .fetch_all(&self.app_pool)
             .await?;
-            for rid in set_aside {
+            for (rid, outside) in set_aside {
                 let status: Option<String> =
                     sqlx::query_scalar("SELECT status FROM run_index WHERE id=?")
                         .bind(&rid)
                         .fetch_optional(&pool)
                         .await?;
                 match status.as_deref() {
+                    Some("waiting_approval") if outside => {}
                     Some("queued" | "running" | "waiting_approval" | "waiting_external") => {
                         records.push((
                             rid,
@@ -706,12 +714,13 @@ impl StorageStore {
     /// transaction so no account is opened while it holds the `app.db` writer.
     async fn resumed_set_aside(&self) -> Result<Vec<(String, String)>> {
         let _check = webagent_chat::admission_metrics::RETAKE_CHECK.start();
-        let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT run_id,owner_id FROM requester_run_slots WHERE released=2")
-                .fetch_all(&self.app_pool)
-                .await?;
+        let rows: Vec<(String, String, bool)> = sqlx::query_as(
+            "SELECT run_id,owner_id,outside FROM requester_run_slots WHERE released=2",
+        )
+        .fetch_all(&self.app_pool)
+        .await?;
         let mut resumed = Vec::new();
-        for (rid, owner) in rows {
+        for (rid, owner, outside) in rows {
             let pool = self.for_user(&owner).await?.pool.clone();
             let status: Option<String> =
                 sqlx::query_scalar("SELECT status FROM run_index WHERE id=?")
@@ -720,8 +729,9 @@ impl StorageStore {
                     .await?;
             if matches!(
                 status.as_deref(),
-                Some("queued" | "running" | "waiting_approval" | "waiting_external")
-            ) {
+                Some("queued" | "running" | "waiting_external")
+            ) || (status.as_deref() == Some("waiting_approval") && !outside)
+            {
                 resumed.push((rid, owner));
             }
         }
@@ -877,6 +887,12 @@ impl StorageStore {
         // PEOPLE-LINE: admission marked a run started by a website page event (`page_event`).
         if run["page_event"] == true {
             sqlx::query("UPDATE requester_run_slots SET page_event=1 WHERE run_id=?")
+                .bind(rid)
+                .execute(&mut *tx)
+                .await?;
+        }
+        if run["outside"].is_object() {
+            sqlx::query("UPDATE requester_run_slots SET outside=1 WHERE run_id=?")
                 .bind(rid)
                 .execute(&mut *tx)
                 .await?;

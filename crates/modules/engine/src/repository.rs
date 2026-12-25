@@ -322,6 +322,7 @@ impl<
             // Session totals advance in the same transaction as the run. Re-saving
             // a run contributes only its delta, so retries and recovery cannot double-count.
             let new_usage = crate::send_future(self.usage.stage_run_usage_in(tx, run)).await?;
+            crate::send_future(self.notifications.sync_person_requests(tx, run)).await?;
             // `requester_user_id` with `pending` lets the chat's run rows tell who may decide an
             // approval without reading the full run; the key is present even when null, so its
             // absence marks a view written before it (the projection then reads the run).

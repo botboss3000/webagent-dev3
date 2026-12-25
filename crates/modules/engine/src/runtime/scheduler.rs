@@ -106,7 +106,9 @@ impl<
     }
     async fn requeue_waiting(app: &Self, mut run: Value, expiry: u64) -> Result<()> {
         let sid = run["session_id"].as_str().unwrap_or("").to_owned();
-        if run["parked"] != true && app.steer_waiting(&run).await? {
+        // An outside agent's run never parks: it waits for the result of this very run, so a
+        // message the person types meanwhile stays queued until the approval is decided.
+        if run["parked"] != true && run["outside"].is_null() && app.steer_waiting(&run).await? {
             return app.park_approval(run).await;
         }
         if run["parked"] == true && app.parked_call_cancelled(&run).await? {

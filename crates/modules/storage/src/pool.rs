@@ -458,6 +458,19 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
             CREATE INDEX IF NOT EXISTS guest_archives_agent ON guest_archives(agent_id,archived_at);
             CREATE TABLE IF NOT EXISTS guest_archive_skipped(singleton INTEGER PRIMARY KEY CHECK(singleton=1),chats INTEGER NOT NULL,since INTEGER NOT NULL);")
             .execute(&pool).await?;
+        // What outside agents' runs ask the person of a chat for, and which answer carried a
+        // message the person typed in a direct chat (`docs/outside-agents.md`); written by
+        // `webagent-person-requests`. Plain columns hold ids, kinds, states and times only.
+        // `expires_at` is empty for approvals, whose run holds their expiry.
+        sqlx::raw_sql("CREATE TABLE IF NOT EXISTS person_requests(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,run_id TEXT NOT NULL,call_id TEXT NOT NULL,connection_id TEXT NOT NULL,way TEXT NOT NULL,kind TEXT NOT NULL,state TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER,settled_at INTEGER,resume_run_id TEXT,hold_key TEXT,value BLOB NOT NULL);
+            CREATE INDEX IF NOT EXISTS person_requests_chat ON person_requests(session_id,state,created_at);
+            CREATE INDEX IF NOT EXISTS person_requests_hold ON person_requests(hold_key) WHERE state='waiting' AND hold_key IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS person_requests_run ON person_requests(run_id,state);
+            CREATE INDEX IF NOT EXISTS person_requests_end ON person_requests(settled_at) WHERE settled_at IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS person_requests_one ON person_requests(run_id,call_id,kind) WHERE state='waiting' AND call_id<>'';
+            CREATE TABLE IF NOT EXISTS outside_messages(message_id TEXT PRIMARY KEY,session_id TEXT NOT NULL,created_at INTEGER NOT NULL,delivered_to TEXT);
+            CREATE INDEX IF NOT EXISTS outside_messages_open ON outside_messages(session_id,created_at) WHERE delivered_to IS NULL;")
+            .execute(&pool).await?;
         let interaction_columns = sqlx::query("PRAGMA table_info(interactions)")
             .fetch_all(&pool)
             .await?;

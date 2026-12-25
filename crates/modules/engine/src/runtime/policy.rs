@@ -274,7 +274,8 @@ impl<
     /// Records the "Remember this approval" offer on `pending` for the approval card and returns
     /// the saved approval that lets the call run without asking, if any. Only the chat owner's
     /// own runs offer or use them; never in Plan mode, for critical tools, the switch to Auto,
-    /// agent messaging in a run an agent message started, or another user's credential. A
+    /// agent messaging in a run an agent message started, another user's credential, or a run of
+    /// an outside agent. A
     /// repeat, separate-action or guard confirmation still asks, but may offer Remember.
     pub async fn saved_approval(
         &self,
@@ -294,7 +295,9 @@ impl<
         let messaging = H::messaging_owns(&name);
         let onward =
             run["received_agent_message"] == true || run["origin_agent_message"].is_object();
+        // What an outside agent asks for is decided each time (docs/outside-agents.md).
         if !settings.enabled
+            || !run["outside"].is_null()
             || mode["execution_mode"] == "plan"
             || !saved::rememberable_call(&name, critical, messaging, onward)
             || run["requester_user_id"]

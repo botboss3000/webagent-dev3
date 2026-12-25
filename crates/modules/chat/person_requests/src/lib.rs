@@ -10,6 +10,8 @@ use sqlx::{Sqlite, Transaction};
 use webagent_chat::messaging::NOTICE_PREFIX;
 use webagent_host_core::{now, StoreCore};
 
+pub mod requests;
+
 /// The `source` of a notice that carries the person's answer to a request of the agent.
 pub const SOURCE: &str = "request";
 

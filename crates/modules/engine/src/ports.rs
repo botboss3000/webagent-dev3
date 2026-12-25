@@ -211,6 +211,18 @@ pub trait AdmissionEffects: Sync {
     ) -> impl Future<Output = Result<()>> + Send + 'a;
 }
 pub trait NotificationEffects: Sync {
+    /// Bring the stored requests to the person in line with `run`, in the transaction that
+    /// saves it. Only runs of outside agents (`run.outside`) have any.
+    fn sync_person_requests<'a, 'c>(
+        &'a self,
+        _tx: &'a mut Transaction<'c, Sqlite>,
+        _run: &'a Value,
+    ) -> impl Future<Output = Result<()>> + Send + 'a
+    where
+        'c: 'a,
+    {
+        std::future::ready(Ok(()))
+    }
     fn stage_run_notification<'a, 'c>(
         &'a self,
         tx: &'a mut Transaction<'c, Sqlite>,
