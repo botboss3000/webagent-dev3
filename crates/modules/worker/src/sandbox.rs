@@ -3,6 +3,7 @@
 //! claimed preview ports, never signal or reach processes outside its domain, and never
 //! create Unix sockets. The supervisor builds the ruleset and filter; the child only applies
 //! them between fork and exec, with raw system calls and no allocation.
+use rustix::fs::{Mode, OFlags, ResolveFlags};
 use std::fs::OpenOptions;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -96,6 +97,51 @@ pub fn abi() -> io::Result<i64> {
     })
 }
 
+/// Opens the folder `path` for a fence, refusing a link in its place. The Landlock rule and
+/// the child's start folder are both made from this descriptor, never from the path again, so
+/// a folder of the workspace swapped for a link in between cannot widen the fence. The part of
+/// `path` above its last name must be out of the reach of workspace commands.
+///
+/// # Errors
+/// When `path` is a link, not a folder or cannot be opened.
+pub(crate) fn folder(path: &Path) -> io::Result<OwnedFd> {
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(rustix::fs::open(path, flags, Mode::empty())?)
+}
+
+/// Opens the folder `path` (empty: `dir` itself) beneath `dir`; the kernel refuses a link at
+/// any step.
+///
+/// # Errors
+/// As [`folder`], or when `path` leaves `dir`.
+pub(crate) fn folder_beneath(dir: &OwnedFd, path: &Path) -> io::Result<OwnedFd> {
+    let path = if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    };
+    Ok(rustix::fs::openat2(
+        dir,
+        path,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )?)
+}
+
+/// Makes the opened `folder` the calling process's current folder. Call between fork and exec
+/// (`pre_exec`), before the boundary is applied.
+///
+/// # Errors
+/// When the folder may not be entered; the program then never executes.
+pub(crate) fn enter(folder: &OwnedFd) -> io::Result<()> {
+    // SAFETY: fchdir takes a plain descriptor, which `folder` keeps open; async-signal-safe.
+    if unsafe { libc::fchdir(folder.as_raw_fd()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Builds the boundary for a child in `base` that may also read `read_paths` and bind
 /// `ports` (at most four, 20000–29999). `deny_unix` adds the Unix socket fence commands
 /// get; ability plugins run without it, as before. Commands under the fence also connect
@@ -106,7 +152,7 @@ pub fn abi() -> io::Result<i64> {
 /// When Landlock ABI 6 is unavailable, a rule cannot be added, the ports are invalid or the
 /// ephemeral port range overlaps the preview range. A command never starts unconfined.
 pub fn prepare(
-    base: &Path,
+    base: &OwnedFd,
     read_paths: &[&Path],
     ports: &[u16],
     deny_unix: bool,
@@ -185,8 +231,7 @@ pub fn prepare(
 /// What every workspace command reads: the system folders the shell and Python need, the
 /// loader cache, user and group names and the random devices. It writes `base` and
 /// `/dev/null`, and reads `read_paths`.
-fn allow_command_files(ruleset: &OwnedFd, base: &Path, read_paths: &[&Path]) -> io::Result<()> {
-    let base = std::fs::canonicalize(base)?;
+fn allow_command_files(ruleset: &OwnedFd, base: &OwnedFd, read_paths: &[&Path]) -> io::Result<()> {
     for path in ["/usr", "/bin", "/lib", "/lib64"] {
         allow(ruleset, Path::new(path), READ)?;
     }
@@ -201,7 +246,7 @@ fn allow_command_files(ruleset: &OwnedFd, base: &Path, read_paths: &[&Path]) -> 
         allow(ruleset, Path::new(path), READ)?;
     }
     allow(ruleset, Path::new("/dev/null"), (1 << 1) | (1 << 2))?;
-    allow(ruleset, &base, READ | WRITE)?;
+    grant(ruleset, base, READ | WRITE)?;
     for path in read_paths {
         allow(ruleset, path, READ)?;
     }
@@ -209,17 +254,24 @@ fn allow_command_files(ruleset: &OwnedFd, base: &Path, read_paths: &[&Path]) -> 
 }
 
 /// Builds the Sandbox ability's boundary for a child in `base` that may also read
-/// `read_paths`: the command files above and nothing else (no checkout, `/proc`, `/etc`
-/// network files or `/opt/rust`), no TCP bind or connect at all, and a filter refusing
+/// `read_paths` and the opened folder `saved`: the command files above and nothing else (no
+/// checkout, `/proc`, `/etc` network files or `/opt/rust`), no TCP bind or connect at all, and a filter refusing
 /// every `socket` (any family, so UDP and raw sockets too, which Landlock does not
 /// mediate) and every io_uring call (it can open sockets without `socket`).
 ///
 /// # Errors
 /// When Landlock ABI 6 is unavailable or a rule cannot be added; the command then never
 /// starts unconfined.
-pub fn prepare_strict(base: &Path, read_paths: &[&Path]) -> io::Result<Prepared> {
+pub fn prepare_strict(
+    base: &OwnedFd,
+    read_paths: &[&Path],
+    saved: Option<&OwnedFd>,
+) -> io::Result<Prepared> {
     let ruleset = ruleset(1 | 2)?;
     allow_command_files(&ruleset, base, read_paths)?;
+    if let Some(saved) = saved {
+        grant(&ruleset, saved, READ)?;
+    }
     Ok(Prepared {
         ruleset,
         filter: Some(no_network_filter()?.to_vec()),
@@ -297,6 +349,11 @@ fn allow(ruleset: &OwnedFd, path: &Path, rights: u64) -> io::Result<()> {
     } else {
         rights & FILE_RIGHTS
     };
+    grant(ruleset, &file, rights)
+}
+
+/// Grants `rights` beneath the opened `file`, whatever its path now names.
+fn grant(ruleset: &OwnedFd, file: &impl AsRawFd, rights: u64) -> io::Result<()> {
     let rule = PathBeneath {
         allowed_access: rights,
         parent_fd: file.as_raw_fd(),

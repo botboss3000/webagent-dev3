@@ -408,10 +408,10 @@ impl Terminals {
             .map(u16::to_string)
             .collect::<Vec<_>>()
             .join(",");
-        let base_text = base.to_string_lossy().into_owned();
+        let folder = crate::sandbox::folder(base).map_err(|error| error.to_string())?;
         // SAFETY: getpid has no preconditions.
         let worker_pid = unsafe { libc::getpid() };
-        let spec = json!({"base":base_text,"command":command,"cols":cols,"rows":rows,
+        let spec = json!({"command":command,"cols":cols,"rows":rows,
             "worker_pid":worker_pid});
         let mut supervisor = tokio::process::Command::new(&launch.supervisor[0]);
         supervisor
@@ -427,13 +427,13 @@ impl Terminals {
             .env("CARGO_BUILD_JOBS", "1")
             .env("V3_ALLOWED_LISTEN_PORTS", listen)
             .env("V3_COMMAND_LIMITS", launch.limits.to_env())
-            .current_dir(base)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        // SAFETY: setsid is async-signal-safe.
+        // SAFETY: fchdir and setsid are async-signal-safe.
         unsafe {
-            supervisor.pre_exec(|| {
+            supervisor.pre_exec(move || {
+                crate::sandbox::enter(&folder)?;
                 if libc::setsid() < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
@@ -598,7 +598,6 @@ fn supervised(spec: &str) -> std::io::Result<i32> {
             .ok_or_else(|| invalid(name))
     };
     let (rows, cols) = (dimension("rows")?, dimension("cols")?);
-    let base = spec["base"].as_str().ok_or_else(|| invalid("base"))?;
     let ports: Vec<u16> = std::env::var("V3_ALLOWED_LISTEN_PORTS")
         .unwrap_or_default()
         .split(',')
@@ -608,7 +607,9 @@ fn supervised(spec: &str) -> std::io::Result<i32> {
     // Terminals ship with the Administrator pack and keep the checkout's source files.
     let read_paths = crate::runner::command_read_paths(true);
     let read_paths: Vec<&Path> = read_paths.iter().map(PathBuf::as_path).collect();
-    let sandbox = crate::sandbox::prepare(Path::new(base), &read_paths, &ports, true)?;
+    // The worker started this supervisor in the opened workspace folder.
+    let base = crate::sandbox::folder(Path::new("."))?;
+    let sandbox = crate::sandbox::prepare(&base, &read_paths, &ports, true)?;
     // The workspace command limits, counted over the whole terminal, as for `shell`.
     let limits =
         crate::limits::CommandLimits::from_env(std::env::var("V3_COMMAND_LIMITS").ok().as_deref());

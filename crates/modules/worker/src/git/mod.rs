@@ -345,10 +345,14 @@ async fn command_os(root: &Path, repo: &Path, argv: &[&OsStr], run: Run<'_>) -> 
         &file,
     ];
     let home = repo.parent().unwrap_or(repo);
+    // The fence and Git's start folder are made from these opened folders, not from the paths.
+    let moved = || rejected("The repository folder moved or is a link; check it and call again");
+    let root_folder = sandbox::folder(root).map_err(|_| moved())?;
+    let inside = repo.strip_prefix(root).map_err(|_| moved())?;
+    let repo_folder = sandbox::folder_beneath(&root_folder, inside).map_err(|_| moved())?;
     let mut git = tokio::process::Command::new("git");
     git.args(options)
         .args(argv)
-        .current_dir(repo)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("LANG", "C.UTF-8")
@@ -381,13 +385,13 @@ async fn command_os(root: &Path, repo: &Path, argv: &[&OsStr], run: Run<'_>) -> 
     // (no Unix socket, TCP only to the ports commands may use). Every other run, local
     // transport included, opens no socket at all.
     let boundary = if run.transport.is_some() {
-        sandbox::prepare(root, &read_paths, &[], true)
+        sandbox::prepare(&root_folder, &read_paths, &[], true)
     } else {
-        sandbox::prepare_strict(root, &read_paths)
+        sandbox::prepare_strict(&root_folder, &read_paths, None)
     }
     .map_err(|_| generic())?;
     let one_group = sandbox::OneGroup::new().map_err(|_| generic())?;
-    // SAFETY: setsid, dup2 and the prepared Landlock and seccomp calls are raw system calls
+    // SAFETY: fchdir, setsid, dup2 and the prepared Landlock and seccomp calls are raw system calls
     // on memory prepared before the fork.
     unsafe {
         git.pre_exec(move || {
@@ -396,6 +400,7 @@ async fn command_os(root: &Path, repo: &Path, argv: &[&OsStr], run: Run<'_>) -> 
             if libc::setsid() < 0 {
                 return Err(std::io::Error::last_os_error());
             }
+            sandbox::enter(&repo_folder)?;
             boundary.apply()?;
             // Nothing Git starts can leave this group, so stopping it stops them all.
             one_group.apply()

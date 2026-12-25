@@ -12,7 +12,7 @@ use rustix::fs::{AtFlags, Mode, OFlags, ResolveFlags};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -220,6 +220,71 @@ fn saved_root(scratch: &Path) -> PathBuf {
     scratch.with_file_name("saved")
 }
 
+/// The refusal when the workspace's folder `name` could not be opened: what to do when a link
+/// or a file stands in its place, otherwise the error.
+pub(crate) fn not_opened(name: &str, error: &io::Error) -> String {
+    if !matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
+        return format!("This chat's `{name}` folder could not be opened: {error}");
+    }
+    format!(
+        "This chat's `{name}` is a link or a file where a folder belongs, so nothing ran. \
+         Move it away with a workspace command (`mv {name} {name}-old`) and call again."
+    )
+}
+
+/// The opened copy of the saved elements beside the opened scratch folder, `None` without
+/// one. A command cannot move the scratch folder out of its workspace, so `..` stays in it.
+///
+/// # Errors
+/// When a link or a file is in its place.
+pub(crate) fn saved_beside(scratch: &OwnedFd) -> io::Result<Option<OwnedFd>> {
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match rustix::fs::openat(scratch, "../saved", flags, Mode::empty()) {
+        Ok(saved) => Ok(Some(saved)),
+        Err(rustix::io::Errno::NOENT) => Ok(None),
+        Err(error) => Err(io::Error::other(not_opened("saved", &error.into()))),
+    }
+}
+
+/// The path of an opened folder: what is done under it stays in that folder, whatever the
+/// folder's own path names by now.
+fn opened(folder: &OwnedFd) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()))
+}
+
+/// Opens `name` in `dir`, made first when missing; a link or a file there is refused, named
+/// by `shown`, its path in the workspace.
+fn own_folder(dir: &OwnedFd, name: &str, shown: &str) -> Result<OwnedFd, String> {
+    match rustix::fs::mkdirat(dir, name, Mode::from_raw_mode(0o750)) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    crate::sandbox::folder_beneath(dir, Path::new(name)).map_err(|error| not_opened(shown, &error))
+}
+
+/// The revision recorded in the copied element `name`, never through a link or from anything
+/// but a small ordinary file: the chat's own commands can write there.
+fn revision(scope: &OwnedFd, name: &str) -> Option<u64> {
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK;
+    let file = std::fs::File::from(beneath(scope, vec![name, ".revision"], flags).ok()?);
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(32).read_to_string(&mut text).ok()?;
+    text.trim().parse().ok()
+}
+
+/// Writes a new file in the opened `dir`, never through something already there.
+fn write_new(dir: &OwnedFd, name: &str, text: &str) -> Result<(), String> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(opened(dir).join(name))
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .map_err(|error| error.to_string())
+}
+
 /// `mine/<name>` or `shared/<name>` with a valid element name.
 fn mirror_path(path: &str) -> Option<(&str, &str)> {
     let (scope, name) = path.split_once('/')?;
@@ -237,21 +302,16 @@ fn element(roots: &Roots, request: &Value) -> Result<Value, String> {
         return Err("Sandbox element sync is the app's own".into());
     }
     let (base, _, args) = files::admit(roots, request).map_err(|f| f.to_string())?;
-    let saved = base.join("saved");
-    for dir in [saved.clone(), saved.join("mine"), saved.join("shared")] {
-        match std::fs::DirBuilder::new().mode(0o750).create(&dir) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            result => result.map_err(|error| error.to_string())?,
-        }
-        if !std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
-            return Err("Invalid saved elements folder".into());
-        }
-    }
+    let workspace = crate::sandbox::folder(&base).map_err(|error| error.to_string())?;
+    let saved = own_folder(&workspace, "saved", "saved")?;
+    let mine = own_folder(&saved, "mine", "saved/mine")?;
+    let shared = own_folder(&saved, "shared", "saved/shared")?;
+    let scoped = |scope: &str| if scope == "mine" { &mine } else { &shared };
     match args["action"].as_str() {
         Some("status") => {
             let mut revisions = serde_json::Map::new();
             for scope in ["mine", "shared"] {
-                for entry in std::fs::read_dir(saved.join(scope))
+                for entry in std::fs::read_dir(opened(scoped(scope)))
                     .into_iter()
                     .flatten()
                     .flatten()
@@ -264,9 +324,7 @@ fn element(roots: &Roots, request: &Value) -> Result<Value, String> {
                     {
                         continue;
                     }
-                    let revision = std::fs::read_to_string(entry.path().join(".revision"))
-                        .ok()
-                        .and_then(|text| text.trim().parse::<u64>().ok());
+                    let revision = revision(scoped(scope), &name);
                     revisions.insert(path, json!(revision));
                 }
             }
@@ -281,16 +339,14 @@ fn element(roots: &Roots, request: &Value) -> Result<Value, String> {
             let revision = args["revision"]
                 .as_u64()
                 .ok_or("revision must be a whole number")?;
-            let dir = saved.join(path.0).join(path.1);
-            let temporary = saved.join(path.0).join(format!(".tmp-{}", path.1));
+            let scope = scoped(path.0);
+            let dir = opened(scope).join(path.1);
+            let name = format!(".tmp-{}", path.1);
+            let temporary = opened(scope).join(&name);
             let _ = std::fs::remove_dir_all(&temporary);
-            std::fs::DirBuilder::new()
-                .mode(0o750)
-                .create(&temporary)
-                .map_err(|error| error.to_string())?;
-            std::fs::write(temporary.join("index.html"), html).map_err(|e| e.to_string())?;
-            std::fs::write(temporary.join(".revision"), revision.to_string())
-                .map_err(|e| e.to_string())?;
+            let new = own_folder(scope, &name, &format!("saved/{}/{name}", path.0))?;
+            write_new(&new, "index.html", html)?;
+            write_new(&new, ".revision", &revision.to_string())?;
             if std::fs::symlink_metadata(&dir).is_ok() {
                 std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
             }
@@ -332,7 +388,7 @@ fn element(roots: &Roots, request: &Value) -> Result<Value, String> {
                 .as_str()
                 .and_then(mirror_path)
                 .ok_or("Invalid element path")?;
-            let dir = saved.join(path.0).join(path.1);
+            let dir = opened(scoped(path.0)).join(path.1);
             if std::fs::symlink_metadata(&dir).is_ok() {
                 std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
             }
@@ -355,7 +411,10 @@ fn admit(roots: &Roots, request: &Value) -> Result<Admitted, Value> {
     }
     let meta = std::fs::symlink_metadata(&scratch).map_err(|error| failed(error.to_string()))?;
     if !meta.is_dir() {
-        return Err(failed("Invalid sandbox folder".into()));
+        return Err(failed(not_opened(
+            "sandbox",
+            &io::Error::from_raw_os_error(libc::ENOTDIR),
+        )));
     }
     let used = folder_bytes(&scratch);
     Ok((scratch, name.to_owned(), args.clone(), limits, used))
@@ -513,7 +572,14 @@ fn file(scratch: &Path, args: &Value, limits: &Limits, used: u64) -> Result<Valu
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| {
+        let name = if folder.ends_with("saved") {
+            "saved"
+        } else {
+            "sandbox"
+        };
+        not_opened(name, &error.into())
+    })?;
     let os = |error: rustix::io::Errno| -> String {
         match error {
             rustix::io::Errno::NOENT => format!("Not found: {path}"),
@@ -681,9 +747,12 @@ fn beneath(dir: &OwnedFd, parts: Vec<&str>, flags: OFlags) -> rustix::io::Result
 /// full.
 #[must_use]
 pub fn folder_bytes(root: &Path) -> u64 {
+    let Ok(root) = crate::sandbox::folder(root) else {
+        return 0;
+    };
     let mut total = 0u64;
     let mut seen = 0usize;
-    let mut pending = vec![root.to_path_buf()];
+    let mut pending = vec![opened(&root)];
     while let Some(folder) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&folder) else {
             continue;

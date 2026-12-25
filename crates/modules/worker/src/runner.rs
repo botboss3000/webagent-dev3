@@ -98,13 +98,9 @@ fn supervise_inner(argv_json: &str) -> i32 {
         Ok(Spec {
             argv,
             // A Sandbox command reads only the strict sandbox's own system files and the
-            // read-only copy of the agent's saved elements beside its folder.
+            // read-only copy of the agent's saved elements beside its folder (see `run`).
             read_paths: if strict.is_some() {
-                std::env::current_dir()
-                    .map(|base| base.with_file_name("saved"))
-                    .into_iter()
-                    .filter(|saved| saved.is_dir())
-                    .collect()
+                Vec::new()
             } else {
                 command_read_paths(std::env::var("V3_CHECKOUT_READ").is_ok_and(|v| v == "1"))
             },
@@ -179,7 +175,10 @@ fn read_paths(root: &Path, code: &Path, checkout: bool) -> Vec<PathBuf> {
     };
     let mut paths = entries(root, &HIDDEN);
     if checkout {
-        paths.extend(entries(code, &crate::files::CHECKOUT_HIDDEN));
+        // A link would grant its target, hidden folders included; a target in view is an
+        // entry of its own.
+        let files = entries(code, &crate::files::CHECKOUT_HIDDEN);
+        paths.extend(files.into_iter().filter(|path| !path.is_symlink()));
     }
     paths
 }
@@ -243,9 +242,14 @@ fn run(spec: Spec) -> io::Result<i32> {
         })
         .collect::<io::Result<_>>()?;
     let read_paths: Vec<&Path> = spec.read_paths.iter().map(PathBuf::as_path).collect();
-    let base = std::env::current_dir()?;
+    // The worker started this supervisor in the opened folder: the rule and the command's own
+    // start folder are that folder, whatever its path names by now.
+    let base = crate::sandbox::folder(Path::new("."))?;
     let sandbox = match spec.strict {
-        Some(_) => crate::sandbox::prepare_strict(&base, &read_paths)?,
+        Some(_) => {
+            let saved = crate::sandbox_tools::saved_beside(&base)?;
+            crate::sandbox::prepare_strict(&base, &read_paths, saved.as_ref())?
+        }
         None => crate::sandbox::prepare(&base, &read_paths, &ports, spec.command)?,
     };
     let rlimits = match spec.limits {
@@ -297,7 +301,7 @@ fn run(spec: Spec) -> io::Result<i32> {
         if let Some(strict) = spec.strict {
             if measured.elapsed() >= FOLDER_CHECK {
                 measured = Instant::now();
-                if crate::sandbox_tools::folder_bytes(&base) > strict.folder_cap_bytes {
+                if crate::sandbox_tools::folder_bytes(Path::new(".")) > strict.folder_cap_bytes {
                     eprintln!(
                         "Sandbox: the folder passed its size limit, so the command was stopped"
                     );
@@ -619,8 +623,10 @@ mod tests {
             std::fs::create_dir_all(code.join(folder)).expect("checkout");
         }
         std::fs::create_dir_all(dir.path().join("usr")).expect("system folder");
+        std::os::unix::fs::symlink(code.join("data"), code.join("shortcut")).expect("link");
         let granted = read_paths(dir.path(), &code, true);
         assert!(granted.contains(&code.join("src")));
+        assert!(!granted.contains(&code.join("shortcut")));
         assert!(granted.contains(&dir.path().join("usr")));
         assert!(!granted
             .iter()

@@ -324,11 +324,11 @@ async fn exchange(
         verified.root.to_string_lossy().into_owned(),
         verified.argv.last().cloned().unwrap_or_default(),
     ];
+    let folder = crate::sandbox::folder(base)?;
     let mut command = tokio::process::Command::new(program);
     command
         .args(leading)
         .arg(json!({"argv":verified.argv,"read":read}).to_string())
-        .current_dir(base)
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .env("LANG", "C.UTF-8")
@@ -337,9 +337,10 @@ async fn exchange(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // SAFETY: setsid is async-signal-safe and touches no memory.
+    // SAFETY: fchdir and setsid are async-signal-safe and touch no memory.
     unsafe {
-        command.as_std_mut().pre_exec(|| {
+        command.as_std_mut().pre_exec(move || {
+            crate::sandbox::enter(&folder)?;
             if libc::setsid() < 0 {
                 return Err(io::Error::last_os_error());
             }

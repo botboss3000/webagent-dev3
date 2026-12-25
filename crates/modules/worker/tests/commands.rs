@@ -892,8 +892,212 @@ async fn commands_are_stopped_past_their_whole_trees_limits() {
     assert_forks_stay_under_16(&forks);
 }
 
+/// Another chat's workspace with a file, laid out so that a link to it, or to a folder in it,
+/// would fit in place of `saved` or `sandbox`.
+fn other_chat(worker: &Worker) -> PathBuf {
+    let other = worker
+        .workspace()
+        .with_file_name("5e1f7c1a-9a4f-4d0b-9a65-3c1f3b1f2a99");
+    std::fs::create_dir_all(other.join("mine/toggle")).expect("other workspace");
+    std::fs::write(other.join("private.txt"), "OTHER_CHAT").expect("fixture");
+    std::fs::write(other.join("mine/toggle/index.html"), "OTHER_CHAT").expect("fixture");
+    other
+}
+
+/// Swaps `workspace/name` with a link to `target` over and over until dropped, then leaves the
+/// folder in place.
+struct Swap {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Swap {
+    fn start(workspace: PathBuf, name: &'static str, target: &std::path::Path) -> Self {
+        std::os::unix::fs::symlink(target, workspace.join("link")).expect("link");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = std::sync::Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            let folder = std::fs::File::open(&workspace).expect("workspace");
+            while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                for pause in [40, 200] {
+                    rustix::fs::renameat_with(
+                        &folder,
+                        name,
+                        &folder,
+                        "link",
+                        rustix::fs::RenameFlags::EXCHANGE,
+                    )
+                    .expect("exchange");
+                    std::thread::sleep(Duration::from_micros(pause));
+                }
+            }
+        });
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Swap {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+async fn a_link_in_place_of_a_sandbox_folder_is_refused() {
+    if !sandbox_available() {
+        return;
+    }
+    let worker = worker().await;
+    std::fs::create_dir_all(worker.workspace()).expect("workspace");
+    let other = other_chat(&worker);
+    let look = json!({"command":format!(
+        "cat private.txt ../saved/private.txt {}/private.txt; echo x > {}/written; echo STARTED",
+        other.display(),
+        other.display()
+    )});
+    for name in ["saved", "sandbox"] {
+        let link = worker.workspace().join(name);
+        std::os::unix::fs::symlink(&other, &link).expect("link");
+        let refused = worker.sandbox("sandbox_shell", look.clone()).await;
+        assert_eq!(refused["status"], "failed", "{refused}");
+        let output = refused["output"].as_str().expect("text");
+        assert!(
+            output.contains(&format!("mv {name} {name}-old")) && !output.contains("STARTED"),
+            "{output}"
+        );
+        // What the refusal says to do works, with a command of the chat's own.
+        let command = json!({"command":format!("mv {name} {name}-old")});
+        let moved = worker.call("shell", command, 30).await;
+        assert_eq!(moved["exit_code"], 0, "{moved}");
+        let runs = worker
+            .sandbox("sandbox_shell", json!({"command":"echo STARTED"}))
+            .await;
+        assert_eq!(runs["output"], "STARTED\n", "{runs}");
+        if name == "sandbox" {
+            break;
+        }
+        std::fs::remove_dir_all(worker.workspace().join("sandbox")).expect("clear");
+    }
+    assert!(!other.join("written").exists());
+}
+
+async fn a_folder_swapped_for_a_link_while_a_command_starts_opens_nothing_else() {
+    if !sandbox_available() {
+        return;
+    }
+    let worker = worker().await;
+    let other = other_chat(&worker);
+    std::fs::create_dir_all(worker.workspace().join("sandbox")).expect("sandbox");
+    std::fs::create_dir_all(worker.workspace().join("saved")).expect("saved");
+    let look = json!({"command":format!(
+        "cat {}/private.txt; echo x > {}/written; echo STARTED",
+        other.display(),
+        other.display()
+    )});
+    for name in ["sandbox", "saved"] {
+        let swap = Swap::start(worker.workspace(), name, &other);
+        let mut ran = 0;
+        for _ in 0..60 {
+            let result = worker.sandbox("sandbox_shell", look.clone()).await;
+            let output = result["output"].as_str().expect("text");
+            assert!(!output.contains("OTHER_CHAT"), "{name}: {output}");
+            ran += usize::from(output.contains("STARTED"));
+        }
+        drop(swap);
+        std::fs::remove_file(worker.workspace().join("link")).expect("link");
+        assert!(ran > 0, "{name}: no command met the folder itself");
+    }
+    assert!(!other.join("written").exists());
+}
+
+async fn syncing_a_saved_element_never_leaves_the_workspace() {
+    let worker = worker().await;
+    let other = other_chat(&worker);
+    let trusted = json!({"element_sync":true});
+    let put = json!({"action":"put","path":"mine/toggle","revision":2,"html":"<p>new</p>"});
+    let remove = json!({"action":"remove","path":"mine/toggle"});
+    std::fs::create_dir_all(worker.workspace()).expect("workspace");
+    // A link higher up in the path is refused too.
+    std::fs::create_dir(worker.workspace().join("saved")).expect("saved");
+    let link = worker.workspace().join("saved/mine");
+    std::os::unix::fs::symlink(other.join("mine"), &link).expect("link");
+    let refused = worker
+        .call_with("sandbox_element", remove.clone(), 30, trusted.clone())
+        .await;
+    assert_eq!(refused["status"], "failed", "{refused}");
+    std::fs::remove_file(&link).expect("link");
+    // Reading a copy's revision never follows a link.
+    std::fs::write(other.join("number.txt"), "7").expect("fixture");
+    let copy = worker.workspace().join("saved/mine/linked");
+    std::fs::create_dir_all(&copy).expect("copy");
+    std::os::unix::fs::symlink(other.join("number.txt"), copy.join(".revision")).expect("link");
+    let status = worker
+        .call_with(
+            "sandbox_element",
+            json!({"action":"status"}),
+            30,
+            trusted.clone(),
+        )
+        .await;
+    assert_eq!(
+        status["output"]["revisions"],
+        json!({"mine/linked":null}),
+        "{status}"
+    );
+    let swap = Swap::start(worker.workspace(), "saved", &other);
+    let mut done = 0;
+    for _ in 0..200 {
+        for request in [&put, &remove] {
+            let result = worker
+                .call_with("sandbox_element", request.clone(), 30, trusted.clone())
+                .await;
+            done += usize::from(result["status"] == "success");
+        }
+    }
+    drop(swap);
+    assert!(done > 0, "no sync met the folder itself");
+    assert_eq!(
+        std::fs::read_to_string(other.join("mine/toggle/index.html")).expect("kept"),
+        "OTHER_CHAT"
+    );
+    assert!(!other.join("shared").exists() && !other.join("mine/toggle/.revision").exists());
+}
+
+async fn links_inside_a_workspace_keep_working() {
+    if !sandbox_available() {
+        return;
+    }
+    let worker = worker().await;
+    let script = "mkdir -p real && echo text > real/file && ln -s real link && ln -s ../real/file real/again \
+                  && cat link/file real/again";
+    let shell = worker.call("shell", json!({"command":script}), 30).await;
+    assert_eq!(shell["output"], "text\ntext\n", "{shell}");
+    let sandbox = worker
+        .sandbox("sandbox_shell", json!({"command":script}))
+        .await;
+    assert_eq!(sandbox["output"], "text\ntext\n", "{sandbox}");
+}
+
 fn main() {
     harness::main(&[
+        ("a_link_in_place_of_a_sandbox_folder_is_refused", || {
+            Box::pin(a_link_in_place_of_a_sandbox_folder_is_refused())
+        }),
+        (
+            "a_folder_swapped_for_a_link_while_a_command_starts_opens_nothing_else",
+            || Box::pin(a_folder_swapped_for_a_link_while_a_command_starts_opens_nothing_else()),
+        ),
+        ("syncing_a_saved_element_never_leaves_the_workspace", || {
+            Box::pin(syncing_a_saved_element_never_leaves_the_workspace())
+        }),
+        ("links_inside_a_workspace_keep_working", || {
+            Box::pin(links_inside_a_workspace_keep_working())
+        }),
         ("commands_are_stopped_past_their_whole_trees_limits", || {
             Box::pin(commands_are_stopped_past_their_whole_trees_limits())
         }),

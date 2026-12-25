@@ -311,6 +311,12 @@ pub(crate) async fn run(
     checkout: bool,
     confined: Confined<'_>,
 ) -> io::Result<Value> {
+    let folder = crate::sandbox::folder(base).map_err(|error| match confined {
+        Confined::Sandbox(_) => {
+            io::Error::other(crate::sandbox_tools::not_opened("sandbox", &error))
+        }
+        Confined::Workspace(_) => error,
+    })?;
     let (reader, writer) = std::io::pipe()?;
     // The supervisor writes the command's processor time here when it ends.
     let (usage_reader, usage_writer) = std::io::pipe()?;
@@ -323,7 +329,6 @@ pub(crate) async fn run(
     command
         .args(leading)
         .arg(serde_json::to_string(argv)?)
-        .current_dir(base)
         .env_clear()
         .env("PATH", "/opt/rust/bin:/usr/local/bin:/usr/bin:/bin")
         .env("LANG", "C.UTF-8")
@@ -348,9 +353,10 @@ pub(crate) async fn run(
         Confined::Workspace(limits) => command.env("V3_COMMAND_LIMITS", limits.to_env()),
         Confined::Sandbox(confinement) => command.env("V3_SANDBOX_CONFINEMENT", confinement),
     };
-    // SAFETY: setsid is async-signal-safe and touches no memory.
+    // SAFETY: fchdir, setsid and fcntl are async-signal-safe and touch no memory.
     unsafe {
         command.as_std_mut().pre_exec(move || {
+            crate::sandbox::enter(&folder)?;
             if libc::setsid() < 0 {
                 return Err(io::Error::last_os_error());
             }
