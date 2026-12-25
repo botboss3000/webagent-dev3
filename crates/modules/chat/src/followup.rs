@@ -8,6 +8,13 @@ pub fn empty(sid: &str) -> Value {
     json!({"schema_version":1,"session_id":sid,"revision":0,"held":false,"reason":null,"entries":[]})
 }
 
+/// Whether queue entry `e` carries the person's answer to a stored request of an outside
+/// agent's run (`request_rows`).
+pub fn answers_outside(e: &Value) -> bool {
+    e["request_rows"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty())
+}
 pub fn public_entry(e: &Value) -> Value {
     json!({
         "id": e["id"],

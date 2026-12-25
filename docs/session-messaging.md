@@ -66,6 +66,14 @@ or a switch to Auto settles the row with the run, once. Such a run is never park
 person types waits until the approval is decided. Saved approvals do not count for it. Settled rows
 are deleted after 30 days, and with their chat.
 
+Its panels, forms, choices and `request_human` calls have a row too, written where the request opens
+and settled where it ends; they wait 24 hours at most. The queue entry with the answer names the rows
+(`request_rows`), and the run that reads it is written on them (`resume_run_id`). Such an entry starts
+a run of its own, which carries the same `outside` record; a message the person typed meanwhile joins
+that run at its next step. A direct call (`way` `mcp_tools`) gets no notice: its outcome stays on the
+row. `requests::task_view` follows the work over these runs: waiting for the person, working, or
+finished with the last run.
+
 All return session_id, message_id, submission_id, delivery_state queued,
 run_id null and session_created. The recipient resolves its own model, abilities,
 policy and execution mode. New sessions other than forks start with fresh context and a separate

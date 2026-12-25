@@ -1,6 +1,7 @@
 //! The storage handle's own records and its foreign port impls (moved from the root, root split P2b).
 use super::*;
 use anyhow::Context as _;
+use webagent_person_requests::requests;
 
 #[allow(async_fn_in_trait)]
 pub trait StoreExt: Sized {
@@ -1083,6 +1084,19 @@ impl StoreExt for Store {
         created: Option<&Value>,
         override_fence: bool,
     ) -> Result<()> {
+        // The person's answer to a form of an outside agent's run: the new run goes on for it.
+        let form = docs
+            .iter()
+            .find_map(|(_, document)| requests::answered_form(document));
+        if let Some(row) = &form {
+            let mut tx = self.pool.begin().await?;
+            let outside = requests::outside_of(&mut tx, self, row).await?;
+            tx.commit().await?;
+            let run = docs.iter_mut().find(|(key, _)| key.starts_with("run:"));
+            if let (Some(outside), Some((_, run))) = (outside, run) {
+                run["outside"] = outside;
+            }
+        }
         if matches!(kind, "message" | "manager_submission") && payload["role"] == "user" {
             if let Some((_, run)) = docs.iter().find(|(key, _)| key.starts_with("run:")) {
                 self.reserve_requester_run(run).await?;
@@ -1218,6 +1232,16 @@ impl StoreExt for Store {
                 return Err(anyhow!("Run revision missing"));
             }
             run["run_revision"] = json!(expected + 1);
+        }
+        if let Some(row) = &form {
+            let goes_on = requests::form_answered_in(&mut tx, self, row).await?;
+            let run = docs.iter().find(|(key, _)| key.starts_with("run:"));
+            if let Some(rid) = run
+                .and_then(|(_, run)| run["id"].as_str())
+                .filter(|_| goes_on)
+            {
+                requests::resumed_in(&mut tx, row, rid).await?;
+            }
         }
         let command_id = docs
             .iter()

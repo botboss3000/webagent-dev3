@@ -10,6 +10,8 @@ use sqlx::{Sqlite, Transaction};
 use webagent_chat::messaging::NOTICE_PREFIX;
 use webagent_host_core::{now, StoreCore};
 
+use requests::{State, Told};
+
 pub mod requests;
 
 /// The `source` of a notice that carries the person's answer to a request of the agent.
@@ -124,10 +126,38 @@ pub async fn stage_notice(
     sid: &str,
     notice: Notice<'_>,
 ) -> Result<()> {
+    stage(tx, store, sid, notice, None).await
+}
+
+/// End stored request `row` as `to`, if an outside agent's run made it, and stage `notice`, in
+/// the caller's transaction. A direct call has no model to read a notice: there the outcome
+/// stays on the row only.
+pub async fn end_request(
+    tx: &mut Transaction<'_, Sqlite>,
+    store: &StoreCore,
+    sid: &str,
+    row: &str,
+    to: State,
+    notice: Notice<'_>,
+) -> Result<()> {
+    match requests::end_in(tx, store, row, to, notice.reply).await? {
+        Told::NoRow => stage(tx, store, sid, notice, None).await,
+        Told::ByNotice => stage(tx, store, sid, notice, Some(row)).await,
+        Told::OnRow => Ok(()),
+    }
+}
+
+async fn stage(
+    tx: &mut Transaction<'_, Sqlite>,
+    store: &StoreCore,
+    sid: &str,
+    notice: Notice<'_>,
+    row: Option<&str>,
+) -> Result<()> {
     let event = notice.event;
     let key = format!("{NOTICE_PREFIX}{sid}:{event}");
     let document = json!({"source":SOURCE,"title":notice.title,"status":notice.status,
-        "reply":notice.reply,"asked_by_run":notice.run_id,"key":key,"event_key":event,
+        "reply":notice.reply,"asked_by_run":notice.run_id,"request_row":row,"key":key,"event_key":event,
         "session_id":sid,"created_at":now()});
     store.write_document(tx, &key, &document).await
 }
@@ -146,7 +176,10 @@ pub async fn ended_as(
             .bind(format!("receipt:background_notice:request:{request_id}"))
             .fetch_optional(&mut **tx)
             .await?;
-    let Some(raw) = raw else { return Ok(None) };
+    let Some(raw) = raw else {
+        // A direct call's request ends without a notice.
+        return requests::ended_as(tx, request_id).await;
+    };
     let status = store.unseal(&raw)?["status"].as_str().map(str::to_owned);
     Ok(Some(status.unwrap_or_default()))
 }
@@ -156,21 +189,23 @@ async fn end(
     store: &StoreCore,
     sid: &str,
     state: &Value,
-    status: &str,
+    to: State,
     reply: &str,
 ) -> Result<()> {
     let request = state["request_id"]
         .as_str()
         .ok_or_else(|| anyhow!("Request identity missing"))?;
-    stage_notice(
+    end_request(
         tx,
         store,
         sid,
+        request,
+        to,
         Notice {
             event: &format!("request:{request}"),
             run_id: state["run_id"].as_str(),
             title: &format!("Request: {}", subject(state)),
-            status,
+            status: requests::told_status(to),
             reply,
         },
     )
@@ -206,9 +241,12 @@ pub async fn open_panel_in(
              answered, if you still need it.",
             subject(held)
         );
-        end(tx, store, sid, held, "replaced", &reply).await?;
+        end(tx, store, sid, held, State::Replaced, &reply).await?;
     }
     write_slot(tx, store, sid, saved, state.clone()).await?;
+    if waits(state) {
+        requests::panel_opened_in(tx, store, sid, state, &subject(state)).await?;
+    }
     Ok(Opened::Opened)
 }
 
@@ -235,18 +273,18 @@ pub async fn close_panel_in(
         return Ok(false);
     }
     let closed;
-    let (status, reply) = match outcome {
-        Outcome::Answered(text) => ("answered", text.as_str()),
+    let (to, reply) = match outcome {
+        Outcome::Answered(text) => (State::Completed, text.as_str()),
         Outcome::Closed => {
             closed = format!(
                 "The person closed the request for {} without answering. Do not ask again \
                  unless they bring it up.",
                 subject(&state)
             );
-            ("closed", closed.as_str())
+            (State::Dismissed, closed.as_str())
         }
     };
-    end(tx, store, sid, &state, status, reply).await?;
+    end(tx, store, sid, &state, to, reply).await?;
     write_slot(tx, store, sid, saved, json!({})).await?;
     Ok(true)
 }

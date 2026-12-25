@@ -5,7 +5,9 @@ use crate::StoreExt;
 use sqlx::Row;
 #[cfg(any(test, feature = "test-support"))]
 use webagent_access_host_storage::AccountsInit;
+use webagent_chat::followup::answers_outside;
 use webagent_chat_host_storage::TaskListStore;
+use webagent_person_requests::requests;
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
 #[allow(async_fn_in_trait)]
@@ -445,7 +447,7 @@ impl FollowupQueueStoreExt for Store {
         if choice == "next_run" && q["held"] == true {
             return Ok(false);
         }
-        let picked = q["entries"]
+        let mut picked = q["entries"]
             .as_array()
             .ok_or_else(|| anyhow!("Invalid follow-up queue"))?
             .iter()
@@ -456,8 +458,26 @@ impl FollowupQueueStoreExt for Store {
             })
             .cloned()
             .collect::<Vec<_>>();
+        // A new run for an outside agent is made of the answers it waits for alone: what else
+        // waits, such as a message the person typed, joins it at its next step.
+        if choice != "steer" && picked.iter().any(answers_outside) {
+            picked.retain(answers_outside);
+        }
         if picked.is_empty() {
             return Ok(false);
+        }
+        let rows: Vec<String> = picked
+            .iter()
+            .flat_map(|e| e["request_rows"].as_array().into_iter().flatten())
+            .filter_map(|row| row.as_str().map(str::to_owned))
+            .collect();
+        if choice != "steer" {
+            // Before the slot is reserved, which records whether the run is an outside agent's.
+            if let Some(row) = rows.last() {
+                run["outside"] = requests::outside_of(&mut t, self, row)
+                    .await?
+                    .unwrap_or(Value::Null);
+            }
         }
         self.legacy_followup_fence(&mut t, s, run).await?;
         for entry in &picked {
@@ -613,6 +633,9 @@ impl FollowupQueueStoreExt for Store {
                 e["revision"] = json!(e["revision"].as_u64().unwrap_or(0) + 1);
             }
         }
+        for row in &rows {
+            requests::resumed_in(&mut t, row, &rid).await?;
+        }
         self.queue_write_tx(&mut t, &mut q).await?;
         t.commit().await?;
         *run = next;
@@ -631,7 +654,7 @@ impl FollowupQueueStoreExt for Store {
     async fn followup_submit(
         &self,
         s: &str,
-        e: Value,
+        mut e: Value,
         docs: Vec<(String, Value)>,
         request: &str,
         digest: &str,
@@ -671,6 +694,11 @@ impl FollowupQueueStoreExt for Store {
             return Err(anyhow!("Followup queue is full"));
         }
         for (k, v) in docs {
+            if let Some(row) = requests::answered_form(&v) {
+                if requests::form_answered_in(&mut t, self, &row).await? {
+                    e["request_rows"] = json!([row]);
+                }
+            }
             self.write_document(&mut t, &k, &v).await?;
         }
         self.legacy_message_meta(&mut t, &e, false).await?;

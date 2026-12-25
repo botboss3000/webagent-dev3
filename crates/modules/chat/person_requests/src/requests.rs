@@ -3,7 +3,9 @@
 //!
 //! A row waits until the person answers or the question goes away, and then never changes
 //! again. Approvals follow the stored run: [`sync_run_in`] is called in every transaction that
-//! saves a run, so the decision and the settled row commit together.
+//! saves a run, so the decision and the settled row commit together. A panel, form or help
+//! request is stored where it opens and settled where it ends. [`task_view`] reads from the rows
+//! where the work an outside agent asked for stands, over all the runs it took.
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use sqlx::{Sqlite, Transaction};
@@ -11,6 +13,15 @@ use webagent_host_core::{digest, now, StoreCore};
 
 /// The `kind` of a tool call that waits for Approve or Deny.
 pub const APPROVAL: &str = "approval";
+/// The `kind` of a form or choice in the chat.
+pub const FORM: &str = "form";
+/// The `kind` of a request for a team member. It never holds up the outside agent.
+pub const HUMAN: &str = "human";
+/// How long a panel, form or help request waits, in seconds: as long as an approval does by
+/// default (`tools.approval_expiry_seconds`).
+const WAITS: u64 = 86_400;
+/// Runs one piece of work is followed over at most.
+const FOLLOWED: usize = 32;
 /// How long a settled row is kept, in seconds.
 const KEPT: u64 = 30 * 86_400;
 /// Settled rows past [`KEPT`] deleted by one insert at most.
@@ -100,7 +111,7 @@ pub async fn open_in(
     .bind(request.kind)
     .bind(seconds(at))
     .bind(request.expires_at.map(seconds))
-    .bind(store.seal(&json!({"tool":request.tool,"need":request.need}))?)
+    .bind(store.seal(&json!({"tool":request.tool,"need":request.need,"outside":request.outside}))?)
     .execute(&mut **tx)
     .await?;
     Ok(written.rows_affected() == 1)
@@ -253,6 +264,423 @@ pub async fn sync_run_in(
         .await?;
     }
     Ok(())
+}
+
+/// How the agent learns how its request ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// No outside agent made it: a notice, as in every chat.
+    NoRow,
+    /// A notice, whose run is then written on the row ([`resumed_in`]).
+    ByNotice,
+    /// Only the row: a direct call has no model that could read a notice.
+    OnRow,
+}
+
+/// The `status` of the notice about a request that ended as `to`.
+pub(crate) fn told_status(to: State) -> &'static str {
+    match to {
+        State::Completed => "answered",
+        State::Replaced => "replaced",
+        _ => "closed",
+    }
+}
+
+async fn stored(
+    tx: &mut Transaction<'_, Sqlite>,
+    store: &StoreCore,
+    id: &str,
+) -> Result<Option<(String, Value)>> {
+    let row: Option<(String, Vec<u8>)> =
+        sqlx::query_as("SELECT way,value FROM person_requests WHERE id=?")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    row.map(|(way, raw)| Ok((way, store.unseal(&raw)?)))
+        .transpose()
+}
+
+/// Settle stored request `id` as `to`; `text` says to the agent how it ended.
+pub(crate) async fn end_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    store: &StoreCore,
+    id: &str,
+    to: State,
+    text: &str,
+) -> Result<Told> {
+    let Some((way, _)) = stored(tx, store, id).await? else {
+        return Ok(Told::NoRow);
+    };
+    let direct = way == "mcp_tools";
+    settle_in(tx, store, id, to, &json!({"text":text,"notice":!direct})).await?;
+    Ok(if direct { Told::OnRow } else { Told::ByNotice })
+}
+
+/// How stored request `id` ended, in the words of a notice; `None` while it waits.
+pub(crate) async fn ended_as(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<Option<String>> {
+    let state: Option<String> = sqlx::query_scalar("SELECT state FROM person_requests WHERE id=?")
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(match state.as_deref() {
+        None | Some("waiting") => None,
+        Some("completed") => Some(told_status(State::Completed).to_owned()),
+        Some("replaced") => Some(told_status(State::Replaced).to_owned()),
+        Some(_) => Some(told_status(State::Dismissed).to_owned()),
+    })
+}
+
+async fn stored_run(
+    tx: &mut Transaction<'_, Sqlite>,
+    store: &StoreCore,
+    run_id: &str,
+) -> Result<Option<Value>> {
+    let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+        .bind(format!("run:{run_id}"))
+        .fetch_optional(&mut **tx)
+        .await?;
+    raw.map(|raw| store.unseal(&raw)).transpose()
+}
+
+/// What run `run_id` asks the person for; stored only when an outside agent started the run.
+struct Asked<'a> {
+    id: &'a str,
+    session_id: &'a str,
+    run_id: &'a str,
+    kind: &'a str,
+    need: &'a str,
+}
+
+/// Store `asked`. `is_call` finds the tool call that asks by its pending id.
+async fn asked_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    store: &StoreCore,
+    asked: Asked<'_>,
+    is_call: impl Fn(&Value) -> bool,
+) -> Result<()> {
+    let Some(run) = stored_run(tx, store, asked.run_id).await? else {
+        return Ok(());
+    };
+    if !run["outside"].is_object() {
+        return Ok(());
+    }
+    let calls = run["batch"].as_array().into_iter().flatten();
+    let call = std::iter::once(&run["pending"])
+        .chain(calls.map(|item| &item["pending"]))
+        .find(|call| call["id"].is_string() && is_call(&call["id"]))
+        .unwrap_or(&Value::Null);
+    open_in(
+        tx,
+        store,
+        &NewRequest {
+            id: asked.id,
+            session_id: asked.session_id,
+            run_id: asked.run_id,
+            call_id: call["call_id"].as_str().unwrap_or_default(),
+            kind: asked.kind,
+            outside: &run["outside"],
+            expires_at: Some(now() + WAITS),
+            tool: call["name"].as_str().unwrap_or_default(),
+            need: asked.need,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// Panel `state` was put in the slot of chat `sid`; `subject` names what it is for.
+pub(crate) async fn panel_opened_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    store: &StoreCore,
+    sid: &str,
+    state: &Value,
+    subject: &str,
+) -> Result<()> {
+    // Access the person takes back in Settings has no run that asks for it.
+    let (Some(id), Some(run_id)) = (state["request_id"].as_str(), state["run_id"].as_str()) else {
+        return Ok(());
+    };
+    let (kind, need) = match state["destination"].as_str() {
+        Some("credential") => ("credential", format!("Enter the {subject}.")),
+        Some("site_allow") => ("site", format!("Allow or refuse the {subject}.")),
+        _ => ("git_access", format!("Decide on the {subject}.")),
+    };
+    let asked = Asked {
+        id,
+        session_id: sid,
+        run_id,
+        kind,
+        need: &need,
+    };
+    // The three request tools name a request after its call.
+    asked_in(tx, store, asked, |pending| {
+        digest(&json!([sid, run_id, pending])) == id
+    })
+    .await
+}
+
+/// The row of form `id` of chat `sid` as shown at `revision`.
+pub fn form_row(sid: &str, id: &str, revision: u64) -> String {
+    digest(&json!(["form", sid, id, revision]))
+}
+
+/// Chat panel `document` was written by call `pending_id` of run `run_id`. A form or choice waits
+/// for the person; one it replaces no longer does.
+pub async fn form_written_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    store: &StoreCore,
+    run_id: &str,
+    pending_id: &str,
+    document: &Value,
+) -> Result<()> {
+    let card = &document["artifact"];
+    if card["authority"] != "user_reply" || !card["server_action"].is_null() {
+        return Ok(());
+    }
+    let need = match card["type"].as_str() {
+        Some("form") => "Fill in the form in the chat.",
+        Some("choice") => "Choose one of the options in the chat.",
+        _ => return Ok(()),
+    };
+    let (Some(sid), Some(id), Some(revision)) = (
+        document["session_id"].as_str(),
+        document["id"].as_str(),
+        document["revision"].as_u64(),
+    ) else {
+        return Err(anyhow!("Invalid chat panel"));
+    };
+    if revision > 1 {
+        let earlier = form_row(sid, id, revision - 1);
+        settle_in(tx, store, &earlier, State::Replaced, &json!({})).await?;
+    }
+    if card["lifecycle"]["dismissed"] == true || card["lifecycle"]["user_state"].is_string() {
+        return Ok(());
+    }
+    let asked = Asked {
+        id: &form_row(sid, id, revision),
+        session_id: sid,
+        run_id,
+        kind: FORM,
+        need,
+    };
+    asked_in(tx, store, asked, |pending| pending == pending_id).await
+}
+
+/// The row of the form that `document` answers, when it is an answered chat panel.
+pub fn answered_form(document: &Value) -> Option<String> {
+    if document["kind"] != "component"
+        || document["artifact"]["lifecycle"]["user_state"] != "answered"
+    {
+        return None;
+    }
+    // The answer raised the revision by one.
+    let shown = document["revision"].as_u64()?.checked_sub(1)?;
+    Some(form_row(
+        document["session_id"].as_str()?,
+        document["id"].as_str()?,
+        shown,
+    ))
+}
+
+/// The answer to form `row` is written in the caller's transaction, as the person's message.
+/// True when an outside agent's run asked for it: the run that reads the message goes on for
+/// that agent ([`resumed_in`]).
+pub async fn form_answered_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    store: &StoreCore,
+    row: &str,
+) -> Result<bool> {
+    let Some((way, _)) = stored(tx, store, row).await? else {
+        return Ok(false);
+    };
+    let direct = way == "mcp_tools";
+    let outcome = json!({"text":"The person answered.","notice":!direct});
+    settle_in(tx, store, row, State::Completed, &outcome).await?;
+    Ok(!direct)
+}
+
+/// Call `pending_id` of run `run_id` asked for a team member as help request `help` of chat `sid`.
+pub async fn help_asked_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    store: &StoreCore,
+    sid: &str,
+    run_id: &str,
+    pending_id: &str,
+    help: &str,
+) -> Result<()> {
+    let asked = Asked {
+        id: &help_row(help),
+        session_id: sid,
+        run_id,
+        kind: HUMAN,
+        need: "A team member joins the chat.",
+    };
+    asked_in(tx, store, asked, |pending| pending == pending_id).await
+}
+
+/// The row of help request `help`.
+pub fn help_row(help: &str) -> String {
+    digest(&json!(["human", help]))
+}
+
+/// The `outside` record of the run that made request `row`, for a run that goes on from it.
+/// `None` for a direct call: whatever starts there is not that agent's work.
+pub async fn outside_of(
+    tx: &mut Transaction<'_, Sqlite>,
+    store: &StoreCore,
+    row: &str,
+) -> Result<Option<Value>> {
+    Ok(stored(tx, store, row)
+        .await?
+        .filter(|(way, _)| way != "mcp_tools")
+        .map(|(_, value)| value["outside"].clone())
+        .filter(Value::is_object))
+}
+
+/// Run `run_id` received the answer to request `row`; the first run stands.
+pub async fn resumed_in(tx: &mut Transaction<'_, Sqlite>, row: &str, run_id: &str) -> Result<()> {
+    sqlx::query("UPDATE person_requests SET resume_run_id=? WHERE id=? AND resume_run_id IS NULL")
+        .bind(run_id)
+        .bind(row)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Where the work of one run of an outside agent stands.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TaskView {
+    /// The person has to do this first.
+    NeedsPerson(Waiting),
+    Working,
+    /// The run whose end and reply are the answer, and how the last request of a direct call
+    /// ended.
+    Finished {
+        run: Value,
+        outcome: Option<Value>,
+    },
+}
+
+/// A request that waits for the person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub id: String,
+    pub kind: String,
+    pub need: String,
+    /// `None` for an approval, whose run holds its expiry.
+    pub expires_at: Option<i64>,
+}
+
+/// Settle what the stored run or the clock has already decided about the waiting requests of
+/// run `run_id`: an approval an older release decided, a panel nobody answered in time.
+async fn reconcile(store: &StoreCore, run_id: &str) -> Result<()> {
+    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(run) = stored_run(&mut tx, store, run_id).await? {
+        sync_run_in(&mut tx, store, &run).await?;
+    }
+    let late: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM person_requests WHERE run_id=? AND state='waiting' AND expires_at<=?",
+    )
+    .bind(run_id)
+    .bind(seconds(now()))
+    .fetch_all(&mut *tx)
+    .await?;
+    for id in late {
+        settle_in(&mut tx, store, &id, State::Expired, &json!({})).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Where the work that run `run_id` started stands, followed over the runs that went on after
+/// the person answered; `None` when there is no such run.
+pub async fn task_view(store: &StoreCore, run_id: &str) -> Result<Option<TaskView>> {
+    let mut run_id = run_id.to_owned();
+    for _ in 0..FOLLOWED {
+        let Some(view) = one_run(store, &run_id).await? else {
+            return Ok(None);
+        };
+        match view {
+            Step::At(view) => return Ok(Some(view)),
+            Step::Next(next) => run_id = next,
+        }
+    }
+    Ok(Some(TaskView::Working))
+}
+
+enum Step {
+    At(TaskView),
+    Next(String),
+}
+
+async fn one_run(store: &StoreCore, run_id: &str) -> Result<Option<Step>> {
+    let waits: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM person_requests WHERE run_id=? AND state='waiting'",
+    )
+    .bind(run_id)
+    .fetch_one(&store.pool)
+    .await?;
+    if waits > 0 {
+        reconcile(store, run_id).await?;
+    }
+    // The run and its rows as of one moment.
+    let mut tx = store.pool.begin().await?;
+    let Some(run) = stored_run(&mut tx, store, run_id).await? else {
+        return Ok(None);
+    };
+    let waiting: Option<(String, String, Option<i64>, Vec<u8>)> = sqlx::query_as(
+        "SELECT id,kind,expires_at,value FROM person_requests WHERE run_id=? AND state='waiting' \
+         AND kind NOT IN ('human','continue') ORDER BY rowid LIMIT 1",
+    )
+    .bind(run_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((id, kind, expires_at, value)) = waiting {
+        let need = store.unseal(&value)?["need"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        return Ok(Some(Step::At(TaskView::NeedsPerson(Waiting {
+            id,
+            kind,
+            need,
+            expires_at,
+        }))));
+    }
+    if !matches!(
+        run["status"].as_str(),
+        Some("completed" | "cancelled" | "failed")
+    ) {
+        return Ok(Some(Step::At(TaskView::Working)));
+    }
+    // An approval is decided inside its own run, and a team member's help holds nothing up.
+    let last: Option<(Option<String>, i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT resume_run_id,settled_at,value FROM person_requests WHERE run_id=? \
+         AND settled_at IS NOT NULL AND kind NOT IN ('approval','human','continue') \
+         ORDER BY settled_at DESC,rowid DESC LIMIT 1",
+    )
+    .bind(run_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut outcome = None;
+    if let Some((resumed, settled_at, value)) = last {
+        match resumed {
+            Some(next) if next != run_id => return Ok(Some(Step::Next(next))),
+            // The person answered while this run still went on: its own reply is the answer.
+            Some(_) => {}
+            None => {
+                let ended = store.unseal(&value)?["outcome"].clone();
+                // The notice still has to start a run. One that never does (the chat was closed,
+                // the queue emptied) does not keep the caller waiting for ever.
+                if ended["notice"] == true && settled_at > seconds(now().saturating_sub(WAITS)) {
+                    return Ok(Some(Step::At(TaskView::Working)));
+                }
+                outcome = ended["text"].is_string().then_some(ended);
+            }
+        }
+    }
+    Ok(Some(Step::At(TaskView::Finished { run, outcome })))
 }
 
 #[cfg(test)]

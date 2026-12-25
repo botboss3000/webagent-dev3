@@ -220,3 +220,202 @@ async fn old_settled_rows_are_cleaned_and_waiting_ones_kept() {
     let row = ("b".to_owned(), "waiting".to_owned());
     assert_eq!(rows(&store).await, [row.clone(), row]);
 }
+
+async fn put_run(store: &StoreCore, run: &Value) {
+    let key = format!("run:{}", run["id"].as_str().unwrap());
+    let mut tx = store.pool.begin().await.unwrap();
+    store.write_document(&mut tx, &key, run).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Run `id`, stored as finished, whose call `ask` opened a request in way `way`.
+async fn asking(store: &StoreCore, id: &str, way: &str) {
+    let mut run = run("completed", call("ask"));
+    run["id"] = json!(id);
+    run["pending"]["id"] = json!("p");
+    run["pending"]["name"] = json!("request_credential");
+    run["outside"]["way"] = json!(way);
+    put_run(store, &run).await;
+}
+
+fn panel(run: &str) -> Value {
+    json!({"destination":"credential","credential_name":"example","run_id":run,
+        "request_id":digest(&json!(["s",run,"p"]))})
+}
+
+fn request_id(run: &str) -> String {
+    panel(run)["request_id"].as_str().unwrap().to_owned()
+}
+
+async fn view(store: &StoreCore, run: &str) -> TaskView {
+    task_view(store, run).await.unwrap().unwrap()
+}
+
+async fn answer(store: &StoreCore, run: &str) {
+    let outcome = crate::Outcome::Answered("Stored.".into());
+    assert!(crate::close_panel(store, "s", &request_id(run), &outcome)
+        .await
+        .unwrap());
+}
+
+async fn notices(store: &StoreCore) -> Vec<Value> {
+    store
+        .list(webagent_chat::messaging::NOTICE_PREFIX)
+        .await
+        .unwrap()
+}
+
+async fn resumed(store: &StoreCore, row: &str, run: &str) {
+    let mut tx = store.pool.begin().await.unwrap();
+    resumed_in(&mut tx, row, run).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_answered_panel_is_followed_to_the_run_that_received_it() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "admin").await;
+    asking(&store, "first", "a2a").await;
+    for _ in 0..2 {
+        crate::open_panel(&store, "s", &panel("first"))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        rows(&store).await,
+        [("ask".to_owned(), "waiting".to_owned())]
+    );
+    let TaskView::NeedsPerson(waiting) = view(&store, "first").await else {
+        panic!("the person is asked first");
+    };
+    assert_eq!(waiting.need, "Enter the credential example.");
+    assert_eq!(waiting.kind, "credential");
+
+    answer(&store, "first").await;
+    let sent = notices(&store).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["request_row"], request_id("first"));
+    // The notice has not started a run yet.
+    assert_eq!(view(&store, "first").await, TaskView::Working);
+
+    asking(&store, "second", "a2a").await;
+    resumed(&store, &request_id("first"), "second").await;
+    let TaskView::Finished { run, .. } = view(&store, "first").await else {
+        panic!("the second run has ended");
+    };
+    assert_eq!(run["id"], "second");
+    assert!(task_view(&store, "unknown").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn an_answer_the_asking_run_still_read_leaves_its_own_reply_as_the_result() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "admin").await;
+    asking(&store, "first", "mcp_agent").await;
+    crate::open_panel(&store, "s", &panel("first"))
+        .await
+        .unwrap();
+    answer(&store, "first").await;
+    resumed(&store, &request_id("first"), "first").await;
+    let TaskView::Finished { run, .. } = view(&store, "first").await else {
+        panic!("the run has ended");
+    };
+    assert_eq!(run["id"], "first");
+}
+
+#[tokio::test]
+async fn a_direct_call_reads_the_outcome_from_the_row_and_gets_no_notice() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "admin").await;
+    asking(&store, "first", "mcp_tools").await;
+    crate::open_panel(&store, "s", &panel("first"))
+        .await
+        .unwrap();
+    answer(&store, "first").await;
+    assert!(notices(&store).await.is_empty());
+    let TaskView::Finished { outcome, .. } = view(&store, "first").await else {
+        panic!("nothing is left to wait for");
+    };
+    assert_eq!(outcome.unwrap()["text"], "Stored.");
+    // The same call again does not ask again.
+    let again = crate::open_panel(&store, "s", &panel("first"))
+        .await
+        .unwrap();
+    assert_eq!(again, crate::Opened::Ended);
+}
+
+#[tokio::test]
+async fn a_replaced_panel_and_one_nobody_answered_end() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "admin").await;
+    asking(&store, "first", "a2a").await;
+    asking(&store, "second", "a2a").await;
+    crate::open_panel(&store, "s", &panel("first"))
+        .await
+        .unwrap();
+    crate::open_panel(&store, "s", &panel("second"))
+        .await
+        .unwrap();
+    let ended = |state: &str| ("ask".to_owned(), state.to_owned());
+    assert_eq!(rows(&store).await, [ended("replaced"), ended("waiting")]);
+    sqlx::query("UPDATE person_requests SET expires_at=1 WHERE state='waiting'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        view(&store, "second").await,
+        TaskView::Finished { .. }
+    ));
+    assert_eq!(rows(&store).await, [ended("replaced"), ended("expired")]);
+}
+
+#[tokio::test]
+async fn a_form_waits_until_it_is_answered_and_a_team_member_holds_nothing_up() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "admin").await;
+    asking(&store, "first", "a2a").await;
+    let mut form = json!({"kind":"component","session_id":"s","id":"f","revision":1,
+        "artifact":{"type":"form","authority":"user_reply","lifecycle":{}}});
+    let mut tx = store.pool.begin().await.unwrap();
+    help_asked_in(&mut tx, &store, "s", "first", "p", "h")
+        .await
+        .unwrap();
+    form_written_in(&mut tx, &store, "first", "p", &form)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(answered_form(&form).is_none());
+    let TaskView::NeedsPerson(waiting) = view(&store, "first").await else {
+        panic!("the form waits");
+    };
+    assert_eq!(waiting.kind, FORM);
+
+    form["revision"] = json!(2);
+    form["artifact"]["lifecycle"] = json!({"user_state":"answered"});
+    let row = answered_form(&form).unwrap();
+    assert_eq!(row, waiting.id);
+    let mut tx = store.pool.begin().await.unwrap();
+    assert!(form_answered_in(&mut tx, &store, &row).await.unwrap());
+    assert!(!form_answered_in(&mut tx, &store, "other").await.unwrap());
+    resumed_in(&mut tx, &row, "first").await.unwrap();
+    tx.commit().await.unwrap();
+    // The team member has not come yet; the work itself is done.
+    assert!(matches!(
+        view(&store, "first").await,
+        TaskView::Finished { .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_request_of_an_ordinary_run_is_not_stored() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "admin").await;
+    let mut own = run("completed", call("ask"));
+    own["id"] = json!("own");
+    own["outside"] = Value::Null;
+    put_run(&store, &own).await;
+    crate::open_panel(&store, "s", &panel("own")).await.unwrap();
+    assert!(rows(&store).await.is_empty());
+    answer(&store, "own").await;
+    assert!(notices(&store).await[0]["request_row"].is_null());
+}

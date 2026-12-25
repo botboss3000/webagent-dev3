@@ -1105,6 +1105,9 @@ async fn deliver_conversation(
     if answers_request {
         // A run these answers start goes on with the steps of the runs that asked.
         entry["asked_by_runs"] = notices.iter().map(|n| n["asked_by_run"].clone()).collect();
+        // Stored requests of an outside agent's runs: the run that reads this goes on for it.
+        let rows = notices.iter().map(|n| &n["request_row"]);
+        entry["request_rows"] = rows.filter(|row| row.is_string()).cloned().collect();
     }
     for n in &notices {
         docs.push((

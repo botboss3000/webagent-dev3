@@ -17,6 +17,7 @@ webagent-accounts-host = { path = "../../accounts/host" }
 webagent-chat = { path = ".." }
 webagent-configuration = { path = "../../configuration" }
 webagent-host-core = { path = "../../../host-core" }
+webagent-person-requests = { path = "../person_requests" }
 webagent-storage-host = { path = "../../storage/host" }
 
 [lints]

@@ -3,6 +3,7 @@ use crate::StorageStore;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
+use webagent_person_requests::requests;
 
 const MAX_ARTIFACT_BYTES: usize = 24 * 1024;
 /// Undelivered panel notes kept per session; older ones drop first.
@@ -179,8 +180,11 @@ impl StorageStore {
             "after_seq":after_seq,"origin":origin,"artifact":artifact});
         sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
             .bind(&key).bind(if kind=="core_webhook"{self.seal(&document)?}else{self.encode_user_record(&document)?}).execute(&mut *tx).await?;
-        if kind == "component" && prior.is_none() {
-            self.drop_settled_cards(&mut tx, sid).await?;
+        if kind == "component" {
+            if prior.is_none() {
+                self.drop_settled_cards(&mut tx, sid).await?;
+            }
+            requests::form_written_in(&mut tx, self, rid, pending_id, &document).await?;
         }
         let output = json!({"revision":next,"kind":kind,"id":id,"artifact":artifact});
         let receipt = json!({"fingerprint":fingerprint,"output":output});
@@ -371,6 +375,7 @@ impl StorageStore {
             .bind(self.encode_user_record(&json!({"kind":"component","id":id,"revision":next}))?)
             .execute(&mut *tx)
             .await?;
+        let row = requests::form_row(sid, id, next - 1);
         if answer.is_null() && document["artifact"]["type"] == "form" {
             let title = document["artifact"]["title"].as_str().unwrap_or("a form");
             let run = document["origin"]["run_id"]
@@ -387,10 +392,14 @@ impl StorageStore {
                 status: "closed",
                 reply: &reply,
             };
-            webagent_person_requests::stage_notice(&mut tx, self, sid, notice).await?;
+            let closed = requests::State::Dismissed;
+            webagent_person_requests::end_request(&mut tx, self, sid, &row, closed, notice).await?;
             tx.commit().await?;
             return Ok(true);
         }
+        // No run waits for a choice, so closing one starts none.
+        let outcome = json!({"text":note,"notice":false});
+        requests::settle_in(&mut tx, self, &row, requests::State::Dismissed, &outcome).await?;
         // The agent learns of the outcome with the next message it receives.
         let mut notes = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
             .bind(&notes_key)

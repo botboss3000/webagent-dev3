@@ -318,6 +318,12 @@ impl SharedChatStore for StorageStore {
                     .await?;
                 value
             };
+            if let (Some(run), Some(help)) = (asked_by_run, value["id"].as_str()) {
+                webagent_person_requests::requests::help_asked_in(
+                    &mut tx, self, sid, run, request, help,
+                )
+                .await?;
+            }
             self.write_document(&mut tx, &receipt, &value).await?;
             tx.commit().await?;
             Ok(value)

@@ -93,6 +93,53 @@ mod tests {
         assert!(!s.followup_consume("s", "next_run", &mut r).await.unwrap());
         assert!(s.context("s").await.unwrap().is_empty());
     }
+    /// The answer an outside agent waits for starts a run of its own, marked as that agent's; a
+    /// message the person typed before it waits for the next step.
+    #[tokio::test]
+    async fn an_answer_for_an_outside_agent_starts_its_own_run() {
+        use webagent_person_requests::requests;
+        let (_root, s) = fixture().await;
+        let outside = json!({"kind":"ask","connection_id":"c","way":"a2a"});
+        let request = requests::NewRequest {
+            id: "row",
+            session_id: "s",
+            run_id: "asked",
+            call_id: "call",
+            kind: "credential",
+            outside: &outside,
+            expires_at: None,
+            tool: "request_credential",
+            need: "Enter the credential example.",
+        };
+        let mut tx = s.pool.begin().await.unwrap();
+        assert!(requests::open_in(&mut tx, &s, &request).await.unwrap());
+        tx.commit().await.unwrap();
+        submit(&s, "typed", "hello", "steer").await;
+        let mut notice = entry("n", "stored", "steer");
+        notice["platform_notice"] = json!({"label":"Background update","notices":[]});
+        notice["request_rows"] = json!(["row"]);
+        s.followup_submit("s", notice, vec![], "n", "n", &json!({"submission_id":"n"}))
+            .await
+            .unwrap();
+        let mut r = run("goes-on");
+        assert!(s.followup_consume("s", "next_run", &mut r).await.unwrap());
+        assert_eq!(r["outside"], outside);
+        let resumed: Option<String> =
+            sqlx::query_scalar("SELECT resume_run_id FROM person_requests WHERE id='row'")
+                .fetch_one(&s.pool)
+                .await
+                .unwrap();
+        assert_eq!(resumed.as_deref(), Some("goes-on"));
+        let q = s.followup_queue("s").await.unwrap();
+        let waiting: Vec<&Value> = q["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["status"] == "pending")
+            .collect();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0]["id"], "typed");
+    }
     /// Auto-plus (docs/auto-plus.md): only a message the person typed starts a task; a
     /// background notice continues the current one, even when it starts a new run whose
     /// template was prepared as a typed message.
