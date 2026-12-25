@@ -8,18 +8,69 @@ import {diffPaths, getAt, setAt} from '../../../components/appearance-rows/appea
 const LEVEL = /\/capability-levels\/([^/?]+)$/;
 const SETTING = /\/abilities\/([^/]+)(?:\/(visibility|skill-visibility)|\/tools\/([^/]+)\/(mode|execution|result-deduplication)|\/skills\/([^/]+)\/(visibility))$/;
 const PERMISSIONS = /\/ability-permissions$/;
+// An ability's own settings save at once, on the revision the drafted settings are sent with too.
+const OWN_SETTINGS = /\/abilities\/[^/]+\/settings$/;
 const MAPS = ['ability_exposure', 'tool_exposure', 'skill_exposure', 'tool_permissions', 'ability_permissions', 'runtime'];
 const MODES = {off: 'off', on_request: 'on request', loaded: 'always loaded', allow: 'allow', require_approval: 'ask first', deny: 'off'};
 const clone = value => structuredClone(value);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const words = key => String(key).replace(/[_:]+/g, ' ');
 
 /** `request(path, method, body)` is the page's own. `changed()` runs after every drafted change. */
 export function createAbilityDraft(request, {changed = () => {}} = {}) {
-  let saved = null; // {levels, levelsRevision, revision, permissions} as last read
+  let saved = null; // {ladder, revision, permissions, own} as last read or saved here
+  let read = {}; // the revisions of the last read; a page drawn before it may show values since changed
   let levels = {}; // level id -> its whole drafted record
   let settings = new Map(); // path -> {body, parts}
   let permissions = null;
+  let held = new Map(); // changes to a value someone else changed meanwhile: shown, never sent
   let scope = '';
+  let sending = false;
+  let reading = null; // the page's main read under way: a level's view waits for what it holds back
+
+  const heldKey = (id, path) => JSON.stringify([id, ...path]);
+  /** Takes over newly saved levels: each drafted level becomes the new record with only this draft's
+   *  own changes on it. The server takes a level only when nobody else saved since the last read, so
+   *  what its answer changes is `ours`; what a read changes is someone else's, and a drafted value it
+   *  touches is held back for the person to decide. */
+  function takeLadder(next, ours) {
+    const old = saved?.ladder.levels || {};
+    for (const [id, level] of Object.entries(levels)) {
+      const before = old[id] || {}, now = next.levels[id];
+      if (!now) { if (old[id]) delete levels[id]; continue; }
+      const moved = clone(now);
+      for (const path of diffPaths(before, level)) {
+        const value = getAt(level, path), present = getAt(now, path);
+        if (ours || same(present, getAt(before, path)) || same(present, value)) setAt(moved, path, value);
+        else held.set(heldKey(id, path), {id, path, value});
+      }
+      for (const key of MAPS) if (now[key] !== undefined) moved[key] ??= {};
+      if (diffPaths(now, moved).length) levels[id] = moved; else delete levels[id];
+    }
+    if (saved) saved.ladder = next;
+    return next;
+  }
+  // Where a single setting is kept, and the value a drafted one asks for.
+  const place = ([, ability, kind, tool, field, skill]) => tool ? [{mode: 'tool_modes', execution: 'execution', 'result-deduplication': 'deduplication'}[field], decodeURIComponent(tool)]
+    : skill || kind === 'skill-visibility' ? ['skill_visibility', decodeURIComponent(ability) + (skill && skill !== 'core' ? ':' + decodeURIComponent(skill) : '')] : ['visibility', decodeURIComponent(ability)];
+  const wanted = body => body.visibility ?? body.settings ?? body.included;
+  /** Takes over a fresh read of the page's settings. */
+  function take(data) {
+    const own = {tool_modes: data.tool_modes, skill_visibility: data.skill_visibility, execution: {}, deduplication: {}};
+    for (const ability of data.abilities || []) for (const tool of ability.tools || []) {
+      own.execution[tool.name] = tool.execution_override ?? undefined;
+      own.deduplication[tool.name] = tool.result_deduplication;
+    }
+    for (const [path, sent] of saved ? settings : []) {
+      const now = getAt(own, place(sent.parts));
+      if (same(now, getAt(saved.own, place(sent.parts)))) continue;
+      settings.delete(path);
+      if (!same(now, wanted(sent.body))) held.set(path, sent);
+    }
+    saved = {ladder: takeLadder(clone(data.capability_levels || {levels: {}, order: []})), revision: data.revision, permissions: clone(data.permissions || {}), own: clone(own)};
+    read = {ladder: saved.ladder.revision, settings: saved.revision};
+  }
+  const refuseOld = (revision, last) => { if (revision < last) throw Object.assign(Error('These settings changed since the page was drawn. Reload abilities.'), {status: 409}); };
 
   const ladder = () => ({...saved.ladder, levels: {...saved.ladder.levels, ...clone(levels)}});
   function overlay(data, levelId) {
@@ -68,19 +119,29 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
   async function drafted(path, method = 'GET', body = undefined) {
     if (method === 'GET') {
       const reads = path.match(/^(\/agents\/[^/]+)\/abilities(?:\/effective\?(.*))?$/);
-      const data = await request(...(body === undefined ? [path] : [path, method, body]));
+      const answer = request(...(body === undefined ? [path] : [path, method, body]));
+      if (reads && !reads[2]) reading = answer.then(() => {}, () => {});
+      const data = await answer;
       if (!reads) return data;
+      if (reads[2]) await reading;
       if (!reads[2]) {
         scope = reads[1];
-        saved = {ladder: clone(data.capability_levels || {levels: {}, order: []}), revision: data.revision, permissions: clone(data.permissions || {})};
+        take(data);
       }
       return overlay(clone(data), reads[2] ? new URLSearchParams(reads[2]).get('level_id') : '');
     }
     if (method !== 'PUT' || !saved) return request(path, method, body);
+    if (sending && [LEVEL, PERMISSIONS, SETTING].some(kind => kind.test(path))) throw Error('Save is still running. Make this change again when it has finished.');
     const level = path.match(LEVEL);
     if (level) {
+      refuseOld(body.expected_revision, read.ladder);
       const id = decodeURIComponent(level[1]);
-      if (diffPaths(saved.ladder.levels[id] || {}, body.level).length) levels[id] = clone(body.level); else delete levels[id];
+      const now = saved.ladder.levels[id] || {};
+      // The revision is the server's: a page drawn before the last save still holds the old one.
+      const next = {...clone(body.level), ...(now.revision === undefined ? {} : {revision: now.revision})};
+      const own = diffPaths(now, next);
+      if (own.length) levels[id] = next; else delete levels[id];
+      for (const path of own) held.delete(heldKey(id, path)); // Chosen again, now knowing the present value.
       changed();
       return {capability_levels: ladder(), kept_lower: []};
     }
@@ -91,25 +152,31 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
     }
     const setting = path.match(SETTING);
     if (setting) {
+      refuseOld(body.expected_revision, read.settings);
       const {expected_revision: _, ...rest} = clone(body);
       settings.set(path, {body: rest, parts: setting});
+      held.delete(path);
       changed();
       return {revision: saved.revision};
     }
-    return request(path, method, body);
+    const answer = await request(path, method, body);
+    if (OWN_SETTINGS.test(path)) saved.revision = answer.revision;
+    return answer;
   }
 
-  /** What waits for Save, each with its own undo: [{label, undo}]. */
+  const valueWord = value => value === undefined || value === null ? 'default' : typeof value === 'object' ? 'changed' : MODES[value] || String(value);
+  const levelLabel = (id, path, value) => (saved.ladder.levels[id]?.name || id) + ': ' + (path.slice(1).map(words).join(' ') || words(path[0])) + ' → ' + valueWord(value);
+  const settingLabel = ({body, parts}) => words(decodeURIComponent(parts[3] || parts[5] || parts[1])) + (parts[2] === 'skill-visibility' || parts[5] ? ' skill' : '') + ' → '
+    + (body.visibility !== undefined ? valueWord(body.visibility) : body.included !== undefined ? dedupWord(body.included) : 'run settings');
+  const dedupWord = included => included ? 'duplicates left out' : 'duplicates kept';
+
+  /** What the draft holds, each with its own undo: [{label, undo, held}]. A `held` one is not sent. */
   function changes() {
     const found = [];
     for (const [id, level] of Object.entries(levels)) {
       const before = saved.ladder.levels[id] || {};
-      const name = level.name || id;
       for (const path of diffPaths(before, level)) {
-        const value = getAt(level, path);
-        found.push({label: name + ': ' + (path.slice(1).map(words).join(' ') || words(path[0]))
-          + ' → ' + (value === undefined ? 'default' : typeof value === 'object' ? 'changed' : MODES[value] || String(value)),
-        undo: () => {
+        found.push({label: levelLabel(id, path, getAt(level, path)), undo: () => {
           setAt(levels[id], path, getAt(before, path));
           // A map the undo empties comes back as the saved record had it.
           for (const key of MAPS) if (before[key] !== undefined && levels[id][key] === undefined) levels[id][key] = clone(before[key]);
@@ -117,38 +184,54 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
         }});
       }
     }
-    for (const [path, {body, parts}] of settings) {
-      const what = parts[3] || parts[5] || parts[1];
-      const value = body.visibility !== undefined ? MODES[body.visibility] || body.visibility : body.included !== undefined ? (body.included ? 'duplicates left out' : 'duplicates kept') : 'run settings';
-      found.push({label: words(decodeURIComponent(what)) + (parts[2] === 'skill-visibility' || parts[5] ? ' skill' : '') + ' → ' + value, undo: () => { settings.delete(path); }});
-    }
+    for (const [path, one] of settings) found.push({label: settingLabel(one), undo: () => { settings.delete(path); }});
     if (permissions) found.push({label: 'Agent permissions changed', undo: () => { permissions = null; }});
+    for (const [key, one] of held) {
+      const now = one.id ? getAt(saved.ladder.levels[one.id], one.path) : getAt(saved.own, place(one.parts));
+      found.push({held: true, label: (one.id ? levelLabel(one.id, one.path, one.value) : settingLabel(one)) + ' (changed by someone else meanwhile'
+        + (now && typeof now === 'object' ? '' : ', now: ' + (typeof now === 'boolean' && !one.id ? dedupWord(now) : valueWord(now))) + ')', undo: () => { held.delete(key); }});
+    }
     return found;
   }
 
-  /** Sends the draft: the levels from the top down, then the agent's own settings. What is sent
-   *  leaves the draft, so a refusal keeps only the rest. Returns the levels that kept a stricter value. */
+  /** Sends the draft: the agent's permissions (saving a level moves their revision on), the levels
+   *  from the top down, then the agent's own settings. What is sent leaves the draft, so a refusal
+   *  keeps only the rest. When someone else saved in between,
+   *  it reads their values and sends once more what they did not touch. Returns the levels that kept a stricter value. */
   async function save() {
+    sending = true;
+    try { return await sendAll(); } finally { sending = false; }
+  }
+  async function sendAll() {
     const kept = new Set();
-    let revision = saved.ladder.revision;
-    for (const id of (saved.ladder.order || Object.keys(levels)).filter(item => levels[item])) {
-      const answer = await request(scope + '/capability-levels/' + encodeURIComponent(id), 'PUT', {expected_revision: revision, level: levels[id]});
-      for (const item of answer.kept_lower || []) kept.add(saved.ladder.levels[item.level]?.name || item.level);
-      saved.ladder = clone(answer.capability_levels);
-      revision = saved.ladder.revision;
-      delete levels[id];
-    }
-    for (const [path, {body}] of [...settings]) {
-      const answer = await request(path, 'PUT', {...body, expected_revision: saved.revision});
-      saved.revision = answer.revision;
-      settings.delete(path);
-    }
     if (permissions) {
       await request(scope + '/ability-permissions', 'PUT', {expected_revision: saved.permissions.revision, ...permissions});
       permissions = null;
     }
+    try { await send(kept); }
+    catch (error) {
+      if (error.status !== 409) throw error;
+      take(await request(scope + '/abilities'));
+      await send(kept);
+    }
     return [...kept];
   }
-  const reset = () => { levels = {}; settings = new Map(); permissions = null; };
+  async function send(kept) {
+    for (const id of (saved.ladder.order || Object.keys(levels)).filter(item => levels[item])) {
+      const sent = levels[id];
+      if (!sent) continue; // An upper level's save already brought it there.
+      const answer = await request(scope + '/capability-levels/' + encodeURIComponent(id), 'PUT', {expected_revision: saved.ladder.revision, level: sent});
+      for (const item of answer.kept_lower || []) kept.add(saved.ladder.levels[item.level]?.name || item.level);
+      delete levels[id];
+      takeLadder(clone(answer.capability_levels), true);
+    }
+    for (const [path, sent] of [...settings]) {
+      const answer = await request(path, 'PUT', {...sent.body, expected_revision: saved.revision});
+      saved.revision = answer.revision;
+      setAt(saved.own, place(sent.parts), wanted(sent.body));
+      settings.delete(path);
+    }
+  }
+  const reset = () => { levels = {}; settings = new Map(); permissions = null; held.clear(); };
   return {request: drafted, changes, save, reset, onChange(fn) { changed = fn; }};
 }

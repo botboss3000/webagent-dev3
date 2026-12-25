@@ -100,7 +100,7 @@ export async function renderAbilities(host, send, options) {
   if (host._abilityGeneration !== generation) return;
   const effectiveAbilities = effective.abilities || [];
   const projection = ability => effectiveAbilities.find(item => item.id === ability.id) || ability;
-  const rerender = next => renderAbilities(host, send, { ...options, draft, ...next });
+  const rerender = next => renderAbilities(host, send, { ...options, saveError: '', draft, ...next });
   // The selected level's view is the server's resolved availability: saved overrides,
   // manifest role defaults and ceilings above it are already applied there.
   const abilities = structuredClone(effective.abilities || []);
@@ -720,16 +720,27 @@ export async function renderAbilities(host, send, options) {
       onSave: async () => {
         try {
           const kept = await draft.save();
-          await rerender({ administratorNotice: 'Saved.' + (kept.length ? ' These levels kept their stricter value: ' + kept.join(', ') + '.' : '') });
+          await rerender({ administratorNotice: (draft.changes().length ? 'Saved, except the changes still listed in the bar below.' : 'Saved.') + (kept.length ? ' These levels kept their stricter value: ' + kept.join(', ') + '.' : '') });
         } catch (error) {
-          if (error.status === 409) throw Error('These settings changed elsewhere. Reload abilities, then save again.');
-          throw error;
+          const saveError = error.status === 409
+            ? 'Some settings changed elsewhere. The changes listed here are not saved yet: check them, then press Save again.' : error.message;
+          // Part of the draft may be saved: the page is read again and lists only the rest.
+          // The status line repeats a refusal that leaves nothing to send again.
+          const lost = error.status === undefined || error.status === 409;
+          try { await rerender({ administratorNotice: lost ? '' : saveError, saveError }); }
+          catch {
+            showChanges();
+            if (!draft.changes().length) status.textContent = 'Everything was sent, but the page could not be read again. Reload abilities.';
+            throw Error(saveError);
+          }
         }
       },
     });
-    const showChanges = () => shelf.set({ changes: draft.changes().map(({ label, undo }) => ({ label, undo: async () => { undo(); await rerender({ administratorNotice: '' }); } })) });
-    draft.onChange(showChanges);
-    showChanges();
+    const heldText = 'Someone else changed some of these settings meanwhile, so your change to them is not sent. Make it again to use yours, or undo it.';
+    const showChanges = result => shelf.set({ result: [result, draft.changes().some(change => change.held) && heldText].filter(Boolean).join(' '), changes: draft.changes().map(({ label, undo }) => ({ label, undo: async () => { undo(); await rerender({ administratorNotice: '' }); } })) });
+    draft.onChange(() => showChanges());
+    showChanges(options.saveError);
+    if (options.saveError && !options.administratorNotice && !draft.changes().length) status.textContent = 'Saved.';
     const ladder = data.capability_levels || {};
     const showLevel = () => ladder.order?.length && shelf.setLevel({ levels: ladder.order.map(id => ({ id, name: ladder.levels?.[id]?.name || id })), value: levelId,
       label: 'Capability level to configure', onChange: id => rerender({ levelId: id, administratorNotice: '' }).catch(error => {

@@ -128,8 +128,8 @@ export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page 
   });
 
   return {
-    /** `changes`: [{label, undo}]; `problems`: messages that block Save. */
-    set(next) { changes = next.changes || []; blocked = next.problems || []; paint(); },
+    /** `changes`: [{label, undo}]; `problems`: messages that block Save; `result`: how the last Save ended. */
+    set(next) { changes = next.changes || []; blocked = next.problems || []; if (next.result !== undefined) result.textContent = next.result; paint(); },
     /** `{levels: [{id, name}], value, label, onChange}` shows the picker; null takes it away. */
     setLevel(next) {
       onLevel = next ? next.onChange : null;

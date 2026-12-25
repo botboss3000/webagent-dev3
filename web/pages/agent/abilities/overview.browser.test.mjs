@@ -18,6 +18,9 @@ let revision = 1;
 let levelsRevision = 1;
 let operatorLevel = {name:'Operator'};
 let compositionReads = 0;
+let visitorLevel = {id:'visitor',name:'Visitor'};
+let refuse = '';
+let slow = false;
 const requests = [];
 const abilityRows = () => [
   {id:'base',name:'Base',description:'Core tools and loaders',group:'core',group_name:'Core',
@@ -33,14 +36,14 @@ const abilityRows = () => [
    tools:[{name:'get_weather',description:'Forecast',policy:'allow',mode:'loaded',supported:true,
      default:'allow',has_tool_skill:true}]},
 ];
-const data = () => ({
+const data = (level = operatorLevel) => ({
   authority:{can_manage:true},
   agent_id:'a',
   revision,
   permissions:{revision:1,ability_permissions:{},tool_permissions:{}},
-  capability_levels:{revision:levelsRevision,order:['operator','visitor'],levels:{operator:clone(operatorLevel),visitor:{id:'visitor',name:'Visitor'}}},
+  capability_levels:{revision:levelsRevision,order:['operator','visitor'],levels:{operator:clone(operatorLevel),visitor:clone(visitorLevel)}},
   // The server resolves each ability's mode from the saved level.
-  abilities:abilityRows().map(row => ({...row, visibility: operatorLevel.ability_exposure?.[row.id] || row.visibility})),
+  abilities:abilityRows().map(row => ({...row, visibility: level.ability_exposure?.[row.id] || operatorLevel.ability_exposure?.[row.id] || row.visibility})),
 });
 const composition = tokens => {
   // Each group's now figure follows the chart total, so the two always add up.
@@ -76,8 +79,8 @@ const request = async (url, method = 'GET', body) => {
       compositionReads += 1;
       return clone(composition(compositionReads === 1 ? 1000 : 1400));
     }
-    if (path.endsWith('/abilities/effective')) return clone(data());
-    if (path.endsWith('/abilities')) return clone(data());
+    if (path.endsWith('/abilities/effective')) return clone(data(/level_id=visitor/.test(url) ? visitorLevel : operatorLevel));
+    if (path.endsWith('/abilities')) { if (slow) { slow = false; await new Promise(done => setTimeout(done, 200)); } return clone(data()); }
     if (path.endsWith('/slots')) return {slots:[{slot_name:'system',content:'Configured prompt'}]};
     if (path.endsWith('/repository-connections')) return {load_failed:true};
     if (path.endsWith('/source-control/sites')) return {load_failed:true};
@@ -90,15 +93,20 @@ const request = async (url, method = 'GET', body) => {
   const capabilityLevel = path.match(/\\/capability-levels\\/([^/]+)$/);
   if (method === 'PUT' && capabilityLevel) {
     if (body.expected_revision !== levelsRevision) { const error = Error('revision changed'); error.status = 409; throw error; }
+    if (capabilityLevel[1] === refuse) { refuse = ''; const error = Error('Visitor is not available'); error.status = 400; throw error; }
     levelsRevision += 1;
-    operatorLevel = clone(body.level);
-    return {capability_levels:{revision:levelsRevision,order:['operator','visitor'],levels:{operator:clone(operatorLevel),visitor:{id:'visitor',name:'Visitor'}}}};
+    if (capabilityLevel[1] === 'visitor') visitorLevel = clone(body.level); else operatorLevel = clone(body.level);
+    return {capability_levels:{revision:levelsRevision,order:['operator','visitor'],levels:{operator:clone(operatorLevel),visitor:clone(visitorLevel)}}};
   }
   throw new Error('Unexpected ' + method + ' ' + url);
 };
 window.fixture = {
   requests,
   bump: () => { revision += 1; },
+  slowMain: () => { slow = true; },
+  refuse: level => { refuse = level; },
+  visitor: () => clone(visitorLevel),
+  elsewhere: mode => { visitorLevel = {...visitorLevel, ability_exposure:{web_access:mode}}; levelsRevision += 1; },
   reads: () => compositionReads,
   abilityReads: () => requests.filter(item => item.method === 'GET' && /\\/abilities$/.test(item.url)).length,
   ready: renderAbilities(document.getElementById('host'), request, {agentId:'a'})
@@ -183,6 +191,74 @@ test('a save repaints only the chart, not the abilities page', async () => {
     await count.waitFor();
     await count.click();
     assert.match(await page.locator('.save-shelf-list').textContent(), /^Visitor: /);
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('a Save refused part way lists only what is not saved, and Save again sends it', async () => {
+  const server = await serve();
+  let browser;
+  try {
+    const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+    browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || '/snap/bin/chromium', headless: true, args: ['--no-sandbox']});
+    for (const viewport of [{width: 390, height: 844}, {width: 1280, height: 800}]) {
+      const page = await browser.newPage({viewport});
+      page.setDefaultTimeout(8000);
+      await page.goto('http://127.0.0.1:' + server.address().port + '/');
+      await waitForChart(page, '1,000 tokens');
+      const toggle = () => page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').click());
+      const count = page.locator('.save-shelf-count');
+      const save = page.locator('.save-shelf').getByRole('button', { name: 'Save', exact: true });
+      await toggle();
+      await page.locator('.save-shelf-level select').selectOption('visitor');
+      await page.waitForFunction(() => /Editing level: Visitor/.test(document.querySelector('.v3-abilities-page').textContent));
+      await toggle();
+      await page.waitForFunction(() => /2 unsaved changes/.test(document.querySelector('.save-shelf-count').textContent));
+      await page.evaluate(() => window.fixture.refuse('visitor'));
+      await save.click();
+      await page.waitForFunction(() => /Visitor is not available/.test(document.querySelector('.save-shelf-result')?.textContent));
+      assert.match(await count.textContent(), /1 unsaved change/);
+      await count.click();
+      assert.match(await page.locator('.save-shelf-list').textContent(), /^Visitor: /);
+      const box = await page.locator('.save-shelf').boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, 'the bar fits: ' + JSON.stringify(box));
+      await save.click();
+      await page.waitForFunction(() => document.querySelector('.save-shelf-count')?.hidden === true);
+      assert.ok((await page.evaluate(() => window.fixture.visitor())).ability_exposure.web_access);
+      assert.match(await page.locator('.v3-ability-status').textContent(), /^Saved\./);
+      // Someone else changes the same item while this change waits: it is not sent, and the bar says so.
+      await toggle();
+      await count.waitFor();
+      await page.evaluate(() => window.fixture.elsewhere('on_request'));
+      await save.click();
+      await page.waitForFunction(() => /Someone else changed/.test(document.querySelector('.save-shelf-result')?.textContent));
+      assert.equal(await page.evaluate(() => window.fixture.visitor().ability_exposure.web_access), 'on_request');
+      await count.click();
+      assert.match(await page.locator('.save-shelf-list').textContent(), /changed by someone else meanwhile, now: on request/);
+      assert.match(await page.locator('.v3-ability-status').textContent(), /^Saved, except/);
+      const held = await page.locator('.save-shelf').boundingBox();
+      assert.ok(held.x >= 0 && held.x + held.width <= viewport.width, 'the bar fits: ' + JSON.stringify(held));
+      if (process.env.SHOT_DIR) await page.screenshot({path: process.env.SHOT_DIR + '/held-' + viewport.width + '.png'});
+      await page.locator('.save-shelf-undo').click();
+      await page.waitForFunction(() => document.querySelector('.save-shelf-count')?.hidden === true);
+      // Found by a re-read instead: the switch shows the present value, and one press chooses again.
+      const checked = () => page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').checked);
+      await toggle();
+      await page.waitForFunction(() => document.querySelector('.save-shelf-count').textContent === '1 unsaved change');
+      assert.equal(await checked(), false);
+      await page.evaluate(() => { window.fixture.elsewhere('loaded'); window.fixture.slowMain(); });
+      await page.getByRole('button', { name: 'Reload abilities' }).click();
+      await page.waitForFunction(() => /Someone else changed/.test(document.querySelector('.save-shelf-result')?.textContent));
+      assert.equal(await checked(), true, 'the present value');
+      await toggle();
+      await page.waitForFunction(() => document.querySelector('.save-shelf-result').textContent === '');
+      await save.click();
+      await page.waitForFunction(() => document.querySelector('.save-shelf-count')?.hidden === true);
+      assert.equal(await page.evaluate(() => window.fixture.visitor().ability_exposure.web_access), 'off');
+      await page.close();
+    }
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
