@@ -304,10 +304,13 @@ def release_order(task_id, tree_hash, texts=(), request=call, install_request=No
                                   **({"install_request": install_request} if install_request else {})})
 
 
-def release_withdraw(task_id, reason, request=call):
-    """Drop a pending release-when-live order (the install request was refused or never sent); best effort."""
+def release_withdraw(task_id, reason, request=call, install_request=None, install_tree=None):
+    """Drop a pending release-when-live order (the install request was refused, withdrawn or never sent); best effort.
+    With install_request only the order recorded for that request; with install_tree that tree also leaves the install queue."""
     try:
-        return request("build_work", {"action": "install_release_withdraw", "task_id": task_id, "reason": reason[:300]})
+        return request("build_work", {"action": "install_release_withdraw", "task_id": task_id, "reason": reason[:300],
+                                      **({"install_request": install_request} if install_request else {}),
+                                      **({"install_tree": install_tree} if install_tree else {})})
     except (OSError, RuntimeError, ValueError) as error:
         return {"withdrawn": False, "error": str(error)[:200]}
 
@@ -1083,8 +1086,10 @@ def main():
     copy.add_argument("task_id")
     copy.add_argument("folder")
     host = commands.add_parser("host", help="ask the root host helper for an action (approved in the app) or read a request")
-    host.add_argument("op", choices=("request", "status", "wait"))
-    host.add_argument("value", help="the action name for request, the request id for status and wait")
+    host.add_argument("op", choices=("request", "status", "wait", "withdraw"))
+    host.add_argument("value", help="the action name for request, the request id for status, wait and withdraw")
+    host.add_argument("--task", help="withdraw: the task whose own install, approved but not started, is dropped")
+    host.add_argument("--session", help="request: the asking session's id, kept on the request; withdraw: the same id")
     host.add_argument("--timeout", type=int, default=1800, help="wait: seconds before giving up (exit 2)")
     host.add_argument("--args", default="{}", help="request: the action's arguments as a JSON object")
     commands.add_parser("export", help="tar of a task's tree on stdout, for a local mirror").add_argument("task_id")
@@ -1328,8 +1333,18 @@ def main():
                 if time.monotonic() >= deadline:
                     print(json.dumps(record, sort_keys=True));return 2
                 time.sleep(3)
+        if args.op == "withdraw":
+            record = host_call({"op": "withdraw", "id": args.value, "task_id": args.task, "session": args.session})
+            # A release ordered together with the install must not wait for it any longer.
+            order = release_withdraw(args.task, "its broker install was withdrawn", call, args.value,
+                                     None if record.get("other_install") else (record.get("args") or {}).get("tree_hash"))
+            print(json.dumps({**record, "release_order": order}, sort_keys=True))
+            if order.get("error"):
+                print("The install is withdrawn, but not its release order: " + str(order["error"]) + ". Run this command again, or "
+                      "buildctl install-release-withdraw " + str(args.task) + " when the order is no longer wanted.", file=sys.stderr);return 1
+            return 0
         message = ({"op": "request", "action": args.value, "args": json.loads(args.args),
-                    "requester": {"identity": os.environ.get("WEBAGENT_OPERATOR", "ar")}}
+                    "requester": {"identity": os.environ.get("WEBAGENT_OPERATOR", "ar"), **({"session": args.session} if args.session else {})}}
                    if args.op == "request" else {"op": "status", "id": args.value})
         print(json.dumps(host_call(message), sort_keys=True));return 0
     if args.command == "export":

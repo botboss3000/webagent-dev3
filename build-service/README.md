@@ -851,6 +851,11 @@ the host file service when that update replaced it, from its snapshot; it runs i
 transient unit like the update and puts the newer helper back when the restored one does not
 answer within 30 s.
 
+Since #407 `buildctl host request broker_install --session ID` records the asking session, and
+`buildctl host withdraw REQUEST_ID --task TASK --session ID` ends that session's own install while
+it is approved and has not started (docs/host-administrator.md section 3). Helpers before the
+update that carries it accept the recorded session and refuse the withdrawal, changing nothing.
+
 ## Local models relay
 
 `local_models_relay.py` lets the app use self-hosted models (Laya and Kev on the sidekick)
@@ -2306,11 +2311,11 @@ against these approved files, and installs only that copy:
    small `baseline.tar` with the base's top-level `build-service` members and its `v3/tests` members.
 3. The copy itself must carry the staged install (the line `STAGED_INSTALL = 1` in its `lifecycle.py` and an
    installer whose `install()` takes `staged`), whatever the running release has; otherwise nothing runs, and
-   the refusal says to rebase the task or names the deliberate ways back: `host_revert` of the last
-   `broker_install`, or a `supervisor_update` back to the running release's own helper. The running release's
+   the refusal says to rebase the task and request the install again; neither a `host_revert` nor a
+   `supervisor_update` back to the running release's helper makes such a tree installable. The running release's
    `lifecycle.py` runs when it carries both; else the copy's own (approved bytes only root can write: how a
    release reverted below the staged install installs a tree that carries it again). So once this helper is live,
-   a broker task begun before release A committed, and not rebased since, applies again before its install: a
+   a broker task begun before release A committed, and not rebased since, rebases before its install: a
    refusal for that reason is expected, not a fault.
 4. `lifecycle.py trial --install-tree H --staged DIR`, hold, gap, drain; right before the stop the tree
    and the copy are hashed again (a session that changed its tree after approval is refused: its release
@@ -2581,7 +2586,10 @@ host helper makes that copy for every approved `broker_install` once its staged-
 (release B1, live after the next `supervisor_update`); until then it runs
 installs on the task tree as before.
 
-**Rescue by hand when the broker is down (Night S, 12-23).** There is no rescue command. First let the host helper settle any broker_install it marked (`/var/lib/webagent-host/installing.json`, once the helper that writes it is live): its recovery would otherwise restore the saved release over the rescue; remove the mark by hand only after checking the broker runs the release you want. An operator with sudo
+**Rescue by hand when the broker is down (Night S, 12-23).** There is no rescue command. First let the host helper settle any broker_install it marked (`/var/lib/webagent-host/installing.json`, once the helper that writes it is live): its recovery would otherwise restore the saved release over the rescue; remove the mark by hand only after checking the broker runs the release you want. Then stop the helper
+(`sudo systemctl stop webagent-host-helper.service`) until the rescue ends: a starting helper, and one whose request
+ends, removes every folder under `staged/`, the rescue copy too. `systemctl list-units 'webagent-supervisor-*' --all
+--no-pager` must then list 0 units; else wait. An operator with sudo
 installs one tree H whose approved request record they trust (`/var/lib/webagent-host/requests/ID.json`), from a
 copy only root can write:
 
@@ -2592,26 +2600,26 @@ copy only root can write:
 3. The copy must hold exactly the approved files (bytecode aside), and the small baseline (the base's top-level
    `build-service` files and its `v3/tests` files) must hold the approved merge base (`base_files`):
 
-   ```bash
-   sudo python3 -I - /var/lib/webagent-host/requests/ID.json "$S/H" "$T/baseline.tar" <<'EOF'
-   import hashlib, io, json, pathlib, sys, tarfile
-   record, copy, P = json.load(open(sys.argv[1])), pathlib.Path(sys.argv[2]), "v3/build-service/"
-   want = {k: v for k, v in record["files"].items() if "__pycache__" not in k.split("/") and not k.endswith(".pyc")}
-   code = copy / "v3/build-service"
-   got = {str(p.relative_to(code)): hashlib.sha256(p.read_bytes()).hexdigest() for p in code.rglob("*") if p.is_file()}
-   if got != want: sys.exit("the copy differs from the approved files")
-   base = {}
-   with tarfile.open(sys.argv[3]) as src, tarfile.open(copy / "baseline.tar", "w") as out:
-       for m in src.getmembers():
-           top = m.name.startswith(P) and "/" not in m.name[len(P):]
-           if m.isfile() and (top or m.name.startswith("v3/tests/")):
-               body = src.extractfile(m).read()
-               out.addfile(m, io.BytesIO(body))
-               if top: base[m.name[len(P):]] = hashlib.sha256(body).hexdigest()
-   if base != record["base_files"]: sys.exit("the merge base differs from the approved one")
-   print("copy and base match the approved request")
-   EOF
-   ```
+```bash
+sudo python3 -I - /var/lib/webagent-host/requests/ID.json "$S/H" "$T/baseline.tar" <<'EOF'
+import hashlib, io, json, pathlib, sys, tarfile
+record, copy, P = json.load(open(sys.argv[1])), pathlib.Path(sys.argv[2]), "v3/build-service/"
+want = {k: v for k, v in record["files"].items() if "__pycache__" not in k.split("/") and not k.endswith(".pyc")}
+code = copy / "v3/build-service"
+got = {str(p.relative_to(code)): hashlib.sha256(p.read_bytes()).hexdigest() for p in code.rglob("*") if p.is_file()}
+if got != want: sys.exit("the copy differs from the approved files")
+base = {}
+with tarfile.open(sys.argv[3]) as src, tarfile.open(copy / "baseline.tar", "w") as out:
+    for m in src.getmembers():
+        top = m.name.startswith(P) and "/" not in m.name[len(P):]
+        if m.isfile() and (top or m.name.startswith("v3/tests/")):
+            body = src.extractfile(m).read()
+            out.addfile(m, io.BytesIO(body))
+            if top: base[m.name[len(P):]] = hashlib.sha256(body).hexdigest()
+if base != record["base_files"]: sys.exit("the merge base differs from the approved one")
+print("copy and base match the approved request")
+EOF
+```
 
 4. Check the record is the approved `broker_install` of tree H (`"action"`, `"state"` and `"args"` in the same
    file), then `sudo find "$S" -type l` once more: it must print nothing.
@@ -2621,7 +2629,99 @@ copy only root can write:
    When that release predates `--staged`, run the copy's own `"$S/H/v3/build-service/lifecycle.py"` the same way.
 6. `sudo systemctl start webagent-build-development.service`; once it answers, `buildctl.py maintenance resume
    --task-id TASK` and check that `maintenance.json` shows `"drained": false`.
-7. `sudo rm -r -- "$S"`.
+7. `sudo rm -r -- "$S"`, then `sudo systemctl start webagent-host-helper.service`.
+
+**When the host helper itself is faulty (12-25).** Tried in a stand-in root namespace with stand-in
+`sudo`, `systemctl` and `systemd-run`: A, B, and D's restore and settle steps. Not tried: `host_files.py`,
+`boot-pin.conf`, `maintenance resume`, E. Never run on this server: every command here that changes something. They need
+`ar`'s sudo, and so does looking into `/var/lib/webagent-host`: without it a folder there seems to be missing.
+A `supervisor_update` does not use the staged install, so it works through a helper that refuses every broker install,
+and it returns to the old helper by itself only when the new one stays silent for 30 s: a helper that answers every
+request with an error counts as healthy. It keeps the previous helper in `/var/lib/webagent-host/snapshots/ID/`, ID being
+the update's request id, so write down ID and the old file's checksum (`sudo sha256sum
+/usr/local/lib/webagent-host/host_helper.py`) before the update. On the server:
+
+```bash
+C=/etc/webagent/development/build-service.json; export WEBAGENT_BUILD_CONFIG=$C
+R=$(python3 -c "import json;print(json.load(open('$C'))['service_dir'])")
+H=/var/lib/webagent-host; L=/usr/local/lib/webagent-host
+# The newest updates: id, state, installed checksum.
+sudo python3 -I -c "import glob,json
+r=[json.load(open(f)) for f in glob.glob('$H/requests/*.json')]
+for x in sorted((x for x in r if x['action']=='supervisor_update'),key=lambda x:x['created_at'])[-3:]:
+    print(x['id'],x['state'],(x.get('result') or {}).get('sha256'))"
+U=ID                                          # the update to undo
+sudo sha256sum $H/snapshots/$U/host_helper.py # the old helper's checksum; anything else: stop
+```
+
+- **A. It answers but refuses installs.** Ask to undo the update; the user approves it on the Builds page or with `sudo
+  buildctl host approve NEW_ID` (inside an open allow-all window it runs at once):
+
+```bash
+python3 -B $R/buildctl.py host request host_revert --args "{\"request_id\":\"$U\"}"   # prints the new request's id
+python3 -B $R/buildctl.py host wait NEW_ID   # "Connection refused": the helper restarts, run it again in a few seconds
+sudo sha256sum $L/host_helper.py             # the old checksum, once the state is "done"
+```
+
+  State `approved` with `waiting_for`: another request runs or is stuck, see D. State `failed`: B.
+- **B. It does not start or answer, or A failed.** `systemctl list-units 'webagent-supervisor-*' --all --no-pager` must
+  list 0 units; else wait. Then:
+
+  ```bash
+  sudo install -o root -g root -m 0600 $L/host_helper.py $H/host_helper.py.faulty
+  sudo install -o root -g root -m 0644 $H/snapshots/$U/host_helper.py $L/host_helper.py.new
+  sudo sha256sum $L/host_helper.py.new        # the old checksum; anything else: stop
+  sudo mv -f $L/host_helper.py.new $L/host_helper.py; sync
+  sudo systemctl reset-failed webagent-host-helper.service
+  sudo systemctl restart webagent-host-helper.service; sleep 3
+  systemctl is-active webagent-host-helper.service   # active
+  sudo buildctl host pending                         # "N waiting. Windows: ..."
+  ```
+
+  When `sudo ls $H/snapshots/$U` shows a `host_files.py`, put it back the same way and restart `webagent-host-files.service`. The
+  helper's restart touches neither the broker nor the app nor running builds.
+- **C. Afterwards** fix `host_helper.py` in a broker task, `broker_install` it through the restored helper, and only then
+  request a `supervisor_update`: an earlier one would put the faulty helper back.
+- **D. An install was cut off halfway** (its supervisor was killed, or the power failed). Sign: a `broker_install`,
+  `supervisor_update` or its `host_revert`, id J, stays `running` while B's first command lists no supervisor; every later
+  install and helper update waits for it. For a helper update or its revert do B first, then only the settle step below.
+  For an install with the broker down, first put back what it saved. When `sudo ls $H/snapshots/$J` finds no folder, the
+  install never reached the stop: skip this. The boot pin lines are only for a snapshot that has a `boot-pin.conf`:
+
+  ```bash
+  J=REQUEST_ID; S=$H/snapshots/$J; sudo cat $S/broker.json   # "release": the version you return to
+  sudo install -o root -g root -m 0644 $S/build-service.json $C
+  sudo install -o root -g root -m 0644 $S/unit /etc/systemd/system/webagent-build-development.service
+  # B=/etc/systemd/system/webagent-boot-development.service.d/50-reviewed-broker-release.conf; sudo cmp $S/boot-pin.conf $B
+  # They differ: sudo install -o root -g root -m 0644 $S/boot-pin.conf $B
+  sudo systemctl daemon-reload; sudo systemctl reset-failed webagent-build-development.service
+  sudo systemctl restart webagent-build-development.service
+  # Only after putting the boot pin back: sudo systemctl restart webagent-boot-development.service
+  ```
+
+  Then settle the request, which lets the
+  waiting ones start:
+
+```bash
+J=REQUEST_ID; sudo python3 -I - "$J" <<'EOF'
+import fcntl, json, os, sys, time
+root = "/var/lib/webagent-host"
+path = root + "/requests/" + sys.argv[1] + ".json"
+with open(root + "/install.lock", "a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # BlockingIOError: a supervisor still runs, stop here
+    record = json.load(open(path))
+    if record["state"] != "running": sys.exit("this request is " + record["state"] + "; nothing changed")
+    record.update(state="failed", finished_at=time.time(), error="supervisor stopped before it finished; settled by hand")
+    with os.fdopen(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+        stream.write(json.dumps(record, sort_keys=True)); stream.flush(); os.fsync(stream.fileno())
+    os.replace(path + ".new", path)
+print("settled", sys.argv[1])
+EOF
+```
+
+  Last, read `R` again and run `python3 -B $R/buildctl.py maintenance resume --task-id TASK` (the install's task) until
+  it answers `"drained": false`; the broker can need 90 s to come up.
+- **E. No helper works and the broker must be replaced:** the rescue by hand above, with the helper stopped.
 
 **Read-only release copies in tests.** `tests/test_release_frozen_copy.py` runs `stamp_web_assets`,
 `unstamp_web_tree`, `ui_test_mount` and `stage_assets` against a real frozen copy (files 0444, folders

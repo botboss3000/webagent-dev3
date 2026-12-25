@@ -159,6 +159,37 @@ class InstallReleaseOrderTests(_Base):
         self.assertIs(True, reply["withdrawn"])
         self.ended(item, "the broker_install request was refused")
 
+    def test_withdrawing_an_older_install_request_leaves_a_newer_ones_order(self):
+        item = self.ordered("order-two-requests")
+        item["install_release"]["install_request"] = "r2"
+        drop = lambda request: self.call("build_work", {"action": "install_release_withdraw", "task_id": item["task_id"], "install_request": request})
+        self.assertIs(False, drop("r1")["withdrawn"])
+        self.assertIn("another install request", drop("r1")["error"])
+        self.assertEqual("pending", item["install_release"]["state"])
+        self.assertIs(True, drop("r2")["withdrawn"])
+
+    def test_a_withdrawn_install_leaves_the_install_queue_with_or_without_an_order(self):
+        """#407: a waiting install holds a place in the install queue; withdrawn, it must not hold the front."""
+        item = self.ordered("order-queue-place")
+        life = self.broker._lifecycle()
+        path = Path(self.broker.state) / life.INSTALL_QUEUE
+        drop = lambda **more: self.call("build_work", {"action": "install_release_withdraw", "task_id": item["task_id"], **more})
+        left = lambda: [e["tree"] for e in json.loads(path.read_text())]
+        line = [{"tree": item["key"]}, {"tree": "b" * 64}]
+        item["install_release"]["install_request"] = "r2"
+        life.write_install_queue(path, line)
+        drop(install_request="r1", install_tree=item["key"])  # another request's order is pending: the place is its
+        self.assertEqual([item["key"], "b" * 64], left())
+        drop(install_request="r2", install_tree="b" * 64)  # never another task's tree
+        self.assertEqual([item["key"], "b" * 64], left())
+        drop(install_request="r2")  # the task has another install (no install_tree): its place stays
+        self.assertEqual([item["key"], "b" * 64], left())
+        drop(install_request="r2", install_tree=item["key"])
+        self.assertEqual(["b" * 64], left())
+        life.write_install_queue(path, line)
+        self.assertIs(False, drop(install_request="r3", install_tree=item["key"])["withdrawn"])  # no pending order any more
+        self.assertEqual(["b" * 64], left())
+
     def test_refused_finish_ends_it_without_retry(self):
         item = self.ordered("order-finish-refused")
         for job in self.broker.jobs.values():

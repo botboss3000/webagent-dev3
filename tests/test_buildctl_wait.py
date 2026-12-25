@@ -50,6 +50,31 @@ class WaitTests(unittest.TestCase):
         self.assertTrue(all(args == {"action": "status"} for name, args in broker.calls
                             if name == "v3_build_work"))
 
+    def host_cli(self, *argv, reply=None, code=0, **record):
+        sent = []
+        with patch.object(client, "host_call", side_effect=lambda m: sent.append(m) or {"id": "r1", "state": "cancelled", "args": {"tree_hash": "a" * 64}, **record}), \
+                patch.object(client, "call", return_value=reply or {}) as request, \
+                patch("sys.argv", ["buildctl", "host", *argv]), patch("sys.stdout", new_callable=io.StringIO) as out, \
+                patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(code, client.main())
+        return sent, request, out.getvalue()
+
+    def test_host_withdraw_names_task_and_session_and_drops_the_release_order(self):
+        sent, request, out = self.host_cli("withdraw", "r1", "--task", "t-1", "--session", "chat-1", reply={"withdrawn": True})
+        self.assertEqual([{"op": "withdraw", "id": "r1", "task_id": "t-1", "session": "chat-1"}], sent)
+        self.assertEqual("install_release_withdraw", request.call_args.args[1]["action"])
+        self.assertEqual(("t-1", "r1"), (request.call_args.args[1]["task_id"], request.call_args.args[1]["install_request"]))
+        self.assertIn('"withdrawn": true', out)
+        self.assertEqual("a" * 64, request.call_args.args[1]["install_tree"])
+        ask = ("withdraw", "r1", "--task", "t-1", "--session", "chat-1")
+        self.assertNotIn("install_tree", self.host_cli(*ask, other_install=True)[1].call_args.args[1])
+        self.assertIn('"state": "cancelled"', self.host_cli(*ask, reply={"error": "older broker"}, code=1)[2])
+
+    def test_host_request_keeps_the_asking_session_only_when_given(self):
+        with patch.dict("os.environ", {"WEBAGENT_OPERATOR": "ar"}):
+            self.assertEqual({"identity": "ar", "session": "chat-1"}, self.host_cli("request", "noop", "--session", "chat-1")[0][0]["requester"])
+            self.assertEqual({"identity": "ar"}, self.host_cli("request", "noop")[0][0]["requester"])
+
     def test_cancel_cli_targets_one_job_with_stable_identity(self):
         with patch.object(client, "call", side_effect=[{"cancellation":{"affected_job_ids":["job-1"]}}, {"job":{"status":"cancelled"}}]) as request, patch("sys.argv", ["buildctl", "cancel", "job-1", "--request-id", "cancel-one"]), patch("sys.stdout", new_callable=io.StringIO):
             self.assertEqual(0, client.main())

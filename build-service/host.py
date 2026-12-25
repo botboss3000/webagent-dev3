@@ -8932,15 +8932,24 @@ class Broker:
                     "note": "The broker finishes this task (--if-checked) once this tree's install is live; edits are refused until then."}
 
     def install_release_withdraw(self, args, trusted, workspace):
-        """The owner drops its release-when-live order (the install request was refused or never sent)."""
-        if set(args) - {"action", "task_id", "reason"}:
-            raise ValueError("install_release_withdraw takes task_id and optional reason")
+        """The owner drops its release-when-live order (the install request was refused, withdrawn or never sent)."""
+        if set(args) - {"action", "task_id", "reason", "install_request", "install_tree"}:
+            raise ValueError("install_release_withdraw takes task_id and optional reason, install_request and install_tree")
         if trusted.get("local_caller") is not True:
             raise PermissionError("install_release_withdraw is an operator action (buildctl install-release-withdraw)")
         reason = str(args.get("reason") or "withdrawn by the task's owner")[:300]
         with self.lock:
             item = self._install_release_item(args.get("task_id"), trusted, workspace)
             order = item.get("install_release")
+            if args.get("install_request") and order and order.get("state") == "pending" \
+                    and order.get("install_request") != args["install_request"]:
+                return {"task_id": item["task_id"], "install_release": "pending", "withdrawn": False,
+                        "error": "the pending release order belongs to another install request, or records none"}
+            if args.get("install_tree") == item["key"]:
+                # The install itself was withdrawn and the task has no other (#407): its tree must not hold the install
+                # queue's front, as in mark_abandoned. An older tree of the task leaves the queue by itself.
+                try: self._lifecycle().leave_install_queue(self.state, item["key"])
+                except Exception as error: broker_log("install queue leave failed: " + type(error).__name__)  # noqa: BLE001
             if not order or order.get("state") != "pending":
                 return {"task_id": item["task_id"], "install_release": (order or {}).get("state"), "withdrawn": False}
             text = self._install_release_end(item, "not released: " + reason)

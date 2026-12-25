@@ -194,7 +194,7 @@ class StagedInstallTests(unittest.TestCase):
         (self.code() / "lifecycle.py").write_text("def trial(args):pass\n")
         self.release("old", STAGED_LIFECYCLE)
         _, install = self.install()
-        with self.assertRaisesRegex(RuntimeError, "do not carry the staged install.*host_revert the last broker_install"):
+        with self.assertRaisesRegex(RuntimeError, "do not carry the staged install.*Rebase the task.*request the install again"):
             install()
         self.assertEqual(self.runs(), [])
         self.assertEqual([c for c in self.commands if "maintenance" in c], [])

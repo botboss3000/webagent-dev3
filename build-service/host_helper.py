@@ -11,6 +11,7 @@ window_openers for windows (HOSTACT-5). Every request, decision and result is ap
 come from the host profile.
 """
 import ast
+import contextlib
 import difflib
 import getpass
 import grp
@@ -1307,8 +1308,7 @@ class Helper:
             if not staged_ready(code.get(("lifecycle.py",)), code.get(("install.py",))):
                 raise RuntimeError("this task's broker files do not carry the staged install (lifecycle.py with STAGED_INSTALL "
                                    "= 1 and an installer that takes staged); nothing was installed. Rebase the task onto "
-                                   "current source, or go back deliberately: host_revert the last broker_install, or request "
-                                   "a supervisor_update, which puts back the running release's own helper")
+                                   "current source (tools/broker-cycle.py rebase TASK), then request the install again")
             try:
                 top = self.root_folder(parent, request_id)
                 try:
@@ -2333,28 +2333,77 @@ class Helper:
         if waiting:
             self.run_approved(min(waiting, key=lambda r: r.get("decided_at") or 0))
 
+    @contextlib.contextmanager
+    def transition(self):
+        """Held for the moment an approved request starts or ends unstarted. A file lock, because the supervisor of the
+        previous install starts the next one from its own process: exactly one of a start and a cancellation wins."""
+        import fcntl
+        with (self.state / "transition.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def withdraw(self, message):
+        """End the operator's own approved broker install before it starts (#407). Every local session uses the one
+        operator account, so task and session only prevent mistakes; they do not prove which session is calling."""
+        if set(message) - {"op", "id", "task_id", "session"}:
+            raise ValueError("withdraw takes id, task_id and session")
+        task, session = message.get("task_id"), message.get("session")
+        if not all(isinstance(v, str) and v for v in (task, session)):
+            raise ValueError("withdraw needs the task and the session that asked for the install")
+        with self.lock, self.transition():
+            record = self.load(message.get("id"))
+            if record["requester"].get("channel") != "ssh":
+                raise PermissionError("not your request")
+            if record["action"] != "broker_install":
+                raise ValueError("only a broker install can be withdrawn; this request is " + record["action"])
+            if record["args"].get("task_id") != task:
+                raise PermissionError("this install belongs to another task")
+            if record["requester"].get("session") != session:
+                raise PermissionError("this install was asked for by another session, or by a version that recorded none")
+            by = "requester: " + session
+            if record["state"] != "cancelled" or record.get("cancelled_by") != by:  # a repeat gets the same answer
+                if record["state"] != "approved":
+                    raise ValueError("only an approved install that has not started can be withdrawn; this request is "
+                                     + record["state"])
+                self.end_unstarted(record, by)
+            # Another install of the task may hold the same tree's place in the install queue: then it must stay.
+            others = [self.load(p.stem) for p in (self.state / "requests").glob("*.json") if p.stem != record["id"]]
+            return {**record, "other_install": any(o["action"] == "broker_install" and o["args"].get("task_id") == task
+                                                   and o["state"] in ("approved", "running") for o in others)}
+
+    def end_unstarted(self, record, by):
+        record.update(state="cancelled", finished_at=self.clock(), cancelled_by=by)
+        self.save(record)
+        self.log({"event": "cancelled", "id": record["id"], "by": by})
+        return record
+
     def cancel(self, message):
         """Cancel an approved install or helper update that waits and has not started."""
-        with self.lock:
+        with self.lock, self.transition():
             record = self.load(message.get("id"))
             if not self.supervised(record) or record["state"] != "approved":
                 raise ValueError("only an approved install that has not started can be cancelled; this request is "
                                  + record["state"])
-            record.update(state="cancelled", finished_at=self.clock(), cancelled_by=message.get("by") or "host")
-            self.save(record)
-            self.log({"event": "cancelled", "id": record["id"], "by": record["cancelled_by"]})
-        return record
+            return self.end_unstarted(record, message.get("by") or "host")
 
     def run_approved(self, record):
         """Run in the background; status reads show running until it settles. One install or helper
         update runs at a time: another approved one waits (state approved, waiting_for) until it ends."""
-        if self.supervised(record) and (running := self.supervising(record["id"])):
-            record.update(state="approved", waiting_for=running)
+        with self.transition():
+            # A supervised request ended, or already started by the other process, since the caller read it. (A request
+            # approved as it is filed is still "pending" in its file.)
+            current = self.load(record["id"])
+            if self.supervised(record) and current["state"] not in ("approved", "pending"):
+                record.update(current)
+                self.log({"event": "start_skipped", "id": record["id"], "state": current["state"]})
+                return
+            if self.supervised(record) and (running := self.supervising(record["id"])):
+                record.update(state="approved", waiting_for=running)
+                self.save(record)
+                self.log({"event": "waiting", "id": record["id"], "waiting_for": running})
+                return
+            record["state"] = "running"
             self.save(record)
-            self.log({"event": "waiting", "id": record["id"], "waiting_for": running})
-            return
-        record["state"] = "running"
-        self.save(record)
         if self.supervised(record):
             # Its own transient unit, so a broker or helper restart cannot cut it off.
             self.runner(["systemd-run", "--unit", "webagent-supervisor-" + record["id"][:12], "--collect",
@@ -2380,7 +2429,7 @@ class Helper:
             if first:
                 self.board_note(record["args"].get("task_id"), "Automatic: your broker install waits, nothing drained or changed: "
                                 + record["waiting_for"][:700] + ". It starts by itself; request " + record["id"][:12]
-                                + " shows it (buildctl host wait), and cancel drops it.")
+                                + " shows it (buildctl host wait), and buildctl host withdraw drops it when the request recorded your session.")
             return
         except Exception as error:  # the log keeps the failure; the caller reads it through status
             # The actionable part (file names, remedy) is printed last, so keep the tail.
@@ -2432,6 +2481,8 @@ class Helper:
             return self.allow(message, "app" if app else "host")
         if op == "cancel" and (app or root):
             return self.cancel(message)
+        if op == "withdraw" and uid == self.operator_uid:
+            return self.withdraw(message)
         if op == "files_revoke" and app:
             return self.files_revoke(message)
         raise PermissionError("operation not allowed for this caller")

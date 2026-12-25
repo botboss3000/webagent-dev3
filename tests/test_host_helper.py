@@ -711,13 +711,13 @@ class SupervisorTests(unittest.TestCase):
 
     def test_a_release_without_the_staged_install_is_refused_before_the_trial(self):
         """12-23, Night S (was: a release without the trial skipped it): neither the running release nor the task's copy
-        carries the staged install, so nothing runs; the refusal names the ways back."""
+        carries the staged install, so nothing runs; the refusal names the one way out."""
         old = Path(self.temp.name) / "published/old"
         old.mkdir(parents=True)
         (old / "lifecycle.py").write_text("def install(args):pass\n")
         (self.helper.tree_root(self.TREE) / "v3/build-service/lifecycle.py").write_text("def install(args):pass\n")
         request, install = self.install()
-        with self.assertRaisesRegex(RuntimeError, "carry the staged install.*host_revert the last broker_install.*supervisor_update"):
+        with self.assertRaisesRegex(RuntimeError, "carry the staged install.*Rebase the task.*request the install again"):
             install()
         self.assertEqual(self.commands, [])
 
@@ -1525,6 +1525,99 @@ class SupervisorTests(unittest.TestCase):
             self.helper.handle(APP, {"op": "cancel", "id": first["id"]})
         self.helper.start_waiting()
         self.assertEqual("cancelled", self.helper.load(second["id"])["state"])
+
+    def ssh_install(self, task, session="chat-1"):
+        self.helper.operator_uid = OPERATOR  # the test host has no such account
+        return self.helper.handle(OPERATOR, {"op": "request", "action": "broker_install",
+                                             "requester": {"identity": "ar", **({"session": session} if session else {})},
+                                             "args": {"task_id": task, "tree_hash": self.TREE}})
+
+    def withdraw(self, record, uid=OPERATOR, **changes):
+        return self.helper.handle(uid, {"op": "withdraw", "id": record["id"], "task_id": record["args"]["task_id"],
+                                        "session": "chat-1", **changes})
+
+    def test_the_operator_withdraws_its_own_waiting_install_and_it_never_starts(self):
+        """#407: only root and the app could end an approved install that waits behind another one."""
+        first, mine = self.ssh_install("t-1", "chat-0"), self.ssh_install("t-2")
+        self.helper.run_approved(self.helper.load(first["id"]))
+        self.helper.run_approved(self.helper.load(mine["id"]))
+        ended = self.withdraw(mine)
+        self.assertEqual(("cancelled", "requester: chat-1"), (ended["state"], ended["cancelled_by"]))
+        self.helper.save({**self.helper.load(first["id"]), "state": "done"})
+        self.helper.start_waiting()
+        self.assertEqual("cancelled", self.helper.load(mine["id"])["state"])
+        self.assertEqual(1, len([c for c in self.commands if c[0] == "systemd-run"]))
+
+    def test_a_withdrawal_is_refused_for_anything_but_ones_own_unstarted_install(self):
+        mine = {**self.ssh_install("t-1"), "state": "approved"}
+        self.helper.save(mine)
+        for error, uid, changes in ((PermissionError, OPERATOR, {"session": "chat-2"}), (PermissionError, OPERATOR, {"task_id": "t-9"}),
+                                    (ValueError, OPERATOR, {"session": ""}), (ValueError, OPERATOR, {"session": None}),
+                                    (ValueError, OPERATOR, {"task_id": ""}), (ValueError, OPERATOR, {"by": "admin"}),
+                                    (PermissionError, OTHER, {}), (PermissionError, APP, {}), (PermissionError, ROOT, {})):
+            with self.subTest(uid=uid, **changes), self.assertRaises(error):
+                self.withdraw(mine, uid, **changes)
+        for state in ("pending", "running", "done", "failed", "cancelled"):
+            self.helper.save({**mine, "state": state, "cancelled_by": "admin"})
+            with self.subTest(state), self.assertRaisesRegex(ValueError, "not started"):
+                self.withdraw(mine)
+        for changed in ({"action": "supervisor_update"}, {"requester": {"channel": "app", "session": "chat-1"}},
+                        {"requester": {"channel": "ssh", "identity": "ar"}}):
+            self.helper.save({**mine, **changed})
+            with self.subTest(**changed), self.assertRaises((ValueError, PermissionError)):
+                self.withdraw(mine)
+            self.assertEqual("approved", self.helper.load(mine["id"])["state"])
+
+    def test_a_withdrawal_names_the_tasks_other_install_and_can_be_repeated(self):
+        """Two installs of one tree share its place in the install queue; the client drops it only without another."""
+        mine, other = self.ssh_install("t-1"), self.ssh_install("t-2")
+        self.helper.save({**mine, "state": "approved"})
+        newer = {**other, "args": mine["args"], "state": "running"}
+        self.helper.save(newer)
+        self.assertIs(True, self.withdraw(mine)["other_install"])
+        self.assertEqual("running", self.helper.load(newer["id"])["state"])
+        self.helper.save({**newer, "state": "failed"})
+        again = self.withdraw(mine)
+        self.assertEqual(("cancelled", False), (again["state"], again["other_install"]))
+        self.assertNotIn("other_install", self.helper.load(mine["id"]))
+
+    def test_a_start_that_read_the_request_before_its_withdrawal_does_not_start_it(self):
+        """The supervisor of the previous install starts the next one from its own process, so its copy can be stale."""
+        mine = self.ssh_install("t-1")
+        self.helper.save({**mine, "state": "approved"})
+        stale = self.helper.load(mine["id"])
+        self.withdraw(mine)
+        self.helper.run_approved(stale)
+        self.assertEqual("cancelled", self.helper.load(mine["id"])["state"])
+        self.assertEqual([], [c for c in self.commands if c[0] == "systemd-run"])
+
+    def test_a_stale_copy_never_starts_an_install_twice(self):
+        mine = self.ssh_install("t-1")
+        for state in ("running", "done", "failed"):
+            self.helper.save({**mine, "state": state})
+            self.helper.run_approved({**mine, "state": "approved"})
+            self.assertEqual(state, self.helper.load(mine["id"])["state"])
+        self.assertEqual([], [c for c in self.commands if c[0] == "systemd-run"])
+
+    def test_a_withdrawal_racing_the_start_has_exactly_one_winner(self):
+        import threading
+        for number in range(40):
+            mine = self.ssh_install("race-%d" % number)
+            self.helper.save({**mine, "state": "approved"})
+            stale, gate, won = self.helper.load(mine["id"]), threading.Barrier(2), []
+            def withdraw():
+                gate.wait()
+                try:
+                    self.withdraw(mine); won.append("withdrawn")
+                except ValueError:
+                    pass
+            thread = threading.Thread(target=withdraw); thread.start()
+            before = len(self.commands)
+            gate.wait(); self.helper.run_approved(stale); thread.join()
+            started = any(c[0] == "systemd-run" for c in self.commands[before:])
+            state = self.helper.load(mine["id"])["state"]
+            self.assertEqual((not started, "cancelled" if won else "running"), (bool(won), state))
+            self.helper.save({**self.helper.load(mine["id"]), "state": "done"})
 
     def test_the_install_lock_lets_only_one_supervisor_settle_at_a_time(self):
         import fcntl, threading
