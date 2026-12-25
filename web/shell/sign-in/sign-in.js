@@ -2,10 +2,11 @@
 // shell boots, gate() handles what needs no signed-in shell: a mailed link (/app#verify=,
 // /app#reset=), an uninitialised server (setup page), a signed-out visitor (the sign-in screen:
 // password, account creation, guest, passkey, second step, forgotten password) and the embedded
-// widget's sign-in popup (/app?embed_auth=). A finished sign-in reloads, so the shell boots signed in.
+// widget's sign-in popup (/app?embed_auth=connect). A finished sign-in reloads, so the shell boots signed in.
 
 import { handleEmailLink, mountForgotPassword, secondStep } from './email-link.js';
 import { mountPasskeyLogin, passkeysSupported, PASSKEY_SIGN_IN_OFFERED } from '../../components/passkey/passkey.js';
+import { HANDOFF, handoffMessage } from '../../embed/auth-handoff.js';
 
 const HERE = new URL('.', import.meta.url);
 
@@ -152,8 +153,29 @@ export async function showSignIn() {
   mountPasskeyLogin($('passkey-login'), status, $('login-username'), signedIn);
 }
 
-/** The embedded widget's sign-in popup: explains the request and authorizes it on consent. */
-async function authorizeEmbed(challenge, me) {
+/** The challenge id that the widget frame which opened this popup hands over (see
+ * web/embed/auth-handoff.js); null when there is no opener. Messages from any other window or
+ * origin are ignored, so a Connect page opened any other way has nothing to show: `hint(true)`
+ * says so (at once without an opener, after 5 s without an answer) and `hint(false)` takes it back. */
+function challengeFromOpener(opener, hint) {
+  if (!opener) { hint(true); return Promise.resolve(null); }
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => hint(true), 5000);
+    window.addEventListener('message', function listen(event) {
+      const data = handoffMessage(event, opener, location.origin);
+      if (data?.type !== 'challenge' || typeof data.challenge_id !== 'string') return;
+      clearTimeout(timer);
+      window.removeEventListener('message', listen);
+      hint(false);
+      resolve(data.challenge_id);
+    });
+    opener.postMessage({ namespace: HANDOFF, type: 'ready' }, location.origin);
+  });
+}
+
+/** The embedded widget's sign-in popup: takes the challenge from the widget frame that opened it,
+ * explains the request and authorizes it on consent. */
+async function authorizeEmbed(me) {
   stylesheet();
   document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/web/embed/embed-base.css' }));
   document.body.classList.add('app-restricted');
@@ -171,27 +193,37 @@ async function authorizeEmbed(challenge, me) {
   overlay.id = 'app-restricted-overlay';
   overlay.append(card);
   document.body.append(overlay);
-  try {
-    const info = await call('/embed/challenges/' + encodeURIComponent(challenge));
-    detail.textContent = `${info.origin} wants to use ${info.agent.name} as ${me.display_name || me.user || 'your account'}. `
-      + 'The website can control this agent’s chat, including approvals and recovery. Existing permissions still apply.';
-    connect.disabled = false;
-  } catch (error) {
-    status.textContent = error.message;
-    return;
-  }
-  connect.onclick = async () => {
-    connect.disabled = true;
+  const opener = window.opener;
+  const hint = (shown) => {
+    status.textContent = shown ? 'Open Connect from the chat on the website.' : '';
+    connect.hidden = shown;
+  };
+  // Not awaited: the page shows (with the hint, when nothing comes) while the challenge is on its way.
+  void challengeFromOpener(opener, hint).then(async (challenge) => {
+    if (!challenge) return;
     try {
-      await call('/embed/authorize', 'POST', { challenge_id: challenge }, me.csrf_token);
-      window.opener?.postMessage({ namespace: 'webagent.widget.auth', challenge_id: challenge, authorized: true }, location.origin);
-      status.textContent = 'Connected. You can close this window.';
-      window.close();
+      const info = await call('/embed/challenges/' + encodeURIComponent(challenge));
+      detail.textContent = `${info.origin} wants to use ${info.agent.name} as ${me.display_name || me.user || 'your account'}. `
+        + 'The website can control this agent’s chat, including approvals and recovery. Existing permissions still apply.';
+      connect.disabled = false;
     } catch (error) {
       status.textContent = error.message;
-      connect.disabled = false;
+      return;
     }
-  };
+    connect.onclick = async () => {
+      connect.disabled = true;
+      try {
+        const { redeem_code: code } = await call('/embed/authorize', 'POST', { challenge_id: challenge }, me.csrf_token);
+        // The code goes only to the widget frame that opened this popup; that frame closes it
+        // once the credential is redeemed.
+        opener.postMessage({ namespace: HANDOFF, type: 'authorized', challenge_id: challenge, redeem_code: code }, location.origin);
+        status.textContent = 'Connected. You can close this window.';
+      } catch (error) {
+        status.textContent = error.message;
+        connect.disabled = false;
+      }
+    };
+  });
 }
 
 /** Runs before the shell boots; true means this page is the sign-in screen or popup instead. */
@@ -220,7 +252,7 @@ export async function gate() {
     await showSignIn();
     return true;
   }
-  const challenge = new URL(window.location.href).searchParams.get('embed_auth');
-  if (challenge) { await authorizeEmbed(challenge, me); return true; }
+  // The Connect popup: the challenge itself comes from the widget frame that opened it.
+  if (new URL(window.location.href).searchParams.has('embed_auth')) { await authorizeEmbed(me); return true; }
   return false;
 }

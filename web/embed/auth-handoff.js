@@ -1,6 +1,29 @@
 // Locates single-flight PKCE redemption, popup completion, bounded polling, and terminal popup/expiry handling.
 // Popup messages are the fast path; bounded polling recovers a lost notification.
 // A single in-flight redemption preserves the server's one-use PKCE handoff.
+// The Connect handshake: the popup asks its opener for the challenge ('ready'), the widget frame
+// answers ('challenge'), and after consent the popup hands that frame the one-time redemption code
+// ('authorized'). Each side accepts a message only from the other window on this page's own origin.
+
+/** Namespace of the Connect messages between a widget frame and its sign-in popup. */
+export const HANDOFF='webagent.widget.auth';
+
+/** The Connect message in `event` when it comes from `source` on `origin`; null otherwise. */
+export function handoffMessage(event,source,origin){
+ if(!source||event.source!==source||event.origin!==origin)return null;
+ const data=event.data;
+ return data&&typeof data==='object'&&data.namespace===HANDOFF&&typeof data.type==='string'?data:null;
+}
+
+/** The widget frame's message listener for its Connect `popup`: answers each 'ready' with the
+ * challenge and passes the one-time code of that challenge to `authorized`. */
+export function connectListener(popup,origin,challengeId,authorized){
+ return(event)=>{
+  const data=handoffMessage(event,popup,origin);
+  if(data?.type==='ready')popup.postMessage({namespace:HANDOFF,type:'challenge',challenge_id:challengeId},origin);
+  else if(data?.type==='authorized'&&data.challenge_id===challengeId&&typeof data.redeem_code==='string')authorized(data.redeem_code);
+ };
+}
 /** Watches a popup authorization challenge. One redemption runs at a time; complete triggers immediate redemption, while one-second polling checks closure/expiry and retries every tenth tick. Returns complete/cancel controls. */
 export function watchAuthorization({redeem,connected,ended,isClosed,isExpired,setIntervalFn=setInterval,clearIntervalFn=clearInterval}){
  let stopped=false,inFlight=null,ticks=0,timer;

@@ -854,10 +854,14 @@ pub(super) async fn authorize(
     doc["generation"] = identity["generation"].clone();
     doc["auth_key"] = identity["_auth_key"].clone();
     doc["auth_expires"] = identity["expires"].clone();
+    // Redemption also needs this one-time code (only its digest is kept). The Connect popup
+    // hands it only to the widget frame that opened it (`web/embed/auth-handoff.js`).
+    let code = format!("{}{}", uuid(), uuid());
+    doc["redeem_digest"] = json!(URL_SAFE_NO_PAD.encode(Sha256::digest(code.as_bytes())));
     app.store
         .put(&format!("embed:challenge:{id}"), &doc)
         .await?;
-    Ok(Json(json!({"authorized":true})))
+    Ok(Json(json!({"authorized":true,"redeem_code":code})))
 }
 async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
     let user = account["user_id"].as_str().ok_or_else(denied)?;
@@ -917,6 +921,11 @@ async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
 /// Live credentials one resume token keeps: one per open tab or page load within the hour;
 /// issuing another removes the oldest, so browsing many pages does not fill the per-address cap.
 const RESUME_CREDENTIALS: usize = 4;
+/// Written into every stored connection by [`keep_resume`]. A signed-in one without it was
+/// stored before Connect needed the popup's one-time code, and [`resume`] refuses it, so the
+/// person connects again. Raising it ends every stored signed-in connection the same way:
+/// every signed-in website visitor has to press Connect again, so never raise it casually.
+const CONNECT_VERSION: u64 = 2;
 /// Store (or renew) the visitor's resume token for this agent and website, with `credential`
 /// just issued. `doc` carries the resume token being renewed (`resume_token`), if any. A token
 /// lasts the agent's guest retention ([`guest_retention_days`]) from its last use; a signed-in
@@ -955,6 +964,7 @@ async fn keep_resume(
         "auth_expires": doc["auth_expires"],
         "credentials": credentials,
         "expires": expires,
+        "connect": CONNECT_VERSION,
     });
     // Index row first (expiry and owner, no content), then the encrypted record.
     sqlx::query("INSERT INTO embed_resume(key,user_id,expires_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET expires_at=excluded.expires_at")
@@ -1011,6 +1021,10 @@ pub(super) async fn resume(
     let key = format!("embed:resume:{}", digest(&json!(token)));
     let doc = app.store.get(&key).await?.ok_or_else(unauthorized)?;
     if doc["origin"] != origin || doc["expires"].as_u64().unwrap_or(0) <= now() {
+        return Err(unauthorized());
+    }
+    // A sign-in connected through an older Connect ([`CONNECT_VERSION`]); a guest has none.
+    if doc["auth_key"].is_string() && doc["connect"] != CONNECT_VERSION {
         return Err(unauthorized());
     }
     let user = doc["user_id"].as_str().ok_or_else(unauthorized)?;
@@ -1079,11 +1093,13 @@ pub(super) async fn redeem(
     {
         return Err(denied());
     }
+    let code = required(&body, "redeem_code", 72)?;
     let _guard = app.gate.lock().await;
     let key = format!("embed:challenge:{id}");
     let doc = app.store.get(&key).await?.ok_or_else(denied)?;
     if doc["expires"].as_u64().unwrap_or(0) <= now()
         || doc["proof"] != URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+        || doc["redeem_digest"] != URL_SAFE_NO_PAD.encode(Sha256::digest(code.as_bytes()))
     {
         return Err(denied());
     }
@@ -1669,13 +1685,16 @@ mod tests {
         .0;
         assert_eq!(review["origin"], "https://example.com");
         assert_eq!(review["agent"]["id"], "shared_default");
-        let _ = authorize(
+        let approved = authorize(
             State(app.clone()),
             Extension(identity.clone()),
             Json(json!({"challenge_id":id})),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .0;
+        let code = approved["redeem_code"].as_str().unwrap();
+        assert_eq!(code.len(), 72);
         assert!(authorize(
             State(app.clone()),
             Extension(identity.clone()),
@@ -1683,16 +1702,9 @@ mod tests {
         )
         .await
         .is_err());
-        assert!(redeem(State(app.clone()),None, widget_page(),Json(json!({"challenge_id":id,"code_verifier":"wrong-verifier-abcdefghijklmnopqrstuvwxyz-0123456789"}))).await.is_err());
-        let credential = redeem(
-            State(app.clone()),
-            None,
-            widget_page(),
-            Json(json!({"challenge_id":id,"code_verifier":verifier})),
-        )
-        .await
-        .unwrap()
-        .0;
+        assert!(redeem(State(app.clone()),None, widget_page(),Json(json!({"challenge_id":id,"code_verifier":"wrong-verifier-abcdefghijklmnopqrstuvwxyz-0123456789","redeem_code":code}))).await.is_err());
+        // The verifier alone is not enough: redemption also needs the code the popup hands to
+        // its widget frame, and a wrong one is refused.
         assert!(redeem(
             State(app.clone()),
             None,
@@ -1701,6 +1713,55 @@ mod tests {
         )
         .await
         .is_err());
+        let wrong = "w".repeat(72);
+        let refused = redeem(
+            State(app.clone()),
+            None,
+            widget_page(),
+            Json(json!({"challenge_id":id,"code_verifier":verifier,"redeem_code":wrong})),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        let credential = redeem(
+            State(app.clone()),
+            None,
+            widget_page(),
+            Json(json!({"challenge_id":id,"code_verifier":verifier,"redeem_code":code})),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert!(redeem(
+            State(app.clone()),
+            None,
+            widget_page(),
+            Json(json!({"challenge_id":id,"code_verifier":verifier,"redeem_code":code}))
+        )
+        .await
+        .is_err());
+        // The stored connection resumes. One stored before Connect needed the popup's code
+        // (no `connect` mark) is refused, so the person connects again.
+        let resume_token = credential["resume_token"].as_str().unwrap();
+        let resume_as = || {
+            resume(
+                State(app.clone()),
+                Path("shared_default".into()),
+                None,
+                widget_page(),
+                Json(json!({"origin":"https://example.com","resume_token":resume_token})),
+            )
+        };
+        assert_eq!(
+            resume_as().await.unwrap().0["user"]["user_id"],
+            member.as_str()
+        );
+        let stored = format!("embed:resume:{}", digest(&json!(resume_token)));
+        let mut record = app.store.get(&stored).await.unwrap().unwrap();
+        assert!(record["auth_key"].is_string());
+        record.as_object_mut().unwrap().remove("connect");
+        app.store.put(&stored, &record).await.unwrap();
+        assert_eq!(resume_as().await.unwrap_err().0, StatusCode::UNAUTHORIZED);
         let token = credential["token"].as_str().unwrap();
         let request = |method: &str, path: &str, body: Value| {
             Request::builder()
@@ -1989,21 +2050,26 @@ mod tests {
         let challenge=challenge(State(app.clone()),Path("shared_default".into()),None, widget_page(),Json(json!({"origin":"https://example.com","code_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))}))).await.unwrap().0;
         let id = challenge["challenge_id"].as_str().unwrap();
         // The administrator may approve the request, but no credential is ever issued.
-        let _ = authorize(
+        let approved = authorize(
             State(app.clone()),
             Extension(admin.clone()),
             Json(json!({"challenge_id":id})),
         )
-        .await;
+        .await
+        .unwrap()
+        .0;
         let refused = redeem(
             State(app.clone()),
             None,
             widget_page(),
-            Json(json!({"challenge_id":id,"code_verifier":verifier})),
+            Json(
+                json!({"challenge_id":id,"code_verifier":verifier,"redeem_code":approved["redeem_code"]}),
+            ),
         )
         .await
         .unwrap_err();
         assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        assert_eq!(refused.1, administrators_refused().1);
         assert!(app
             .store
             .list("embed:credential:")

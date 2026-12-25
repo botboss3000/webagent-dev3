@@ -6,7 +6,7 @@
 import { mountChat } from '../chat/chat.js';
 import { mountWelcome, sendStarter, starterList } from '../chat/messages/welcome.js';
 import { isLightTheme, seedChatConfig, themed } from '../components/chat-config/chat-config.js';
-import { watchAuthorization } from './auth-handoff.js';
+import { connectListener, watchAuthorization } from './auth-handoff.js';
 import { openSignInPanel } from '../chat/core/sign-in-panel.js';
 import { guestNoticeText, widgetShowsGuestNotice } from '../chat/core/guest-notice.js';
 import { createFetchStream } from '../chat/core/fetch-stream.js';
@@ -453,12 +453,16 @@ async function ensureAuthenticated() {
   await guest();
 }
 
-// Sign-in runs in a first-party popup: a PKCE challenge, consent at /app?embed_auth=, then a
-// one-use redemption. Only the same-origin signal from the expected popup counts.
+// Sign-in runs in a first-party popup: a PKCE challenge, consent at /app?embed_auth=connect, then
+// a one-use redemption. The popup gets the challenge only from this frame, and after consent hands
+// back the one-time code that redemption needs (auth-handoff.js). Only same-origin messages from
+// this popup count, and the popup closes once the credential is redeemed.
 const signIn = guard(async () => {
   if (authBusy) throw Error('Connection is pending');
-  popup = window.open('about:blank', 'webagent-widget-signin', 'popup,width=580,height=720');
-  if (!popup) throw Error('Allow the sign-in popup to connect');
+  // A new window for each Connect, so its opener is always this frame.
+  const opened = window.open('about:blank', '_blank', 'popup,width=580,height=720');
+  if (!opened) throw Error('Allow the sign-in popup to connect');
+  popup = opened;
   authBusy = true;
   try {
     const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -466,25 +470,27 @@ const signIn = guard(async () => {
     const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
     const proof = btoa(String.fromCharCode(...new Uint8Array(hash))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
     const challenge = await publicRequest('/embed/' + encodeURIComponent(agentId) + '/challenge', { origin: hostOrigin, code_challenge: proof });
-    popup.location = '/app?embed_auth=' + encodeURIComponent(challenge.challenge_id);
-    note('Complete sign-in in the popup.');
     const abort = new AbortController();
     const finish = () => { abort.abort(); authBusy = false; };
+    let code = '';
     authWatch = watchAuthorization({
-      redeem: () => publicRequest('/embed/redeem', { challenge_id: challenge.challenge_id, code_verifier: verifier }),
-      connected: async (value) => { finish(); await connected(value); },
+      redeem: () => (code
+        ? publicRequest('/embed/redeem', { challenge_id: challenge.challenge_id, code_verifier: verifier, redeem_code: code })
+        : Promise.reject(Error('Connect was not finished.'))),
+      connected: async (value) => { finish(); opened.close(); await connected(value); },
       ended: (error) => { finish(); note('Sign-in ended. Type /login to try again. ' + (error.message || '')); },
-      isClosed: () => popup.closed,
+      isClosed: () => opened.closed,
       isExpired: () => Date.now() / 1000 >= challenge.expires_at,
     });
-    window.addEventListener('message', (event) => {
-      if (event.origin !== location.origin || event.source !== popup || event.data?.namespace !== 'webagent.widget.auth'
-        || event.data.challenge_id !== challenge.challenge_id || event.data.authorized !== true) return;
+    window.addEventListener('message', connectListener(opened, location.origin, challenge.challenge_id, (value) => {
+      code = value;
       void authWatch.complete();
-    }, { signal: abort.signal });
+    }), { signal: abort.signal });
+    opened.location = '/app?embed_auth=connect';
+    note('Complete sign-in in the popup.');
   } catch (error) {
     authBusy = false;
-    popup.close();
+    opened.close();
     throw error;
   }
 });

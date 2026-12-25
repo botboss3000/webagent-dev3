@@ -83,6 +83,33 @@ test('lost popup notification recovers with one in-flight redemption',async()=>{
 test('cancelled popup stops polling after final failed redemption',async()=>{
  let tick,ended=0,count=0;const {watchAuthorization}=await moduleAt('../../embed/auth-handoff.js');watchAuthorization({redeem:async()=>{count++;throw Error('Not authorized')},connected:()=>assert.fail('Unexpected connection'),ended:()=>ended++,isClosed:()=>true,isExpired:()=>false,setIntervalFn:fn=>{tick=fn;return 1},clearIntervalFn(){}});tick();await new Promise(setImmediate);tick();assert.equal(count,1);assert.equal(ended,1);
 });
+test('Connect messages count only from the expected window on this origin',async()=>{
+ const {HANDOFF,handoffMessage}=await moduleAt('../../embed/auth-handoff.js');const popup={},other={},origin='https://dev.example';
+ const message=(data,source=popup,from=origin)=>handoffMessage({data,source,origin:from},popup,origin);
+ assert.deepEqual(message({namespace:HANDOFF,type:'ready'}),{namespace:HANDOFF,type:'ready'});
+ assert.equal(message({namespace:HANDOFF,type:'ready'},other),null,'another window');
+ assert.equal(message({namespace:HANDOFF,type:'ready'},popup,'https://evil.example'),null,'another origin');
+ assert.equal(message({namespace:'other',type:'ready'}),null,'another namespace');
+ assert.equal(message({namespace:HANDOFF}),null,'no type');
+ assert.equal(message('webagent.widget.auth'),null,'not an object');
+ assert.equal(handoffMessage({data:{namespace:HANDOFF,type:'challenge'},source:null,origin},null,origin),null,'no opener');
+});
+test('the widget frame answers only its own popup and takes only its own challenge\'s code',async()=>{
+ const {HANDOFF,connectListener}=await moduleAt('../../embed/auth-handoff.js');const origin='https://dev.example',sent=[],codes=[];
+ const popup={postMessage:(data,target)=>sent.push([data,target])},other={postMessage:()=>assert.fail('another window')};
+ const listen=connectListener(popup,origin,'ch-1',(code)=>codes.push(code));
+ listen({data:{namespace:HANDOFF,type:'ready'},source:other,origin});
+ listen({data:{namespace:HANDOFF,type:'ready'},source:popup,origin:'https://evil.example'});
+ assert.deepEqual(sent,[],'only the popup on this origin is answered');
+ listen({data:{namespace:HANDOFF,type:'ready'},source:popup,origin});
+ assert.deepEqual(JSON.parse(JSON.stringify(sent)),[[{namespace:HANDOFF,type:'challenge',challenge_id:'ch-1'},origin]],'built in the module\'s own realm');
+ listen({data:{namespace:HANDOFF,type:'authorized',challenge_id:'ch-2',redeem_code:'c'},source:popup,origin});
+ listen({data:{namespace:HANDOFF,type:'authorized',challenge_id:'ch-1',redeem_code:'c'},source:other,origin});
+ listen({data:{namespace:HANDOFF,type:'authorized',challenge_id:'ch-1'},source:popup,origin});
+ assert.deepEqual(codes,[],'another challenge, another window or no code');
+ listen({data:{namespace:HANDOFF,type:'authorized',challenge_id:'ch-1',redeem_code:'code-1'},source:popup,origin});
+ assert.deepEqual(codes,['code-1']);
+});
 
 test('launcher corner configuration dispatches scoped actions and pickup without opening chat',async()=>{
  class Node{
