@@ -692,27 +692,64 @@ class BuildTests(unittest.TestCase):
             plan = self.call("v3_build_work", {"action":"preflight", "task_id":"newmod-task"}, trusted=admin)["release_plan"]
             self.assertIn("changes both the broker and the app", plan["warning"])
 
-    def test_an_installed_production_py_change_keeps_the_full_release(self):
-        """12-24 decision: production.py decides what is published to production, so even with its exact bytes installed
-        its change is never broker-only (BROKER_APP_INPUTS) and never released as host_service_deploy."""
+    def installed_app_input(self, task_id, task_files, installed_files):
+        """Preflight and finish (as an administrator) a task changing task_files (paths under the task tree) while the
+        protected installed broker holds installed_files. Returns (plan, finish job or the refusal text)."""
         admin = {**self.trusted, "administrator": True}
-        self.runner.blob = context(extra={"v3/build-service/production.py":"p = 0\n", "v3/build-service/host.py":"h\n"})
+        self.runner.blob = context(extra={"v3/build-service/production.py":"p = 0\n", "v3/build-service/deploy.py":"d = 0\n",
+                                          "v3/build-service/host.py":"h = 0\n"})
         real_fstat = host.os.fstat
         def as_root(fd):
             info = real_fstat(fd)
             return host.os.stat_result((info.st_mode & ~0o022, info.st_ino, info.st_dev, 1, 0, 0, info.st_size, 0, 0, 0))
         with tempfile.TemporaryDirectory() as installed, patch.dict(host.CONFIG, {"service_dir": installed}), \
                 patch.object(host.os, "fstat", as_root):
-            Path(installed, "host.py").write_text("h\n")
-            Path(installed, "production.py").write_text("p = 1\n")
-            self.assertTrue(Path(installed, "production.py").is_file())
-            self.assertFalse(self.broker.in_host_scope("v3/build-service/production.py"))
-            blob = context(extra={"v3/build-service/production.py":"p = 1\n", "v3/build-service/host.py":"h\n"})
-            self.assertFalse(self.broker.host_source_only(["v3/build-service/production.py"], blob, admin))
-            task = self.call("v3_build_work", {"action":"begin", "task_id":"production-task", "summary":"production", "mode":"isolated"})
-            Path(task["workspace_path"], "build-service/production.py").write_text("p = 1\n")
-            plan = self.call("v3_build_work", {"action":"preflight", "task_id":"production-task"}, trusted=admin)["release_plan"]
-            self.assertNotEqual(plan["operation"], "host_service_deploy")
+            for name, text in installed_files.items():
+                Path(installed, name).write_text(text)
+            task = self.call("v3_build_work", {"action":"begin", "task_id":task_id, "summary":task_id, "mode":"isolated"})
+            for name, text in task_files.items():
+                Path(task["workspace_path"], name).write_text(text)
+            digest = self.call("v3_build_work", {"action":"status", "task_id":task_id})["own"][0]["workspace_inputs_sha256"]
+            plan = self.call("v3_build_work", {"action":"preflight", "task_id":task_id}, trusted=admin)["release_plan"]
+            try:
+                job = self.call("v3_build_work", {"action":"finish", "task_id":task_id, "expected_inputs_sha256":digest}, trusted=admin)
+            except ValueError as error:
+                return plan, str(error)
+            return plan, self.broker.jobs[job["job_id"]]
+
+    def test_an_installed_app_input_releases_as_build_deploy_and_a_different_one_is_refused(self):
+        """12-24 decision kept (12-25 audit): production.py and deploy.py are never host-lane, even installed, and each
+        releases by install then finish as build_deploy; finish no longer refuses them forever once installed."""
+        for name in ("production.py", "deploy.py"):
+            with self.subTest(name=name, installed="same"):
+                self.assertFalse(self.broker.in_host_scope("v3/build-service/" + name))
+                plan, job = self.installed_app_input(name[:-3] + "-same", {"build-service/" + name: "x = 1\n"},
+                                                     {"host.py": "h = 0\n", name: "x = 1\n"})
+                self.assertEqual((plan["operation"], plan["refusal"], plan["broker_install_required"]), ("build_deploy", None, False))
+                self.assertIsInstance(job, dict)
+                self.assertEqual((job.get("operation"), job.get("broker_install", {}).get("required", False)), ("build_deploy", False))
+            with self.subTest(name=name, installed="other"):
+                plan, refused = self.installed_app_input(name[:-3] + "-other", {"build-service/" + name: "x = 1\n"},
+                                                         {"host.py": "h = 0\n", name: "x = 2\n"})
+                self.assertTrue(plan["broker_install_required"])
+                self.assertIn("Broker code is not installed", refused)
+                self.assertIn("build-service/%s differs" % name, refused)
+                self.assertEqual(refused, plan["refusal"])
+
+    def test_a_differing_app_input_beside_installed_host_lane_files_is_refused(self):
+        """12-25 audit: host.py matches the installed broker (host_split), production.py does not: refused, naming it."""
+        plan, refused = self.installed_app_input("mixed-production", {"build-service/host.py": "h = 1\n",
+                                                                      "build-service/production.py": "p = 1\n"},
+                                                 {"host.py": "h = 1\n", "production.py": "p = 2\n"})
+        self.assertIsInstance(refused, str)
+        self.assertIn("Broker code is not installed: this release would commit build-service/production.py", refused)
+        self.assertIn("build-service/production.py differs", refused)
+        # With production.py installed too, the task releases (host.py in the host lane, production.py beside it).
+        plan, job = self.installed_app_input("mixed-production-2", {"build-service/host.py": "h = 1\n",
+                                                                    "build-service/production.py": "p = 1\n"},
+                                             {"host.py": "h = 1\n", "production.py": "p = 1\n"})
+        self.assertIsNone(plan["refusal"])
+        self.assertIsInstance(job, dict)
 
     def test_uninstalled_broker_only_change_is_refused_before_any_job(self):
         digest = self.broker_fixture({"build-service/README.md":"broker edit"})

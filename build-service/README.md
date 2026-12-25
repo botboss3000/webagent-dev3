@@ -912,6 +912,11 @@ both use this lane: once a Host Admin `broker_install` has installed a task's tr
 the same task's `finish` publishes it as host_service_deploy (commit and claim
 release included), so the next install is not refused as stale. The installed
 bytes were already approved and health-tested, so publishing them adds no code.
+`production.py` and `deploy.py` (`BROKER_APP_INPUTS`) never use the host lane, even when installed: they are released
+by installing them and then finishing, as build_deploy (12-25). For an administrator or the local operator, finish
+accepts broker code outside the host lane once the installed broker carries exactly its bytes (`_installed_differs`,
+the check host_source_only uses); otherwise it refuses with "Broker code is not installed" and names the first file
+that differs. The same check covers such files beside host-lane files.
 
 Preflight also reports `checkout_drift` (digest, total, paths) when the checkout
 differs from the deployed release on its own; that digest is the

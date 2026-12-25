@@ -16347,10 +16347,20 @@ class Broker:
         leaked=sorted((path,found)for path in all_changed if path in files for found in [release.credential_finding(files[path][1])]if found)
         # Broker code the installer runs; docs beside it need no install.
         broker_code=[p for p in broker_paths if p.endswith(".py") or p.rsplit("/",1)[-1] in ("scheduler-defaults.json","ui-test.Dockerfile","compiler.Dockerfile")]
-        if not host_only and not host_split and broker_code and not all(self.in_host_scope(p) for p in current_changed):
+        # Broker code this release would commit outside the host lane. For an administrator or local operator it goes out
+        # in the task's own lane when the installed broker already carries exactly its bytes (12-25: production.py and
+        # deploy.py are BROKER_APP_INPUTS, never host-lane, so a refusal that ignored the installed bytes looped forever).
+        unlaned=[p for p in broker_code if not host_split or not self.in_host_scope(p)]
+        installed_ok=False;differs=None
+        if (not host_only and unlaned and (host_split or not all(self.in_host_scope(p) for p in current_changed))
+                and self.administrator(trusted)):
+            try:differs=self._installed_differs([p.removeprefix("v3/build-service/") for p in unlaned],files)
+            except PermissionError:differs=unlaned[0].removeprefix("v3/build-service/")
+            installed_ok=differs is None
+        if not host_only and unlaned and not installed_ok and (host_split or not all(self.in_host_scope(p) for p in current_changed)):
             # 12-18: a mixed release committed host.py without installing it, so the running broker never had it.
-            refusal=("Broker code is not installed: this release would commit "+", ".join(p.removeprefix("v3/") for p in broker_code[:5])
-                     +" while the old broker keeps running. "
+            refusal=("Broker code is not installed: this release would commit "+", ".join(p.removeprefix("v3/") for p in unlaned[:5])
+                     +" while the old broker keeps running"+(" (the running broker's build-service/"+differs+" differs)" if differs else "")+". "
                      +("Install this task tree while idle (lifecycle.py install --install-tree <task tree hash>), then finish again; the other files then release in their own lane."
                        if trusted.get("local_caller")else"Request host_admin broker_install with this task_id and the tree_hash that status and preflight return; once it is installed, finish again and the other files release in their own lane."))
         # 12-23: a task mixing broker code and app files held every release and check for ~23 min (gap wait, then a full
@@ -16377,7 +16387,7 @@ class Broker:
             refusal=("Possible credentials in changed files: "+", ".join(f"{p.removeprefix('v3/')} line {line} ({kind})"for p,(line,kind)in leaked[:20])
                      +". Remove them; for a test fixture keep the value but avoid a credential-shaped literal (for example Rust concat!). Key prefixes (sk-, ghp_, AKIA) count only at the start of a word.")
         return {"operation":operation,"changed_paths":sorted(all_changed),"ui_only":ui_only,"plugin_only":plugin_only,"index_only":False,"host_only":host_only,
-                "refusal":refusal,"broker_install_required":bool(broker_paths)and not host_only and not host_split,"shared_ui_paths":shared_ui,
+                "refusal":refusal,"broker_install_required":bool(broker_paths)and not host_only and not host_split and not installed_ok,"shared_ui_paths":shared_ui,
                 **({"warning":mixed}if mixed else{})}
 
     def _require_expected_plan(self,args,plan):
@@ -16454,19 +16464,26 @@ class Broker:
         # Every changed broker file (listed or admitted by in_host_scope's installed-file rule) must equal the installed bytes.
         selected=sorted({p.removeprefix("v3/build-service/") for p in changed if p.startswith("v3/build-service/")
                          and "/" not in p.removeprefix("v3/build-service/") and not p.endswith(".md")}|{"host.py"})
-        for name in selected:
+        return self._installed_differs(selected,files) is None
+
+    def _installed_differs(self,names,files):
+        """The first of these top-level broker file names whose bytes in files (release.entries of the candidate) the
+        protected installed broker does not carry, or None when it carries them all. A file never installed differs; an
+        installed file that is a link, not root's, writable by others or hard-linked raises PermissionError. Shared by
+        host_source_only and the release plan's install refusals (12-25), so both judge "installed" the same way."""
+        for name in names:
             path=Path(CONFIG["service_dir"])/("bootstrap.py"if name=="install.py"else name)
             # A module never installed yet is not "already installed": take the full path.
             try:fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
-            except FileNotFoundError:return False
+            except FileNotFoundError:return name
             try:
                 meta=os.fstat(fd)
                 if not stat.S_ISREG(meta.st_mode)or meta.st_uid!=0 or meta.st_mode&0o022 or meta.st_nlink!=1:raise PermissionError("Protected installed broker code required")
                 with os.fdopen(fd,"rb",closefd=False)as stream:installed=stream.read(SOURCE_TEXT_LIMIT+1)
                 candidate=files.get("v3/build-service/"+name)
-                if candidate is None or (candidate[1]!=installed and not self._stacked_carries(name,candidate[1],installed)):return False
+                if candidate is None or (candidate[1]!=installed and not self._stacked_carries(name,candidate[1],installed)):return name
             finally:os.close(fd)
-        return True
+        return None
 
     @staticmethod
     def _stacked_carries(name,candidate,installed):
