@@ -4,20 +4,32 @@ version = "0.1.0"
 edition = "2021"
 
 # What an outside agent does with this app's agent: its asks, followed from their admission to
-# their answer. The chat code admits the messages, through `ChatPort`.
+# their answer, and the addresses it uses. The chat code admits the messages, through `ChatPort`.
 [dependencies]
 anyhow = "1"
 axum = "0.8"
+base64 = "=0.22.1"
+chrono = "0.4"
+futures-util = "0.3"
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
-tokio = { version = "1", features = ["macros", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tracing = "0.1"
+webagent-access = { path = "../../access" }
+webagent-access-host-storage = { path = "../../access/host-storage" }
+webagent-accounts-host = { path = "../../accounts/host" }
+webagent-app-access = { path = "../../access/app" }
 webagent-app-state = { path = "../../../app-state" }
 webagent-engine = { path = "../../engine", default-features = false }
+webagent-files = { path = "../../files" }
+webagent-files-host-storage = { path = "../../files/host-storage" }
 webagent-host-core = { path = "../../../host-core" }
+webagent-issue-reporting = { path = "../../issue_reporting" }
 webagent-outside-agents = { path = ".." }
+webagent-outside-agents-host = { path = "../host" }
 webagent-outside-agents-host-storage = { path = "../host-storage" }
 webagent-person-requests = { path = "../../chat/person_requests" }
+webagent-push = { path = "../../notifications/push" }
 webagent-storage = { path = "../../storage" }
 
 [dev-dependencies]

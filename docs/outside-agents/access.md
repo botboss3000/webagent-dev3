@@ -246,7 +246,7 @@ Several connections of one client are allowed: two computers with Claude Code sh
 
 ## 5. The check on every request
 
-`outside::bearer` is a middleware of the new host crate, modelled on `message_api_auth` (`src/api/auth.rs:29-83`), placed on `/a/...` only. It calls one function:
+Built with P2 as `caller(app, origin, parts, agent, way)` (`crates/modules/outside_agents/protocols/src/caller.rs`; other places call it `outside::bearer`). Each protocol's handler calls it before it reads the body and writes the refusal in its own form. The `Origin` check of `protocols.md` section 2 is in it too. It calls one function:
 
 `check(app, token_digest, agent, way) -> Standing`, in this order:
 1. Token row: kind `access`, not expired. Connection: not ended, not expired, same agent **and** way as the address (audience).
@@ -259,15 +259,17 @@ Several connections of one client are allowed: two computers with Claude Code sh
    `live_access.capability_level.outside_access` has this way on.
 6. Caps (section 9). `admit_call` is separate and is called only for work that starts.
 
-Then it sets `app.store = for_user`, `app.identity`, calls `note_account`, and inserts the `Identity` and `Extension<Connection>`. After a successful change it calls
-`webagent_engine::wake::notify(&app.control_dir)`, as root `src/wake.rs:5` does.
+Then it gives the handler the app with `store = for_user` and `identity` set, and the connection, and calls `note_account`. After work started or ended the handler calls `wake`
+(`webagent_engine::wake::notify(&app.control_dir)`, as root `src/wake.rs:5` does).
 
 | Result | Answer |
 | --- | --- |
 | no, unknown, expired or ended token | 401 + `WWW-Authenticate` (with `error="invalid_token"` when one was sent) |
 | token of another agent or way | 401, the same |
-| `Paused` | **403** `{"error":"Outside access to this agent is switched off for you. Ask the agent's owner."}`, no `WWW-Authenticate`, so a client does not loop through sign-in |
-| cap reached | 429 with `Retry-After` |
+| app-wide switch off, no public address (`V3_PUBLIC_ORIGIN`), impossible agent id | 404, with or without a token |
+| `Origin` present and not `https://` | 403 |
+| `Paused` by the level or the person's access | **403** "Outside access to this agent is switched off for you. Ask the agent's owner.", no `WWW-Authenticate`, so a client does not loop through sign-in |
+| cap reached | 429 with `Retry-After`. Requests without a valid token count per caller address (`request_limits::outside_refused`), because hosted assistants share their addresses |
 
 Two callers without an HTTP request use `still_open(app, connection_id) -> Standing` (steps 1 without a token, 2-5):
 the **run's dispatch before each tool call and model call** (through `outside_allowed`, `direct-tools.md` 6.2), and **every open stream every 3 seconds**.
@@ -393,7 +395,7 @@ A call already running at that moment finishes, which is how access changes work
 | Calls that start work (a message, a direct tool call) | `calls_per_minute` | connection. `admit_call(app, connection) -> Result<(), wait>` is called by the protocols part, which words the refusal |
 | Any request with a valid token | `requests_per_minute` | connection |
 | Open streams | 32, existing `stream_slot` (`request_limits.rs:292`) | person |
-| `/oauth/*`, `/.well-known/*` | existing per-address `api` cap | address: `per_address` (`request_limits.rs:179`) tests a small path list instead of `/api/` |
+| `/oauth/*`, `/.well-known/*`, the public A2A card | existing per-address `api` cap | address: `per_address` (`request_limits.rs:179`) tests a small path list instead of `/api/` |
 | `/a/*` without a valid token | the same cap, counted only on failure | address, because hosted assistants share addresses |
 | Client document fetches and registrations | `setups_per_minute`, all callers together | app, `hit_shared` |
 | Outside guests | own daily cap per agent | section 7 |

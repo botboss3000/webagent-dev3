@@ -1,17 +1,35 @@
 //! Outside agents use this app's agent (docs/outside-agents/protocols.md). So far this is the
-//! shared core of an ask: one message an outside agent sends to the agent, followed until its
-//! answer. It has no route yet.
+//! shared core of an ask (one message an outside agent sends to the agent, followed until its
+//! answer), the check every request passes first, and the MCP and A2A addresses that ask.
+mod a2a;
+mod a2a_card;
+mod a2a_stream;
+mod a2a_task;
+mod a2a_wire;
 mod asks;
+mod caller;
+mod mcp;
 mod store;
 
+pub use a2a::a2a_router;
 pub use asks::{ask, cancel, read, Ask, Asked, Message};
 pub use store::{schema, State};
 
+use axum::Router;
 use std::future::Future;
 use std::time::Duration;
 use webagent_app_state::App;
 use webagent_host_core::ApiError;
 use webagent_outside_agents::Connection;
+
+/// The addresses of outside agents, outside every sign-in of the app: each request brings its own
+/// token. `origin` gives this installation's public address; without one all of them are off.
+pub fn router<P: ChatPort + 'static>(
+    chats: &'static P,
+    origin: fn() -> Option<String>,
+) -> Router<App> {
+    mcp::router(chats, origin)
+}
 
 /// How long to wait before the tables are tried again.
 const RETRY: Duration = Duration::from_secs(60);
@@ -39,6 +57,13 @@ pub trait ChatPort: Sync {
         chat: &str,
         message: OutsideMessage<'_>,
     ) -> impl Future<Output = Result<Admitted, ApiError>> + Send;
+    /// Store `file` in `chat` through the ordinary upload, for the next message there; its id.
+    fn store_file(
+        &self,
+        app: &App,
+        chat: &str,
+        file: &OutsideFile,
+    ) -> impl Future<Output = Result<String, ApiError>> + Send;
     /// The run of ask `ask_id`, when `chat` admitted it.
     fn admitted(
         &self,
@@ -60,6 +85,16 @@ pub trait ChatPort: Sync {
 pub struct OutsideMessage<'a> {
     pub ask_id: &'a str,
     pub text: &'a str,
+    /// Ids of the files stored for it.
+    pub files: &'a [String],
+}
+
+/// A file that came with a message.
+pub struct OutsideFile {
+    pub name: String,
+    pub media_type: String,
+    /// The bytes as Base64, the form the upload takes.
+    pub data: String,
 }
 
 /// What the admission did with a message.

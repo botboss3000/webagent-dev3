@@ -188,6 +188,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         false,
     ),
     (
+        "crates/modules/outside_agents/protocols/src/a2a.rs",
+        "pub fn a2a_router",
+        Some(""),
+        false,
+    ),
+    (
         "crates/modules/outside_agents/host/src/routes.rs",
         "pub fn public_router()",
         Some(""),
@@ -202,6 +208,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
     (
         "crates/modules/outside_agents/host/src/handover.rs",
         "pub(crate) fn router()",
+        Some(""),
+        false,
+    ),
+    (
+        "crates/modules/outside_agents/protocols/src/mcp/mod.rs",
+        "pub(crate) fn router",
         Some(""),
         false,
     ),

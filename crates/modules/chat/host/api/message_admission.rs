@@ -265,9 +265,14 @@ pub(super) async fn send_message_from(
                 "Agent access unavailable".into(),
             ));
         }
-        // Messages held back here are the person's; an outside agent never sets them going.
-        if outside.is_some() && crate::followup_queue::holds_messages(&app, &id).await? {
-            return busy();
+        if let Some(connection) = outside {
+            if let Some(refused) = outside_port::refused(&app, connection, &id).await? {
+                return Ok((StatusCode::ACCEPTED, Json(refused)));
+            }
+            // Messages held back here are the person's; an outside agent never sets them going.
+            if crate::followup_queue::holds_messages(&app, &id).await? {
+                return busy();
+            }
         }
         supersede_stopped_runs(&app, &id, request_id).await?;
     }

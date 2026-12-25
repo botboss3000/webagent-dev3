@@ -122,3 +122,67 @@ async fn asks_go_with_the_last_connection_of_their_line() {
         assert_eq!(find(pool, "line", "a").await.unwrap().is_some(), left);
     }
 }
+
+#[tokio::test]
+async fn a_list_holds_one_line_newest_first_and_continues_where_it_ended() {
+    let (_root, store) = tables().await;
+    let pool = &store.app_pool;
+    for (id, at, state) in [
+        ("a", 1, State::Completed),
+        ("b", 3, State::Submitted),
+        ("c", 3, State::Completed),
+        ("d", 2, State::Failed),
+    ] {
+        let row = Row {
+            state,
+            state_at: at,
+            ..row(id, Some(if id == "a" { "s" } else { "t" }))
+        };
+        insert(pool, LINE, None, &row).await.unwrap();
+    }
+    insert(pool, ("other", "admin"), None, &row("foreign", Some("s")))
+        .await
+        .unwrap();
+    let all = Listing {
+        chat: None,
+        state: None,
+        since: None,
+        limit: 50,
+    };
+    let ids = |rows: Vec<Row>| rows.into_iter().map(|row| row.id).collect::<Vec<_>>();
+    let first = page(pool, "line", &all, None, 2).await.unwrap();
+    assert_eq!(ids(first), ["b", "c"]);
+    let after = (3, "c".to_owned());
+    let rest = page(pool, "line", &all, Some(&after), 9).await.unwrap();
+    assert_eq!(ids(rest), ["d", "a"]);
+    assert_eq!(count(pool, "line", &all).await.unwrap(), 4);
+    assert_eq!(ids(live(pool, "line", 9).await.unwrap()), ["b"]);
+    for (listing, expected) in [
+        (
+            Listing {
+                chat: Some("s"),
+                ..all
+            },
+            vec!["a"],
+        ),
+        (
+            Listing {
+                since: Some(3),
+                ..all
+            },
+            vec!["b", "c"],
+        ),
+        (
+            Listing {
+                state: Some(State::Completed),
+                ..all
+            },
+            vec!["c", "a"],
+        ),
+    ] {
+        let found = page(pool, "line", &listing, None, 9).await.unwrap();
+        assert_eq!(ids(found), expected);
+        let counted = count(pool, "line", &listing).await.unwrap();
+        assert_eq!(usize::try_from(counted).unwrap(), expected.len());
+    }
+}

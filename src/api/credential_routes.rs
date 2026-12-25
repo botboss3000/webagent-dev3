@@ -565,6 +565,8 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/"),
     public("/health/live"),
     public("/health/ready"),
+    // Outside agents: each request brings the token of its connection, checked in the handler.
+    public("/a/{agent}/mcp"),
     // Outside agents' apps introduce themselves and prove a code or token they hold.
     public("/.well-known/oauth-protected-resource/{*path}"),
     public("/.well-known/oauth-authorization-server"),
@@ -576,6 +578,9 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/oauth/register"),
     public("/oauth/token"),
     public("/oauth/revoke"),
+    // An agent over A2A: its card is for everyone, its address takes an outside agent's token.
+    public("/a/{agent}/a2a"),
+    public("/a/{agent}/a2a/.well-known/agent-card.json"),
     // The page where a person allows an outside agent, and what it shows.
     public("/oauth/authorize"),
     public("/api/v3/oauth/consent/preview"),

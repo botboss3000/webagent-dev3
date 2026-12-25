@@ -371,6 +371,7 @@ async fn an_ask_that_is_not_taken_leaves_nothing_behind() {
     let message = OutsideMessage {
         ask_id: "direct",
         text: "Hello",
+        files: &[],
     };
     let sent = Chats.send(&app, &from, &quiet, message).await.unwrap();
     assert!(matches!(sent, Admitted::AgentOff));
@@ -414,6 +415,42 @@ async fn a_stopped_outside_agent_asks_nothing_until_the_person_lets_it_continue(
         .unwrap();
     let next = asked(&app, &from, "Go on", Some(&chat)).await;
     assert_eq!(next.state, At::Submitted);
+}
+
+/// Work of the person's own that is paused in the chat goes on later; no ask ends it.
+#[tokio::test]
+async fn an_ask_never_ends_paused_work_of_the_person() {
+    let (_root, app, from) = asking(Way::A2a).await;
+    let first = asked(&app, &from, "Hello", None).await;
+    let chat = first.chat.clone().unwrap();
+    // Its own stopped work is replaced.
+    let id = run_of(&app, &first).await;
+    let mut stopped = app.run(&id).await.unwrap();
+    stopped["status"] = json!("stopped");
+    app.save(&mut stopped).await.unwrap();
+    let second = asked(&app, &from, "Hello again", Some(&chat)).await;
+    assert_eq!(app.run(&id).await.unwrap()["status"], "cancelled");
+    cancel(&app, &Chats, &from, &second.id).await.unwrap();
+
+    let own = uuid();
+    let mut run = json!({"id":own,"session_id":chat,"status":"paused","limit_wait":{"until":1},
+        "agent_id":"shared_default","requester_user_id":from.user_id,"input":[]});
+    app.save(&mut run).await.unwrap();
+    let still_paused = || async {
+        let run = app.run(&own).await.unwrap();
+        run["status"] == "paused" && run["limit_wait"]["until"] == 1
+    };
+    let answer = put(&app, &from, "Go on", Some(&chat)).await;
+    assert!(matches!(answer, Asked::Busy(None)), "{answer:?}");
+    assert!(still_paused().await);
+
+    let session = app.store.get(&key("session", &chat)).await.unwrap();
+    crate::api::session_stop::stop_client(&app, &chat, &session.unwrap())
+        .await
+        .unwrap();
+    let answer = put(&app, &from, "Go on", Some(&chat)).await;
+    assert!(matches!(answer, Asked::Held(_)), "{answer:?}");
+    assert!(still_paused().await);
 }
 
 #[tokio::test]

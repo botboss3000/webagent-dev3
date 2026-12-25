@@ -21,7 +21,7 @@ pub enum State {
 }
 
 impl State {
-    const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Submitted,
         Self::Working,
         Self::Waiting,
@@ -197,6 +197,71 @@ pub(crate) async fn live_in(pool: &SqlitePool, line: &str, chat: &str) -> Result
     )
     .bind(chat)
     .bind(line)
+    .fetch_all(pool)
+    .await?;
+    rows.iter().map(row_of).collect()
+}
+
+/// Which asks of a line a list shows.
+#[derive(Clone, Copy)]
+pub(crate) struct Listing<'a> {
+    pub chat: Option<&'a str>,
+    pub state: Option<State>,
+    /// Changed at this time or later.
+    pub since: Option<i64>,
+    /// Rows of one page.
+    pub limit: i64,
+}
+
+/// The conditions of a [`Listing`]; bound in this order.
+const LISTED: &str = "line_id=?1 AND (?2 IS NULL OR session_id=?2) \
+     AND (?3 IS NULL OR state=?3) AND (?4 IS NULL OR state_at>=?4)";
+
+/// Up to `limit` asks of `line`, the last changed first, that stand behind `after`.
+pub(crate) async fn page(
+    pool: &SqlitePool,
+    line: &str,
+    listing: &Listing<'_>,
+    after: Option<&(i64, String)>,
+    limit: i64,
+) -> Result<Vec<Row>> {
+    let rows = sqlx::query(&format!(
+        "SELECT * FROM outside_ask WHERE {LISTED} \
+         AND (?5 IS NULL OR state_at<?5 OR (state_at=?5 AND id>?6)) \
+         ORDER BY state_at DESC,id LIMIT ?7"
+    ))
+    .bind(line)
+    .bind(listing.chat)
+    .bind(listing.state.map(State::as_str))
+    .bind(listing.since)
+    .bind(after.map(|after| after.0))
+    .bind(after.map(|after| after.1.as_str()))
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    rows.iter().map(row_of).collect()
+}
+
+pub(crate) async fn count(pool: &SqlitePool, line: &str, listing: &Listing<'_>) -> Result<i64> {
+    Ok(
+        sqlx::query_scalar(&format!("SELECT COUNT(*) FROM outside_ask WHERE {LISTED}"))
+            .bind(line)
+            .bind(listing.chat)
+            .bind(listing.state.map(State::as_str))
+            .bind(listing.since)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// The newest `limit` asks of `line` that were live when last looked at.
+pub(crate) async fn live(pool: &SqlitePool, line: &str, limit: i64) -> Result<Vec<Row>> {
+    let rows = sqlx::query(
+        "SELECT * FROM outside_ask WHERE line_id=? AND state IN ('submitted','working','waiting') \
+         ORDER BY state_at DESC,id LIMIT ?",
+    )
+    .bind(line)
+    .bind(limit)
     .fetch_all(pool)
     .await?;
     rows.iter().map(row_of).collect()

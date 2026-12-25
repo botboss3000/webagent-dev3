@@ -1,0 +1,261 @@
+//! The two generations of MCP on one address, both without a session
+//! (docs/outside-agents/protocols.md, section 3): which one a request speaks, what is wrong with
+//! it, and how an answer is written for it.
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use serde_json::{json, Value};
+
+/// The revision of the current form.
+pub(super) const CURRENT: &str = "2026-07-28";
+/// The revisions that begin with `initialize`, newest first.
+pub(super) const OLDER: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+
+pub(super) const PARSE: i64 = -32700;
+pub(super) const INVALID_REQUEST: i64 = -32600;
+pub(super) const NO_METHOD: i64 = -32601;
+pub(super) const INVALID_PARAMS: i64 = -32602;
+pub(super) const INTERNAL: i64 = -32603;
+const HEADER_MISMATCH: i64 = -32020;
+const VERSION: i64 = -32022;
+
+/// How long a client may keep the tool list and the description of this server.
+const KEEP_MS: u64 = 300_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Form {
+    /// Every request says its version itself, in `_meta` and in headers.
+    Current,
+    /// The client began with `initialize`; nothing of that is remembered.
+    Older,
+}
+
+/// One request that wants an answer.
+#[derive(Debug)]
+pub(super) struct Call {
+    pub form: Form,
+    pub id: Value,
+    pub method: String,
+    pub params: Value,
+}
+
+/// A request that is refused as a message, before or instead of doing anything.
+#[derive(Debug)]
+pub(super) struct Fault {
+    /// Left out when the request had none that can be read.
+    pub id: Option<Value>,
+    pub status: StatusCode,
+    pub code: i64,
+    pub text: String,
+    pub data: Option<Value>,
+}
+
+impl Fault {
+    pub fn new(id: Option<Value>, code: i64, text: impl Into<String>) -> Self {
+        Self {
+            id,
+            status: StatusCode::BAD_REQUEST,
+            code,
+            text: text.into(),
+            data: None,
+        }
+    }
+}
+
+impl IntoResponse for Fault {
+    fn into_response(self) -> Response {
+        let body = error(self.id.as_ref(), self.code, &self.text, self.data);
+        (self.status, Json(body)).into_response()
+    }
+}
+
+/// The body of an error answer.
+pub(super) fn error(id: Option<&Value>, code: i64, text: &str, data: Option<Value>) -> Value {
+    let mut body = json!({"jsonrpc":"2.0","error":{"code":code,"message":text}});
+    if let Some(id) = id {
+        body["id"] = id.clone();
+    }
+    if let Some(data) = data {
+        body["error"]["data"] = data;
+    }
+    body
+}
+
+pub(super) fn server_info() -> Value {
+    json!({"name":"WebAgent","version":env!("CARGO_PKG_VERSION")})
+}
+
+/// Read one message; `None` for a notification, which wants no answer.
+pub(super) fn read(headers: &HeaderMap, body: &[u8]) -> Result<Option<Call>, Fault> {
+    let body: Value = serde_json::from_slice(body)
+        .map_err(|_| Fault::new(None, PARSE, "The body is not JSON"))?;
+    let id = body.get("id").filter(|id| id.is_string() || is_whole(id));
+    let method = body["method"].as_str();
+    let params = body.get("params").cloned().unwrap_or_else(|| json!({}));
+    let (Some(method), "2.0", true, true) = (
+        method,
+        body["jsonrpc"].as_str().unwrap_or_default(),
+        params.is_object(),
+        id.is_some() || body.get("id").is_none(),
+    ) else {
+        return Err(Fault::new(
+            id.cloned(),
+            INVALID_REQUEST,
+            "The body must be one JSON-RPC 2.0 request or notification",
+        ));
+    };
+    let form = form(headers, method, &params).map_err(|requested| unsupported(id, &requested))?;
+    let Some(id) = id else { return Ok(None) };
+    if form == Form::Current {
+        check_current(headers, id, method, &params)?;
+    }
+    Ok(Some(Call {
+        form,
+        id: id.clone(),
+        method: method.to_owned(),
+        params,
+    }))
+}
+
+fn is_whole(id: &Value) -> bool {
+    id.is_i64() || id.is_u64()
+}
+
+/// The text of header `name`; one that is not text matches nothing.
+fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get(name)
+        .map(|value| value.to_str().unwrap_or_default())
+}
+
+fn meta<'a>(params: &'a Value, name: &str) -> &'a Value {
+    &params["_meta"][format!("io.modelcontextprotocol/{name}")]
+}
+
+/// The generation the request speaks, or the version nobody here speaks.
+fn form(headers: &HeaderMap, method: &str, params: &Value) -> Result<Form, String> {
+    let version = header(headers, "mcp-protocol-version");
+    if !meta(params, "protocolVersion").is_null() || version == Some(CURRENT) {
+        return Ok(Form::Current);
+    }
+    match version {
+        Some(version) if method != "initialize" && !OLDER.contains(&version) => {
+            Err(version.to_owned())
+        }
+        _ => Ok(Form::Older),
+    }
+}
+
+fn unsupported(id: Option<&Value>, requested: &str) -> Fault {
+    Fault {
+        data: Some(json!({"supported":[CURRENT],"requested":requested})),
+        ..Fault::new(id.cloned(), VERSION, "Unsupported protocol version")
+    }
+}
+
+/// What the current form asks of every request: its version and abilities in `_meta`, and
+/// headers that say the same as the body, because others on the way read only those.
+fn check_current(
+    headers: &HeaderMap,
+    id: &Value,
+    method: &str,
+    params: &Value,
+) -> Result<(), Fault> {
+    let fault = |code, text: &str| Fault::new(Some(id.clone()), code, text);
+    let version = meta(params, "protocolVersion").as_str();
+    let Some(version) = version.filter(|_| meta(params, "clientCapabilities").is_object()) else {
+        return Err(fault(
+            INVALID_PARAMS,
+            "_meta must hold io.modelcontextprotocol/protocolVersion and \
+             io.modelcontextprotocol/clientCapabilities",
+        ));
+    };
+    if header(headers, "mcp-protocol-version") != Some(version) {
+        return Err(fault(
+            HEADER_MISMATCH,
+            "Header mismatch: MCP-Protocol-Version is missing or differs from the body",
+        ));
+    }
+    if header(headers, "mcp-method") != Some(method) {
+        return Err(fault(
+            HEADER_MISMATCH,
+            "Header mismatch: Mcp-Method is missing or differs from the body",
+        ));
+    }
+    if method == "tools/call" {
+        let sent = header(headers, "mcp-name").and_then(decoded);
+        if sent.is_none() || sent.as_deref() != params["name"].as_str() {
+            return Err(fault(
+                HEADER_MISMATCH,
+                "Header mismatch: Mcp-Name is missing or differs from the body",
+            ));
+        }
+    }
+    if version != CURRENT {
+        return Err(unsupported(Some(id), version));
+    }
+    Ok(())
+}
+
+/// A header value that may be written as `=?base64?...?=`.
+fn decoded(value: &str) -> Option<String> {
+    let coded = value
+        .strip_prefix("=?base64?")
+        .and_then(|rest| rest.strip_suffix("?="));
+    match coded {
+        Some(coded) => String::from_utf8(STANDARD.decode(coded).ok()?).ok(),
+        None => Some(value.to_owned()),
+    }
+}
+
+impl Call {
+    /// The answer `result`, with what this form adds to every one.
+    pub fn result(&self, mut result: Value) -> Response {
+        if self.form == Form::Current {
+            result["resultType"] = json!("complete");
+            result["_meta"] = json!({"io.modelcontextprotocol/serverInfo":server_info()});
+        }
+        Json(json!({"jsonrpc":"2.0","id":self.id,"result":result})).into_response()
+    }
+
+    /// The same for an answer the client may keep for itself a while.
+    pub fn lasting(&self, mut result: Value) -> Response {
+        if self.form == Form::Current {
+            result["ttlMs"] = json!(KEEP_MS);
+            result["cacheScope"] = json!("private");
+        }
+        self.result(result)
+    }
+
+    pub fn unknown_method(&self) -> Response {
+        let text = match (self.form, self.method.as_str()) {
+            (Form::Current, "initialize") => format!(
+                "Method not found: version {CURRENT} has no initialize. \
+                 It is served for the versions {}.",
+                OLDER.join(", ")
+            ),
+            _ => "Method not found".to_owned(),
+        };
+        let fault = Fault::new(Some(self.id.clone()), NO_METHOD, text);
+        let status = match self.form {
+            Form::Current => StatusCode::NOT_FOUND,
+            Form::Older => StatusCode::OK,
+        };
+        Fault { status, ..fault }.into_response()
+    }
+
+    /// A call whose parameters fit nothing here.
+    pub fn invalid(&self, text: &str) -> Response {
+        let fault = Fault::new(Some(self.id.clone()), INVALID_PARAMS, text);
+        Fault {
+            status: StatusCode::OK,
+            ..fault
+        }
+        .into_response()
+    }
+}
+
+#[cfg(test)]
+#[path = "wire_tests.rs"]
+mod tests;

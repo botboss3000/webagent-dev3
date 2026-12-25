@@ -5,7 +5,7 @@ summary: Outside agents use a WebAgent agent over MCP and A2A - overview, decisi
 
 # Build plan: outside agents use a WebAgent agent (MCP and A2A)
 
-Approved by the user on 2026-12-24 for building in small releases. **Nothing can be used yet.** Each release marks its row in section 6 when it is done, and the
+Approved by the user on 2026-12-24 for building in small releases. **The switch for the whole app is off, so nothing can be used yet.** Each release marks its row in section 6 when it is done, and the
 last one changes this document's status. Statements about the app were checked by reading source at `9deb54c68` and `30a753214`, not by running it.
 
 | Document | Holds |
@@ -160,7 +160,7 @@ All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. One existin
 | Address | For | Release |
 | --- | --- | --- |
 | `/a/{agent}/mcp`, `/a/{agent}/mcp-tools`, `/a/{agent}/a2a` | a connection of that agent and way | P2, P3, P5 |
-| `/a/{agent}/a2a/.well-known/agent-card.json` | public only when visitors may use A2A there; otherwise after sign-in | P5 |
+| `/a/{agent}/a2a/.well-known/agent-card.json` | public; the agent's name and description are in it only when visitors may use A2A there, otherwise after sign-in | P5 |
 | `/.well-known/oauth-protected-resource/{path}`, `/.well-known/oauth-authorization-server`, `/oauth/{token,revoke,register}` | anyone | A4 |
 | `/oauth/authorize`, `/api/v3/oauth/consent/{preview,approve,visitor}` | the person's browser | A5, A6 |
 | `/api/v3/outside-connections` (own list, cancel) | the person's sign-in | A7 |
@@ -287,10 +287,10 @@ No release waits for a live test, and none needs an idle app or a place ahead of
 | **H5b** ✅ done | Typed messages to the outside agent; Stop for the whole client and "Let NAME continue"; `stop_connection_runs` | `CHAT/api/message_admission.rs`, `session_stop.rs`, composer, `crates/app-runs` | delivered once; the Stop row of section 5; the person's own runs go on | "Not read yet" turns to read | A3, H1, H5a | plain |
 | **R5** | Direct calls: start, repeat, bursts, limits, waiting, parts, tool list; full text from `load_skill`; a direct call counts as use of a guest's chat | new `/run` crate; `skills_adapter.rs`; `src/api/accounts/guest_retention.rs` | rest of `direct-tools.md` 13; cancel during a write, and just after the result was saved; a guest with daily direct calls for 31 days keeps chat and guest; time per call recorded | tests pass; no route calls it | R1, R3, R4 | `direct-tools.md` 12: nothing runs, a call shows as "not run" |
 | **P1** ✅ done | Asks: crate, `outside_ask`, `ChatPort` | new `/protocols` crate, `CHAT/api/outside_port.rs`, `send_message` | "stop" is asked, busy refused, repeat gives one run; an agent with only one way on still answers asks of that way; connection ended in the middle of an ask stops it | a test ask runs and is read back | R3 | plain; running asks finish as ordinary runs |
-| **P2** | `/a/{agent}/mcp`, text form | `/protocols` | `protocols.md` 2-4, 9, 11 | Inspector and Claude Code get an answer on dev | A5, P1, H5b | plain |
+| **P2** ✅ done | `/a/{agent}/mcp`, text form | `/protocols` | `protocols.md` 2-4, 9, 11 | Inspector and Claude Code get an answer on dev | A5, P1, H5b | plain |
 | **P3** | `/a/{agent}/mcp-tools` | `/protocols` | `protocols.md` 5, per level | Claude Code loads a guide and runs a reading tool | A5, R5, H5b | plain |
 | **P4** | Waiting for the person over MCP: text, URL elicitation, tasks | `/protocols`, `outside_task`; tools refuse `/handover` | all capability combinations, visitor and account; a `decline` leaves the request open | an approval and a credential request finished by the person, as visitor and as account, at phone and desktop width; the caller gets the result | A6, H4, P2, P3 | plain; ids stay readable later |
-| **P5** | A2A: card, tasks, streaming, files | `/protocols` | `protocols.md` 7 | `a2a-sdk` script and required compatibility rows pass | A6, P1, H5b | plain |
+| **P5** ✅ done | A2A: card, tasks, streaming, files | `/protocols` | `protocols.md` 7 | `a2a-sdk` script and required compatibility rows pass | A6, P1, H5b | plain |
 | **P6** | A2A waiting for the person | `/protocols` | 7.4 there; renewed links; a link opened and its page lost: a new one after 5 minutes | the same approval through `a2a-sdk` | H4, P5 | plain |
 | **P7** | A2A call-backs | `/protocols` | sections 8 and 12 there | the test receiver gets the final answer; without the code, nothing | P5 | plain; waiting deliveries go out later |
 | **A7** ✅ done | The person's list and cancel on the Account page; the work of every ended connection is stopped; restore step | `/host` (`connections.rs`, `service.rs`), `person_requests/src/requests.rs`, `web/pages/account/connected-agents.js`, `docs/restore-development.md` | cancel stops that connection's run and not the person's own | done at both widths | H3, H5b (R5's calls stop as runs) | plain |

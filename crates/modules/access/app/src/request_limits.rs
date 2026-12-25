@@ -65,14 +65,20 @@ fn too_many(retry_after: u64, what: &str) -> Response {
     response
 }
 
-/// Count one event; the 429 to return when its per-minute cap is already used.
-async fn count(app: &App, key: String, cap: u32, what: &str) -> Option<Response> {
+/// Count one event; the seconds to wait when its per-minute cap is already used.
+async fn over_cap(app: &App, key: String, cap: u32) -> Option<u64> {
     let at = now();
     if app.login_attempts.hit(key.clone(), cap, 60, at).await {
         return None;
     }
     let wait = app.login_attempts.retry_after(&key, cap, at).await.max(1);
     webagent_notifications_host_storage::alert(&app.store.app_pool, "rate_limited");
+    Some(wait)
+}
+
+/// Count one event; the 429 to return when its per-minute cap is already used.
+async fn count(app: &App, key: String, cap: u32, what: &str) -> Option<Response> {
+    let wait = over_cap(app, key, cap).await?;
     Some(too_many(wait, what))
 }
 
@@ -176,12 +182,13 @@ pub fn client_from(
         .filter(|ip| !ip.is_unspecified())
 }
 
-/// Whether requests to `path` count against their address: the API, and the sign-in of outside
-/// agents' apps, which also works without an account.
+/// Whether requests to `path` count against their address: the API, and what works without an
+/// account: the sign-in of outside agents' apps and the public card of an agent.
 pub fn counted_by_address(path: &str) -> bool {
     ["/api/", "/oauth/", "/.well-known/"]
         .iter()
         .any(|start| path.starts_with(start))
+        || (path.starts_with("/a/") && path.ends_with("/.well-known/agent-card.json"))
 }
 
 /// Every counted request from an address a trusted front names, and its pairing attempts.
@@ -215,6 +222,16 @@ pub async fn per_address(State(app): State<App>, request: Request, next: Next) -
         }
     }
     next.run(request).await
+}
+
+/// Count one request to an outside agent's address (`/a/`) that brought no valid token; the
+/// seconds to wait once the address used its cap. Only these count there, because hosted
+/// assistants share their addresses, and apart from the address's other requests.
+pub async fn outside_refused(app: &App, client: Option<std::net::IpAddr>) -> Option<u64> {
+    let group = webagent_accounts::client_group(client?);
+    let (limits, _) = current(app);
+    let cap = limits.per_address_per_minute.api;
+    over_cap(app, format!("address:outside:{group}"), cap).await
 }
 
 /// Wrong pairing codes are capped per client address, and all clients together get ten

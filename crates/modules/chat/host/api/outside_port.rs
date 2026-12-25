@@ -3,14 +3,14 @@
 use super::chat::{admission_error, command, PreparedMessage};
 use super::chat_sessions::{finish_session_creation, prepare_session_id};
 use super::message_admission::{explain_blocked, send_message_from};
-use super::{conflict, json, key, ApiError, App, Json, Path, State, Value};
+use super::{conflict, json, key, upload, ApiError, App, Json, Path, State, Value};
 use crate::store::participation::{note_admission_database_error, ParticipationStoreExt};
 use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_chat::session::outside_agent_label;
 use webagent_outside_agents::Connection;
-use webagent_outside_protocols::{Admitted, ChatPort, OutsideMessage};
+use webagent_outside_protocols::{Admitted, ChatPort, OutsideFile, OutsideMessage};
 
 /// Characters of the outside agent's name in a chat title, which holds at most 200 bytes.
 const TITLE_NAME: usize = 40;
@@ -73,11 +73,28 @@ impl ChatPort for Chats {
         message: OutsideMessage<'_>,
     ) -> Result<Admitted, ApiError> {
         let app = crate::shared_chat::scope(app.clone(), chat).await?;
-        let body = json!({"client_message_id":message.ask_id,"text":message.text});
+        let mut body = json!({"client_message_id":message.ask_id,"text":message.text});
+        if !message.files.is_empty() {
+            body["attachment_ids"] = json!(message.files);
+        }
         match send_message_from(app.clone(), chat.to_owned(), body, Some(from)).await {
             Ok((_, Json(result))) => admitted(&result),
             Err(error) => Err(explain_blocked(&app, chat, error).await),
         }
+    }
+
+    async fn store_file(
+        &self,
+        app: &App,
+        chat: &str,
+        file: &OutsideFile,
+    ) -> Result<String, ApiError> {
+        let app = crate::shared_chat::scope(app.clone(), chat).await?;
+        let id = webagent_host_core::uuid();
+        let body = json!({"client_upload_id":id,"name":file.name,"media_type":file.media_type,
+            "data":file.data});
+        upload(State(app), Path(chat.to_owned()), Json(body)).await?;
+        Ok(id)
     }
 
     async fn admitted(
@@ -145,6 +162,39 @@ pub(super) fn busy() -> Value {
     json!({"run_id":null,"busy":true})
 }
 
+/// The admission's answer for an ask of an outside agent that its person stopped.
+fn held(request: String) -> Value {
+    json!({"run_id":null,"held":request})
+}
+
+/// The answer to an ask that may not touch chat `sid`, asked before a new message replaces the
+/// paused and stopped runs there: its person stopped this outside agent, or work of the
+/// person's own is paused in the chat. [`admit`] asks for the stop again.
+pub(super) async fn refused(
+    app: &App,
+    connection: &Connection,
+    sid: &str,
+) -> Result<Option<Value>, ApiError> {
+    let store = &app.store;
+    let request = {
+        let mut open = store.pool.acquire().await.map_err(anyhow::Error::from)?;
+        webagent_outside_agents_host::held(store, &mut open, connection).await?
+    };
+    if let Some(request) = request {
+        return Ok(Some(held(request)));
+    }
+    for view in store.active_runs_for(sid).await? {
+        if view["session_id"] != sid || view["status"] != "paused" {
+            continue;
+        }
+        let run = app.run(view["id"].as_str().unwrap_or_default()).await?;
+        if run["status"] == "paused" && !webagent_engine::runtime::outside::started(&run) {
+            return Ok(Some(busy()));
+        }
+    }
+    Ok(None)
+}
+
 /// Mark a prepared message as an ask of `connection`'s outside agent: on its run, and for the
 /// model, which must not take the words for the person's own.
 pub(super) fn stamp(prepared: &mut PreparedMessage, connection: &Connection) {
@@ -187,7 +237,7 @@ pub(super) async fn admit(
         .map_err(anyhow::Error::from)?;
     // Asked in the transaction that stores the message, so none slips in beside a Stop.
     if let Some(request) = webagent_outside_agents_host::held(store, &mut tx, connection).await? {
-        return Ok(json!({"run_id":null,"held":request}));
+        return Ok(held(request));
     }
     let result = store
         .admit_shared_message_on(&mut tx, docs, sid, kind, message)

@@ -35,6 +35,11 @@ pub(crate) async fn switches(app: &App, way: Way, enabled: bool, level_open: boo
 
 /// A connection that the fixture's administrator allowed, with both switches on.
 pub(crate) async fn connected(app: &App, way: Way) -> Connection {
+    connected_with_token(app, way).await.0
+}
+
+/// The same with the token its client presents.
+pub(crate) async fn connected_with_token(app: &App, way: Way) -> (Connection, String) {
     const VERIFIER: &str = "a-secret-only-the-outside-app-knows-0123456789";
     const BACK: &str = "https://client.example/back";
     let (store, user) = (&app.store, app.store.current_user_id().to_owned());
@@ -82,7 +87,7 @@ pub(crate) async fn connected(app: &App, way: Way) -> Connection {
     };
     let standing = outside_agents::check(store, &tokens.access, AGENT, way, seconds()).await;
     match standing.unwrap() {
-        Some(Standing::Open(connection)) => *connection,
+        Some(Standing::Open(connection)) => (*connection, tokens.access),
         other => panic!("not open: {other:?}"),
     }
 }

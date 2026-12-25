@@ -24,7 +24,7 @@ pub use service::service;
 pub use standing::check;
 pub use store::{end, pass, schema};
 pub use tokens::{exchange, issue_code, refresh, revoke, Exchange, Refresh, Refusal, Tokens};
-pub use visitor::{forget_guest, kept_until};
+pub use visitor::{forget_guest, kept_until, visitors_allowed};
 pub use webagent_outside_agents_host_storage::{carried_on, still_open, Carried};
 
 use webagent_outside_agents_host_storage::{standing, store};

@@ -123,8 +123,6 @@ mod model_catalog;
 mod model_usage;
 #[path = "../../crates/modules/notifications/host/api.rs"]
 pub(crate) mod notifications;
-// Its routes come with the MCP and A2A endpoints (docs/outside-agents.md); only tests ask until then.
-#[cfg_attr(not(test), allow(dead_code))]
 #[path = "../../crates/modules/chat/host/api/outside_port.rs"]
 pub(crate) mod outside_port;
 #[path = "../../crates/modules/chat/host/api/panel_answer.rs"]
@@ -739,6 +737,9 @@ pub(super) fn router(app: App) -> Router {
         .merge(webagent_push::public_router())
         // Sign-in of outside agents' apps (docs/outside-agents.md).
         .merge(webagent_outside_agents_host::public_router())
+        // What outside agents use this app's agents by; every request brings its own token.
+        .merge(webagent_outside_protocols::router(&outside_port::Chats,webagent_push::public_origin))
+        .merge(webagent_outside_protocols::a2a_router(&outside_port::Chats, webagent_push::public_origin))
         .route("/api/v3/harness-bridge/next",post(crate::harness_bridge::next))
         .route("/api/v3/harness-bridge/reply",post(crate::harness_bridge::reply))
         .route("/api/v3/harness-bridge/ack",post(crate::harness_bridge::ack))

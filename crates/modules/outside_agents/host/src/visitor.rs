@@ -79,6 +79,12 @@ pub(crate) fn cookie(headers: &HeaderMap) -> Option<&str> {
         .filter(|secret| secret.len() == 64 && secret.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
+/// Whether somebody without an account may connect to `agent` by `way` now. Whether outside
+/// agents are on in the whole app is asked elsewhere.
+pub async fn visitors_allowed(app: &App, agent: &str, way: Way) -> Result<bool> {
+    Ok(Door::live(app).place(agent, way).await?.is_some())
+}
+
 impl Door<'_> {
     /// Whether somebody without an account may connect to `agent` this way: the app takes
     /// guests, the agent takes them through its app link, and its Visitor level has the way on.

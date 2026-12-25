@@ -8,7 +8,7 @@ summary: MCP and A2A endpoints, waiting, call-backs (outside agents, part of the
 > **Planned.** Nothing here is live until its release is marked done in the [overview](../outside-agents.md), which wins where the two differ.
 > Read [security.md](security.md) before changing or building any part of this.
 >
-> **Built: P1**, the shared core of an ask (sections 10.1 to 10.3 say what exists). It has no address, so no outside agent can reach it yet.
+> **Built: P1**, the shared core of an ask (sections 10.1 to 10.3 say what exists), and **P2**, "ask the agent" over MCP with ordinary text (sections 1 to 4 and 6.1, limits of 9), and **P5**, the A2A address with its card (section 7). Not built: `mcp-tools`, URL elicitation, MCP tasks, links to the person over A2A, call-backs. The app-wide switch is off at first, and then every address answers 404.
 
 Part "protocols" of the build plan for outside agents. 2026-12-24. App source read at commit `9deb54c68`; nothing was built, changed or tested live.
 C1 to C4 are the user's corrections, listed in section 2.1 of the overview. Path prefixes: `CHAT/` = `crates/modules/chat/host/`, `NOTIF/` = `crates/modules/notifications/`.
@@ -36,7 +36,7 @@ Words used here:
 | A2A card, public | `{origin}/a/{agent}/a2a/.well-known/agent-card.json` | GET |
 
 - `{origin}` = `webagent_push::public_origin()` (`crates/modules/notifications/push/src/lib.rs:22`): only `V3_PUBLIC_ORIGIN`, never a built-in default.
-- The three POST routes are handlers behind `access.md`'s middleware `outside::bearer`. The card route is outside it, with a `public(...)` row in the route table.
+- The three POST routes call `access.md`'s check (`caller.rs`, called `outside::bearer` below) before anything else. Every address has a `public(...)` row in the route table, because the app's own sign-in does not run there; the card needs no token at all.
 - `/.well-known/agent-card.json` at the host root stays the app's 404: there are many agents and one host.
 - All are outside `/api/v3`, so the cookie sign-in never runs here. The existing outer layers still apply: 2 MB body, 30 s silent-body timeout, no-store, CSP (`src/api/mod.rs:762-815`).
 
@@ -44,11 +44,13 @@ Words used here:
 
 | # | Check | By | Refusal |
 | --- | --- | --- | --- |
-| 1 | Token valid for exactly this address, connection open, account and access valid now, app-wide and level switch on, requests per minute | `outside::bearer` (`access.md` section 5) | 401 with `WWW-Authenticate`; 403 when paused; 429 with `Retry-After` |
+| 1 | Token valid for exactly this address, connection open, account and access valid now, app-wide and level switch on, requests per minute | `outside::bearer` (`access.md` section 5) | 401 with `WWW-Authenticate`; 404 when switched off for the whole app; 403 when paused; 429 with `Retry-After` |
 | 2 | `Origin` absent, or an `https://` origin | this part | 403. `null` and `http://` are refused. No CORS header is ever sent, so a web page cannot read an answer. Claude warns that stricter lists lock its servers out |
-| 3 | Body is one JSON object with `jsonrpc:"2.0"` | this part | 400, `-32700` for bad JSON, `-32600` otherwise (batches too) |
+| 3 | Body of at most 512 KB, one JSON object with `jsonrpc:"2.0"` | this part | 400, `-32700` for bad JSON, `-32600` otherwise (batches too) |
 | 4 | Method and message checks of sections 3 and 7 | this part | there |
 | 5 | Only for a call that starts work: `admit_call(app, connection)` | `access.md` counts, this part words it | section 9 |
+
+Over MCP a refusal of steps 1 and 2 has a JSON-RPC error body: `-32000`, or `-32603` for the app's own fault.
 
 Long calls and streams ask `still_open(app, connection_id)` again every 3 s and end without an answer when it says no.
 
@@ -72,7 +74,7 @@ No session id is issued; `Mcp-Session-Id` and `Last-Event-ID` are ignored.
 | unknown method, including `initialize`, `ping`, `prompts/list`, `subscriptions/listen` | 404, `-32601`, same id; for `initialize` the text names the versions served |
 | notification (no `id`) | 202, empty body |
 
-Methods served: `server/discover`, `tools/list`, `tools/call`, `tasks/get`, `tasks/update`, `tasks/cancel`. Every result is one JSON body. No SSE is used on MCP: no progress or list-change messages are offered, and one JSON body is what every client can read. Every result carries `_meta["io.modelcontextprotocol/serverInfo"]`, as shown for `server/discover`.
+Methods served: `server/discover`, `tools/list`, `tools/call`, `tasks/get`, `tasks/update`, `tasks/cancel`. Until P4 there are no `tasks/*` methods (they are unknown methods, 404) and `server/discover` names no extension. Every result is one JSON body. No SSE is used on MCP: no progress or list-change messages are offered, and one JSON body is what every client can read. Every result carries `_meta["io.modelcontextprotocol/serverInfo"]`, as shown for `server/discover`.
 
 `server/discover` result:
 ```json
@@ -102,7 +104,7 @@ Known client limits: claude.ai 240 s per call; Claude Code 60 s until a response
 | `PROBE` | 1 s for asks | how often a waiting ask is read. The app's own chat stream uses 200 ms to 1 s (`src/api/chat.rs:138-139`). Direct calls wait inside `direct-tools.md`'s `wait_call` |
 
 **Client hangs up during a call.** Current form: the specification counts it as cancelling that request. The handler holds a drop guard. Dropped before any answer was produced:
-- an ask that this call created is cancelled, because the caller holds no id to follow or stop it; an ask it only joined (section 4.2), or a check, is left alone;
+- an ask that this call created is cancelled, because the caller holds no id to follow or stop it (one still in review goes on, section 10.3); an ask it only joined (section 4.2), or a check, is left alone;
 - a direct call is **not** cancelled. The specification says a hang-up "is" a cancel, but a tool may already be acting, and the same call sent again finds the stored result (`direct-tools.md` section 8). Deviation 1 in section 14.
 
 Older form: a hang-up is not a cancel ("SHOULD NOT be interpreted" as one); the ask goes on. The same message repeated in the same chat joins it. A first message, sent without `chat_id`, cannot be recognised as a repeat: sent again it is a second ask in a second chat. Joining by text alone would be wrong, because two customers of one business may ask the same thing (section 5.3). Every waiting call holds one `request_limits::stream_slot` (`request_limits.rs:292`, 32 per person).
@@ -139,13 +141,15 @@ The agent's name is in the tool's title. Its description goes into the descripti
 | Waiting for the person | section 6 |
 | Failed | isError: the run's public error (`webagent_engine::runtime::failure::public_error`), then the chat_id |
 | Refused | isError: the app's own refusal text (`explain_blocked`, `CHAT/api/message_admission.rs:86`) |
+| Cancelled | isError: `This request was cancelled.`, then the chat_id; as the answer to `cancel_request` itself `Cancelled.`, no error |
+| Person's stop | `The person stopped this. Ask them. ...` with the link; the caller has no request id for it and calls `ask_agent` again. A link opened 5 minutes ago without an answer is replaced by itself |
 | Chat busy | isError: `This chat is still working on an earlier request (request_id "..."). Check or cancel that one, or leave out chat_id to start a new chat.` If the live work is the person's own: `The person is using this chat right now. Try again later, or leave out chat_id.` |
 
-**The final reply** is that of the last run `task_view` arrives at (10.3): the row with id `assistant:{run_id}` in table `chat` (id is unique, `crates/modules/storage/src/pool.rs:415`; the same id is used at `crates/modules/files/host/api/uploads.rs:603`). For a run that ended without one: the newest assistant row of the run, as `crates/store-host/src/session_messaging.rs:494` does. A text longer than `result_max_chars` (45,000) is given in parts, and the part line comes **first**: `Part 1 of 3. Call check_request with request_id "..." and offset 45000 for the next part.` (claude.ai allows about 150,000 characters. Claude Code saves a result over 50,000 characters to a file, and one over 25,000 tokens too.)
+**The final reply** is that of the last run `task_view` arrives at (10.3): the row with id `assistant:{run_id}` in table `chat` (id is unique, `crates/modules/storage/src/pool.rs:415`; the same id is used at `crates/modules/files/host/api/uploads.rs:603`). For a run that ended without one: the newest assistant row of the run, as `crates/store-host/src/session_messaging.rs:494` does. `Ask.answer_run` names that run. A text longer than `result_max_chars` (45,000) is given in parts, and the part line comes **first**: `Part 1 of 3. Call check_request with request_id "..." and offset 45000 for the next part.` (claude.ai allows about 150,000 characters. Claude Code saves a result over 50,000 characters to a file, and one over 25,000 tokens too.)
 **Files** the agent attached (`reply_attachments:{run_id}`, `crates/modules/files/src/lib.rs:25`) are named with type and size after the text. Their bytes are not sent over MCP in this version; A2A sends them (section 7.6).
 
 ### 4.3 `check_request` and `cancel_request`
-- `check_request` waits up to `WAIT` for a change, then returns the same table. An id of another line, or an unknown one, answers isError "Unknown request_id". Asking again after the end returns the same answer for as long as the chat exists.
+- `check_request` waits up to `WAIT` until the ask ended or the person is asked something new, then returns the same table. With `new_link` it answers at once. An id of another line, or an unknown one, answers isError "Unknown request_id". Asking again after the end returns the same answer for as long as the chat exists.
 - `cancel_request` calls the port's `stop_run`, which is `command(run, "cancel")` (`src/api/chat.rs:569`) with `client_request_id` = `outside-cancel-{ask id}`. Only this run stops, not the person's background work. An open waiting request is ended too. Already ended: ordinary result "Already finished", with the answer.
 
 ## 5. MCP "act as the agent"
@@ -317,11 +321,12 @@ Task id = ask id. `contextId` = chat id. A task keeps its id when the person's a
 - `INPUT_REQUIRED` is never used: it would invite the outside agent to answer, but forms are for the person. A question the agent asks in plain text is simply its answer; the caller sends the next message with the same `contextId`.
 - An ended state is final for the outside agent, even if the person later resumes the run in the app.
 - Nothing the caller sends can approve anything. The state change is only information.
-- The link in `status.message` is made when the state is first read. `GetTask` has no field to ask for a new one, so a read makes a new link once the last one is over its hour, **or was opened at least 5 minutes ago and the request still waits**: the page may be lost, and waiting out the hour would lock the person out. The new link ends the older ones and the open page with them only when it is opened. At most 24 links per request; after that the text says to look at the chat in the app, or, for a visitor, to cancel and ask again.
+- A cancel that cannot stop the work now (a message in review, an unsettled write) returns the task as it stands.
+- **Planned (P6):** until then the text names the need and asks for the person to open the chat in the app; it holds no link. The link in `status.message` is made when the state is first read. `GetTask` has no field to ask for a new one, so a read makes a new link once the last one is over its hour, **or was opened at least 5 minutes ago and the request still waits**: the page may be lost, and waiting out the hour would lock the person out. The new link ends the older ones and the open page with them only when it is opened. At most 24 links per request; after that the text says to look at the chat in the app, or, for a visitor, to cancel and ask again.
 
 ### 7.5 Streaming
 `text/event-stream`, each `data:` line one JSON-RPC response with the request's id. First `{"task":...}`; then `statusUpdate` for each state change; at the end one `artifactUpdate` with the whole answer (`append` false, `lastChunk` true), then `statusUpdate` with the end state, and the stream closes. It stays open during `AUTH_REQUIRED`: A2A section 7.6.1 recommends that when the person acts outside the protocol, although its section 11 speaks of closing at such states. Text is not sent piece by piece in this version.
-- Built like `events` (`src/api/chat.rs:140`): one `stream_slot`, a probe each second, a comment line every 15 s, 3,600 s at most, and `still_open` every 3 s. When that check fails the stream ends, without another event.
+- Built like `events` (`src/api/chat.rs:140`): one `stream_slot` (32 per person, counted apart from the person's own pages; a blocking call holds one too), a probe each second, a comment line every 15 s, 3,600 s at most, and `still_open` every 3 s. When that check fails the stream ends, without another event.
 - `SubscribeToTask` on an ended task → `-32004`. After a lost stream the caller subscribes again and gets the present task first. A lost stream does not cancel anything: the caller has the task id from the first event. (If it was lost before the first event was written, the `messageId` finds the task again.)
 
 ### 7.6 Parts and files
@@ -330,10 +335,10 @@ Task id = ask id. `contextId` = chat id. A task keeps its id when the person's a
 | --- | --- |
 | `text` | joined with empty lines to the message; 65,536 bytes in all, as in the app |
 | `data` | added to the message as JSON text under "Data from the caller:" |
-| `raw` | stored through the existing upload (`crates/modules/files/host/api/uploads.rs:179`) with `client_upload_id` = ask id + part number, so all type, size, storage and extraction rules apply, then attached to the message (`attachment_ids`). The 2 MB body limit allows about 1.4 MB per message |
+| `raw` | stored through the existing upload (`crates/modules/files/host/api/uploads.rs:179`) with an upload id of its own, so all type, size, storage and extraction rules apply, then attached to the message (`attachment_ids`). The 2 MB body limit allows about 1.4 MB per message; at most 10 files. A file needs its `mediaType`; one the app does not take is `-32005`. Files of a message that is not taken are removed again |
 | `url` | `-32005`: "Send the file's bytes; addresses are not fetched." The app would otherwise fetch any address a stranger names |
 
-Answer: one artifact `{"artifactId":"answer","parts":[...]}`: a text part, then one `raw` part per attached file, up to 1 MB of files together. A larger one becomes a text part with its name and size and "available in the app chat". Bytes are read with `attachment_bytes` (`crates/modules/files/host-storage/src/attachments.rs:48`). `acceptedOutputModes` without `text/plain` or `text/*` or `*/*` → `-32005`.
+Answer: one artifact `{"artifactId":"answer","parts":[...]}`: a text part, then one `raw` part per attached file, up to 1 MB of files together (in `ListTasks` for the whole page). A larger one becomes a text part with its name and size and "available in the app chat". Bytes are read with `attachment_bytes` (`crates/modules/files/host-storage/src/attachments.rs:48`). `acceptedOutputModes` without `text/plain` or `text/*` or `*/*` → `-32005`.
 `history` is returned only when `historyLength` > 0, and then holds this task's own message only. The rest of the chat, including what the person typed, is not sent.
 
 ### 7.7 Errors
@@ -386,13 +391,13 @@ The person's allowance is charged by the ordinary admission for asks and by `dir
 
 | File | Holds |
 | --- | --- |
-| `lib.rs` | now: `ChatPort`, `pub async fn service(app)` (makes the table). Planned: `pub fn router(chats) -> Router<App>` (behind `outside::bearer`), `pub fn public_router() -> Router<App>` (card), the sender |
-| `asks.rs` | now: `ask`, `read`, `cancel` and the private `refresh` |
+| `lib.rs` | now: `ChatPort`, `pub async fn service(app)` (makes the table), `pub fn router(chats, origin) -> Router<App>`. Planned: the sender |
+| `caller.rs` | now: the check of token, connection, person, level, switches and limits for every protocol (`access.md` section 5) |
+| `asks.rs` | now: `ask`, `ask_with_files`, `read`, `list`, `cancel` and the private `refresh` |
 | `store.rs` | now: table `outside_ask` and its statements |
-| `mcp/{wire,ask,tools,person}.rs` | planned: sections 3-6 |
-| `a2a/{wire,card,tasks,stream}.rs` | planned: section 7 |
+| `mcp/{mod,wire,ask,person}.rs` | now: sections 3, 4 and 6.1, with the sentences they send. Planned: `tools.rs` (section 5), 6.2, 6.3 |
+| `a2a.rs`, `a2a_{wire,card,task,stream}.rs` | now: section 7. `a2a_router(chats, origin)` holds both routes |
 | `callbacks.rs` | planned: section 8 |
-| `text.rs` | planned: every sentence this part sends to an outside agent |
 
 **The chat code is not a crate.** `CHAT/**` has no `Cargo.toml`; it is compiled into the root package by `#[path]`. The new crate cannot call it. So it defines a small trait that the root implements in `CHAT/api/outside_port.rs` (`Chats`):
 ```rust
@@ -400,22 +405,24 @@ pub trait ChatPort: Sync {
     async fn open_chat(&self, app: &App, from: &Connection) -> Result<String, ApiError>;
     async fn close_unused_chat(&self, app: &App, chat: &str) -> Result<(), ApiError>;
     async fn send(&self, app: &App, from: &Connection, chat: &str, message: OutsideMessage<'_>) -> Result<Admitted, ApiError>;
+    async fn store_file(&self, app: &App, chat: &str, file: &OutsideFile) -> Result<String, ApiError>;
     async fn admitted(&self, app: &App, chat: &str, ask_id: &str) -> Result<Option<String>, ApiError>;
     async fn stop_run(&self, app: &App, chat: &str, run: &str, request: &str) -> Result<(), ApiError>;
 }
-pub struct OutsideMessage<'a> { pub ask_id: &'a str, pub text: &'a str }
+pub struct OutsideMessage<'a> { pub ask_id: &'a str, pub text: &'a str, pub files: &'a [String] }
+pub struct OutsideFile { pub name: String, pub media_type: String, pub data: String }
 pub enum Admitted { Run(String), Busy, AgentOff, Held(String) }
 ```
-(The futures are declared `Send`; callers are generic over the port, nothing is boxed.) `app` is the request's own, already scoped to the account by the middleware. A message that is reviewed first is `Run` too: its run gets the review's id. A refusal is an `ApiError`; below 500, and 507, its text may go to the caller. `close_unused_chat` removes the chat of a first message that was refused, so that refusals do not fill the person's chat limit. Files (`store_file`) come with P5.
+(The futures are declared `Send`; callers are generic over the port, nothing is boxed.) `app` is the request's own, already scoped to the account by the middleware. A message that is reviewed first is `Run` too: its run gets the review's id. A refusal is an `ApiError`; below 500, and 507, its text may go to the caller. `close_unused_chat` removes the chat of a first message that was refused, so that refusals do not fill the person's chat limit. `store_file` stores one file through the ordinary upload and returns its id.
 
 Changes in existing functions:
 
 | Function | Change |
 | --- | --- |
-| `send_message` (`CHAT/api/message_admission.rs`) | done: it calls `send_message_from(.., None)`; an ask passes its connection. Then the stop words are not read; where a message would enter the follow-up queue or a shared chat's queue the answer is `Busy` and nothing is stored, also while messages of the person are held there; an agent switched off in the chat gives `AgentOff`; an outside agent its person stopped gets `Held` with the id of the waiting `continue` request, read in the transaction that would store the message; `run.outside` (kind `ask`) is set and the model is told that an outside agent wrote. The chat label's `connection_id` moves to the connection of the newest ask in the same transaction |
-| `command` (`src/api/chat.rs`), `prepare_session_id` (`sessions.rs`, with `handover.md`'s label), later `upload` (`uploads.rs`) | called, not changed here |
+| `send_message` (`CHAT/api/message_admission.rs`) | done: it calls `send_message_from(.., None)`; an ask passes its connection. Then the stop words are not read; where a message would enter the follow-up queue or a shared chat's queue the answer is `Busy` and nothing is stored, also while messages of the person are held there; an agent switched off in the chat gives `AgentOff`; an outside agent its person stopped gets `Held` with the id of the waiting `continue` request, read before the message replaces paused or stopped runs of the chat and again in the transaction that would store it; while a run of the person's own is paused there the answer is `Busy`; `run.outside` (kind `ask`) is set and the model is told that an outside agent wrote. The chat label's `connection_id` moves to the connection of the newest ask in the same transaction |
+| `command` (`src/api/chat.rs`), `prepare_session_id` (`sessions.rs`, with `handover.md`'s label), `upload` (`uploads.rs`) | called, not changed here |
 | `admit_shared_message` (`crates/store-host/src/participation.rs`) | done: `admit_shared_message_on` does the same in the caller's transaction |
-| `src/api/mod.rs` | planned: two `.merge(...)` lines; rows in the route table (`access.md` section 6) |
+| `src/api/mod.rs` | done: one `.merge(...)` line; rows in the route table (`access.md` section 6) |
 | `src/app.rs` | done: one line starts `service` |
 | root `Cargo.toml` | crate in `members`, `default-members` and dependencies (reserves `module:workspace`) |
 
@@ -486,7 +493,7 @@ One exception: an admission slower than 60 s takes back the `not_started` that a
 
 A cancel stops the last run (`stop_run`, request `outside-cancel-{ask id}`) and ends what the person was still asked for it, so a late answer starts nothing. A message still in review, and a write with an unknown outcome, go on.
 
-Callers: every read of an ask, so an answer never depends on a loop; planned: `ListTasks`, first for this line's live asks, then the query; the sender loop for asks with a call-back. An ask nobody reads keeps an old state in its row, which harms nothing. `state_at` is when the change was seen.
+Callers: every read of an ask, so an answer never depends on a loop; `ListTasks`, first for the newest 100 live asks of this line, then the query; planned: the sender loop for asks with a call-back. An ask nobody reads keeps an old state in its row, which harms nothing. `state_at` is when the change was seen.
 
 ## 11. Special situations
 
@@ -497,7 +504,7 @@ Callers: every read of an ask, so an answer never depends on a loop; planned: `L
 | **Loop restart** | unchanged: runs recover by themselves |
 | **Same request again** | MCP with `chat_id`: joins the live ask; after its end it is a new question. MCP without `chat_id`: a new ask in a new chat; critical and duplicate-protected tools are still guarded by the action ledger within one account. A2A: same `messageId` gives the same task for good. Direct call: `direct-tools.md` section 8 |
 | **Two different asks at once in one chat** | the second is told the chat is busy. The admission's per-account lock (`app.gate.accounts`) makes the check safe. In different chats both run, within the person's ordinary limits |
-| **A switch goes off** (app-wide or level) | **paused**: the next request gets 403; open streams and blocking calls end within 3 s without an answer; `still_open` stops the runs at their next step; call-backs wait. On again: works on without a new sign-in |
+| **A switch goes off** (app-wide or level) | **paused**: the next request gets 403, or 404 when the whole app is switched off; open streams and blocking calls end within 3 s without an answer; `still_open` stops the runs at their next step; call-backs wait. On again: works on without a new sign-in |
 | **Connection cancelled, 30 days over, account changed** | **ended**: 401; its runs are stopped (`access.md` section 10); its call-back configurations are deleted by `callbacks::end(connection_id)`, called from there; the chats stay. After a reconnect on the same line the caller can use its chat ids, request ids and task ids again; call-backs must be registered again |
 | **The outside agent calls from another address** | nothing changes: a connection is known by its token, never by the caller's address (C4) |
 | **The person saves a credential after the outside agent has gone** | the waiting action ends and an ask runs on to its answer; the answer waits in the chat and for the next `check_request`, `GetTask` or call-back |
@@ -548,6 +555,7 @@ Tests check that live settings files parse and stay in bounds, never their prese
 5. A2A: call-back addresses must return a code (8.1). A2A recommends a check but gives no form, and names no field for a signing key; `token` is used for it.
 6. A2A card without a cache time (7.1).
 7. A2A: a stream stays open in `AUTH_REQUIRED` (7.5); the specification says both.
+   A2A: the caller's message in `history` carries the task id as its `messageId`, because only a digest of the caller's own id is stored.
 8. Visitor link: no difference, because it is sent only as text (6.1).
 
 ## 15. Tests against real clients

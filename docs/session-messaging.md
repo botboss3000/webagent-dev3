@@ -63,7 +63,7 @@ were open. An answer takes stopped or failed work up again as a typed message do
 request does not. Answers to forms and choices are the person's own message; dismissed choices
 wait for the next message.
 
-A run of an outside agent (`run.outside`, `docs/outside-agents.md`; asks create them, and no address takes an ask yet) also has
+A run of an outside agent (`run.outside`, `docs/outside-agents.md`; asks create them, and their addresses answer only while the app-wide switch is on) also has
 one row per waiting approval in `person_requests`, in the chat owner's database
 (`requests::sync_run_in`, called in every transaction that saves a run). A decision, an expiry, a stop
 or a switch to Auto settles the row with the run, once. Such a run is never parked: a message the

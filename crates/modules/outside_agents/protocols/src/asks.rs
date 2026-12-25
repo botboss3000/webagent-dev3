@@ -3,13 +3,15 @@
 //!
 //! The caller has checked the connection of this request and hands over the app as that
 //! connection's person sees it.
-use crate::store::{self, millis, Row, State};
-use crate::{Admitted, ChatPort, OutsideMessage};
+use crate::store::{self, millis, Listing, Row, State};
+use crate::{Admitted, ChatPort, OutsideFile, OutsideMessage};
 use anyhow::{anyhow, Result};
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 use webagent_app_state::App;
 use webagent_engine::runtime::failure::public_error;
+use webagent_files::reply_files_key;
+use webagent_files_host_storage::attachments::AttachmentStoreExt;
 use webagent_host_core::{digest, key, now, uuid, ApiError};
 use webagent_outside_agents::{Connection, Standing, Way};
 use webagent_outside_agents_host_storage::still_open;
@@ -22,6 +24,8 @@ const TEXT_LIMIT: usize = 65_536;
 pub(crate) const NOT_STARTED: i64 = 60_000;
 /// How often the same question is tried again when its earlier ask ends or goes meanwhile.
 const TRIES: usize = 3;
+/// Live asks that one list looks at anew before it is read.
+const LIVE: i64 = 100;
 
 /// One message to the agent.
 #[derive(Clone, Copy, Debug)]
@@ -44,10 +48,16 @@ pub struct Ask {
     pub reason: Option<String>,
     /// The agent's answer, or what went wrong, once it ended.
     pub text: Option<String>,
+    /// Files the agent added to its answer: id, name, type and size.
+    pub files: Vec<Value>,
+    /// The app cannot tell whether a write took effect; the person has to look at the chat.
+    pub uncertain: bool,
     /// What the person has to do first.
     pub waiting: Option<Waiting>,
     pub created_at: i64,
     pub state_at: i64,
+    /// The message repeated this ask instead of making it.
+    pub joined: bool,
 }
 
 /// What became of a message.
@@ -95,6 +105,17 @@ pub async fn ask<P: ChatPort>(
     from: &Connection,
     message: Message<'_>,
 ) -> Result<Asked, ApiError> {
+    ask_with_files(app, chats, from, message, &[]).await
+}
+
+/// [`ask`] with files, which may stand for the text.
+pub(crate) async fn ask_with_files<P: ChatPort>(
+    app: &App,
+    chats: &P,
+    from: &Connection,
+    message: Message<'_>,
+    files: &[OutsideFile],
+) -> Result<Asked, ApiError> {
     own(app, from)?;
     if from.way == Way::McpTools {
         return Err(anyhow!("This way in uses tools; it asks nothing").into());
@@ -104,7 +125,8 @@ pub async fn ask<P: ChatPort>(
         Standing::Open(_) => {}
         closed => return Ok(Asked::Closed(closed)),
     }
-    if message.text.trim().is_empty() || message.text.len() > TEXT_LIMIT {
+    let empty = message.text.trim().is_empty() && files.is_empty();
+    if empty || message.text.len() > TEXT_LIMIT {
         return Ok(Asked::Refused(format!(
             "The message must hold 1 to {TEXT_LIMIT} bytes of text."
         )));
@@ -115,7 +137,15 @@ pub async fn ask<P: ChatPort>(
             return Ok(Asked::UnknownChat);
         }
     }
-    let body_digest = digest(&json!([message.chat, message.text]));
+    let body_digest = if files.is_empty() {
+        digest(&json!([message.chat, message.text]))
+    } else {
+        let files: Vec<_> = files
+            .iter()
+            .map(|file| json!([file.name, file.media_type, file.data]))
+            .collect();
+        digest(&json!([message.chat, message.text, files]))
+    };
     let dedupe_key = match (message.message_id, message.chat) {
         (Some(id), _) => Some(format!("m:{}", digest(&json!(id)))),
         (None, Some(_)) => Some(format!("t:{body_digest}")),
@@ -137,7 +167,7 @@ pub async fn ask<P: ChatPort>(
         };
         let owner = (from.line_id.as_str(), from.user_id.as_str());
         if store::insert(pool, owner, dedupe_key.as_deref(), &row).await? {
-            return admit(app, chats, from, row, message.text).await;
+            return admit(app, chats, from, row, message.text, files).await;
         }
         let Some(dedupe_key) = &dedupe_key else {
             continue;
@@ -153,7 +183,10 @@ pub async fn ask<P: ChatPort>(
             continue;
         };
         if message.message_id.is_some() || !ask.state.ended() {
-            return Ok(Asked::Ask(ask));
+            return Ok(Asked::Ask(Ask {
+                joined: true,
+                ..ask
+            }));
         }
         store::forget_repeat(pool, &id).await?;
     }
@@ -167,6 +200,7 @@ async fn admit<P: ChatPort>(
     from: &Connection,
     mut row: Row,
     text: &str,
+    files: &[OutsideFile],
 ) -> Result<Asked, ApiError> {
     let pool = &app.store.app_pool;
     let mut opened = false;
@@ -186,9 +220,21 @@ async fn admit<P: ChatPort>(
             }
         },
     };
+    let mut stored = Vec::with_capacity(files.len());
+    for file in files {
+        match chats.store_file(app, &chat, file).await {
+            Ok(id) => stored.push(id),
+            Err(error) => {
+                drop_files(app, &chat, &stored).await?;
+                discard(app, chats, &row.id, &chat, opened).await?;
+                return refused(error);
+            }
+        }
+    }
     let message = OutsideMessage {
         ask_id: &row.id,
         text,
+        files: &stored,
     };
     let sent = match chats.send(app, from, &chat, message).await {
         Ok(sent) => Ok(sent),
@@ -198,6 +244,9 @@ async fn admit<P: ChatPort>(
             None => Err(error),
         },
     };
+    if !matches!(sent, Ok(Admitted::Run(_))) {
+        drop_files(app, &chat, &stored).await?;
+    }
     match sent {
         Ok(Admitted::Run(run)) => {
             store::set_run(pool, &row.id, &run).await?;
@@ -233,6 +282,18 @@ async fn admit<P: ChatPort>(
     Ok(refresh(app, chats, &from.line_id, row)
         .await?
         .map_or(Asked::UnknownChat, Asked::Ask))
+}
+
+/// Remove the files stored for a message that was not taken.
+async fn drop_files(app: &App, chat: &str, ids: &[String]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let _guard = app.gate.lock().await;
+    for id in ids {
+        app.store.delete_pending_upload(chat, id).await?;
+    }
+    Ok(())
 }
 
 /// Forget ask `id`, whose message was not taken, and the chat opened for it.
@@ -275,8 +336,49 @@ pub async fn read<P: ChatPort>(
     refresh(app, chats, &from.line_id, row).await
 }
 
+/// One page of the asks of `from`'s line as they stand now, where the next page begins, and how
+/// many there are in all.
+pub(crate) async fn list<P: ChatPort>(
+    app: &App,
+    chats: &P,
+    from: &Connection,
+    listing: &Listing<'_>,
+    mut after: Option<(i64, String)>,
+) -> Result<(Vec<Ask>, Option<(i64, String)>, i64), ApiError> {
+    own(app, from)?;
+    let (pool, line) = (&app.store.app_pool, from.line_id.as_str());
+    // The order and the filters go by the stored states, so the live ones are brought up to date.
+    for row in store::live(pool, line, LIVE).await? {
+        refresh(app, chats, line, row).await?;
+    }
+    let mut asks = Vec::new();
+    let mut left = listing.limit;
+    let more = loop {
+        let mut rows = store::page(pool, line, listing, after.as_ref(), left + 1).await?;
+        let more = rows.len() > usize::try_from(left).unwrap_or(usize::MAX);
+        if more {
+            rows.pop();
+        }
+        for row in rows {
+            after = Some((row.state_at, row.id.clone()));
+            // One whose chat is gone or hidden is left out, and the page filled up behind it.
+            if let Some(ask) = refresh(app, chats, line, row).await? {
+                if listing.state.is_none_or(|state| state == ask.state) {
+                    asks.push(ask);
+                    left -= 1;
+                }
+            }
+        }
+        if !more || left == 0 {
+            break more;
+        }
+    };
+    let total = store::count(pool, line, listing).await?;
+    Ok((asks, after.filter(|_| more), total))
+}
+
 /// Stop the work of ask `id` and give its state then. It goes on when it cannot be stopped now:
-/// a message still in review, or a write whose outcome the person has to settle.
+/// a message still arriving or in review, or a write whose outcome the person has to settle.
 pub async fn cancel<P: ChatPort>(
     app: &App,
     chats: &P,
@@ -327,6 +429,7 @@ struct Look {
     state: State,
     reason: Option<&'static str>,
     waiting: Option<Waiting>,
+    uncertain: bool,
     /// The run that ended the work.
     run: Option<Value>,
 }
@@ -337,6 +440,7 @@ impl Look {
             state,
             reason: None,
             waiting: None,
+            uncertain: false,
             run: None,
         }
     }
@@ -403,15 +507,22 @@ async fn refresh<P: ChatPort>(
             .map(|error| public_error(error).to_owned()),
         _ => None,
     };
+    let files = match (row.state, &row.chat, &look.run) {
+        (State::Completed, Some(chat), Some(run)) => reply_files(app, chat, run).await?,
+        _ => Vec::new(),
+    };
     Ok(Some(Ask {
         id: row.id,
         chat: row.chat,
         state: row.state,
         reason: row.reason,
         text,
+        files,
+        uncertain: look.uncertain && !row.state.ended(),
         waiting: look.waiting.filter(|_| row.state == State::Waiting),
         created_at: row.created_at,
         state_at: row.state_at,
+        joined: false,
     }))
 }
 
@@ -426,13 +537,16 @@ async fn look(app: &App, row: &Row, first: &str) -> Result<Look> {
         Some(TaskView::Working) => {
             // Once it worked it never goes back to waiting for a free place.
             let fresh = row.state == State::Submitted && last == first;
-            let run = app.store.run_fields(&key("run", first)).await?;
-            let queued = run.is_some_and(|run| run["status"] == "queued");
-            Look::at(if fresh && queued {
-                State::Submitted
-            } else {
-                State::Working
-            })
+            let run = app.store.run_fields(&key("run", &last)).await?;
+            let is = |status: &str| run.as_ref().is_some_and(|run| run["status"] == status);
+            Look {
+                uncertain: is("recovery"),
+                ..Look::at(if fresh && is("queued") {
+                    State::Submitted
+                } else {
+                    State::Working
+                })
+            }
         }
         Some(TaskView::Stopped { run } | TaskView::Finished { run, .. }) => ended(run),
     })
@@ -482,6 +596,38 @@ async fn reply(app: &App, chat: &str, run: &Value) -> Result<Option<String>> {
     )
     .bind(chat)
     .bind(run["id"].as_str())
+    .fetch_optional(&app.store.pool)
+    .await?;
+    let Some(raw) = raw else { return Ok(None) };
+    Ok(app.store.unseal(&raw)?.as_str().map(str::to_owned))
+}
+
+/// The files the agent added to its reply in `run`.
+async fn reply_files(app: &App, chat: &str, run: &Value) -> Result<Vec<Value>> {
+    let run = run["id"].as_str().unwrap_or_default();
+    let link = app.store.get(&reply_files_key(run)).await?;
+    Ok(link
+        .filter(|link| link["session_id"] == chat)
+        .and_then(|link| link["files"].as_array().cloned())
+        .unwrap_or_default())
+}
+
+/// The caller's own words of `ask`; `None` until the message is in the chat.
+pub(crate) async fn question(app: &App, ask: &Ask) -> Result<Option<String>> {
+    let run: Option<String> = sqlx::query_scalar("SELECT run_id FROM outside_ask WHERE id=?")
+        .bind(&ask.id)
+        .fetch_optional(&app.store.app_pool)
+        .await?
+        .flatten();
+    let (Some(chat), Some(run)) = (&ask.chat, run) else {
+        return Ok(None);
+    };
+    let raw: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT content FROM chat WHERE session_id=? AND run_id=? AND role='user' \
+         ORDER BY seq LIMIT 1",
+    )
+    .bind(chat)
+    .bind(run)
     .fetch_optional(&app.store.pool)
     .await?;
     let Some(raw) = raw else { return Ok(None) };
