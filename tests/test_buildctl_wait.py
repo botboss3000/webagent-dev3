@@ -554,6 +554,14 @@ class WorkcopyTests(unittest.TestCase):
         with patch.object(client, "credential_findings", lambda paths, folder: ["src/main.rs"]):
             with self.assertRaisesRegex(ValueError, "credential guard blocked"):client.make_patch("t", copy, request)
 
+    def test_beat_ends_when_the_broker_no_longer_keeps_the_task_alive(self):
+        import tempfile
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        answers = [RuntimeError("connection lost"), ValueError("This task is no longer kept alive: nobody has edited it")]
+        with patch.object(client, "BEATS", Path(temp.name)), patch.object(client, "reservation", side_effect=answers) as read:
+            client.beat("t", pause=lambda seconds: None)
+        self.assertEqual(read.call_count, 2)  # one lost call is retried, the refusal ends the loop
+
 
 class SidekickWaitTests(unittest.TestCase):
     """buildctl sidekick off --wait: returns once no job holds the sidekick, or names it on timeout."""

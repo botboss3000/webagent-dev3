@@ -2428,7 +2428,7 @@ so a machine needs only SSH access:
    so it leaves no bytecode in the task tree (12-20, uncertain-hold-reach).
 
 The heartbeat runs detached under `~/.cache/webagent-buildctl/TASK/` and renews ownership every 20 seconds
-until `heartbeat TASK stop` or a completing `close`.
+until `heartbeat TASK stop`, a completing `close`, or the broker's refusal of an idle task's heartbeat ("Stale tasks").
 
 ## Finished jobs in memory
 
@@ -2830,6 +2830,14 @@ for history, and below the high-water mark a task must also be idle for
 in `build-jobs/*.json` are never removed by this trim. It reads the job records once per pass (`jobs_by_task`).
 
 ## Stale tasks (#398)
+
+A heartbeat only says that a process runs, so it cannot keep an abandoned task looking busy: once nobody has edited or
+checked an open task for `stale_after_seconds`, none of its jobs is queued, running or unreconciled and it queues for no claims, its heartbeats are
+refused (`Scheduler.idle_refusal`) and the sending loop ends. The task then lapses like one whose session is gone, with its
+draft kept; `recover` (or `take_over`) counts as work and continues it; start its heartbeat again then. What the broker itself writes
+(a release moving an open draft onto the new source, a suspend, the notices of a session that is gone) leaves the task's
+`last_activity_at` as it was (`BROKER_FIELDS`), so the waits below count from real work.
+To keep a paused draft for good, `suspend` it: the Builds page then shows it as Paused (`suspended` on its row).
 
 Every 10 minutes the leftover loop (`reconcile_leftovers`, `prune_stale_tasks`) looks at each ownership row
 `waiting` or `orphaned` with no heartbeat for `stale_after_seconds` (leftover policy, default 1 day) and decides:

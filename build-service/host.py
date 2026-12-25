@@ -6689,10 +6689,19 @@ class Broker:
         if event is not None:self.steward_detect()
         return {"recorded":event is not None,**({"id":event}if event is not None else{})}
 
-    @staticmethod
-    def _work_content(item):
-        return canonical({key: value for key, value in item.items()
-            if key not in {"last_activity_at", "leftover_notice"}})
+    # What the broker itself writes when a release moves an open draft onto the new source, when a task is suspended and when
+    # its session is gone: nobody worked on the task then.
+    BROKER_FIELDS = frozenset({"base_inputs_sha256", "broker_moves", "checks_carried", "ownership_epoch", "suspended_epoch",
+                               "suspended_by", "orphan_notice", "orphan_release", "builder_state"})
+
+    @classmethod
+    def _work_content(cls, item):
+        """The part of a task's record whose change counts as work on the task."""
+        content = {key: value for key, value in item.items()
+                   if key not in {"last_activity_at", "leftover_notice"} and key not in cls.BROKER_FIELDS}
+        if isinstance(content.get("queued_patch"), dict):  # whether it still fits is looked up again at every release
+            content["queued_patch"] = {key: value for key, value in content["queued_patch"].items() if key != "fit"}
+        return canonical(content)
 
     def _save_work(self):
         for key, item in self.work.items():
@@ -10082,6 +10091,7 @@ class Broker:
         for row in rows:
             item = by_task.get(row.get("label"), {})
             row["last_activity_at"] = item.get("last_activity_at")
+            row["suspended"] = self._suspended(item)
             row["summary"] = str(item.get("summary") or "")[:200]
             row["audit"] = audits.get(row.get("label"))
         return listing

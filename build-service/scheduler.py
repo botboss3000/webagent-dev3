@@ -71,6 +71,9 @@ MERGE_GROUP_OWNER="broker-merge"
 # A release carrying any of these builds alone: its own parked, retry, rebuild or decision path stays as it is.
 MERGE_BLOCKERS=("audit_resume","packaging_resume","legacy_image_proof","retry_of","rebuild","sync_resume",
     "sync_ack_digest","prepared_publication","batch_parent","batch_members","cancel_request","revoked")
+# How the refusal of an idle task's heartbeat begins; buildctl beat() ends its loop on it.
+HEARTBEAT_ENDED="This task is no longer kept alive"
+
 class MergeMemberLost(PermissionError):
     """Members of a merged build whose own lease or task authority no longer holds (cancelled, revoked, expired)."""
     def __init__(self,job_ids):
@@ -1022,7 +1025,8 @@ class Scheduler:
         """Expose reservation metadata only; private source, evidence bodies and chat text stay private.
 
         A task_id selects that task's rows with complete scope lists; paths narrows to holders
-        or waiters for those paths; the unfiltered inventory hides claimless waiting rows."""
+        or waiters for those paths; the unfiltered inventory hides claimless waiting rows,
+        but shows an administrator the suspended ones (the Builds page's Paused cards)."""
         if type(offset)is not int or type(limit)is not int or not 0<=offset<=1000 or not 1<=limit<=50:raise ValueError("Bounded reservation page required")
         if task_id is not None and(not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id)):raise ValueError("Bounded task ID required")
         filtered=None
@@ -1035,10 +1039,11 @@ class Scheduler:
         if housekeeping:self.housekeeping(full=False)
         rows=self.store.list(open_only=True)
         result=[]
-        now=self.store.clock()
+        now=self.store.clock();work=self.broker.work
         for r in rows:
             if r["state"]in {"complete","abandoned"}:continue
-            if task_id is None and filtered is None and r["state"]=="waiting"and not r["scopes"]and not r["requested"]:continue
+            if(task_id is None and filtered is None and r["state"]=="waiting"and not r["scopes"]and not r["requested"]
+               and not(administrator and r["id"]in work and self.broker._suspended(work[r["id"]]))):continue
             result.append({k:r[k]for k in ["id","label","state","revision","epoch","generation","heartbeat","created","scopes","requested"]}|{"session":self.session(r["id"]),"origin":self.origin(r["id"]),"owned_by_caller":r["owner"]==self.owner(trusted,workspace),"idle_seconds":int(now-r["heartbeat"])})
         if task_id is not None:result=[r for r in result if r["label"]==task_id or r["id"]==task_id]
         if filtered is not None:
@@ -1462,9 +1467,19 @@ class Scheduler:
         """The chat a task's notes are delivered to: an in-app (v3) chat by its session ID, else the local harness."""
         origin=self.origin(item["key"])
         return {"owner_kind":"app","owner_session":item.get("workspace")}if origin=="v3"else{"owner_kind":origin}
+    def idle_refusal(self,item):
+        """Why an open task nobody worked on for a day may not be kept alive by a heartbeat, else None."""
+        if item.get("status")!="open":return None
+        try:limit=self.broker._leftover_policy()["stale_after_seconds"]
+        except (OSError,ValueError):return None  # prune_stale_tasks reports an unreadable policy
+        idle=time.time()-max(item.get("last_activity_at")or 0,item.get("created_at")or 0)
+        # The rest is read only for an idle task: its jobs, and the claims it still queues for behind other tasks.
+        if idle<limit or self.unsettled(item)or self.store.get(item["key"])["requested"]:return None
+        return ValueError(HEARTBEAT_ENDED+": nobody has edited or checked it for %d h. Its draft is kept. To go on, call recover "
+                          "with this task_id, edit, and start its heartbeat again"%(idle//3600))
     def touch_task(self,args,trusted,workspace):
         """Treat any authenticated call naming the caller's own task as liveness; never revives orphaned or foreign ownership."""
-        if self.mode!="enforce":return
+        if self.mode!="enforce"or args.get("action")=="heartbeat":return  # a heartbeat renews by itself, or is refused
         try:key=self.item(args,trusted,workspace)["key"];value=self.store.get(key)
         except (ValueError,PermissionError):return
         # Renew at most once a minute so read-heavy polling does not write SQLite on every call.
@@ -1854,6 +1869,8 @@ class Scheduler:
             current=self.ensure(item,trusted,workspace)
             args={**args,"expected_revision":current["revision"],"expected_epoch":current["epoch"]}
         if action=="heartbeat":
+            refusal=self.idle_refusal(item)
+            if refusal:raise refusal
             # A heartbeat only renews liveness: the store's own receipt already returns the first result for a
             # replayed request ID and its check() refuses a stale revision or epoch, so it writes no
             # scheduler-requests intent and completion records. Those were two file fsyncs and two fsyncs of a
@@ -2135,6 +2152,7 @@ class Scheduler:
             # Name the effect: recover only revives a lapsed (orphaned) task; otherwise it renews activity.
             before=self.store.get(value["id"])["state"]
             result=self.store.heartbeat(value["id"],owner,revision,epoch,request)
+            item["last_activity_at"]=time.time();self.broker._save_work()  # someone took the task up again (idle_refusal)
             effect="revived: "+before+" -> "+result["state"]if before=="orphaned"else"heartbeat renewed only; the task was "+before+" and nothing else changed (a failed release is reopened with reopen)"
             return {**result,"effect":effect}
         if action not in {"continue","reserve","heartbeat","recover"}:

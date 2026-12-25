@@ -57,6 +57,40 @@ class SchedulerBrokerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Stale ownership revision or epoch"):
             self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"heartbeat-stale-1",
                 "expected_revision":before["revision"]+7,"expected_epoch":before["epoch"]})
+    def test_a_heartbeat_cannot_keep_an_idle_task_alive(self):
+        """12-24: detached heartbeat loops kept eight abandoned tasks looking busy, so stale-task pruning skipped them."""
+        scheduler=self.broker.scheduler;item=self.begin("idle-heartbeat");day=86400
+        beat=lambda n:self.call("build_work",{"action":"heartbeat","task_id":item["task_id"],"request_id":"idle-heartbeat-%d"%n})
+        beat(1)
+        item["created_at"]=item["last_activity_at"]=time.time()-day-60
+        with scheduler.store.transaction()as db:db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(time.time()-500,item["key"]))
+        before=scheduler.store.get(item["key"])["heartbeat"]
+        with self.assertRaisesRegex(ValueError,"^"+fixtures.host.scheduler_module.HEARTBEAT_ENDED):beat(2)
+        self.assertEqual(scheduler.store.get(item["key"])["heartbeat"],before)  # the refused call renews nothing either
+        # A job that still runs is work, whoever sent the heartbeat.
+        with patch.object(scheduler,"unsettled",return_value=[{"job_id":"running"}]):beat(3)
+        # So is a place in the queue for claims.
+        value=scheduler.store.get(item["key"])
+        with patch.object(scheduler.store,"get",return_value={**value,"requested":["path:README.md"]}):self.assertIsNone(scheduler.idle_refusal(item))
+        # recover takes the task up again: heartbeats count from then.
+        self.action("idle-heartbeat","recover");beat(4)
+        self.assertLess(time.time()-item["last_activity_at"],60)
+    def test_a_release_moving_a_draft_is_not_work_on_it(self):
+        item=self.begin("moved-draft");self.broker._save_work()
+        item["last_activity_at"]=worked=time.time()-5000
+        item.update(base_inputs_sha256="b"*64,broker_moves=[{"from":"a","to":"b"}],checks_carried={"inputs_sha256":"b"})
+        self.broker._save_work();self.assertEqual(item["last_activity_at"],worked)
+        item["queued_patch"]={"patch":"p"};self.broker._save_work();self.assertGreater(item["last_activity_at"],worked)
+        item["last_activity_at"]=worked;item["queued_patch"]["fit"]={"fits":True};item["orphan_notice"]={"at":1}
+        self.broker._save_work();self.assertEqual(item["last_activity_at"],worked)
+        item["summary"]="edited";self.broker._save_work();self.assertGreater(item["last_activity_at"],worked)
+    def test_a_suspended_task_stays_on_the_builds_page_as_suspended(self):
+        item=self.begin("set-aside");self.begin("claimless-only");self.broker._save_work()
+        item["last_activity_at"]=worked=time.time()-3*86400
+        self.call("build_work",{"action":"suspend","task_id":"set-aside"})
+        listing=self.broker._describe_task_rows(self.broker.scheduler.list(self.trusted,self.workspace,True))
+        self.assertEqual([(r["label"],r["suspended"],r["last_activity_at"])for r in listing["tasks"]],[("set-aside",True,worked)])
+        self.assertEqual(self.broker.scheduler.list(self.trusted,self.workspace)["tasks"],[])
     def journal_files(self):
         folder=self.broker.work_dir/"scheduler-requests"
         return sorted(folder.glob("*.json"))if folder.exists()else[]

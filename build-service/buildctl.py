@@ -292,6 +292,8 @@ def beat(task_id, request=call, pause=time.sleep):
                                        "expected_epoch": row.get("epoch", 1), "request_id": f"{task_id}-heartbeat-{uuid.uuid4().hex[:12]}"})
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
             print(time.strftime("%H:%M:%S"), "beat", seq, "failed:", str(error)[:200], file=sys.stderr, flush=True)
+            if "This task is no longer kept alive" in str(error):  # scheduler.HEARTBEAT_ENDED: nobody works on it
+                return
         pause(20)
 
 
