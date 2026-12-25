@@ -1212,7 +1212,9 @@ live compile both show as running; steps started inside a later job phase
 `started_at` and appear in `phase_timings` from their start (outcome `running`,
 seconds `null` until they end), so image packaging and image builds show as the
 package stage while they run, and the early rollback save and UI fixture run are
-listed under `background`. Each stage carries an `id` (letters for stages that run
+listed under `background`. That save writes at most 60 MB/s and flushes every 4 MB,
+because the apps' databases share the disk (#582); once the release waits for it, the
+rest goes at full speed, and a release that ends before needing it stops it. Each stage carries an `id` (letters for stages that run
 at once), `samples` and `late` (its p95); `idle_seconds` is the time since the live
 step last reported, and a queued job lists `queued_behind`.
 Classes are the work actually done (operation, compiled or reused artifacts,
@@ -3844,6 +3846,10 @@ Finishes before the lock (12-24, #563): a finish, also one sent by release-when-
 onto its base and onto the live release and works out the release plan before the broker lock (`_finish_ahead`, step
 `finish_ahead`), at most two at once, with slots of their own. Under the lock it makes every check as before, reads the draft's fingerprint, its base,
 the live release and the checkout itself, and takes a merge only for exactly the same bytes; otherwise it merges there.
+Since 12-25 the comparison with the checkout (`_sync_report`, 5.2 s once) is made there too: the locked finish still reads
+the checkout, and takes that report only when the live release, checkout, candidate, base and changed paths are the same
+bytes. Which test files its gate runs (`broker_gate_tests`, 10.5 s once, worked out per earlier check) is still worked out
+under the lock from the files as they are then, but the references in a text seen before are remembered (`test_file_refs`).
 
 Source applies, checks and statuses before the lock (12-24, #563): a direct source apply (`v3_source_apply`) read the whole draft twice under the lock
 (held 15.3 s once while the disk was busy), a new check and a task status once each. An apply and a check now read it

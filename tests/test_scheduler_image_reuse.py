@@ -504,7 +504,7 @@ class OverlappedPackagingTests(unittest.TestCase):
         # No build may depend on another build's session for the shared dependency read (5a16e190).
         self.assertEqual(self.order,["clear","api","loop"]);self.assertEqual(job["package_ingests_cleared"],[0])
         source=(Path(__file__).parents[1]/"build-service/host.py").read_text()
-        body=source[source.index("    def _build_packaged(self,contexts,job_id):"):source.index("    def export(self, images, destination):")]
+        body=source[source.index("    def _build_packaged(self,contexts,job_id):"):source.index("    def export(self, images, destination")]
         self.assertNotIn("background(",body)
     def test_a_role_that_lost_its_session_is_rebuilt_once_after_clearing(self):
         for error in ("failed to solve: DeadlineExceeded: failed to compute cache key: no active session for qkeqq: context deadline exceeded",

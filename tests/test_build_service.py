@@ -80,6 +80,14 @@ class LineMergeTests(unittest.TestCase):
         live=src.replace("line1\n","line1\nnew-a\nnew-b\nnew-c\n");draft=src.replace("line10\n","LINE10\n")
         text=self.code(src,live,draft)
         self.assertIn("new-c\n",text);self.assertIn("LINE10\n",text);self.assertEqual(text.splitlines().index("LINE10"),12)
+    def test_conflict_lines_compares_each_side_once(self):
+        """#563 (12-25): the live side was compared again for every edit of the task, 20 s to 2 min after a release."""
+        release=fixtures.host.release;value=lambda lines:(0o644,"\n".join(lines).encode())
+        base=[str(n)for n in range(40)];task=[n+"t"if int(n)%4==0 else n for n in base];live=[n+"l"if int(n)%8==0 else n for n in base]
+        with patch.object(release.difflib,"SequenceMatcher",wraps=release.difflib.SequenceMatcher)as matcher:
+            self.assertEqual(["1-1","9-9","17-17","25-25","33-33"],release.conflict_lines(value(base),value(task),value(live)))
+        self.assertEqual(2,matcher.call_count)
+
     def test_same_line_code_conflict_reports_base_lines_and_keeps_the_rest(self):
         release=fixtures.host.release;validate=fixtures.host.context_digest
         src="fn a() {}\n\nfn b() {}\n\nfn c() {}\n"

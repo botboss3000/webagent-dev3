@@ -1,5 +1,6 @@
 """check=python_test runs named broker tests in a locked container and fails only on failures it introduced."""
 from pathlib import Path
+import os
 import re
 import subprocess
 import sys
@@ -563,6 +564,25 @@ class ReleaseGateTests(unittest.TestCase):
 
 
 class TestChangeAdviceTests(unittest.TestCase):
+    def test_the_gate_reads_each_file_anew_but_works_out_unchanged_text_once(self):
+        """#563 (12-25): a finish worked this out once per earlier check, 10.5 s under the broker lock."""
+        with tempfile.TemporaryDirectory() as temp:
+            tests = Path(temp) / "v3/tests"
+            (Path(temp) / "v3/build-service").mkdir(parents=True)
+            tests.mkdir()
+            (Path(temp) / "v3/build-service/host.py").write_text("")
+            (tests / "test_one.py").write_text("import host  # gate-memo one\n")
+            (tests / "test_two.py").write_text("import json  # gate-memo two\n")
+            gate = lambda: host.broker_gate_tests(Path(temp), ["v3/build-service/host.py"])
+            self.assertEqual(["test_one"], gate())
+            before = host.test_file_refs.cache_info().misses
+            self.assertEqual(["test_one"], gate())
+            self.assertEqual(before, host.test_file_refs.cache_info().misses)
+            same = (tests / "test_two.py").stat()
+            (tests / "test_two.py").write_text("import host  # gate-memo two\n")  # same length and times
+            os.utime(tests / "test_two.py", ns=(same.st_atime_ns, same.st_mtime_ns))
+            self.assertEqual(["test_one", "test_two"], gate())
+
     def test_source_without_a_test_gets_advice_and_a_test_silences_it(self):
         rs = "v3/crates/modules/chat/src/lib.rs"
         before, after = {rs: (0o644, b"fn a() {}")}, {rs: (0o644, b"fn a() {} fn b() {}")}

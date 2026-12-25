@@ -201,6 +201,54 @@ class ThenReleaseTests(unittest.TestCase):
         self.assertEqual([False, True], sorted(set(made)))
         self.assertEqual(1, len(self.releases(item)))
 
+    def compared(self, item, during=None):
+        """Where a finish's comparison with the checkout ran (True: under the lock), its report, and the same report made anew."""
+        ran, anew, real, report = [], [], host.release.checkout_drift, self.broker._sync_report
+        def drift(*args, **kwargs):
+            ran.append(self.broker.lock.held_here())
+            return real(*args, **kwargs)
+        def reported(live, candidate, changed, offset=0, base=None, checkout=None):
+            made = report(live, candidate, changed, offset, base, checkout)
+            if checkout is None:
+                anew.append((made, real(live, self.runner.snapshot(), candidate, changed, host.context_digest, offset, base)))
+            return made
+        with patch.object(self.broker, "_start_next"), patch.object(host.release, "checkout_drift", drift), \
+                patch.object(self.broker, "_sync_report", reported):
+            self.merges(during)
+            self.broker._then_release_pass()
+        for made, again in anew:
+            self.assertEqual(again, made)
+        return ran, [made for made, _ in anew]
+
+    def test_the_finish_compares_the_checkout_before_the_lock(self):
+        """#563 (12-25): 5.2 s under the lock. It still reads the checkout there and takes the report only for the same bytes."""
+        item, job = self.pending("then-release-sync")
+        time.sleep(0.05)
+        ran, reports = self.compared(item)
+        self.assertEqual(([False], 1), (ran, len(reports)))
+        self.assertEqual(1, len(self.releases(item)))
+
+    def test_a_checkout_that_moved_meanwhile_is_compared_again_under_the_lock(self):
+        item, job = self.pending("then-release-sync-moved")
+        time.sleep(0.05)
+        files = host.release.entries(self.runner.blob, host.context_digest)
+        real, moved = self.runner.snapshot, []
+        def snapshot(*args, **kwargs):  # the checkout alone moves; the live release stays as it is
+            return host.release.archive({**files, "v3/Cargo.toml": (0o644, b"edited in the checkout\n")}, host.context_digest) if moved else real(*args, **kwargs)
+        with patch.object(self.runner, "snapshot", snapshot), patch.object(self.broker, "_current_release_blob", return_value=self.runner.blob):
+            ran, reports = self.compared(item, lambda: moved.append(1))
+        self.assertEqual([False, True], ran)
+        self.assertEqual(["Cargo.toml"], [row["path"] for row in reports[0]["files"]])
+
+    def test_the_reports_key_covers_every_input(self):
+        blob, other = (host.release.archive({"v3/a": (0o644, body)}, lambda _: None) for body in (b"1", b"2"))
+        base = [blob, blob, blob, ["v3/a"], 0, blob]
+        keys = [self.broker._sync_key(*base)]
+        for place, value in enumerate((other, other, other, ["v3/b"], 40, other)):
+            keys.append(self.broker._sync_key(*[value if i == place else each for i, each in enumerate(base)]))
+        keys.append(self.broker._sync_key(*base[:5], None))
+        self.assertEqual(len(keys), len({repr(key) for key in keys}))
+
     def test_a_draft_edited_meanwhile_is_refused_as_before(self):
         item, job = self.pending("then-release-edited")
         time.sleep(0.05)

@@ -2515,6 +2515,9 @@ def broker_change(job):
         str(p).startswith(("v3/build-service/", "build-service/")) for p in job.get("changed_paths") or ()) or bool(
         job.get("release_root") and broker_test_files(job["release_root"], job.get("changed_paths") or ()))
 
+# Remembered by the whole text (#563): a finish asks this of every broker test file once per earlier check of its task, 10.5 s
+# under the broker lock on 12-25. The files are read each time; 512 texts are about three versions of all of them (17 MB).
+@functools.lru_cache(maxsize=512)
 def test_file_refs(text):
     """Module names a test file imports or loads by file name (`load('host.py')`, or `load('host')` with `name+'.py'`)."""
     # Every module of `import a, b as c` (12-23: only the first was seen), and `from a import ...`.
@@ -2690,6 +2693,7 @@ def skipped_test_ids(text):
         found.add(match[1])
     return sorted(found)
 
+@functools.lru_cache(maxsize=512)
 def reads_file(text,name):
     """Whether a test uses a non-Python broker file. README.md counts only when the broker's own README is read: a line
     reading (read_text, read_bytes, open) "build-service/README.md", README.md beside a name assigned the folder, a
@@ -2770,6 +2774,35 @@ def rerun_report(job,jobs,limit=30):
     if not tests:return None
     recent=sorted((j for j in jobs if j.get("operation")in("build_deploy","ui_deploy","plugin_deploy")and j.get("finished_at")),key=lambda j:j["finished_at"])[-limit:]
     return {"tests":tests,"releases":len(recent),"counts":{t:sum(t in passed(j)for j in recent)for t in tests}}
+
+class PacedSave:
+    """Writes `docker save`'s output at the disk pace of the other large copies (executor.py's warm_copy): 2 GB at full
+    speed with one flush at the end held the commits of the apps' databases on the same disk (#582).
+    `hurry`: the release waits for it now, so the rest goes without rests. `drop`: the release ended without it."""
+    def __init__(self):
+        self.hurry, self.drop = threading.Event(), threading.Event()
+
+    def into(self, stream):
+        self.stream, self.written, self.flushed, self.began = stream, 0, 0, time.monotonic()
+        return self
+
+    def write(self, data):
+        if self.drop.is_set():
+            raise PermissionError("the release ended before it needed the rollback save")
+        view = memoryview(data)
+        while view:
+            view = view[self.stream.write(view):]
+        self.written += len(data)
+        size = self.written - self.flushed
+        if size < executor_module.Executor.WARM_COPY_CHUNK:
+            return
+        flush = time.monotonic()
+        executor_module.Executor.warm_flush(self.stream.fileno(), self.flushed, size)
+        now = time.monotonic()
+        rest = max(size / executor_module.Executor.WARM_COPY_BYTES_PER_SECOND - (now - self.began), now - flush)
+        self.hurry.wait(min(rest, 1))  # a cancel is seen only after the rest
+        self.flushed, self.began = self.written, time.monotonic()
+
 
 class Runner:
     """Own fixed host recipes, confined snapshots, measured execution and verified publication effects."""
@@ -3001,7 +3034,8 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def disk_finish(self,name,measured_bytes=0):
         """Release exact phase demand; output footprints conservatively calibrate the same recipe."""
         if getattr(self,"retention_enabled",False):return self.resource_request({"operation":"disk_finish","container":name,"measured_bytes":measured_bytes})
-    def command(self, argv, stdin=None, timeout=3600, output_file=None, private_raw=False):
+    def command(self, argv, stdin=None, timeout=3600, output_file=None, private_raw=False, errors_file=None):
+        # errors_file keeps error output out of output_file; its text is in the failure as usual.
         # Explicit arguments only; the model never supplies argv. Environment
         # has no application tokens, cookies or provider credentials.
         argv=no_core_dumps(label_job_container(list(argv),getattr(self.job_context,"job",None)))
@@ -3011,7 +3045,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 job=getattr(self.job_context,"job",None)or{};self.retain_image(image,job.get("job_id"))
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": CONFIG["service_home"], "LANG": "C.UTF-8"}
         with subprocess.Popen(argv, cwd=self.source, env=env, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True) as proc:
+                              stdout=subprocess.PIPE, stderr=errors_file or subprocess.STDOUT, start_new_session=True) as proc:
             output = bytearray()
             first_error = None
             observer = None
@@ -3106,6 +3140,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 code = proc.wait(timeout=5)
                 outcome = "failed" if code else "completed"
                 writer.join(timeout=5)
+                if errors_file is not None:
+                    errors_file.seek(0)
+                    output.extend(errors_file.read(MAX_LOG))
                 text = scrub(bytes(output).decode("utf-8", "replace"), self.secrets)
                 if code:
                     lead = first_error + "\n" if first_error and first_error not in text else ""
@@ -4504,12 +4541,17 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         return results
 
 
-    def export(self, images, destination):
+    def export(self, images, destination, paced=None):
         if any(not re.fullmatch(r"sha256:[0-9a-f]{64}", image) for image in images):
             raise ValueError("invalid rollback image")
         temporary = destination.with_name(".rollback-" + uuid.uuid4().hex + ".tar")
         try:
-            self.command(["docker", "save", "-o", str(temporary), *images])
+            if paced is None:
+                self.command(["docker", "save", "-o", str(temporary), *images])
+            else:
+                private = lambda path, flags: os.open(path, flags | os.O_NOFOLLOW, 0o600)
+                with open(temporary, "xb", buffering=0, opener=private) as stream, tempfile.TemporaryFile() as errors:
+                    self.command(["docker", "save", *images], output_file=paced.into(stream), errors_file=errors)
             os.chmod(temporary, 0o600)
             fd = os.open(temporary, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
             try:
@@ -8297,9 +8339,18 @@ class Broker:
                              "then run preflight/ui_test again. Do not finish this task assuming it includes those released changes.")}
 
     def _sync_report(self, live, candidate, changed, offset=0, base=None, checkout=None):
-        """checkout: its bytes when the caller read them already; only preflight, whose reports are advice, does."""
-        return release.checkout_drift(live, self.runner.snapshot() if checkout is None else checkout, candidate,
-                                      changed, context_digest, offset, base)
+        """checkout: its bytes when the caller read them already; only preflight, whose reports are advice, does. A finish
+        reads it here and takes its own report from before the lock (_finish_ahead) only for exactly the same inputs."""
+        checkout = self.runner.snapshot() if checkout is None else checkout
+        ready = (getattr(_FINISH_AHEAD, "value", None) or {}).get("sync")
+        if ready is not None and ready[0] == self._sync_key(live, checkout, candidate, changed, offset, base):
+            return copy.deepcopy(ready[1])
+        return release.checkout_drift(live, checkout, candidate, changed, context_digest, offset, base)
+
+    @staticmethod
+    def _sync_key(live, checkout, candidate, changed, offset, base):
+        """Everything checkout_drift works from."""
+        return (*(blob_key(blob) for blob in (live, checkout, candidate)), sorted(changed), offset, base and blob_key(base))
 
     def _other_task_row(self, item):
         """Read-only view of a task this caller does not own: status, owning session, latest job and its queue place."""
@@ -19487,7 +19538,7 @@ class Broker:
 
     def _finish_ahead(self, request, tree):
         """Before the broker lock (#563): merge what a finish merges under it (its draft onto its base and onto the live
-        release) and work out the release plan; a finish sent by release-when-passed held the lock 6.0 s with this on
+        release), work out the release plan and compare the checkout with it; a finish sent by release-when-passed held the lock 6.0 s with this on
         12-24. tree: this request's draft read-ahead. The locked finish still reads the draft, its base and the live
         release itself and takes a result only for exactly these bytes (_finish_candidate); it makes every check and
         reads the checkout as before. Best effort and read-only: None when this is not the finish of the draft as read
@@ -19509,6 +19560,13 @@ class Broker:
             self._cached_release_plan(indexed, changed, candidate, base, request["trusted"])
         except Exception:  # noqa: BLE001 - a head start only; the locked finish works it out and reports a real fault
             return None
+        try:
+            broker_gate_tests(tree[0], changed)  # only to have the test files' references remembered (test_file_refs)
+            checkout = self.runner.snapshot()
+            made["sync"] = (self._sync_key(live, checkout, candidate, indexed, 0, base),
+                            self._sync_report(live, candidate, indexed, base=base, checkout=checkout))
+        except Exception:  # noqa: BLE001 - as above, and the merges stay usable
+            pass
         _record_step("finish_ahead", started, read, written)
         return made
 
@@ -21910,13 +21968,14 @@ class Broker:
             # Record a failure when it happens, so progress and the monitor see it before the join (B1).
             with self.lock:
                 job.setdefault("early_work", {})[key] = failure_summary(scrub(str(error), self.runner.secrets))
+        paced = PacedSave()
         def rollback():
             try:
                 with host_phase(job, "early_rollback_save"):
                     images = [self.runner.inspect(name)["Image"] for name in TARGETS]
                     path = self.state / "execution" / job["job_id"] / "rollback-early.tar"
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    self.runner.export(images, path)
+                    self.runner.export(images, path, paced)
                     return images, path
             except Exception as error:
                 record("rollback", error)
@@ -21929,6 +21988,7 @@ class Broker:
                 record("ui", error)
                 raise
         early = {"rollback": executor.background(rollback, "early-rollback")}
+        early["rollback"].paced = paced
         if self.ui_publication.enabled(job):
             early["ui"] = executor.background(ui, "early-ui-tests")
         if (job.get("release_root") and getattr(getattr(self, "scheduler", None), "mode", None) == "enforce"
@@ -21974,8 +22034,12 @@ class Broker:
             return None
         return result if result is not None and job.get("release_root") == root else None
 
-    def _join_early(self, job, early):
-        """Wait for overlapped work; a failure there only costs the time it would have saved."""
+    def _join_early(self, job, early, needed=True):
+        """Wait for overlapped work; a failure there only costs the time it would have saved. Not `needed`: the release
+        ended before it used the work, so a rollback save still running is stopped."""
+        if "rollback" in early:
+            paced = early["rollback"].paced
+            (paced.hurry if needed else paced.drop).set()
         # Early confined work still here means the release ended before preparing_plugins: stop it, do not wait.
         confined = early.pop("confined", None)
         if confined is not None:
@@ -22344,7 +22408,7 @@ class Broker:
                     self._save(job)
         finally:
             mark = time.monotonic()
-            self._join_early(job, early)
+            self._join_early(job, early, needed=False)
             (self.state / "execution" / job["job_id"] / "rollback-early.tar").unlink(missing_ok=True)
             mark = self._finish_step(job, "join_early", mark)
             if hasattr(self.runner, "job_context"):

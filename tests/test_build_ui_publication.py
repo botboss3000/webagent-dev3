@@ -2,6 +2,7 @@
 import difflib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -826,13 +827,74 @@ class PublicationAdmissionIntegrationTests(ConcurrentUIEntryTests):
         self.assertAlmostEqual(self.broker.jobs[job]["queue_renew_from"],time.time(),delta=60)  # its 48 hours in the queue start again (#541)
 
 
+class PacedRollbackSaveTests(unittest.TestCase):
+    """#582: the image save beside the build keeps a steady disk pace. A Python child stands in for docker."""
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup);self.root=Path(temp.name)
+        self.runner=fixtures.host.Runner(self.root);self.path=self.root/"rollback-early.tar";self.pids=[]
+        executor=fixtures.host.executor_module.Executor
+        pace=unittest.mock.patch.multiple(executor,WARM_COPY_CHUNK=100_000,WARM_COPY_BYTES_PER_SECOND=1_000_000)
+        pace.start();self.addCleanup(pace.stop)
+    def save(self,script,paced):
+        import sys
+        real=self.runner.command
+        def command(argv,**kwargs):
+            self.assertEqual(argv,["docker","save","sha256:"+"a"*64])
+            return real([sys.executable,"-c","import os,sys,time;open(%r,'w').write(str(os.getpid()));o=sys.stdout.buffer;"%str(self.root/"pid")+script],**kwargs)
+        with unittest.mock.patch.object(self.runner,"command",command):self.runner.export(["sha256:"+"a"*64],self.path,paced)
+    def assert_nothing_left(self):
+        self.assertEqual([p.name for p in self.root.iterdir()],["pid"])
+        with self.assertRaises(ProcessLookupError):os.kill(int((self.root/"pid").read_text()),0)
+    def test_keeps_the_pace_flushes_each_piece_and_keeps_messages_out_of_the_file(self):
+        flushed=[];real=fixtures.host.executor_module.Executor.warm_flush
+        def flush(fd,offset,size):
+            self.assertEqual(os.fstat(fd).st_mode&0o777,0o600);flushed.append((offset,size));real(fd,offset,size)
+        with unittest.mock.patch.object(fixtures.host.executor_module.Executor,"warm_flush",flush):
+            started=time.monotonic();self.save("print('a warning',file=sys.stderr,flush=True);o.write(bytes(range(256))*2000)",fixtures.host.PacedSave())
+        self.assertGreater(time.monotonic()-started,0.4)  # 512 kB at 1 MB/s; the last piece has no rest
+        self.assertEqual(self.path.read_bytes(),bytes(range(256))*2000);self.assertEqual(self.path.stat().st_mode&0o777,0o600)
+        self.assertGreaterEqual(len(flushed),3);self.assertEqual(flushed[0][0],0)
+        for (offset,size),after in zip(flushed,flushed[1:]):self.assertEqual(offset+size,after[0])
+    def test_a_release_that_needs_it_gets_the_rest_at_full_speed(self):
+        paced=fixtures.host.PacedSave();timer=threading.Timer(0.5,paced.hurry.set);timer.start();self.addCleanup(timer.cancel)
+        started=time.monotonic();self.save("o.write(bytes(20_000_000))",paced)
+        self.assertLess(time.monotonic()-started,10)  # 20 s at the pace
+        self.assertEqual(self.path.stat().st_size,20_000_000)
+    def test_a_failing_save_reports_its_own_error_and_leaves_nothing(self):
+        with self.assertRaisesRegex(RuntimeError,"no such image"):
+            self.save("o.write(bytes(300_000));o.flush();print('no such image',file=sys.stderr);sys.exit(1)",fixtures.host.PacedSave())
+        self.assert_nothing_left()
+    def test_a_full_disk_ends_the_save_and_leaves_nothing(self):
+        paced=fixtures.host.PacedSave();into=paced.into
+        with open("/dev/full","wb",buffering=0)as full:
+            paced.into=lambda stream:into(full)
+            with self.assertRaisesRegex(OSError,"No space left"):self.save("o.write(bytes(300_000));o.flush();time.sleep(60)",paced)
+        self.assert_nothing_left()
+    def test_a_cancelled_or_ended_release_stops_docker_and_leaves_nothing(self):
+        for how in ("cancel","drop"):
+            with self.subTest(how):
+                paced=fixtures.host.PacedSave();cancel=threading.Event()
+                self.runner.job_context.job={"job_id":str(uuid.uuid4())};self.runner.job_context.event=cancel
+                write=paced.write;stop=cancel if how=="cancel"else paced.drop
+                def first_data_then_stop(data):write(data);stop.set()
+                paced.write=first_data_then_stop
+                before=set(os.listdir("/proc/self/fd"));started=time.monotonic()
+                with self.assertRaises(PermissionError):self.save("\nfor _ in range(200):o.write(bytes(65536))",paced)
+                self.assertLess(time.monotonic()-started,8);self.assert_nothing_left()
+                self.assertEqual(before,set(os.listdir("/proc/self/fd")))
+    def test_the_save_during_deployment_stays_at_full_speed(self):
+        with unittest.mock.patch.object(self.runner,"command",side_effect=lambda argv,**kwargs:Path(argv[argv.index("-o")+1]).write_bytes(b"x"))as command:
+            self.runner.export(["sha256:"+"a"*64],self.path)
+        self.assertEqual(command.call_args.kwargs,{})
+
+
 class EarlyBuildWorkTests(unittest.TestCase):
     """Rollback saving and UI fixtures overlap the Rust build; failures only cost the saved time."""
     def broker(self,ui_enabled=True,fail_export=False):
         import types
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup);root=Path(temp.name)
         exported=[];prewarmed=[]
-        def export(images,path):
+        def export(images,path,paced):
             if fail_export:raise RuntimeError("docker save failed")
             exported.append(images);path.write_bytes(b"images")
         executor=fixtures.host.executor_module.Executor(types.SimpleNamespace(job_context=threading.local()),None,{})
@@ -850,6 +912,15 @@ class EarlyBuildWorkTests(unittest.TestCase):
         self.assertEqual(path,broker.state/"execution"/job["job_id"]/"rollback-early.tar");self.assertTrue(path.is_file())
         self.assertEqual(prewarmed,[b"blob"]);self.assertEqual(job["early_work"]["ui"],{"executed":1,"reused":2})
         self.assertEqual(sorted(t["phase"]for t in job["phase_timings"]),["early_rollback_save","early_ui_tests"])
+    def test_the_join_hurries_a_needed_save_and_drops_one_nobody_needs(self):
+        for needed in (True,False):
+            broker,_,_=self.broker(ui_enabled=False);seen=[]
+            def export(images,path,paced):
+                seen.append((paced.hurry.wait(5)if needed else paced.drop.wait(5),paced.hurry.is_set(),paced.drop.is_set()))
+            broker.runner.export=export
+            job={"job_id":str(uuid.uuid4()),"operation":"build_deploy"}
+            broker._join_early(job,broker._start_early(job,b"blob"),needed=needed)
+            self.assertEqual(seen,[(True,needed,not needed)])
     def test_other_operations_and_disabled_publication_skip_overlap(self):
         broker,exported,prewarmed=self.broker(ui_enabled=False)
         self.assertEqual(broker._start_early({"job_id":str(uuid.uuid4()),"operation":"deploy"},b"blob"),{})

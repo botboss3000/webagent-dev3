@@ -3600,6 +3600,18 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(60, len(full["phase_timings"]))
         self.assertNotIn("counts", full)
 
+    def test_a_failed_release_drops_its_rollback_save_and_a_good_one_hurries_it(self):
+        build = self.runner.build
+        for fail in (True, False):
+            paced = host.PacedSave()
+            early = {"rollback": Mock(paced=paced, result=lambda: None)}
+            def broken(*args):
+                raise RuntimeError("compile failed")
+            with patch.object(self.broker, "_start_early", return_value=early), patch.object(self.runner, "build", broken if fail else build):
+                done = self.wait(self.build("save-" + str(fail)))
+            self.assertEqual("failed" if fail else "completed", done["status"])
+            self.assertEqual((not fail, fail), (paced.hurry.is_set(), paced.drop.is_set()))
+
     def test_atomic_export_is_unpublished_until_command_succeeds(self):
         runner = host.Runner()
         destination = Path(self.temp.name) / "rollback-images.tar"

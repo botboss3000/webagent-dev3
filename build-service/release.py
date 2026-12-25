@@ -594,8 +594,10 @@ def conflict_lines(base, task, live):
         matcher = difflib.SequenceMatcher(None, old, other, autojunk=False)
         return [(i1, i2) for tag, i1, i2, _, _ in matcher.get_opcodes() if tag != "equal"]
     found = []
-    for a1, a2 in edits(mine):
-        for b1, b2 in edits(theirs):
+    # Once, not per edit of mine (#563, 12-25: 20 s to 2 min of computing after a release, slowing every broker request).
+    ours, others = edits(mine), edits(theirs)
+    for a1, a2 in ours:
+        for b1, b2 in others:
             if a1 <= b2 and b1 <= a2:
                 start = min(a1, b1) + 1
                 label = f"{start}-{max(a2, b2, start)}"
