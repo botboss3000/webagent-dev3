@@ -160,38 +160,70 @@ pub fn queue_level(owner_tier: &str, owner_tiers: &[String], administrator_calle
 /// Plus's, behind Administrator, so nobody waits for ever.
 pub const PROMOTED_LEVEL: i64 = 1;
 
-/// Refuse a policy whose tier values ask for more runs at once than the server can hold
-/// (plus tier spec 8.2): every tier but Administrator's `max_active_runs` and owner limits'
-/// `runs_at_once` and `agent_users_at_once` must be at most `ceiling`, the loop's
-/// `scheduler.max_active_runs` (0: no ceiling, nothing to check).
-pub fn check_ceiling(policy: &Value, ceiling: usize) -> Result<()> {
+/// Where a tier holds a number of runs (or people) at once that the server's run limit bounds.
+const RUNS_AT_ONCE: [&str; 3] = [
+    "/max_active_runs",
+    "/owner_limits/runs_at_once",
+    "/owner_limits/agent_users_at_once",
+];
+
+/// A tier value above the server's run limit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Above {
+    pub tier: String,
+    /// The value's place in the tier, such as `owner_limits.runs_at_once`.
+    pub name: String,
+    pub value: u64,
+}
+
+/// The tier values that ask for more runs at once than the server can hold (plus tier spec
+/// 8.2): every tier but Administrator's `max_active_runs` and owner limits' `runs_at_once` and
+/// `agent_users_at_once` above `ceiling`, the loop's `scheduler.max_active_runs` (0: no
+/// ceiling, nothing is above it).
+#[must_use]
+pub fn above_ceiling(policy: &Value, ceiling: usize) -> Vec<Above> {
+    let limit = u64::try_from(ceiling).unwrap_or(u64::MAX);
+    let mut above = Vec::new();
     if ceiling == 0 {
-        return Ok(());
+        return above;
     }
-    for (id, definition) in policy["tiers"].as_object().into_iter().flatten() {
-        if id == crate::ADMINISTRATOR_TIER {
+    for (tier, definition) in policy["tiers"].as_object().into_iter().flatten() {
+        if tier == crate::ADMINISTRATOR_TIER {
             continue;
         }
-        let owner = &definition["owner_limits"];
-        for (name, value) in [
-            ("max_active_runs", &definition["max_active_runs"]),
-            ("owner_limits.runs_at_once", &owner["runs_at_once"]),
-            (
-                "owner_limits.agent_users_at_once",
-                &owner["agent_users_at_once"],
-            ),
-        ] {
-            if value
-                .as_u64()
-                .is_some_and(|value| value > u64::try_from(ceiling).unwrap_or(u64::MAX))
-            {
-                bail!(
-                    "Tier {id}: {name} {value} is above the server's limit of {ceiling} runs at once"
-                );
+        for place in RUNS_AT_ONCE {
+            let value = definition.pointer(place).and_then(Value::as_u64);
+            if let Some(value) = value.filter(|value| *value > limit) {
+                above.push(Above {
+                    tier: tier.clone(),
+                    name: place[1..].replace('/', "."),
+                    value,
+                });
             }
         }
     }
+    above
+}
+
+/// Refuse to save a policy or a server limit with a tier value [`above_ceiling`].
+pub fn check_ceiling(policy: &Value, ceiling: usize) -> Result<()> {
+    if let Some(Above { tier, name, value }) = above_ceiling(policy, ceiling).first() {
+        bail!("Tier {tier}: {name} {value} is above the server's limit of {ceiling} runs at once");
+    }
     Ok(())
+}
+
+/// Lower every tier value [`above_ceiling`] to the ceiling, never raising one; returns the
+/// values as they were.
+pub fn lower_to_ceiling(policy: &mut Value, ceiling: usize) -> Vec<Above> {
+    let above = above_ceiling(policy, ceiling);
+    for found in &above {
+        let place = format!("/{}", found.name.replace('.', "/"));
+        if let Some(value) = policy["tiers"][&found.tier].pointer_mut(&place) {
+            *value = Value::from(ceiling);
+        }
+    }
+    above
 }
 
 /// A level's 24-hour, 7-day and 30-day message limits with one agent, as
@@ -343,6 +375,38 @@ mod tests {
         assert_eq!(limits.free_cap(10), Some(1));
         assert_eq!(limits.free_cap(0), None);
         assert!(RunLimits::from_policy(&json!({"run_limits":{"plus_reserved_runs":65}})).is_err());
+    }
+
+    #[test]
+    fn values_above_the_server_limit_are_lowered_to_it_and_nothing_else_changes() {
+        let policy = json!({"revision":7,"tiers":{"administrator":{"max_active_runs":200},
+            "plus":{"max_active_runs":9,"daily_turns":300,
+                "owner_limits":{"runs_at_once":9,"agent_users_at_once":3,"run_steps":500}},
+            "free":{"max_active_runs":2,"owner_limits":{"run_steps":100}}}});
+        let mut lowered = policy.clone();
+        let above = lower_to_ceiling(&mut lowered, 4);
+        let names: Vec<_> = above
+            .iter()
+            .map(|found| (found.tier.as_str(), found.name.as_str(), found.value))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("plus", "max_active_runs", 9),
+                ("plus", "owner_limits.runs_at_once", 9)
+            ]
+        );
+        let mut expected = policy.clone();
+        expected["tiers"]["plus"]["max_active_runs"] = json!(4);
+        expected["tiers"]["plus"]["owner_limits"]["runs_at_once"] = json!(4);
+        assert_eq!(lowered, expected);
+        check_ceiling(&lowered, 4).unwrap();
+        // A limit at or above every value, or none, changes nothing.
+        for ceiling in [0, 9, 64] {
+            let mut same = policy.clone();
+            assert_eq!(lower_to_ceiling(&mut same, ceiling), []);
+            assert_eq!(same, policy);
+        }
     }
 
     #[test]

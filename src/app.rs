@@ -792,6 +792,7 @@ pub(crate) async fn run_process() -> Result<()> {
     }
     // Once ready, this program's next starts are ordinary restarts for the check of the agents.
     let started = app.clone();
+    let is_loop = role == "loop";
     tokio::spawn(async move {
         while !started.ready.load(Ordering::Acquire) {
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -803,6 +804,12 @@ pub(crate) async fn run_process() -> Result<()> {
         }
         if let Err(error) = crate::agents_api::report_stopped(store).await {
             tracing::warn!(%error, "A stopped agent was not filed as an issue");
+        }
+        // Every process logs it; the loops leave the tracker entry to the API.
+        if let Err(error) =
+            crate::api::live_configuration::report_lowered_limits(&store.root, !is_loop).await
+        {
+            tracing::warn!(%error, "The run limits were not checked against each other");
         }
     });
     match role.as_str() {

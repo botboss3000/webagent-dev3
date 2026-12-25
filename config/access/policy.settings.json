@@ -239,7 +239,7 @@
         ]
       },
       "bounds": "validator",
-      "notes": "Must not exceed the loop's scheduler.max_active_runs (the server-wide limit); a policy that does is refused. The administrator level has none."
+      "notes": "Must not exceed the loop's scheduler.max_active_runs (the server-wide limit); saving a policy that does is refused, and a hand-edited one is used with the value lowered to that limit. The administrator level has none."
     },
     {
       "id": "access.tier.owner_limits.compute_seconds_per_day",

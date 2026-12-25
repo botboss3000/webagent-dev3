@@ -19,20 +19,55 @@ pub fn server_run_ceiling() -> usize {
     if !webagent_configuration::live::writable() {
         return 0;
     }
-    std::fs::read(LOOP_RUNTIME)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|runtime| runtime["scheduler"]["max_active_runs"].as_u64())
-        .and_then(|ceiling| usize::try_from(ceiling).ok())
-        .unwrap_or(0)
+    webagent_configuration::live::parsed(LOOP_RUNTIME, POLICY_LIMIT, |bytes| {
+        let runtime: Value = serde_json::from_slice(bytes)?;
+        let ceiling = runtime["scheduler"]["max_active_runs"].as_u64();
+        Ok(usize::try_from(ceiling.unwrap_or(0))?)
+    })
+    .unwrap_or(0)
 }
 
-/// A policy as loaded: valid, and asking no tier for more runs at once than the server holds.
-fn parse_policy(bytes: &[u8]) -> Result<Value> {
+/// A valid policy as written in its file, with its digest.
+fn parse_policy(bytes: &[u8]) -> Result<(Value, String)> {
     let value: Value = serde_json::from_slice(bytes)?;
     validate_configuration(&value)?;
-    crate::run_limits::check_ceiling(&value, server_run_ceiling())?;
-    Ok(value)
+    let digest = webagent_configuration::digest(&value);
+    Ok((value, digest))
+}
+
+/// The policy in use, with its digest: the file's, with every level value above the server's
+/// run limit lowered to that limit. A server limit below a level's (a hand edit or a release;
+/// the settings pages refuse it) must not fail every access check and with it the start (#661).
+/// The file is parsed once per version; the limit is compared on each use, so a change of
+/// either file counts at once.
+fn policy_in_use(path: &std::path::Path) -> Result<(Value, String)> {
+    let (mut value, mut digest) =
+        webagent_configuration::live::parsed_path(path, POLICY_LIMIT, parse_policy)?;
+    if !crate::run_limits::lower_to_ceiling(&mut value, server_run_ceiling()).is_empty() {
+        digest = webagent_configuration::digest(&value);
+    }
+    Ok((value, digest))
+}
+
+/// The server's run limit and the level values in the policy file that are above it, which
+/// [`policy_in_use`] lowers: the administrators' report at start.
+pub fn lowered_values(root: &std::path::Path) -> Result<(usize, Vec<crate::run_limits::Above>)> {
+    let (value, _) =
+        webagent_configuration::live::parsed_path(&policy_path(root), POLICY_LIMIT, parse_policy)?;
+    let ceiling = server_run_ceiling();
+    Ok((ceiling, crate::run_limits::above_ceiling(&value, ceiling)))
+}
+
+/// Refuse to save `limit` as the server's run limit while a level in the policy file asks for
+/// more. Checked against the file's own values, not the lowered ones; nothing to check where
+/// this process does not see the live files (fixtures).
+pub fn check_server_limit(limit: usize) -> Result<()> {
+    if !webagent_configuration::live::writable() {
+        return Ok(());
+    }
+    let (policy, _) =
+        webagent_configuration::live::parsed(LIVE_POLICY, POLICY_LIMIT, parse_policy)?;
+    crate::run_limits::check_ceiling(&policy, limit)
 }
 /// Fresh-install tiers; which abilities their owners' agents get is in the ability manifests.
 fn fresh_install_tiers() -> [Tier; 2] {
@@ -63,16 +98,10 @@ pub fn policy_path(root: &std::path::Path) -> std::path::PathBuf {
     }
     root.join("config/access-policy.json")
 }
-fn parse_digested(bytes: &[u8]) -> Result<(Value, String)> {
-    let value = parse_policy(bytes)?;
-    let digest = webagent_configuration::digest(&value);
-    Ok((value, digest))
-}
 /// The digest `live_access` records as the policy revision, from the same parser cache, for a
 /// revision comparison (stream B4) that needs no account or agent read.
 pub fn policy_digest(root: &std::path::Path) -> Result<String> {
-    webagent_configuration::live::parsed_path(&policy_path(root), POLICY_LIMIT, parse_digested)
-        .map(|(_, digest)| digest)
+    policy_in_use(&policy_path(root)).map(|(_, digest)| digest)
 }
 impl<C: RecordCodec> Repository<'_, C> {
     /// The live policy file in processes that save live files; a state-root file in fixtures.
@@ -106,20 +135,13 @@ impl<C: RecordCodec> Repository<'_, C> {
         Ok(lock)
     }
     pub fn read_access_policy(&self) -> Result<Value> {
-        webagent_configuration::live::parsed_path(
-            &self.access_policy_path(),
-            POLICY_LIMIT,
-            parse_policy,
-        )
+        self.read_access_policy_digested().map(|(value, _)| value)
     }
     /// The live policy with its digest, computed once per version of the file (the live
-    /// parser cache keeps both) instead of hashing the whole policy at every access check.
+    /// parser cache keeps both) instead of hashing the whole policy at every access check;
+    /// only while a level's value is lowered is it hashed each time.
     pub fn read_access_policy_digested(&self) -> Result<(Value, String)> {
-        webagent_configuration::live::parsed_path(
-            &self.access_policy_path(),
-            POLICY_LIMIT,
-            parse_digested,
-        )
+        policy_in_use(&self.access_policy_path())
     }
     pub fn save_page_policy(&self, pages: Value, expected: u64) -> Result<Value> {
         validate_pages(&pages)?;
@@ -182,8 +204,9 @@ impl<C: RecordCodec> Repository<'_, C> {
     }
     pub fn write_access_policy(&self, value: &Value) -> Result<()> {
         use std::io::Write;
-        // Never write a policy the next load would refuse (it would fail every access check):
-        // a tier asking for more runs at once than the server holds is refused here.
+        // A tier asking for more runs at once than the server holds is refused here. The
+        // callers' policy comes from `read_access_policy`, so while the server's limit is below
+        // a level's in the file, any policy save also writes the lowered value.
         crate::run_limits::check_ceiling(value, server_run_ceiling())?;
         let path = self.access_policy_path();
         if let Some(relative) = path.to_str().filter(|_| path.is_relative()) {

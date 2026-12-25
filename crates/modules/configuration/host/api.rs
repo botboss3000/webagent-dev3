@@ -92,6 +92,51 @@ pub(crate) fn id_for_live(app: &App, relative: &str) -> Option<&'static str> {
     IDS.into_iter()
         .find(|id| live_path(app, id).as_deref() == Some(relative))
 }
+/// Report level values above the server's run limit, which are in use lowered to it (#661): an
+/// error in the log and, with `file`, an entry in the issue tracker.
+pub(crate) async fn report_lowered_limits(root: &std::path::Path, file: bool) -> Result<()> {
+    use crate::access::policy_file::{lowered_values, LIVE_POLICY};
+    let (limit, above) = lowered_values(root)?;
+    if above.is_empty() {
+        return Ok(());
+    }
+    let values: Vec<_> = above
+        .iter()
+        .map(|found| format!("{} {} {}", found.tier, found.name, found.value))
+        .collect();
+    let evidence = format!(
+        "The server's run limit (scheduler.max_active_runs in {}) is {limit}, below these level \
+         limits in {LIVE_POLICY}: {}. The app runs with each of them lowered to {limit}. Raise \
+         the server's limit or lower the levels' own.",
+        webagent_engine::runtime::config::LIVE,
+        values.join(", ")
+    );
+    tracing::error!("{evidence}");
+    if !file {
+        return Ok(());
+    }
+    use webagent_issue_reporting::{Detected, Issues, Open};
+    Issues::open(root)
+        .await?
+        .file_detected(
+            &Detected {
+                source: "the check of the run limits at start",
+                feature: "Run limits",
+                kind: "bug",
+                priority: "normal",
+                place: "server run limit below a level limit",
+                cause: "",
+                evidence: &evidence,
+                meta: &json!({}),
+                open: Open::AtOnce,
+                sighting: "",
+            },
+            "",
+            "system",
+        )
+        .await?;
+    Ok(())
+}
 /// Reuse each owner's domain validator before an administrator save.
 pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
     if !value.is_object() {
@@ -108,22 +153,8 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
         "loop_runtime" => {
             let runtime = serde_json::from_value::<loop_runtime::Config>(value.clone())?;
             runtime.validate()?;
-            // The server-wide run limit may not go below what a tier promises (spec 8.2). Only
-            // where the app runs on its live files (fixtures keep their own policy).
-            let policy = webagent_configuration::live::writable()
-                .then(|| {
-                    read(std::path::Path::new(
-                        crate::access::policy_file::LIVE_POLICY,
-                    ))
-                    .ok()
-                })
-                .flatten();
-            if let Some(policy) = policy {
-                crate::access::run_limits::check_ceiling(
-                    &policy,
-                    runtime.scheduler.max_active_runs,
-                )?;
-            }
+            // The server-wide run limit may not go below what a tier promises (spec 8.2).
+            crate::access::policy_file::check_server_limit(runtime.scheduler.max_active_runs)?;
         }
         "context_compaction" => {
             serde_json::from_value::<context_compaction::Config>(value.clone())?.validate()?
