@@ -58,10 +58,13 @@ function colour(value, dark) {
 }
 
 // Raised: away from the page, so lighter in the dark theme and darker in the light one.
+// In oklab, not oklch: a browser drops the hue of a near-grey colour in oklch, which turned a pale
+// green pink.
+const relight = (source, step) => `oklab(from ${source} calc(l + ${step}) a b)`;
 function shifted(source, shift, dark) {
   if (!shift) return source;
   const step = dark ? shift : -shift;
-  return `oklch(from ${source} calc(l + ${step}) c h)`;
+  return relight(source, step);
 }
 
 const autoInk = (fill) => `oklch(from ${fill} clamp(0, (0.62 - l) * 1000, 1) 0 0)`;
@@ -249,8 +252,8 @@ export function applyChatLook(host, appearance, frame = host?._chatFrame) {
   const mix = num(states.active?.accent_mix);
   const step = (value) => (dark ? value : -value);
   const own = `var(--ap-controls-fill, var(--surface-fill, transparent))`;
-  if (hover) rules.push(`@media (hover:hover) { ${scope} ${CONTROLS}:hover:not(:disabled) { background-color: oklch(from ${own} calc(l + ${step(hover)}) c h) !important; } }`);
-  if (pressed) rule(`${CONTROLS}:active`, `background-color: oklch(from ${own} calc(l + ${step(pressed)}) c h) !important;`);
+  if (hover) rules.push(`@media (hover:hover) { ${scope} ${CONTROLS}:hover:not(:disabled) { background-color: ${relight(own, step(hover))} !important; } }`);
+  if (pressed) rule(`${CONTROLS}:active`, `background-color: ${relight(own, step(pressed))} !important;`);
   if (mix) rule(ACTIVE, `background-color: color-mix(in oklab, var(--accent) ${Math.round(mix * 100)}%, ${own}) !important;`);
 
   let sheet = document.getElementById(`ap-look-${host.dataset.apLook}`);

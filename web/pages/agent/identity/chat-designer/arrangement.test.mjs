@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {accepts, dropArrangement, keepArrangement, levelHas, lookOnly, move, places, removable, setLevel, step, warehouse, withArrange, withWidgetLayout} from './arrangement.js';
+import {accepts, dropArrangement, keepArrangement, levelHas, lookOnly, move, pickStyle, places, removable, setLevel, step, warehouse, withArrange, withWidgetLayout} from './arrangement.js';
 import {draftEffective, getAt} from '../../../../components/appearance-rows/appearance-model.js';
 import {layOver} from '../../../../components/appearance-rows/appearance-model.js';
 
@@ -87,6 +87,22 @@ test('a style keeps the arrangement and an arrangement keeps the style', () => {
   assert.deepEqual(lookOnly(own), {header: {common: {band: {gap_px: 4}}}});
   const next = keepArrangement({header: {common: {rows: [{center: ['agent-name']}], band: {gap_px: 9}}}}, own);
   assert.deepEqual(next, {header: {common: {rows: [{left: ['mode']}], band: {gap_px: 9}}}, sessions: own.sessions});
+});
+
+test('a picked style brings its layout, unless the agent arranged its own', () => {
+  const style = (left, gap) => ({header: {common: {rows: [{left: [left]}], band: {gap_px: gap}}}, composer: {common: {idle: {rows: {1: {right: ['send']}}}}}});
+  const [first, second] = [style('agent-avatar', 4), style('agent-name', 9)];
+  const styles = [first, second];
+  assert.deepEqual(pickStyle(first, {}, styles), first, 'an agent with nothing of its own gets the whole style');
+  // Saved values come back with their keys in another order.
+  const saved = {composer: first.composer, header: {common: {band: {gap_px: 4}, rows: [{left: ['agent-avatar']}]}}};
+  assert.deepEqual(pickStyle(second, saved, styles), second, 'one style replaces another whole');
+  assert.deepEqual(pickStyle({}, second, styles), {}, "the app's look takes a style's layout off");
+  const own = {header: {common: {rows: [{left: ['mode']}], band: {gap_px: 1}}}, sessions: {common: {menu: {order: ['pin']}}}};
+  const kept = pickStyle(second, own, styles);
+  assert.deepEqual(kept.header, {common: {rows: [{left: ['mode']}], band: {gap_px: 9}}}, 'its own rows stay under the new look');
+  assert.equal(kept.composer, undefined, 'and the style never places a control twice');
+  assert.deepEqual(pickStyle(second, {sessions: own.sessions}, styles), {...second, sessions: own.sessions}, 'an own session menu keeps the style\'s header');
 });
 
 test('a level has what names it or a level below, and hiding goes down the ladder', () => {

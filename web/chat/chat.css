@@ -26,8 +26,8 @@
 .chat-panel-head {
   pointer-events: none;
   position: absolute;
-  /* --card-inset: the card's inner spacing (appearance.js setCardInset), so the title and the
-     divider never touch its border or frame line. */
+  /* --card-inset: the card's inner spacing (appearance.js setCardInset), so the header, the
+     messages and the message box stay inside its frame line. */
   top: var(--card-inset, 0);
   left: var(--card-inset, 0);
   right: var(--card-inset, 0);
@@ -44,9 +44,7 @@
 /* Transcript: the only scroller, running edge to edge under both overlays. */
 .chat-messages {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  inset: var(--card-inset, 0);
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: none; /* the rubber band (transcript/scroll.js) replaces the browser glow */
@@ -64,6 +62,27 @@
   min-height: 100%;
   max-width: var(--chat-content-max-width, 1000px);
   margin-inline: auto;
+}
+
+/* A card with its own ink (frame.surface.ink, appearance.js paintFrame): activity rows, notices,
+   labels and the buttons under a message sit straight on the card, so their greys come from its
+   ink and fill, not the page's. A dark card in the light theme stays readable. */
+.chat-surface[data-card-ink] {
+  --card-ink: var(--surface-ink);
+  --card-fill: var(--surface-fill);
+}
+.chat-surface[data-card-ink] :is(.v2-activity-group, .turn-gutter, .notice-row, .notice-label, .chat-transcript-status, .chat-typing-ellipsis, .v3-reply-done) {
+  --fg-1: var(--card-ink);
+  --fg-2: color-mix(in oklab, var(--card-ink) 80%, var(--card-fill));
+  --fg-3: color-mix(in oklab, var(--card-ink) 66%, var(--card-fill));
+  --bg-elev: color-mix(in oklab, var(--card-ink) 4%, var(--card-fill));
+  --bg-1: var(--bg-elev);
+  --bg-2: color-mix(in oklab, var(--card-ink) 8%, var(--card-fill));
+  --bg-tint: color-mix(in oklab, var(--card-ink) 8%, var(--card-fill));
+  --bg-tint-2: color-mix(in oklab, var(--card-ink) 14%, var(--card-fill));
+  --border: color-mix(in oklab, var(--card-ink) 18%, var(--card-fill));
+  --border-soft: var(--border);
+  --border-strong: color-mix(in oklab, var(--card-ink) 34%, var(--card-fill));
 }
 
 /* Composer: absolute at the bottom, and pass-through so the transcript under it stays
@@ -84,6 +103,20 @@
   background: transparent;
   border: none;
   pointer-events: none;
+}
+
+/* With the row above aligned to the start, the box is as wide as the messages, so the chips, the
+   box and the replies share one left edge. */
+#composer:has(> .composer-zones > .composer-zone-above > .composer-zone-row[data-align="start"]) {
+  max-width: var(--chat-content-max-width, 1000px);
+}
+/* A docked message box runs across the whole card, so its divider meets both edges. */
+#composer:has(> .composer-zones > .composer-zones-middle > .composer-surface[data-shape="docked"]) {
+  max-width: none;
+}
+#composer:has(> .composer-zones > .composer-zones-middle > .composer-surface[data-shape="docked"]),
+#composer:has(> .composer-zones > .composer-zone-above > .composer-zone-row[data-align="start"]) {
+  --composer-max-width: none;
 }
 
 /* Other panels mounted here stay clickable; the notices strip passes clicks through its gaps

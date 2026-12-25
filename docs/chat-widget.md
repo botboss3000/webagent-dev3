@@ -16,11 +16,40 @@ Presentation reads the live `config/web/chat/chat-widget.json` (served at `/conf
   "layout": "floating",
   "panel": {"side":"right","width":400,"width_unit":"px","min_width":300,"make_room":"push","page_min_width":700,"start_open":false},
   "window": {"width":440,"width_unit":"px","height":620,"height_unit":"px","min_width":300,"min_height":320,"movable":true,"resizable":true,"radius":null,"background":null,"theme":null},
-  "launcher": {"mode":"button","shape":"circle","position":"right","label":"Chat","placeholder":"Type a message"}
+  "launcher": {"mode":"button","shape":"circle","position":"right","icon":"bot","art":[],"size_px":58,"label":"Chat","placeholder":"Type a message"}
 }
 ```
 
 Launcher modes are `button` and `pill`; shapes are `circle`, `rounded-square`, and `pill`. Position accepts `left`/`right` or `bottom-left`, `bottom-right`, `top-left`, `top-right`. Pill click expands the input; submission opens the same conversation and sends through normal admission. Failed sends retain the text. Configure header `rows` with `session_dropdown` and `new_session` to expose conversation controls; `minimize` and `close` are supported in the widget header. The shell always has accessible window controls. Launcher corner actions (`launcher.corner_buttons`, e.g. sessions, new_session, open_all/close_all, element_pickup) are rendered by `web/chat/widget/window.js` and enabled where configured. Dimensions are CSS pixels, or a share of the browser window (5 to 100) when `width_unit` or `height_unit` is `%`; they are the visitor's starting size, and apply until the visitor resizes the window. They are clamped to the visible viewport (the area an open phone keyboard leaves, iPhone included, via `visualViewport`) and minimums; the chosen size returns when the keyboard closes, since only moves and resizes save it. `window.radius` sets the outer corner radius in pixels (0–64). `window.background` is a CSS colour for the window and the chat surface, which derives its panel tints from it; `window.theme` (`light` or `dark`) is the agent's default text theme to suit that colour when the website leaves the theme on `auto`. Empty or invalid values keep the defaults. Arrow keys on the window grip move it; Shift+Arrow resizes it.
+
+## The button's look
+
+Every part of the closed button is `launcher` configuration, so each agent's website button can be its own. The app's own values draw the round robot button. `web/chat/widget/launcher-look.js` turns the values into styles inside the loader's Shadow DOM; the server checks them first (`check_art`, `LAUNCHER_NUMBERS` and `LAUNCHER_SURFACE_KEYS` in `crates/modules/webapp/src/web_config.rs`), and the browser again ignores what it does not know.
+
+| Key | What it sets |
+| --- | --- |
+| `size_px` (36–120), `icon_size_px` (10–96) | the button and its icon; an unset icon is 47% of the button |
+| `offset_x_px`, `offset_y_px` (0–200) | distance from the page's side, and from its bottom or top |
+| `surface` | the button's paint: `fill`, `fill_alpha`, `ink`, `border_width_px`, `border_style`, `border_tone`, `radius_px`, `padding_px`, `shadows`, `outline`; `{}` keeps the app's |
+| `icon` | `bot`, `avatar` (the agent's own avatar: its picture, or its initial on its colour), `none`, or a name in `BUTTON_ICONS` (`launcher-look.js`; the drawings are in `launcher-icons.js`, loaded only when one is used) |
+| `image` | one picture behind the icon |
+| `art` | up to 12 pictures drawn instead of the icon, the first at the back (below) |
+| `glow`, `hover` (`grow`, `lift`, `tilt`, `none`), `entrance` (`none`, `pop`, `slide`, `fade`) | the soft light, the movement under the pointer, the first appearance |
+| `font`, `label_size_px`, `label_weight`, `label_gap_px` | the text of a labelled button; an app font's face file is linked into the page once |
+| `badge` `{enabled, surface}` | the count of waiting messages |
+| `bubble` `{place, font, surface}` | the messages by the closed button, `above` it or `beside` it, never wider than the page |
+| `corners` `{surface}` | the paint of the four hover actions (`corner_buttons` says which they are) |
+
+`window.open_motion` (`none`, `pop`, `rise`, `bounce`, `spin`, `unfold`, `stamp`, `blur`, `wipe`) is how the chat window arrives. A visitor who asks for reduced motion gets no movement.
+
+**Pictures.** Each entry of `art` is one picture laid over the button: `src` (an agent's `/chat-images/` link, the app's own `/web/chat-images/` file, or a `{light, dark}` pair; nothing else is ever loaded), `size_pct`, `x_pct` and `y_pct` against the button's size, `opacity`, and `origin_pct` `[across, down]`, the point it turns about. A picture can move in four ways, which add up:
+
+- by itself: `idle` (`spin`, `wobble`, `blink`, `pulse`, `float`, `cursor`), one round in `idle_ms`;
+- with the pointer: `pointer` (`look` slides toward it, `turn` points at it, `tilt` leans), by `pointer_amount`;
+- while the pointer is close: `near` `{x_pct, y_pct, turn_deg, open_deg, scale_pct, opacity}`;
+- when a message arrives: `news` (`bounce`, `shake`, `spin`, `lift`, `rise`, `pop`, `snip`, `flash`, `ripple`, `print`, `flip`), after `news_delay_ms`.
+
+The thirteen chat style templates each draw their landing-page demo's button this way, from `web/chat-images/button-*.svg`. The owner edits all of it on Identity → Chat designer → Widget launcher.
 
 ## Side panel
 

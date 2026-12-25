@@ -25,13 +25,14 @@ import {createShelf} from '../../../../components/shelf/shelf.js';
 import {AGENT_FILES, loadChatConfig} from '../../../../components/chat-config/chat-config.js';
 import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
 import {draftFiles, lookOf} from '../appearance.js';
-import {imageData} from './image-file.js';
-import {COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, parseList, parseRadius, parseSpaces, partOf, partOptions,
+import {imageLibrary, imagePicker, imageThumb} from '../../../../components/image-picker/image-picker.js';
+import {MAX_LAYERS} from '../../../../chat/widget/launcher-look.js';
+import {ART_FIELDS, COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, parseList, parseRadius, parseSpaces, partOf, partOptions,
   resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf, partTemplates, templateOf, applyTemplate,
   clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
   placeControl, removeControl, shiftControl, writeLayout, zoneSettingPath} from './designer-model.js';
 import {createContentBoard} from './content-board.js';
-import {dropArrangement, keepArrangement, lookOnly, whoHas, withArrange, withWidgetLayout} from './arrangement.js';
+import {dropArrangement, lookOnly, pickStyle, whoHas, withArrange, withWidgetLayout} from './arrangement.js';
 import {LAYOUT_SAVED} from '../widget-layout.js';
 
 const CSS = new URL('./designer.css', import.meta.url).href;
@@ -81,7 +82,7 @@ const describe = value => {
   return String(value);
 };
 
-export function renderChatDesigner(stage, request, {agentId, canManage, levels = null}) {
+export function renderChatDesigner(stage, request, {agentId, canManage, levels = null, identity = () => null}) {
   const {body} = createSubpage(stage, {id: 'chat-designer', title: 'Chat designer'});
   body.dataset.chatDesigner = agentId;
   body.append(node('p', 'ac-hint', 'Click any part of the sample chat to change how it looks. The Theme sets the look every part '
@@ -92,6 +93,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
   linkCss(WINDOW_CSS);
   const controlsPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/controls';
   const webPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/web';
+  const library = imageLibrary(request, agentId);
 
   const status = node('p', 'ac-hint cd-status');
   status.setAttribute('role', 'status');
@@ -192,7 +194,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
   function optionBlock(option, {compact = false} = {}) {
     const element = node('div', 'cd-option');
     element.dataset.option = option.id;
-    if (option.spec.kind === 'slots' || option.spec.kind === 'image') element.classList.add('is-wide');
+    if (['slots', 'image', 'art'].includes(option.spec.kind)) element.classList.add('is-wide');
     const rerender = () => element.replaceWith(optionBlock(option, {compact}));
     const rows = rowsOf(option, draft, effective, memory);
     const head = node('div', 'cd-option-head');
@@ -345,6 +347,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       }
       case 'slots': return [slotGrid(option, value, commit, name)];
       case 'image': return [imageControl(option, row, commit, name)];
+      case 'art': return [artControl(option, row, commit, live, name)];
       case 'json': case 'readonly': {
         if (Array.isArray(value) && value.every(item => typeof item === 'string') && spec.kind === 'readonly') {
           const field = named(node('input', 'ac-input ac-input-sm cd-text'));
@@ -369,112 +372,83 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     }
   }
 
-  // ---- a background image: what the part shows now (one image, or one for each theme) and, once
-  // pressed, the agent's images to pick from, with an upload. The list is read when it first opens.
-  const imagesPath = '/agents/' + encodeURIComponent(agentId) + '/chat-images';
-  let library = null; // {images: [{id, src, in_use}], limits}
-  async function loadLibrary() {
-    const [listed, limits] = await Promise.all([request(imagesPath),
-      fetch('/config/web/chat-images.json', {cache: 'no-store'}).then(response => response.json()).catch(() => ({}))]);
-    library = {images: listed.images, limits};
-  }
-  const thumb = src => {
-    if (!src) return node('span', 'cd-image-thumb');
-    return Object.assign(node('img', 'cd-image-thumb'), {loading: 'lazy', decoding: 'async', alt: '', src});
-  };
-  function imageControl(option, row, commit, name) {
-    const pair = isPair(row.value);
-    const linkOf = side => (pair ? row.value[side] : typeof row.value === 'string' ? row.value : '') || '';
+  // ---- a background image: what the part shows now, and the agent's images to pick from.
+  function imageControl(option, row, commit, name, choose) {
     // With no image left, a value that would show from below (the app's, or Common's) is turned off.
-    const below = (row.kind === 'split' ? getAt(draft, [option.component, 'common', ...option.path]) : undefined)
+    const below = !option.component ? undefined : (row.kind === 'split' ? getAt(draft, [option.component, 'common', ...option.path]) : undefined)
       ?? getAt(web.inherited, ['components', option.component, row.kind === 'split' ? row.layers[0] : 'common', ...option.path]);
     const nothing = below && !isNone(below) ? {$none: true} : undefined;
-    const put = (side, link) => {
-      const next = pair ? {light: linkOf('light'), dark: linkOf('dark'), [side]: link} : link;
-      commit((pair ? next.light || next.dark : next) ? next : nothing);
+    return imagePicker({library, value: row.value, name, choose, themes: true, onPick: value => commit(value || nothing),
+      used: src => JSON.stringify(draft).includes(src)});
+  }
+
+  // ---- the pictures the widget's button is drawn from, the first at the back: each with its picture, its
+  // place and its movements (designer-model.js ART_FIELDS), opened one at a time.
+  let artOpen = -1;
+  function artControl(option, row, commit, live, name) {
+    // The pictures as edited so far: a field redraws its own line only, so typing in the next one is never cut off.
+    let layers = Array.isArray(row.value) ? row.value : [];
+    const wrap = node('div', 'cd-art');
+    const put = (next, open = artOpen) => { artOpen = open; commit(next.length ? next : Array.isArray(getAt(web.inherited, ['components', option.component, 'common', ...option.path])) ? undefined : []); };
+    const small = (label, text, onPress, off = false) => {
+      const item = button(label, onPress, 'ac-btn ac-btn-sm');
+      item.setAttribute('aria-label', text);
+      item.disabled = off;
+      return item;
     };
-    const wrap = node('div', 'cd-image');
-    const now = node('div', 'cd-image-now');
-    const picker = node('div', 'cd-image-picker');
-    picker.hidden = true;
-    const note = node('p', 'ac-hint cd-image-note');
-    note.setAttribute('role', 'status');
-    const tiles = (pair ? ['light', 'dark'] : ['']).map(side => {
-      const link = linkOf(side);
-      const theme = side === 'light' ? 'Light' : side === 'dark' ? 'Dark' : '';
-      const tile = button('', async () => {
-        const opening = tile.getAttribute('aria-expanded') !== 'true';
-        for (const other of tiles) other.setAttribute('aria-expanded', String(opening && other === tile));
-        picker.hidden = !opening;
-        if (!opening) return;
-        note.textContent = library ? '' : 'Loading images…';
-        try { if (!library) await loadLibrary(); drawPicker(side); } catch (failure) { note.textContent = failure.message; }
-      }, 'cd-image-tile');
-      tile.append(thumb(link), node('span', '', (theme ? theme + ': ' : '') + (link ? 'Change…' : 'Choose image…')));
-      tile.setAttribute('aria-label', name + (theme ? ', ' + theme.toLowerCase() + ' theme' : '') + ': ' + (link ? 'change' : 'choose an image'));
-      tile.setAttribute('aria-expanded', 'false');
-      return tile;
+    layers.forEach((shown, index) => {
+      const box = node('details', 'cd-art-layer');
+      box.dataset.layer = index;
+      box.open = artOpen === index;
+      const called = 'Picture ' + (index + 1);
+      const src = isPair(shown.src) ? shown.src[document.body.classList.contains('light-mode') ? 'light' : 'dark'] : shown.src;
+      const summary = node('summary', 'cd-art-head');
+      summary.append(imageThumb(src), node('span', 'cd-art-name', called + (index === 0 && layers.length > 1 ? ' (back)' : index && index === layers.length - 1 ? ' (front)' : '')));
+      box.append(summary);
+      const swapped = to => { const next = [...layers]; [next[index], next[to]] = [next[to], next[index]]; return next; };
+      const tools = node('div', 'cd-art-tools');
+      tools.append(small('‹ Back', 'Move ' + called + ' further back', () => put(swapped(index - 1), index - 1), index === 0),
+        small('Front ›', 'Move ' + called + ' further to the front', () => put(swapped(index + 1), index + 1), index === layers.length - 1),
+        small('Copy', 'Copy ' + called, () => put(layers.toSpliced(index + 1, 0, structuredClone(layers[index])), index + 1), layers.length >= MAX_LAYERS),
+        small('Remove', 'Remove ' + called, () => put(layers.toSpliced(index, 1), -1)));
+      const draw = () => {
+        if (box.dataset.drawn) return;
+        box.dataset.drawn = '1';
+        for (const field of ART_FIELDS) {
+          const edited = value => {
+            const next = structuredClone(layers[index]);
+            setAt(next, field.path, value);
+            if (next.near && !Object.keys(next.near).length) delete next.near;
+            return next.src ? layers.with(index, next) : layers.toSpliced(index, 1);
+          };
+          const line = node('div', 'cd-art-field' + (field.spec.kind === 'image' ? ' is-picture' : ''));
+          line.dataset.field = field.path.join('.');
+          const control = node('div', 'cd-control');
+          const keep = value => { layers = edited(value); live(layers); };
+          const fill = () => control.replaceChildren(...controlFor({title: name + ', ' + called.toLowerCase() + ': ' + field.title, spec: field.spec},
+            {kind: 'common', layers: [], value: getAt(layers[index], field.path) ?? field.app},
+            field.spec.kind === 'image' ? value => put(edited(value)) : value => { keep(value); fill(); }, keep));
+          fill();
+          line.append(node('span', 'cd-art-label', field.title), control);
+          box.append(line);
+        }
+        box.append(tools);
+      };
+      if (box.open) draw();
+      box.addEventListener('toggle', () => { if (box.open) { artOpen = index; draw(); } else if (artOpen === index && box.isConnected) artOpen = -1; });
+      wrap.append(box);
     });
-    now.append(...tiles);
-    if (pair || linkOf('')) {
-      const label = node('label', 'cd-image-themes');
-      const box = node('input');
-      box.type = 'checkbox';
-      box.checked = pair;
-      box.addEventListener('change', () => commit(box.checked ? {light: linkOf(''), dark: linkOf('')} : linkOf('light') || linkOf('dark')));
-      label.append(box, node('span', '', 'Another image in the dark theme'));
-      now.append(label);
+    const actions = node('div', 'cd-art-tools');
+    if (layers.length < MAX_LAYERS) {
+      const add = node('div', 'cd-art-add');
+      add.append(imageControl({}, {kind: 'common', layers: [], value: undefined}, src => { if (src) put([...layers, {src}], layers.length); }, 'New picture', 'Add a picture…'));
+      wrap.append(add);
     }
-    function drawPicker(side) {
-      const current = linkOf(side);
-      const file = node('input');
-      Object.assign(file, {type: 'file', hidden: true, accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml'});
-      file.setAttribute('aria-label', name + ': image file');
-      const upload = button('Upload…', () => file.click(), 'ac-btn ac-btn-sm cd-image-upload');
-      file.addEventListener('change', async () => {
-        const [picked] = file.files;
-        if (!picked) return;
-        upload.disabled = true;
-        note.textContent = 'Uploading ' + picked.name + '…';
-        try {
-          const saved = await request(imagesPath, 'POST', {data: await imageData(picked, library.limits)});
-          library.images.unshift(saved);
-          put(side, saved.src);
-        } catch (failure) {
-          note.textContent = failure.message;
-          upload.disabled = false;
-          file.value = '';
-        }
-      });
-      const items = [upload, file];
-      if (current) items.push(button('No image', () => put(side, ''), 'ac-btn ac-btn-sm'));
-      const used = JSON.stringify(draft);
-      library.images.forEach((image, index) => {
-        const cell = node('span', 'cd-image-cell');
-        const pick = button('', () => put(side, image.src), 'cd-image-pick');
-        pick.append(thumb(image.src));
-        pick.setAttribute('aria-label', 'Image ' + (index + 1));
-        pick.setAttribute('aria-pressed', String(image.src === current));
-        cell.append(pick);
-        // Only an image no look shows can go; the first press asks, the second deletes.
-        if (!image.in_use && !used.includes(image.src)) {
-          const drop = button('×', async () => {
-            if (drop.dataset.sure === undefined) { drop.dataset.sure = ''; drop.textContent = 'Delete?'; return; }
-            try {
-              await request(imagesPath + '/' + image.id, 'DELETE');
-              library.images = library.images.filter(item => item !== image);
-              drawPicker(side);
-            } catch (failure) { note.textContent = failure.message; }
-          }, 'cd-image-drop');
-          drop.setAttribute('aria-label', 'Delete image ' + (index + 1));
-          cell.append(drop);
-        }
-        items.push(cell);
-      });
-      picker.replaceChildren(...items);
-      note.textContent = 'Anyone who can open this agent’s chat or website widget can see these images.';
-    }
-    wrap.append(now, picker, note);
+    const play = button('Show how it reacts to a message', () => tryMessage(), 'ac-btn ac-btn-sm');
+    play.dataset.tryMessage = '';
+    actions.append(play);
+    wrap.append(actions);
+    if (!layers.length) wrap.prepend(node('p', 'ac-hint', 'Draw the button from up to ' + MAX_LAYERS + ' pictures laid over each other instead of its icon. Each can move by itself, follow the pointer and react to a new message. The templates above show ready-made ones.'));
     return wrap;
   }
 
@@ -690,7 +664,10 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       const scroller = pageScroller();
       const box = element.getBoundingClientRect();
       const view = scroller === document.scrollingElement ? {top: 0, bottom: window.innerHeight} : scroller.getBoundingClientRect();
-      if (box.top < view.top + 12 || box.bottom > view.bottom - 12) scroller.scrollBy({top: box.top - view.top - Math.max(12, (view.bottom - view.top - box.height) / 3)});
+      // The save shelf covers the end of the page while the draft has changes.
+      const shelf = body.querySelector('.save-shelf')?.getBoundingClientRect();
+      const end = shelf?.height ? Math.min(view.bottom, shelf.top) : view.bottom;
+      if (box.top < view.top + 12 || box.bottom > end - 12) scroller.scrollBy({top: box.top - view.top - Math.max(12, (view.bottom - view.top - box.height) / 3)});
     }
     popover.open({part, sub, element, listed: true}, (element || partPicker).getBoundingClientRect());
   }
@@ -907,7 +884,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       {acceptNode: text => (text.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP)});
     return Math.round(parseFloat(getComputedStyle(walker.nextNode()?.parentElement || element).fontSize) || 14);
   }
-  const sizeName = option => ({width: 'Width', height: 'Height', height_px: 'Height'}[option.path.at(-1)] || 'Text size');
+  const sizeName = option => (option.component === 'widget.launcher' ? 'Size' : {width: 'Width', height: 'Height', height_px: 'Height'}[option.path.at(-1)] || 'Text size');
   function clampSize(option, value) {
     const key = option.path.at(-1);
     const low = Math.max(option.spec.min ?? 0, key === 'width' || key === 'height' ? 200 : key === 'height_px' ? 0 : 6);
@@ -1315,6 +1292,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
   window.addEventListener('blur', () => edges.classList.remove('is-padding'));
   // The widget's window in the sample takes its width and height from the design.
   let windowShown = {};
+  let cardLook = null;
   function sizeWindow() {
     const look = view === 'widget' ? windowShown : {};
     for (const [key, name, whole] of [['width', '--cd-window-w', window.innerWidth], ['height', '--cd-window-h', window.innerHeight]]) {
@@ -1343,7 +1321,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       Object.fromEntries(await Promise.all(files.map(async file => [file, await loadChatConfig(file, {agent: agentId, profile, fresh: true})])))]));
     savedFiles = Object.fromEntries(entries);
   }
-  const meta = () => ({name: document.querySelector('.identity-profile-name')?.textContent || agentId, avatar_color: ''});
+  const meta = () => ({name: document.querySelector('.identity-profile-name')?.textContent || agentId, avatar_color: identity()?.avatar_color || '', avatar_image: identity()?.avatar_image || ''});
   let previewTimer = 0;
   let drawing = Promise.resolve();
   let drawsQueued = 0;
@@ -1368,6 +1346,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     const scroller = host.querySelector('#chat-messages');
     const top = scroller ? scroller.scrollTop : null;
     const {mountSample} = await import('../../../../chat/preview/preview.js');
+    cardLook = null;
     await mountSample(host, view, {agentId, meta: meta(), docs, label: false});
     letGo();
     // The sample shows, but nothing in it takes the keyboard.
@@ -1375,8 +1354,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     const next = host.querySelector('#chat-messages');
     if (next && top !== null) next.scrollTop = top;
     const windowLook = docs('widget')['chat-widget.json']?.window || {};
-    device.style.borderRadius = view === 'widget' && typeof windowLook.radius === 'number' ? windowLook.radius + 'px' : '';
     windowShown = windowLook;
+    paintWindow();
     sizeWindow();
     await drawLauncher(docs);
     // The picked part is found again in the new sample, so its glow stays on. A message or panel
@@ -1390,17 +1369,44 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     }
     if (pendingPick) { const {part, sub} = pendingPick; pendingPick = null; pickFromList(part, sub); }
   }
+  // The Widget sample is clipped and shadowed as the real window is (chat/widget/window.js paintLook):
+  // the chat card's corners and outer shadow, or the window's own radius until the card reports them.
+  function paintWindow() {
+    const look = view === 'widget' ? cardLook : null;
+    const {radius} = windowShown || {};
+    device.style.borderRadius = look?.radius || (view === 'widget' && typeof radius === 'number' ? radius + 'px' : '');
+    device.style.boxShadow = look ? look.shadow || 'none' : '';
+    device.style.border = look ? '0' : '';
+  }
+  host.addEventListener('chat:window', event => {
+    if (event.detail?.action !== 'look') return;
+    cardLook = event.detail;
+    paintWindow();
+  });
   let launcher = null;
+  let bubbles = null;
+  let bubbleTimer = 0;
+  // A sample message by the button: its bubble, its count, and how its pictures react.
+  function tryMessage() {
+    if (!bubbles) return;
+    clearTimeout(bubbleTimer);
+    bubbles.setItems([]);
+    bubbles.setItems([{id: 'sample', text: 'Need a hand? Ask me anything.'}]);
+    bubbleTimer = setTimeout(() => bubbles?.setItems([]), 5000);
+  }
   async function drawLauncher(docs) {
+    clearTimeout(bubbleTimer);
+    bubbles = null;
     launcher?.destroy();
     launcher = null;
     launcherSlot.replaceChildren();
     if (view !== 'widget') return;
-    const {createChatLauncher, themedProfile} = await import('../../../../chat/widget/window.js');
+    const {createChatLauncher, createLauncherBubbles, themedProfile} = await import('../../../../chat/widget/window.js');
     const light = document.body.classList.contains('light-mode');
-    launcher = createChatLauncher({profile: themedProfile(docs('widget')['chat-widget.json'] || {}, light),
+    launcher = createChatLauncher({agent: meta(), profile: themedProfile(docs('widget')['chat-widget.json'] || {}, light),
       storageKey: 'webagent.designer.launcher'});
     launcherSlot.append(launcher.element);
+    bubbles = createLauncherBubbles(launcher);
   }
 
   // ---- the whole-chat templates, above the sample
@@ -1415,8 +1421,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       ...chatTemplates];
     for (const template of choices) {
       const tile = button('', () => {
-        // A style changes the look; where this agent's controls sit stays.
-        draft = keepArrangement(template.id === 'default' ? {} : template.overlay, draft);
+        // A style brings its own layout; controls this agent arranged itself stay where they are.
+        draft = pickStyle(template.id === 'default' ? {} : template.overlay, draft, chatTemplates.map(item => item.overlay));
         startedFrom = template.id;
         memory.clear();
         changed();

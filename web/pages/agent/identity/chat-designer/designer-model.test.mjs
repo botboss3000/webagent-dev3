@@ -32,7 +32,7 @@ test('every part takes a background image of its own, with its own names', () =>
   assert.deepEqual(['src', 'fit', 'tile_px', 'position', 'opacity'].map(key => at(key)?.title), ['Image', 'Fit', 'Tile width', 'Position', 'Image strength']);
   assert.equal(at('src').spec.kind, 'image');
   assert.ok(options.indexOf(at('src')) < options.findIndex(option => option.path.at(-1) === 'border'), 'it sits with the fill');
-  // Buttons and the field each have their own; the launcher has one without a surface; pop-ups share the misc group's.
+  // Buttons and the field each have their own; the launcher has one beside its own keys; pop-ups share the misc group's.
   const has = (component, path, inherited = INHERITED) => componentOptions(component, inherited).some(option => option.path.join('.') === path && option.spec.kind === 'image');
   assert.ok(has('controls', 'controls.send.surface.image.src') && has('controls', 'controls.input.surface.image.src'));
   assert.ok(has('widget.launcher', 'launcher.image.src', {components: {'widget.launcher': layer({launcher: {icon: 'bot', image: null}})}}));
@@ -44,6 +44,18 @@ test('every part takes a background image of its own, with its own names', () =>
   const memory = new Map([[at('src').id, tick(at('src'), rowsOf(at('src'), draft, effective), 0, 'mobile', true, draft, effective)]]);
   setRowValue(at('src'), rowsOf(at('src'), draft, effective, memory)[0], {light: 'a', dark: 'b'}, draft);
   assert.deepEqual(draft['bubble.user'].mobile.user.surface.image, {src: {light: 'a', dark: 'b'}});
+});
+
+test('the widget button names its own settings and only the surface keys it paints', () => {
+  const launcher = {mode: 'button', icon: 'bot', size_px: 58, art: [], hover: 'grow', surface: {}, badge: {surface: {}}, bubble: {place: 'above', surface: {}}, image: null};
+  const options = componentOptions('widget.launcher', {components: {'widget.launcher': layer({launcher})}});
+  const at = path => options.find(option => option.path.join('.') === 'launcher.' + path);
+  assert.equal(at('art').spec.kind, 'art');
+  assert.equal(at('art').title, 'Pictures');
+  assert.deepEqual([at('size_px').spec.min, at('size_px').spec.max], [36, 120]);
+  assert.ok(at('icon').spec.options.some(([word]) => word === 'none'));
+  for (const path of ['surface.fill', 'badge.surface.fill', 'bubble.surface.radius_px']) assert.ok(at(path), path);
+  assert.ok(!at('surface.backdrop.blur_px') && !at('surface.elevation'), 'a key the button cannot paint is not offered');
 });
 
 test('row layouts are one slots option each; keys only a layout has come in', () => {

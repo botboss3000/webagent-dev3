@@ -47,6 +47,8 @@ pub struct IdentityUpdate {
     pub description: Option<String>,
     /// The chosen avatar colour, as `#RRGGBB`.
     pub avatar_color: Option<String>,
+    /// The link of the avatar picture; blank goes back to the initial. The host checks the link.
+    pub avatar_image: Option<String>,
     pub execution_modes: Option<Value>,
     pub default_execution_mode: Option<String>,
 }
@@ -57,6 +59,7 @@ impl IdentityUpdate {
             || (self.name.is_none()
                 && self.description.is_none()
                 && self.avatar_color.is_none()
+                && self.avatar_image.is_none()
                 && self.execution_modes.is_none()
                 && self.default_execution_mode.is_none())
         {

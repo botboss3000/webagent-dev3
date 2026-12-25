@@ -287,7 +287,7 @@ async fn identity_get(
     };
     // The default publishing guidance, which an agent's own guidance replaces.
     Ok(Json(
-        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"id":id,"name":owned["name"],"avatar_color":owned["avatar_color"],
+        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"id":id,"name":owned["name"],"avatar_color":owned["avatar_color"],"avatar_image":owned["avatar_image"],
         "compaction_thresholds":{"trigger_percent":effective.trigger_percent,"agent_ceiling_tokens":effective.ceiling_tokens,"agent_output_tokens":effective.output_tokens,"tail_percent":effective.tail_percent,"tail_floor_tokens":effective.tail_floor_tokens,"summary_tokens":effective.summary_tokens,"max_summary_bytes":effective.max_summary_bytes,"summary_reserve_bytes":effective.summary_reserve_bytes,"merge_percent":effective.merge_percent,"merge_floor_tokens":effective.merge_floor_tokens,"min_fold_tokens":effective.min_fold_tokens,"keep_alive":effective.keep_alive},
         "compaction_defaults":{"trigger_tokens":defaults.trigger_tokens,"trigger_percent":webagent_models::compaction::DEFAULT_TRIGGER_PERCENT,"tail_percent":defaults.tail_percent,"tail_floor_tokens":defaults.tail_floor_tokens,"summary_tokens":defaults.summary_tokens,"max_summary_bytes":defaults.max_summary_bytes,"summary_reserve_bytes":defaults.summary_reserve_bytes,"merge_percent":defaults.merge_percent,"merge_floor_tokens":defaults.merge_floor_tokens,"min_fold_tokens":defaults.min_fold_tokens,"output_tokens":defaults.output_tokens,"ceiling_tokens":defaults.ceiling(),"summarizer":defaults.summarizer},
         "tool_result_deduplication":crate::tool_output::dedup_policy((&store),&id).await?,"tool_output_policy":tool_output_policy,"tool_output_defaults":tool_output_defaults,
@@ -405,6 +405,8 @@ struct IdentityUpdate {
     description: Option<String>,
     /// The chosen avatar colour, as `#RRGGBB`.
     avatar_color: Option<String>,
+    /// The link of one of this agent's chat pictures, or of an app picture. Blank clears it.
+    avatar_image: Option<String>,
     /// Blank clears it.
     admin_contact_email: Option<String>,
     execution_modes: Option<Value>,
@@ -418,6 +420,12 @@ struct IdentityUpdate {
     reset_tool_output_policy: Option<bool>,
     /// Drop the agent's compaction override so the app defaults apply again.
     reset_compaction_thresholds: Option<bool>,
+}
+/// Whether `link` may be this agent's avatar: no picture, one kept with the agent, or the app's.
+fn avatar_link_ok(agent: &str, link: &str) -> bool {
+    link.is_empty()
+        || webagent_webapp::chat_images::link_ok(link)
+            && (link.starts_with("/web/") || link.starts_with(&format!("/chat-images/{agent}/")))
 }
 async fn identity_put(
     State(app): State<App>,
@@ -446,6 +454,7 @@ async fn identity_put(
         || (body.name.is_none()
             && body.description.is_none()
             && body.avatar_color.is_none()
+            && body.avatar_image.is_none()
             && body.admin_contact_email.is_none()
             && body.execution_modes.is_none()
             && body.default_execution_mode.is_none()
@@ -473,6 +482,15 @@ async fn identity_put(
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Name must contain 1–200 bytes; description at most 2000 bytes; avatar colour must be #RRGGBB".into(),
+        ));
+    }
+    if body
+        .avatar_image
+        .as_deref()
+        .is_some_and(|link| !avatar_link_ok(&id, link))
+    {
+        return Err(crate::bad(
+            "The avatar picture must be one of this agent's own chat pictures",
         ));
     }
     let _guard = app.gate.lock().await;
@@ -533,6 +551,7 @@ async fn identity_put(
         name: body.name.clone(),
         description: body.description.clone(),
         avatar_color: body.avatar_color.clone(),
+        avatar_image: body.avatar_image.clone(),
         execution_modes: body.execution_modes.clone(),
         default_execution_mode: body.default_execution_mode.clone(),
     };
@@ -734,6 +753,7 @@ async fn update_compaction_thresholds<T>(
         name: None,
         description: None,
         avatar_color: None,
+        avatar_image: None,
         execution_modes: None,
         default_execution_mode: None,
     };
@@ -1614,6 +1634,7 @@ mod tests {
             name: None,
             description: None,
             avatar_color: None,
+            avatar_image: None,
             admin_contact_email: None,
             execution_modes: None,
             default_execution_mode: None,
@@ -1849,6 +1870,7 @@ mod tests {
             name: None,
             description: None,
             avatar_color: None,
+            avatar_image: None,
             admin_contact_email: None,
             execution_modes: None,
             default_execution_mode: None,
@@ -1976,6 +1998,7 @@ mod tests {
             name: None,
             description: None,
             avatar_color: None,
+            avatar_image: None,
             admin_contact_email: None,
             execution_modes: None,
             default_execution_mode: None,
@@ -2057,6 +2080,7 @@ mod tests {
             name: None,
             description: None,
             avatar_color: None,
+            avatar_image: None,
             admin_contact_email: None,
             execution_modes: None,
             default_execution_mode: None,
@@ -2269,6 +2293,7 @@ mod tests {
             name: None,
             description: None,
             avatar_color: None,
+            avatar_image: None,
             admin_contact_email: None,
             execution_modes: None,
             default_execution_mode: None,
@@ -2354,6 +2379,7 @@ mod tests {
                 name: None,
                 description: None,
                 avatar_color: None,
+                avatar_image: None,
                 admin_contact_email: None,
                 execution_modes: Some(
                     json!([{"id":"review","label":"Review","prompt":"Inspect only"}]),
@@ -2404,6 +2430,7 @@ mod tests {
                 name: None,
                 description: None,
                 avatar_color: None,
+                avatar_image: None,
                 admin_contact_email: None,
                 execution_modes: Some(modes),
                 default_execution_mode: None,
@@ -2445,6 +2472,7 @@ mod tests {
         .await
         .unwrap();
         let revision = before["revision"].as_i64().unwrap();
+        let picture = format!("/chat-images/shared_default/{}.svg", "a".repeat(32));
         let Json(saved) = identity_put(
             State(app.clone()),
             Extension(identity.clone()),
@@ -2457,6 +2485,7 @@ mod tests {
                 name: Some("  Renamed  ".into()),
                 description: Some("Description".into()),
                 avatar_color: Some("#1d4ed8".into()),
+                avatar_image: Some(picture.clone()),
                 admin_contact_email: Some(" admin@example.com ".into()),
                 execution_modes: None,
                 default_execution_mode: None,
@@ -2475,6 +2504,11 @@ mod tests {
         assert_eq!(saved["name"], "Renamed");
         assert_eq!(saved["description"], "Description");
         assert_eq!(saved["avatar_color"], "#1D4ED8");
+        assert_eq!(saved["avatar_image"], picture);
+        for link in ["https://example.test/a.png", "/chat-images/other/x.svg"] {
+            assert!(!avatar_link_ok("shared_default", link), "{link}");
+        }
+        assert!(!avatar_link_ok("another", &picture) && avatar_link_ok("another", ""));
         assert_eq!(saved["admin_contact_email"], "admin@example.com");
         assert!(identity_put(
             State(app.clone()),
@@ -2488,6 +2522,7 @@ mod tests {
                 name: Some("Stale".into()),
                 description: None,
                 avatar_color: None,
+                avatar_image: None,
                 admin_contact_email: None,
                 execution_modes: None,
                 default_execution_mode: None,
@@ -2515,6 +2550,7 @@ mod tests {
                 name: Some(" ".into()),
                 description: None,
                 avatar_color: None,
+                avatar_image: None,
                 admin_contact_email: None,
                 execution_modes: None,
                 default_execution_mode: None,
@@ -2543,6 +2579,7 @@ mod tests {
                 name: Some("Forbidden".into()),
                 description: None,
                 avatar_color: None,
+                avatar_image: None,
                 admin_contact_email: None,
                 execution_modes: None,
                 default_execution_mode: None,
@@ -2583,6 +2620,7 @@ mod tests {
                 name: None,
                 description: None,
                 avatar_color: Some("#GGGGGG".into()),
+                avatar_image: None,
                 admin_contact_email: None,
                 execution_modes: None,
                 default_execution_mode: None,

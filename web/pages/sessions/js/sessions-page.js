@@ -1169,7 +1169,7 @@ function _renderAgentCell(row, isSession, isAuto) {
   let deviceBadge = '';
   if (isSession && row.device_label) deviceBadge = '<span class="sess-device-badge" title="Ran on device: ' + _esc(row.device_label) + '"><i data-lucide="monitor" style="width:11px;height:11px;"></i>' + _esc(row.device_label) + '</span>';
   const avatar = isSession
-    ? agentAvatarHtml({ name: row.agent_name || row.agent_id, avatar_color: row.agent_avatar }, 12)
+    ? agentAvatarHtml({ name: row.agent_name || row.agent_id, avatar_color: row.agent_avatar, avatar_image: row.agent_picture }, 12)
     : _agentIconHtml(iconName, engine, '12px');
   return '<td class="col-agent"><span class="sess-agent-badge">' + avatar + _esc(agentLabel) + '</span>' + deviceBadge + '</td>';
 }
@@ -1190,7 +1190,7 @@ function _renderTitleCell(row, colId, depth, isSession, isAuto, childrenOf) {
     const kids = childrenOf ? (childrenOf.get(row.session_id) || []) : [];
     const childCount = kids.length;
     const avatarClasses = 'session-row-agent-icon sess-title-agent-slot' + (row.main_chat === true ? ' session-row-agent-main' : row.pinned ? ' sess-title-agent-warning' : '');
-    const avatarMark = agentAvatarHtml({ name: row.agent_name || row.agent_id, avatar_color: row.agent_avatar }, 18) + (isLive(row) ? liveRingHTML(18) : '');
+    const avatarMark = agentAvatarHtml({ name: row.agent_name || row.agent_id, avatar_color: row.agent_avatar, avatar_image: row.agent_picture }, 18) + (isLive(row) ? liveRingHTML(18) : '');
     if (childCount > 0 && !row._cross) {
       const open = _expandedGroups.has(row.session_id);
       inner = '<button type="button" class="' + avatarClasses + ' sess-title-agent-toggle" data-session-id="' + _esc(row.session_id) + '" title="' + (open ? 'Collapse' : 'Expand') + ' ' + childCount + ' subagent' + (childCount === 1 ? '' : 's') + '" aria-label="' + (open ? 'Collapse' : 'Expand') + ' ' + childCount + ' subagent' + (childCount === 1 ? '' : 's') + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + avatarMark + '</button>' + inner;
@@ -2330,6 +2330,7 @@ function _wireDom() {
       if (row.agent_id !== next.id) continue;
       row.agent_name = next.name || row.agent_name;
       row.agent_avatar = next.avatar_color || row.agent_avatar;
+      row.agent_picture = next.avatar_image ?? row.agent_picture;
     }
     const tab = document.getElementById('tab-agents');
     if (tab && tab.classList.contains('active')) _loadAndRender('mutation');

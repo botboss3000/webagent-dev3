@@ -13,7 +13,7 @@ export const components = [
   {
     id: 'agent-avatar',
     title: 'Agent avatar',
-    summary: 'The default identity mark: the first letter of an agent name on the colour stored with that agent.',
+    summary: 'The identity mark: the agent\'s picture, or else the first letter of its name, on the colour stored with that agent.',
     js: 'agent-avatar/agent-avatar.js',
   },
   {
@@ -146,6 +146,13 @@ export const components = [
     title: 'Icon',
     summary: 'Inline SVG icon set; no icon library and no external files.',
     js: 'icon/icon.js',
+  },
+  {
+    id: 'image-picker',
+    title: 'Image picker',
+    summary: 'A picture setting: shows the picture it has now and, once pressed, the agent\'s images to pick from, upload or delete.',
+    css: 'image-picker/image-picker.css',
+    js: 'image-picker/image-picker.js',
   },
   {
     id: 'list',

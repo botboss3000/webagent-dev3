@@ -591,14 +591,16 @@ pub(super) async fn descriptor(
     if !is_app_origin(origin, &webagent_webapp::pages::public_origin()) {
         widget_serves(&app, &id).await?;
     }
-    let agent: Option<(String, String)> =
-        sqlx::query_as("SELECT name,avatar_color FROM agents WHERE id=?")
+    let agent: Option<(String, String, String)> =
+        sqlx::query_as("SELECT name,avatar_color,avatar_image FROM agents WHERE id=?")
             .bind(&id)
             .fetch_optional(&admin_agent_view(&app, &id).await?.store.agent_pool)
             .await
             .map_err(anyhow::Error::from)?;
-    let name = agent.as_ref().map(|(name, _)| name.clone());
-    let avatar_color = agent.map(|(_, color)| color).unwrap_or_default();
+    let name = agent.as_ref().map(|(name, _, _)| name.clone());
+    let (avatar_color, avatar_image) = agent
+        .map(|(_, color, image)| (color, image))
+        .unwrap_or_default();
     // The public descriptor deliberately exposes only what the widget draws: its own profile of
     // chat-widget.json and of each chat file, resolved for this agent. No chat_common, so server
     // behaviour such as the execution mode never reaches an anonymous visitor.
@@ -631,7 +633,7 @@ pub(super) async fn descriptor(
     };
     let mut response = Json(json!({
         "welcome": welcome,
-        "agent": {"id": id, "name": name, "avatar_color": avatar_color},
+        "agent": {"id": id, "name": name, "avatar_color": avatar_color, "avatar_image": avatar_image},
         "config": config["config"],
         "triggers": {
             "revision": triggers["revision"],
@@ -2421,6 +2423,7 @@ mod tests {
         assert!(body["agent"]["avatar_color"]
             .as_str()
             .is_some_and(|color| color.starts_with('#') && color.len() == 7));
+        assert_eq!(body["agent"]["avatar_image"], "");
         assert!(body["widget"]["window"].is_object() && body["widget"]["launcher"].is_object());
         assert!(body["web_chat"]["chat-footer.json"].is_object());
         assert!(body["web_chat"].get("chat-widget.json").is_none());

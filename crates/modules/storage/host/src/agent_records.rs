@@ -13,7 +13,8 @@ impl StorageStore {
             provider TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
             metadata BLOB NOT NULL, revision INTEGER NOT NULL,
             created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-            avatar_color TEXT NOT NULL DEFAULT '');
+            avatar_color TEXT NOT NULL DEFAULT '',
+            avatar_image TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS agent_connections(
             id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id),
             connection_type TEXT NOT NULL, section TEXT NOT NULL,

@@ -6,6 +6,9 @@
   flex-direction: column;
   gap: var(--space-1);
   width: 100%;
+  box-sizing: border-box;
+  /* Off a heavy card border (appearance.js setCardInset); band.surface.padding_px replaces it. */
+  padding: var(--card-gap, 0) var(--card-gap, 0) 0;
   pointer-events: none;
 }
 
@@ -68,6 +71,12 @@
 .chat-head-btn:hover {
   background: var(--bg-tint);
   color: var(--fg-1);
+}
+
+/* A painted button keeps its own colours under the pointer (a coloured band, a dark card). */
+.chat-head-btn[data-surface]:hover {
+  background: color-mix(in srgb, var(--surface-fill) 88%, var(--surface-ink));
+  color: var(--surface-ink);
 }
 
 .chat-head-btn:focus-visible {
@@ -135,14 +144,13 @@
 }
 
 .chat-agent-name-sub {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   opacity: 0.75;
   font-size: 12px;
 }
 
 .chat-agent-name-dot {
+  display: inline-block;
+  margin-inline-end: 5px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -151,7 +159,8 @@
 
 .chat-agent-avatar {
   display: inline-flex;
-  padding-inline: var(--space-1);
+  margin-inline: var(--space-1);
+  overflow: hidden;
 }
 
 /* title.align center: the name centres in its cell. */

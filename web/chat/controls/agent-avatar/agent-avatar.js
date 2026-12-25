@@ -1,6 +1,6 @@
 // Agent avatar: the header control that shows the chat's agent mark (chat-header.json
-// controls.agent-avatar: corners circle, rounded or square; size_px 16-48). Not a button: the
-// header leaves it unpainted. The chat fills it through `showAgent(agent)`.
+// controls.agent-avatar: corners circle, rounded or square; size_px 16-48; surface, its own fill, ink
+// and radius_px in place of the agent's colour, painted by the header; the agent's picture stays on it). Not a button. The chat fills it through `showAgent(agent)`.
 
 import { agentAvatarElement } from '../../../components/agent-avatar/agent-avatar.js';
 
@@ -13,6 +13,7 @@ export function create(settings = {}) {
   element.showAgent = (agent) => {
     const mark = agentAvatarElement(agent, size);
     mark.style.borderRadius = RADIUS[settings.corners] || RADIUS.circle;
+    if (settings.surface) Object.assign(mark.style, { backgroundColor: 'transparent', color: 'inherit', borderRadius: '0' });
     element.replaceChildren(mark);
   };
   element.showAgent(null);

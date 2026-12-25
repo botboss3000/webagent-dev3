@@ -8,7 +8,7 @@
 import { icon } from '../components/icon/icon.js';
 import { reportScriptErrors } from './script-errors.js';
 import { loadAgentSidebar, syncAgentSidebar, agentRows, filterButton, wireAgentSidebar } from './agent-sidebar.js';
-import { agentColor, agentInitial } from '../components/agent-avatar/agent-avatar.js';
+import { agentBackground, agentColor, agentLetter } from '../components/agent-avatar/agent-avatar.js';
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
 import { answerBack, consumeBack, installEscapeClose, pushBackHandler } from './history-back.js';
 import { legacyRoute, startHash } from './legacy-url.js';
@@ -200,6 +200,7 @@ async function loadAgents() {
           id: String(agent.id ?? agent.agent_id ?? agent.name),
           name: String(agent.name ?? 'Agent'),
           avatarColor: agentColor(agent.avatar_color),
+          avatarImage: agent.avatar_image || '',
           owned: Boolean(agent.owned ?? agent.is_owner),
           // The agent pages show operator pages to managers and owner pages to owners.
           canManage: agent.can_manage === true,
@@ -245,7 +246,7 @@ function retryAgentsButton() {
 }
 
 /* ── Sidebar markup ── */
-function navItem({ iconName, label, href, count, avatar, avatarColor, active }) {
+function navItem({ iconName, label, href, count, avatar, active }) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'nav-item' + (active ? ' active' : '');
@@ -254,11 +255,9 @@ function navItem({ iconName, label, href, count, avatar, avatarColor, active }) 
     const badge = document.createElement('span');
     badge.className = 'nav-avatar';
     badge.setAttribute('aria-hidden', 'true');
-    badge.textContent = avatar;
-    if (avatarColor) {
-      badge.style.background = avatarColor;
-      badge.style.color = '#fff';
-    }
+    badge.textContent = agentLetter(avatar);
+    badge.style.background = agentBackground(avatar, '');
+    if (avatar.avatar_color) badge.style.color = '#fff';
     button.append(badge);
   } else {
     button.insertAdjacentHTML('beforeend', icon(iconName, 16));
@@ -367,8 +366,7 @@ function renderNav() {
 
   syncAgentSidebar(state.agents);
   const link = (agent) => navItem({
-    avatar: agentInitial(agent.name),
-    avatarColor: agent.avatarColor,
+    avatar: { name: agent.name, avatar_color: agent.avatarColor, avatar_image: agent.avatarImage },
     label: agent.name,
     href: `#/agents/${encodeURIComponent(agent.id)}`,
   });
@@ -400,12 +398,12 @@ function markActive() {
   }
 }
 
-// A changed agent name or avatar colour is pushed into the loaded roster and repainted.
+// A changed agent name or avatar is pushed into the loaded roster and repainted.
 window.addEventListener('v3:agent-identity-changed', (event) => {
   const next = event?.detail?.agent;
   if (!next?.id) return;
   state.agents = state.agents.map((agent) => agent.id === next.id
-    ? { ...agent, name: next.name || agent.name, avatarColor: agentColor(next.avatar_color) || agent.avatarColor }
+    ? { ...agent, name: next.name || agent.name, avatarColor: agentColor(next.avatar_color) || agent.avatarColor, avatarImage: next.avatar_image ?? agent.avatarImage }
     : agent);
   renderNav();
 });
@@ -1213,7 +1211,7 @@ async function mountChatColumn(config) {
   const { mountChat } = await import('../chat/chat.js');
   const agent = state.agents.find((entry) => entry.id === 'shared_default') || state.agents[0] || null;
   await mountChat(host, 'desktop', window.__webagentChatAgent || '', null, null,
-    agent ? { name: agent.name, avatar_color: agent.avatarColor } : null, narrow);
+    agent ? { name: agent.name, avatar_color: agent.avatarColor, avatar_image: agent.avatarImage } : null, narrow);
   wireChatDivider(profile);
 }
 

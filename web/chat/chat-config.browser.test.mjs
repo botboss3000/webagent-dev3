@@ -56,6 +56,20 @@ const OVERLAYS = {
   },
 };
 
+// The landing-page chat styles (web/pages/new-agent/templates): each is an agent here, its overlay laid
+// over the files its parts live in, as the server resolves it (common, then the profile).
+const TEMPLATES = path.join(ROOT, 'web/pages/new-agent/templates');
+const STYLES = JSON.parse(await readFile(path.join(TEMPLATES, 'index.json'), 'utf8')).templates.map((entry) => entry.id);
+const PART_FILE = { appearance: 'chat-shell', frame: 'chat-shell', header: 'chat-header', composer: 'chat-footer', controls: 'chat-footer', chips: 'chat-footer', 'bubble.agent': 'chat-messages', 'bubble.user': 'chat-messages' };
+const STYLE_OVERLAYS = Object.fromEntries(await Promise.all(STYLES.map(async (id) => [id, JSON.parse(await readFile(path.join(TEMPLATES, id + '.json'), 'utf8')).overlay])));
+function styleOverlay(agent, file, profile) {
+  let out;
+  for (const [part, layers] of Object.entries(STYLE_OVERLAYS[agent] || {})) {
+    if (PART_FILE[part] === file) out = merge(merge(out || {}, layers.common), layers[profile]);
+  }
+  return out;
+}
+
 const merge = (base, over) => {
   if (over === null || over === undefined) return base;
   if (Array.isArray(over) || typeof over !== 'object') return over;
@@ -94,7 +108,7 @@ async function withPage(viewport, run) {
       if (!document) { requests.push({ path: url.pathname, missing: true }); response.writeHead(404); return response.end('{}'); }
       let flat = merge(document.common || {}, profile ? document[profile] : {});
       for (const key of ['_instructions', 'version', 'components']) delete flat[key];
-      flat = merge(flat, OVERLAYS[agent]?.[named[1]]);
+      flat = merge(flat, OVERLAYS[agent]?.[named[1]] || styleOverlay(agent, named[1], profile));
       const body = JSON.stringify(flat);
       const tag = `"${createHash('sha256').update(body).digest('hex').slice(0, 16)}"`;
       const headers = { 'content-type': 'application/json', etag: tag, 'cache-control': 'private, no-cache', vary: 'cookie' };
@@ -309,3 +323,46 @@ test('every file the mount reads is asked with its profile', async () => {
     }
   });
 });
+
+// Every chat style keeps the demo's geometry: the header band, its divider and a docked message box
+// reach the card's edges (or its inset frame line), and text, chips and buttons keep off the border.
+for (const [name, viewport, mountName] of [['desktop', { width: 620, height: 800 }, 'desktop'], ['phone', { width: 390, height: 844 }, 'mobile']]) {
+  test(`${name}: every chat style's header, messages and message box meet the card's edges evenly`, async () => {
+    await withPage(viewport, async (page, requests, errors) => {
+      for (const id of STYLES) {
+        await mount(page, mountName, id);
+        await page.waitForFunction(() => document.querySelector('.chat-head-grid')?.style.padding && document.querySelector('.composer-surface')?.dataset.shape);
+        const at = await page.evaluate(() => {
+          const card = document.querySelector('.chat-surface');
+          const style = getComputedStyle(card);
+          const box = card.getBoundingClientRect();
+          const border = parseFloat(style.borderLeftWidth) || 0;
+          const inset = parseFloat(style.getPropertyValue('--card-inset')) || 0;
+          // How far each side of a part sits from the inner edge of the card's border.
+          const sides = (selector) => {
+            const node = document.querySelector(selector);
+            if (!node) return null;
+            const rect = node.getBoundingClientRect();
+            return [rect.left - box.left - border, box.right - border - rect.right].map((value) => Math.round(value * 10) / 10);
+          };
+          return {
+            inset, border, shape: document.querySelector('.composer-surface').dataset.shape,
+            head: sides('.chat-panel-head'), headLine: sides('.chat-head-divider'), messages: sides('.chat-messages'), bar: sides('.composer-surface'),
+            barLine: sides('.composer-divider'), user: sides('.bubble-user'), shelf: sides('[data-chat-control="session-shelf"]'), send: sides('.composer-btn-send'),
+            headFill: getComputedStyle(document.querySelector('.chat-panel-head')).backgroundColor, ink: card.hasAttribute('data-card-ink'),
+          };
+        });
+        const near = (value, want, what) => assert.ok(Math.abs(value - want) <= 1, `${id}: ${what} is ${value}px from the edge, not ${want}px`);
+        for (const part of ['head', 'messages']) for (const side of at[part]) near(side, at.inset, part);
+        for (const line of ['headLine', 'barLine']) if (at[line]) near(at[line][0], at[line][1], line + ' left and right');
+        for (const side of at.bar) near(side, at.shape === 'docked' ? at.inset : at.inset + 12, 'message box');
+        assert.ok(at.user[1] >= at.inset + 12, `${id}: your messages keep off the edge (${at.user[1]}px)`);
+        if (at.shelf) assert.ok(at.shelf[1] >= at.inset + 12, `${id}: the header's button keeps off the edge (${at.shelf[1]}px)`);
+        assert.ok(at.send[1] >= at.inset + 8, `${id}: Send keeps off the edge (${at.send[1]}px)`);
+        assert.doesNotMatch(at.headFill, /, 0\)$|transparent/, `${id}: messages never show through the header`);
+        assert.ok(at.ink, `${id}: rows on the card use the card's own ink`);
+      }
+      assert.deepEqual(errors, [], JSON.stringify(requests.filter((entry) => entry.missing)));
+    });
+  });
+}

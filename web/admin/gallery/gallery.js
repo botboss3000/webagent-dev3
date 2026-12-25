@@ -413,6 +413,13 @@ const SPECIMENS = {
     body.append(search.element, demo);
     search.setList(demo);
   }),
+  // Two app pictures stand in for an agent's images; uploading and deleting do nothing here.
+  'image-picker': (body) => live(body, '../../components/image-picker/image-picker.js', ({ imagePicker }) => {
+    const images = ['compass-dial', 'pup-face'].map((id) => ({ id, src: `/web/chat-images/button-${id}.svg`, in_use: true }));
+    const library = { images, load: async () => {}, add: async () => images[0], remove: async () => {} };
+    const draw = (value) => body.replaceChildren(imagePicker({ library, value, name: 'Picture', onPick: draw }));
+    draw(images[0].src);
+  }),
   passkey: (body) => live(body, '../../components/passkey/passkey.js', ({ passkeysSupported }) => {
     const note = document.createElement('p');
     note.className = 'card-note';

@@ -1,7 +1,7 @@
 // Chat style templates (templates/index.json): each holds a saved agent's `web` chat overlay
 // (docs/agent-chat-templates.md). Used by the Create agent page and Identity → Profile.
 // "none" and "default" both mean an empty overlay: the agent follows the app's JSON configuration.
-import {keepArrangement} from '../agent/identity/chat-designer/arrangement.js';
+import {pickStyle} from '../agent/identity/chat-designer/arrangement.js';
 const templatesUrl = new URL('./templates/', import.meta.url);
 export const builtInTemplates = [['none', 'No template'], ['default', 'WebAgent default']];
 
@@ -34,10 +34,12 @@ export async function applyTemplateToNewAgent(request, agentId, template) {
 
 /** An existing agent's look is replaced: reset the overlay, then PATCH the template onto it. */
 export async function replaceAgentTemplate(request, agentId, template) {
-  const overlay = template === 'none' || template === 'default' ? null : await templateOverlay(template);
+  const styles = await loadTemplateOverlays();
+  const overlay = template === 'none' || template === 'default' ? {} : styles.find(style => style.id === template)?.overlay;
+  if (!overlay) throw Error('Template unavailable');
   const current = await request(chatPath(agentId));
-  // A style changes the look; where this agent's controls sit stays.
-  const next = keepArrangement(overlay || {}, current.overlay || {});
+  // A style brings its own layout; controls this agent arranged itself stay where they are.
+  const next = pickStyle(overlay, current.overlay || {}, styles.map(style => style.overlay));
   let revision = current.revision;
   if (current.overlay && Object.keys(current.overlay).length)
     revision = (await request(chatPath(agentId), 'DELETE', {expected_revision: revision})).revision;

@@ -13,13 +13,14 @@ import { renderAppearance } from './appearance.js';
 import { renderChatDesigner } from './chat-designer/designer.js';
 import { renderLifecycle } from './lifecycle.js';
 import { builtInTemplates, loadTemplates, replaceAgentTemplate } from '../../new-agent/templates.js';
-import { createConfigList, createLongTextRow, createSelectRow, createTextRow } from '../../../components/config-rows/config-rows.js';
-import { agentColor, agentInitial } from '../../../components/agent-avatar/agent-avatar.js';
+import { createActionRow, createConfigList, createLongTextRow, createSelectRow, createTextRow } from '../../../components/config-rows/config-rows.js';
+import { agentBackground, agentColor, agentLetter } from '../../../components/agent-avatar/agent-avatar.js';
+import { imageLibrary, imagePicker } from '../../../components/image-picker/image-picker.js';
 
 const IDENTITY_CHANGED = 'v3:agent-identity-changed';
 function announceIdentity(agentId, agent) {
   window.dispatchEvent(new CustomEvent(IDENTITY_CHANGED, {
-    detail: { agent: { id: agentId, name: agent.name || '', avatar_color: agent.avatar_color || '' } },
+    detail: { agent: { id: agentId, name: agent.name || '', avatar_color: agent.avatar_color || '', avatar_image: agent.avatar_image || '' } },
   }));
 }
 
@@ -92,7 +93,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   };
   // An unchanged value (compared once earlier saves land) sends nothing.
   const saveField = (field, value) => {
-    const task = queue.then(async()=>{ if(value!==agent[field]){ agent=await put({[field]:value}); onSaved(agent); if(field==='name'||field==='avatar_color'){ paintIdentity(); announceIdentity(agentId, agent); } } return agent; });
+    const task = queue.then(async()=>{ if(value!==agent[field]){ agent=await put({[field]:value}); onSaved(agent); if(['name','avatar_color','avatar_image'].includes(field)){ paintIdentity(); announceIdentity(agentId, agent); } } return agent; });
     queue=task.catch(()=>{}); return task;
   };
   const profile = createSubpage(stage, {id:'profile', title:'Profile'});
@@ -100,13 +101,12 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   const card = document.createElement('div');
   card.className = 'identity-profile';
   card.innerHTML = '<span class="identity-avatar" aria-hidden="true"></span><span class="identity-profile-text"><span class="identity-profile-name"></span><span class="identity-profile-sub"></span></span>';
-  // The same stored placeholder the sidebar and session lists use.
+  // The same avatar the sidebar and session lists show.
   const paintIdentity = () => {
     const avatar = card.querySelector('.identity-avatar');
-    const color = agentColor(agent.avatar_color);
-    avatar.textContent = agentInitial(agent.name);
-    avatar.style.background = color || '';
-    avatar.style.color = color ? '#fff' : '';
+    avatar.textContent = agentLetter(agent);
+    avatar.style.background = agentBackground(agent, '');
+    avatar.style.color = agentColor(agent.avatar_color) ? '#fff' : '';
   };
   paintIdentity();
   announceIdentity(agentId, agent);
@@ -125,8 +125,18 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
       paintIdentity();
     }});
   nameRow.control.dataset.field = 'name';
+  if(agent.can_manage){
+    const library = imageLibrary(request, agentId);
+    const pictureRow = createActionRow(profileList, {title:'Avatar picture',
+      hint:'Shown instead of the agent’s initial, on the avatar colour.'});
+    pictureRow.row.classList.add('identity-picture');
+    pictureRow.control.dataset.field = 'avatar_image';
+    const drawPicture = () => pictureRow.control.replaceChildren(imagePicker({library, value:agent.avatar_image||'', name:'Avatar picture', choose:'Choose picture…',
+      used: src => src===agent.avatar_image, onPick: async link => { await saveField('avatar_image', link||''); drawPicture(); }}));
+    drawPicture();
+  }
   const colorRow = createTextRow(profileList, {title:'Avatar colour', value:agentColor(agent.avatar_color)||'#1D4ED8', placeholder:'#1D4ED8', disabled:!agent.can_manage,
-    hint:'The colour behind the agent’s initial in the sidebar, chat and sessions. Use a hex colour like #1D4ED8.',
+    hint:'The colour behind the agent’s initial or picture in the sidebar, chat and sessions. Use a hex colour like #1D4ED8.',
     onSave: async value => {
       const color = agentColor(value.trim().toUpperCase());
       if(!color) throw Error('Enter an avatar colour like #1D4ED8');
@@ -258,7 +268,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   renderVoiceOutput(stage, agent, persist);
   void renderWelcome(stage, request, {agentId, canManage: agent.can_manage});
   renderAppearance(stage, request, {agentId, canManage: agent.can_manage});
-  renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage, levels: agent.capability_levels});
+  renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage, levels: agent.capability_levels, identity: () => agent});
 
   await renderLifecycle(stage, request, {agentId});
   register.present();

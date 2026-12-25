@@ -107,13 +107,23 @@ in them. A change of colours spreads across the app as a soft-edged circle from 
 light/dark switch does the same from its button (`web/shell/colour-wave.js`, a browser view
 transition); on a phone's chat page, with reduced motion or without browser support it is instant.
 
-The header and the composer sit on the card absolutely, so they would ignore its padding. The
-card therefore publishes one value, `--card-inset` (`setCardInset` in `appearance.js`): the larger
-of its `padding_px` and the reach of an inward outline (negative `offset_px`: the outline's width plus
-the offset), plus the border width. `chat.css` moves the header's top and sides and the
-composer's sides and bottom in by it, so title, header divider and composer bar never touch the
-border or the frame line, on the column, the phone page and the widget alike. A border heavier than a hairline (over 1 px) with no padding or outline gets a minimum 8 px gap; a card
-with none of these sets no value and keeps the edge-to-edge placement.
+The header, the messages and the message box sit on the card absolutely, so they would ignore its
+padding. The card therefore publishes two values (`setCardInset` in `appearance.js`), which `chat.css`
+and `header.css` use on the column, the phone page and the widget alike:
+
+- `--card-inset`: the larger of the card's `padding_px` and the reach of an inward outline (negative
+  `offset_px`: the outline's width plus the offset, less the border). The header, the messages and the
+  message box all move in by it, so nothing touches the inset frame line.
+- `--card-gap`: 8 px when the border is heavier than a hairline (over 1 px). It is padding on the header's
+  rows and the notices strip, so text and buttons keep off the border while a coloured header band, the
+  header divider and a docked message box still meet it. `band.surface.padding_px` replaces it.
+
+A card with neither sets no value and keeps the edge-to-edge placement. `band.surface.padding_px` pads the
+header's rows, not the band, so the divider under them is as wide as the band.
+
+A card with its own ink (`frame.surface.ink` as a colour) marks itself `data-card-ink`: activity rows,
+notices, labels and the buttons under a message sit straight on the card, so their greys are mixed from
+the card's ink and fill. A dark card stays readable in the light theme.
 
 ## Background images
 
@@ -141,6 +151,8 @@ fitted again to the smaller card; a tile starting at the top does not move.
 Two places without a surface take the same block: `appearance.common.appearance.misc.image` paints
 pop-ups, side sheets, approval and notice cards, and `widget.launcher`'s `launcher.image` paints the
 website launcher (with `"icon": "none"` the picture is the whole button; `opacity` does not apply there).
+The launcher can also be drawn from up to 12 pictures that move (`launcher.art`), and has a `surface` of
+its own that takes only the keys a website button paints; see [Chat widget](chat-widget.md), "The button's look".
 
 `auto` ink reads the fill, not the picture, so a surface with an image behind text should name its
 `ink` or lower `opacity`. The save response warns once for each part that shows an image, because its
@@ -152,7 +164,14 @@ value can neither load another site nor add CSS (`link_ok` in
 
 - `/chat-images/<agent>/<id>.<ext>`: a picture kept with an agent;
 - `/web/chat-images/<name>.<ext>`: a file shipped with the app in `web/chat-images/`, for the app's own
-  files (none ships today).
+  files (`button-*.svg`, the pictures of the chat style templates' website buttons).
+
+**The avatar picture.** Identity → Profile → Avatar picture sets one of the agent's pictures as its avatar
+(`avatar_image` of `PUT /api/v3/models/agents/{id}/identity`: a link of this agent's or the app's, `""` for none; a plain
+column beside `avatar_color`). `web/components/agent-avatar/agent-avatar.js` draws it wherever the agent's initial
+stood: the sidebar, the session lists, the chat's header and Chat options button, and the website button when
+`launcher.icon` is `avatar`. The avatar colour stays behind it, for drawings with a clear background. A header look
+that paints the avatar control itself (`controls.agent-avatar.surface`) replaces that colour, not the picture.
 
 **An agent's pictures** are plain files in `agent_data/<agent>/chat_images/`, so they count toward the
 agent's storage and are deleted with it (`crates/modules/chat/host/chat_images.rs`):
@@ -161,7 +180,7 @@ agent's storage and are deleted with it (`crates/modules/chat/host/chat_images.r
 | --- | --- |
 | `GET /api/v3/agents/{id}/chat-images` | the pictures, newest first: `{id, src, bytes, media_type, in_use}` |
 | `POST …/chat-images` body `{data}` (base64), `{svg}` (text) or `{attachment_id}` (an image sent in the caller's own chat) | keep one and return its `src` |
-| `DELETE …/chat-images/{image}` | remove one; `409` while this agent's or the app's saved look shows it |
+| `DELETE …/chat-images/{image}` | remove one; `409` while this agent's or the app's saved look, or the agent's avatar, shows it |
 
 The same managers as the look's own API may call them; anyone else gets `404`. The format is read from
 the bytes: PNG, JPEG, WebP, GIF, AVIF or SVG. An SVG with scripts, event handlers, embedded pages or
@@ -282,7 +301,7 @@ setup may carry its own arrangement (`arrange`, shaped as a `web` overlay), whic
 `content-board.js`) edits both: every place at once with the warehouse beside it. A control has one place in
 its group; drag it, or press it for Move to, earlier, later and the warehouse. The save bar holds the member
 level: Operators is the full arrangement, a lower level only hides or shows. Choosing a setup clears the
-agent's own arrangement and levels; choosing a chat style keeps them. A control added to the app after the
+agent's own arrangement and levels; choosing a chat style keeps them (an agent whose header and message box still sit as a chat style, or the app, laid them out gets the new style's layout: `pickStyle` in `arrangement.js`). A control added to the app after the
 agent was last arranged waits in the warehouse marked New (`added` in the catalogue).
 
 The Abilities page uses the same bar: its settings for every level wait for one Save
@@ -723,7 +742,10 @@ Every change redraws the sample at once, before Save.
   image** and, on an image no look or draft shows, **×** then **Delete?**. **Another image in the dark
   theme** splits it into a Light and a Dark tile. Fit, tile width, position and strength are ordinary
   options below it, and each can differ per layout. An upload is kept at once, but the look changes only
-  on Save. A photo is redrawn in the browser first (`image-file.js`), no larger than the limits file says.
+  on Save. A photo is redrawn in the browser first (`web/components/image-picker/image-file.js`), no larger than the limits file says.
+- **Widget launcher**: its options are named for what they do, with the numbers' limits. **Pictures** lists the
+  button's layers from back to front; each opens to its picture, size, place and movements, and can be moved,
+  copied or removed. **Show how it reacts to a message** plays a sample message by the button in the sample.
 - **Design and Content** (the message box and the header): their pop-up has a Design | Content
   switch under its title. **Design** shows their look options (surface, bar shape, divider,
   motion, band, title, buttons; the row lists are left to Content). **Content** fades the bar out
@@ -850,9 +872,9 @@ cheap and flicker-free.
 
 The window controls `window-grip`, `window-minimize`, `window-close` and `window-dock` (`controls/window/window.js`) put the corner window's buttons in the chat header. Each sends a bubbling `chat:window` event that the window (`chat/widget/window.js`) acts on; a website's embed forwards it to its loader as the `window` event, and inside an embed the grip is dragged by the website's own page: the embed reports the grip buttons' places as a `zones` window event and the window lays invisible drag areas over them (`.wa-chat-drag-zone`), so the drag never goes through messages from the moving frame (none while the frame is grown for a panel). In the app's own corner chat the grip's events reach the window directly. They show only inside a corner window (`.wa-chat-window`, or an embed document marked `data-chat-window`). The window has no bar of its own: right-click (or long-press) anywhere in the chat header opens the session menu, which inside a corner window starts with Move window (the window lays a sheet over the whole page on its own side, so even inside an embed the pointer is read there, and follows the pointer or arrow keys until a click, Enter or Escape; a drag or a move draws once per frame and saves the position when it ends), Minimize and Close, plus Dock chat in the app's own corner chat; with no session open yet the menu shows only those rows.
 
-The header's own look comes from `chat-header.json` keys an agent may override (`header` lists `controls`, `rows`, `band`, `divider`, `title`, `buttons`): `band.surface` paints the whole header and `band.gap_px` spaces its rows; `divider.surface` draws the line under it from its border settings, set in by `divider.inset_px`; `title` sets font (a font-list key), weight, size, letter spacing, uppercase and alignment of the agent name and session title; `buttons.style` (plain, chip, outline, with `radius_px`) replaces every header control's surface when set. `controls.default` (or a named control) sets the box every placed button sits in: `size_px`/`size_px_coarse` for the visible circle, `space_px`/`space_px_coarse` for the room around it and `hit_px`/`hit_px_coarse` for the smallest touch target. On the phone that spacing is 11 px on touch and 16 px on a fine pointer, which puts the round sidebar button and the session title 33 px from the card's corner centre so their pill corners are concentric with the card's 33 px clipped corners; the transcript's mobile `padding_top_px` (72) clears the resulting 66 px row. The text controls `agent-name` (with `subtitle` and `dot`) and `agent-avatar` (`corners`, `size_px`) show the mounted agent and are never painted as buttons. `session-shelf` is a compact three-line button that opens the session shelf, for headers without the session title. Presets (Full, Simple, Branded, Bare) are overlay examples, not keys.
+The header's own look comes from `chat-header.json` keys an agent may override (`header` lists `controls`, `rows`, `band`, `divider`, `title`, `buttons`): `band.surface` paints the whole header and `band.gap_px` spaces its rows; `divider.surface` draws the line under it from its border settings, set in by `divider.inset_px`; `title` sets font (a font-list key), weight, size, letter spacing, uppercase and alignment of the agent name and session title; `buttons.style` (plain, chip, outline, with `radius_px`) replaces every header control's surface when set. `controls.default` (or a named control) sets the box every placed button sits in: `size_px`/`size_px_coarse` for the visible circle, `space_px`/`space_px_coarse` for the room around it and `hit_px`/`hit_px_coarse` for the smallest touch target. On the phone that spacing is 11 px on touch and 16 px on a fine pointer, which puts the round sidebar button and the session title 33 px from the card's corner centre so their pill corners are concentric with the card's 33 px clipped corners; the transcript's mobile `padding_top_px` (72) clears the resulting 66 px row. The text controls `agent-name` (with `subtitle` and `dot`) and `agent-avatar` (`corners`, `size_px`) show the mounted agent and are never painted as buttons; `agent-avatar` alone takes a `surface` (fill, ink, `radius_px`) that replaces the agent's own colour. `session-shelf` is a compact three-line button that opens the session shelf, for headers without the session title. Presets (Full, Simple, Branded, Bare) are overlay examples, not keys.
 
-The composer (`chat-footer.json`, component `composer`) has three stages an agent may set: `primary` (required in the base; the layout once the text needs a second line, and the fallback for a missing stage), `idle` (empty and unfocused) and `compact` (in use while the text fits one line at the compact field's width; it returns from primary with 8 px to spare). Each stage has the bar's numbered `rows` and optional zones outside the bar: `left` / `right` side columns (numbered rows of ids, `align` top/middle/bottom, `fold`: on a screen narrower than 600 px they join the bar's last row) and `above` / `below` bands (numbered rows of `controls` with `wrap` wrap/scroll and `align` start/center/end), each with a `surface`. The server checks stages in `check_stage`; base stages set `rows_may_drop`, and the client puts the field and Send back if a stage loses them. `controls.chat-options` takes `icon` (`avatar` or an icon name such as `plus`), `context_ring` (default true) and `phone_surface` (`shelf`, the default: in the mobile profile the panel is a bottom sheet over the chat, with every row's view and each session-details section shown in place under Back; or `popover`, the desktop popover there too). The bar's look: `bar_shape` (pill default, box, docked, line), `divider` (`surface` border settings and `inset_px`, a line above the bar) and `buttons` (`style` plain/chip/outline/solid, `radius_px`) for footer buttons without their own surface. Any button may show a word instead of its icon (`controls.<id>.content` "text" and `text`); `controls.send.icon` is triangle or plane and `controls.stop.icon` square or octagon (outlined). `controls.input` takes `field_style` (plain, filled with its surface, underline), `font` and `placeholder_tone` (`{light, dark}` CSS colours for the placeholder text); `chips` takes `font` and `weight` beside its `surface`.
+The composer (`chat-footer.json`, component `composer`) has three stages an agent may set: `primary` (required in the base; the layout once the text needs a second line, and the fallback for a missing stage), `idle` (empty and unfocused) and `compact` (in use while the text fits one line at the compact field's width; it returns from primary with 8 px to spare). Each stage has the bar's numbered `rows` and optional zones outside the bar: `left` / `right` side columns (numbered rows of ids, `align` top/middle/bottom, `fold`: on a screen narrower than 600 px they join the bar's last row) and `above` / `below` bands (numbered rows of `controls` with `wrap` wrap/scroll and `align` start/center/end), each with a `surface`. A row above the bar with `align` start or end moves the suggestion chips and the progress note to that side; with start the message box is as wide as the messages (`content_max_width`), so chips, box and replies share one left edge, and a docked box always spans the card. The server checks stages in `check_stage`; base stages set `rows_may_drop`, and the client puts the field and Send back if a stage loses them. `controls.chat-options` takes `icon` (`avatar` or an icon name such as `plus`), `context_ring` (default true) and `phone_surface` (`shelf`, the default: in the mobile profile the panel is a bottom sheet over the chat, with every row's view and each session-details section shown in place under Back; or `popover`, the desktop popover there too). The bar's look: `bar_shape` (pill default, box, docked, line), `divider` (`surface` border settings and `inset_px`, a line above the bar) and `buttons` (`style` plain/chip/outline/solid, `radius_px`) for footer buttons without their own surface. Any button may show a word instead of its icon (`controls.<id>.content` "text" and `text`); `controls.send.icon` is triangle or plane and `controls.stop.icon` square or octagon (outlined). `controls.input` takes `field_style` (plain, filled with its surface, underline), `font` and `placeholder_tone` (`{light, dark}` CSS colours for the placeholder text); `chips` takes `font` and `weight` beside its `surface`.
 
 ## Built-in fallbacks
 

@@ -25,7 +25,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
     }
     pub async fn summary(&self) -> Result<Value> {
         let row = sqlx::query(
-            "SELECT name,description,status,revision,avatar_color FROM agents WHERE id=?",
+            "SELECT name,description,status,revision,avatar_color,avatar_image FROM agents WHERE id=?",
         )
         .bind(self.agent)
         .fetch_one(self.pool)
@@ -33,11 +33,12 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         Ok(json!({"id":self.agent,"name":row.get::<String,_>("name"),
             "description":row.get::<String,_>("description"),"status":row.get::<String,_>("status"),
             "revision":row.get::<i64,_>("revision"),
-            "avatar_color":row.get::<String,_>("avatar_color")}))
+            "avatar_color":row.get::<String,_>("avatar_color"),
+            "avatar_image":row.get::<String,_>("avatar_image")}))
     }
     pub async fn identity(&self) -> Result<Value> {
         let row = sqlx::query(
-            "SELECT name,description,status,revision,metadata,avatar_color FROM agents WHERE id=?",
+            "SELECT name,description,status,revision,metadata,avatar_color,avatar_image FROM agents WHERE id=?",
         )
         .bind(self.agent)
         .fetch_one(self.pool)
@@ -50,6 +51,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             "description":row.get::<String,_>("description"),"status":row.get::<String,_>("status"),
             "revision":row.get::<i64,_>("revision"),
             "avatar_color":row.get::<String,_>("avatar_color"),
+            "avatar_image":row.get::<String,_>("avatar_image"),
             "execution_modes":modes["execution_modes"],
             "default_execution_mode":modes["default_execution_mode"]}))
     }
@@ -101,9 +103,9 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             .as_deref()
             .map(crate::avatar::valid_color)
             .transpose()?;
-        let changed = sqlx::query("UPDATE agents SET name=COALESCE(?,name),description=COALESCE(?,description),avatar_color=COALESCE(?,avatar_color),metadata=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?")
+        let changed = sqlx::query("UPDATE agents SET name=COALESCE(?,name),description=COALESCE(?,description),avatar_color=COALESCE(?,avatar_color),avatar_image=COALESCE(?,avatar_image),metadata=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?")
             .bind(update.name.as_deref().map(str::trim)).bind(update.description.as_deref())
-            .bind(avatar_color.as_deref())
+            .bind(avatar_color.as_deref()).bind(update.avatar_image.as_deref())
             .bind(self.codec.seal_agent_for(self.agent, metadata)?).bind(now).bind(self.agent)
             .bind(update.revision).execute(&mut **tx).await?;
         if changed.rows_affected() != 1 {

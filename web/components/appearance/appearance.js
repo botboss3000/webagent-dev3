@@ -1,6 +1,7 @@
 // Resolves a component's surface block against the shared styles and writes it onto the element.
 // One schema for every painted element. A key set to null paints nothing; an omitted key
 // inherits the named style, then the component default. See docs/web-chat-config.md.
+import { pictureLink } from './picture-link.js';
 import { isLightTheme } from '../chat-config/chat-config.js';
 
 // Shared style recipes for every surface in web/ (flat, raised, floating, glass, ...).
@@ -148,8 +149,6 @@ function radiusValue(spec) {
   return null;
 }
 
-// The only image links a look may name: a picture kept with an agent, or one shipped with the app.
-const IMAGE_LINK = /^\/(?:chat-images\/[\w-]{1,128}\/[0-9a-f]{32}|web\/chat-images\/[\w-]{1,64})\.(?:png|jpg|webp|gif|avif|svg)$/;
 const IMAGE_SIZES = { cover: 'cover', contain: 'contain', stretch: '100% 100%' };
 
 /* The inline background of a surface's image, or null when it shows none in this theme. The image
@@ -157,7 +156,7 @@ const IMAGE_SIZES = { cover: 'cover', contain: 'contain', stretch: '100% 100%' }
    on a strong picture stays readable without fading the element itself. */
 export function imageStyles(image, wash, element = null) {
   const src = themeValue(image?.src, element);
-  if (typeof src !== 'string' || !IMAGE_LINK.test(src)) return null;
+  if (!pictureLink(src)) return null;
   const opacity = typeof image.opacity === 'number' ? Math.min(1, Math.max(0, image.opacity)) : 1;
   const veil = `color-mix(in srgb, ${wash} ${Math.round((1 - opacity) * 100)}%, transparent)`;
   const tile = image.fit === 'tile';
@@ -362,26 +361,30 @@ export async function paintFrame(host, frame, agentStyles) {
   if (card) {
     await paintSurface(card, frame?.surface || { style: 'plain' }, agentStyles);
     setCardInset(card);
+    // A card with its own ink colour: rows drawn straight on it use that ink (chat.css data-card-ink).
+    const ink = frame?.surface?.ink;
+    card.toggleAttribute('data-card-ink', Boolean(ink) && !['inherit', 'theme', 'auto'].includes(ink));
   }
   announceLook(host);
 }
 
-/* The room the card keeps clear inside its edge: its own padding or an inward outline (the
-   inset frame line), whichever reaches further, plus the border. The header and composer sit
-   on the card absolutely, so they ignore its padding; chat.css moves them in by this one value
-   on every layout (column, phone page, widget). A plain card with no padding, no inward outline and at most a hairline border keeps
-   the edge-to-edge placement; a heavier border gets a minimum 8 px gap. */
+/* Two measures for the regions that sit on the card absolutely (chat.css, every layout):
+   --card-inset moves the header, the messages and the message box in from the card's edge: its
+   own padding or an inward outline (the inset frame line), whichever reaches further.
+   --card-gap keeps text and buttons 8 px off a border heavier than a hairline, while a coloured
+   header band, the dividers and a docked message box still reach that border. */
 const CARD_GAP = 8;
 function setCardInset(card) {
   const style = getComputedStyle(card);
   const px = (value) => parseFloat(value) || 0;
-  const outline = style.outlineStyle !== 'none' && px(style.outlineWidth) > 0 && px(style.outlineOffset) < 0
-    ? px(style.outlineWidth) - px(style.outlineOffset) : 0;
   const border = px(style.borderTopWidth);
-  // A border heavier than a hairline gets a minimum gap too, so the title and divider never touch it.
-  const room = Math.max(px(style.paddingLeft), px(style.paddingTop), outline, border > 1 ? CARD_GAP : 0);
-  if (room > 0) card.style.setProperty('--card-inset', `${Math.round((room + border) * 10) / 10}px`);
-  else card.style.removeProperty('--card-inset');
+  const outline = style.outlineStyle !== 'none' && px(style.outlineWidth) > 0 && px(style.outlineOffset) < 0
+    ? px(style.outlineWidth) - px(style.outlineOffset) - border : 0;
+  const set = (name, value) => (value > 0
+    ? card.style.setProperty(name, `${Math.round(value * 10) / 10}px`)
+    : card.style.removeProperty(name));
+  set('--card-inset', Math.max(px(style.paddingLeft), px(style.paddingTop), outline));
+  set('--card-gap', border > 1 ? CARD_GAP : 0);
 }
 
 /* A chat in a floating window (chat/widget/window.js, directly or through a website's loader):
@@ -394,7 +397,7 @@ export function announceLook(host) {
   const outer = splitShadows(style.boxShadow).filter((part) => !/\binset\b/.test(part));
   host.dispatchEvent(new CustomEvent('chat:window', {
     bubbles: true,
-    detail: { action: 'look', radius: style.borderTopLeftRadius, shadow: outer.join(', ') },
+    detail: { action: 'look', radius: style.borderRadius, shadow: outer.join(', ') },
   }));
 }
 

@@ -113,7 +113,7 @@ async function mountSiteChat(agent) {
     onClose: () => { open = false; launcher.show('closed'); },
   });
   const launcher = createChatLauncher({
-    profile: profileFor(), storageKey: keyed('draft'),
+    profile: profileFor(), agent: descriptor.agent, storageKey: keyed('draft'),
     onOpen: () => void show(),
     onAction: async (type) => {
       if (type === 'close_all') { remove(); return; }

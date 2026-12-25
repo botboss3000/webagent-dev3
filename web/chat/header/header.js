@@ -39,7 +39,11 @@ function applyHeaderStyle(host, grid, profile, paintSurface) {
   const band = profile?.band || {};
   if (band.surface) {
     host.dataset.headerBand = 'yes';
-    void paintSurface(host, { style: 'plain', ...band.surface });
+    // The band's padding goes on its rows, so the divider under them spans the band.
+    const { padding_px: room, ...paint } = band.surface;
+    const sides = [room].flat();
+    if (sides.length && sides.every((side) => typeof side === 'number')) grid.style.padding = sides.map((side) => `${side}px`).join(' ');
+    void paintSurface(host, { style: 'plain', ...paint });
   }
   const gap = number(band.gap_px, 0, 32);
   if (gap !== null) grid.style.gap = gap + 'px';
@@ -130,10 +134,14 @@ export async function mountChatHeader(host, profileName = 'desktop', agent = '')
   );
   host.replaceChildren(grid);
   // Every placed control is painted: the header's buttons.style when set, else its own surface
-  // block, else the floating default. Name and avatar are text, not buttons: never painted.
+  // block, else the floating default. Name and avatar are not buttons: only the avatar's own surface paints.
   const shared = BUTTON_STYLES[profile?.buttons?.style]?.(profile.buttons);
   for (const element of grid.querySelectorAll('[data-chat-control]')) {
-    if (element.dataset.chatPlain === 'yes') continue;
+    if (element.dataset.chatPlain === 'yes') {
+      const own = element.dataset.chatControl === 'agent-avatar' && profile.controls?.['agent-avatar']?.surface;
+      if (own) void paintSurface(element, own);
+      continue;
+    }
     void paintSurface(element, shared || profile?.controls?.[element.dataset.chatControl]?.surface || CONTROL_DEFAULT);
   }
   host.dataset.mounted = 'yes';

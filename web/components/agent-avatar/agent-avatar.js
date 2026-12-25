@@ -1,5 +1,7 @@
-// The default agent identity mark: the first letter of the agent's name on the colour stored
-// with that agent. Custom avatars will replace this placeholder later.
+// An agent's avatar: the picture its owner chose, or else the first letter of its name, on the colour
+// stored with that agent. `agent` holds name, avatar_color and avatar_image.
+import { pictureLink } from '../appearance/picture-link.js';
+
 const SAFE_COLOR = /^#[0-9a-fA-F]{6}$/;
 const FALLBACK_COLOR = 'var(--bg-tint-2)';
 
@@ -17,8 +19,17 @@ export function agentColor(value) {
   return SAFE_COLOR.test(color) ? color : '';
 }
 
-/** Inline geometry shared by the DOM and markup forms of the placeholder. */
-function styleFor(size, color) {
+/** The CSS background of an avatar: its picture over its colour (a drawing may be see-through). */
+export function agentBackground(agent, fallback = FALLBACK_COLOR) {
+  const picture = pictureLink(agent?.avatar_image);
+  return (picture ? `url(${picture}) center / cover no-repeat ` : '') + (agentColor(agent?.avatar_color) || fallback);
+}
+
+/** The letter an avatar shows: none over a picture. */
+export const agentLetter = (agent) => (pictureLink(agent?.avatar_image) ? '' : agentInitial(agent?.name));
+
+/** Inline geometry shared by the DOM and markup forms of the avatar. */
+function styleFor(size, agent) {
   const px = Math.max(8, Math.round(Number(size) || 18));
   return [
     `width:${px}px`,
@@ -28,7 +39,7 @@ function styleFor(size, color) {
     'align-items:center',
     'justify-content:center',
     `flex:0 0 ${px}px`,
-    `background:${color || FALLBACK_COLOR}`,
+    `background:${agentBackground(agent)}`,
     'color:#fff',
     `font-size:${px >= 32 ? Math.round(px * 0.4) : Math.max(8, Math.round(px * 0.55))}px`,
     'font-weight:600',
@@ -39,20 +50,17 @@ function styleFor(size, color) {
   ].join(';');
 }
 
-/** The placeholder avatar as an element, for a DOM row or menu item. */
+/** The avatar as an element, for a DOM row or menu item. */
 export function agentAvatarElement(agent, size = 18) {
   const element = document.createElement('span');
   element.className = 'agent-placeholder-avatar';
   element.setAttribute('aria-hidden', 'true');
-  element.style.cssText = styleFor(size, agentColor(agent?.avatar_color));
-  element.textContent = agentInitial(agent?.name);
+  element.style.cssText = styleFor(size, agent);
+  element.textContent = agentLetter(agent);
   return element;
 }
 
-/** The placeholder avatar as markup, for the Sessions table's HTML rows. */
+/** The avatar as markup, for the Sessions table's HTML rows. */
 export function agentAvatarHtml(agent, size = 18) {
-  return `<span class="agent-placeholder-avatar" aria-hidden="true" style="${styleFor(
-    size,
-    agentColor(agent?.avatar_color),
-  )}">${agentInitial(agent?.name)}</span>`;
+  return `<span class="agent-placeholder-avatar" aria-hidden="true" style="${styleFor(size, agent)}">${agentLetter(agent)}</span>`;
 }

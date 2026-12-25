@@ -193,6 +193,18 @@ fn valid_overlays_pass() {
             "height_unit": "px", "resizable": false}}}}),
         json!({"widget.launcher": {"common": {"launcher": {"accent": "accent", "mode": "pill", "label": "Ask us",
             "position": "top-left", "corner_buttons": {"enabled": false}}}}}),
+        json!({"widget.launcher": {"common": {"launcher": {"size_px": 64, "icon": "scissors", "icon_size_px": 30,
+            "offset_x_px": 12, "hover": "lift", "entrance": "pop", "glow": false, "font": "lexend",
+            "label_size_px": 14, "label_weight": 700, "label_gap_px": 10,
+            "surface": {"fill": {"$none": true}, "border_width_px": 0, "shadows": []},
+            "badge": {"enabled": true, "surface": {"shadows": [{"spread_px": 2, "colour": "accent"}]}},
+            "bubble": {"place": "beside", "font": "nunito", "surface": {"radius_px": [16, 16, 4, 16]}},
+            "corners": {"surface": {"radius_px": "pill"}},
+            "art": [{"src": PICTURE, "size_pct": 150, "origin_pct": [50, 82.5], "idle": "spin", "idle_ms": 5000},
+                {"src": {"light": PICTURE, "dark": "/web/chat-images/stars.svg"}, "pointer": "tilt",
+                    "pointer_amount": -18, "near": {"turn_deg": 10, "open_deg": -75, "scale_pct": 120, "opacity": 1},
+                    "news": "rise", "news_delay_ms": 250, "opacity": 0, "x_pct": -5, "y_pct": 5}]}}},
+            "widget.window": {"common": {"window": {"open_motion": "unfold"}}}}),
         json!({"composer": {"common": {"motion": {"easing": "cubic-bezier(0.2, 0, 0, 1)", "duration_ms": 200}}}}),
         json!({"bubble.agent": {"common": {"gap_px": 10, "agent": {
             "surface": {"radius_px": [6, 16, 16, 16], "padding_px": [10, 14]},
@@ -225,6 +237,7 @@ fn invalid_overlays_are_refused_with_a_reason() {
     let fill = |value: Value| json!({"composer": {"common": {"surface": {"fill": value}}}});
     let surface =
         |key: &str, value: Value| json!({"composer": {"common": {"surface": {key: value}}}});
+    let button = |key: &str, value: Value| json!({"widget.launcher": {"common": {"launcher": {key: value}}}});
     let cases: Vec<(Value, &str)> = vec![
         // Colour grammar: only tones, hex, rgb[a]() and hsl[a]() with numbers, as a pair.
         (
@@ -477,6 +490,39 @@ fn invalid_overlays_are_refused_with_a_reason() {
         (
             json!({"widget.launcher": {"common": {"launcher": {"position": "middle"}}}}),
             "one of left",
+        ),
+        // The widget's button.
+        (button("size_px", json!(400)), "from 36 to 120"),
+        (button("hover", json!("explode")), "one of grow"),
+        (button("surface", json!({"elevation": 2})), "paints only"),
+        (
+            button("badge", json!({"surface": {"image": {"src": PICTURE}}})),
+            "paints only",
+        ),
+        (button("art", json!([{"size_pct": 100}])), "needs a picture"),
+        (
+            button("art", json!([{"src": "https://example.test/x.svg"}])),
+            "link of an image",
+        ),
+        (
+            button("art", json!([{"src": PICTURE, "news": "explode"}])),
+            "one of none, bounce",
+        ),
+        (
+            button("art", json!([{"src": PICTURE, "onclick": "x"}])),
+            "not a picture setting",
+        ),
+        (
+            button("art", json!([{"src": PICTURE, "near": {"url": 1}}])),
+            "not a picture setting",
+        ),
+        (
+            button("art", json!(vec![json!({"src": PICTURE}); 13])),
+            "more than 12",
+        ),
+        (
+            json!({"widget.window": {"common": {"window": {"open_motion": "zoom"}}}}),
+            "one of none, pop",
         ),
         // Agent styles.
         (json!({"styles": {"Bad Name": {}}}), "lowercase"),

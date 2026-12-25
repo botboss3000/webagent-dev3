@@ -36,6 +36,7 @@ try{
    const request=async(url,method='GET',body)=>{
     if(url==='/models/agents/one/main-chat')throw Error('Main Chat outside fixture');
     if(url==='/agents/one/capability-ladder'&&method==='PUT'){fixture.ladder=body;return {capability_levels:body.ladder};}
+    if(url==='/agents/one/chat-images'&&method==='GET')return {images:[{id:'1'.repeat(32),src:'/chat-images/one/'+'1'.repeat(32)+'.svg',in_use:false}]};
     const embed=url==='/agents/one/embed';if(!embed&&url!=='/models/agents/one/identity')throw Error('Unscoped route '+url);
     if(method==='GET')return structuredClone(embed?widget:agent);
     fixture.writes.push({url,body:structuredClone(body)});if(fixture.fail){fixture.fail=false;throw Error('stale revision');}
@@ -77,6 +78,15 @@ try{
   await page.waitForFunction(()=>fixture.agent.avatar_color==='#1D4ED8');
   assert.equal(await page.evaluate(()=>fixture.writes.at(-1).body.avatar_color),'#1D4ED8');
   assert.equal(await page.locator('.identity-avatar').evaluate(node=>node.style.backgroundColor),'rgb(29, 78, 216)');
+  // An avatar picture takes the initial's place, keeps the colour under it, and can be taken off again.
+  const picture=page.locator('[data-field="avatar_image"]'),avatar=page.locator('.identity-avatar');
+  assert.equal(await avatar.textContent(),'F');
+  await picture.locator('.cd-image-tile').click();await picture.getByRole('button',{name:'Image 1',exact:true}).click();
+  await page.waitForFunction(()=>/^\/chat-images\/one\/1+\.svg$/.test(fixture.agent.avatar_image||''));
+  await page.waitForFunction(()=>{const node=document.querySelector('.identity-avatar');return node.textContent===''&&/url\(.*1\.svg/.test(node.style.backgroundImage)&&node.style.backgroundColor==='rgb(29, 78, 216)';});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'no sideways scroll');
+  await picture.locator('.cd-image-tile').click();await picture.getByRole('button',{name:'No image',exact:true}).click();
+  await page.waitForFunction(()=>fixture.agent.avatar_image===''&&document.querySelector('.identity-avatar').textContent==='F');
   await toList();
   assert.equal(await page.locator('.spl-toggle-slot .conn-toggle-wrap').count(),0);
   // Only a phone claims the back press; a desktop open leaves the page's history alone.

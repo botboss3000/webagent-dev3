@@ -25,7 +25,7 @@ import { LAYOUT_SAVED } from './widget-layout.js';
 import { AGENT_FILES, loadChatConfig } from '../../../components/chat-config/chat-config.js';
 import { startAgentChat } from '../../../components/agent-chat/agent-chat.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
-import { base64Of } from './chat-designer/image-file.js';
+import { base64Of } from '../../../components/image-picker/image-file.js';
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);

@@ -67,11 +67,16 @@ async fn stored(app: &App, agent: &str) -> Result<Vec<Stored>> {
     .await?
 }
 
-/// The saved looks that may name one of this agent's pictures: its own and the app's.
+/// Everything saved that may name one of this agent's pictures: its look, the app's, its avatar.
 async fn looks(app: &App, agent: &str) -> Result<String> {
     let own = crate::chat_config::record(&app.store, agent, WEB_DOCUMENT).await?;
     let app_look = webagent_webapp::web_config::load_live()?.base;
-    Ok(format!("{}{app_look}", own["overlay"]))
+    let avatar: Option<String> = sqlx::query_scalar("SELECT avatar_image FROM agents WHERE id=?")
+        .bind(agent)
+        .fetch_optional(&app.store.for_agent(agent).await?.agent_pool)
+        .await?;
+    let avatar = avatar.unwrap_or_default();
+    Ok(format!("{}{app_look} {avatar}", own["overlay"]))
 }
 
 fn view(agent: &str, picture: &Stored, looks: &str) -> Value {
@@ -162,7 +167,7 @@ pub(crate) async fn add(
     })))
 }
 
-/// Remove a picture no saved look names, so a look never loses one it shows.
+/// Remove a picture no saved look or avatar names, so neither loses one it shows.
 pub(crate) async fn remove(
     State(app): State<App>,
     Path((agent, id)): Path<(String, String)>,
@@ -178,7 +183,7 @@ pub(crate) async fn remove(
         .contains(&images::link(&agent, &picture.file))
     {
         return Err(conflict(
-            "A saved chat look still shows this image; take it off there first",
+            "A saved chat look or the agent's avatar still shows this image; take it off there first",
         ));
     }
     tokio::fs::remove_file(folder(&app, &agent).join(&picture.file))
@@ -275,6 +280,16 @@ mod tests {
         let refused = remove(State(app.clone()), gone()).await.unwrap_err();
         assert_eq!(refused.0, StatusCode::CONFLICT);
         let _ = save(look(Value::Null), 1).await.unwrap();
+        // The avatar keeps its picture the same way.
+        let avatar = |link: &str| {
+            sqlx::query("UPDATE agents SET avatar_image=? WHERE id='shared_default'")
+                .bind(link.to_owned())
+                .execute(&app.store.agent_pool)
+        };
+        avatar(&src).await.unwrap();
+        let refused = remove(State(app.clone()), gone()).await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::CONFLICT);
+        avatar("").await.unwrap();
         let _ = remove(State(app.clone()), gone()).await.unwrap();
         assert_eq!(open(&app, &src).await.0, StatusCode::NOT_FOUND);
         let listed = list(State(app.clone()), agent()).await.unwrap().0;

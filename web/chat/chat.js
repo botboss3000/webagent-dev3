@@ -158,12 +158,12 @@ async function resolveProfile(mount, agent) {
   return config.narrow_follows_mobile === true ? 'mobile' : mount;
 }
 
-/** The roster's stored name and placeholder colour for one agent, or null when unavailable. */
+/** The roster's stored name and avatar for one agent, or null when unavailable. */
 async function agentIdentity(request, agent) {
   try {
     const body = await request('/models/agents');
     const found = (Array.isArray(body) ? body : body.agents || []).find((item) => item.id === agent);
-    if (found) return { name: found.name || agent, avatar_color: found.avatar_color || '' };
+    if (found) return { name: found.name || agent, avatar_color: found.avatar_color || '', avatar_image: found.avatar_image || '' };
   } catch {
     /* the title falls back to the session row */
   }
@@ -386,8 +386,9 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     if (!meta) return;
     meta.name = next.name || meta.name;
     meta.avatar_color = next.avatar_color || meta.avatar_color;
+    meta.avatar_image = next.avatar_image ?? meta.avatar_image;
     host.chatAgentMeta = meta;
-    host.querySelector('.composer-btn-chat-options')?.showAgent?.(meta);
+    for (const mark of host.querySelectorAll('.composer-btn-chat-options, .chat-agent-avatar')) mark.showAgent?.(meta);
     // With no session open yet there is no title row to redraw.
     if (row) showRow();
   }, { signal });

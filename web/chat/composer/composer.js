@@ -349,7 +349,8 @@ function fillZone(box, name, zone, mounted, profile, used) {
     const ids = side ? row : row.controls;
     if (!side) {
       line.dataset.wrap = row.wrap === 'scroll' ? 'scroll' : 'wrap';
-      line.dataset.align = ['start', 'center', 'end'].includes(row.align) ? row.align : 'start';
+      // No align lies at the start too, but only a configured one moves the chips and the box (CSS).
+      if (['start', 'center', 'end'].includes(row.align)) line.dataset.align = row.align;
     }
     for (const id of ids) {
       const element = mounted.get(id);

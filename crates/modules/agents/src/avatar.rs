@@ -1,7 +1,8 @@
-//! Stored placeholder identity for an agent: a stable colour until custom avatars exist.
+//! An agent's avatar: a stable colour behind its initial, and the picture its owner chose instead.
 //!
-//! The colour is presentation data, not user content. It is kept in a plain column so the
-//! roster can project it without unsealing metadata, and it is written once per agent.
+//! Both are presentation data, not user content. They are kept in plain columns so the roster
+//! can project them without unsealing metadata. The colour is written once per agent; the
+//! picture is a link to one of the agent's own chat pictures, empty until one is chosen.
 use anyhow::Result;
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
@@ -29,19 +30,19 @@ pub fn valid_color(value: &str) -> Result<String> {
     Ok(format!("#{}", hex.to_ascii_uppercase()))
 }
 
-/// Adds the colour column when absent and gives every existing agent its first colour.
+/// Adds the avatar columns when absent and gives every existing agent its first colour.
 ///
 /// Called wherever an agent database is opened. It is idempotent, tolerates a concurrent
-/// opener adding the column, and never replaces a colour already stored.
+/// opener adding a column, and never replaces a colour already stored.
 pub async fn install(pool: &SqlitePool) -> Result<()> {
-    if !has_column(pool).await? {
-        if let Err(error) =
-            sqlx::raw_sql("ALTER TABLE agents ADD COLUMN avatar_color TEXT NOT NULL DEFAULT ''")
-                .execute(pool)
-                .await
-        {
+    for column in ["avatar_color", "avatar_image"] {
+        if has_column(pool, column).await? {
+            continue;
+        }
+        let add = format!("ALTER TABLE agents ADD COLUMN {column} TEXT NOT NULL DEFAULT ''");
+        if let Err(error) = sqlx::raw_sql(&add).execute(pool).await {
             // A concurrent opener may have won the race; only fail for a real schema error.
-            if !has_column(pool).await.unwrap_or(false) {
+            if !has_column(pool, column).await.unwrap_or(false) {
                 return Err(error.into());
             }
         }
@@ -59,12 +60,12 @@ pub async fn install(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-async fn has_column(pool: &SqlitePool) -> Result<bool> {
+async fn has_column(pool: &SqlitePool, column: &str) -> Result<bool> {
     Ok(sqlx::query("PRAGMA table_info(agents)")
         .fetch_all(pool)
         .await?
         .iter()
-        .any(|row| row.get::<String, _>("name") == "avatar_color"))
+        .any(|row| row.get::<String, _>("name") == column))
 }
 
 #[cfg(test)]
@@ -104,6 +105,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(kept, "#123456");
+        let image: String = sqlx::query_scalar("SELECT avatar_image FROM agents WHERE id='old'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(image, "", "no picture until one is chosen");
     }
 
     #[test]

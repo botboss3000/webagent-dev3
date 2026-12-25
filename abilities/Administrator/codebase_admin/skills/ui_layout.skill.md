@@ -171,8 +171,9 @@ Composer control placement comes from `config/web/chat/chat-footer.json`,
 laid out by `web/chat/composer/composer.js`. The rollout covers chat controls; unrelated application pages retain their own
 interaction wiring.
 
-The public `web/chat/widget/window.js` module must stay dependency-free: the
-external embed host imports that asset directly. Inject the shared synchronous
+The public `web/chat/widget/window.js` module may import only the other launcher files in
+`web/chat/widget/` (`launcher-look.js`, `launcher-icons.js`): the external embed host imports
+these assets directly, and no other module is served to websites. Inject the shared synchronous
 feedback callback into its shell/launcher APIs. Pass only validated UI settings
 through the existing iframe bridge; never forward vibration requests across it.
 

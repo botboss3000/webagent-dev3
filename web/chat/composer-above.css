@@ -12,7 +12,10 @@
   flex-direction: column;
   align-items: stretch;
   gap: 2px;
+  box-sizing: border-box;
   width: 100%;
+  /* Off a heavy card border (appearance.js setCardInset). */
+  padding-inline: var(--card-gap, 0);
   margin-bottom: 2px;
   pointer-events: none;
 }
@@ -43,6 +46,15 @@
    chat-footer.json chips.surface paints them like the progress note's chips. */
 .composer-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; box-sizing: border-box; max-width: 100%; padding: 2px 8px; }
 .composer-suggestions:empty { display: none; }
+/* A row above the bar aligned start or end (chat-footer.json above.rows.N.align) moves the chips
+   and the progress note with it, in line with the messages' edge and clear of the line under them. */
+.composer-zone-row:is([data-align="start"], [data-align="end"]) .composer-suggestions { justify-content: flex-start; padding: 2px 14px 10px; }
+.composer-zone-row[data-align="end"] .composer-suggestions { justify-content: flex-end; }
+.composer-zone-row[data-align="start"] .composer-run-activity.composer-run-activity > [data-shown-in] { justify-content: flex-start; }
+.composer-zone-row[data-align="end"] .composer-run-activity.composer-run-activity > [data-shown-in] { justify-content: flex-end; }
+.composer-zone-row:is([data-align="start"], [data-align="end"]) .composer-progress-slot:not(:empty) { box-sizing: border-box; padding: 0 14px 8px; }
+.composer-zone-row[data-align="start"] #chat-activity-bar#chat-activity-bar { justify-content: flex-start; text-align: start; }
+.composer-zone-row[data-align="end"] #chat-activity-bar#chat-activity-bar { justify-content: flex-end; text-align: end; }
 .composer-suggestion {
   flex: 0 1 auto;
   max-width: 100%;
@@ -64,6 +76,7 @@
 .composer-suggestion:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (max-width: 600px) {
   .composer-suggestions { flex-wrap: nowrap; justify-content: safe center; }
+  .composer-zone-row[data-align="end"] .composer-suggestions { justify-content: safe flex-end; }
   .composer-suggestion { flex: none; max-width: 80%; }
 }
 

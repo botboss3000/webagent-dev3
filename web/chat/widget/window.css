@@ -1,5 +1,4 @@
 .wa-chat-window,.wa-chat-launcher{box-sizing:border-box;font-family:var(--font-family,system-ui,sans-serif);color:var(--fg-1,#e8e8ec);z-index:2147483000}.wa-chat-window{position:fixed;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--border,#555);border-radius:16px;background:var(--bg-1,#181a20);box-shadow:0 12px 50px #0005}.wa-chat-window[hidden],.wa-chat-launcher[hidden],.wa-chat-launcher form[hidden]{display:none!important}.wa-chat-launcher button{font:inherit;color:inherit;background:transparent;border:0;cursor:pointer}.wa-chat-launcher button:hover{background:#8882}.wa-chat-launcher :focus-visible{outline:2px solid var(--brand,#8caaff);outline-offset:-2px}.wa-chat-window-content{position:relative;flex:1;min-height:0;overflow:hidden}.wa-chat-window-content>#chat-panel{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;min-width:0!important;display:flex!important;transform:none!important;border-radius:0!important}.wa-chat-window-content>iframe{display:block;width:100%;height:100%;border:0}.wa-chat-resize{position:absolute;touch-action:none;z-index:2}.wa-chat-move-sheet{position:fixed;inset:0;z-index:2147483647;cursor:move;touch-action:none;background:transparent;outline:none}.wa-chat-drag-zone{position:absolute;z-index:3;cursor:move;touch-action:none;background:transparent}.wa-chat-window[data-resizable=false] .wa-chat-resize{display:none}.wa-chat-resize-n,.wa-chat-resize-s{left:10px;right:10px;height:6px;cursor:ns-resize}.wa-chat-resize-n{top:0}.wa-chat-resize-s{bottom:0}.wa-chat-resize-e,.wa-chat-resize-w{top:10px;bottom:10px;width:6px;cursor:ew-resize}.wa-chat-resize-e{right:0}.wa-chat-resize-w{left:0}.wa-chat-resize-ne,.wa-chat-resize-nw,.wa-chat-resize-se,.wa-chat-resize-sw{width:12px;height:12px}.wa-chat-resize-ne{top:0;right:0;cursor:nesw-resize}.wa-chat-resize-nw{top:0;left:0;cursor:nwse-resize}.wa-chat-resize-se{bottom:0;right:0;cursor:nwse-resize}.wa-chat-resize-sw{bottom:0;left:0;cursor:nesw-resize}.wa-chat-launcher{position:fixed;bottom:20px;right:20px;display:flex;align-items:center;gap:8px;border-radius:28px;background:var(--bg-elev,#24262e);border:1px solid var(--border,#555);box-shadow:0 4px 20px #0004;padding:8px}.wa-chat-launcher[data-position=bottom-left]{left:20px;right:auto}.wa-chat-launcher[data-position=top-left]{top:20px;left:20px;right:auto;bottom:auto}.wa-chat-launcher[data-position=top-right]{top:20px;bottom:auto}.wa-chat-launcher>button{min-width:44px;min-height:44px}.wa-chat-launcher[data-shape=circle]>button{width:44px;overflow:hidden;border-radius:50%}.wa-chat-launcher[data-shape=rounded-square]{border-radius:14px}.wa-chat-launcher form{display:flex;gap:4px}.wa-chat-launcher input{box-sizing:border-box;width:min(240px,45vw);background:transparent;border:0;color:inherit;font:inherit;padding:8px}.wa-chat-launcher-error:empty{display:none}.wa-chat-launcher-error{max-width:180px;font-size:12px;color:var(--danger,#ffb1b1)}@media(max-width:479px){.wa-chat-window{border-radius:12px}.wa-chat-launcher{max-width:calc(100vw - 32px);right:16px;bottom:16px}}
-.wa-chat-launcher[data-state=minimized]{border-radius:28px}.wa-chat-launcher[data-state=minimized]>button{width:auto;padding:0 12px}
 
 .wa-chat-launcher>button{display:flex;align-items:center;justify-content:center;gap:6px}.wa-chat-launcher[data-shape=pill]>button{padding:0 12px}.wa-chat-launcher svg{flex-shrink:0}
 
@@ -22,12 +21,12 @@ body:has(.composer-input[placeholder]:not(:placeholder-shown):not(.site-chat-pan
 /* Port of V2 CHAT-LAUNCHER-SYNC: theme contrast, nebula glow and corner geometry. */
 @keyframes wa-launcher-glow{0%,100%{filter:saturate(1)}50%{filter:saturate(1.22) brightness(1.05)}}
 @keyframes wa-bot-blink{0%,80%,100%{transform:scaleY(1)}50%{transform:scaleY(.08)}}
-.wa-chat-launcher{right:22px;bottom:22px;padding:0;border:0;background:transparent;box-shadow:none;border-radius:0;overflow:visible}
-.wa-chat-launcher>.wa-launcher-main{position:relative;width:58px;height:58px;min-width:58px;min-height:58px;padding:0;border-radius:50%;border:1px solid var(--border-strong,var(--border,#555));color:var(--bg-0,#101114);background:var(--fg-1,#e8e8ec);box-shadow:0 0 18px color-mix(in srgb,var(--launcher-accent) 72%,transparent),0 0 48px rgba(var(--purple-rgb,168,85,247),.36),0 8px 28px rgba(var(--shadow-rgb,0,0,0),.32);cursor:grab;touch-action:none;user-select:none;animation:wa-launcher-glow 4s ease-in-out infinite;transition:transform .15s ease,box-shadow .15s ease}
+.wa-chat-launcher{right:var(--launcher-x,22px);bottom:var(--launcher-y,22px);padding:0;border:0;background:transparent;box-shadow:none;border-radius:0;overflow:visible}
+.wa-chat-launcher>.wa-launcher-main{position:relative;width:var(--launcher-size,58px);height:var(--launcher-size,58px);min-width:var(--launcher-size,58px);min-height:var(--launcher-size,58px);padding:0;border-radius:50%;border:1px solid var(--border-strong,var(--border,#555));color:var(--bg-0,#101114);background:var(--fg-1,#e8e8ec);box-shadow:0 0 18px color-mix(in srgb,var(--launcher-accent) 72%,transparent),0 0 48px rgba(var(--purple-rgb,168,85,247),.36),0 8px 28px rgba(var(--shadow-rgb,0,0,0),.32);cursor:grab;touch-action:none;user-select:none;animation:var(--launcher-glow),var(--launcher-entrance);transition:transform .15s ease,box-shadow .15s ease}
 .wa-chat-launcher>.wa-launcher-main:hover{background:var(--fg-1,#e8e8ec);transform:scale(1.06);box-shadow:0 0 24px color-mix(in srgb,var(--launcher-accent) 86%,transparent),0 0 62px rgba(var(--purple-rgb,168,85,247),.46),0 10px 32px rgba(var(--shadow-rgb,0,0,0),.36)}
 .wa-chat-launcher[data-shape=rounded-square]>.wa-launcher-main{border-radius:14px}
-.wa-chat-launcher[data-shape=pill]>.wa-launcher-main,.wa-chat-launcher[data-state=minimized]>.wa-launcher-main{width:auto;border-radius:999px;padding:0 14px}
-.wa-launcher-main>svg{pointer-events:none;transform:translate(var(--launcher-icon-x,0),var(--launcher-icon-y,0));transition:transform .12s ease-out}
+.wa-chat-launcher[data-shape=pill]>.wa-launcher-main{width:auto;border-radius:999px;padding:0 14px}
+.wa-launcher-main>svg{width:var(--launcher-icon,27px);height:var(--launcher-icon,27px);pointer-events:none;transform:translate(var(--launcher-icon-x,0),var(--launcher-icon-y,0));transition:transform .12s ease-out}
 .wa-chat-launcher.dragging>.wa-launcher-main{cursor:grabbing;transform:scale(1.08);animation:none}
 .wla-antenna,.wla-eye-blink{transform-box:fill-box}
 .wla-eye-blink.blinking{animation:wa-bot-blink .2s ease}
@@ -60,7 +59,7 @@ body.light-mode .wa-launcher-main,:host([data-theme=light]) .wa-launcher-main{co
 /* Page-trigger suggestion bubbles by the closed launcher (docs/widget-triggers.md). */
 .wa-suggest-bubbles{position:absolute;bottom:calc(100% + 12px);right:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px;width:max-content;max-width:min(300px,calc(100vw - 40px))}.wa-suggest-bubbles[hidden]{display:none}.wa-chat-launcher[data-position$=left] .wa-suggest-bubbles{right:auto;left:0;align-items:flex-start}.wa-chat-launcher[data-position^=top] .wa-suggest-bubbles{bottom:auto;top:calc(100% + 12px)}
 .wa-suggest-bubble{display:flex;align-items:flex-start;max-width:100%;border:1px solid var(--border,#555);border-radius:16px 16px 4px 16px;background:var(--bg-elev,#24262e);color:var(--fg-1,#e8e8ec);box-shadow:0 6px 22px #0004;animation:wa-bubble-in .25s ease-out}.wa-chat-launcher[data-position$=left] .wa-suggest-bubble{border-radius:16px 16px 16px 4px}
-.wa-chat-launcher .wa-suggest-bubble button{min-height:44px;-webkit-tap-highlight-color:transparent}.wa-suggest-text{flex:1;padding:10px 4px 10px 14px;text-align:left;font-size:14px;line-height:1.35}.wa-suggest-dismiss{min-width:36px;padding:0 10px 0 4px;font-size:16px;opacity:.7}.wa-chat-launcher .wa-suggest-bubble button:active{opacity:.6}
+.wa-chat-launcher .wa-suggest-bubble button{min-height:44px;-webkit-tap-highlight-color:transparent}.wa-suggest-bubble .wa-suggest-text{flex:1;padding:10px 4px 10px 14px;text-align:left;font-size:14px;line-height:1.35}.wa-suggest-dismiss{min-width:36px;padding:0 10px 0 4px;font-size:16px;opacity:.7}.wa-chat-launcher .wa-suggest-bubble button:active{opacity:.6}
 /* A run finished while the chat was closed: a ring in the flag's colour and its note on top. */
 .wa-chat-launcher[data-flag]>.wa-launcher-main{outline:3px solid var(--wa-flag,#8caaff);outline-offset:3px}.wa-chat-launcher[data-flag=complete]{--wa-flag:#4ade80}.wa-chat-launcher[data-flag=needs_input],.wa-chat-launcher[data-flag=waiting]{--wa-flag:#facc15}.wa-chat-launcher[data-flag=unverified],.wa-chat-launcher[data-flag=incomplete]{--wa-flag:#fb923c}.wa-chat-launcher[data-flag=failed],.wa-chat-launcher[data-flag=error]{--wa-flag:#f87171}.wa-attention-bubble{border-color:var(--wa-flag,#8caaff)}
 @keyframes wa-bubble-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.wa-suggest-bubble{animation:none}}
@@ -77,3 +76,61 @@ body.light-mode .wa-launcher-main,:host([data-theme=light]) .wa-launcher-main{co
 /* The same for a chat mounted straight in the shell (the configurator's preview); a website's framed chat has these in embed.css. */
 .wa-chat-window[data-panel] .chat-surface{margin:0!important;border:0!important;border-radius:0!important;box-shadow:none!important}
 .wa-chat-window[data-panel] :is(.chat-window-grip,.chat-window-minimize){display:none}
+/* ---- The button's own look (launcher-look.js; docs/chat-widget.md, "The button's look"). ---- */
+.wa-chat-launcher{--launcher-glow:none 0s;--launcher-entrance:none 0s}
+.wa-chat-launcher[data-glow=true]{--launcher-glow:wa-launcher-glow 4s ease-in-out infinite}
+.wa-chat-launcher[data-glow=false]>.wa-launcher-main,.wa-chat-launcher[data-glow=false]>.wa-launcher-main:hover{box-shadow:0 4px 16px #0003}
+.wa-chat-launcher[data-position$=left]{left:var(--launcher-x,20px)}.wa-chat-launcher[data-position^=top]{top:var(--launcher-y,20px)}
+.wa-chat-launcher[data-hover=lift]>.wa-launcher-main:hover{transform:translateY(-4px)}.wa-chat-launcher[data-hover=tilt]>.wa-launcher-main:hover{transform:rotate(-6deg) scale(1.04)}.wa-chat-launcher[data-hover=none]>.wa-launcher-main:hover{transform:none}
+.wa-chat-launcher[data-entrance=pop]{--launcher-entrance:wa-enter-pop .55s cubic-bezier(.34,1.56,.64,1) backwards}
+.wa-chat-launcher[data-entrance=slide]{--launcher-entrance:wa-enter-slide .5s cubic-bezier(.2,.8,.2,1) backwards}
+.wa-chat-launcher[data-entrance=fade]{--launcher-entrance:wa-enter-fade .4s ease-out backwards}
+@keyframes wa-enter-pop{from{transform:scale(0);opacity:0}}@keyframes wa-enter-slide{from{transform:translateY(60px);opacity:0}}@keyframes wa-enter-fade{from{opacity:0}}
+.wa-chat-launcher[data-hover=grow]>.wa-launcher-main[data-near]:has(>.wa-art){transform:scale(1.08)}
+.wa-launcher-label{white-space:nowrap}.wa-chat-launcher>.wa-launcher-main{gap:var(--launcher-gap,6px)}
+/* Messages beside the button instead of above it (launcher.bubble.place). */
+.wa-chat-launcher[data-bubble=beside] .wa-suggest-bubbles{right:calc(100% + 12px);bottom:6px;max-width:min(270px,calc(100vw - var(--launcher-size,58px) - 64px))}.wa-chat-launcher[data-bubble=beside][data-position$=left] .wa-suggest-bubbles{right:auto;left:calc(100% + 12px)}.wa-chat-launcher[data-bubble=beside][data-position^=top] .wa-suggest-bubbles{top:6px;bottom:auto}
+.wa-launcher-badge{position:absolute;top:-5px;right:-5px;min-width:22px;height:22px;box-sizing:border-box;border-radius:11px;padding:0 6px;background:#e5484d;color:#fff;font:700 12px/22px system-ui,sans-serif;text-align:center;box-shadow:0 0 0 2.5px var(--bg-1,#fff);pointer-events:none;z-index:2}.wa-launcher-badge[hidden]{display:none}
+/* The picture layers fill the button; beside a pill's label they take the icon's place. */
+.wa-art{position:absolute;inset:0;pointer-events:none}
+/* The agent's avatar fills the button; in a labelled button it takes the icon's place. */
+.wa-avatar{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;border-radius:inherit;color:#fff;font:600 calc(var(--launcher-size,58px)*.42)/1 system-ui,sans-serif;pointer-events:none}.wa-avatar img{width:100%;height:100%;object-fit:cover}
+.wa-chat-launcher:is([data-shape=pill],[data-mode=pill]) .wa-avatar{position:relative;inset:auto;flex:none;width:var(--launcher-icon,27px);height:var(--launcher-icon,27px);border-radius:50%;font-size:calc(var(--launcher-icon,27px)*.5)}
+.wa-chat-launcher:is([data-shape=pill],[data-mode=pill]) .wa-art{position:relative;inset:auto;flex:none;width:var(--launcher-icon,27px);height:var(--launcher-icon,27px)}
+.wa-layer{position:absolute;width:var(--size);height:var(--size);left:calc((100% - var(--size))/2 + var(--x));top:calc((100% - var(--size))/2 + var(--y));perspective:200px}
+.wa-layer,.wa-layer>span,.wa-layer-idle>span,.wa-layer img{transform-origin:var(--origin)}
+.wa-layer-near,.wa-layer-idle,.wa-layer img{display:block;width:100%;height:100%}.wa-layer img{object-fit:contain;max-width:none;-webkit-user-drag:none}
+.wa-layer[data-pointer=look]{transform:translate(calc(var(--mx,0)*var(--amount)*1px),calc(var(--my,0)*var(--amount)*1px));transition:transform .12s}
+.wa-layer[data-pointer=turn]{transform:rotate(calc(var(--ang,-40deg) + var(--amount)*1deg));transition:transform .18s}
+.wa-layer[data-pointer=tilt]{transform:rotate(calc(var(--mx,0)*var(--amount)*1deg));transition:transform .2s}
+.wa-layer-near{opacity:var(--opacity);transition:transform .4s cubic-bezier(.3,1.4,.6,1),opacity .25s}
+:is([data-near],:focus-visible)>.wa-art .wa-layer-near{opacity:var(--near-opacity);transform:translate(var(--near-x),var(--near-y)) rotate(var(--near-turn)) rotateY(var(--near-open)) scale(var(--near-scale))}
+.wa-layer-idle[data-idle=spin]{animation:wa-idle-spin var(--idle,8s) linear infinite}.wa-layer-idle[data-idle=wobble]{animation:wa-idle-wobble var(--idle,3s) ease-in-out infinite}
+.wa-layer-idle[data-idle=blink]{animation:wa-idle-blink var(--idle,4.6s) infinite}.wa-layer-idle[data-idle=pulse]{animation:wa-idle-pulse var(--idle,3s) ease-in-out infinite}
+.wa-layer-idle[data-idle=float]{animation:wa-idle-float var(--idle,3.5s) ease-in-out infinite}.wa-layer-idle[data-idle=cursor]{animation:wa-idle-cursor var(--idle,1s) steps(1) infinite}
+@keyframes wa-idle-spin{to{transform:rotate(1turn)}}@keyframes wa-idle-wobble{25%{transform:rotate(7deg)}75%{transform:rotate(-7deg)}}@keyframes wa-idle-blink{0%,46%,50%,100%{transform:none}48%{transform:scaleY(.1)}}
+@keyframes wa-idle-pulse{50%{transform:scale(1.06)}}@keyframes wa-idle-float{50%{transform:translateY(-4%)}}@keyframes wa-idle-cursor{50%{opacity:0}}
+/* Reactions to news. rise, pop, flash, ripple and flip pictures show only then. */
+.wa-layer img:is([data-news=rise],[data-news=pop],[data-news=flash],[data-news=ripple],[data-news=flip]){opacity:0}
+[data-news]>.wa-art img{animation-delay:var(--delay)!important}
+[data-news]>.wa-art img[data-news=bounce]{animation:wa-news-bounce .5s 2}[data-news]>.wa-art img[data-news=shake]{animation:wa-news-shake .35s 3}
+[data-news]>.wa-art img[data-news=spin]{animation:wa-news-spin .9s cubic-bezier(.2,.8,.2,1)}[data-news]>.wa-art img[data-news=lift]{animation:wa-news-lift 1.3s cubic-bezier(.34,1.56,.64,1)}
+[data-news]>.wa-art img[data-news=rise]{animation:wa-news-rise 1.3s ease-out both}[data-news]>.wa-art img[data-news=pop]{animation:wa-news-pop 1.4s cubic-bezier(.34,1.56,.64,1) both}
+[data-news]>.wa-art img[data-news=snip]{animation:wa-news-snip .3s 3 alternate}[data-news]>.wa-art img[data-news=flash]{animation:wa-news-flash .9s ease-out}
+[data-news]>.wa-art img[data-news=ripple]{animation:wa-news-ripple 1s ease-out}[data-news]>.wa-art img[data-news=print]{animation:wa-news-print 1.4s cubic-bezier(.2,.8,.2,1)}
+[data-news]>.wa-art img[data-news=flip]{animation:wa-news-flip .45s 3 linear}[data-news]>.wa-launcher-badge{animation:wa-news-bounce .5s}
+@keyframes wa-news-bounce{40%{transform:scale(1.25)}}@keyframes wa-news-shake{25%{transform:rotate(-14deg)}75%{transform:rotate(14deg)}}@keyframes wa-news-spin{from{transform:rotate(-720deg)}}
+@keyframes wa-news-lift{30%{transform:translateY(-23%) rotate(-28deg)}70%{transform:translateY(-19%) rotate(-24deg)}}@keyframes wa-news-rise{0%{opacity:0;transform:translateY(10%) scale(.7)}25%{opacity:1}100%{opacity:0;transform:translateY(-45%) scale(1.05)}}
+@keyframes wa-news-pop{0%{opacity:0;transform:scale(0) rotate(-60deg)}30%{opacity:1;transform:scale(1.2) rotate(10deg)}80%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes wa-news-snip{from{transform:rotate(calc(var(--dir)*22deg))}to{transform:none}}@keyframes wa-news-flash{15%,45%{opacity:1}100%{opacity:0}}@keyframes wa-news-ripple{0%{opacity:.8;transform:none}100%{opacity:0;transform:scale(1.9)}}
+@keyframes wa-news-print{40%,70%{transform:translateY(-31%)}}@keyframes wa-news-flip{0%{opacity:1;transform:rotateY(0)}100%{opacity:1;transform:rotateY(-180deg)}}
+/* How the chat window arrives (window.open_motion). */
+.wa-chat-window[data-motion]{animation:wa-open-pop .45s cubic-bezier(.2,.8,.2,1)}
+.wa-chat-window[data-motion=rise]{animation-name:wa-open-rise}.wa-chat-window[data-motion=bounce]{animation:wa-open-bounce .7s linear}.wa-chat-window[data-motion=spin]{animation:wa-open-spin .65s cubic-bezier(.2,.8,.2,1)}
+.wa-chat-window[data-motion=unfold]{animation:wa-open-unfold .6s cubic-bezier(.2,.8,.2,1)}.wa-chat-window[data-motion=stamp]{animation:wa-open-stamp .45s steps(5,end)}
+.wa-chat-window[data-motion=blur]{animation:wa-open-blur .6s cubic-bezier(.2,.8,.2,1)}.wa-chat-window[data-motion=wipe]{animation:wa-open-wipe .6s cubic-bezier(.2,.8,.2,1)}
+@keyframes wa-open-pop{from{opacity:0;transform:scale(.12)}}@keyframes wa-open-rise{0%{opacity:0;transform:translateY(40px) scaleY(.6)}70%{opacity:1;transform:translateY(-5px) scaleY(1.01)}}
+@keyframes wa-open-bounce{0%{opacity:0;transform:scale(.1)}40%{opacity:1;transform:scale(1.06)}60%{transform:scale(.97)}80%{transform:scale(1.015)}}@keyframes wa-open-spin{0%{opacity:0;transform:scale(.12) rotate(-30deg)}60%{opacity:1;transform:scale(1.02) rotate(1.5deg)}}
+@keyframes wa-open-unfold{from{opacity:0;transform:perspective(900px) rotateX(80deg)}}@keyframes wa-open-stamp{from{opacity:0;transform:translate(30px,30px) scale(.2)}}
+@keyframes wa-open-blur{from{opacity:0;filter:blur(12px);transform:scale(.93)}}@keyframes wa-open-wipe{0%{opacity:0;clip-path:inset(100% 0 0 0)}30%{opacity:1}100%{clip-path:inset(0)}}
+@media(prefers-reduced-motion:reduce){.wa-chat-window[data-motion],.wa-layer-idle,.wa-chat-launcher .wa-layer img,.wa-launcher-badge{animation:none!important}.wa-layer,.wa-layer-near{transition:none!important}}

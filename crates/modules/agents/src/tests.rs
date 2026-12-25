@@ -223,7 +223,7 @@ impl Fixture {
                 )
                 .await
                 .unwrap();
-            sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,metadata BLOB NOT NULL,revision INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,avatar_color TEXT NOT NULL DEFAULT '');
+            sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,metadata BLOB NOT NULL,revision INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,avatar_color TEXT NOT NULL DEFAULT '',avatar_image TEXT NOT NULL DEFAULT '');
                 CREATE TABLE retained_work(id TEXT PRIMARY KEY,agent_id TEXT NOT NULL);").execute(&pool).await.unwrap();
             pools.insert(id, pool);
         }

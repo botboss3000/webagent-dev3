@@ -780,7 +780,7 @@ pub(super) fn router(app: App) -> Router {
         .layer(middleware::from_fn(diagnostics::http_errors))
         // `secure` is the same switch that marks the session cookie Secure (V3_SECURE_COOKIE).
         .layer(middleware::from_fn({let secure=app.secure;move|request:Request,next:Next|async move{
-            let public_widget_module=matches!(request.uri().path(),"/web/chat/widget/window.js");
+            let public_widget_module=public_widget_file(request.uri().path());
             // Static UI code is the same for every account: let the browser keep it and
             // revalidate each use (a body-less 304 when unchanged), so a page load stops
             // re-downloading every module while a live UI publish still applies at once.
@@ -821,6 +821,14 @@ fn add_hsts(headers: &mut axum::http::HeaderMap, secure: bool) {
     }
 }
 
+/// The files a website that shows the widget loads from its own pages, where a browser refuses a
+/// module or a font without this header: the widget's code and the fonts its button may use.
+fn public_widget_file(path: &str) -> bool {
+    path.strip_prefix("/web/chat/widget/")
+        .is_some_and(|file| !file.contains('/') && file.ends_with(".js"))
+        || path.starts_with("/web/vendor/fonts/") && path.ends_with(".woff2")
+}
+
 /// Whether a UI file URL carries the release stamp (a non-empty `v=` query parameter).
 fn release_stamped(query: Option<&str>) -> bool {
     query.is_some_and(|query| {
@@ -848,6 +856,25 @@ fn cache_policy(static_code: bool, stamped: bool, etag: bool, status: StatusCode
 #[cfg(test)]
 mod cache_policy_tests {
     use super::*;
+
+    #[test]
+    fn websites_may_load_only_the_widget_files() {
+        for path in [
+            "/web/chat/widget/window.js",
+            "/web/chat/widget/launcher-look.js",
+            "/web/vendor/fonts/lexend.woff2",
+        ] {
+            assert!(public_widget_file(path), "{path}");
+        }
+        for path in [
+            "/web/chat/chat.js",
+            "/web/chat/widget/deeper/x.js",
+            "/web/vendor/fonts/fonts.css",
+            "/api/v3/agents",
+        ] {
+            assert!(!public_widget_file(path), "{path}");
+        }
+    }
 
     #[test]
     fn only_stamped_release_files_are_immutable() {

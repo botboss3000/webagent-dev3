@@ -1,6 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const tick=()=>new Promise(setImmediate);
-async function moduleAt(file,globals={}){const context=vm.createContext({...globals});const module=new vm.SourceTextModule(fs.readFileSync(path.join(__dirname,file),'utf8'),{context});await module.link(()=>{throw Error('Unexpected dependency')});await module.evaluate();return module.namespace;}
+async function moduleAt(file,globals={}){const context=vm.createContext({...globals});const read=name=>new vm.SourceTextModule(fs.readFileSync(path.join(__dirname,name),'utf8'),{context,initializeImportMeta:meta=>{meta.url='https://app.test/web/chat/widget/'+name}});const module=read(file);
+ // A website loads the widget's files alone, so they may import only each other.
+ const linked=new Map();await module.link(name=>{if(file!=='window.js'&&file!=='launcher-look.js'||!/^\.\/launcher-[a-z]+\.js$/.test(name))throw Error('Unexpected dependency '+name);if(!linked.has(name))linked.set(name,read(name.slice(2)));return linked.get(name)});await module.evaluate();return module.namespace;}
 test('a side panel keeps the owner width, leaves the page its room or covers it, and holds a dragged width to both',async()=>{
  const {panelBox}=await moduleAt('window.js');const at=(panel,own,width)=>{const {side,width:w,pushes}=panelBox({panel},own,width);return [side,w,pushes]};
  const base={side:'right',width:400,width_unit:'px',min_width:300,make_room:'push',page_min_width:700};
@@ -68,6 +70,8 @@ test('embedded window keeps its iframe mounted once across open, minimize and cl
  const {createFloatingChat}=await moduleAt('window.js',{document,window,innerWidth:1000,innerHeight:800,localStorage:{getItem:()=>null,setItem(){}},setTimeout:()=>1,clearTimeout(){},requestAnimationFrame:(f)=>f()});const shell=createFloatingChat({panel,embedded:true});assert.equal(attachments,1);shell.open();shell.minimize();shell.open();shell.close();shell.open();assert.equal(attachments,1);assert.equal(panel.parentNode.className,'wa-chat-window-content');
  // The first open waits, invisible, for the chat's card look; the look reveals it.
  const card=panel.parentNode.parentNode;assert.equal(card.style.visibility,'hidden');shell.handle({action:'look',radius:'24px',shadow:''});assert.equal(card.style.visibility,'');assert.equal(card.style.borderRadius,'24px');
+ // A card with four different corners clips the window to all four.
+ shell.handle({action:'look',radius:'6px 6px 22px 22px',shadow:''});assert.equal(card.style.borderRadius,'6px 6px 22px 22px');
  // A framed chat's grip places a drag area on the window's own page; a new report replaces it.
  shell.handle({action:'zones',rects:[{x:10,y:12,w:34,h:34}]});const zone=()=>panel.parentNode.children.filter(n=>n.className==='wa-chat-drag-zone');assert.equal(zone().length,1);assert.equal(zone()[0].style.left,'10px');shell.handle({action:'zones',rects:[]});assert.equal(zone().length,0);
  // Move window runs on the window's own page: a sheet over everything takes the pointer.
@@ -113,10 +117,10 @@ test('the widget frame answers only its own popup and takes only its own challen
 
 test('launcher corner configuration dispatches scoped actions and pickup without opening chat',async()=>{
  class Node{
-  constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.style={setProperty(){}};this.events={};this.attributes={};this.hidden=false;this.parentNode=null;this.classList={add(){},toggle(){},remove(){}};}
+  constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.style={setProperty(){},removeProperty(){}};this.events={};this.attributes={};this.hidden=false;this.parentNode=null;this.classList={add(){},toggle(){},remove(){}};}
   append(...nodes){for(const n of nodes){this.children.push(n);n.parentNode=this;}}
   replaceChildren(...nodes){this.children=[];this.append(...nodes)}
-  setAttribute(k,v){this.attributes[k]=v}addEventListener(k,fn){this.events[k]=fn}removeEventListener(){}
+  setAttribute(k,v){this.attributes[k]=v}addEventListener(k,fn){this.events[k]=fn}removeEventListener(){}removeAttribute(){}toggleAttribute(){}
   getBoundingClientRect(){return {left:900,top:700,width:58,height:58}}
   querySelector(){return null}contains(n){return this===n||this.children.some(c=>c.contains(n))}
   focus(){}remove(){}setPointerCapture(){}releasePointerCapture(){}
@@ -124,7 +128,7 @@ test('launcher corner configuration dispatches scoped actions and pickup without
  const document={createElement:tag=>new Node(tag),createElementNS:(_,tag)=>new Node(tag),addEventListener(){},removeEventListener(){},elementFromPoint:()=>({tagName:'H2',id:'example',innerText:'Selected page heading',closest:()=>null})};
  const window={addEventListener(){},removeEventListener(){}};
  const calls=[],samples=[];let opened=0;
- const {createChatLauncher}=await moduleAt('window.js',{document,window,innerWidth:1200,innerHeight:900,matchMedia:()=>({matches:true}),localStorage:{getItem:()=>null},setTimeout:()=>1,clearTimeout(){},requestAnimationFrame:()=>1});
+ const {createChatLauncher}=await moduleAt('window.js',{document,window,innerWidth:1200,innerHeight:900,matchMedia:()=>({matches:true}),localStorage:{getItem:()=>null},setTimeout:()=>1,clearTimeout(){},requestAnimationFrame:()=>1,cancelAnimationFrame(){}});
  const profile={launcher:{corner_buttons:{enabled:true,top_left:{type:'sessions',icon:'list',tooltip:'Show sessions'},top_right:{type:'new_session',icon:'plus'},bottom_left:{type:'element_pickup',icon:'crosshair'},bottom_right:{enabled:false,type:'open_all'}}}};
  const launcher=createChatLauncher({profile,onAction:type=>calls.push(type),onPickup:value=>samples.push(value),onOpen:()=>opened++});
  const main=launcher.element.children[0],menu=launcher.element.children.find(n=>n.className==='wa-launcher-corners');
@@ -138,7 +142,7 @@ test('launcher corner configuration dispatches scoped actions and pickup without
  launcher.destroy();
 });
 test('launcher bubbles show three suggestions, a finished run note on top, and only valid flags',async()=>{
- const el=()=>({dataset:{},children:[],hidden:false,attrs:{},append(...c){this.children.push(...c)},replaceChildren(...c){this.children=c},setAttribute(k,v){this.attrs[k]=v},addEventListener(t,f){this['on'+t]=f}});
+ const el=()=>({dataset:{},style:{},children:[],hidden:false,attrs:{},append(...c){this.children.push(...c)},replaceChildren(...c){this.children=c},setAttribute(k,v){this.attrs[k]=v},addEventListener(t,f){this['on'+t]=f}});
  const {createLauncherBubbles}=await moduleAt('window.js',{document:{createElement:el}});
  const launcher={element:el()};const used=[];
  const bubbles=createLauncherBubbles(launcher,{onUse:item=>used.push(item.id)});
@@ -150,4 +154,18 @@ test('launcher bubbles show three suggestions, a finished run note on top, and o
  assert.equal(list.children.length,3);assert.equal(list.children[0].children[0].textContent,'Done');assert.equal(list.children[0].className,'wa-suggest-bubble wa-attention-bubble');
  list.children[0].children[1].onclick();assert.equal(launcher.element.dataset.flag,undefined);assert.equal(list.children.length,3);
  bubbles.setItems([]);assert.equal(list.hidden,true);
+});
+test('the button paints only known colours and this app\'s own pictures',async()=>{
+ const {surfaceStyle,pictureUrl}=await moduleAt('launcher-look.js',{URL});const style=surface=>JSON.parse(JSON.stringify(surfaceStyle(surface)));
+ const set=style({fill:'#0e7c66',fill_alpha:0.5,ink:'#fff',border_width_px:2,border_tone:'accent',radius_px:[16,16,4,16],padding_px:[0,18],shadows:[{x_px:3,y_px:4,colour:'#000000'},{inset:true,spread_px:1,colour:'rgba(0, 0, 0, 0.2)'}],outline:{width_px:2,offset_px:3,colour:'accent'}});
+ assert.deepEqual(set,{background:'color-mix(in srgb,#0e7c66 50%,transparent)',color:'#fff',border:'2px solid var(--launcher-accent)',borderRadius:'16px 16px 4px 16px',padding:'0px 18px',boxShadow:'3px 4px 0px 0px #000000, inset 0px 0px 0px 1px rgba(0, 0, 0, 0.2)',outline:'2px solid var(--launcher-accent)',outlineOffset:'3px'});
+ assert.ok(Object.values(style(undefined)).every(value=>value===''),'nothing set keeps the stylesheet');
+ assert.equal(style({fill:null,border_width_px:0,shadows:[]}).background,'none');assert.equal(style({shadows:[]}).boxShadow,'none');
+ for(const bad of ['url(https://x.test/a.png)','red;x:y','var(--x)','rgb(url(x))'])assert.equal(style({fill:bad}).background,'',bad);
+ assert.equal(pictureUrl('/web/chat-images/button-pup-face.svg'),'https://app.test/web/chat-images/button-pup-face.svg');
+ for(const bad of ['https://x.test/a.svg','//x.test/a.svg','/web/chat-images/../a.svg','/chat-images/one/short.svg','javascript:1',7,null])assert.equal(pictureUrl(bad),'');
+});
+test('every icon the button may use has a drawing',async()=>{
+ const {BUTTON_ICONS}=await moduleAt('launcher-look.js',{URL}),{ICONS}=await moduleAt('launcher-icons.js');
+ assert.equal(BUTTON_ICONS.filter(name=>!ICONS[name]).join(),'message-circle','window.js draws that one itself');assert.equal(Object.keys(ICONS).filter(name=>!BUTTON_ICONS.includes(name)).join(),'');
 });

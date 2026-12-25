@@ -59,3 +59,6 @@
 .instr-add { color: var(--success, #2e7d32); }
 .instr-del { color: var(--danger); text-decoration: line-through; }
 .instr-same { color: var(--fg-2); }
+/* The picture picker needs the row's whole width: it sits under the title. */
+.identity-picture { flex-wrap: wrap; }
+.identity-picture > .ac-config-control, .identity-picture .cfr-actions { flex: 1 1 100%; width: 100%; min-width: 0; }

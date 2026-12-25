@@ -1,4 +1,5 @@
 // Connects the native chat surface, floating window, and launcher.
+import {BUTTON_ICONS, artElement,avatarElement, drawIcon, fontFamily, followPointer, paintButton, pictureUrl, playNews, surfaceStyle} from './launcher-look.js';
 // Purpose: Use fallback geometry whenever a configured or saved value is non-finite.
 // null, '' and a missing value are unset (the config's own null): Number(null) is 0, which must not win.
 /** How long a first open waits for the chat's look before showing anyway. */
@@ -16,6 +17,7 @@ export function clampGeometry(value,profile={},viewport={width:innerWidth,height
 }
 // Room of the page a covering side panel always leaves in view.
 const PANEL_EDGE=48;
+const OPEN_MOTIONS=['pop','rise','bounce','spin','unfold','stamp','blur','wipe'];
 /** Whether the screen has room for a side panel; a phone (either way up) keeps the floating window. */
 export const fitsPanel=()=>innerWidth>=600&&!(innerHeight<480&&matchMedia('(pointer: coarse)').matches);
 /** Where a side panel sits: its side, its width (`own`, the one the visitor dragged, else the owner's) and whether it pushes the page over. It covers the page instead when the owner chose that, or when the owner's width would leave the page under panel.page_min_width px. */
@@ -76,7 +78,11 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  // The first open stays invisible until the chat reports its card look (corners, shadow), so the
  // window never shows the default design first; LOOK_WAIT_MS bounds the wait if no look comes.
  let looked=false,lookTimer=0;
- const reveal=()=>{looked=true;clearTimeout(lookTimer);shell.style.visibility=''};
+ const reveal=()=>{looked=true;clearTimeout(lookTimer);shell.style.visibility='';arrive()};
+ // How the window arrives (window.open_motion), from the corner the button sits in; a side panel and a hidden first open do not move.
+ const arrive=()=>{const motion=profile.window?.open_motion;delete shell.dataset.motion;if(shell.hidden||shell.style.visibility==='hidden'||shell.dataset.panel||!OPEN_MOTIONS.includes(motion))return;
+  const place=String(profile.launcher?.position||'');shell.style.transformOrigin=(place.endsWith('left')?'left ':'right ')+(place.startsWith('top')?'top':'bottom');void shell.offsetWidth;shell.dataset.motion=motion};
+ shell.addEventListener('animationend',event=>{if(event.target===shell)delete shell.dataset.motion});
  try{const saved=JSON.parse(localStorage.getItem(storageKey)||'{}');if(saved&&typeof saved==='object'){sized=saved.sized===true;panelWidth=finite(saved.panel_width,null);geometry={x:saved.x,y:saved.y,...(sized?{width:saved.width,height:saved.height}:{})}}}catch{}
  if(!Number.isFinite(geometry.x)&&profile.launcher?.position?.endsWith('left'))geometry.x=20;
  if(!Number.isFinite(geometry.y)&&profile.launcher?.position?.startsWith('top'))geometry.y=20;
@@ -118,7 +124,7 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  }
  // Window lifecycle API preserves focus and restores the panel at its dock anchor.
  /** Methods: open displays and focuses the window; minimize/close hide it and restore prior focus; dock restores the panel; setProfile reclamps; setExtraWidth widens it for a side pane (0 restores; a side panel never widens); isOpen/isPanel/pushes/state expose how it stands; destroy removes the window. */
- const api={open({focus=true}={}){if(disposed)return;if(mode!=='open')savedFocus=document.activeElement;if(panel.parentNode!==content)content.append(panel);shell.hidden=false;mode='open';fit();if(!looked&&!asPanel()){shell.style.visibility='hidden';clearTimeout(lookTimer);lookTimer=setTimeout(reveal,LOOK_WAIT_MS)}if(focus)shell.focus({preventScroll:true})},
+ const api={open({focus=true}={}){if(disposed)return;if(mode!=='open')savedFocus=document.activeElement;if(panel.parentNode!==content)content.append(panel);const opening=shell.hidden;shell.hidden=false;mode='open';fit();if(opening)arrive();if(!looked&&!asPanel()){shell.style.visibility='hidden';clearTimeout(lookTimer);lookTimer=setTimeout(reveal,LOOK_WAIT_MS)}if(focus)shell.focus({preventScroll:true})},
  minimize(){if(asPanel())return api.close();shell.hidden=true;mode='minimized';fit();onMinimize();savedFocus?.focus?.({preventScroll:true})},
  close(){shell.hidden=true;mode='closed';fit();onClose();savedFocus?.focus?.({preventScroll:true})},
  dock(){anchor.parentNode?.insertBefore(panel,anchor.nextSibling);shell.hidden=true;mode='docked';fit();onDock()},
@@ -132,7 +138,7 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  api.handle=(detail={})=>{const action=detail.action;
   // The chat card's corners and outer shadow (appearance.js announceLook): the window clips to the
   // card's corners and casts its shadow; without a usable look the stylesheet defaults stay.
-  if(action==='look'){const radius=String(detail.radius||''),shadow=String(detail.shadow||'');look={ok:/^\d+(\.\d+)?px$/.test(radius),radius,shadow:shadow&&globalThis.CSS?.supports?.('box-shadow',shadow)?shadow:''};paintLook();
+  if(action==='look'){const radius=String(detail.radius||''),shadow=String(detail.shadow||'');look={ok:/^\d+(\.\d+)?px( \d+(\.\d+)?px){0,3}$/.test(radius),radius,shadow:shadow&&globalThis.CSS?.supports?.('box-shadow',shadow)?shadow:''};paintLook();
    // Shown on the next frame, once the card and the window have both painted their look.
    if(!looked)requestAnimationFrame(()=>requestAnimationFrame(reveal));return}
   if(action==='zones'){setZones(detail.rects);return}
@@ -280,13 +286,14 @@ export function createLauncherBubbles(launcher,{onUse=()=>{},onDismiss=()=>{},on
   const element=document.createElement('div');element.className='wa-suggest-bubble'+(flag?' wa-attention-bubble':'');if(flag)element.dataset.flag=flag;
   const use=document.createElement('button');use.type='button';use.className='wa-suggest-text';use.textContent=text;use.addEventListener('click',onText);
   const dismiss=document.createElement('button');dismiss.type='button';dismiss.className='wa-suggest-dismiss';dismiss.textContent='×';dismiss.setAttribute('aria-label',closeLabel);dismiss.addEventListener('click',onClose);
+  const look=launcher.bubble;Object.assign(element.style,surfaceStyle(look?.surface),{fontFamily:fontFamily(look?.font)});
   element.append(use,dismiss);return element;
  };
  function paint(){
   if(attention)launcher.element.dataset.flag=attention.flag;else delete launcher.element.dataset.flag;
   const note=attention?.note?bubble(attention.note,()=>onNote(attention?.session||''),()=>api.clearAttention(),'Dismiss',attention.flag):null;
   bubbles.replaceChildren(...(note?[note]:[]),...items.slice(0,note?2:3).map(item=>bubble(item.text,()=>onUse(item),()=>onDismiss(item),'Dismiss suggestion')));
-  bubbles.hidden=!bubbles.children.length;
+  bubbles.hidden=!bubbles.children.length;launcher.setCount?.(bubbles.children.length);
  }
  const api={
   setItems(next){items=Array.isArray(next)?next.filter(item=>typeof item?.id==='string'&&typeof item?.text==='string').slice(0,3):[];paint()},
@@ -298,15 +305,14 @@ export function createLauncherBubbles(launcher,{onUse=()=>{},onDismiss=()=>{},on
  return api;
 }
 /** Paints launcher.image {src, fit, position, tile_px} behind the launcher's icon, or clears it. The same
- * links and words as a surface's image (components/appearance/appearance.js imageStyles): this file also
- * runs on other websites, so it stands alone and the link is completed with the app's own address. */
+ * links and words as a surface's image (components/appearance/appearance.js imageStyles). */
 function paintLauncherImage(button,image){
- const src=/^\/(chat-images\/[\w-]+\/[0-9a-f]{32}|web\/chat-images\/[\w-]+)\.(png|jpg|webp|gif|avif|svg)$/.test(image?.src||'')?new URL(image.src,import.meta.url).href:'',tile=image?.fit==='tile';
+ const src=pictureUrl(image?.src),tile=image?.fit==='tile';
  Object.assign(button.style,src?{backgroundImage:`url("${src}")`,backgroundSize:tile?(Number(image.tile_px)?Number(image.tile_px)+'px auto':'auto'):image.fit==='contain'?'contain':image.fit==='stretch'?'100% 100%':'cover',backgroundPosition:/^[a-z]+(-[a-z]+)?$/.test(image.position||'')?image.position.replace('-',' '):tile?'top left':'center',backgroundRepeat:tile?'repeat':'no-repeat',backgroundOrigin:'border-box'}
   :{backgroundImage:'',backgroundSize:'',backgroundPosition:'',backgroundRepeat:'',backgroundOrigin:''});
 }
-/** Builds the launcher, draft input, and corner actions. Draft text is kept in localStorage until a successful send; callbacks own chat actions, and the feature controller handles pickup, drag, focus, and teardown. The optional synchronous feedback callback covers launcher/corner actions and is disposed by destroy. */
-export function createChatLauncher({profile={},onOpen=()=>{},onSend=async()=>{},onAction=async()=>{throw Error('Unknown launcher action')},onPickup=()=>{},storageKey='webagent.widget.draft',feedback}){
+/** Builds the launcher, draft input, and corner actions. `agent` {name, avatar_color, avatar_image} is who the "avatar" icon shows. Draft text is kept in localStorage until a successful send; callbacks own chat actions, and the feature controller handles pickup, drag, focus, and teardown. The optional synchronous feedback callback covers launcher/corner actions and is disposed by destroy. */
+export function createChatLauncher({profile={},agent=null,onOpen=()=>{},onSend=async()=>{},onAction=async()=>{throw Error('Unknown launcher action')},onPickup=()=>{},storageKey='webagent.widget.draft',feedback}){
  const element=document.createElement('div');element.className='wa-chat-launcher';
  const button=document.createElement('button'),disposeFeedback=mountControlFeedback(element,{vibrate:feedback});button.type='button';button.className='wa-launcher-main';
  const form=document.createElement('form');form.hidden=true;
@@ -321,12 +327,30 @@ export function createChatLauncher({profile={},onOpen=()=>{},onSend=async()=>{},
  form.addEventListener('submit',async e=>{e.preventDefault();if(busy||!input.value.trim())return;busy=true;send.disabled=true;error.textContent='';
  try{await onSend(input.value);input.value='';try{localStorage.removeItem(storageKey)}catch{};onOpen()}catch(e){error.textContent=e.message||'Unable to send. Please try again.'}finally{busy=false;send.disabled=false}});
  /** Methods: show renders open/minimized state, hide closes visibility, setProfile rebuilds configured launcher UI (hidden stays hidden), and destroy removes its feature listeners and element. */
- const api={element,show(next='closed'){state=next;element.dataset.state=state;element.hidden=false;button.replaceChildren();
- if(state==='minimized')button.textContent='Restore chat';else{
-  const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('width','27');icon.setAttribute('height','27');icon.setAttribute('fill','none');icon.setAttribute('stroke','currentColor');icon.setAttribute('stroke-width','2');icon.setAttribute('aria-hidden','true');
-  icon.innerHTML=profile.launcher?.icon==='message-circle'?'<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/>':'<g class="wla-antenna" style="transform-origin:12px 8px"><path d="M12 8V4H8"/></g><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2"/><g class="wla-eye-blink" style="transform-origin:9px 14px"><path d="M9 13v2"/></g><g class="wla-eye-blink" style="transform-origin:15px 14px"><path d="M15 13v2"/></g>';icon.classList.add('wla-bot-svg');if(profile.launcher?.icon!=='none')button.append(icon);
-  if(profile.launcher?.mode==='pill'||profile.launcher?.shape==='pill'){const label=document.createElement('span');label.textContent=profile.launcher?.label||'Chat';button.append(label);}
- }button.setAttribute('aria-label',state==='minimized'?'Restore chat':profile.launcher?.aria_label||'Open chat');button.title=profile.launcher?.label||'Chat';features?.decorate();},hide(){element.hidden=true;features.dismiss()},setProfile(next){profile=next||{};element.dataset.shape=profile.launcher?.shape||'circle';element.dataset.position=({left:'bottom-left',right:'bottom-right'})[profile.launcher?.position]||profile.launcher?.position||'bottom-right';element.style.setProperty('--launcher-accent',profile.launcher?.accent||'var(--brand,#a78bfa)');paintLauncherImage(button,profile.launcher?.image);features?.rebuild(profile);input.placeholder=profile.launcher?.placeholder||'Type a message';const hidden=element.hidden;api.show(state);element.hidden=hidden},destroy(){disposeFeedback();features.destroy();element.remove()}};
+ // The same button whether the chat was closed or minimized: its picture layers, else its icon, then the label a pill has.
+ function draw(){
+  const look=profile.launcher||{},pill=look.mode==='pill'||look.shape==='pill',art=artElement(look.art);button.replaceChildren();
+  if(art)button.append(art);
+  else if(look.icon==='avatar'&&agent)button.append(avatarElement(agent));
+  else if(look.icon!=='none'){
+   const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');for(const [name,value] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'2','aria-hidden':'true'}))icon.setAttribute(name,value);
+   const robot=!BUTTON_ICONS.includes(look.icon);if(robot)icon.classList.add('wla-bot-svg');else for(const name of ['stroke-linecap','stroke-linejoin'])icon.setAttribute(name,'round');
+   icon.innerHTML=robot?'<g class="wla-antenna" style="transform-origin:12px 8px"><path d="M12 8V4H8"/></g><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2"/><g class="wla-eye-blink" style="transform-origin:9px 14px"><path d="M9 13v2"/></g><g class="wla-eye-blink" style="transform-origin:15px 14px"><path d="M15 13v2"/></g>':look.icon==='message-circle'?'<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/>':'';
+   if(!robot)drawIcon(icon,look.icon).catch(()=>{});
+   button.append(icon);
+  }
+  if(pill){const label=document.createElement('span');label.className='wa-launcher-label';label.textContent=look.label||'Chat';button.append(label)}
+  button.append(badge);name();button.title=look.label||'Chat';features?.decorate();
+ }
+ const name=()=>button.setAttribute('aria-label',(state==='minimized'?'Restore chat':profile.launcher?.aria_label||'Open chat')+(count?`, ${count} new`:''));
+ let count=0;const badge=document.createElement('span');badge.className='wa-launcher-badge';badge.setAttribute('aria-hidden','true');badge.hidden=true;
+ const follower=followPointer(button,()=>matchMedia('(prefers-reduced-motion: reduce)').matches||element.classList.contains('dragging'));
+ const api={element,show(next='closed'){state=next;element.dataset.state=state;element.hidden=false;draw()},hide(){element.hidden=true;features.dismiss()},setProfile(next){profile=next||{};element.dataset.shape=profile.launcher?.shape||'circle';element.dataset.mode=profile.launcher?.mode||'button';element.dataset.position=({left:'bottom-left',right:'bottom-right'})[profile.launcher?.position]||profile.launcher?.position||'bottom-right';element.style.setProperty('--launcher-accent',profile.launcher?.accent||'var(--brand,#a78bfa)');paintButton(element,button,profile.launcher);paintLauncherImage(button,profile.launcher?.image);Object.assign(badge.style,surfaceStyle(profile.launcher?.badge?.surface));features?.rebuild(profile);input.placeholder=profile.launcher?.placeholder||'Type a message';const hidden=element.hidden;api.show(state);element.hidden=hidden},
+ /** How many messages wait (the bubbles by the closed button): shown on its badge, and a rise plays the pictures' reaction. */
+ setCount(next){const more=next>count;count=next;badge.textContent=next>9?'9+':String(next||'');badge.hidden=!next||profile.launcher?.badge?.enabled===false;name();if(more)playNews(button)},
+ /** The look of the bubbles by the button, for createLauncherBubbles. */
+ get bubble(){return profile.launcher?.bubble},
+ destroy(){disposeFeedback();follower.stop();features.destroy();element.remove()}};
  features=wireLauncherFeatures({element,button,profile,onAction,onPickup,error,storageKey});api.setProfile(profile);return api;
 }
 
@@ -366,7 +390,7 @@ function wireLauncherFeatures({element,button,profile,onAction,onPickup,error,st
   const cfg=config.launcher?.corner_buttons;if(pickup&&(!cfg||cfg.enabled===false||!Object.values(cfg).some(c=>c?.type==='element_pickup'&&c.enabled!==false))){pickup=false;dot.classList.remove('active');Promise.resolve(onPickup('')).catch(e=>{error.textContent=e.message})}if(!cfg||cfg.enabled===false)return;
   for(const [key,cls] of Object.entries({top_left:'tl',top_right:'tr',bottom_left:'bl',bottom_right:'br'})){
    const c=cfg[key];if(!c||c.enabled===false)continue;
-   const b=document.createElement('button');b.type='button';b.className='wa-launcher-corner '+cls;b.title=c.tooltip||c.type;b.setAttribute('aria-label',b.title);b.dataset.cornerType=c.type;
+   const b=document.createElement('button');b.type='button';b.className='wa-launcher-corner '+cls;b.title=c.tooltip||c.type;b.setAttribute('aria-label',b.title);b.dataset.cornerType=c.type;Object.assign(b.style,surfaceStyle(config.launcher.corners?.surface));
    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','2');svg.setAttribute('aria-hidden','true');svg.innerHTML=icons[c.icon]||icons[c.type==='new_session'?'plus':'list'];b.append(svg);
    if(c.type==='element_pickup'){b.setAttribute('aria-pressed',String(pickup));b.classList.toggle('active',pickup)}
    b.onclick=async e=>{e.stopPropagation();error.textContent='';if(c.type==='element_pickup'){toggle(b);return}b.disabled=true;try{await onAction(c.type);dismiss()}catch(e){error.textContent=e.message}finally{b.disabled=false}};menu.append(b);

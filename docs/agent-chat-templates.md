@@ -27,13 +27,17 @@ default because the overlay validator refuses resolved-only keys.
 Identity → Profile (`web/pages/agent/identity/page.js`) has a **Chat style template** row for
 agents the caller can manage. Choosing an entry asks for confirmation, then replaces the
 agent's whole chat look: the current `web` overlay is reset (`DELETE …/chat-config/web`) and the
-template's overlay is saved onto it (`PATCH`, fenced by the returned revision). No template and
+template's overlay is saved onto it (`PATCH`, fenced by the returned revision). A template brings its own
+header and message-box layout. An agent whose controls were arranged by hand keeps that arrangement
+(it matches no template's; `pickStyle` in `chat-designer/arrangement.js`), and the website chat's layout
+and size always stay. No template and
 WebAgent default only reset it. The row always returns to "Choose a template…", because the
 agent's look can drift from the template once edited in the Chat configurator. The shared
 helpers are in `web/pages/new-agent/templates.js`.
 
 Identity → Chat designer offers the same templates above its sample chat, as a draft: picking one
-replaces the draft and redraws the sample, each part's pop-up can then change any of its values,
+replaces the draft by the same rule and redraws the sample (its Widget view takes the card's corners and
+shadow, as the real window does), each part's pop-up can then change any of its values,
 and Save writes the result (docs/web-chat-config.md, "The Chat designer page").
 
 ## Template files
@@ -44,16 +48,27 @@ Templates are static web files in `web/pages/new-agent/templates/`:
 - `<id>.json` — `{name, description, overlay}`; `overlay` is exactly the `overlay` an agent's
   `GET …/chat-config/web` returns.
 
-The first seven were copied on 2026-12-16 from the admin user's landing-page demo agents:
-Basil & Ember, Brightwater Tutoring, Manager console, Halftone Paper Co., Marlow Hair Studio,
-Fernhill Animal Clinic and Juniper Hale. Editing those agents later does not change the
-templates. On 2026-12-19 each template's message bar gained the Chat options button
-(`chat-options`) at the left of the row that holds Send, in every composer stage, because the
-demo agents' bars predate it and the footer lets an agent's rows drop controls. On 2026-12-19 six more were added for the landing page's More demos: Ridgeline Outfitters, Northgate
-Lofts, Paper Kite Press, Cedar & Pine Bookkeeping, Bayview Community Library and Kestrel Web Studio.
-No demo agents existed for them, so their overlays were written from the landing page's own demo
-styles (`web/landing/landing.css`), with their fonts (archivo, bricolage-grotesque, ibm-plex-sans,
-ibm-plex-mono, libre-baskerville, courier-prime) added to the font list. A test in
-`crates/modules/webapp/src/web_config_tests.rs` checks every template against the server's validator.
-To add a template, save the agent's overlay as a new `<id>.json` and add its row to
-`index.json`.
+There is one template per landing-page demo (`web/landing/landing.css`), thirteen in all: Basil & Ember,
+Brightwater Tutoring, Manager console, Halftone Paper Co., Marlow Hair Studio, Fernhill Animal Clinic,
+Juniper Hale, Ridgeline Outfitters, Northgate Lofts, Paper Kite Press, Cedar & Pine Bookkeeping, Bayview
+Community Library and Kestrel Web Studio. The admin account has an agent wearing each one. Editing such
+an agent does not change its template.
+
+Each template copies its demo's own values, light and dark: the chat card (not the demo page behind it),
+border, corners and shadow, header band and divider, avatar, bubbles, suggestion chips, message box and
+Send, and the website button: its shape, pictures, movements, message and count, and how its window opens
+(docs/chat-widget.md, "The button's look"). What differs from the demo on purpose:
+
+- the header's button opens the session list, and on a phone the sidebar button stands before the avatar;
+- the message box also has the Chat options button (`chat-options`);
+- on a phone a soft shadow is left out and the card fills the screen; a hard offset shadow keeps its room;
+- drawings a chat style cannot make are left out: the tutor's and bookkeeper's ruled paper, the lofts'
+  brick lines, the web studio's window dots and its `›` and `$` marks (a green line stands in for `›`).
+
+The template's name shows on the agent as its own name; the header's subtitle line is part of the look.
+Tests: `crates/modules/webapp/src/web_config_tests.rs` checks every template against the server's
+validator, and `web/chat/chat-config.browser.test.mjs` measures each one at desktop and phone width
+(header, divider, messages and message box meet the card's edges evenly).
+`web/chat/widget/launcher-look.browser.test.mjs` draws each one's website button.
+
+To add a template, save the agent's overlay as a new `<id>.json` and add its row to `index.json`.

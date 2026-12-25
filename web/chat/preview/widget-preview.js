@@ -44,7 +44,7 @@ export async function openWidgetPreview({ agentId, meta = null, docs }) {
   });
   const show = () => { shell.open(); launcher.hide(); current.open = true; };
   const launcher = createChatLauncher({
-    profile, storageKey: 'webagent.widget.preview.draft',
+    profile, agent: meta, storageKey: 'webagent.widget.preview.draft',
     onOpen: show,
     onAction: async (type) => { if (type === 'close_all') shell.close(); else show(); },
     // The sample has nothing to send to: opening the window is the whole answer.

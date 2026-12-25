@@ -29,8 +29,9 @@ The site sends an event name and plain data, never prompt text:
 The loader (`web/embed/loader.js`) forwards events to the widget page over the existing bridge
 (`trigger` command). Events before the widget is ready wait for it. The page watching (tags and the
 rules below) and the launcher bubbles are `watchPage` and `createLauncherBubbles` in
-`web/chat/widget/window.js`, the one widget module websites may import, shared with the app's own
-corner chat (below).
+`web/chat/widget/window.js`, shared with the app's own corner chat (below). Websites may import the
+JavaScript files of `web/chat/widget/` and the app's font files, and no other module
+(`public_widget_file` in `src/api/mod.rs`).
 
 ## Rules that need no site code
 
@@ -82,7 +83,7 @@ through the normal message path (creating a guest only then, as for a typed mess
 
 The widget page shows them as a scrolling row of chips above the composer, each with a dismiss
 cross. It reports the newest three to the host page (`suggestions` event), and the loader shows
-them as bubbles above the closed launcher (`.wa-suggest-bubbles` in `web/chat/widget/window.css`);
+them as bubbles above or beside the closed launcher (`launcher.bubble.place`; `.wa-suggest-bubbles` in `web/chat/widget/window.css`);
 tapping a bubble opens the chat and sends it. Bubble and chip text is set as text, never markup.
 Bridge commands: `trigger {event, data}`, `useSuggestion {id}`, `dismissSuggestion {id}`.
 

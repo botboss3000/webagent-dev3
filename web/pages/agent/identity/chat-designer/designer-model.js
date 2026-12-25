@@ -11,6 +11,7 @@
 
 import {getAt, IMAGE_KEYS, isNone, isPair, setAt, specFor, TONES, layOver} from '../../../../components/appearance-rows/appearance-model.js';
 import {FONT_KEYS} from '../../../../components/appearance/fonts.js';
+import {BUTTON_ICONS, MOTIONS} from '../../../../chat/widget/launcher-look.js';
 
 export const PROFILES = ['desktop', 'mobile', 'widget'];
 export const PROFILE_TITLES = {common: 'Common', desktop: 'Desktop', mobile: 'Mobile', widget: 'Widget'};
@@ -45,6 +46,37 @@ export const SURFACE = {
   shadows: {kind: 'json', hint: 'Up to 4 shadows: [{"x_px":0,"y_px":2,"blur_px":8,"spread_px":0,"colour":"page","inset":false}]'},
   outline: {width_px: num(0, 16, 1, 'px'), offset_px: num(-32, 32, 1, 'px'), style: pick('solid', 'dashed', 'dotted', 'double'), colour: colour()},
 };
+/** The surface keys the website widget's button, badge and messages paint (the server's LAUNCHER_SURFACE_KEYS). */
+export const LAUNCHER_SURFACE = Object.fromEntries(['fill', 'fill_alpha', 'ink', 'border_width_px', 'border_style', 'border_tone',
+  'radius_px', 'padding_px', 'shadows', 'outline'].map(key => [key, SURFACE[key]]));
+/** What one picture layer of the widget's button takes (launcher `art`), in the order the designer shows it. */
+export const ART_FIELDS = [
+  {path: ['src'], title: 'Picture', spec: {kind: 'image'}},
+  {path: ['size_pct'], title: 'Size', spec: num(5, 300, 1, '%'), app: 100},
+  {path: ['x_pct'], title: 'Across', spec: num(-150, 150, 1, '%'), app: 0},
+  {path: ['y_pct'], title: 'Down', spec: num(-150, 150, 1, '%'), app: 0},
+  {path: ['opacity'], title: 'Strength', spec: num(0, 1, 0.05), app: 1},
+  {path: ['origin_pct'], title: 'Turning point', spec: {kind: 'box', min: -100, max: 200, counts: [2], placeholder: '50 50 (across, down)'}},
+  {path: ['idle'], title: 'Moves by itself', spec: pick(...MOTIONS.idle)},
+  {path: ['idle_ms'], title: 'One round takes', spec: num(200, 20000, 100, 'ms')},
+  {path: ['pointer'], title: 'Follows the pointer', spec: pick(...MOTIONS.pointer)},
+  {path: ['pointer_amount'], title: 'Follows by (px or degrees)', spec: num(-180, 180, 1), app: 0},
+  {path: ['news'], title: 'When a message comes', spec: pick(...MOTIONS.news)},
+  {path: ['news_delay_ms'], title: 'After', spec: num(0, 5000, 50, 'ms'), app: 0},
+  {path: ['near', 'x_pct'], title: 'Near: across', spec: num(-150, 150, 1, '%'), app: 0},
+  {path: ['near', 'y_pct'], title: 'Near: down', spec: num(-150, 150, 1, '%'), app: 0},
+  {path: ['near', 'turn_deg'], title: 'Near: turn', spec: num(-360, 360, 1, '°'), app: 0},
+  {path: ['near', 'open_deg'], title: 'Near: swing open', spec: num(-180, 180, 1, '°'), app: 0},
+  {path: ['near', 'scale_pct'], title: 'Near: size', spec: num(10, 400, 1, '%'), app: 100},
+  {path: ['near', 'opacity'], title: 'Near: strength', spec: num(0, 1, 0.05)},
+];
+// The button's own settings, by key: what each takes (web_config.rs LAUNCHER_NUMBERS) and its name here.
+const LAUNCHER = {size_px: num(36, 120, 1, 'px'), icon_size_px: num(10, 96, 1, 'px'), offset_x_px: num(0, 200, 1, 'px'), offset_y_px: num(0, 200, 1, 'px'),
+  label_size_px: num(8, 32, 1, 'px'), label_weight: num(100, 900, 100), label_gap_px: num(0, 40, 1, 'px'),
+  hover: pick('grow', 'lift', 'tilt', 'none'), entrance: pick('none', 'pop', 'slide', 'fade'), place: pick('above', 'beside'), art: {kind: 'art'},
+  icon: pick('bot', 'avatar', ...BUTTON_ICONS, 'none')};
+const LAUNCHER_TITLES = {art: 'Pictures', offset_x_px: 'Distance from the side', offset_y_px: 'Distance from the bottom or top', hover: 'Under the pointer',
+  entrance: 'First appears', place: 'Where messages show', glow: 'Soft glow', label_gap_px: 'Gap beside the label'};
 /** Plain-words names for keys whose own name reads badly. */
 const TITLES = {fill: 'Fill colour', fill_alpha: 'Fill opacity', ink: 'Text colour', bevel_px: 'Bevel', border_tone: 'Border colour',
   radius_px: 'Corner radius', blur_px: 'Blur', saturate: 'Saturation', elevation: 'Shadow depth', size_px: 'Size',
@@ -100,7 +132,8 @@ function wordsFor(component, path) {
   if (key === 'style' && parent === 'buttons') return component === 'header' ? pick('plain', 'chip', 'outline') : pick('plain', 'chip', 'outline', 'solid');
   if (key === 'icon' && path.includes('send')) return pick('triangle', 'plane');
   if (key === 'icon' && path.includes('stop')) return pick('square', 'octagon');
-  if (key === 'icon' && component === 'widget.launcher' && parent === 'launcher') return pick('bot', 'message-circle', 'none');
+  if (component === 'widget.launcher' && LAUNCHER[key] && parent !== 'image' && (key !== 'icon' || parent === 'launcher')) return LAUNCHER[key];
+  if (key === 'open_motion') return pick('none', 'pop', 'rise', 'bounce', 'spin', 'unfold', 'stamp', 'blur', 'wipe');
   return null;
 }
 
@@ -150,7 +183,7 @@ export function componentOptions(component, inherited, extras = []) {
   const add = (path, spec, sample) => out.push({id: component + ':' + path.join('.'), component, path, spec,
     // Set on Identity → Website chat widget; here only the window's edges change it.
     elsewhere: component === 'widget.window' && ['width', 'width_unit', 'height', 'height_unit', 'resizable'].includes(path.at(-1)),
-    title: (path.at(-2) === 'image' && IMAGE_TITLES[path.at(-1)]) || titleOf(path.at(-1)), group: path.slice(0, -1), sample,
+    title: (path.at(-2) === 'image' && IMAGE_TITLES[path.at(-1)]) || (component === 'widget.launcher' && LAUNCHER_TITLES[path.at(-1)]) || titleOf(path.at(-1)), group: path.slice(0, -1), sample,
     commonOnly: component === 'appearance' && !path.includes('shape'),
     noneAllowed: path.includes('surface') || sample === null});
   const walkSchema = (schema, path) => {
@@ -164,8 +197,8 @@ export function componentOptions(component, inherited, extras = []) {
     for (const [key, value] of Object.entries(isPlain(node) ? node : {})) {
       const here = [...path, key];
       if (SLOTS.has(component + '.' + here.join('.'))) { add(here, {kind: 'slots'}, value); continue; }
-      if (key === 'surface') { walkSchema(SURFACE, here); continue; }
-      if (key === 'image') { walkSchema(IMAGE, here); continue; } // the widget's launcher, which has no surface
+      if (key === 'surface') { walkSchema(component === 'widget.launcher' ? LAUNCHER_SURFACE : SURFACE, here); continue; }
+      if (key === 'image') { walkSchema(IMAGE, here); continue; } // the picture behind the widget's button icon
       if (component === 'appearance' && key === 'appearance' && path.length === 0) { walkSchema(APPEARANCE, here); continue; }
       if (isPlain(value) && !isPair(value) && !isNone(value) && Object.keys(value).length) walk(value, here);
       else add(here, guessSpec(here, value, component), value);
@@ -177,12 +210,20 @@ export function componentOptions(component, inherited, extras = []) {
 
 // ---------------------------------------------------------------------------- parts
 
-/** The parts a click can pick, each with the components (and paths) it shows. */
+/** The parts a click can pick, each with the components (and paths) it shows; a path's settings can be split over named
+ *  groups, each with the keys it takes (the last group takes the rest). */
 export const PARTS = {
   frame: {title: 'Chat card', hint: 'The panel the chat sits in and the page around it.',
     take: [['frame', []], ['appearance', ['appearance', 'misc', 'shape']]]},
   window: {title: 'Widget window', hint: 'The floating window of the website widget. Its layout and size are on Identity → Website chat widget.', take: [['widget.window', []]]},
-  launcher: {title: 'Widget launcher', hint: 'The button that opens the website widget.', take: [['widget.launcher', []]]},
+  launcher: {title: 'Widget launcher', hint: 'The button that opens the website widget.', take: [
+    ['widget.launcher', ['launcher'], 'Button', ['mode', 'shape', 'position', 'icon', 'art', 'image', 'size_px', 'icon_size_px', 'label', 'hover', 'entrance']],
+    ['widget.launcher', ['launcher'], 'Colours and border', ['surface', 'accent', 'glow']],
+    ['widget.launcher', ['launcher'], 'Label text', ['font', 'label_size_px', 'label_weight', 'label_gap_px']],
+    ['widget.launcher', ['launcher'], 'Messages by the button', ['bubble']],
+    ['widget.launcher', ['launcher'], 'Count of new messages', ['badge']],
+    ['widget.launcher', ['launcher'], 'Corner buttons', ['corners', 'corner_buttons']],
+    ['widget.launcher', [], 'Place and wording']]},
   header: {title: 'Header', hint: 'The bar along the top: band, divider, title and its buttons.',
     take: [['header', ['band']], ['header', ['divider']], ['header', ['title']], ['header', ['buttons']], ['header', ['rows']],
       ['header', ['rows_may_drop']]]},
@@ -210,16 +251,17 @@ export function partOptions(part, inherited, sub = '', extras = []) {
   const groups = [];
   const seen = new Set();
   const cache = new Map();
-  for (const [component, rawPrefix] of PARTS[part]?.take || []) {
+  for (const [component, rawPrefix, title, keys] of PARTS[part]?.take || []) {
     const prefix = rawPrefix.map(key => (key === '{id}' ? sub : key));
     if (prefix.includes('')) continue;
     if (!cache.has(component)) cache.set(component, componentOptions(component, inherited, extras));
     // The surface first, then text, then the rest, each in the app file's order.
-    const weight = option => (option.path.includes('surface') ? 0 : option.path.some(key => key === 'text' || key === 'font') ? 1 : 2);
-    const options = cache.get(component).filter(option => startsWith(option.path, prefix) && !seen.has(option.id))
+    const weight = option => (keys ? keys.indexOf(option.path[prefix.length]) : option.path.includes('surface') ? 0 : option.path.some(key => key === 'text' || key === 'font') ? 1 : 2);
+    const options = cache.get(component).filter(option => startsWith(option.path, prefix) && !seen.has(option.id)
+      && (!keys || keys.includes(option.path[prefix.length])))
       .map((option, index) => [option, index]).sort((a, b) => weight(a[0]) - weight(b[0]) || a[1] - b[1]).map(([option]) => option);
     options.forEach(option => seen.add(option.id));
-    if (options.length) groups.push({title: groupTitle(component, prefix, sub), component, prefix, options});
+    if (options.length) groups.push({title: title || groupTitle(component, prefix, sub), component, prefix, options});
   }
   return groups;
 }

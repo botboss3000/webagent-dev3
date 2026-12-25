@@ -313,26 +313,6 @@ body.light-mode .cd-pop { color-scheme: light; }
   border-bottom: var(--border-width) solid var(--border-soft); }
 .cd-control-actions .ac-hint { margin: 0; }
 
-/* A background image: the picture the part shows, and the agent's images to pick from. */
-.cd-image { display: grid; gap: 6px; flex: 1 1 0; min-width: 0; }
-.cd-image-now, .cd-image-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.cd-image-picker[hidden], .cd-image-note:empty { display: none; }
-.cd-image-picker { padding: 8px; border: var(--border-width) solid var(--border-soft); border-radius: var(--r-md); max-height: 220px; overflow-y: auto; }
-.cd-image-tile { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px 4px 4px; cursor: pointer;
-  border: var(--border-width) solid var(--border); border-radius: var(--r-md); background: var(--bg-elev); color: var(--fg-1); font: inherit; font-size: 13px; }
-.cd-image-thumb { display: block; width: 52px; height: 36px; border-radius: var(--r-sm); background: var(--bg-tint); object-fit: cover; }
-.cd-image-tile:hover, .cd-image-pick:hover { border-color: var(--border-strong); }
-.cd-image-tile[aria-expanded="true"], .cd-image-pick[aria-pressed="true"] { border-color: var(--accent); }
-.cd-image-tile:focus-visible, .cd-image-pick:focus-visible, .cd-image-drop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.cd-image-themes { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); cursor: pointer; }
-.cd-image-themes input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
-.cd-image-cell { position: relative; display: inline-flex; }
-.cd-image-pick { padding: 3px; border: 2px solid transparent; border-radius: var(--r-md); background: none; cursor: pointer; }
-.cd-image-pick .cd-image-thumb { width: 72px; height: 50px; }
-.cd-image-drop { position: absolute; top: 0; right: 0; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 999px; cursor: pointer;
-  border: var(--border-width) solid var(--border-strong); background: var(--bg-elev); color: var(--fg-1); font: inherit; font-size: 12px; line-height: 1; }
-.cd-image-note { margin: 0; }
-
 /* Content mode: every place of the chat, and the controls warehouse beside it. */
 .cd-layout.is-content { grid-template-columns: minmax(0, 1fr); }
 .cd-layout [hidden], .cd-setups[hidden] { display: none; }
@@ -374,3 +354,19 @@ body.light-mode .cd-pop { color-scheme: light; }
   .cd-warehouse[data-open="false"] .cd-warehouse-body { display: none; }
   .cd-warehouse-body { max-height: 34vh; overflow-y: auto; }
 }
+/* The pictures of the widget's button: one box each, the first at the back. */
+.cd-art { display: grid; gap: 8px; flex: 1 1 100%; min-width: 0; }
+.cd-art-layer { border: var(--border-width) solid var(--border-soft); border-radius: var(--r-md); padding: 0 10px; }
+.cd-art-head { display: flex; align-items: center; gap: 10px; min-height: 48px; cursor: pointer; font-size: 13px; }
+.cd-art-head .cd-image-thumb { width: 40px; height: 40px; object-fit: contain; }
+.cd-art-head::marker, .cd-art-head::-webkit-details-marker { content: none; display: none; }
+.cd-art-head::after { content: '›'; margin-left: auto; font-size: 18px; color: var(--fg-2); transform: rotate(90deg); }
+.cd-art-layer[open] > .cd-art-head::after { transform: rotate(-90deg); }
+.cd-art-field { display: grid; grid-template-columns: minmax(90px, 128px) minmax(0, 1fr); align-items: center; gap: 8px; padding: 4px 0; }
+.cd-art-field.is-picture { grid-template-columns: minmax(0, 1fr); }
+.cd-art-field.is-picture .cd-art-label { display: none; }
+.cd-art-label { font-size: 12px; color: var(--fg-2); }
+.cd-art-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 10px; }
+.cd-launcher .wa-suggest-bubbles { pointer-events: none; }
+/* A mid grey shows both light and dark pictures. */
+.cd-art-layer .cd-image-thumb { background-color: #8a8a8a; }

@@ -69,7 +69,7 @@ const SURFACE_KEYS: [&str; 19] = [
     "outline",
 ];
 /// Non-surface keys whose value is a colour (`colour`: a bubble accent line) and gets the exact colour grammar.
-const COLOUR_LEAVES: [&str; 3] = ["background", "accent", "colour"];
+const COLOUR_LEAVES: [&str; 4] = ["background", "accent", "colour", "placeholder_tone"];
 /// Font keys the chat theme may name; must match `config/web/fonts.json`.
 const FONT_KEYS: [&str; 18] = [
     "system",
@@ -90,6 +90,40 @@ const FONT_KEYS: [&str; 18] = [
     "ibm-plex-mono",
     "libre-baskerville",
     "courier-prime",
+];
+/// The surface keys the website widget's button, badge, corner buttons and messages paint
+/// (`web/chat/widget/launcher-look.js` runs on other websites, without the chat's styles).
+const LAUNCHER_SURFACE_KEYS: [&str; 10] = [
+    "fill",
+    "fill_alpha",
+    "ink",
+    "border_width_px",
+    "border_style",
+    "border_tone",
+    "radius_px",
+    "padding_px",
+    "shadows",
+    "outline",
+];
+/// The button's own numbers and what each may be.
+const LAUNCHER_NUMBERS: [(&str, f64, f64); 7] = [
+    ("size_px", 36.0, 120.0),
+    ("icon_size_px", 10.0, 96.0),
+    ("offset_x_px", 0.0, 200.0),
+    ("offset_y_px", 0.0, 200.0),
+    ("label_size_px", 8.0, 32.0),
+    ("label_weight", 100.0, 900.0),
+    ("label_gap_px", 0.0, 40.0),
+];
+/// Most picture layers one button may stack; the words match `MOTIONS` in `launcher-look.js`.
+const MAX_ART_LAYERS: usize = 12;
+const ART_IDLE: [&str; 7] = [
+    "none", "spin", "wobble", "blink", "pulse", "float", "cursor",
+];
+const ART_POINTER: [&str; 4] = ["none", "look", "turn", "tilt"];
+const ART_NEWS: [&str; 12] = [
+    "none", "bounce", "shake", "spin", "lift", "rise", "pop", "snip", "flash", "ripple", "print",
+    "flip",
 ];
 const MAX_STRING_CHARS: usize = 200;
 const MAX_STYLES: usize = 16;
@@ -950,6 +984,7 @@ fn check_value(
     value: &Value,
     known: &BTreeSet<String>,
 ) -> Check<()> {
+    let in_launcher = path.starts_with("widget.launcher.");
     if key == "surface" {
         if is_none(value) {
             return Ok(());
@@ -957,6 +992,15 @@ fn check_value(
         let surface = value
             .as_object()
             .ok_or_else(|| Invalid::new(format!("{path} must be an object")))?;
+        if let Some(unpainted) = surface
+            .keys()
+            .find(|key| in_launcher && !LAUNCHER_SURFACE_KEYS.contains(&key.as_str()))
+        {
+            return Err(Invalid::new(format!(
+                "{path}.{unpainted}: the widget's button paints only {}",
+                LAUNCHER_SURFACE_KEYS.join(", ")
+            )));
+        }
         return check_surface(context, path, surface);
     }
     if value.is_null() {
@@ -974,7 +1018,16 @@ fn check_value(
     if COLOUR_LEAVES.contains(&key) {
         return check_colour(path, value, false);
     }
-    // The launcher has no surface; it takes an image as a key of its own.
+    if in_launcher && key == "art" {
+        return check_art(path, value);
+    }
+    if let Some((_, low, high)) = LAUNCHER_NUMBERS
+        .iter()
+        .find(|(name, _, _)| in_launcher && *name == key)
+    {
+        return number_between(path, value, *low, *high).map(|_| ());
+    }
+    // The picture behind the button's icon is a key of its own, not part of its surface.
     if key == "image" && inherited.is_some() {
         return check_image(path, value);
     }
@@ -1256,6 +1309,12 @@ fn check_text(path: &str, key: &str, text: &str) -> Check<()> {
         ],
         "layout" => &["floating", "panel"],
         "side" => &["left", "right"],
+        "hover" => &["grow", "lift", "tilt", "none"],
+        "entrance" => &["none", "pop", "slide", "fade"],
+        "place" => &["above", "beside"],
+        "open_motion" => &[
+            "none", "pop", "rise", "bounce", "spin", "unfold", "stamp", "blur", "wipe",
+        ],
         "make_room" => &["push", "over"],
         "width_unit" | "height_unit" => &["px", "%"],
         _ => &[],
@@ -1474,6 +1533,86 @@ fn check_image_link(path: &str, value: &Value) -> Check<()> {
             "{path} must be the link of an image added to this agent (/chat-images/...), or a {{light, dark}} pair of them"
         )))
     }
+}
+
+/// The button's picture layers, the first at the back: each a picture, where it sits as a share of
+/// the button, and how it moves by itself, toward the pointer, near it, and when a message comes.
+fn check_art(path: &str, value: &Value) -> Check<()> {
+    let layers = value
+        .as_array()
+        .ok_or_else(|| Invalid::new(format!("{path} must be a list of picture layers")))?;
+    if layers.len() > MAX_ART_LAYERS {
+        return Err(Invalid::new(format!(
+            "{path} has more than {MAX_ART_LAYERS} pictures"
+        )));
+    }
+    for (index, layer) in layers.iter().enumerate() {
+        let at = format!("{path}[{index}]");
+        let layer = object_at(&at, layer)?;
+        for (key, field) in layer {
+            let here = format!("{at}.{key}");
+            let (low, high) = match key.as_str() {
+                "src" => {
+                    check_image_link(&here, field)?;
+                    continue;
+                }
+                "idle" => {
+                    word_of(&here, field, &ART_IDLE)?;
+                    continue;
+                }
+                "pointer" => {
+                    word_of(&here, field, &ART_POINTER)?;
+                    continue;
+                }
+                "news" => {
+                    word_of(&here, field, &ART_NEWS)?;
+                    continue;
+                }
+                "origin_pct" => {
+                    let point = field.as_array().filter(|point| point.len() == 2);
+                    for number in point
+                        .ok_or_else(|| Invalid::new(format!("{here} must be [across, down]")))?
+                    {
+                        number_between(&here, number, -100.0, 200.0)?;
+                    }
+                    continue;
+                }
+                "near" => {
+                    check_art_near(&here, field)?;
+                    continue;
+                }
+                "size_pct" => (5.0, 300.0),
+                "x_pct" | "y_pct" => (-150.0, 150.0),
+                "opacity" => (0.0, 1.0),
+                "idle_ms" => (200.0, 60_000.0),
+                "news_delay_ms" => (0.0, 5000.0),
+                "pointer_amount" => (-180.0, 180.0),
+                _ => return Err(Invalid::new(format!("{here} is not a picture setting"))),
+            };
+            number_between(&here, field, low, high)?;
+        }
+        if !layer.contains_key("src") {
+            return Err(Invalid::new(format!("{at} needs a picture (src)")));
+        }
+    }
+    Ok(())
+}
+
+/// How a layer changes while the pointer is close to the button.
+fn check_art_near(path: &str, value: &Value) -> Check<()> {
+    for (key, field) in object_at(path, value)? {
+        let here = format!("{path}.{key}");
+        let (low, high) = match key.as_str() {
+            "x_pct" | "y_pct" => (-150.0, 150.0),
+            "turn_deg" => (-360.0, 360.0),
+            "open_deg" => (-180.0, 180.0),
+            "scale_pct" => (10.0, 400.0),
+            "opacity" => (0.0, 1.0),
+            _ => return Err(Invalid::new(format!("{here} is not a picture setting"))),
+        };
+        number_between(&here, field, low, high)?;
+    }
+    Ok(())
 }
 
 /// A surface's own shadow list: each entry an offset, blur, spread, colour and optional inset.

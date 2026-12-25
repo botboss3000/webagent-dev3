@@ -175,6 +175,22 @@ export const lookOnly = overlay => without(overlay, [...ARRANGEMENT, ...WIDGET_L
 export const dropArrangement = overlay => without(overlay, ARRANGEMENT);
 /** `overlay`'s look with the arrangement, layout and size `from` holds. */
 export const keepArrangement = (overlay, from) => withPlaces(overlay, from, [...ARRANGEMENT, ...WIDGET_LAYOUT]);
+// A control sits once in the header, the message box or Chat options, so those three go together.
+const ARRANGED = [['header', 'composer', 'controls'], ['gutters'], ['sessions'], ['widget.launcher']]
+  .map(names => ARRANGEMENT.filter(([component]) => names.includes(component)));
+const sorted = value => (value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])])) : value);
+/** A chat style picked for `from`: the whole style, with its own header and message-box layout. An arrangement the
+ * agent made itself (one that none of `styles` has) stays, and so do the website chat's layout and size. */
+export function pickStyle(overlay, from, styles = []) {
+  let next = withWidgetLayout(overlay, from);
+  for (const places of ARRANGED) {
+    const placed = tree => JSON.stringify(sorted(withPlaces({}, tree, places)));
+    const mine = placed(from);
+    if (mine !== placed({}) && !styles.some(style => placed(style) === mine)) next = withPlaces(next, from, places);
+  }
+  return next;
+}
 
 // ---------------------------------------------------------------- levels
 

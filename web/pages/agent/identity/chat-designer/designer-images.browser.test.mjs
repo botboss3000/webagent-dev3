@@ -1,7 +1,7 @@
 // Browser fixture: Identity → Chat designer's background images, against a stubbed API, in Chromium at
 // phone and desktop width. An image is uploaded or picked for one part, shows in the sample at once and
 // saves as a link; the dark theme can have its own; a photo is shrunk before it is sent; an image
-// nothing shows can be deleted; the website launcher takes one too.
+// nothing shows can be deleted; the website launcher takes one too, and pictures of its own to be drawn from.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -16,7 +16,7 @@ const LAYERS=['common','desktop','mobile','widget'];
 // Small copies of the chat files the images are set in: this check runs with web/ alone.
 const files={
  'chat-messages.json':{components:{'bubble.user':['user'],'bubble.agent':['agent']},common:{user:{max_width_pct:80,surface:{fill:'tint',radius_px:18}},agent:{surface:{fill:null}}}},
- 'chat-widget.json':{components:{'widget.window':['window'],'widget.launcher':['launcher']},common:{window:{width:440,height:620},launcher:{mode:'button',shape:'circle',position:'right',icon:'bot',image:null}}},
+ 'chat-widget.json':{components:{'widget.window':['window'],'widget.launcher':['launcher']},common:{window:{width:440,height:620},launcher:{mode:'button',shape:'circle',position:'right',icon:'bot',image:null,art:[]}}},
 };
 const resolved=(name,layer)=>over(files[name].common||{},layer==='common'?undefined:files[name][layer]);
 const inherited={};
@@ -128,12 +128,38 @@ try{
   assert.equal(await image().locator('.cd-image-drop').count(),drops,'the first press only asks');
   await image().locator('.cd-image-drop').first().click();
   await until(async()=>await image().locator('.cd-image-drop').count()===drops-1,'the second deletes it');
-  // The website launcher has no surface: it takes the same option, with the app's full address.
+  // The website launcher takes the same option, with the app's full address.
   await page.keyboard.press('Escape');await shut();
   await openPart('Widget launcher');
   const launcher=block('widget.launcher:launcher.image.src');
   await launcher.locator('.cd-image-tile').click();await launcher.locator('.cd-image-pick').last().click();
   await until(async()=>/url\("http:.*\/chat-images\/one\/1+\.svg"\)/.test(await paint('.cd-launcher .wa-launcher-main')),'the launcher shows it');
+  // Its button can be drawn from several pictures: added, edited, copied, reordered and removed one by one.
+  const art=block('widget.launcher:launcher.art'),layers=art.locator('.cd-art-layer');
+  const drawn=()=>page.locator('.cd-launcher .wa-layer').count();
+  const addPicture=async()=>{const at=await layers.count();await art.locator('.cd-art-add .cd-image-tile').click();
+   await art.locator('.cd-art-add .cd-image-pick').last().click();await until(async()=>await layers.count()===at+1,'the picture is added');};
+  await addPicture();await until(async()=>await drawn()===1,'the button shows the picture');
+  await layers.first().locator('[data-field="size_pct"] .cd-number').fill('60');
+  await layers.first().locator('[data-field="near.turn_deg"] .cd-number').fill('20');
+  await page.keyboard.press('Tab');
+  await layers.first().locator('[data-field="news"] select').selectOption('shake');
+  await layers.first().getByRole('button',{name:'Copy Picture 1'}).click();
+  await until(async()=>await drawn()===2,'a copy is drawn too');
+  await layers.nth(1).locator('[data-field="size_pct"] .cd-number').fill('30');await page.keyboard.press('Tab');
+  await layers.nth(1).getByRole('button',{name:'Move Picture 2 further back'}).click();
+  await until(async()=>await layers.first().locator('[data-field="size_pct"] .cd-number').inputValue()==='30','the copy moved to the back');
+  assert.ok(await layers.first().getByRole('button',{name:'Move Picture 1 further back'}).isDisabled());
+  await art.locator('[data-try-message]').click();
+  await until(()=>page.locator('.cd-launcher').getByText('Need a hand? Ask me anything.').isVisible(),'the sample message shows by the button');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll with the pictures');
+  await save();
+  const kept={src:PICTURE(1),near:{turn_deg:20},news:'shake'};
+  assert.deepEqual((await lastCall()).patch['widget.launcher'].common.launcher.art,[{...kept,size_pct:30},{...kept,size_pct:60}]);
+  await openPart('Widget launcher');
+  await layers.nth(1).locator('summary').click();await layers.nth(1).getByRole('button',{name:'Remove Picture 2'}).click();
+  await until(async()=>await drawn()===1,'a removed picture is gone');
+  await page.keyboard.press('Escape');await shut();
   // Only this app's own pictures are ever painted.
   assert.deepEqual(await page.evaluate(async()=>{const {imageStyles}=await import('/web/components/appearance/appearance.js');
    return ['https://x.test/a.png','//x.test/a.png','/chat-images/one/short.svg','/chat-images/one/'+'1'.repeat(32)+'.svg");x:url("y'].map(src=>imageStyles({src},'red'));}),[null,null,null,null]);

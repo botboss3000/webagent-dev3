@@ -30,7 +30,7 @@ export async function loadAgentSidebar(agents, colorOf) {
   stopped = (rest?.stopped || []).map((agent) => ({ id: String(agent.id), name: `${agent.name || agent.id} (stopped)` }));
   archived = list
     .filter((agent) => agent.status && agent.status !== 'active' && !active.has(String(agent.id)))
-    .map((agent) => ({ id: String(agent.id), name: String(agent.name ?? 'Agent'), avatarColor: colorOf(agent.avatar_color), owned: agent.is_owner === true }));
+    .map((agent) => ({ id: String(agent.id), name: String(agent.name ?? 'Agent'), avatarColor: colorOf(agent.avatar_color), avatarImage: agent.avatar_image || '', owned: agent.is_owner === true }));
 }
 
 // Keep the saved order in step with a changed roster (a new or removed agent).
