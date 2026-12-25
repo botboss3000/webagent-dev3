@@ -43,6 +43,17 @@ export function fileGroups(paths = []) {
 const count = (number, one, many = one + 's') => number + ' ' + (number === 1 ? one : many);
 export const filesLine = groups => groups.map(group => group.name + ' (' + count(group.files.length, 'file') + ')').join(', ');
 
+// A release that went live without a pre-build verdict and its late audit (docs/build-audit.md "Late audit"):
+// {tone, word, text} for the broker's `late_audit`, or null for a missing or unknown word.
+const LATE_AUDIT = {
+  waiting: {tone: null, word: '', text: 'This release went live without an audit. A late audit is tried every hour, for one day after the release.'},
+  running: {tone: null, word: '', text: 'This release went live without an audit. A late audit is reading it now.'},
+  passed: {tone: null, word: '', text: 'This release went live without an audit. A late audit found no proven fault; what it could not check is in its verdict.'},
+  faults: {tone: 'warning', word: 'faults found after release', text: 'This release went live without an audit. A late audit found proven faults; each one is an entry in the issue tracker.'},
+  never: {tone: 'warning', word: 'never audited', text: 'This release was never audited.'},
+};
+export const lateAudit = job => (Object.hasOwn(LATE_AUDIT, job?.late_audit ?? '') ? LATE_AUDIT[job.late_audit] : null);
+
 // The symbol of each tone, so no state is told by color alone.
 export const ICONS = {success: '✓', running: '●', ready: '◆', warning: '‖', danger: '!', idle: '○'};
 const say = (tone, word, title, text) => ({tone, word, title, text: text.filter(Boolean).join(' ')});

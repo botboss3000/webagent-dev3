@@ -3,6 +3,7 @@
 // from its audit store; the summary is written by an auditor agent from those numbers.
 // Data: GET /admin/performance?window_days=N, POST /admin/performance/summary.
 import { el, request, button } from '../users/support.js';
+import { readAuditor } from '../builds/auditor-setting.js';
 
 const WINDOWS = [7, 30, 90, 365];
 const STORAGE_KEY = 'webagent.performance.windowDays';
@@ -125,9 +126,13 @@ export async function mountPerformance(host) {
     status.textContent = 'Loading…';
     refresh.disabled = true;
     try {
-      const data = await request('/admin/performance?window_days=' + days);
+      // The build-audit setting only adds a line under Blocking audits; without it the page still shows.
+      const [data, setting] = await Promise.all([
+        request('/admin/performance?window_days=' + days),
+        request('/admin/configuration/build_audit').catch(() => null),
+      ]);
       status.textContent = '';
-      render(data);
+      render(data, setting?.config ? readAuditor(setting.config).mode : null);
     } catch (error) {
       status.textContent = error.message;
     } finally {
@@ -135,7 +140,7 @@ export async function mountPerformance(host) {
     }
   }
 
-  function render(data) {
+  function render(data, auditMode) {
     const totals = data.totals || {};
     const problems = data.problems || {};
     const tests = data.tests || {};
@@ -173,6 +178,10 @@ export async function mountPerformance(host) {
 
     // Blocking audits: here a missing field was not measured, never 0.
     const flowBox = section('Blocking audits', 'Releases the build audit can hold, their disputes and how long they waited.');
+    // Off or Report only holds nothing, so its zeros are no result.
+    const idle = {off: 'Build audits are Off, so nothing is being held now.',
+      report: 'Build audits are on Report only, so nothing is being held now.'}[auditMode];
+    if (idle) flowBox.append(el('p', 'ac-hint pt-audit-mode', idle));
     const flow = data.pipeline;
     if (flow == null) flowBox.append(notMeasured());
     else {
@@ -203,6 +212,19 @@ export async function mountPerformance(host) {
         ['9 in 10 within', (row) => spell(row[1]?.p90)],
         ['Over 10 minutes', (row) => (row[1]?.over_600 == null ? null : row[1].over_600 + ' (' + pct(row[1].over_600, row[1].count) + ')')],
       ], waits, ''));
+      flowBox.lastElementChild.classList.add('dt-stack', 'pt-waits');
+      // Releases that went live without a pre-build verdict, by where their late audit stands.
+      const late = flow.late;
+      // A count the broker did not send reads "not measured", never 0.
+      const count = (key, first) => (late ? late[key] ?? 'not measured' : first ? 'not measured' : null);
+      flowBox.append(table([
+        ['After release', () => 'Late audits'],
+        ['Waiting', () => count('waiting', true)],
+        ['Running', () => count('running')],
+        ['No proven fault', () => count('passed')],
+        ['Proven faults', () => count('faults')],
+        ['Never audited', () => count('never')],
+      ], [late], ''));
       flowBox.lastElementChild.classList.add('dt-stack');
     }
 

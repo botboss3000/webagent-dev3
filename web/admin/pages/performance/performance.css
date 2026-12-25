@@ -18,6 +18,10 @@
 }
 .pt-link { font-size: 12px; color: var(--brand); }
 /* A stacked table becomes one block per row on a phone: each value under its column name, no sideways scroll. */
+/* The waiting table fits a narrow column (chat panel open): the text column takes the width, the numbers wrap their headings. */
+.pt-section .pt-waits .dt-table{table-layout:fixed;width:100%}
+.pt-section .pt-waits th,.pt-section .pt-waits td{white-space:normal;overflow-wrap:anywhere}
+.pt-section .pt-waits th:first-child{width:36%}
 @media (max-width:600px){
   .pt-section .dt-stack .dt-table,.pt-section .dt-stack tbody,.pt-section .dt-stack tr,.pt-section .dt-stack td{display:block;width:100%}
   .pt-section .dt-stack tr:first-child{display:none}

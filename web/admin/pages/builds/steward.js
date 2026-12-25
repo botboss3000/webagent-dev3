@@ -21,6 +21,7 @@ export const RULE_LABELS = {
   helper_outdated: 'Host helper out of date',
   install_uncommitted: 'Broker install not released',
   audit_paused: 'Build auditors paused',
+  late_audit_fault: 'Fault found after release',
 };
 
 // A rule's plain label; unknown rules show their own name.

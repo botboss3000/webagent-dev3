@@ -592,7 +592,7 @@ its section in its own popover).
 **Sessions** is a switcher for the chat's family. It reads the open session's tree
 (`GET /api/v3/sessions/{id}/tree`), walks up to the root and lists **Main session** (the root),
 each sub-agent below it (**Sub-agent 1**, 2, ...) and the root's build audit chats
-(`GET /api/v3/sessions/{id}/audit-launches`, labelled Pre-build audit, Dispute check, Post-build audit or Second audit with
+(`GET /api/v3/sessions/{id}/audit-launches`, labelled Pre-build audit, Dispute check, Late audit (role `postbuild`) or Second audit (old chats only) with
 their launch state). One tap opens that session; the open one is marked current. The row's
 count is the sub-agents plus audit chats, and it shows "No other sessions." when there are
 none. This is the way to open a sub-agent session: the session list (`GET /api/v3/sessions`)

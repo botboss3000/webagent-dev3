@@ -44,6 +44,7 @@ test('repeats count per rule, most recurring first, zeros dropped', () => {
   assert.deepEqual(model.repeats.map(r => [r.label, r.count]), [['Stage stalled', 4], ['odd_rule', 2], ['Queued but idle', 1]]);
   assert.equal(ruleLabel('provider_error'), 'Provider error');
   assert.equal(ruleLabel('uncertain_hold'), 'Release to settle');
+  assert.equal(ruleLabel('late_audit_fault'), 'Fault found after release');
   // #406: the two problems the Steward card now shows.
   assert.equal(ruleLabel('helper_outdated'), 'Host helper out of date');
   assert.equal(ruleLabel('install_uncommitted'), 'Broker install not released');

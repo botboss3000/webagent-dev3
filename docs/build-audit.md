@@ -726,7 +726,14 @@ the snapshot's `digest` is the same for the same records:
 - Blocking audits (`pipeline`): releases, send-backs, findings that held, pauses, disputes by
   result, and three waits (release waiting only for its audit, audit waiting for a free
   auditor, finish to verdict). The time a release waited only for its audit may include a
-  short wait for another release.
+  short wait for another release. Below the waits, the row "Late audits" (`pipeline.late`)
+  counts releases that went live without a pre-build verdict: Waiting, Running, No proven fault,
+  Proven faults and Never audited; without `late` it reads "not measured".
+  While build audits are Off or on Report only, one line under the heading says nothing is being held now (the
+  setting from `GET /api/v3/admin/configuration/build_audit`, `readAuditor`; without an answer there is no line).
+- The Builds page shows a release's `late_audit` as one line under its "Changes:" line
+  (`lateAudit` in `web/admin/pages/builds/release-state.js`); "never audited" and "faults found
+  after release" also turn its Recent chip to the warning tone and join its spoken name.
 - A missing `report_only` or `pipeline`, or a missing field in `pipeline`, reads "Not
   measured", never 0.
 - The 50 most recent audits.

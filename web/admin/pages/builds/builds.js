@@ -15,7 +15,7 @@ import {cardModel, stepTable, verdictLine, plainPhase, STUCK_SECONDS} from './ca
 import {stagesOf, stripOf, waitLine, expectedStart, middle, whole} from './card-stages.js';
 import {filled, cardStrip, toneIcon, stagePart, queuePart, timeList, clock, asidePart} from './build-card.js';
 import {splitSections, checkName, isCheck, combinedParts, age as shortAge, receiptStages, RECENT_PAGE} from './sections.js';
-import {restState, closeoutOf, installState, heldBy, kindOf, plannedKind, fileGroups, filesLine, goesLive, installOf, isInstalling, updateOpen, newestChecks, ICONS} from './release-state.js';
+import {restState, closeoutOf, installState, heldBy, kindOf, plannedKind, fileGroups, filesLine, goesLive, installOf, isInstalling, updateOpen, newestChecks, lateAudit, ICONS} from './release-state.js';
 import {taskLinks, provenance, sessionOf, sessionNode} from './task-links.js';
 import {newVersionNotice} from '../../../components/new-version/new-version.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
@@ -1011,7 +1011,9 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     if (task && checks.length) body.append(line('bc-text', 'Checks: ' + checks.map(({name, job}) => name + ' ' + (job.status === 'completed' ? 'passed ✓' : (LABELS[job.status] || job.status).toLowerCase()) + (job.finished_at ? ' ' + clock(job.finished_at) : '')).join(', ') + '.'));
     if (inside) body.append(insidePart(inside));
     const paths = receipt?.changed_paths || main.changed_paths || (task?.scopes || []).filter(scope => scope.startsWith('path:')), files = fileGroups(paths);
+    const late = lateAudit(group.jobs.find(job => job.late_audit) || main);
     if (!inside) body.append(line('bc-text', files.length ? 'Changes: ' + filesLine(files) + '.' : task ? 'Changes: no file claimed yet.' : !live && known && receipts.get(main.job_id) === null ? 'Reading which files it changed…' : 'Its files are not listed here.'));
+    if (late) body.append(line('bc-text', late.text));
 
     // The fold: every clock time, every step, the checks before release, then the job's own facts.
     const first = [];
@@ -1461,8 +1463,9 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   }
   // A finished release in the Recent lane: green or red without a fill, with how long ago it ended.
   const endedAgo = (at, tone, word) => () => ({tone, word, seconds: Math.max(0, pageClock() / 1000 + serverOffset() - at), percent: 0, ago: true});
-  const recentChip = ({group, release, finished}) => laneChip({jobId: release.job_id, ...chipName({...group, main: release}), marker: null, whole: false,
-    health: endedAgo(finished, release.status === 'completed' ? (goesLive(release) ? 'success' : 'idle') : release.status === 'cancelled' ? 'idle' : 'danger', LABELS[release.status] || release.status)}, 'Finished: ' + spoken({...group, main: release}));
+  // A late audit's warning (never audited, faults found) replaces the completed tone and joins the spoken word.
+  const recentChip = ({group, release, finished}) => { const late = lateAudit(release); return laneChip({jobId: release.job_id, ...chipName({...group, main: release}), marker: null, whole: false,
+    health: endedAgo(finished, release.status === 'completed' ? late?.tone || (goesLive(release) ? 'success' : 'idle') : release.status === 'cancelled' ? 'idle' : 'danger', (LABELS[release.status] || release.status) + (late?.tone ? ', ' + late.word : ''))}, 'Finished: ' + spoken({...group, main: release})); };
   // The last chip of a lane that has more to show.
   function moreChip(label, onPress) {
     const node = document.createElement('button');

@@ -38,17 +38,18 @@ const EXPECT={
  'held-page':['ui','warning','held',/Page and asset release by[\s\S]*Waits for the broker update of task/],
  'done-app':['recent','success','live and committed',/App release with Rust compile[\s\S]*Commit abcdef01/],
  'done-page':['recent','success','live and committed',/Page and asset release/],
- 'done-ability':['recent','success','live and committed',/Ability, settings and docs release/],
+ // Two releases went live without an audit (late_audit): a line under Changes, and a warning on the chip only.
+ 'done-ability':['recent','success','live and committed',/Ability, settings and docs release[\s\S]*A late audit found proven faults; each one is an entry in the issue tracker\./],
  'done-broker':['recent','success','live and committed',/Broker update by/],
- 'done-stable':['recent','success','live and committed',/Stable rebuild of the app/],
+ 'done-stable':['recent','success','live and committed',/Stable rebuild of the app[\s\S]*Changes: [^\n]*\n+This release was never audited\./],
  'stopped-task':['recent','idle','release cancelled',/Release was cancelled/],
  'moon-task':['recent','idle','finished',/Unknown kind of build \(moon deploy\)[\s\S]*cannot say whether anything went live/]};
 const done=(id,label,operation,more={})=>job(id,label,operation,'completed',{phase_timings:timings,changed_paths:['v3/web/admin/pages/usage/usage.js','v3/docs/usage.md'],rebuild_closeout:{commit:'abcdef0123456789',status:'complete'},...more});
 const receipts=[check('c-old','checked-task','ui_test','completed',{created_at:now-4000,finished_at:now-3500}),
  check('c-bad','half-checked','python_test','failed',{created_at:now-4000,finished_at:now-3500,reason:'test_queue_order failed'}),
- done('d-app','done-app','build_deploy'),done('d-page','done-page','ui_deploy'),done('d-ability','done-ability','plugin_deploy'),done('d-broker','done-broker','host_service_deploy'),
+ done('d-app','done-app','build_deploy'),done('d-page','done-page','ui_deploy'),done('d-ability','done-ability','plugin_deploy',{late_audit:'faults'}),done('d-broker','done-broker','host_service_deploy'),
  ...[['held-files','Current synchronized completed release required'],['named-commit','boom','d3019eeb2abc'],['closing-failed','Checkout differs from the released files; release left uncommitted']].map(([label,reason,commit])=>done('d-'+label,label,'build_deploy',{rebuild_closeout:{status:'failed',reason,...(commit&&{commit})}})),
- done('d-stable','done-stable','build_deploy',{release_mode:'stable'}),done('d-moon','moon-task','moon_deploy',{rebuild_closeout:null}),job('d-stop','stopped-task','build_deploy','cancelled')];
+ done('d-stable','done-stable','build_deploy',{release_mode:'stable',late_audit:'never'}),done('d-moon','moon-task','moon_deploy',{rebuild_closeout:null}),job('d-stop','stopped-task','build_deploy','cancelled')];
 const jobs=[...receipts.slice(2).map(({phase_timings,changed_paths,rebuild_closeout,...row})=>row),
  check('c-new','checked-task','combined','completed',{check_parts_result:[{part:'fmt',status:'passed',seconds:3},{part:'ui_test',status:'passed',seconds:80}]}),check('c-fmt','half-checked','fmt','completed'),
  job('r-bad','failed-release','ui_deploy','failed',{reason:'UI tests failed twice: a.mjs'}),check('c-hold',HOLDER,'python_test','completed'),check('c-inst','installed-task','python_test','completed',{finished_at:now-1200}),
@@ -112,7 +113,8 @@ try{
    const mine=chips.filter(chip=>chip.task===label);
    assert.deepEqual(mine.map(chip=>chip.lane),[lane],label+' stands in one lane');
    assert.ok(mine[0].icon,label+' has a symbol');
-   assert.equal(mine[0].tone,tone,label+' has its color before its card is opened');
+   // A late audit's warning shows on the chip; the card keeps its live tone and says why in its line.
+   assert.equal(mine[0].tone,['done-ability','done-stable'].includes(label)?'warning':tone,label+' has its color before its card is opened');
    await page.evaluate(id=>document.querySelector('.qchip[data-job="'+CSS.escape(id)+'"]').click(),mine[0].job);
    const seen=await page.waitForFunction(([label,word,says])=>{const card=document.querySelector('.task-panel');return card?.dataset.taskId===label&&card.querySelector('.bc-face .bc-word').textContent==='('+word+')'&&new RegExp(says).test(card.innerText)?{tone:card.querySelector('.bc-strip').dataset.tone,text:card.innerText,count:document.querySelectorAll('.task-panel').length,session:card.querySelector('.tp-session,.tp-session-link')?.textContent}:null;},[label,word,says.source],{timeout:8000})
     .then(handle=>handle.jsonValue()).catch(async()=>{throw Error(label+' never said ('+word+'): '+await page.evaluate(()=>document.querySelector('.task-panel')?.innerText));});
@@ -121,6 +123,9 @@ try{
    await shot(label);
    await page.evaluate(()=>document.querySelector('.tp-close').click());
   }
+  // The chip of a release never audited says so in its spoken name, not by colour alone.
+  const spokenName=await page.evaluate(()=>{const chip=[...document.querySelectorAll('[data-lane=recent] .qchip')].find(node=>node.querySelector('.qchip-name')?.textContent==='done-stable');return [chip.getAttribute('aria-label'),chip.title,chip.innerText].join(' ');});
+  assert.match(spokenName,/never audited/);
   // The task's own words come first; a card whose request waits for a decision leads to it.
   await page.click('.qchip[data-job="task:draft-task"]');
   assert.equal(await page.textContent('.tp-name'),'Usage page: the monthly total stands first');

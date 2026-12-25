@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {provenance} from './task-links.js';
-import {restState, installState, updateOpen, heldBy, kindOf, plannedKind, fileGroups, filesLine, goesLive, ICONS} from './release-state.js';
+import {restState, installState, updateOpen, heldBy, kindOf, plannedKind, fileGroups, filesLine, goesLive, lateAudit, ICONS} from './release-state.js';
 import {laneRows} from './lanes.js';
 
 const NOW = 1798043549, clock = at => 'T' + (at - NOW);
@@ -162,4 +162,14 @@ test('a suspended task says Paused with its last real work, whatever its checks 
     assert.match(text, /^Last worked on at T-600\. Its draft is kept/);
   }
   assert.equal(of({task: task({suspended: false}), jobs: []})[1], 'draft');
+});
+
+test('a late audit has one line for each word, warnings only for faults and never audited', () => {
+  assert.deepEqual(Object.fromEntries(['waiting', 'running', 'passed', 'faults', 'never'].map(word => [word, lateAudit({late_audit: word}).tone])),
+    {waiting: null, running: null, passed: null, faults: 'warning', never: 'warning'});
+  assert.equal(lateAudit({late_audit: 'never'}).word, 'never audited');
+  assert.equal(lateAudit({late_audit: 'faults'}).word, 'faults found after release');
+  assert.match(lateAudit({late_audit: 'passed'}).text, /no proven fault; what it could not check is in its verdict\.$/);
+  assert.equal(lateAudit({late_audit: 'never'}).text, 'This release was never audited.');
+  for (const job of [{}, null, {late_audit: 'later'}, {late_audit: 'toString'}]) assert.equal(lateAudit(job), null);
 });
