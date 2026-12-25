@@ -843,6 +843,14 @@ profile key the new helper requires (for example `approvers`) goes into
 `/etc/webagent/host-profile.json` before the update, or the helper falls back to its
 fail-closed default.
 
+Since Night S (release B1, live from the update that installs it) the request records the
+sha256 of the running release's `host_helper.py` and `host_files.py` and the card shows them;
+the update refuses other bytes (a broker install that landed after approval) and a request made
+without them (request again). `host_revert` of a `supervisor_update` puts back the helper, and
+the host file service when that update replaced it, from its snapshot; it runs in its own
+transient unit like the update and puts the newer helper back when the restored one does not
+answer within 30 s.
+
 ## Local models relay
 
 `local_models_relay.py` lets the app use self-hosted models (Laya and Kev on the sidekick)
@@ -2248,11 +2256,11 @@ the lock up to 2.9 s).
 
 ## Install check warning (step 2 of the install gate)
 
-After the approved-content check and the trial, the host helper's `install_broker` looks for a passed check on exactly
+After staging (see "Staged install: the host helper's side") and the trial, the host helper's `install_broker` looks for a passed check on exactly
 the bytes it is about to install: `install_root/front-checks/<tree>.json` (written by `lifecycle.front_check`, task `install-front-check`): it must
 have `passed`, and the code part of its `code_sha256` (before the `:`) must equal `lifecycle.code_digest` of the bytes
-being installed: `install_root/merged/<tree>` for a stacked install (the receipt lists `merged`), else the tree's
-`build-service/` folder. Missing (that task not
+being installed: `install_root/merged/<tree>` for a stacked install (the receipt lists `merged`), else the staged
+copy's `build-service/` folder (the tree's own with a helper before Night S). Missing (that task not
 installed yet, or its check did not run), failed, unreadable or on other bytes, the helper logs
 `broker_install_unchecked`, adds `unchecked` (the reason) to the install result and appends the warning to the
 "is live" board note for the task. It never refuses or delays an install.
@@ -2264,6 +2272,56 @@ fixing tree through the Host Admin `broker_install` (the warning is recorded and
 cannot serve requests at all, with the direct lifecycle install (`lifecycle.py install --install-tree HASH`, adding
 `--allow-stale-tree` only for a deliberate rollback; see "Stale-tree install guard"). Run the check on the fixed broker
 afterwards and finish the task as usual.
+
+## Staged install: the host helper's side
+
+Night S, release B1: live after the `supervisor_update` that installs this helper, over a broker whose
+`lifecycle.py` and `install.py` take `--staged` (release A). An approved `broker_install` runs only the
+approved bytes. Root copies the task's broker files once into a folder only root can write, checks the copy
+against these approved files, and installs only that copy:
+
+1. A request without per-file, merge-base or content digests (made before 12-23) is refused first.
+2. `Helper.stage`: the request's leftover copy is removed, then the tree's `v3/build-service` is read once
+   through folder handles: no link followed at any component; a link, fifo, socket or device refused by name;
+   each file a single link owned by the broker's service account; at most 16 MiB a file, 64 MiB and 4,096
+   files and folders, 32 folders deep. Its digest (computed as `tree_content` always did, in the order of
+   sorted paths, `__pycache__` included) and per-file map must equal the request's. `baseline.tar` is read
+   the same way, as one plain tar of at most 1 GiB parsed in memory (mode `r|`, never extracted; duplicate
+   names, `./` or `..` names and a non-regular member under `v3/build-service` are refused); its top-level
+   `build-service` members must equal the request's `base_files`, names and bytes (a missing member is not
+   an empty one). The copy is `<install_root>/staged/<request id>/<tree>/`, root:root, folders 0755, files
+   0644: `v3/build-service` without `__pycache__` or `.pyc` (digested, never copied, so never run), and a
+   small `baseline.tar` with the base's top-level `build-service` members and its `v3/tests` members.
+3. The copy itself must carry the staged install (the line `STAGED_INSTALL = 1` in its `lifecycle.py` and an
+   installer whose `install()` takes `staged`), whatever the running release has; otherwise nothing runs, and
+   the refusal says to rebase the task or names the deliberate ways back: `host_revert` of the last
+   `broker_install`, or a `supervisor_update` back to the running release's own helper. The running release's
+   `lifecycle.py` runs when it carries both; else the copy's own (approved bytes only root can write: how a
+   release reverted below the staged install installs a tree that carries it again). So once this helper is live,
+   a broker task begun before release A committed, and not rebased since, applies again before its install: a
+   refusal for that reason is expected, not a fault.
+4. `lifecycle.py trial --install-tree H --staged DIR`, hold, gap, drain; right before the stop the tree
+   and the copy are hashed again (a session that changed its tree after approval is refused: its release
+   would publish other bytes than were installed); stop; `lifecycle.py install --install-tree H --staged
+   DIR`; `check_installed`; start. Every refusal after a passed trial runs `lifecycle.py leave-queue
+   --install-tree H` (best effort, logged as `broker_install_left_queue`), so a refused install never holds
+   the front of the install queue.
+5. `check_installed`: each installed file equals its approved digest or the helper's own `git merge-file`
+   of the staged copy's file (ours), the staged base (base) and the running release's file (theirs); the
+   running release's bytes alone no longer pass. The base must pass rule A3: for some release P in the
+   running release's ancestry (`service_dir`, then the `previous` chain in
+   `<install_root>/install-lineage.json`), `git merge-file` with ours = the base, base = P's file and theirs =
+   the running file gives the running file unchanged without conflict; a base without the file matches only a
+   release without it, and a release folder that is gone is skipped (as lifecycle's rule decides, so a merge
+   lifecycle makes is never refused after the stop). git runs as `/usr/bin/git merge-file -p ours base theirs` with a
+   fixed environment (`PATH=/usr/bin:/bin`, `HOME=/nonexistent`, no system or global config, `LC_ALL=C`)
+   from a scratch folder in the helper's state.
+6. Staged copies are removed only while no install holds `install.lock`, at helper start and after each
+   supervised request; never by request state alone.
+
+A pending request whose task folder moved (a reopen or rebase with the same broker files) takes the new
+folder's digests, merge base included. One moved by an older helper kept the old base and is refused before
+the hold: request the install again.
 
 ## Install trial, stacking and automatic rollback
 
@@ -2367,7 +2425,9 @@ receipt (`<install_root>/trials/<tree>.json`, keyed by the exact code bytes, val
 `lifecycle.py install` reuses it, or runs the trial itself when there is none (an older helper, or
 `MANUAL_INSTALL`), then with the broker stopped. A release whose `lifecycle.py` has no trial skips it
 (the result says so), so the trial protects installs from the release after the one that adds it,
-and the helper runs it from the next `supervisor_update`.
+and the helper runs it from the next `supervisor_update`. The staged-install helper (Night S) always
+runs the trial, with `--staged`: a release without the trial lacks the staged install too, and the helper
+then runs the staged copy's own `lifecycle.py` or refuses (see "Staged install: the host helper's side").
 
 **Stacking instead of refusing.** An install whose tree lacks another open task's uncommitted
 installed bytes no longer waits for that task to commit: `lifecycle.stack` three-way merges the
@@ -2431,7 +2491,11 @@ broker still drained when the resume failed. The install it reverts is the one t
 release in over another release (`Helper.revert_target`): a reinstall of the running release saved that
 same release as its last-known-good, so restoring it reverted nothing (12-21, after 77077f27) and is
 skipped; with only reinstalls on record nothing is reverted and an operator decides. A failed
-`systemctl start` after the install restores the saved release like a failed health test.
+`systemctl start` after the install restores the saved release like a failed health test. The
+staged-install helper (Night S) never reverts automatically to a release whose `lifecycle.py` lacks
+`STAGED_INSTALL = 1`: a request the broker account writes could otherwise step back one install every
+30 s until installs refuse. The answer says why and an operator decides; a manual `host_revert` still can,
+and its card says that installs then run only from trees that carry the staged install.
 
 **Truthful install requests.** One `broker_install` request per task, tree and stale-tree choice: a repeat request
 for the same `task_id`, `tree_hash` and `allow_stale_tree` while one is pending, approved (waiting or queued), running,

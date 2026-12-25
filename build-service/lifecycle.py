@@ -488,7 +488,7 @@ def code_digest(folder):
  """SHA-256 over a broker code folder's file names and bytes."""
  digest=hashlib.sha256()
  for path in sorted(Path(folder).iterdir()):
-  if path.is_file() and not path.is_symlink():digest.update(path.name.encode()+b"\0"+path.read_bytes()+b"\0")
+  if path.is_file() and not path.is_symlink() and path.suffix!=".pyc":digest.update(path.name.encode()+b"\0"+path.read_bytes()+b"\0")
  return digest.hexdigest()
 def current_release_blob(state_root):
  """The live release's source archive: the newest completed or adopted release's candidate.tar (as the broker picks it)."""

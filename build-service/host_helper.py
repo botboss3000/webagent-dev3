@@ -10,15 +10,18 @@ passphrase, and only where the profile lists "app": approvers for those approval
 window_openers for windows (HOSTACT-5). Every request, decision and result is appended to the log. Host-specific values
 come from the host profile.
 """
+import ast
 import difflib
 import getpass
 import grp
 import hashlib
 import hmac
 import fnmatch
+import io
 import json
 import os
 import pwd
+import re
 import secrets
 import shutil
 import socket
@@ -26,6 +29,8 @@ import stat
 import struct
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -253,6 +258,221 @@ def owner_text(info):
     except KeyError:
         group = str(info.st_gid)
     return user + ":" + group
+
+
+# The staged install (12-23, Night S, release B1) -------------------------------------------------
+# An approved broker_install runs only the bytes the approver approved. Root copies the task's broker files once into a
+# folder only root can write (install_root/staged/<request id>/<tree>/), checks the copy against the approved digests and
+# installs only that copy: lifecycle.py trial|install --staged reads nothing else (release A). lifecycle.py of a release
+# that can do this carries the line below and its installer takes `staged`.
+STAGED_MARKER = re.compile(rb"^STAGED_INSTALL = 1$", re.MULTILINE)
+STAGED_FILE_MAX = 16 * 1024 * 1024
+STAGED_TOTAL_MAX = 64 * 1024 * 1024
+STAGED_FILES_MAX = 4096
+STAGED_DEPTH_MAX = 32
+BASELINE_MAX = 1024 * 1024 * 1024
+LINEAGE_MAX = 64 * 1024 * 1024
+BASE_PREFIX = "v3/build-service/"
+
+
+def takes_staged(source):
+    """Whether installer source (bytes) defines a top-level install() with a `staged` parameter. Parsed, never run."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return False
+    return any(isinstance(node, ast.FunctionDef) and node.name == "install"
+               and "staged" in [a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs]
+               for node in tree.body)
+
+
+def staged_ready(lifecycle, installer):
+    """Whether lifecycle.py bytes carry the staged install marker and the installer bytes take `staged` (None: missing)."""
+    return bool(lifecycle and installer and STAGED_MARKER.search(lifecycle) and takes_staged(installer))
+
+
+def bytecode(parts):
+    """Python bytecode, by a file's path parts: digested (Python loads a .pyc even under -B), never copied or run."""
+    return "__pycache__" in parts or parts[-1].endswith(".pyc")
+
+
+def read_regular(path, limit=STAGED_FILE_MAX):
+    """The bytes of the regular file at path, at most limit, reached without following a link; None when missing."""
+    found = open_regular(path)
+    if found is None:
+        return None
+    stream, _, _ = found
+    with stream:
+        body = stream.read(limit + 1)
+    if len(body) > limit:
+        raise ValueError(str(path) + " is larger than " + str(limit) + " bytes")
+    return body
+
+
+def read_present(path, limit=STAGED_FILE_MAX):
+    """read_regular for a file that must be there: FileNotFoundError when missing, as Path.read_bytes."""
+    body = read_regular(path, limit)
+    if body is None:
+        raise FileNotFoundError(str(path))
+    return body
+
+
+def walk_files(folder, owner=None, recursive=True):
+    """Every regular file under the open folder handle as (path parts, bytes), sorted by the tuple of parts as
+    sorted(Path) orders paths ("a/x" before "a-b/x", unlike plain text). One read each, through folder handles, never
+    following a link: a link, fifo, socket or device is refused by name; with owner, each file must be a single link of
+    that owner. At most 16 MiB a file, 64 MiB and 4,096 files and folders in all, folders 32 deep (so a planted tree
+    cannot make root hold thousands of folder handles). Without recursive, only the folder's own files."""
+    found, total, entries, pending = [], 0, 0, [((), os.dup(folder))]
+    try:
+        while pending:
+            prefix, fd = pending.pop()
+            try:
+                for name in os.listdir(fd):
+                    parts, entries = prefix + (name,), entries + 1
+                    shown = "/".join(parts)
+                    if entries > STAGED_FILES_MAX:
+                        raise RuntimeError("the task tree's broker files pass 64 MiB or 4,096 files and folders; nothing was installed")
+                    try:
+                        shown.encode()
+                    except UnicodeEncodeError:
+                        raise RuntimeError("the task tree has a name that is not UTF-8 (" + ascii(shown)
+                                           + "); nothing was installed") from None
+                    try:
+                        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                        if stat.S_ISLNK(info.st_mode):
+                            raise RuntimeError("the task tree has symbolic links (" + shown + "); nothing was installed")
+                        if stat.S_ISDIR(info.st_mode):
+                            if recursive and len(parts) > STAGED_DEPTH_MAX:
+                                raise RuntimeError("the task tree nests folders deeper than 32 (" + shown[:200] + "); nothing was installed")
+                            if recursive:
+                                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+                                pending.append((parts, child))
+                                opened = os.fstat(child)
+                                if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+                                    raise RuntimeError("the task tree changed while it was read (" + shown + "); nothing was installed")
+                            continue
+                        if not stat.S_ISREG(info.st_mode):
+                            raise RuntimeError("the task tree has a fifo, socket or device (" + shown + "); nothing was installed")
+                        file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
+                        try:
+                            opened = os.fstat(file)
+                            if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+                                raise RuntimeError("the task tree changed while it was read (" + shown + "); nothing was installed")
+                            if owner is not None and opened.st_uid != owner:
+                                raise RuntimeError("the task tree file " + shown + " belongs to another account; nothing was installed")
+                            if owner is not None and opened.st_nlink != 1:
+                                raise RuntimeError("the task tree file " + shown + " has a second hard link; nothing was installed")
+                            chunks, size = [], 0
+                            while chunk := os.read(file, 1024 * 1024):
+                                size += len(chunk)
+                                if size > STAGED_FILE_MAX:
+                                    raise RuntimeError("the task tree file " + shown + " is larger than 16 MiB; nothing was installed")
+                                chunks.append(chunk)
+                        finally:
+                            os.close(file)
+                    except OSError as error:
+                        raise RuntimeError("the task tree changed while it was read or cannot be opened (" + shown + ": "
+                                           + (error.strerror or type(error).__name__) + "); nothing was installed") from None
+                    total += size
+                    found.append((parts, b"".join(chunks)))
+                    if total > STAGED_TOTAL_MAX:
+                        raise RuntimeError("the task tree's broker files pass 64 MiB or 4,096 files and folders; nothing was installed")
+            finally:
+                os.close(fd)
+    finally:
+        for _, fd in pending:
+            os.close(fd)
+    return sorted(found, key=lambda item: item[0])
+
+
+class Bounded:
+    """A read-only stream that refuses to go past limit bytes (a file that grows while it is read)."""
+    def __init__(self, stream, limit):
+        self.stream, self.left = stream, limit
+
+    def read(self, size=-1):
+        data = self.stream.read(self.left + 1 if size is None or size < 0 else min(size, self.left + 1))
+        self.left -= len(data)
+        if self.left < 0:
+            raise RuntimeError("the task's baseline.tar is larger than 1 GiB; nothing was installed")
+        return data
+
+
+def read_baseline(folder, owner=None):
+    """The baseline.tar in folder, read once and streaming (tarfile mode "r|": plain tar, at most 1 GiB, parsed in
+    memory, never extracted), as {member name: (mode, bytes)} of its regular v3/build-service/ and v3/tests/ members;
+    None when there is none. Refused: a link or a file that is not regular, with owner one of another owner or with a
+    second link, duplicate member names, names with "./" or "..", and a member under v3/build-service that is not a
+    regular file (12-23, Night S)."""
+    found = open_regular(Path(folder) / "baseline.tar")
+    if found is None:
+        return None
+    stream, info, _ = found
+    members, seen, kept = {}, set(), 0
+    with stream:
+        if owner is not None and (info.st_uid != owner or info.st_nlink != 1):
+            raise RuntimeError("the task's baseline.tar is not one file of the broker's account; nothing was installed")
+        if info.st_size > BASELINE_MAX:
+            raise RuntimeError("the task's baseline.tar is larger than 1 GiB; nothing was installed")
+        try:
+            with tarfile.open(fileobj=Bounded(stream, BASELINE_MAX), mode="r|") as archive:
+                for member in archive:
+                    name, parts = member.name, member.name.split("/")
+                    if name in seen:
+                        raise RuntimeError("the task's baseline.tar holds " + name + " twice; nothing was installed")
+                    seen.add(name)
+                    if "./" in name or ".." in name or "" in parts or "." in parts:
+                        raise RuntimeError("the task's baseline.tar has a member named " + ascii(name) + "; nothing was installed")
+                    if parts[:2] == ["v3", "build-service"] and len(parts) > 2 and not member.isfile():
+                        raise RuntimeError("the task's baseline.tar member " + name + " is not a regular file; nothing was installed")
+                    if member.isfile() and len(parts) > 2 and parts[:2] in (["v3", "build-service"], ["v3", "tests"]):
+                        kept += member.size
+                        if member.size > STAGED_FILE_MAX or kept > STAGED_TOTAL_MAX:
+                            raise RuntimeError("the task's baseline.tar has broker or test members past 16 MiB a file or "
+                                               "64 MiB in all; nothing was installed")
+                        members[name] = (member.mode & 0o755, archive.extractfile(member).read())
+        except (tarfile.TarError, EOFError) as error:
+            raise RuntimeError("the task's baseline.tar is not a plain tar (" + type(error).__name__ + ": " + str(error)[:100]
+                               + "); nothing was installed") from None
+    return members
+
+
+def base_members(members):
+    """{file name: bytes} of the top-level build-service files among read_baseline's members: the merge base."""
+    return {name[len(BASE_PREFIX):]: body for name, (_, body) in (members or {}).items()
+            if name.startswith(BASE_PREFIX) and "/" not in name[len(BASE_PREFIX):]}
+
+
+def baseline_blob(members):
+    """The staged copy's small baseline.tar: the given members, plain tar, sorted by name, never group/other-writable."""
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w") as archive:
+        for name, (mode, body) in sorted(members.items()):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(body), mode & 0o755
+            archive.addfile(info, io.BytesIO(body))
+    return output.getvalue()
+
+
+def remove_in(folder, name):
+    """Remove name and everything under it from the open folder handle, never following a link (nothing when gone)."""
+    try:
+        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(info.st_mode):
+        os.unlink(name, dir_fd=folder)
+        return
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder)
+    try:
+        for child in os.listdir(fd):
+            remove_in(fd, child)
+    finally:
+        os.close(fd)
+    os.rmdir(name, dir_fd=folder)
+
+
 MAX_REQUEST = 256 * 1024
 
 
@@ -354,9 +574,10 @@ class Helper:
             return boot_disk
         if action == "host_revert":
             target = self.load(args["request_id"])
-            if target["action"] not in ("file_write", "broker_install", "boot_launcher_update") or target["state"] != "done" \
-                    or target.get("reverted_by") or not target.get("result", {}).get("changed", True):
-                raise ValueError("only a completed, not yet reverted file_write, broker_install or boot_launcher_update can be reverted")
+            if target["action"] not in ("file_write", "broker_install", "boot_launcher_update", "supervisor_update") \
+                    or target["state"] != "done" or target.get("reverted_by") or not target.get("result", {}).get("changed", True):
+                raise ValueError("only a completed, not yet reverted file_write, broker_install, boot_launcher_update or "
+                                 "supervisor_update can be reverted")
             return target["boot_disk"]
         if action == "broker_install":
             task, tree = args["task_id"], args["tree_hash"]
@@ -405,8 +626,21 @@ class Helper:
         if action == "host_revert":
             target = self.load(args["request_id"])
             if target["action"] == "broker_install":
+                previous = target["result"]["previous_release"]
                 return ("Restore the broker release saved before request " + target["id"] + " ("
-                        + Path(target["result"]["previous_release"]).name[:12] + ") and restart the broker. The broker must be idle.")
+                        + Path(previous).name[:12] + ") and restart the broker. The broker must be idle."
+                        # 12-23, Night S: below the staged install only trees that carry it install (stage()).
+                        + ("" if self.release_marked(previous) else " That release lacks the staged install (no "
+                           "STAGED_INSTALL = 1 in its lifecycle.py): installs then run only from trees that carry the staged install."))
+            if target["action"] == "supervisor_update":
+                kept = self.state / "snapshots" / target["id"]
+                old = read_regular(kept / "host_helper.py")
+                return ("Put back the host helper saved before request " + target["id"] + " (sha256 "
+                        + (hashlib.sha256(old).hexdigest()[:16] if old is not None else "missing") + ") in place of the running "
+                        "one (sha256 " + str(target["result"].get("sha256"))[:16] + ")"
+                        + (", and the host file service it replaced" if (kept / "host_files.py").is_file() else "")
+                        + ", and restart them. If the restored helper does not answer within 30 s, the newer one is put back "
+                        "and the revert fails.")
             if target["action"] == "boot_launcher_update":
                 result = target["result"]
                 return ("Put back the boot launcher saved before request " + target["id"] + " (sha256 " + result["old_sha256"]
@@ -429,9 +663,8 @@ class Helper:
                     + (" (stale-tree override)" if args.get("allow_stale_tree") else "")
                     + ". Drains the broker once approved, waits for running jobs, stops and restarts it, then resumes. Saves the current release "
                     + current[:12] + " and restores it automatically if the health test fails."
-                    + (" Broker files sha256 " + content[:16] + ": compared with the approved files before the trial, before the install and "
-                       "after it; between those moments the server user could still change the task folder. Root also loads the folder's "
-                       "config.py and restarts the board and boot hosts on the new files before the last comparison, which cannot undo those."
+                    + (" Broker files sha256 " + content[:16] + ". Root copies the task's broker files once into a folder only "
+                       "root can write, checks the copy against these approved files, and installs only that copy."
                        if content else ""))
         if action == "supervisor_update":
             old, new = self.helper_path(), Path(self.build_config()["service_dir"]) / "host_helper.py"
@@ -442,8 +675,12 @@ class Helper:
             files_diff = "".join(difflib.unified_diff(running.read_text().splitlines(True) if running.exists() else [],
                                                       files.read_text().splitlines(True) if files.exists() else [],
                                                       str(running) + " (running)", str(files) + " (installed broker release)"))
+            digests = content or self.helper_release()
             return ("Replace the host helper (and the host file service) with the installed broker release's copies and "
-                    "restart them; the previous helper is restored if it does not answer.\n\n"
+                    "restart them; the previous helper is restored if it does not answer. Installs only host_helper.py sha256 "
+                    + str(digests["host_helper.py"])[:16] + " and host_files.py "
+                    + ("sha256 " + digests["host_files.py"][:16] if digests["host_files.py"] else "(none)")
+                    + "; other bytes are refused. host_revert puts the previous helper back.\n\n"
                     + (diff[:20000] or "No change: the helper is already current.")
                     + ("\n\n" + files_diff[:20000] if files_diff else ""))
         if action in GRANTS:
@@ -512,6 +749,8 @@ class Helper:
             return self.boot_launcher_update(request_id)
         if action == "host_revert" and self.load(args["request_id"])["action"] == "boot_launcher_update":
             return self.boot_launcher_revert(self.load(args["request_id"]), request_id)
+        if action == "host_revert" and self.load(args["request_id"])["action"] == "supervisor_update":
+            return self.revert_helper(self.load(args["request_id"]), request_id)
         if action == "host_revert" and self.load(args["request_id"])["action"] == "broker_install":
             target = self.load(args["request_id"])
             self.require_idle()
@@ -524,7 +763,11 @@ class Helper:
         if action == "broker_install":
             return self.install_broker(args, request_id, run)
         if action == "supervisor_update":
-            return self.update_helper(request_id)
+            expected = self.load(request_id).get("helper_files")
+            if not isinstance(expected, dict):
+                raise RuntimeError("this helper update request has no approved digests (made before 12-23); nothing was "
+                                   "changed, request the update again")
+            return self.update_helper(request_id, expected)
         if action in GRANTS:
             seconds = args.get("seconds", self.profile["grant_default_seconds"])
             with self.grants_lock:
@@ -878,37 +1121,60 @@ class Helper:
 
     # Install supervisor ------------------------------------------------------------------
     def build_config(self):
-        return json.loads(Path(self.profile["build_config"]).read_text())
+        return json.loads(read_present(Path(self.profile["build_config"])))
 
     def tree_root(self, tree):
         return Path(self.build_config()["state_root"]) / "coordination/trees" / tree
 
+    def service_uid(self):
+        """uid of the broker's service account (build config service_account, webagent-build by default as config.load
+        reads it): task trees and their files belong to it."""
+        account = self.build_config().get("service_account", "webagent-build")
+        try:
+            return pwd.getpwnam(account).pw_uid
+        except KeyError:
+            raise RuntimeError("the broker's service account " + str(account) + " is unknown; nothing was installed") from None
+
     def tree_content(self, tree, with_files=False):
         """SHA-256 over the tree's broker files (relative path and bytes, in order): what the approver approves, what
-        a repeat matches, and what an approved install checks again before it trials and installs (12-23). A missing
-        folder or a symbolic link anywhere in it is refused, so nothing outside the folder is digested or installed."""
+        a repeat matches, and what stage() checks its copy against (12-23). Read by read_tree, as stage() reads it."""
+        digest, files, _ = self.read_tree(tree)
+        return (digest, files) if with_files else digest
+
+    def read_tree(self, tree):
+        """(digest, {path: sha256}, [(path parts, bytes)]) of the tree's v3/build-service in one pass through folder handles
+        (walk_files): a missing folder, a link, fifo, socket or device anywhere in it, a file with a second link, of
+        another account than the broker's or past the size bounds is refused, so nothing outside the folder is digested,
+        copied or installed. Sorted by path parts as before, so the digest of a request made earlier is unchanged."""
         root = self.tree_root(tree) / "v3/build-service"
-        if root.is_symlink() or not root.is_dir():
-            raise RuntimeError("the task tree folder " + str(root) + " is missing; nothing was installed, request the install again")
-        found = list(root.rglob("*"))
-        if links := [str(p.relative_to(root)) for p in found if p.is_symlink()]:
-            raise RuntimeError("the task tree has symbolic links (" + ", ".join(links[:3]) + "); nothing was installed")
+        owner = self.service_uid()
+        try:
+            folder, _ = open_folder(root)
+        except FileNotFoundError:
+            raise RuntimeError("the task tree folder " + str(root) + " is missing; nothing was installed, request the install again") from None
+        except (OSError, ValueError) as error:
+            raise RuntimeError("the task tree folder " + str(root) + " is a link or cannot be opened (" + str(error)[:200]
+                               + "); nothing was installed") from None
+        try:
+            found = walk_files(folder, owner)
+        finally:
+            os.close(folder)
         digest, files = hashlib.sha256(), {}
         # Every file counts, __pycache__ too: Python loads a matching .pyc even under -B (review 12-23), so bytecode
         # planted after approval must change the digest.
-        for path in sorted(p for p in found if p.is_file()):
-            body = path.read_bytes()
-            digest.update(str(path.relative_to(root)).encode() + b"\0" + body + b"\0")
-            files[str(path.relative_to(root))] = hashlib.sha256(body).hexdigest()
-        return (digest.hexdigest(), files) if with_files else digest.hexdigest()
+        for parts, body in found:
+            name = "/".join(parts)
+            digest.update(name.encode() + b"\0" + body + b"\0")
+            files[name] = hashlib.sha256(body).hexdigest()
+        return digest.hexdigest(), files, found
 
-    def unchecked_install(self, tree):
+    def unchecked_install(self, tree, staged=None):
         """Warning only (12-23, step 2 of the install gate): why this install has no passed check on exactly its bytes, else
         None. Reads the receipt lifecycle.front_check keeps (install_root/front-checks/<tree>.json: "passed", and
         "code_sha256" = code_digest + ":" + tests digest) and compares its code part, as lifecycle.front_checked does, with
         lifecycle.code_digest of the bytes the install copies: install_root/merged/<tree> when the receipt names merged
-        holders (a stacked install), else the tree's build-service folder. Called after the trial, which writes both.
-        Never raises, never refuses."""
+        holders (a stacked install), else the staged copy's build-service folder (staged; without it the tree's), read with
+        walk_files. Called after the trial, which writes both. Never raises, never refuses."""
         try:
             install_root = Path(self.build_config()["install_root"])
             path = install_root / "front-checks" / (tree + ".json")
@@ -918,13 +1184,27 @@ class Helper:
             front = json.loads(path.read_text())
             if not front.get("passed"):
                 return "the front check of tree " + tree[:12] + " did not pass"
-            code = install_root / "merged" / tree if front.get("merged") else self.tree_root(tree) / "v3/build-service"
+            code = (install_root / "merged" / tree if front.get("merged")
+                    else Path(staged) if staged else self.tree_root(tree) / "v3/build-service")
             if front.get("merged") and not code.is_dir():
                 return "the front check of tree " + tree[:12] + " was stacked but there is no merged copy to compare"
-            digest = hashlib.sha256()  # as lifecycle.code_digest: top-level files, name and bytes
-            for item in sorted(code.iterdir()):
-                if item.is_file() and not item.is_symlink():
-                    digest.update(item.name.encode() + b"\0" + item.read_bytes() + b"\0")
+            folder, _ = open_folder(code)
+            try:
+                found = walk_files(folder, recursive=False)
+            except RuntimeError as error:
+                if "symbolic link" in str(error):
+                    return ("the folder being installed for tree " + tree[:12] + " holds a symbolic link: these bytes have "
+                            "no passed check (the staged install refuses links)")
+                raise
+            finally:
+                os.close(folder)
+            # As lifecycle.code_digest (top-level files, name and bytes), without bytecode: the staged copy holds none,
+            # so a .pyc in the tree would otherwise warn "other bytes" for a copy that never carried it.
+            digest = hashlib.sha256()
+            for parts, body in found:
+                if bytecode(parts):
+                    continue
+                digest.update(parts[0].encode() + b"\0" + body + b"\0")
             if str(front.get("code_sha256", "")).split(":")[0] != digest.hexdigest():
                 return ("the front check of tree " + tree[:12] + " ran on other bytes than the "
                         + ("stacked " if front.get("merged") else "") + "ones being installed")
@@ -932,42 +1212,218 @@ class Helper:
         except Exception as error:  # noqa: BLE001 - a warning must never stop an install
             return "the front check of tree " + tree[:12] + " could not be read (" + type(error).__name__ + ")"
 
-    def approved_content(self, args, request_id):
-        """Refuse an approved broker_install whose task folder no longer holds the bytes the approver saw (12-23:
-        the folder stays writable by the broker's owner after approval). The files are compared with the approved ones
-        before the trial, before the install and after it (check_installed); between those moments the server user could
-        still change the task folder. Root also loads the folder's config.py and restarts the board and boot hosts on the
-        new files before the last comparison, which cannot undo those. A request without per-file and merge-base digests is refused here, before anything
-        is drained or stopped."""
+    def approved_record(self, request_id):
+        """The approved broker_install request. One without per-file, merge-base or content digests (made before 12-23)
+        is refused first, before anything is staged, tried, held or stopped: request the install again."""
         record = self.load(request_id)
-        approved = record.get("content")
         if not isinstance(record.get("files"), dict) or not isinstance(record.get("base_files"), dict):
             raise RuntimeError("this install request has no approved per-file or merge-base digests (made before 12-23); nothing was "
                                "installed, request the install again")
-        if not approved:
+        if not record.get("content"):
             raise RuntimeError("this install request has no approved content digest (made before 12-23); nothing was "
                                "installed, request the install again")
-        if self.tree_content(args["tree_hash"]) != approved:
-            raise RuntimeError("the task's broker files changed after approval (tree " + args["tree_hash"][:12]
-                               + "); nothing was installed, request the install again")
+        return record
+
+    # Owner (uid, gid) of the staged copy: root. Tests, which cannot give files to root, set their own.
+    ROOT = (0, 0)
+
+    def staged_dir(self, request_id):
+        """install_root/staged/<request id>: the root-only copy one broker_install runs from (12-23, Night S). Only a plain
+        request id (32 lowercase hex characters, as request() makes them) names one."""
+        if not isinstance(request_id, str) or len(request_id) != 32 or any(c not in "0123456789abcdef" for c in request_id):
+            raise ValueError("invalid request id for a staged copy")
+        return Path(self.build_config()["install_root"]) / "staged" / request_id
+
+    def root_folder(self, parent, name):
+        """The handle of folder name in the parent handle, made root:root 0755 when missing; an existing one must be
+        root-owned and not group- or other-writable, and never a link. The caller closes it."""
+        try:
+            os.mkdir(name, 0o700, dir_fd=parent)
+            made = True
+        except FileExistsError:
+            made = False
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+        try:
+            info = os.fstat(fd)
+            if made:
+                os.fchown(fd, *self.ROOT)
+                os.fchmod(fd, 0o755)
+            elif info.st_uid != self.ROOT[0] or info.st_mode & 0o022:
+                raise PermissionError("the folder " + name + " is not root-only (" + owner_text(info) + ", mode "
+                                      + format(stat.S_IMODE(info.st_mode), "04o") + "); nothing was installed")
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def staged_root(self):
+        """The handle of install_root/staged, made when missing; install_root and it must be root-only."""
+        install_root = Path(self.build_config()["install_root"])
+        top, _ = open_folder(install_root)
+        try:
+            info = os.fstat(top)
+            if info.st_uid != self.ROOT[0] or info.st_mode & 0o022:
+                raise PermissionError(str(install_root) + " is not root-only; nothing was installed")
+            return self.root_folder(top, "staged")
+        finally:
+            os.close(top)
+
+    def stage(self, record):
+        """Root copies the task's broker files once into a folder only root can write, checks the copy against these
+        approved files, and installs only that copy (12-23, Night S, release B1). It removes the request's leftover copy,
+        then reads the tree's v3/build-service once (read_tree): its digest and per-file map must equal the request's.
+        baseline.tar is read the same way (read_baseline); its top-level build-service members must equal the request's
+        base_files, names and bytes (a missing member is not an empty one). The copy, install_root/staged/<request
+        id>/<tree>/, root:root with folders 0755 and files 0644, holds v3/build-service without __pycache__ or .pyc
+        (digested, never copied, so never run) and a small baseline.tar of the baseline's top-level build-service and its
+        tests members, which the front check uses to choose tests. The install runs the running release's lifecycle.py
+        when that release carries the staged install (STAGED_INSTALL = 1 and an installer that takes `staged`), else the
+        copy's own when the copy carries it (approved bytes only root can write: how a release reverted below the staged
+        install installs it again). A copy without the staged install is refused, whatever the running release has. All of
+        it comes before any trial, hold, drain or stop. Returns (the staged folder, the lifecycle.py to run)."""
+        tree, request_id = record["args"]["tree_hash"], record["id"]
+        if not isinstance(tree, str) or len(tree) != 64 or any(c not in "0123456789abcdef" for c in tree):
+            raise ValueError("broker_install needs the exact 64-character tree hash")
+        staged, service_dir = self.staged_dir(request_id), self.build_config()["service_dir"]
+        running = self.release_ready(service_dir)
+        parent, folders = self.staged_root(), {}
+        try:
+            remove_in(parent, request_id)
+            content, files, found = self.read_tree(tree)
+            if content != record["content"] or files != record["files"]:
+                raise RuntimeError("the task's broker files changed after approval (tree " + tree[:12]
+                                   + "); nothing was installed, request the install again")
+            members = read_baseline(self.tree_root(tree), self.service_uid()) or {}
+            base = {name: hashlib.sha256(body).hexdigest() for name, body in base_members(members).items()}
+            if base != record["base_files"]:
+                differ = sorted(n for n in set(base) | set(record["base_files"]) if base.get(n) != record["base_files"].get(n))
+                raise RuntimeError("the task's merge base (baseline.tar: " + ", ".join(differ[:5]) + ") differs from the one "
+                                   "recorded for this request (changed, or the request moved to another tree folder before "
+                                   "12-23); nothing was installed, request the install again")
+            code = dict(found)
+            # The copy must carry the staged install itself, whatever the running release has (design B1.3): installing
+            # one without it would put back a lifecycle.py without the merge-base and root path rules and leave the next
+            # install to the fallback below. Going back below it deliberately is a host_revert the user approves.
+            if not staged_ready(code.get(("lifecycle.py",)), code.get(("install.py",))):
+                raise RuntimeError("this task's broker files do not carry the staged install (lifecycle.py with STAGED_INSTALL "
+                                   "= 1 and an installer that takes staged); nothing was installed. Rebase the task onto "
+                                   "current source, or go back deliberately: host_revert the last broker_install, or request "
+                                   "a supervisor_update, which puts back the running release's own helper")
+            try:
+                top = self.root_folder(parent, request_id)
+                try:
+                    folders[()] = self.root_folder(top, tree)
+                finally:
+                    os.close(top)
+                def at(parts):
+                    if parts not in folders:
+                        folders[parts] = self.root_folder(at(parts[:-1]), parts[-1])
+                    return folders[parts]
+                at(("v3", "build-service"))
+                for parts, body in found:
+                    if not bytecode(parts):
+                        write_in(at(("v3", "build-service") + parts[:-1]), parts[-1], body, 0o644, *self.ROOT)
+                kept = {name: value for name, value in members.items()
+                        if not name.startswith(BASE_PREFIX) or "/" not in name[len(BASE_PREFIX):]}
+                write_in(folders[()], "baseline.tar", baseline_blob(kept), 0o644, *self.ROOT)
+            except BaseException:
+                remove_in(parent, request_id)
+                raise
+        finally:
+            for fd in folders.values():
+                os.close(fd)
+            os.close(parent)
+        lifecycle = self.release_dir(service_dir) / "lifecycle.py" if running else staged / tree / "v3/build-service/lifecycle.py"
+        self.log({"event": "broker_install_staged", "id": request_id, "lifecycle": str(lifecycle)})
+        return staged, lifecycle
+
+    def recheck(self, record, staged):
+        """Right before the stop (12-23, Night S, S2-9): the task tree still holds the approved bytes, since a session that
+        changed it after approval would release other bytes than were installed, and the staged copy holds exactly the
+        approved files without bytecode. Refused before anything stops: request the install again."""
+        tree = record["args"]["tree_hash"]
+        content, files, _ = self.read_tree(tree)
+        if content != record["content"] or files != record["files"]:
+            raise RuntimeError("the task's broker files changed after approval (tree " + tree[:12] + "): its release would "
+                               "publish other bytes than were installed; nothing was installed, request the install again")
+        try:
+            folder, _ = open_folder(Path(staged) / tree / "v3/build-service")
+            try:
+                copied = {"/".join(parts): hashlib.sha256(body).hexdigest() for parts, body in walk_files(folder, self.ROOT[0])}
+            finally:
+                os.close(folder)
+        except (OSError, ValueError, RuntimeError) as error:
+            raise RuntimeError("the staged copy of tree " + tree[:12] + " cannot be read (" + str(error)[:200]
+                               + "); nothing was installed, request the install again") from None
+        if copied != {name: sha for name, sha in record["files"].items() if not bytecode(tuple(name.split("/")))}:
+            raise RuntimeError("the staged copy of tree " + tree[:12] + " differs from the approved files; nothing was "
+                               "installed, request the install again")
+
+    def clean_staged(self):
+        """Remove every staged copy while no install runs: install.lock taken without waiting, at helper start and after
+        each supervised request ends. Never by request state alone (a running install reads its copy). Best effort."""
+        import fcntl
+        try:
+            with (self.state / "install.lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return None
+                try:
+                    folder, _ = open_folder(Path(self.build_config()["install_root"]) / "staged")
+                except FileNotFoundError:
+                    return []
+                try:
+                    names = sorted(os.listdir(folder))
+                    for name in names:
+                        remove_in(folder, name)
+                finally:
+                    os.close(folder)
+        except Exception as error:  # noqa: BLE001 - the next start or install tries again
+            self.log({"event": "staged_clean_failed", "error": type(error).__name__ + ": " + str(error)[-300:]})
+            return None
+        if names:
+            self.log({"event": "staged_removed", "names": names[:50]})
+        return names
 
     def release_dir(self, service_dir):
         return Path(service_dir)
+
+    def release_file(self, folder, name):
+        """A release folder's file (bytes, at most 16 MiB), read without following a link; None when missing, a link or
+        unreadable."""
+        try:
+            return read_regular(self.release_dir(folder) / name) if folder else None
+        except (OSError, ValueError):
+            return None
+
+    def release_marked(self, folder):
+        """Whether the release folder's lifecycle.py carries the staged install marker (STAGED_INSTALL = 1)."""
+        return bool(STAGED_MARKER.search(self.release_file(folder, "lifecycle.py") or b""))
+
+    def release_ready(self, folder):
+        """Whether the release installs from a staged copy: its lifecycle.py carries the marker and its installer
+        (install.py, else bootstrap.py, as lifecycle.installation_entry picks it) takes `staged`."""
+        installer = self.release_file(folder, "install.py")
+        return staged_ready(self.release_file(folder, "lifecycle.py"),
+                            installer if installer is not None else self.release_file(folder, "bootstrap.py"))
 
     def installed_manifest(self, folder):
         """installed.json of a release folder: the names (and sha256) of the files install.py published there."""
         return json.loads((Path(folder) / "installed.json").read_text())
 
-    def check_installed(self, record, previous):
+    def check_installed(self, record, previous, staged=None):
         """After lifecycle.py install, before the new broker starts: the new release folder may hold only the files
         install.py's manifest names (plus installed.json), and each, hashed here from disk, must be the approved bytes or
-        the running release's own (stacking merges the running holder's files in). __pycache__ is removed first (the
-        broker writes it again; a planted .pyc would run even under -B). This closes the seconds between
-        approved_content and install.py's copy (12-23)."""
+        the helper's own merge of the staged copy's file, the staged baseline's file and the running release's file
+        (stacked_merge, whose base must pass release A's rule A3). The running release's bytes alone no longer pass
+        (12-23, Night S: nothing legitimate needed it). __pycache__ is removed first (the broker writes it again; a
+        planted .pyc would run even under -B). staged defaults to the request's staged folder."""
         approved = record.get("files")
         if not isinstance(approved, dict) or not isinstance(record.get("base_files"), dict):
             raise RuntimeError("this install request has no approved per-file or merge-base digests (made before 12-23); nothing was "
                                "kept, request the install again")
+        staged = staged or self.staged_dir(record["id"])
         def published(folder):
             """{tree file name: sha256 of the installed file on disk} for every file the folder's manifest names."""
             folder = self.release_dir(folder)
@@ -976,15 +1432,16 @@ class Helper:
             names.update({name: name for name in manifest.get("modules") or {}})
             found = {}
             for installed, source in names.items():
-                path = folder / installed
-                if path.is_symlink() or not path.is_file():
+                if not installed or "/" in installed or ".." in installed:
+                    raise RuntimeError("the installed release's manifest names a file outside its folder (" + ascii(installed)[:80] + ")")
+                try:
+                    body = read_regular(folder / installed)
+                except (OSError, ValueError):
+                    body = None
+                if body is None:
                     raise RuntimeError("the installed release lacks " + installed)
-                found[source] = hashlib.sha256(path.read_bytes()).hexdigest()
+                found[source] = hashlib.sha256(body).hexdigest()
             return found, set(names)
-        try:
-            running, _ = published(previous)
-        except (OSError, ValueError, AttributeError, RuntimeError):
-            running = {}
         folder = self.release_dir(self.build_config()["service_dir"])
         cache = folder / "__pycache__"
         if cache.is_symlink():
@@ -993,56 +1450,112 @@ class Helper:
             shutil.rmtree(cache)
         new, listed = published(self.build_config()["service_dir"])
         extra = sorted(p.name for p in folder.iterdir() if p.name not in listed | {"installed.json"})
-        bad = extra + sorted(name for name, sha in new.items() if sha not in (approved.get(name), running.get(name))
-                             and sha != self.stacked_merge(record, name, previous))
+        bad = extra + sorted(name for name, sha in new.items() if sha != approved.get(name)
+                             and sha != self.stacked_merge(record, name, previous, staged))
         if bad:
             raise RuntimeError("the installed files differ from the approved bytes (" + ", ".join(bad[:5])
                                + "); restored release " + Path(previous).name[:12] + ", request the install again")
 
     def baseline_files(self, tree):
-        """sha256 of each top-level build-service file in the task's baseline.tar: the merge base stacking uses."""
-        import tarfile
-        found = {}
-        if not (self.tree_root(tree) / "baseline.tar").is_file():
-            return found  # no merge base: a stacked file then has to match base b"" (as merge_holders reads it)
-        with tarfile.open(self.tree_root(tree) / "baseline.tar") as archive:
-            for member in archive.getmembers():
-                name = member.name[len("v3/build-service/"):]
-                if member.isfile() and member.name.startswith("v3/build-service/") and name and "/" not in name:
-                    found[name] = hashlib.sha256(archive.extractfile(member).read()).hexdigest()
-        return found
+        """sha256 of each top-level build-service file in the task's baseline.tar: the merge base stacking uses. Read with
+        read_baseline, as stage() reads it; {} without a baseline.tar (a stacked file's base is then b"", as
+        merge_holders reads it)."""
+        members = read_baseline(self.tree_root(tree), self.service_uid())
+        return {name: hashlib.sha256(body).hexdigest() for name, body in base_members(members).items()}
 
-    def stacked_merge(self, record, name, previous):
+    def stacked_merge(self, record, name, previous, staged):
         """The sha256 lifecycle.merge_holders produces for a file both this tree and the running holder changed:
-        `git merge-file` of ours (the tree file, only while it still has the approved bytes), base (the baseline's file,
-        only while it has the bytes recorded at request time) and theirs (the running release's root-owned file).
-        None when any side is not what was approved or the merge does not apply cleanly (12-23)."""
-        import tarfile, tempfile
+        `git merge-file` (merge_file) of ours (the staged copy's file, only while it has the approved bytes), base (the
+        staged baseline's file, only while it has the bytes recorded at request time; none is b"", as merge_holders
+        reads it) and theirs (the running release's root-owned file). The base must pass release A's rule A3
+        (base_live). None when any side is not what was approved, the base fails that rule or the merge does not apply
+        cleanly (12-23)."""
         approved, bases = record.get("files") or {}, record.get("base_files")
         if name not in approved or not isinstance(bases, dict):
             return None
-        root = self.tree_root(record["args"]["tree_hash"])
+        code = Path(staged) / record["args"]["tree_hash"]
         try:
-            ours = (root / "v3/build-service" / name).read_bytes()
-            with tarfile.open(root / "baseline.tar") as archive:
-                try:
-                    base = archive.extractfile("v3/build-service/" + name).read()
-                except KeyError:
-                    base = b""
-            theirs = (self.release_dir(previous) / ("bootstrap.py" if name == "install.py" else name)).read_bytes()
-        except (OSError, tarfile.TarError, AttributeError):
+            ours = read_regular(code / "v3/build-service" / name)
+            base = base_members(read_baseline(code, self.ROOT[0])).get(name)
+        except (OSError, ValueError, RuntimeError):
             return None
-        if hashlib.sha256(ours).hexdigest() != approved[name] or hashlib.sha256(base).hexdigest() != bases.get(name, hashlib.sha256(b"").hexdigest()):
+        theirs = self.release_file(previous, "bootstrap.py" if name == "install.py" else name)
+        if ours is None or theirs is None or hashlib.sha256(ours).hexdigest() != approved[name] \
+                or (None if base is None else hashlib.sha256(base).hexdigest()) != bases.get(name):
             return None
-        with tempfile.TemporaryDirectory() as scratch:
-            paths = [Path(scratch, n) for n in ("ours", "base", "theirs")]
-            for path, body in zip(paths, (ours, base, theirs)):
-                path.write_bytes(body)
-            # Root runs git: absolute path, no inherited PATH or git config (merge drivers, attributes).
-            out = subprocess.run(["/usr/bin/git", "merge-file", "-p", *map(str, paths)], capture_output=True, timeout=60,
-                                 cwd=scratch, env={"PATH": "/usr/bin:/bin", "HOME": scratch, "GIT_CONFIG_NOSYSTEM": "1",
-                                                   "GIT_CONFIG_GLOBAL": "/dev/null"})
-        return hashlib.sha256(out.stdout).hexdigest() if out.returncode == 0 else None
+        if not self.base_live(name, base, theirs, previous):
+            return None
+        merged = self.merge_file(ours, b"" if base is None else base, theirs)
+        return hashlib.sha256(merged).hexdigest() if merged is not None else None
+
+    def ancestry(self, previous):
+        """The running release folder, then each release it went over by install-lineage.json's `previous` chain (root's,
+        under install_root; folders install_root/releases/<name>), each once: where rule A3 looks for a base's file."""
+        install_root = self.build_config().get("install_root")
+        folders, name, seen = [previous], Path(previous).name, {Path(previous).name}
+        try:
+            raw = read_regular(Path(install_root) / "install-lineage.json", LINEAGE_MAX) if install_root else None
+            entries = json.loads(raw) if raw else []
+        except (OSError, ValueError):
+            entries = []
+        releases = {e["release"]: e for e in entries if isinstance(e, dict) and isinstance(e.get("release"), str)} \
+            if isinstance(entries, list) else {}
+        while isinstance(releases.get(name), dict):
+            name = releases[name].get("previous")
+            # The same name rule as lifecycle.ancestry (release A), so both walk the same releases (12-23, Night R).
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", name) or name in seen:
+                break
+            seen.add(name)
+            folders.append(str(Path(install_root) / "releases" / name))
+        return folders
+
+    def base_live(self, name, base, running, previous):
+        """Release A's rule A3 (NS-1): a stacked file's merge base passes only when, for some release P in the running
+        release's ancestry, `git merge-file` of ours = base, base = P's file and theirs = the running file gives exactly
+        the running file without conflict: the base's own changes are live already. That accepts an untouched file and a
+        tree cut after an out-of-order commit of a stacked install; it refuses a crafted base (lines no release had) and a
+        fix committed but never installed. "ours == base" is never exempt: that is the crafted-base drop. A base without
+        the file (base None) matches only a release without it; a release folder that is gone proves nothing and is
+        skipped, and so is one whose file is there but not one plain file (a link). Both as release A's
+        lifecycle.base_refusals decides, so a merge lifecycle makes is never refused here."""
+        installed = "bootstrap.py" if name == "install.py" else name
+        for folder in self.ancestry(previous):
+            try:
+                top, _ = open_folder(self.release_dir(folder))
+            except (OSError, ValueError):
+                continue
+            try:
+                os.stat(installed, dir_fd=top, follow_symlinks=False)
+                there = True
+            except FileNotFoundError:
+                there = False
+            except OSError:
+                continue
+            finally:
+                os.close(top)
+            earlier = self.release_file(folder, installed) if there else None
+            if there and earlier is None:
+                continue
+            if (earlier is None) == (base is None) and (base is None or self.merge_file(base, earlier, running) == running):
+                return True
+        return False
+
+    def merge_file(self, ours, base, theirs):
+        """`git merge-file -p ours base theirs` as root runs it, the same way release A's staged stacking does, so both
+        give the same bytes: /usr/bin/git, a fixed environment with no inherited GIT_*, from a scratch folder only root
+        can enter (in the helper's state folder). The merged bytes, or None on a conflict or error."""
+        try:
+            with tempfile.TemporaryDirectory(dir=self.state) as scratch:
+                paths = [Path(scratch, n) for n in ("ours", "base", "theirs")]
+                for path, body in zip(paths, (ours, base, theirs)):
+                    path.write_bytes(body)
+                # The same argv, names and environment as lifecycle.merge_file (release A), so both give the same bytes.
+                out = subprocess.run(["/usr/bin/git", "merge-file", "-p", "ours", "base", "theirs"], capture_output=True, timeout=60,
+                                     cwd=scratch, env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "GIT_CONFIG_NOSYSTEM": "1",
+                                                       "GIT_CONFIG_GLOBAL": "/dev/null", "LC_ALL": "C"})
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return out.stdout if out.returncode == 0 else None
 
     def helper_path(self):
         return Path(self.profile["helper_dir"]) / "host_helper.py"
@@ -1168,12 +1681,12 @@ class Helper:
         """Put back the saved build config and unit, then restart the broker on that release."""
         meta = json.loads((folder / "broker.json").read_text())
         # lifecycle.py writes the config 0644; the broker and buildctl read it as non-root users.
-        self.write(Path(meta["config"]), (folder / "build-service.json").read_bytes(), 0o644)
-        self.write(Path(meta["unit"]), (folder / "unit").read_bytes(), 0o644)
-        pin = folder / "boot-pin.conf"
-        repinned = meta.get("boot_pin") and pin.is_file() and Path(meta["boot_pin"]).read_bytes() != pin.read_bytes()
+        self.write(Path(meta["config"]), read_present(folder / "build-service.json"), 0o644)
+        self.write(Path(meta["unit"]), read_present(folder / "unit"), 0o644)
+        pin = read_regular(folder / "boot-pin.conf")
+        repinned = meta.get("boot_pin") and pin is not None and read_regular(Path(meta["boot_pin"])) != pin
         if repinned:
-            self.write(Path(meta["boot_pin"]), pin.read_bytes(), 0o644)
+            self.write(Path(meta["boot_pin"]), pin, 0o644)
         self.runner(["systemctl", "daemon-reload"], check=True, timeout=60)
         self.runner(["systemctl", "restart", meta["unit_name"]], check=True, timeout=120)
         if repinned:
@@ -1192,20 +1705,15 @@ class Helper:
         if result.returncode:
             raise RuntimeError("maintenance " + action + " failed: " + (result.stderr or result.stdout)[-300:])
 
-    def install_trial(self, args, request_id):
-        """Try the new broker before anything stops or drains (lifecycle.py trial): stages its changed files touch run
-        with its own code beside the running broker, which keeps building. A failure refuses the install with the
-        failure in its error; lifecycle.py leaves the board note. A running lifecycle.py without the trial skips it
-        (lifecycle.py install of the new release then runs it itself)."""
-        lifecycle = Path(self.build_config()["service_dir"]) / "lifecycle.py"
-        try:
-            known = "\ndef trial(" in lifecycle.read_text()
-        except OSError:
-            known = False
-        if not known:
-            return {"skipped": "the running lifecycle.py has no trial"}
+    def install_trial(self, args, request_id, lifecycle, staged):
+        """Try the new broker before anything stops or drains (lifecycle.py trial --staged): stages its changed files touch
+        run with the staged copy's code beside the running broker, which keeps building. A failure refuses the install with
+        the failure in its error; lifecycle.py leaves the board note. lifecycle is the lifecycle.py stage() chose, which
+        carries the staged install and so the trial (12-23, Night S: no release without it is run any more); staged is
+        the request's staged folder."""
         safety = (self.build_config().get("scheduler") or {}).get("install_safety") or {}
-        command = ["python3", "-B", str(lifecycle), "trial", "--config", self.profile["build_config"], "--install-tree", args["tree_hash"]]
+        command = ["python3", "-B", str(lifecycle), "trial", "--config", self.profile["build_config"], "--install-tree", args["tree_hash"],
+                   "--staged", str(staged)]
         result = self.runner(command + (["--allow-stale-tree"] if args.get("allow_stale_tree") else []), capture_output=True, text=True,
                              timeout=int(safety.get("trial_timeout_seconds", 600)) + 900
                              # The front check (broker tests on the install bytes) runs inside the trial; it may run
@@ -1226,11 +1734,13 @@ class Helper:
             return {"output": result.stdout.strip()[-300:]}
 
     def install_broker(self, args, request_id, run):
-        """Try the new broker first, then drain only once approved, so the broker keeps building while the request
-        waits for a decision and while the trial runs."""
-        self.approved_content(args, request_id)
-        trial = self.install_trial(args, request_id)
-        unchecked = self.unchecked_install(args["tree_hash"])
+        """Root copies the task's broker files once into a folder only root can write, checks the copy against these
+        approved files, and installs only that copy (stage, 12-23, Night S). Then it tries the new broker from that copy,
+        and drains only once approved, so the broker keeps building while the request waits for a decision and while the
+        trial runs. A refusal after a passed trial also takes the tree out of lifecycle's install queue (leave_queue)."""
+        staged, lifecycle = self.stage(self.approved_record(request_id))
+        trial = self.install_trial(args, request_id, lifecycle, staged)
+        unchecked = self.unchecked_install(args["tree_hash"], staged / args["tree_hash"] / "v3/build-service")
         if unchecked:
             self.log({"event": "broker_install_unchecked", "id": request_id, "warning": unchecked})
         # Wait for a gap without draining, so queued releases keep starting meanwhile (12-20 DRAIN IDLE: a drain that
@@ -1244,18 +1754,23 @@ class Helper:
             self.log({"event": "broker_install_hold_unavailable", "id": request_id, "error": str(error)[-200:]})
         try:
             gap = self.wait_for_gap(request_id, args["task_id"])
-        except BaseException:
+        except BaseException as error:
+            self.leave_queue(args, request_id, lifecycle, error)
             try:
                 self.resume_when_answering(args["task_id"])
             except Exception:  # noqa: BLE001 - the wait's own error is the one to report
                 pass
             raise
-        self.maintenance("drain", args["task_id"])
+        try:
+            self.maintenance("drain", args["task_id"])
+        except BaseException as error:
+            self.leave_queue(args, request_id, lifecycle, error)
+            raise
         failure = None
         try:
             drain = self.wait_for_running_jobs(request_id)
             drain["gap"] = gap
-            result = self.install_drained(args, request_id, run)
+            result = self.install_drained(args, request_id, run, staged, lifecycle)
             result["drain"] = drain
             result["trial"] = trial
             if unchecked:
@@ -1268,6 +1783,7 @@ class Helper:
             return result
         except BaseException as error:
             failure = error
+            self.leave_queue(args, request_id, lifecycle, error)
             raise
         finally:
             # The installed (or restored) broker reads the same maintenance file; resume it either way.
@@ -1280,6 +1796,20 @@ class Helper:
                 # was reported as "maintenance resume failed: Connection refused").
                 raise RuntimeError(str(failure)[-600:] + "; then the resume failed too, so the broker may still be drained"
                                    " (buildctl maintenance resume --task-id " + args["task_id"] + "): " + str(error)[-200:]) from failure
+
+    def leave_queue(self, args, request_id, lifecycle, error):
+        """After a passed trial the tree holds its place in lifecycle's install queue; a refusal takes it out again
+        (lifecycle.py leave-queue, release A), so the next install does not wait behind it. Best effort: logged, never
+        raises, never hides the refusal's own error (12-23, Night S)."""
+        command = ["python3", "-B", str(lifecycle), "leave-queue", "--config", self.profile["build_config"],
+                   "--install-tree", args["tree_hash"]]
+        try:
+            result = self.runner(command, capture_output=True, text=True, timeout=60)
+            self.log({"event": "broker_install_left_queue", "id": request_id, "returncode": result.returncode,
+                      "output": ((result.stdout or "") + (result.stderr or "")).strip()[-200:], "refused": str(error)[-200:]})
+        except Exception as problem:  # noqa: BLE001 - the refusal is the error to report
+            self.log({"event": "broker_install_left_queue", "id": request_id, "error": type(problem).__name__ + ": "
+                      + str(problem)[-200:], "refused": str(error)[-200:]})
 
     def running_checks(self):
         """Running checks. A broker restart would stop them (the restarted broker queues them again from the
@@ -1414,29 +1944,35 @@ class Helper:
                     raise
                 time.sleep(2)
 
-    def install_drained(self, args, request_id, run):
+    def install_drained(self, args, request_id, run, staged, lifecycle):
+        """Snapshot the running release, check the tree and the staged copy again (recheck), stop the broker, install
+        the staged copy (lifecycle.py install --staged, the lifecycle.py stage() chose), check the installed files
+        (check_installed) and start the new broker; any refusal after the stop restores the snapshot."""
         config_path, unit_name = Path(self.profile["build_config"]), self.broker_unit()
         unit = Path(self.profile["unit_dir"]) / unit_name
         previous = self.build_config()["service_dir"]
         # Last-known-good: the config and unit that point at the running release.
         folder = self.state / "snapshots" / request_id
         folder.mkdir(parents=True, mode=0o700)
-        shutil.copyfile(config_path, folder / "build-service.json")
-        shutil.copyfile(unit, folder / "unit")
+        # Read without following a link (12-23 audit of helper-leak-fixes: these reads went by path).
+        (folder / "build-service.json").write_bytes(read_present(config_path))
+        (folder / "unit").write_bytes(read_present(unit))
         # The boot host's release pin too: lifecycle.py install repoints it, and a refused install must put it back
         # (12-21: dc5ec0ff's refused install left webagent-boot pinned to the refused release folder).
         boot_unit = "webagent-boot-" + self.build_config()["instance"] + ".service"
         boot_pin = Path(self.profile["unit_dir"]) / (boot_unit + ".d") / "50-reviewed-broker-release.conf"
-        if boot_pin.is_file() and not boot_pin.is_symlink():
-            shutil.copyfile(boot_pin, folder / "boot-pin.conf")
+        pin = read_regular(boot_pin) if not boot_pin.is_symlink() else None
+        if pin is not None:
+            (folder / "boot-pin.conf").write_bytes(pin)
         (folder / "broker.json").write_text(json.dumps({"config": str(config_path), "unit": str(unit), "unit_name": unit_name,
                                                          "release": previous,
                                                          **({"boot_pin": str(boot_pin), "boot_unit": boot_unit}
                                                             if (folder / "boot-pin.conf").is_file() else {})}))
         before, checks = self.jobs(), self.unsettled_checks()
-        lifecycle = Path(previous) / "lifecycle.py"
-        command = ["python3", "-B", str(lifecycle), "install", "--config", str(config_path), "--install-tree", args["tree_hash"]]
-        self.approved_content(args, request_id)
+        command = ["python3", "-B", str(lifecycle), "install", "--config", str(config_path), "--install-tree", args["tree_hash"],
+                   "--staged", str(staged)]
+        record = self.approved_record(request_id)
+        self.recheck(record, staged)
         run(["systemctl", "stop", unit_name], 120)
         try:
             output = run(command + (["--allow-stale-tree"] if args.get("allow_stale_tree") else []), 900)
@@ -1445,7 +1981,7 @@ class Helper:
             self.restore_broker(folder)
             raise
         try:
-            self.check_installed(self.load(request_id), previous)
+            self.check_installed(record, previous, staged)
         except Exception:
             self.restore_broker(folder)
             raise
@@ -1554,6 +2090,13 @@ class Helper:
             if target is None:
                 outcome["why"] = "no supervised broker_install installed the running broker"
                 return outcome
+            # 12-23, Night S: never back below the staged install. A broker-rollback.json the broker account writes could
+            # otherwise step back one install every 30 s until installs refuse; a manual host_revert still can.
+            below = str((target.get("result") or {}).get("previous_release") or "")
+            if not self.release_marked(below):
+                outcome["why"] = ("the release before it (" + Path(below).name[:8] + ") lacks the staged install, and an "
+                                  "automatic revert never goes back below it")
+                return outcome
             import fcntl
             # One install, helper update or revert at a time.
             with (self.state / "install.lock").open("a") as lock:
@@ -1647,10 +2190,10 @@ class Helper:
 
     def update_files_service(self, folder):
         """Install or refresh host_files.py and its unit from the installed broker release; False if current."""
-        source = Path(self.build_config()["service_dir"]) / "host_files.py"
-        if not source.exists():
+        new = read_regular(Path(self.build_config()["service_dir"]) / "host_files.py")
+        if new is None:
             return False
-        new, target, unit = source.read_bytes(), self.files_path(), self.files_unit_path()
+        target, unit = self.files_path(), self.files_unit_path()
         unit_text = FILES_UNIT.format(path=target).encode()
         if target.exists() and target.read_bytes() == new and unit.exists() and unit.read_bytes() == unit_text:
             return False
@@ -1680,9 +2223,31 @@ class Helper:
         self.update_operator_command()
         return files
 
-    def update_helper(self, request_id):
+    def helper_release(self):
+        """{file: sha256, None when absent} of host_helper.py and host_files.py in the running broker release: what a
+        supervisor_update may install (read without following a link)."""
+        folder = Path(self.build_config()["service_dir"])
+        found = {}
+        for name in ("host_helper.py", "host_files.py"):
+            body = read_regular(folder / name)
+            found[name] = hashlib.sha256(body).hexdigest() if body is not None else None
+        return found
+
+    def update_helper(self, request_id, expected=None):
+        """Replace the helper with the running broker release's host_helper.py (the new file installs its extras), restart
+        it and put the old one back if it does not answer. expected (the request's helper_files) refuses other bytes
+        before anything changes (12-23, Night S: a broker install that lands after approval would otherwise put a helper
+        nobody approved in place; host_files.py, which the new helper's install step copies from the same root-owned
+        release folder, is checked here too)."""
         target = self.helper_path()
-        new = (Path(self.build_config()["service_dir"]) / "host_helper.py").read_bytes()
+        new = read_present(Path(self.build_config()["service_dir"]) / "host_helper.py")
+        if expected is not None:
+            found = {**self.helper_release(), "host_helper.py": hashlib.sha256(new).hexdigest()}
+            if found != expected:
+                differ = sorted(n for n in set(found) | set(expected) if found.get(n) != expected.get(n))
+                raise RuntimeError("the broker release's " + " and ".join(differ) + " differ from the approved bytes (release "
+                                   + Path(self.build_config()["service_dir"]).name[:12] + "); nothing was changed, request "
+                                   "the update again")
         old = target.read_bytes()
         if new == old:
             return {"changed": False, "files_service": self.install_extras(request_id)}
@@ -1711,11 +2276,50 @@ class Helper:
         self.runner(["systemctl", "restart", unit], timeout=60)
         raise RuntimeError("the new helper did not answer within 30 seconds; previous copy restored")
 
+    def revert_helper(self, target, request_id):
+        """host_revert of a supervisor_update, the direct undo of a helper update (12-23, Night S): put back the helper
+        that update kept (and the host file service, when it replaced that too), restart them and wait 30 s for the
+        restored helper to answer; if it does not, the newer copies go back and the revert fails. Runs in its own
+        transient unit (supervised), since the helper restart would cut off a thread of the helper itself."""
+        kept = self.state / "snapshots" / target["id"]
+        old, old_files = read_regular(kept / "host_helper.py"), read_regular(kept / "host_files.py")
+        if old is None:
+            raise RuntimeError("request " + target["id"] + " kept no previous helper; nothing was changed")
+        helper, files, unit = self.helper_path(), self.files_path(), self.profile["helper_unit"]
+        newer, newer_files = read_regular(helper), read_regular(files) if old_files is not None else None
+        def put(body, files_body):
+            self.write(helper, body, 0o644)
+            if files_body is not None:
+                self.write(files, files_body, 0o644)
+                self.runner(["systemctl", "restart", self.profile["files_unit"]], timeout=60)
+            self.runner(["systemctl", "restart", unit], timeout=60)
+        put(old, old_files)
+        deadline = self.clock() + 30
+        while self.clock() < deadline:
+            time.sleep(2)
+            if self.helper_answers():
+                target["reverted_by"] = request_id
+                self.save(target)
+                return {"restored_from": target["id"], "sha256": hashlib.sha256(old).hexdigest(),
+                        "files_service": old_files is not None}
+        put(newer, newer_files)
+        raise RuntimeError("the restored helper did not answer within 30 seconds; the newer helper was put back")
+
+    def supervised(self, record):
+        """Whether the request runs in its own transient unit under the install lock: an install, a helper update, or
+        the revert of a helper update, which restarts the helper itself (12-23, Night S)."""
+        if record["action"] in SUPERVISED:
+            return True
+        try:
+            return record["action"] == "host_revert" and self.load(record["args"]["request_id"])["action"] == "supervisor_update"
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
     def supervising(self, own=None):
         """The id of a broker_install or supervisor_update that is running now, other than own."""
         for path in sorted((self.state / "requests").glob("*.json")):
             other = self.load(path.stem)
-            if other["id"] != own and other["action"] in SUPERVISED and other["state"] == "running":
+            if other["id"] != own and other["state"] == "running" and self.supervised(other):
                 return other["id"]
         return None
 
@@ -1725,7 +2329,7 @@ class Helper:
         if self.supervising():
             return
         waiting = [r for r in (self.load(p.stem) for p in sorted((self.state / "requests").glob("*.json")))
-                   if r["state"] == "approved" and r["action"] in SUPERVISED and (r.get("retry_at") or 0) <= self.clock()]
+                   if r["state"] == "approved" and self.supervised(r) and (r.get("retry_at") or 0) <= self.clock()]
         if waiting:
             self.run_approved(min(waiting, key=lambda r: r.get("decided_at") or 0))
 
@@ -1733,7 +2337,7 @@ class Helper:
         """Cancel an approved install or helper update that waits and has not started."""
         with self.lock:
             record = self.load(message.get("id"))
-            if record["action"] not in SUPERVISED or record["state"] != "approved":
+            if not self.supervised(record) or record["state"] != "approved":
                 raise ValueError("only an approved install that has not started can be cancelled; this request is "
                                  + record["state"])
             record.update(state="cancelled", finished_at=self.clock(), cancelled_by=message.get("by") or "host")
@@ -1744,14 +2348,14 @@ class Helper:
     def run_approved(self, record):
         """Run in the background; status reads show running until it settles. One install or helper
         update runs at a time: another approved one waits (state approved, waiting_for) until it ends."""
-        if record["action"] in SUPERVISED and (running := self.supervising(record["id"])):
+        if self.supervised(record) and (running := self.supervising(record["id"])):
             record.update(state="approved", waiting_for=running)
             self.save(record)
             self.log({"event": "waiting", "id": record["id"], "waiting_for": running})
             return
         record["state"] = "running"
         self.save(record)
-        if record["action"] in SUPERVISED:
+        if self.supervised(record):
             # Its own transient unit, so a broker or helper restart cannot cut it off.
             self.runner(["systemd-run", "--unit", "webagent-supervisor-" + record["id"][:12], "--collect",
                          "/usr/bin/python3", "-I", str(Path(__file__).resolve()), "supervise", record["id"]],
@@ -1795,6 +2399,8 @@ class Helper:
             record = self.load(request_id)
             if record["state"] == "running":
                 self.settle(record)
+        # The install ended: its staged copy goes, unless another install took the lock meanwhile (12-23, Night S).
+        self.clean_staged()
         self.start_waiting()
 
     # Operations ------------------------------------------------------------------------
@@ -1858,7 +2464,9 @@ class Helper:
             # a correction in the same folder is a new request (12-22), and the same bytes from a new folder (a reopen
             # or rebase) are the same request.
             running = Path(self.build_config()["service_dir"]).name
-            content = self.tree_content(args["tree_hash"])
+            # One read of the folder: the digests a new or moved request keeps (12-23, Night S).
+            content, files = self.tree_content(args["tree_hash"], with_files=True)
+            base_files = self.baseline_files(args["tree_hash"])
             with self.lock:
                 for path in sorted((self.state / "requests").glob("*.json"), reverse=True):
                     earlier = self.load(path.stem)
@@ -1871,23 +2479,28 @@ class Helper:
                             and (earlier.get("result") or {}).get("installed_release") == running):
                         if earlier["state"] == "pending" and earlier["args"]["tree_hash"] != args["tree_hash"]:
                             # Still waiting for approval: install from the task's current folder, since a reopen or
-                            # rebase may prune the old one. Only pending moves (decide() reads it under this lock):
-                            # nothing re-checks the folder's bytes at install time, so an approved request keeps the
-                            # folder the approver saw.
+                            # rebase may prune the old one. Only pending moves (decide() reads it under this lock), and it
+                            # takes that folder's digests from the read above: the same broker files, but its own merge
+                            # base. An approved request keeps the folder and the digests the approver saw; the install
+                            # copies that folder and checks the copy against them (stage), so it never moves.
                             earlier["args"] = {**earlier["args"], "tree_hash": args["tree_hash"]}
+                            earlier.update(content=content, files=files, base_files=base_files)
                             earlier["preview"] = self.preview(action, earlier["args"], content)
                             self.save(earlier)
                         return {**earlier, "repeat": True}
-        content, files = self.tree_content(args["tree_hash"], with_files=True) if action == "broker_install" else (None, None)
+        if action != "broker_install":
+            # supervisor_update: the digests of the helper files it may install (12-23, Night S); the card shows them.
+            content = self.helper_release() if action == "supervisor_update" else None
         record = {"id": secrets.token_hex(16), "action": action, "args": args, "preview": self.preview(action, args, content),
                   # What the approver saw; boot_launcher_update refuses to install anything else.
                   **({"expected": {k: v for k, v in self.boot_source().items() if k in ("release_id", "sha256")}}
                      if action == "boot_launcher_update" else {}),
+                  **({"helper_files": content} if action == "supervisor_update" else {}),
                   "undo": spec["undo"], "boot_disk": boot_disk, "passphrase": bool(spec.get("passphrase")),
                   "root": bool(spec.get("root")),
                   "requester": {"channel": channel, **requester},
                   "state": "pending", "created_at": now, "expires_at": now + ttl if (ttl := self.profile["request_ttl_seconds"]) else None,
-                  **({"content": content, "files": files, "base_files": self.baseline_files(args["tree_hash"])}
+                  **({"content": content, "files": files, "base_files": base_files}
                      if action == "broker_install" else {})}
         with self.lock:
             self.save(record)
@@ -2146,7 +2759,7 @@ def main():
         # Started by run_approved through systemd-run: settle one approved supervised request.
         helper = Helper(profile)
         record = helper.load(sys.argv[2])
-        if record["state"] != "running" or record["action"] not in SUPERVISED:
+        if record["state"] != "running" or not helper.supervised(record):
             sys.exit("request is not a running supervised action")
         helper.supervise(record["id"])
         return
@@ -2170,6 +2783,8 @@ def main():
         helper.resume_boot_swap()
     except Exception as error:  # the next start tries again; the log keeps why
         helper.log({"event": "boot_swap_resume_failed", "error": type(error).__name__ + ": " + str(error)[-300:]})
+    # Staged copies a stopped install left behind (12-23, Night S); skipped while an install holds install.lock.
+    helper.clean_staged()
     threading.Thread(target=watch_rollbacks, args=(helper,), daemon=True).start()
     serve(helper, profile["socket"])
 

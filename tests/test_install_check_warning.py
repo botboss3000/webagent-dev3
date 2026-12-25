@@ -45,8 +45,15 @@ class UncheckedInstallTests(unittest.TestCase):
         import importlib.util
         spec=importlib.util.spec_from_file_location("icw_lifecycle",Path(__file__).resolve().parents[1]/"build-service/lifecycle.py")
         lifecycle=importlib.util.module_from_spec(spec);spec.loader.exec_module(lifecycle)
-        (self.code/"other.py").write_bytes(b"more");(self.code/"link.py").symlink_to(self.code/"host.py")
+        (self.code/"other.py").write_bytes(b"more");(self.code/"host.cpython-314.pyc").write_bytes(b"bytecode")
         self.write(**self.receipt());front=json.loads((self.front/(self.TREE+".json")).read_text())
         front["code_sha256"]=lifecycle.code_digest(self.code)+":"+"0"*32;self.write(**front)
         self.assertIsNone(self.helper.unchecked_install(self.TREE))
+        # Night S (B1): the helper reads the folder without following links, so a link only warns (stage() refuses it).
+        (self.code/"link.py").symlink_to(self.code/"host.py")
+        self.assertIn("symbolic link",self.helper.unchecked_install(self.TREE))
+    def test_bytecode_is_left_out_as_the_staged_copy_leaves_it_out(self):
+        """Review 12-25: the staged copy holds no .pyc, so a top-level .pyc in the folder must not change the digest."""
+        self.write(**self.receipt());self.assertIsNone(self.helper.unchecked_install(self.TREE))
+        (self.code/"host.cpython-314.pyc").write_bytes(b"bytecode");self.assertIsNone(self.helper.unchecked_install(self.TREE))
 if __name__=="__main__":unittest.main()

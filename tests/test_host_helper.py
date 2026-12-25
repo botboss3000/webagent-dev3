@@ -15,6 +15,10 @@ spec.loader.exec_module(helper_module)
 # which would make every "operator" call a trusted app call.
 APP, OPERATOR, OTHER, ROOT = 1100, 2001, 4242, 0
 TEST_OPERATOR = "webagent-test-operator"
+# 12-23, Night S: a broker release that installs from a staged copy (release A): the marker line and an installer
+# that takes `staged`. Task trees in these tests carry both, so the running release published from them does too.
+STAGED_LIFECYCLE = "STAGED_INSTALL = 1\ndef trial(args):pass\ndef install(args):pass\n"
+STAGED_INSTALLER = "def install(tree=None, merged=None, staged=None):\n    pass\n"
 
 
 # The running user's account name; build sandboxes may run as a uid with no passwd entry, so fall back
@@ -500,10 +504,17 @@ class SupervisorTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
         self.state_root = root / "jobs"
-        (self.state_root / "coordination/trees" / self.TREE / "v3/build-service").mkdir(parents=True)
+        build = self.state_root / "coordination/trees" / self.TREE / "v3/build-service"
+        build.mkdir(parents=True)
+        (build / "lifecycle.py").write_text(STAGED_LIFECYCLE)
+        (build / "install.py").write_text(STAGED_INSTALLER)
         (self.state_root / "job1.json").write_text(json.dumps({"status": "completed"}))
+        self.install_root = root / "install"
+        self.install_root.mkdir()
+        os.chmod(self.install_root, 0o755)
         self.config = root / "build-service.json"
-        self.config.write_text(json.dumps({"service_dir": "/releases/old", "state_root": str(self.state_root), "instance": "development"}))
+        self.config.write_text(json.dumps({"service_dir": "/releases/old", "state_root": str(self.state_root), "instance": "development",
+                                           "install_root": str(self.install_root)}))
         (root / "units").mkdir()
         self.unit = root / "units" / "webagent-build-development.service"
         self.unit.write_text("ExecStart=/releases/old/bootstrap.py\n")
@@ -513,6 +524,9 @@ class SupervisorTests(unittest.TestCase):
         self.helper = helper_module.Helper(profile, clock=lambda: 1000.0, runner=self.fake)
         # Release folders live under the temporary root; install.py's copy is the task tree's bytes when first read.
         self.helper.release_dir = self.release_dir
+        # Root is faked: the staged copy and the task trees belong to the account running the tests.
+        self.helper.ROOT = (os.getuid(), os.getgid())
+        self.helper.service_uid = os.getuid
         # The install waits (wait_for_gap, wait_for_running_jobs) look twice 5 s apart with time.sleep; their loops run
         # on the injected clock, so only the real pause is skipped here (12-22: 19 tests x 10 s of each broker gate).
         import time as real_time
@@ -536,6 +550,10 @@ class SupervisorTests(unittest.TestCase):
             fixed = {source: (installed, key) for installed, (key, source) in helper_module.INSTALLED_FILES.items()}
             manifest = {"modules": {}}
             for path in sorted((self.helper.tree_root(self.TREE) / "v3/build-service").glob("*")):
+                # Only plain files: a planted fifo would block this read forever when a helper without the staged
+                # install (12-25 review: HEAD's) reaches the install instead of refusing first.
+                if path.is_symlink() or not path.is_file():
+                    continue
                 body = path.read_bytes()
                 digest = helper_module.hashlib.sha256(body).hexdigest()
                 installed, key = fixed.get(path.name, (path.name, None))
@@ -589,10 +607,11 @@ class SupervisorTests(unittest.TestCase):
         # Drained only once approved, resumed after the install.
         maintenance = [c[c.index("maintenance") + 1] for c in self.commands if "maintenance" in c]
         self.assertEqual(["hold", "drain", "resume"], maintenance)  # 12-21: new starts held during the gap wait
-        self.assertEqual("runuser", self.commands[0][0])
+        self.assertEqual(("trial", "runuser"), (self.commands[0][3], self.commands[1][0]))  # 12-23, Night S: always tried first
 
     def with_trial(self):
-        """Point the running release at a lifecycle.py that has the trial (the fixture's /releases/old has none)."""
+        """Point the running release at a lifecycle.py that has the trial (12-23, Night S: release_dir maps it to the published
+        release "old", which has it as well)."""
         import json
         old = Path(self.temp.name) / "releases/old"
         old.mkdir(parents=True)
@@ -616,7 +635,8 @@ class SupervisorTests(unittest.TestCase):
         result = install()
         trial = [c for c in self.commands if "trial" in c]
         self.assertEqual(self.commands[1], trial[1])
-        self.assertEqual(trial[1][-2:], ["--install-tree", self.TREE])
+        staged = str(self.install_root / "staged" / request["id"])
+        self.assertEqual(trial[1][-4:], ["--install-tree", self.TREE, "--staged", staged])  # 12-23, Night S: the staged copy
         self.assertEqual(result["trial"], {"passed": True})
 
     def test_an_install_the_trial_holds_back_waits_and_starts_by_itself(self):
@@ -689,9 +709,17 @@ class SupervisorTests(unittest.TestCase):
                                                                 "ui_test_failure": {"at": 1000.0 - 300}}))
         self.assertEqual([], self.helper.busy())
 
-    def test_a_release_without_the_trial_skips_it(self):
+    def test_a_release_without_the_staged_install_is_refused_before_the_trial(self):
+        """12-23, Night S (was: a release without the trial skipped it): neither the running release nor the task's copy
+        carries the staged install, so nothing runs; the refusal names the ways back."""
+        old = Path(self.temp.name) / "published/old"
+        old.mkdir(parents=True)
+        (old / "lifecycle.py").write_text("def install(args):pass\n")
+        (self.helper.tree_root(self.TREE) / "v3/build-service/lifecycle.py").write_text("def install(args):pass\n")
         request, install = self.install()
-        self.assertEqual(install()["trial"], {"skipped": "the running lifecycle.py has no trial"})
+        with self.assertRaisesRegex(RuntimeError, "carry the staged install.*host_revert the last broker_install.*supervisor_update"):
+            install()
+        self.assertEqual(self.commands, [])
 
     def revert_request(self, release, task="t-1"):
         import json
@@ -915,11 +943,11 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual([c for c in self.commands if "trial" in c or "install" in c], [])
         # Changed between the trial and the install: refused before the broker is stopped.
         record = self.helper.load(request["id"])
-        record["content"] = self.helper.tree_content(self.TREE)
+        record["content"], record["files"] = self.helper.tree_content(self.TREE, with_files=True)
         self.helper.save(record)
         real = self.helper.install_trial
-        def trial_then_edit(args, request_id):
-            result = real(args, request_id)
+        def trial_then_edit(args, request_id, *staged):
+            result = real(args, request_id, *staged)
             host.write_text("# changed during the trial\n")
             return result
         self.helper.install_trial = trial_then_edit
@@ -930,7 +958,7 @@ class SupervisorTests(unittest.TestCase):
         # Bytecode planted after approval counts too (Python loads it even under -B).
         host.write_text("# changed during the trial\n")
         record = self.helper.load(request["id"])
-        record["content"] = self.helper.tree_content(self.TREE)
+        record["content"], record["files"] = self.helper.tree_content(self.TREE, with_files=True)
         self.helper.save(record)
         cache = host.parent / "__pycache__"
         cache.mkdir()
@@ -947,8 +975,8 @@ class SupervisorTests(unittest.TestCase):
 
     def test_bytes_changed_between_the_last_check_and_the_copy_are_never_started(self):
         """12-23: the new release folder may hold only the files install.py's manifest names, each hashed from disk equal
-        to the approved bytes or the running release's own (stacking); otherwise the old release is restored and the new
-        broker never starts."""
+        to the approved bytes or the helper's own merge (stacking); otherwise the old release is restored and the new
+        broker never starts. Night S: the running release's own bytes no longer pass."""
         import json
         host = self.helper.tree_root(self.TREE) / "v3/build-service/host.py"
         host.write_text("# approved\n")
@@ -967,16 +995,20 @@ class SupervisorTests(unittest.TestCase):
             self.helper.install_broker(request["args"], request["id"], run)
         self.assertEqual([c for c in self.commands if c[:2] == ["systemctl", "start"] and "webagent-build" in c[-1]], [])
         self.assertIn("/releases/old", self.config.read_text())
-        # With the swapped file accepted as the running release's own (stacking), an unlisted file or a planted .pyc:
+        # The swapped file is refused even when the running release has the same bytes (12-23, Night S: that fallback
+        # went); the approved bytes pass, an unlisted file or a planted .pyc does not:
         self.helper.runner = real
         new = Path(self.temp.name) / "published/new"
         (old / "host.py").write_bytes((new / "host.py").read_bytes())
         (old / "installed.json").write_text(json.dumps({"host_sha256": "x", "modules": {}}))
         self.config.write_text(self.config.read_text().replace("/releases/old", "/releases/new"))
         record = self.helper.load(request["id"])
+        with self.assertRaisesRegex(RuntimeError, r"differ from the approved bytes \(host.py\)"):
+            self.helper.check_installed(record, "/releases/old")
+        (new / "host.py").write_text("# approved\n")
         (new / "__pycache__").mkdir()
         (new / "__pycache__/host.cpython-313.pyc").write_bytes(b"planted")
-        self.helper.check_installed(record, "/releases/old")  # running bytes accepted; __pycache__ removed
+        self.helper.check_installed(record, "/releases/old")  # approved bytes pass; __pycache__ removed
         self.assertFalse((new / "__pycache__").exists())
         (new / "extra.py").write_text("planted\n")
         with self.assertRaisesRegex(RuntimeError, r"differ from the approved bytes \(extra.py\)"):
@@ -989,7 +1021,8 @@ class SupervisorTests(unittest.TestCase):
     def test_a_stacked_install_is_checked_against_the_helpers_own_merge(self):
         """12-23: stacking (lifecycle.merge_holders) three-way merges the running holder's file into the tree's; the
         installed bytes must equal the helper's own `git merge-file` of the approved tree file, the recorded merge base
-        and the running release's file. A tampered output, base or tree file is refused."""
+        and the running release's file. A tampered output, base or tree file is refused. Night S: ours and base come
+        from the staged copy, and the base must pass rule A3 (the release the holder went over had it)."""
         import io, json, tarfile
         tree = self.helper.tree_root(self.TREE)
         def baseline(body):
@@ -1005,15 +1038,32 @@ class SupervisorTests(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / "host.py").write_bytes(body)
             (folder / "installed.json").write_text(json.dumps({"host_sha256": "x", "modules": {}}))
+        # The release the holder's install went over (install-lineage.json) had the base's line 5.
+        older = Path(self.temp.name) / "published/older"
+        older.mkdir(parents=True)
+        (older / "host.py").write_bytes(b"a\nb\nc\nd\ne\n")
+        (self.install_root / "install-lineage.json").write_text(json.dumps([{"release": "old", "previous": "older"}]))
         request, _ = self.install()
         record = self.helper.load(request["id"])
+        self.helper.stage(record)
+        copy = self.install_root / "staged" / record["id"] / self.TREE
+        baseline_copy = (copy / "baseline.tar").read_bytes()
+        def staged_baseline(body):
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w") as archive:
+                info = tarfile.TarInfo("v3/build-service/host.py"); info.size = len(body)
+                archive.addfile(info, io.BytesIO(body))
+            (copy / "baseline.tar").write_bytes(buffer.getvalue())
         self.config.write_text(self.config.read_text().replace("/releases/old", "/releases/new"))
         self.helper.check_installed(record, "/releases/old")  # a real merge passes
         for tamper, restore in (
                 (lambda: (new / "host.py").write_bytes(b"A\nb\nX\nd\nE\n"), lambda: (new / "host.py").write_bytes(b"A\nb\nc\nd\nE\n")),
-                (lambda: baseline(b"a\nb\nc\nd\ne\nevil\n"), lambda: baseline(b"a\nb\nc\nd\ne\n")),
-                (lambda: (tree / "v3/build-service/host.py").write_bytes(b"A\nb\nc\nd\ne\nevil\n"),
-                 lambda: (tree / "v3/build-service/host.py").write_bytes(b"A\nb\nc\nd\ne\n"))):
+                (lambda: staged_baseline(b"a\nb\nc\nd\ne\nevil\n"), lambda: (copy / "baseline.tar").write_bytes(baseline_copy)),
+                (lambda: (copy / "v3/build-service/host.py").write_bytes(b"A\nb\nc\nd\ne\nevil\n"),
+                 lambda: (copy / "v3/build-service/host.py").write_bytes(b"A\nb\nc\nd\ne\n")),
+                # Rule A3: without the lineage no release in the running one's ancestry had the base's line 5.
+                (lambda: (self.install_root / "install-lineage.json").unlink(),
+                 lambda: (self.install_root / "install-lineage.json").write_text(json.dumps([{"release": "old", "previous": "older"}])))):
             tamper()
             with self.assertRaisesRegex(RuntimeError, r"differ from the approved bytes \(host.py\)"):
                 self.helper.check_installed(record, "/releases/old")
@@ -1062,8 +1112,14 @@ class SupervisorTests(unittest.TestCase):
         new.mkdir(parents=True)
         shutil.copy(merged / "host.py", new / "host.py")
         (new / "installed.json").write_text(json.dumps({"host_sha256": "x", "modules": {}}))
+        # Night S (B1): the helper merges from its staged copy, and rule A3 needs the release the holder went over.
+        older = Path(self.temp.name) / "published/older"
+        older.mkdir(parents=True)
+        (older / "host.py").write_bytes(b"a\nb\nc\nd\ne\n")
+        (self.install_root / "install-lineage.json").write_text(json.dumps([{"release": "old", "previous": "older"}]))
         request, _ = self.install()
         record = self.helper.load(request["id"])
+        self.helper.stage(record)
         self.config.write_text(self.config.read_text().replace("/releases/old", "/releases/new"))
         self.helper.check_installed(record, "/releases/old")
         # Bytes other than the front-checked merge are refused by both.
