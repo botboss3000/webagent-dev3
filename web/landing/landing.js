@@ -669,8 +669,8 @@ let slides=$$('.slide:not(.xtra):not(.gone)',stage);
 /* any card button with data-say sends its words into that slide's chat */
 stage.addEventListener('click',e=>{const b=e.target.closest('[data-say]');if(!b)return;const ch=$('.chat',b.closest('.slide')),c=chats[ch.dataset.bot];c.touch();c.send(b.dataset.say);ping(ch)});
 let N=slides.length, NAMES=slides.map(s=>s.dataset.name);
-const TAIL=.81, D=.035;
-/* each demo: the chat shows, then its launcher shows for the same stretch, then the wheel turns */
+const TAIL=.81;
+/* each demo: the chat shows, then its launcher shows for the same stretch, both square on, then the wheel turns */
 const MINAT=.386, TS=.812, TE=.96;
 const hex=h=>{h=h.trim().replace('#','');return[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)||255)};
 let BG=[],PB=[255,255,255];
@@ -700,12 +700,11 @@ function layout(){
 const demoY=k=>Math.ceil(wheel.getBoundingClientRect().top+scrollY+k*seg+(k?seg*.04:0));
 const ease=x=>x*x*x*(x*(x*6-15)+10);
 function target(){
-  /* the first demo is already in place, square on, when it comes up under the street */
   const r=-wheel.getBoundingClientRect().top/seg;
   if(r<=0)return 0;
-  if(r>=N-1)return N-1-D+2*D*Math.min(1,(r-N+1)/TAIL)*.5;
+  if(r>=N-1)return N-1;
   const i=Math.floor(r),f=r-i,u=Math.min(1,Math.max(0,(f-TS)/(TE-TS)));
-  return i?i-D+2*D*f+(1-2*D)*ease(u):D*f+(1-2*D)*ease(u);
+  return i+ease(u);
 }
 function draw(s){
   const cy=top0+sh/2;
@@ -864,13 +863,13 @@ function pinY(p){
   return p.el.getBoundingClientRect().top+scrollY-HH;
 }
 /* where a place on the page falls on the rail. The demos are most of the page, so the sections after
- * them get a little more room than their length, and the last one always leaves a tip of the line
- * below the handle until the very bottom */
+ * them get a little more room than their length, and while there is more to scroll below the start of
+ * the last one it leaves a tip of the line below the handle */
 const ROOM=34,TIP=48;let rMap=[[0,0],[1,1]];
 const along=(m,v,a,b)=>{for(let i=1;i<m.length;i++)if(v<=m[i][a]||i===m.length-1){const p=m[i-1],q=m[i],d=q[a]-p[a];return p[b]+(q[b]-p[b])*(d>0?Math.min(1,Math.max(0,(v-p[a])/d)):1)}};
 const railAt=y=>along(rMap,y,0,1),pageAt=f=>along(rMap,f,1,0);
 function railMap(){
-  const low=PINS.filter(p=>p.el&&p.t!=='top').map(p=>p.y).reverse();let next=1,gap=TIP/rH;rMap=[[rMax,1]];
+  const low=PINS.filter(p=>p.el&&p.t!=='top').map(p=>p.y).reverse();let next=1,gap=low[0]>=rMax-2?0:TIP/rH;rMap=[[rMax,1]];
   for(const y of low){next=Math.max(0,Math.min(y/rMax,next-gap));gap=ROOM/rH;rMap.unshift([y,next])}
   rMap.unshift([0,0]);
 }

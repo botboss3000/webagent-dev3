@@ -71,6 +71,18 @@ test('Down and Up move one whole view at a time through the page', { timeout: 15
   await page.close();
 });
 
+test('A demo stands square on with its chat open and with it minimized', { timeout: 60000 }, async () => {
+  const page = await open(1440, 900);
+  for (const view of VIEWS.slice(1, 5)) {
+    await walk(page, 'ArrowDown', [view]);
+    // The wheel eases into place for a moment after the page has stopped.
+    await page.waitForTimeout(900);
+    const turn = await page.evaluate(() => [...document.querySelectorAll('.slide')].find((slide) => !slide.inert).style.transform);
+    assert.match(turn, /^translate3d\(0px, 0px, 0px\) rotate\(0deg\)/, `${view} is not turned`);
+  }
+  await page.close();
+});
+
 test('The keys keep their own job in a text box and on a slider', { timeout: 30000 }, async () => {
   const page = await open(1440, 900);
   await page.evaluate(() => document.querySelector('#pricing').scrollIntoView({ behavior: 'instant' }));
@@ -97,12 +109,15 @@ for (const [width, height] of [[1366, 768], [1920, 1080], [2560, 1440]]) {
         scrollTo({ top: section.getBoundingClientRect().top + scrollY - header, behavior: 'instant' });
         await new Promise((resolve) => setTimeout(resolve, 150));
         const parts = [...section.querySelector('.wrap').children].map((part) => part.getBoundingClientRect().bottom);
-        return { view: window.viewNow(), whole: Math.max(...parts) <= innerHeight,
+        const handle = document.querySelector('#rail .th').getBoundingClientRect();
+        return { view: window.viewNow(), line: document.querySelector('#rail').getBoundingClientRect().bottom - handle.top - handle.height / 2, whole: Math.max(...parts) <= innerHeight,
           left: document.documentElement.scrollHeight - innerHeight - Math.round(scrollY) };
       }, id);
       assert.equal(fit.view, id, 'no other section shows');
       assert.ok(fit.whole, `${id} shows whole`);
-      if (id === 'pricing') assert.ok(fit.left <= 1, `nothing to scroll after Pricing, found ${fit.left}px`);
+      if (id !== 'pricing') continue;
+      assert.ok(fit.left <= 1, `nothing to scroll after Pricing, found ${fit.left}px`);
+      assert.ok(Math.abs(fit.line) <= 1, `the scroll rail ends at Pricing, found ${fit.line}px of line below the handle`);
     }
     await page.close();
   });
