@@ -11,8 +11,52 @@ swapIcons(document);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const rmq=matchMedia('(prefers-reduced-motion: reduce)');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+/* what each step is called on screen, in a shop owner's words */
+const TL={
+  "answer_questions":"Answer", "appointments.cancel":"Cancel a visit", "appointments.create":"Appointment", "appointments.find_slots":"Open times",
+  "approvals.request":"Approval", "assessments.create":"Assessment", "assignments.list":"Homework", "attach_file":"Attach a file",
+  "book_appointment":"Booking", "bookings.create":"Booking", "browser_read":"Page check", "browser_record":"Screen check",
+  "calendar.find_slots":"Open times", "cart.add":"Cart", "cart.create":"Cart", "cf_pages_deploy":"Publish", "cf_pages_read":"Publish log",
+  "check_order":"Order status", "clients.formula":"Color formula", "clients.history":"Visit history", "crm.query":"Client list",
+  "crm.search":"Client search", "edit_inventory":"Stock update", "events.list":"Show dates", "front_desk.alert":"Front desk",
+  "generate_image":"Mockup", "get_weather":"Live forecast", "gh_checks_read":"Tests", "gh_pr_create":"Fix prepared", "holds.create":"Hold",
+  "holds.list":"Holds today", "homework.helper":"Homework help", "homework.hint":"Homework hint", "inventory.adjust":"Stock update",
+  "inventory.lookup":"Stock check", "issue_refund":"Refund", "knowledge_file_get":"From the files", "knowledge_file_search":"From the files",
+  "lessons.reschedule":"Lesson moved", "list_user_files":"Your files", "maps_geocode":"Map", "mcp_call_tool":"Library catalog",
+  "menu.lookup":"Menu check", "menu.mark_unavailable":"Menu change", "messages.draft":"Draft message", "notify.subscribe":"Email alert",
+  "offer_choices":"Options", "orders.status":"Order status", "payments.checkout":"Checkout", "photos.attach":"Photo", "plans.update":"Session plans",
+  "practice.log":"Practice log", "prescriptions.approve":"Refill", "prescriptions.pending":"Refill requests",
+  "prescriptions.request_refill":"Refill request", "pricing.lookup":"Price list", "progress.log":"Progress", "progress.read":"Progress",
+  "read_user_file":"Receipts", "recaps.post":"Session recap", "records.read":"Pet records", "refunds.approve":"Refund",
+  "refunds.create":"Refund request", "refunds.pending":"Refund requests", "remind_me":"Reminder", "reminders.create":"Reminder",
+  "request_human":"Ask a person", "requests.create":"Request", "reservations.create":"Reservation", "reservations.search":"Table check",
+  "reservations.update":"Booking change", "roster.query":"Student list", "rooms.book":"Room booking", "sales.report":"Sales report",
+  "save_file":"Save a file", "schedule.today":"Today's schedule", "schedule_task":"Repeating job", "services.lookup":"Price list",
+  "sessions.reschedule":"Session change", "staff_message_list":"Staff inbox", "staff_message_send":"Staff message",
+  "staff_message_update":"Repair status", "students.lesson_notes":"Lesson notes", "students.portal":"Student account",
+  "stylists.availability":"Stylist calendar", "task_list_read":"Task list", "task_list_write":"Task list", "triage.assess":"Urgency check",
+  "view_customer":"Customer record", "waitlist.notify":"Waitlist text", "web_read":"Read", "web_search":"Web search", "wiki_get":"Library guide",
+};
+const plain=k=>TL[k]||k;
 const T=(n,s,d)=>({tool:n,s,d});
 const hhmm=()=>{const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+/* sample dates count from today, so the demos never look old */
+const DT=(()=>{
+  const day=n=>{const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()+n);return d};
+  const on=(dow,from)=>{const d=day(from);d.setDate(d.getDate()+(dow-d.getDay()+7)%7);return d};
+  const f=(d,o)=>d.toLocaleDateString('en-US',o),wk=d=>f(d,{weekday:'short',month:'short',day:'numeric'}),md=d=>f(d,{month:'short',day:'numeric'});
+  const now=day(0),usual=on(6,3),last=new Date(usual);last.setDate(last.getDate()-56);
+  const loan=day(4),again=new Date(loan);again.setDate(again.getDate()+21);
+  /* the next quarterly estimated tax date, at least a week out */
+  const y=now.getFullYear(),[due,q]=[[0,'fourth'],[3,'first'],[5,'second'],[8,'third'],[12,'fourth']].map(([m,q])=>[new Date(y,m,15,12),q]).find(([d])=>d>=day(7));
+  const nudge=new Date(due);nudge.setDate(12);
+  const books=new Date(y,now.getMonth()-(now.getDate()<20?1:0),1,12);
+  return{show1:wk(on(6,10)),show2:wk(on(0,24)),note:md(on(4,-12)),booster:wk(on(3,35)),petVisit:md(day(-72)),planner:wk(on(5,12)),
+    year:y+(now.getMonth()>7?1:0),usual:wk(usual),cutLast:md(last),loan1:md(loan),loan2:md(day(12)),loanNew:md(again),
+    taxDue:md(due),taxNudge:md(nudge),taxQ:q,month:f(books,{month:'long'})};
+})();
+$$('[data-date]').forEach(e=>{e.textContent=DT[e.dataset.date]});
+$$('[data-say*="December"]').forEach(e=>{e.dataset.say=e.dataset.say.replace('December',DT.month)});
 const cap=s=>s.replace(/^\w/,c=>c.toUpperCase());
 const tryBtn=(say,label)=>`<button type="button" class="try" data-say="${esc(say)}">${esc(label)}${icon('arrow')}</button>`;
 
@@ -23,7 +67,7 @@ function Chat(root,bot){
   const api={root,touched:false,played:false};
   const scroll=()=>{log.scrollTop=log.scrollHeight};
   function text(w,t){const m=document.createElement('div');m.className='msg '+w;const b=document.createElement('div');b.className='bub';b.textContent=t;m.appendChild(b);log.appendChild(m);scroll()}
-  function tool(s){const d=document.createElement('div');d.className='tool '+s.s;d.innerHTML=icon({ok:'check',wait:'clock',no:'lock',warn:'warn'}[s.s])+esc(s.tool)+(s.d?' <span>'+esc(s.d)+'</span>':'');log.appendChild(d);scroll();bot.onTool&&bot.onTool(s,st)}
+  function tool(s){const d=document.createElement('div');d.className='tool '+s.s;d.innerHTML=icon({ok:'check',wait:'clock',no:'lock',warn:'warn'}[s.s])+'<b>'+esc(plain(s.tool))+'</b>'+(s.d?' <span>'+esc(s.d)+'</span>':'');log.appendChild(d);scroll();bot.onTool&&bot.onTool(s,st)}
   function opts(list){const d=document.createElement('div');d.className='opts';list.forEach(l=>{const b=document.createElement('button');b.type='button';b.textContent=l;b.onclick=()=>{touch();send(l)};d.appendChild(b)});log.appendChild(d);scroll()}
   function setChips(list){chips.innerHTML='';list.forEach(l=>{const b=document.createElement('button');b.type='button';b.textContent=l;b.onclick=()=>{touch();send(l)};chips.appendChild(b)})}
   function render(s){if(typeof s==='string')text('a',s);else if(s.tool)tool(s);else if(s.opts)opts(s.opts);else if(s.fx)s.fx()}
@@ -85,7 +129,7 @@ const music={
   roles:[['visitor','Visitor'],['student','Student']], role:'visitor',
   who:{visitor:'Lessons, interviews and shows',student:'Signed in: Ellie, a Thursday student'},
   auto:['Book a lesson','Brand new','Thu 5:30 pm'],
-  seed(){return this.role==='student'?[['a',"Welcome back, Ellie. Your next lesson is Thursday at 5:30 pm, and Juniper left you a note from last week."]]:[['u','Do you teach adults who are total beginners?'],['a',"Yes, a lot of Juniper's students started as adults. First lessons are 45 minutes, and you can rent a cello to start."]]},
+  seed(){return this.role==='student'?[['a',"Welcome back, Ellie. Your next lesson is Thursday at 5:30 pm, and Juniper left you a note from last week."]]:[['u','Do you teach adults who are total beginners?'],['a',"Yes, a lot of Juniper's students started as adults. First lessons are 45 minutes, and a simple keyboard at home is enough to start."]]},
   chips(){return this.role==='student'?['See my lesson notes','Log 30 minutes today',"Move Thursday's lesson",'When is the next show?']:['Book a lesson','Request an interview','When is the next show?','See my lesson notes']},
   reply(t,st){
     const stu=this.role==='student';
@@ -95,12 +139,12 @@ const music={
     if(m&&(st.f==='slot'||/book/.test(t))){st.f=null;const s=SL[m[1]];return[T('bookings.create','ok','Lesson · '+s),`You're booked for ${s}. A confirmation with directions to the studio is on its way.`,{opts:['Add a reminder','Thanks!']}]}
     if(st.f==='lvl'){st.f='slot';return[T('calendar.find_slots','ok','3 open this week'),"Here's what's open for 45-minute lessons:",{opts:Object.values(SL)}]}
     if(/remind/.test(t))return[T('reminders.create','ok','Day before, 9:00 am'),"Done. I'll send a nudge the day before."];
-    if(/note/.test(t))return stu?[T('students.lesson_notes','ok','Lesson of Dec 3'),'From Juniper: "Keep the wrist loose on the string crossings in bar 12. This week, play the Bach prelude slowly with a drone."']:stuOnly();
+    if(/note/.test(t))return stu?[T('students.lesson_notes','ok','Lesson of '+DT.note),'From Juniper: "Keep your wrists loose for the left-hand jumps in bar 12. This week, play the Bach prelude slowly, one hand at a time."']:stuOnly();
     if(/log|practi/.test(t))return stu?[T('practice.log','ok','+30 min today'),"Logged 30 minutes. That's four days of practice this week.",{fx:()=>{PL[6]=Math.min(100,PL[6]+35);drawLog(true)}}]:stuOnly();
     if(/move|resched|homework/.test(t)){if(!stu)return stuOnly();st.f='mv';return[T('calendar.find_slots','ok','More than 24 h ahead'),"Thursday's lesson can move to either of these:",{opts:['Fri 4:30 pm','Sat 11:00 am']}]}
-    if(/lesson|book|teach|class/.test(t)){st.f='lvl';return["Lovely. Roughly where are you with the cello?",{opts:['Brand new','A few years in','Advanced']}]}
+    if(/lesson|book|teach|class/.test(t)){st.f='lvl';return["Lovely. Roughly where are you with the piano?",{opts:['Brand new','A few years in','Advanced']}]}
     if(/interview|press|podcast|magazine|radio|feature/.test(t)){st.f='press';return["Happy to pass that along. Who is it for?",{opts:['A podcast','A magazine','Local radio']}]}
-    if(/show|concert|gig|perform/.test(t))return[T('events.list','ok','2 upcoming'),"Next up: Sat, Jan 9 at Riverside Hall (a chamber night), then Sun, Jan 24 at The Greenhouse (solo Bach)."];
+    if(/show|concert|gig|perform/.test(t))return[T('events.list','ok','2 upcoming'),"Next up: "+DT.show1+" at Riverside Hall (a chamber night), then "+DT.show2+" at The Greenhouse (solo Bach)."];
     if(/thank|great|perfect|cool|nice/.test(t))return["Anytime. Happy playing!"];
     return[stu?"I can show your notes, log practice, or move a lesson.":"I can book lessons, pass along interview requests, or tell you about upcoming shows. Which would help?"];
   }
@@ -151,7 +195,7 @@ const resto={
 const VP=[['Answer questions and hours','vos'],['Spot emergencies first','vos'],['Book appointments','vos'],['Request refills','o'],["Read their own pet's chart",'os'],['Approve refills','s'],['Search clients','s'],['Draft reminder texts','s']];
 const VSIDE={
   visitor:`<div class="card"><h3>${icon('warn')}Emergencies come first</h3><p>If a message sounds urgent, the agent gives the clinic's number before anything else and tells the front desk you may be coming in.</p>${tryBtn('My dog ate chocolate','Try an urgent message')}</div><div class="card"><h3>${icon('lock')}Pet owners sign in for more</h3><p>Refills, past visits and vaccine reminders, tied to their own pets only.</p></div>`,
-  owner:`<div class="card"><div class="pet"><div class="ph" aria-hidden="true"></div><div><b>Biscuit</b><br><small>Beagle, 6 years</small></div></div><dl class="facts"><dt>Owner</dt><dd>Sam Patel</dd><dt>Next booster</dt><dd>Wed, Feb 3</dd><dt>Medication</dt><dd>Carprofen</dd><dt>Last visit</dt><dd>Oct 12</dd></dl>${tryBtn("Book Biscuit's booster",'Book the booster')}</div>`,
+  owner:`<div class="card"><div class="pet"><div class="ph" aria-hidden="true"></div><div><b>Biscuit</b><br><small>Beagle, 6 years</small></div></div><dl class="facts"><dt>Owner</dt><dd>Sam Patel</dd><dt>Next booster</dt><dd>${DT.booster}</dd><dt>Medication</dt><dd>Carprofen</dd><dt>Last visit</dt><dd>${DT.petVisit}</dd></dl>${tryBtn("Book Biscuit's booster",'Book the booster')}</div>`,
   staff:`<div class="card"><h3>${icon('cal')}Today</h3><ul><li>10:00 · Luna, spay follow-up</li><li>10:20 · Pepper, limping</li><li>10:40 · Mochi, diabetes check</li><li>11:00 · Biscuit, nail trim</li></ul>${tryBtn("Today's schedule","Ask what's next")}</div><div class="card"><h3>${icon('clock')}Waiting on a vet</h3><p>2 refill requests</p>${tryBtn('Approve refills','Review them')}</div>`
 };
 const VCAN={visitor:'What a visitor can do',owner:'What a pet owner can do',staff:'What staff can do'};
@@ -159,7 +203,7 @@ const vet={
   roles:[['visitor','Visitor'],['owner','Pet owner'],['staff','Staff']], role:'visitor',
   who:{visitor:'Talking to a visitor',owner:'Signed in: Sam, Biscuit’s owner',staff:'Signed in: Dr. Reyes, staff'},
   auto:['My dog ate chocolate','What are your hours?'],
-  seed(){const r=this.role;return r==='visitor'?[['u','Do you see rabbits?'],['a',"We do! Dr. Reyes sees rabbits and guinea pigs on Tuesdays and Thursdays."]]:r==='owner'?[['a',"Welcome back, Sam. Biscuit's booster is due Wednesday, Feb 3."]]:[['a',"Morning, Dr. Reyes. 14 appointments today and 2 refill requests waiting."]]},
+  seed(){const r=this.role;return r==='visitor'?[['u','Do you see rabbits?'],['a',"We do! Dr. Reyes sees rabbits and guinea pigs on Tuesdays and Thursdays."]]:r==='owner'?[['a',"Welcome back, Sam. Biscuit's booster is due "+DT.booster+"."]]:[['a',"Morning, Dr. Reyes. 14 appointments today and 2 refill requests waiting."]]},
   chips(){const r=this.role;return r==='visitor'?['My dog ate chocolate','Book a checkup',"Refill my cat's meds",'What are your hours?']:r==='owner'?["Book Biscuit's booster","Refill Biscuit's meds","Show Biscuit's last visit",'My dog ate chocolate']:['Approve refills',"Today's schedule",'Look up the Patel family',"Who's overdue for boosters?"]},
   onRole(r){$('#vet-can').textContent=VCAN[r];const c=r[0];$('#vet-perm').innerHTML=VP.map(([n,w])=>`<li class="${w.includes(c)?'':'off'}">${icon(w.includes(c)?'check':'lock')}<span>${esc(n)}</span></li>`).join('');$('#vet-side').innerHTML=VSIDE[r]},
   reply(t,st){
@@ -169,9 +213,9 @@ const vet={
     if(/photo/.test(t))return[T('photos.attach','ok','1 photo'),"Thanks, I've added the photo for the vet to see. If your pet seems to be in pain, please call us at (555) 014-2290."];
     if(/overdue/.test(t)){if(r!=='staff')return[T('crm.query','no','Staff only'),"That list is for clinic staff."];return[T('crm.query','ok','6 pets overdue'),"Six pets are overdue for boosters. Want me to draft reminder texts for you to check first?",{opts:['Draft them','Not now']}]}
     if(st.f==='vslot'){st.f=null;return[T('appointments.create','ok','Checkup · '+cap(t)),"Booked. Bring any past records if you have them, or I can send a short intake form."]}
-    if(/book it/.test(t))return[T('appointments.create','ok','Biscuit · Wed, Feb 3, 9:20 am'),"All set. I'll send you a reminder the day before."];
+    if(/book it/.test(t))return[T('appointments.create','ok','Biscuit · '+DT.booster+', 9:20 am'),"All set. I'll send you a reminder the day before."];
     if(/book|appointment|checkup|booster|vaccin/.test(t)){
-      if(r==='owner')return[T('appointments.find_slots','ok','Biscuit · booster'),"Biscuit's booster takes about 15 minutes. Wednesday, Feb 3 at 9:20 am fits your usual mornings.",{opts:['Book it','Another time']}];
+      if(r==='owner')return[T('appointments.find_slots','ok','Biscuit · booster'),"Biscuit's booster takes about 15 minutes. "+DT.booster+" at 9:20 am fits your usual mornings.",{opts:['Book it','Another time']}];
       if(r==='staff')return[T('appointments.find_slots','ok','Front desk view'),"Which client is this for? I can book straight into the schedule."];
       st.f='vslot';return[T('appointments.find_slots','ok','New patient slots'),"Happy to. These new-patient times are open:",{opts:['Mon 9:40 am','Wed 2:15 pm','Fri 11:00 am']}];
     }
@@ -181,7 +225,7 @@ const vet={
       if(/biscuit/.test(t))return[T('prescriptions.approve','ok','Biscuit · carprofen'),"Approved. Sam gets a text that it's ready at the front desk."];
       return[T('prescriptions.pending','ok','2 waiting'),"Two refills are waiting: Biscuit (carprofen) and Mochi (insulin). Approve Biscuit's?",{opts:['Approve Biscuit','Hold for now']}];
     }
-    if(/visit|record|chart|history|result/.test(t)){if(r==='visitor')return[T('records.read','no','Pet owners only'),"Records are only shared with a pet's signed-in owner."];return[T('records.read','ok',"Biscuit's chart"),"Last visit: Oct 12, a dental cleaning. Weight 11.2 kg, and everything else looked good."]}
+    if(/visit|record|chart|history|result/.test(t)){if(r==='visitor')return[T('records.read','no','Pet owners only'),"Records are only shared with a pet's signed-in owner."];return[T('records.read','ok',"Biscuit's chart"),"Last visit: "+DT.petVisit+", a dental cleaning. Weight 11.2 kg, and everything else looked good."]}
     if(/schedule|today/.test(t)){if(r!=='staff')return[T('schedule.today','no','Staff only'),"The day's schedule is for clinic staff."];return[T('schedule.today','ok','14 appointments'),"Next up: 10:00 Luna (spay follow-up), 10:20 Pepper (limping), 10:40 Mochi (diabetes check)."]}
     if(/look ?up|patel|client|family/.test(t)){if(r!=='staff')return[T('crm.search','no','Staff only'),"Client records are for clinic staff only."];return[T('crm.search','ok','Patel family · 2 pets'),"Sam Patel: Biscuit (beagle, 6) and Clementine (cat, 3). Nothing owed. Phone and address stay hidden in chat; open the record to see them."]}
     if(/draft/.test(t)&&r==='staff')return[T('messages.draft','wait','6 drafts for your review'),"Drafted. They go out only after you approve them."];
@@ -222,8 +266,8 @@ const tutor={
 };
 
 /* ---------- shop ---------- */
-const P=[{k:'notebook',n:'Linen notebook A5, sage',s:4,o:12,c:'#9fb8a0'},{k:'sharpener',n:'Brass pencil sharpener',s:7,o:18,c:'#d9a441'},{k:'postcard',n:'Risograph postcard set',s:23,o:40,c:'#ff7aa8'},{k:'ink',n:'Fountain pen ink, ocean',s:1,o:0,c:'#2f6fd6'},{k:'washi',n:'Washi tape trio',s:15,o:30,c:'#ffb36b'},{k:'planner',n:'2027 weekly planner',s:0,o:0,c:'#7a6cff'}];
-const FEED=[['Refund request','waiting for staff approval'],['Low stock','Fountain pen ink, ocean'],['Restock due','2027 weekly planner, Fri, Jan 8']];
+const P=[{k:'notebook',n:'Linen notebook A5, sage',s:4,o:12,c:'#9fb8a0'},{k:'sharpener',n:'Brass pencil sharpener',s:7,o:18,c:'#d9a441'},{k:'postcard',n:'Risograph postcard set',s:23,o:40,c:'#ff7aa8'},{k:'ink',n:'Fountain pen ink, ocean',s:1,o:0,c:'#2f6fd6'},{k:'washi',n:'Washi tape trio',s:15,o:30,c:'#ffb36b'},{k:'planner',n:DT.year+' weekly planner',s:0,o:0,c:'#7a6cff'}];
+const FEED=[['Refund request','waiting for staff approval'],['Low stock','Fountain pen ink, ocean'],['Restock due',DT.year+' weekly planner, '+DT.planner]];
 let sold=31, refunds=1, holds=2;
 function drawInv(flash){$('#inv').innerHTML=P.map(p=>{const tot=p.s+p.o;const cl=tot===0?'out':tot<=3?'low':'';return`<div class="prod ${cl}${flash===p.k?' flash':''}"><div class="sw" style="background:${p.c}"></div><b>${esc(p.n)}</b><small><span>${tot===0?'Sold out':p.s+' shop · '+p.o+' online'}</span><em>${tot===0?'':tot<=3?'Low':''}</em></small></div>`}).join('')}
 function drawFeed(){$('#feed').innerHTML=FEED.slice(0,4).map(([a,b])=>`<li>${icon('check')}<span><b>${esc(a)}</b>: ${esc(b)}</span></li>`).join('');$('#sold').textContent=sold}
@@ -246,7 +290,7 @@ const shop={
     if(/add|cart|buy/.test(t)){const p=pf(st.last||'notebook');if(p.o<1)return["That one isn't available online right now."];return[T('cart.add','ok',p.n),"Added to your cart. Checkout is on the store page whenever you're ready.",{fx:()=>{p.o--;sold++;drawInv(p.k);drawFeed()}}]}
     if(/notebook|linen|sage/.test(t)){st.last='notebook';const p=pf('notebook');return[T('inventory.lookup','ok',`${p.s} shop · ${p.o} online`),`Yes! There are ${p.s} in the shop and ${p.o} online right now.`,{opts:['Hold one for pickup','Add to cart']}]}
     if(/ink|pen/.test(t)){st.last='ink';const p=pf('ink');return[T('inventory.lookup','ok',`Ocean ink · ${p.s} left`),p.s?`${p.s===1?'Just 1 bottle':p.s+' bottles'} left, in the shop. Want me to hold one?`:"That one just sold out.",...(p.s?[{opts:['Hold the ink']}]:[])]}
-    if(/planner|calendar|diary/.test(t))return[T('inventory.lookup','ok','Sold out · restock Jan 8'),"Sold out for now. The restock lands Friday, Jan 8. Want an email when it's back?",{opts:['Email me when it is back','No thanks']}];
+    if(/planner|calendar|diary/.test(t))return[T('inventory.lookup','ok','Sold out · back '+DT.planner),"Sold out for now. The restock lands "+DT.planner+". Want an email when it's back?",{opts:['Email me when it is back','No thanks']}];
     if(/email me/.test(t))return[T('notify.subscribe','ok','Back-in-stock alert'),"Done. You'll hear from us the day it's back."];
     if(/order|track|where|ship/.test(t)){st.f='ord';return[T('orders.status','no','Needs an order number'),"I can check that. What's your order number? It's in your receipt email, like HP-20418."]}
     if(/refund|return/.test(t))return[T('refunds.create','wait','Needs staff approval'),"I've started a return. Refunds are approved by our staff, usually the same day.",{fx:()=>{refunds++;FEED.unshift(['Refund request','from chat, waiting for you']);drawFeed()}}];
@@ -280,14 +324,14 @@ const salon={
   who:{visitor:'Cuts, color and booking',client:'Signed in: Jordan, client since 2023'},
   auto:['Book a cut with Priya','Sat 11:00 am',preset('playful'),preset('bold'),preset('minimal'),preset('soft')],
   seed(){return this.role==='client'?[['a',"Hi Jordan! It's been 7 weeks since your cut and gloss with Priya. Want to rebook your usual?"]]:[['u','Do you do curly cuts?'],['a',"We do. Priya and Ana both specialize in curly cuts, and they cut dry so you can see the shape as it goes."]]},
-  chips(){return this.role==='client'?['Rebook my usual','Show my color formula',"Cancel Thursday's visit",'Book a cut with Priya']:['Book a cut with Priya','What does a gloss cost?','Is there parking?','Show my color formula']},
+  chips(){return this.role==='client'?['Rebook my usual','Show my color formula',"Cancel tomorrow's visit",'Book a cut with Priya']:['Book a cut with Priya','What does a gloss cost?','Is there parking?','Show my color formula']},
   reply(t,st){
     const cl=this.role==='client', sign=k=>[T(k,'no','Clients only, sign in'),"That's saved to each client's own account. Sign in and I can pull it up."];
     if(st.f==='sslot'&&/fri|sat|tue/.test(t)){st.f=null;return[T('appointments.create','ok','Cut with Priya · '+cap(t)),"Booked! We'll text a reminder the day before. Come with your hair the way you usually wear it."]}
-    if(/book it/.test(t)&&cl)return[T('appointments.create','ok','Cut & gloss · Sat, Dec 19, 11:00 am'),"You're in for Saturday, Dec 19 at 11:00 am with Priya."];
-    if(/rebook|usual/.test(t)){if(!cl)return sign('clients.history');return[T('appointments.find_slots','ok','Your usual · 2 h'),"Your usual is a cut and gloss with Priya, about 2 hours. Saturday, Dec 19 at 11:00 am is open.",{opts:['Book it','Another time']}]}
-    if(/formula|color history|my color/.test(t)){if(!cl)return sign('clients.formula');return[T('clients.formula','ok','Last used Oct 24'),"Your last gloss: 9.1 clear gloss with a touch of copper, 20 minutes. Priya keeps it on file for next time."]}
-    if(/cancel/.test(t)){if(!cl)return sign('appointments.cancel');return[T('appointments.cancel','wait','Inside 24 hours, front desk decides'),"Thursday is less than 24 hours away, so the front desk confirms late cancellations. I've sent the request, and they'll text you shortly."]}
+    if(/book it/.test(t)&&cl)return[T('appointments.create','ok','Cut & gloss · '+DT.usual+', 11:00 am'),"You're in for "+DT.usual+" at 11:00 am with Priya."];
+    if(/rebook|usual/.test(t)){if(!cl)return sign('clients.history');return[T('appointments.find_slots','ok','Your usual · 2 h'),"Your usual is a cut and gloss with Priya, about 2 hours. "+DT.usual+" at 11:00 am is open.",{opts:['Book it','Another time']}]}
+    if(/formula|color history|my color/.test(t)){if(!cl)return sign('clients.formula');return[T('clients.formula','ok','Last used '+DT.cutLast),"Your last gloss: 9.1 clear gloss with a touch of copper, 20 minutes. Priya keeps it on file for next time."]}
+    if(/cancel/.test(t)){if(!cl)return sign('appointments.cancel');return[T('appointments.cancel','wait','Inside 24 hours, front desk decides'),"Tomorrow's visit is less than 24 hours away, so the front desk confirms late cancellations. I've sent the request, and they'll text you shortly."]}
     if(/book|cut|appointment|priya|\bana\b/.test(t)){st.f='sslot';const who=/\bana\b/.test(t)?'Ana':'Priya';return[T('stylists.availability','ok',who+' · 3 openings'),`${who} has these openings for a cut:`,{opts:['Fri 2:30 pm','Sat 11:00 am','Tue 6:00 pm']}]}
     if(/gloss|price|cost|much/.test(t))return[T('services.lookup','ok','Gloss'),"A gloss is $65 on its own, or $40 added to a cut. It takes about 30 minutes."];
     if(/park/.test(t))return["There's free parking behind the studio, and street parking is free after 6 pm."];
@@ -311,7 +355,7 @@ const PM={answer_questions:[1,1,1],book_appointment:[1,1,1],check_order:[0,1,1],
 const RN=['Visitor','Member','Staff'], RK=['visitor','member','staff'];
 $('#mx').innerHTML=TOOLS.map(([k,n])=>`<tr><td>${n}</td>${[0,1,2].map(r=>`<td><input class="tg" type="checkbox" id="pm-${k}-${r}" data-k="${k}" data-r="${r}" aria-label="${n} for ${RN[r]}" ${PM[k][r]?'checked':''}></td>`).join('')}</tr>`).join('');
 const AUD=[['09:12','Staff','view_customer','ok'],['09:30','Visitor','issue_refund','no']];
-function drawAudit(){$('#audit').innerHTML=AUD.slice(0,5).map(([t,r,k,s])=>`<div><time>${t}</time><span class="${s}">${r} · ${k} · ${{ok:'allowed',wait:'waiting',no:'blocked'}[s]}</span></div>`).join('')}
+function drawAudit(){$('#audit').innerHTML=AUD.slice(0,5).map(([t,r,k,s])=>`<div><time>${t}</time><span class="${s}">${r} · ${esc(plain(k))} · ${{ok:'allowed',wait:'waiting',no:'blocked'}[s]}</span></div>`).join('')}
 drawAudit();
 const role=()=>Math.max(0,RK.indexOf(admin.role));
 const can=k=>!!PM[k][role()];
@@ -320,7 +364,7 @@ const admin={
   roles:[['visitor','Visitor'],['member','Member'],['staff','Staff']], role:'visitor',
   who:{visitor:'Previewing as a visitor',member:'Previewing as a signed-in member',staff:'Previewing as staff'},
   auto:['Book Tuesday at 3',"I'd like a refund"],
-  seed(){return[['a',"Ask for something, then flip a switch and ask again. Every tool call lands in the log."]]},
+  seed(){return[['a',"Ask for something, then flip a switch and ask again. Every step lands in the log."]]},
   chips(){return['Book Tuesday at 3','Where is my order?',"I'd like a refund",'Look up Dana Ruiz','Set notebooks to 20']},
   reply(t){
     if(/stock|inventory|set .* to/.test(t)){if(!can('edit_inventory'))return off('edit_inventory',"I can't change stock here. That's for staff.");return[T('edit_inventory','ok','Notebooks → 20'),"Updated: 20 notebooks in stock."]}
@@ -359,10 +403,10 @@ const trail={
   }
 };
 /* the shop's page sends events; the owner's rules turn them into suggestions */
-const TRG={boots:{ev:'cart_add',data:{sku:'SW-210',name:'Switchback boots'},rule:'boot-fit',tpl:'Do the {{name}} come in wide sizes?'},shell:{ev:'product_view',data:{sku:'RS-04',name:'rain shells'},rule:'shell-pick',tpl:'Which of the {{name}} is best for Saturday?'}};
+const TRG={boots:{saw:'trail boots added to the cart',data:{name:'Switchback boots'},rule:'boot-fit',tpl:'Do the {{name}} come in wide sizes?'},shell:{saw:'someone looking at rain shells',data:{name:'rain shells'},rule:'shell-pick',tpl:'Which of the {{name}} is best for Saturday?'}};
 function trFire(k){
   const r=TRG[k],text=r.tpl.replace(/\{\{(\w+)\}\}/g,(_,f)=>r.data[f]||'');
-  const evl=$('#tr-evl');evl.textContent=`WebAgentWidget.trigger('${r.ev}', {sku: '${r.data.sku}'})`;evl.classList.remove('hit');void evl.offsetWidth;evl.classList.add('hit');
+  const evl=$('#tr-evl');evl.textContent=`The chat sees: ${r.saw}`;evl.classList.remove('hit');void evl.offsetWidth;evl.classList.add('hit');
   const ch=$('.chips',chats.trail.root);
   $$('.sg',ch).forEach(b=>{if(b.dataset.rule===r.rule)b.remove()});
   const b=document.createElement('button');b.type='button';b.className='sg new';b.dataset.rule=r.rule;b.innerHTML=icon('spark')+esc(text);
@@ -415,7 +459,7 @@ const lofts={
     }
     if(/owner|quote/.test(t)){
       if(!staff)return[T('staff_message_send','no','Staff only'),"Messages to the owner come from building staff."];
-      return[T('staff_message_send','ok','To Harriet, the owner'),"Sent Harriet the roof quote with a note that it expires on the 20th. Her answer will come to the staff inbox."];
+      return[T('staff_message_send','ok','To Harriet, the owner'),"Sent Harriet the roof quote with a note that it expires in two weeks. Her answer will come to the staff inbox."];
     }
     if(/leave|not now/.test(t))return["Okay, I'll leave them open."];
     if(/thank|great|perfect/.test(t))return["You're welcome!"];
@@ -459,7 +503,7 @@ const print={
 };
 
 /* ---------- bookkeeper: a task list, reminders and weekly automations ---------- */
-const CPT=[['Collect',[['st','Bank statements',1],['rc','December receipts',0],['pr','Payroll report',1]]],['Reconcile',[['ck','Checking account',0],['cc','Credit card',0]]],['Report',[['pl','Profit and loss',0],['ye','Year-end summary',0]]]];
+const CPT=[['Collect',[['st','Bank statements',1],['rc',DT.month+' receipts',0],['pr','Payroll report',1]]],['Reconcile',[['ck','Checking account',0],['cc','Credit card',0]]],['Report',[['pl','Profit and loss',0],['ye','Monthly summary',0]]]];
 const cpAll=()=>CPT.flatMap(s=>s[1]), cpDone=()=>cpAll().filter(x=>x[2]).length, cpNext=()=>cpAll().find(x=>!x[2]);
 function cpDraw(fl){
   const nx=cpNext();
@@ -471,9 +515,9 @@ cpDraw();
 const books={
   roles:[['visitor','Visitor'],['client','Client'],['keeper','Bookkeeper']], role:'client',
   who:{visitor:'Bookkeeping for local businesses',client:'Signed in: Theo, Dove Street Bakery',keeper:'Signed in: Mara, bookkeeper'},
-  auto:['Here are my December receipts',"How's my year-end close going?"],
-  seed(){const r=this.role;return r==='client'?[['a',`Morning, Theo. Your year-end close is ${cpDone()} of 7 steps done, and December receipts are the next thing we need from you.`]]:r==='keeper'?[['a',"Morning, Mara. Dove Street Bakery's close is in progress, and the checking account is ready to reconcile."]]:[['u','Do you work with restaurants?'],['a',"We do. About a third of our clients are cafés, bakeries and restaurants."]]},
-  chips(){const r=this.role;return r==='client'?['Here are my December receipts',"How's my year-end close going?",'Remind me about estimated taxes','Can I deduct my delivery van?']:r==='keeper'?['Reconcile the checking account','Chase missing receipts every Monday',"How's Dove Street's close going?",'Draft the profit and loss']:['What do you charge?','Book a free call','Can I deduct my delivery van?','How does it work?']},
+  auto:[`Here are my ${DT.month} receipts`,"How's my month-end close going?"],
+  seed(){const r=this.role;return r==='client'?[['a',`Morning, Theo. Your month-end close is ${cpDone()} of 7 steps done, and ${DT.month} receipts are the next thing we need from you.`]]:r==='keeper'?[['a',"Morning, Mara. Dove Street Bakery's close is in progress, and the checking account is ready to reconcile."]]:[['u','Do you work with restaurants?'],['a',"We do. About a third of our clients are cafés, bakeries and restaurants."]]},
+  chips(){const r=this.role;return r==='client'?[`Here are my ${DT.month} receipts`,"How's my month-end close going?",'Remind me about estimated taxes','Can I deduct my delivery van?']:r==='keeper'?['Reconcile the checking account','Chase missing receipts every Monday',"How's Dove Street's close going?",'Draft the profit and loss']:['What do you charge?','Book a free call','Can I deduct my delivery van?','How does it work?']},
   onRole(){cpDraw()},
   reply(t,st){
     const r=this.role,vis=r==='visitor',kp=r==='keeper';
@@ -482,12 +526,12 @@ const books={
     if(/deduct|write off|tax (question|advice)/.test(t))return[T('request_human','wait','Sent to Mara'),"That depends on how you use the van, so I've passed it to Mara instead of guessing. She usually answers within a day, right here."];
     if(/receipt/.test(t)&&!/chase|monday|missing/.test(t)){
       if(vis)return sign('read_user_file');
-      if(cpAll().find(x=>x[0]==='rc')[2])return[T('task_list_read','ok','December receipts ✓'),"December receipts are already in. Thanks!"];
-      return[T('read_user_file','ok','3 receipts · December'),"Got all three: flour from Hillside Mill for $412.60, the oven repair for $285.00 and packaging for $96.40. They're filed under December.",T('task_list_write','ok','December receipts ✓'),{fx:()=>cpTick('rc')}];
+      if(cpAll().find(x=>x[0]==='rc')[2])return[T('task_list_read','ok',DT.month+' receipts ✓'),DT.month+" receipts are already in. Thanks!"];
+      return[T('read_user_file','ok','3 receipts · '+DT.month),"Got all three: flour from Hillside Mill for $412.60, the oven repair for $285.00 and packaging for $96.40. They're filed under "+DT.month+".",T('task_list_write','ok',DT.month+' receipts ✓'),{fx:()=>cpTick('rc')}];
     }
     if(/close|progress|how's|status|going/.test(t)){
       if(vis)return["Each client gets a task list for their close, so they can see what's done and what's next."];
-      const n=cpNext();return[T('task_list_read','ok','Year-end close'),`${cpDone()} of 7 steps are done. ${n?`Next up is the ${n[1].toLowerCase()}${n[0]==='ck'?', which Mara has planned for Thursday':''}.`:'Everything is done!'}`];
+      const n=cpNext();return[T('task_list_read','ok','Month-end close'),`${cpDone()} of 7 steps are done. ${n?`Next up is the ${n[1].toLowerCase()}${n[0]==='ck'?', which Mara has planned for Thursday':''}.`:'Everything is done!'}`];
     }
     if(/reconcile|checking/.test(t)){
       if(!kp)return vis?sign('task_list_write'):[T('task_list_read','ok','Checking account'),"Mara reconciles the accounts. It's planned for Thursday, and you'll see it tick off here."];
@@ -496,11 +540,11 @@ const books={
     if(/profit|p&l|draft the/.test(t)){
       if(!kp)return vis?sign('save_file'):["Mara drafts the profit and loss once the accounts are reconciled."];
       const w=['rc','ck'].filter(k=>!cpAll().find(x=>x[0]===k)[2]);
-      if(w.length)return[T('task_list_read','ok',`${w.length} step${w.length>1?'s':''} first`),`The profit and loss comes after ${w.map(k=>k==='rc'?'the December receipts':'the checking account').join(' and ')}, so I'll draft it once ${w.length>1?'those are':'that is'} finished.`];
-      return[T('task_list_write','ok','Profit and loss ✓'),T('save_file','ok','Dove Street P&L 2026.pdf'),"Drafted and saved to Theo's files. Sales are up 12% on last year.",{fx:()=>cpTick('pl')}];
+      if(w.length)return[T('task_list_read','ok',`${w.length} step${w.length>1?'s':''} first`),`The profit and loss comes after ${w.map(k=>k==='rc'?`the ${DT.month} receipts`:'the checking account').join(' and ')}, so I'll draft it once ${w.length>1?'those are':'that is'} finished.`];
+      return[T('task_list_write','ok','Profit and loss ✓'),T('save_file','ok',`Dove Street P&L, ${DT.month}.pdf`),"Drafted and saved to Theo's files. Sales are up 12% on last year.",{fx:()=>cpTick('pl')}];
     }
-    if(/remind/.test(t)){if(vis)return sign('remind_me');return[T('remind_me','ok','Jan 12, 9:00 am'),"I'll remind you on Jan 12, three days before the fourth-quarter estimated payment is due on Jan 15.",{fx:()=>cpAuto('Jan 12, 9:00 am','Estimated tax reminder')}]}
-    if(/monday|chase|every/.test(t)){if(!kp)return[T('schedule_task','no','Bookkeepers only'),"Repeating jobs are set up by the bookkeepers."];return[T('schedule_task','ok','Mondays, 8:00 am'),"Done. Every Monday at 8 am I'll check each client's list and ask for any missing receipts. It's under Automations, where you can pause it.",{fx:()=>cpAuto('Mondays, 8:00 am','Ask clients for missing receipts')}]}
+    if(/remind/.test(t)){if(vis)return sign('remind_me');return[T('remind_me','ok',DT.taxNudge+', 9:00 am'),`I'll remind you on ${DT.taxNudge}, three days before the ${DT.taxQ}-quarter estimated payment is due on ${DT.taxDue}.`,{fx:()=>cpAuto(DT.taxNudge+', 9:00 am','Estimated tax reminder')}]}
+    if(/monday|chase|every/.test(t)){if(!kp)return[T('schedule_task','no','Bookkeepers only'),"Repeating jobs are set up by the bookkeepers."];return[T('schedule_task','ok','Mondays, 8:00 am'),"Done. Every Monday at 8 am I'll check each client's list and ask for any missing receipts. It's under Repeating jobs, where you can pause it.",{fx:()=>cpAuto('Mondays, 8:00 am','Ask clients for missing receipts')}]}
     if(/cost|charge|price/.test(t))return[T('knowledge_file_search','ok','Services and prices'),"Monthly bookkeeping starts at $180 for one bank account. A year-end close is $450, or included with a yearly plan."];
     if(/call|talk|meet|book/.test(t)){st.f='call';return[T('offer_choices','ok','Free 20-minute calls'),"Mara has these free 20-minute calls open:",{opts:['Tue 10:00 am','Thu 2:30 pm']}]}
     if(/how does|how it works|work\?/.test(t))return["You send statements and receipts here, we keep your books each month, and you can watch the task list tick off as each step is done."];
@@ -535,16 +579,16 @@ const lib={
     const r=this.role,mem=r==='member';
     libUsed[r]++;libDraw(true);
     if(libUsed[r]>LIBCAP[r])return[T('Daily limit','no',`${LIBCAP[r]} of ${LIBCAP[r]} used`),"That's today's messages for visitors. Sign in with your library card for more, or come back tomorrow."];
-    if(st.f==='room'&&/^\d/.test(t)){st.f=null;return[T('mcp_call_tool','ok','rooms.book · Room B'),`Room B is yours today at ${t}. Check in at the front desk.`]}
-    if(/hobbit|who wrote/.test(t))return[T('web_search','ok','who wrote The Hobbit'),T('web_read','ok','2 pages read'),T('mcp_call_tool','ok','catalog.search · 4 copies'),"J. R. R. Tolkien wrote it, and it was first published in 1937. We have 4 copies, and 2 are on the shelf at Bayview right now.",{fx:()=>libSrc([['An encyclopedia article','The Hobbit, publication history'],["The publisher's page",'About the author'],['Bayview catalog','4 copies, 2 on the shelf']])}];
-    if(/still in|weekend loaf\?/.test(t))return[T('mcp_call_tool','ok','catalog.search · 1 on the shelf'),"Yes, one copy of The Weekend Loaf is still on the shelf at 641.815."];
-    if(/hold/.test(t)){if(!mem)return[T('mcp_call_tool','no','Card holders only, sign in'),"Holds need a library card, so we know who to save it for. Sign in and I'll place it."];return[T('mcp_call_tool','ok','catalog.place_hold'),"Done. The Weekend Loaf is on hold for you at Bayview until Saturday."]}
-    if(/bread|baking|sourdough|cook/.test(t))return[T('mcp_call_tool','ok','catalog.search · 12 titles'),"We have 12 books on bread baking. For beginners, The Weekend Loaf and Flour, Water, Time are both on the shelf at 641.815.",{fx:()=>libSrc([['Bayview catalog','12 titles on bread baking']])},...(mem?[{opts:['Place a hold on The Weekend Loaf']}]:[])];
+    if(st.f==='room'&&/^\d/.test(t)){st.f=null;return[T('rooms.book','ok','Room B'),`Room B is yours today at ${t}. Check in at the front desk.`]}
+    if(/hobbit|who wrote/.test(t))return[T('web_search','ok','who wrote The Hobbit'),T('web_read','ok','2 pages read'),T('mcp_call_tool','ok','4 copies'),"J. R. R. Tolkien wrote it, and it was first published in 1937. We have 4 copies, and 2 are on the shelf at Bayview right now.",{fx:()=>libSrc([['An encyclopedia article','The Hobbit, publication history'],["The publisher's page",'About the author'],['Bayview catalog','4 copies, 2 on the shelf']])}];
+    if(/still in|weekend loaf\?/.test(t))return[T('mcp_call_tool','ok','1 on the shelf'),"Yes, one copy of The Weekend Loaf is still on the shelf at 641.815."];
+    if(/hold/.test(t)){if(!mem)return[T('mcp_call_tool','no','Card holders only, sign in'),"Holds need a library card, so we know who to save it for. Sign in and I'll place it."];return[T('mcp_call_tool','ok','Hold placed'),"Done. The Weekend Loaf is on hold for you at Bayview until Saturday."]}
+    if(/bread|baking|sourdough|cook/.test(t))return[T('mcp_call_tool','ok','12 titles'),"We have 12 books on bread baking. For beginners, The Weekend Loaf and Flour, Water, Time are both on the shelf at 641.815.",{fx:()=>libSrc([['Bayview catalog','12 titles on bread baking']])},...(mem?[{opts:['Place a hold on The Weekend Loaf']}]:[])];
     if(/room|study/.test(t)){if(!mem)return[T('wiki_get','ok','Study rooms'),"Rooms seat up to 6, and card holders can book 2 hours a day. Without a card, the second-floor tables are first come, first served."];st.f='room';return[T('wiki_get','ok','Study rooms'),"Rooms seat up to 6 and you can book 2 hours a day. These are free today:",{opts:['3:00 pm','5:30 pm']}]}
     if(/print/.test(t))return[T('wiki_get','ok','Printing'),"Printing is 10 cents a page in black and white and 50 cents in color. Send files from your phone to the print desk, then pay at the kiosk."];
     if(/hour|open|close/.test(t))return[T('wiki_get','ok','Hours'),"Bayview is open 9 am to 8 pm Monday to Thursday, and 10 am to 5 pm Friday to Sunday."];
-    if(/renew/.test(t)){if(!mem)return[T('mcp_call_tool','no','Card holders only, sign in'),"Sign in with your card and I can renew it."];return[T('mcp_call_tool','ok','catalog.renew'),"Renewed. Night Gardens is now due Jan 10."]}
-    if(/due|my books|loans|checked out/.test(t)){if(!mem)return[T('mcp_call_tool','no','Card holders only, sign in'),"Sign in with your card and I can check your loans."];return[T('mcp_call_tool','ok','catalog.loans · 2 items'),"You have 2 books out. Night Gardens is due Dec 20, and Small Engines is due Jan 4.",{opts:['Renew Night Gardens','Not now']}]}
+    if(/renew/.test(t)){if(!mem)return[T('mcp_call_tool','no','Card holders only, sign in'),"Sign in with your card and I can renew it."];return[T('mcp_call_tool','ok','Renewed'),"Renewed. Night Gardens is now due "+DT.loanNew+"."]}
+    if(/due|my books|loans|checked out/.test(t)){if(!mem)return[T('mcp_call_tool','no','Card holders only, sign in'),"Sign in with your card and I can check your loans."];return[T('mcp_call_tool','ok','2 books out'),"You have 2 books out. Night Gardens is due "+DT.loan1+", and Small Engines is due "+DT.loan2+".",{opts:['Renew Night Gardens','Not now']}]}
     if(/not now|no thanks/.test(t))return["No problem."];
     if(/thank|great|perfect/.test(t))return["Happy reading!"];
     return["I can search the catalog, look things up on the web, or tell you about rooms, printing and hours."];
@@ -556,13 +600,13 @@ const KDEV={phone:'bad',tablet:'ok',desktop:'ok',dark:'bad'};
 let ksFixed=false,ksPend=false;
 function ksRun(good){const R=good?{phone:'ok',tablet:'ok',desktop:'ok',dark:'ok'}:KDEV,sp=$$('#ks-devs span');sp.forEach(s=>s.className='run');sp.forEach((s,i)=>setTimeout(()=>{s.className=R[s.dataset.d]},rmq.matches?0:400+i*320))}
 function ksLog(x){const ol=$('#ks-log');ol.insertAdjacentHTML('beforeend',`<li class="new"><time>${hhmm()}</time>${esc(x)}</li>`);ol.scrollTop=ol.scrollHeight}
-function ksAsk(){ksPend=true;$('#ks-ap').innerHTML=`<div class="apv"><b>cf_pages_deploy</b><span>Publish the phone menu and dark text fix to lumen-yoga.example</span><div><button type="button" data-ap="approve">Approve</button><button type="button" class="no" data-ap="deny">Deny</button></div></div>`}
+function ksAsk(){ksPend=true;$('#ks-ap').innerHTML=`<div class="apv"><b>Publish to the live site</b><span>Phone menu and dark text fix, for lumen-yoga.example</span><div><button type="button" data-ap="approve">Approve</button><button type="button" class="no" data-ap="deny">Deny</button></div></div>`}
 const dev={
   roles:[['visitor','Visitor'],['client','Client'],['dev','Developer']], role:'client',
   who:{visitor:'Websites for small businesses',client:'Signed in: Priya, Lumen Yoga',dev:'Signed in: Kai, developer'},
   auto:['Check my site on phones','Fix both'],
-  seed(){const r=this.role;return r==='client'?[['a',"Hi Priya. Your site had 1,240 visits last week, and the new class schedule page is live."]]:r==='dev'?[['a',ksPend?"Morning, Kai. One deploy is waiting for your approval.":"Morning, Kai. Lumen Yoga's preview build finished, and nothing is waiting for approval."]]:[['u','Do you build sites for yoga studios?'],['a',"We do. About a third of our clients are studios and gyms, and every site is checked on phones before launch."]]},
-  chips(){const r=this.role;return r==='visitor'?['Check my site on phones','How much is a new site?','Book a call','Is my site slow?']:r==='dev'?['Check my site on phones','Fix both','Publish the fix','Show the deploy log']:['Check my site on phones','Fix both','Publish the fix','Is my site slow?']},
+  seed(){const r=this.role;return r==='client'?[['a',"Hi Priya. Your site had 1,240 visits last week, and the new class schedule page is live."]]:r==='dev'?[['a',ksPend?"Morning, Kai. One update is waiting for your approval.":"Morning, Kai. Lumen Yoga's preview is ready, and nothing is waiting for approval."]]:[['u','Do you build sites for yoga studios?'],['a',"We do. About a third of our clients are studios and gyms, and every site is checked on phones before launch."]]},
+  chips(){const r=this.role;return r==='visitor'?['Check my site on phones','How much is a new site?','Book a call','Is my site slow?']:r==='dev'?['Check my site on phones','Fix both','Publish the fix','Show the publish log']:['Check my site on phones','Fix both','Publish the fix','Is my site slow?']},
   reply(t,st){
     const r=this.role,vis=r==='visitor',site=vis?'your-site.example':'lumen-yoga.example';
     if(st.f==='call'&&/^(wed|fri)/.test(t)){st.f=null;return[T('request_human','wait','The studio confirms'),`I've asked the team to hold ${cap(t)} for a call. They'll confirm by email.`]}
@@ -576,13 +620,13 @@ const dev={
       if(vis)return["We can fix that. Our care plan covers small fixes like these. Want to book a call?",{opts:['Book a call']}];
       if(ksFixed)return["That fix is already done. It's waiting to be published."];
       ksFixed=true;
-      return[T('gh_pr_create','ok','#41 Fix phone menu and dark text'),T('gh_checks_read','ok','4 of 4 checks passed'),T('browser_record','ok','Preview at all 4 sizes'),r==='dev'?"The change is ready and the preview looks right at every size. Publish it?":"The fix is ready and the preview looks right at every size. A developer approves it before it goes live.",{fx:()=>{ksRun(true);ksLog('gh_pr_create #41');ksLog('gh_checks_read 4/4 ✓')}},{opts:['Publish the fix']}];
+      return[T('gh_pr_create','ok','Phone menu and dark text'),T('gh_checks_read','ok','4 of 4 passed'),T('browser_record','ok','Preview at all 4 sizes'),r==='dev'?"The change is ready and the preview looks right at every size. Publish it?":"The fix is ready and the preview looks right at every size. A developer approves it before it goes live.",{fx:()=>{ksRun(true);ksLog('Fix prepared');ksLog('4 of 4 tests passed ✓')}},{opts:['Publish the fix']}];
     }
     if(/check|test|phone|mobile|dark|tablet/.test(t)){
       const ok=ksFixed&&!vis;
       return[T('browser_read','ok',`${site} · home`),T('browser_record','ok','Phone, tablet, desktop, dark'),ok?"All four look right now: phone, tablet, desktop and dark mode.":"Tablet and desktop look right. On phones the menu button covers the logo, and in dark mode the class times are too faint to read.",{fx:()=>ksRun(ok)},...(ok?[]:[{opts:vis?['How much is a new site?','Book a call']:['Fix both','Just the phone menu']}])];
     }
-    if(/log/.test(t)){if(r!=='dev')return[T('cf_pages_read','no','Developers only'),"The deploy log is for the studio's developers."];return[T('cf_pages_read','ok','lumen-yoga · deploys'),`The latest are listed in the deploy log on the left. ${ksPend?'One production deploy is waiting for approval.':'Nothing is waiting.'}`]}
+    if(/log/.test(t)){if(r!=='dev')return[T('cf_pages_read','no','Developers only'),"The publish log is for the studio's developers."];return[T('cf_pages_read','ok','Lumen Yoga'),`The latest are listed in the publish log. ${ksPend?'One update is waiting for approval.':'Nothing is waiting.'}`]}
     if(/slow|speed|fast|load/.test(t))return[T('browser_read','ok','Load timing'),"The home page loads in 1.4 seconds on a phone. The biggest delay is the hero photo, which could be half its size."];
     if(/cost|price|how much/.test(t))return[T('knowledge_file_search','ok','Packages'),"A five-page site starts at $2,400. Care plans with monthly checks and small fixes are $90 a month."];
     if(/call|talk|book/.test(t)){st.f='call';return[T('offer_choices','ok','Free intro calls'),"These 20-minute calls are open:",{opts:['Wed 11:00 am','Fri 3:00 pm']}]}
@@ -593,10 +637,10 @@ const dev={
 function ksDecide(d){
   const c=chats.dev,ap=$('#ks-ap .apv');if(!ap)return;
   c.touch();
-  if(dev.role!=='dev'){c.run([T('cf_pages_deploy','no','Developers only'),"Only Kestrel's developers can approve a live deploy."]);return}
+  if(dev.role!=='dev'){c.run([T('cf_pages_deploy','no','Developers only'),"Only Kestrel's developers can publish to a live site."]);return}
   ksPend=false;ap.classList.add(d==='approve'?'dn':'dny');$$('button',ap).forEach(b=>b.disabled=true);
-  const code=$('.s-dev .r .evl');code.textContent=`WebAgentWidget.approve('ap_7f2', '${d}')`;
-  c.run(d==='approve'?[T('cf_pages_deploy','ok','lumen-yoga.example · live'),"Live. The phone menu and dark-mode fixes are on the real site now.",{fx:()=>ksLog('cf_pages_deploy production ✓')}]:[T('cf_pages_deploy','no','Denied'),"Okay, nothing was published. The change stays ready for later."]);
+  $('.s-dev .r .evl').textContent=d==='approve'?'Approved by Kai, just now.':'Denied by Kai, just now.';
+  c.run(d==='approve'?[T('cf_pages_deploy','ok','lumen-yoga.example · live'),"Live. The phone menu and dark-mode fixes are on the real site now.",{fx:()=>ksLog('Published to the live site ✓')}]:[T('cf_pages_deploy','no','Denied'),"Okay, nothing was published. The change stays ready for later."]);
 }
 const bots={music,resto,vet,tutor,shop,salon,trail,lofts,print,books,lib,dev,admin}, chats={};
 const ping=ch=>{ch.classList.remove('ping');void ch.offsetWidth;ch.classList.add('ping')};
@@ -625,7 +669,7 @@ let slides=$$('.slide:not(.xtra):not(.gone)',stage);
 /* any card button with data-say sends its words into that slide's chat */
 stage.addEventListener('click',e=>{const b=e.target.closest('[data-say]');if(!b)return;const ch=$('.chat',b.closest('.slide')),c=chats[ch.dataset.bot];c.touch();c.send(b.dataset.say);ping(ch)});
 let N=slides.length, NAMES=slides.map(s=>s.dataset.name);
-const LEAD=.6, TAIL=.81, D=.035;
+const TAIL=.81, D=.035;
 /* each demo: the chat shows, then its launcher shows for the same stretch, then the wheel turns */
 const MINAT=.386, TS=.812, TE=.96;
 const hex=h=>{h=h.trim().replace('#','');return[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)||255)};
@@ -633,7 +677,7 @@ let BG=[],PB=[255,255,255];
 function readBG(){BG=slides.map(s=>hex(getComputedStyle(s).getPropertyValue('--sbg')));PB=(getComputedStyle(body).backgroundColor.match(/[\d.]+/g)||[255,255,255]).slice(0,3).map(Number)}
 readBG();
 let SHOP_K=slides.indexOf($('.s-shop'));
-let holdBG=0,HH=0,W=0,H=0,R=0,DA=0,sw=0,sh=0,top0=0,seg=1,rd=0,da=0,cur=null,run=false,last=0,settleT=0;
+let holdBG=0,HH=0,W=0,H=0,R=0,DA=0,sw=0,sh=0,top0=0,seg=1,rd=0,da=0,cur=null,run=false,last=0,settleT=0,frozen=false;
 let labs=[],tks=[];
 function buildDial(){dial.innerHTML=NAMES.map((n,i)=>`<button type="button" class="lab" data-go="${i}"><i></i>${n}</button>`).join('')+Array.from({length:N*4+5},()=>'<span class="tk"></span>').join('');labs=$$('.lab',dial);tks=$$('.tk',dial)}
 buildDial();
@@ -641,31 +685,35 @@ buildDial();
 function layout(){
   HH=$('.nav').offsetHeight;document.documentElement.style.setProperty('--hh',HH+'px');
   body.classList.toggle('rm',rmq.matches);
-  if(rmq.matches){wheel.style.height='';slides.forEach(s=>{s.style.transform='';s.inert=false});return}
+  if(rmq.matches){wheel.style.height='';slides.forEach(s=>{s.style.transform=s.style.visibility=s.style.opacity='';s.inert=false});return}
   W=stage.clientWidth;H=stage.clientHeight;
   const ph=W<700;
   sw=W;sh=H;top0=0;
   R=3*(W+H);DA=(W*1.5+120)/R;
   seg=Math.max(1600,H*5.4);
-  wheel.style.height=(H+(LEAD+N-1+TAIL)*seg)+'px';
+  wheel.style.height=(H+(N-1+TAIL)*seg)+'px';
   slides.forEach(s=>{s.style.width=sw+'px';s.style.height=sh+'px';s.style.left=(W-sw)/2+'px';s.style.top=top0+'px'});
   rd=Math.min(Math.max(W*.75,460),1000);da=(ph?132:176)/rd;
   cur=null;kick();
 }
+/* how far down the page each demo starts */
+const demoY=k=>Math.ceil(wheel.getBoundingClientRect().top+scrollY+k*seg+(k?seg*.04:0));
 const ease=x=>x*x*x*(x*(x*6-15)+10);
 function target(){
-  const r=-wheel.getBoundingClientRect().top/seg-LEAD;
-  if(r<0){const u=Math.min(1,Math.max(0,(r+LEAD)/(LEAD*.8)));return -LEAD+(LEAD-D)*(1-(1-u)**3)}
+  /* the first demo is already in place, square on, when it comes up under the street */
+  const r=-wheel.getBoundingClientRect().top/seg;
+  if(r<=0)return 0;
   if(r>=N-1)return N-1-D+2*D*Math.min(1,(r-N+1)/TAIL)*.5;
   const i=Math.floor(r),f=r-i,u=Math.min(1,Math.max(0,(f-TS)/(TE-TS)));
-  return i-D+2*D*f+(1-2*D)*ease(u);
+  return i?i-D+2*D*f+(1-2*D)*ease(u):D*f+(1-2*D)*ease(u);
 }
 function draw(s){
   const cy=top0+sh/2;
   slides.forEach((el,k)=>{
     const a=(k-s)*DA;
-    if(Math.abs(a)>1.6){el.style.visibility='hidden';el.inert=true;return}
-    el.style.visibility='';
+    /* out of view: moved off the stage and fully clear, so no part of it can show behind another demo */
+    if(Math.abs(a)>1.6){el.style.visibility='hidden';el.style.opacity='0';el.style.transform='translate3d(-300vw,0,0)';el.inert=true;return}
+    el.style.visibility=el.style.opacity='';
     const x=R*Math.sin(a),y=R*(1-Math.cos(a)),sc=1-.05*Math.min(1,Math.abs(k-s));
     el.style.transform=`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) rotate(${(a*57.2958).toFixed(3)}deg) scale(${sc.toFixed(4)})`;
     el.inert=Math.abs(k-s)>.5;
@@ -673,6 +721,9 @@ function draw(s){
   });
   const k0=Math.round(Math.max(0,Math.min(N-1,s))),t=Math.min(1,Math.abs(s-k0)/.5),f=t*t*(3-2*t),col=BG[k0].map((v,i)=>Math.round(v+(PB[i]-v)*f));
   if(!holdBG)stage.style.background=`rgb(${col})`;if(typeof navEl!=='undefined')headTint();
+  drawDial(s);
+}
+function drawDial(s){
   labs.forEach((el,k)=>{const a=(k-s)*da,x=W/2+rd*Math.sin(a),y=34+rd*(1-Math.cos(a));el.style.transform=`translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%) rotate(${(a*57.2958).toFixed(2)}deg)`;el.style.opacity=Math.max(0,1-Math.abs(a)/1.1).toFixed(3);el.classList.toggle('on',Math.abs(k-s)<.5)});
   const ri=rd-26;
   tks.forEach((el,j)=>{const a=((j-2)/4-s)*da,x=W/2+ri*Math.sin(a),y=60+ri*(1-Math.cos(a));el.style.transform=`translate(${x.toFixed(1)}px,${(y-4).toFixed(1)}px) rotate(${(a*57.2958).toFixed(2)}deg)`;el.style.opacity=(Math.max(0,1-Math.abs(a)/1.2)*(j%4===2?1:.5)).toFixed(3)});
@@ -683,12 +734,13 @@ function settle(){
   settleT=setTimeout(()=>{
     if(run||cur===null)return;
     const r=wheel.getBoundingClientRect();
-    if(r.top>1||r.bottom<innerHeight-1)return;
     const k=Math.round(cur);
+    if(r.top>(k?1:innerHeight*.35)||r.bottom<innerHeight-1)return;
     if(k>=0&&k<N&&Math.abs(k-cur)<.06&&!$('.sl.min',slides[k])){const ch=$('.chat',slides[k]);if(ch)chats[ch.dataset.bot].auto()}
   },700);
 }
 function tick(t){
+  if(frozen){run=false;return}
   const dt=Math.min(.05,(t-last)/1000||.016);last=t;
   const tg=target();
   if(cur===null)cur=tg;
@@ -697,7 +749,7 @@ function tick(t){
   draw(cur);
   if(cur!==tg)requestAnimationFrame(tick);else{run=false;settle()}
 }
-function kick(){if(rmq.matches)return;clearTimeout(settleT);if(!run){run=true;last=performance.now();requestAnimationFrame(tick)}}
+function kick(){if(rmq.matches||frozen)return;clearTimeout(settleT);if(!run){run=true;last=performance.now();requestAnimationFrame(tick)}}
 addEventListener('scroll',kick,{passive:true});
 const ro=new ResizeObserver(layout);ro.observe(stage);ro.observe($('.nav'));
 rmq.addEventListener('change',layout);
@@ -728,6 +780,28 @@ const SF=[
   {who:'Visitor',q:'Book a haircut for Saturday at 11',s:[['user','Who is asking?','A visitor who is not signed in','ok'],['shield','Is that tool allowed?','Booking is on for everyone','ok'],['check','Does it need a yes?','No, bookings confirm on their own','ok'],['check','What happens',"It's booked, and a confirmation is on its way.",'ok']]}
 ];
 let sfK=0,sfTok=0,sfUser=false;
+/* the refund example follows the limit you set */
+let lim=50;
+function limDraw(){
+  $('#lim-o').textContent='$'+lim;
+  const s=SF[0].s,over=240>lim;
+  s[2]=over?['clock','Does it need a yes?',`It's over your $${lim} limit, so a manager approves it`,'wait']:['check','Does it need a yes?',`No, it's within your $${lim} limit`,'ok'];
+  s[3]=over?['check','What happens','The request goes to the manager. Ellis gets an email once it is approved.','wait']:['check','What happens','The refund goes through, and Ellis gets an email. It shows in your log.','ok'];
+  return over;
+}
+$('#lim').addEventListener('input',e=>{
+  const was=240>lim;lim=+e.target.value;const over=limDraw();sfUser=true;
+  if(sfK||was!==over)drawSafe(0);else $$('#sf-flow li>div>span')[2].textContent=SF[0].s[2][2];
+});
+/* a light runs down the checks and takes each one's colour */
+function runBead(){
+  const ol=$('#sf-flow ol');if(rmq.matches||!ol.animate)return;
+  const b=document.createElement('i');b.className='bead';b.setAttribute('aria-hidden','true');ol.append(b);
+  const o=ol.getBoundingClientRect(),ds=$$('.dt',ol),at=ds.map(d=>{const r=d.getBoundingClientRect();return{top:r.top-o.top+r.height/2+'px',color:getComputedStyle(d).color}});
+  const n=at.length,T=120+n*330;
+  b.animate([{...at[0],opacity:0,transform:'scale(.4)'},...at.map((k,i)=>({...k,opacity:1,transform:'scale(1)',offset:(60+i*330)/(T+400)})),{...at[n-1],opacity:0,transform:'scale(3.4)',offset:1}],{duration:T+400,easing:'cubic-bezier(.4,0,.3,1)'}).onfinish=()=>b.remove();
+}
+$$('.plb').forEach(b=>b.addEventListener('click',()=>{const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);const [x,y]=$$('.x span',b);x.setAttribute('aria-hidden',on);y.setAttribute('aria-hidden',!on)}));
 $('#sf-q').innerHTML=SF.map((x,i)=>`<button type="button" role="tab" id="sf-t${i}" aria-controls="sf-flow" aria-selected="false" data-k="${i}"><small>${esc(x.who)}</small>“${esc(x.q)}”</button>`).join('');
 function drawSafe(k){
   sfK=k;const x=SF[k],tok=++sfTok;
@@ -735,6 +809,7 @@ function drawSafe(k){
   $('#sf-flow').setAttribute('aria-labelledby','sf-t'+k);
   $('#sf-flow').innerHTML=`<p class="q">“${esc(x.q)}”<small>${esc(x.who)}</small></p><ol>${x.s.map(([ic,t,d,s],i)=>`<li class="${i===x.s.length-1?'res':''}"><span class="dt ${s}">${icon(ic)}</span><div><b>${esc(t)}</b><span>${esc(d)}</span></div></li>`).join('')}</ol>`;
   $$('#sf-flow li').forEach((li,i)=>{if(rmq.matches)li.classList.add('in');else setTimeout(()=>{if(tok===sfTok)li.classList.add('in')},120+i*330)});
+  runBead();
 }
 $('#sf-q').addEventListener('click',e=>{const b=e.target.closest('button[data-k]');if(b){sfUser=true;drawSafe(+b.dataset.k)}});
 $('#sf-q').addEventListener('keydown',e=>{if(!/Arrow(Up|Down|Left|Right)/.test(e.key))return;e.preventDefault();sfUser=true;const k=(sfK+(/Up|Left/.test(e.key)?-1:1)+SF.length)%SF.length;drawSafe(k);$('#sf-t'+k).focus()});
@@ -749,16 +824,17 @@ const CV=[[250,0],[1000,1],[3000,1],[8000,2],[15000,2]];
 let bill='m';
 function drawPrice(){
   $$('.amt b').forEach(b=>b.textContent='$'+b.dataset[bill]);
-  $$('.plan .bl').forEach(p=>p.textContent=bill==='y'?'Per month, billed yearly':'Billed monthly');
+  $$('.amt span').forEach(p=>p.textContent=bill==='y'?'/ month, billed yearly':'/ month');
   $$('.bill button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.b===bill));
 }
 function drawFit(){
   const v=+$('#conv').value,[n,p]=CV[v],lab=(v===4?'15,000+':n.toLocaleString('en-US'))+' chats';
   $('#conv-o').textContent=lab;$('#conv').setAttribute('aria-valuetext',lab+' a month');
   $$('.plan').forEach((el,i)=>el.classList.toggle('fit',i===p));
-  $('#conv-r').textContent=v===4?'Team fits, or talk to us about more':['Starter','Business','Team'][p]+' fits best';
+  $('#conv-r').textContent=v===4?'Talk to us':['Starter','Business','Team'][p]+' fits best';
 }
-$('.bill').addEventListener('click',e=>{const b=e.target.closest('button[data-b]');if(b){bill=b.dataset.b;drawPrice()}});
+/* every card has the switch, and they all turn together */
+$$('.bill').forEach(s=>s.addEventListener('click',e=>{const b=e.target.closest('button[data-b]');if(b){bill=b.dataset.b;drawPrice()}}));
 $('#conv').addEventListener('input',drawFit);
 drawPrice();drawFit();
 
@@ -771,43 +847,81 @@ function buildPins(){
   let dn=0;
   PINS=[{n:'Top',el:$('.hero'),t:'top'}]
     .concat(slides.map((s,k)=>({n:s.dataset.name,k,t:'demo',dn:s.classList.contains('s-more')?0:++dn})))
-    .concat([['Safety','#safety','safety'],['How it works','#setup','setup'],['Pricing','#pricing','pricing'],['FAQ','#faq','faq']].map(([n,s,t])=>({n,el:$(s),t})));
+    .concat([['Safety','#safety','safety'],['How it works','#setup','setup'],['FAQ','#faq','faq'],['Pricing','#pricing','pricing']].map(([n,s,t])=>({n,el:$(s),t})));
   $$('.pn,.lb',rail).forEach(e=>e.remove());
   rail.insertAdjacentHTML('beforeend',PINS.map((p,i)=>`<span aria-hidden="true" class="pn${p.t==='demo'?' dm':''}" data-i="${i}"></span><span aria-hidden="true" class="lb" data-i="${i}">${esc(p.n)}</span>`).join(''));
   rPn=$$('.pn',rail);rLb=$$('.lb',rail);
 }
 buildPins();
-let rMax=1,rH=1,rNow=-1,drag=null,tipT=0;
+let rMax=1,rH=1,rNow=-1,rIn=false,heroEnd=0,drag=null,tipT=0;
 const maxScroll=()=>Math.max(1,document.documentElement.scrollHeight-innerHeight);
 function pinY(p){
   if(p.t==='top')return 0;
   if(p.t==='demo'){
     if(rmq.matches)return slides[p.k].getBoundingClientRect().top+scrollY-HH-12;
-    return wheel.getBoundingClientRect().top+scrollY+(LEAD+p.k)*seg+seg*.04;
+    return demoY(p.k);
   }
   return p.el.getBoundingClientRect().top+scrollY-HH;
 }
+/* where a place on the page falls on the rail. The demos are most of the page, so the sections after
+ * them get a little more room than their length, and the last one always leaves a tip of the line
+ * below the handle until the very bottom */
+const ROOM=34,TIP=48;let rMap=[[0,0],[1,1]];
+const along=(m,v,a,b)=>{for(let i=1;i<m.length;i++)if(v<=m[i][a]||i===m.length-1){const p=m[i-1],q=m[i],d=q[a]-p[a];return p[b]+(q[b]-p[b])*(d>0?Math.min(1,Math.max(0,(v-p[a])/d)):1)}};
+const railAt=y=>along(rMap,y,0,1),pageAt=f=>along(rMap,f,1,0);
+function railMap(){
+  const low=PINS.filter(p=>p.el&&p.t!=='top').map(p=>p.y).reverse();let next=1,gap=TIP/rH;rMap=[[rMax,1]];
+  for(const y of low){next=Math.max(0,Math.min(y/rMax,next-gap));gap=ROOM/rH;rMap.unshift([y,next])}
+  rMap.unshift([0,0]);
+}
 function railLayout(){
   rMax=maxScroll();rH=rail.clientHeight||1;
-  PINS.forEach(p=>{p.y=Math.max(0,Math.min(rMax,pinY(p)));p.f=p.y/rMax});
+  /* the demos begin where the top scene ends, which is also when the scroll rail appears */
+  heroEnd=($('.first')||$('.hero')).getBoundingClientRect().bottom+scrollY-HH-innerHeight*.1;
+  PINS.forEach(p=>{p.y=Math.max(0,Math.min(rMax,pinY(p)))});railMap();PINS.forEach(p=>{p.f=railAt(p.y)});
   /* labels: keep them from overlapping by hiding ones too close to the one above */
   let lastY=-99;
   PINS.forEach((p,i)=>{const y=p.f*rH;rPn[i].style.top=y+'px';rLb[i].style.top=y+'px';const hide=y-lastY<17;rLb[i].classList.toggle('hide',hide);if(!hide)lastY=y});
   railDraw();
 }
 function nearest(y){let b=0;PINS.forEach((p,i)=>{if(p.y<=y+8)b=i});return b}
+/* the header link for this part of the page. One that was just pressed stays open all the way there
+ * and while its section is on screen, until another is pressed or the page is scrolled away */
+const navAs=$$('.nav nav a');let navPick=null,navT=0,navAt=null;
+const navHere=()=>rIn?'#demos':NAVMAP[PINS[rNow]?.t];
+const navFor=y=>{const p=PINS[nearest(y)];return p.t==='top'&&y>=heroEnd?'#demos':NAVMAP[p.t]};
+function navMark(){
+  const cur=navPick||navHere();
+  navAs.forEach(a=>{const on=a.getAttribute('href')===cur;a.classList.toggle('on',on);a.setAttribute('aria-current',on&&!a.classList.contains('cta')?'true':'false')});
+}
+function navHold(h){navPick=h||'-';navAt=null;navMark();navFree(1400)}
+function navFree(ms){
+  clearTimeout(navT);
+  navT=setTimeout(()=>{
+    if(frozen){navFree(200);return}
+    /* there: from here on the section on screen decides, once it agrees or the page moves on */
+    if(navPick[0]!=='#'||navPick===navHere()){navPick=null;navMark()}else navAt=scrollY;
+  },ms);
+}
+navAs.forEach(a=>a.addEventListener('click',()=>navHold(a.getAttribute('href'))));
+addEventListener('scroll',()=>{
+  if(!navPick||navPick==='/app')return;
+  if(navAt===null)navFree(200);else if(Math.abs(scrollY-navAt)>innerHeight*.2){navPick=navAt=null;navMark()}
+},{passive:true});
+/* how wide each name is, so it can open smoothly where only the icons show */
+const navSize=()=>navAs.forEach(a=>{const t=$('.t',a);t.style.setProperty('--w',Math.ceil(t.firstElementChild.offsetWidth)+'px')});
+navSize();addEventListener('resize',navSize);document.fonts?.ready?.then(navSize);
 function railDraw(fOverride){
-  const f=fOverride??Math.min(1,scrollY/rMax),y=f*rH;
+  const f=fOverride??railAt(Math.min(rMax,scrollY)),y=f*rH;
   rTh.style.top=y+'px';rFl.style.height=y+'px';rTp.style.top=y+'px';
-  const i=nearest(fOverride==null?scrollY:f*rMax),p=PINS[i];
-  if(i!==rNow){
-    rNow=i;
+  const at=fOverride==null?scrollY:pageAt(f),i=nearest(at),p=PINS[i],lead=p.t==='top'&&at>=heroEnd;
+  if(i!==rNow||lead!==rIn){
+    rNow=i;rIn=lead;
     rPn.forEach((el,j)=>{el.classList.toggle('pa',j<=i);el.classList.toggle('now',j===i)});
     const dm=PINS.filter(q=>q.dn).length;
-    rTp.innerHTML=esc(p.n)+(p.dn?`<small>Demo ${p.dn} of ${dm}</small>`:'');
-    rTh.setAttribute('aria-valuetext',p.n);
-    const cur=NAVMAP[p.t];
-    $$('.nav nav a').forEach(a=>a.setAttribute('aria-current',a.getAttribute('href')===cur&&!a.classList.contains('cta')?'true':'false'));
+    rTp.innerHTML=esc(lead?'Demos':p.n)+(p.dn?`<small>Demo ${p.dn} of ${dm}</small>`:'');
+    rTh.setAttribute('aria-valuetext',lead?'Demos':p.n);
+    navMark();
   }
   rTh.setAttribute('aria-valuenow',Math.round(f*100));
   navEl.classList.toggle('sc',scrollY>8);
@@ -842,34 +956,47 @@ function footTint(){
   if(c===lastFT)return;lastFT=c;
   f.style.setProperty('--fbg','rgb('+c+')');f.style.setProperty('--fbg0','rgba('+c+',0)');
 }
-function headTint(){
-  footTint();
-  const c=tintAt(HH).slice(0,3).map(v=>Math.round(v)).join(',');
+function headTint(mix){
+  if(frozen&&!mix)return;
+  if(!mix)footTint();
+  const c=(mix||tintAt(HH)).slice(0,3).map(v=>Math.round(v)).join(',');
   if(c===lastTint)return;lastTint=c;
   navEl.style.setProperty('--hbg','rgb('+c+')');navEl.style.setProperty('--hbg0','rgba('+c+',0)');
 }
-$$('[data-top]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();scrollTo({top:0,behavior:rmq.matches?'instant':'smooth'})}));
 function jump(y,smooth){scrollTo({top:y,behavior:smooth&&!rmq.matches?'smooth':'instant'})}
-function toPin(i){const p=PINS[i];if(p.t==='demo')go(p.k);else jump(p.y,true)}
+function toPin(i){const p=PINS[i];if(p.t==='demo'&&(rmq.matches||Math.abs(p.y-scrollY)<seg*1.2))go(p.k);else leap(p.y)}
+/* dragging the rail: the page follows the finger smoothly */
+let scTo=0,scY=0,scId=0,scT=0;
+function scrub(y){if(rmq.matches){jump(y);return}scTo=y;if(!scId){scY=scrollY;scT=0;scId=requestAnimationFrame(scrubStep)}}
+function scrubStop(){if(scId)cancelAnimationFrame(scId);scId=0;scTo=scrollY}
+function scrubStep(t){
+  const dt=Math.min(.04,(t-(scT||t-16))/1000)||.016,was=scY;scT=t;
+  scY+=(scTo-scY)*(1-Math.exp(-dt*7));if(Math.abs(scTo-scY)<.6)scY=scTo;
+  if(scY!==was)jump(scY);
+  if(drag||scY!==scTo)scId=requestAnimationFrame(scrubStep);else scrubStop();
+}
+/* the page is theirs again as soon as they scroll it themselves */
+for(const n of ['wheel','touchstart'])addEventListener(n,e=>{if(scId&&!drag)scrubStop()},{passive:true});
 const fAt=e=>{const r=rail.getBoundingClientRect();return Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))};
 rail.addEventListener('pointerdown',e=>{
   e.preventDefault();railLayout();
   drag={id:e.pointerId,y0:e.clientY,moved:false,f:fAt(e)};
   rail.setPointerCapture(e.pointerId);rail.classList.add('on');
-  jump(drag.f*rMax);railDraw(drag.f);
+  if(rmq.matches)jump(pageAt(drag.f));railDraw(drag.f);
 });
 rail.addEventListener('pointermove',e=>{
   if(!drag||e.pointerId!==drag.id)return;
   if(Math.abs(e.clientY-drag.y0)>4)drag.moved=true;
-  drag.f=fAt(e);jump(drag.f*rMax);railDraw(drag.f);
+  drag.f=fAt(e);if(drag.moved)scrub(pageAt(drag.f));railDraw(drag.f);
 });
 function endDrag(e){
   if(!drag||e.pointerId!==drag.id)return;
   /* settle on a pin when the finger lets go near one, so a demo lands centered */
   const y=drag.f*rH;let bi=-1,bd=22;
   PINS.forEach((p,i)=>{const d=Math.abs(p.f*rH-y);if(d<bd){bd=d;bi=i}});
+  const to=pageAt(drag.f),tap=!drag.moved;
   drag=null;rail.classList.remove('on');
-  if(bi>=0)toPin(bi);
+  if(bi>=0){if(scId)scrubStop();toPin(bi)}else if(tap)leap(to);
   rail.classList.add('tip');clearTimeout(tipT);tipT=setTimeout(()=>rail.classList.remove('tip'),1200);
 }
 rail.addEventListener('pointerup',endDrag);rail.addEventListener('pointercancel',endDrag);
@@ -881,7 +1008,7 @@ rTh.addEventListener('keydown',e=>{
   e.preventDefault();toPin(i);
 });
 let rRaf=0;
-addEventListener('scroll',()=>{if(!drag&&!rRaf)rRaf=requestAnimationFrame(()=>{rRaf=0;railDraw()})},{passive:true});
+addEventListener('scroll',()=>{if(!drag&&!scId&&!frozen&&!rRaf)rRaf=requestAnimationFrame(()=>{rRaf=0;railDraw()})},{passive:true});
 new ResizeObserver(()=>railLayout()).observe(document.body);
 addEventListener('resize',railLayout);
 railLayout();
@@ -893,6 +1020,50 @@ function placeSegs(){$$('.slide',stage).forEach(sl=>{const seg=$('.seg',sl),home
 segMQ.addEventListener('change',placeSegs);placeSegs();
 
 IC.min='<path d="M6 12h12"/>';
+IC.up='<path d="M6 14.5l6-6 6 6"/>';
+/* phones: a side card that doesn't fit its row gets a button, and a tap opens the whole card over the chat */
+const cardMQ=matchMedia('(max-width:999px)');
+let openCard=null;
+function fitCards(){
+  $$('.sides .card',stage).forEach(cd=>{
+    if(cd===openCard)return;
+    const kids=[...cd.children].filter(e=>!e.matches('h3,.try,.xp'));
+    let cut=false;
+    if(cardMQ.matches&&!rmq.matches&&cd.clientHeight){
+      kids.forEach(e=>{const over=e.scrollHeight>e.clientHeight+3;e.classList.toggle('ct',over);if(over)cut=true});
+      if(cd.scrollHeight>cd.clientHeight+3)cut=true;
+    }
+    cd.classList.toggle('cut',cut);
+    let b=$('.xp',cd);
+    if(cut&&!b){b=document.createElement('button');b.type='button';b.className='xp';b.innerHTML=icon('up');b.setAttribute('aria-expanded','false');b.setAttribute('aria-label','Show all of '+($('h3',cd)?.firstElementChild?.nextSibling?.textContent.trim()||'this card'));cd.appendChild(b)}
+    else if(!cut&&b)b.remove();
+  });
+}
+function shutCard(focus){
+  const cd=openCard;if(!cd)return;openCard=null;
+  const row=cd.closest('.sides'),b=$('.xp',cd);
+  cd.classList.remove('open');cd.style.backgroundColor='';cd.closest('.sl').classList.remove('sheet');row.scrollLeft=+cd.dataset.sl||0;
+  if(b){b.setAttribute('aria-expanded','false');if(focus)b.focus({preventScroll:true})}
+}
+function showCard(cd){
+  shutCard();
+  const row=cd.closest('.sides'),n=s=>(s.match(/[\d.]+/g)||[]).map(Number),a=n(getComputedStyle(cd).backgroundColor),s=hex(getComputedStyle(cd.closest('.slide')).getPropertyValue('--sbg')),al=a[3]??1;
+  cd.dataset.sl=row.scrollLeft;
+  /* many cards are see-through, so give the open one a solid colour that looks the same */
+  if(a.length>=3)cd.style.backgroundColor=`rgb(${s.map((v,i)=>Math.round(a[i]*al+v*(1-al)))})`;
+  openCard=cd;cd.classList.add('open');cd.closest('.sl').classList.add('sheet');cd.scrollTop=0;$('.xp',cd).setAttribute('aria-expanded','true');
+}
+stage.addEventListener('click',e=>{
+  if(!cardMQ.matches||rmq.matches)return;
+  const cd=e.target.closest('.sides .card');
+  if(openCard&&(!cd||e.target.closest('.xp')||e.target.closest('[data-say]'))){shutCard(!!e.target.closest('.xp'));return}
+  if(cd&&cd!==openCard&&cd.classList.contains('cut')&&(e.target.closest('.xp')||!e.target.closest('button,input,label,a')))showCard(cd);
+});
+stage.addEventListener('click',()=>setTimeout(fitCards,450));
+addEventListener('keydown',e=>{if(e.key==='Escape')shutCard(true)});
+addEventListener('resize',()=>{if(!cardMQ.matches)shutCard();fitCards()});
+addEventListener('scroll',()=>{if(openCard&&openCard.closest('.slide').inert)shutCard()},{passive:true});
+fitCards();document.fonts?.ready.then(fitCards);
 /* ---------- minimize a demo's chat into its own launcher ---------- */
 const PEN='<svg viewBox="0 0 40 40" aria-hidden="true"><rect x="5" y="16" width="6" height="8" rx="1.5" fill="#ff8fa3" stroke="#2a1d5c" stroke-width="1.6"/><rect x="11" y="16" width="16" height="8" fill="#ffd166" stroke="#2a1d5c" stroke-width="1.6"/><path d="M27 16l8 4-8 4z" fill="#f6d9ad" stroke="#2a1d5c" stroke-width="1.6" stroke-linejoin="round"/><path d="M32.5 18.8l2.5 1.2-2.5 1.2z" fill="#2a1d5c"/></svg>';
 const STAR='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z"/></svg>';
@@ -901,43 +1072,43 @@ const SHIELD='<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12
 const WG={
   music:{label:"Juniper's assistant",
     fab:'<span class="rec"></span><span class="arm"></span><span class="nt n1">♪</span><span class="nt n2">♫</span><span class="nt n3">♪</span>',
-    bh:{t:"Juniper's assistant",ld:'Answers on her site while she teaches, so new students never wait for a reply.',site:'juniper-hale',
+    bh:{t:"Juniper's assistant",ld:'Answers on her site while she teaches, so new students never wait for a reply.',
       h:[['cal','Books first lessons into open slots'],['note','Shares lesson notes with signed-in students'],['mic','Passes interview requests to Juniper herself']],
       tools:['Lesson calendar','Student portal','Practice log','Show listings']},
-    pokes:['Thursday at 5:30 pm just opened up, if you were hoping for an evening lesson.',"Juniper's next show is Saturday at the Orchard Room. Want the details?"]},
+    pokes:['Thursday at 5:30 pm just opened up, if you were hoping for an evening lesson.',`Juniper's next show is ${DT.show1} at Riverside Hall. Want the details?`]},
   resto:{label:'host',
     fab:'<span class="plate"></span><span class="dome"></span><span class="stm t1"></span><span class="stm t2"></span><span class="stm t3"></span>',
-    bh:{t:'The host at Basil and Ember',ld:'Takes bookings and menu questions while the floor staff stay on the floor.',site:'basil-ember',
+    bh:{t:'The host at Basil and Ember',ld:'Takes bookings and menu questions while the floor staff stay on the floor.',
       h:[['cal','Books tables and keeps the waitlist moving'],['warn','Answers allergy and ingredient questions'],['user','Lets staff mark dishes sold out mid-service']],
       tools:['Reservations','Tonight\'s menu','Waitlist texts','Pickup orders']},
-    pokes:['A table for 2 just opened at 7:30 tonight.',"Tonight's special is ember-roasted squash. It's vegetarian and gluten free."]},
+    pokes:['A table for 2 just opened at 7:30 tonight.',"The wild mushroom risotto is on tonight, and it's gluten-free."]},
   vet:{label:'Fernhill front desk',
     fab:`<span class="ear l"></span><span class="ear r"></span><span class="face"><span class="eye l"><i></i></span><span class="eye r"><i></i></span><span class="nose"></span></span><span class="hrt">${HEART}</span>`,
-    bh:{t:'Fernhill front desk',ld:'Books visits around the clock and sends anything urgent straight to a nurse.',site:'fernhill',
-      h:[['cal','Books checkups, vaccines and follow-ups'],['clock','Sends reminders before each visit'],['warn','Flags urgent symptoms to the on-call nurse']],
+    bh:{t:'Fernhill front desk',ld:'Books visits around the clock, and gives the clinic number first when something is urgent.',
+      h:[['cal','Books checkups, vaccines and follow-ups'],['clock','Sends reminders before each visit'],['warn','Spots urgent symptoms and tells the front desk']],
       tools:['Appointments','Pet records','Reminders','Photo intake']},
-    pokes:["Biscuit's vaccines are due next week. Want me to book them?",'We have a same-day opening at 3:15 pm.']},
+    pokes:['Dr. Reyes has room for rabbits and guinea pigs this Thursday.','We have a same-day opening at 3:15 pm.']},
   tutor:{label:'Brightwater helper',
     fab:`<span class="pad"></span><span class="pen">${PEN}</span><span class="star">${STAR}</span>`,
-    bh:{t:'Brightwater helper',ld:'Helps families book, and helps students think, without handing out answers.',site:'brightwater',
+    bh:{t:'Brightwater helper',ld:'Helps families book, and helps students think, without handing out answers.',
       h:[['cal','Books free assessments and weekly sessions'],['book','Gives homework hints, one step at a time'],['user','Shows tutors the notes from each session']],
       tools:['Scheduling','Session notes','Homework helper','Parent updates']},
-    pokes:['New: a free SAT practice test this Saturday at 10 am.','Your tutor left a note on last session\'s fractions work.']},
+    pokes:['New: a free SAT practice test this Saturday at 10 am.','A free assessment just opened, Wednesday at 4:00 pm.']},
   shop:{label:'Halftone help',
     fab:`<span class="sq">${icon('bag')}</span><span class="plus">+1</span>`,
-    bh:{t:'Halftone help',ld:'Knows what is on the shelf right now, and lets staff handle the rest.',site:'halftone',
+    bh:{t:'Halftone help',ld:'Knows what is on the shelf right now, and lets staff handle the rest.',
       h:[['box','Answers stock questions from live inventory'],['check','Sends refunds to staff for a yes'],['chart','Shows sales and restocks as they happen']],
       tools:['Inventory','Orders','Refunds','Shipping']},
-    pokes:['Ocean ink is back in stock.','Free shipping on orders over $40 this weekend.']},
+    pokes:['The sage notebook is in stock, in the shop and online.','Free shipping on orders over $40 this weekend.']},
   salon:{label:'Marlow front desk',
     fab:'<span class="ring"></span><svg class="sc" viewBox="0 0 40 40" aria-hidden="true"><g class="b1"><circle cx="11" cy="31" r="4.6"/><path d="M14 27.5L31 7"/></g><g class="b2"><circle cx="29" cy="31" r="4.6"/><path d="M26 27.5L9 7"/></g></svg><span class="spk p1">✦</span><span class="spk p2">✦</span><span class="spk p3">✦</span>',
-    bh:{t:'Marlow front desk',ld:'Styled to match the salon\'s own site, and it remembers each client\'s usual.',site:'marlow',
+    bh:{t:'Marlow front desk',ld:'Styled to match the salon\'s own site, and it remembers each client\'s usual.',
       h:[['cut','Rebooks a client\'s usual service and stylist'],['clock','Sends late cancels to the front desk'],['palette','Takes its colors, font and shape from your settings']],
       tools:['Appointments','Client history','Stylist schedules','Theme']},
-    pokes:['Priya has an opening Thursday at 11 am, your usual time.','It has been 7 weeks since your last cut. Want to rebook?']},
+    pokes:['Priya has an opening Saturday at 11:00 am.','A gloss is $40 when you add it to a cut.']},
   admin:{label:'live preview',
     fab:`<span class="rd"></span><span class="sw"></span><span class="pl"></span><span class="shd">${SHIELD}</span>`,
-    bh:{t:'What you control',ld:'Every tool starts switched off. You decide who gets each one, and what waits for your yes.',site:'your-business',
+    bh:{t:'What you control',ld:'Every tool starts switched off. You decide who gets each one, and what waits for your yes.',
       h:[['lock','Turn each tool on or off per role'],['shield','Make sensitive steps wait for approval'],['chart','Read every action in the activity log']],
       tools:['Permissions','Roles','Approvals','Activity log']},
     pokes:['A refund of $36 is waiting for your yes.','New sign-in: Rosa, staff, at the front desk tablet.']}
@@ -945,42 +1116,42 @@ const WG={
 Object.assign(WG,{
   trail:{label:'Ridgeline trail desk',
     fab:'<span class="cmp"></span><span class="nN">N</span><span class="nw"><span class="ndl"></span></span><span class="hub"></span>',
-    bh:{t:'The Ridgeline trail desk',ld:'Answers with the live forecast and real drive times, and turns what visitors do on the page into helpful suggestions.',site:'ridgeline',code:"WebAgentWidget.trigger('cart_add', {sku: 'SW-210'})",
+    bh:{t:'The Ridgeline trail desk',ld:'Answers with the live forecast and real drive times, and turns what visitors do on the page into helpful suggestions.',
       h:[['sun','Checks the live forecast for each trailhead'],['pin','Works out distance and drive time'],['spark','Suggests questions from what people browse']],
-      tools:['get_weather','maps_geocode','offer_choices','Page triggers']},
+      tools:['Live weather','Maps and drive times','Quick choices','Page suggestions']},
     pokes:['Saturday morning still looks dry at the trailhead.','The Sunday sunrise hike has 3 spots left.']},
   lofts:{label:'Northgate front desk',
     fab:'<span class="bl"><i class="w on"></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w on"></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w on"></i></span><span class="dr"></span>',
-    bh:{t:'Northgate front desk',ld:'Answers renters from the building files, and sends repairs to the right person.',site:'northgate',
+    bh:{t:'Northgate front desk',ld:'Answers renters from the building files, and sends repairs to the right person.',
       h:[['shield','Reviews each visitor message before replying'],['file','Quotes building rules from your own files'],['wrench','Sends repairs to the maintenance inbox']],
-      tools:['knowledge_file_search','staff_message_send','request_human','Message review']},
+      tools:['Building files','Staff inbox','Ask a person','Message review']},
     pokes:['A one-bedroom on the 5th floor just opened for tours.','Reminder: the water is off Thursday from 10 am to noon.']},
   print:{label:'Paper Kite studio',
     fab:'<span class="ap"><span class="bls"></span><span class="hole"></span></span><span class="fl"></span>',
-    bh:{t:'Paper Kite studio assistant',ld:'Sketches quick mockups while you talk, keeps client files together, and hands real print jobs to a designer.',site:'paper-kite',
+    bh:{t:'Paper Kite studio assistant',ld:'Sketches quick mockups while you talk, keeps client files together, and hands real print jobs to a designer.',
       h:[['image','Makes mockups from a short description'],['file','Saves and attaches files for signed-in clients'],['user','Sends every print job to a designer for a proof']],
-      tools:['generate_image','save_file','attach_file','list_user_files']},
-    pokes:['New this month: a free proof with any poster order.','Kraft paper is back in stock for menus and tags.']},
+      tools:['Image mockups','Saved files','Attachments','Client folders']},
+    pokes:['Every order gets a proof from a designer before it prints.','Kraft paper is back in stock for menus and tags.']},
   books:{label:'Cedar & Pine desk',
     fab:'<span class="rcp"></span><span class="reg"></span>',
-    bh:{t:'Cedar & Pine desk',ld:"Keeps each client's close on a task list they can watch, and passes tax questions to a person.",site:'cedar-pine',
+    bh:{t:'Cedar & Pine desk',ld:"Keeps each client's close on a task list they can watch, and passes tax questions to a person.",
       h:[['list','Ticks off the task list as each step is done'],['clock','Sets reminders and runs weekly jobs'],['user','Sends tax questions to a real bookkeeper']],
-      tools:['task_list_write','schedule_task','remind_me','read_user_file']},
-    pokes:['Quarterly estimates are due Jan 15. Want a reminder?','Tip: snap receipts as you go and drop them in this chat.']},
+      tools:['Task list','Repeating jobs','Reminders','Receipt reading']},
+    pokes:[`Quarterly estimates are due ${DT.taxDue}. Want a reminder?`,'Tip: snap receipts as you go and drop them in this chat.']},
   lib:{label:'Ask a librarian',
     fab:'<span class="pill"><span class="bk"><i class="pg"></i><i class="pg2"></i><i class="lf"></i><i class="cv"></i><i class="rb"></i></span>Ask a librarian</span>',
-    bh:{t:'Ask a librarian',ld:'Searches the catalog and the web, lists what it read, and keeps each visitor within the daily limit the library sets.',site:'bayview',code:'<script src="/web/embed/loader.js" data-agent="bayview" data-theme="auto" async><\/script>',
+    bh:{t:'Ask a librarian',ld:'Searches the catalog and the web, lists what it read, and keeps each visitor within the daily limit the library sets.',
       h:[['search','Searches the web and reads the pages it cites'],['book','Checks the catalog and places holds'],['mic','Takes questions by voice']],
-      tools:['web_search','web_read','mcp_call_tool','wiki_get']},
+      tools:['Web search','Library catalog','Library guide','Voice']},
     pokes:['The Weekend Loaf is back on the shelf.',"Story time starts at 10:30 tomorrow in the children's room."]},
   dev:{label:'Kestrel helper',
-    fab:'<span class="tm"><span class="pr">&gt;<span class="cur"></span></span><span class="out">✓ deployed</span></span>',
-    bh:{t:'Kestrel helper',ld:'Checks client sites in a real browser at every size, opens fixes, and publishes only after a developer approves.',site:'kestrel',code:"WebAgentWidget.on('approval', showApproveButton)",
-      h:[['eye','Looks at pages on phone, tablet, desktop and dark mode'],['code','Opens a change and waits for its checks'],['shield','Holds every live deploy for approval']],
-      tools:['browser_record','gh_pr_create','gh_checks_read','cf_pages_deploy']},
-    pokes:["Tonight's check: all 4 sizes of your site look right.",'Your home page loaded in 1.3 seconds on phones today.']}
+    fab:'<span class="tm"><span class="pr">&gt;<span class="cur"></span></span><span class="out">✓ live</span></span>',
+    bh:{t:'Kestrel helper',ld:'Checks client sites in a real browser at every size, prepares fixes, and publishes only after a developer approves.',
+      h:[['eye','Looks at pages on phone, tablet, desktop and dark mode'],['code','Prepares each fix and tests it first'],['shield','Holds every live change for approval']],
+      tools:['Screen checks','Prepared fixes','Tests','Publishing']},
+    pokes:["Tonight's check of your site is done. Want to see it?",'Your home page loaded in 1.4 seconds on phones today.']}
 });
-const behindHTML=b=>`<p class="bk">Behind the widget</p><h3>${esc(b.t)}</h3><p class="bld">${esc(b.ld)}</p><ul class="bhl">${b.h.map(([ic,x])=>`<li>${icon(ic)}<span>${esc(x)}</span></li>`).join('')}</ul><p class="bk">Connected tools</p><div class="btl">${b.tools.map(x=>`<span>${esc(x)}</span>`).join('')}</div><p class="bk">On your site</p><code class="bcd">${esc(b.code||`<script src="/web/embed/loader.js" data-agent="${b.site}" async><\/script>`)}</code><p class="bhint">${icon('arrow')}Press the bubble to bring the chat back</p>`;
+const behindHTML=b=>`<p class="bk">Behind the widget</p><h3>${esc(b.t)}</h3><p class="bld">${esc(b.ld)}</p><ul class="bhl">${b.h.map(([ic,x])=>`<li>${icon(ic)}<span>${esc(x)}</span></li>`).join('')}</ul><p class="bk">Connected tools</p><div class="btl">${b.tools.map(x=>`<span>${esc(x)}</span>`).join('')}</div><p class="bk">On your site</p><p class="bset">One line to paste in. No coding.</p><p class="bhint">${icon('arrow')}Press the bubble to bring the chat back</p>`;
 const W2={};
 function drawBadge(S){S.bd.textContent=S.unread>9?'9+':S.unread||'';S.bd.classList.toggle('on',S.unread>0);S.fab.setAttribute('aria-label',`Open the ${WG[S.name].label} chat`+(S.unread?`, ${S.unread} new`:''))}
 function react(S,kind){const f=S.fab;f.dataset.k=kind||'msg';f.classList.remove('react');void f.offsetWidth;f.classList.add('react');clearTimeout(S.rt);S.rt=setTimeout(()=>f.classList.remove('react'),1600)}
@@ -1053,25 +1224,121 @@ const dkq=matchMedia('(prefers-color-scheme: dark)');
 const onScheme=()=>{readBG();lastTint='';lastFT='';cur=null;kick();if(typeof navEl!=='undefined')headTint()};
 dkq.addEventListener?dkq.addEventListener('change',onScheme):dkq.addListener&&dkq.addListener(onScheme);
 /* scrolling through a demo minimizes its chat partway, before the wheel turns to the next one */
-function scrollMin(){
+function scrollMin(leave){
   if(rmq.matches)return;
-  const r=-wheel.getBoundingClientRect().top/seg-LEAD;
+  const r=-wheel.getBoundingClientRect().top/seg;
   slides.forEach((el,k)=>{
+    if(k===leave)return;
     const ch=$('.chat',el);if(!ch)return;const S=W2[ch.dataset.bot];if(!S)return;
     const want=r>=k+MINAT;
     if(S.want===want)return;
     S.want=want;want?minimize(S,true):restore(S,true);
   });
 }
-addEventListener('scroll',scrollMin,{passive:true});
-addEventListener('resize',scrollMin);
+addEventListener('scroll',()=>{if(!frozen)scrollMin()},{passive:true});
+addEventListener('resize',()=>scrollMin());
 scrollMin();
 function go(k){
   if(rmq.matches){slides[k].scrollIntoView({block:'start'});return}
-  const y=wheel.getBoundingClientRect().top+scrollY+(LEAD+k)*seg+seg*.04;
-  scrollTo({top:y,behavior:'smooth'});
+  /* from another section, straight to that demo; from inside the wheel, turn it there */
+  const r=wheel.getBoundingClientRect();
+  if(r.bottom<innerHeight*.5||r.top>innerHeight*.5)leap(demoY(k));else scrollTo({top:demoY(k),behavior:'smooth'});
 }
+
+/* ---------- each section rests in place for a moment before the next one follows ---------- */
+/* one taller than the screen scrolls through first, then rests with its last lines showing */
+const KEEP=$$('.keep > .wrap');let restDue=false;
+function rests(){
+  const v=document.documentElement.clientHeight||innerHeight;restDue=false;
+  KEEP.forEach(w=>{
+    const h=w.offsetHeight,pin=h<=v-HH+1?HH:v-h-20;if(w._pin===pin)return;
+    /* one that is resting right now, like the FAQ when an answer opens, keeps its place until it moves on */
+    if(w._pin!=null&&Math.abs(w.getBoundingClientRect().top-w._pin)<1.5&&w.parentNode.getBoundingClientRect().top<w._pin-1.5){restDue=true;return}
+    w._pin=pin;w.style.setProperty('--pin',pin+'px');
+  });
+}
+rests();addEventListener('resize',rests);document.fonts?.ready?.then(rests);
+addEventListener('scroll',()=>{if(restDue&&!frozen)rests()},{passive:true});
+if(window.ResizeObserver){const o=new ResizeObserver(rests);KEEP.forEach(w=>o.observe(w))}
+
+/* ---------- section links: one screen of scrolling, whatever lies in between ---------- */
+/* The page moves to its new place first. What was on screen is then held exactly where it was, and
+ * scrolls away with the picked section right behind it, as if the two were next to each other.
+ * Nothing is redrawn on the way and the header stays put. */
+const rootEl=document.documentElement, SECS=$$('body > section'), WI=SECS.indexOf(wheel);
+let leapEnd=null;
+function leap(y){
+  if(leapEnd)leapEnd();
+  y=Math.max(0,Math.min(maxScroll(),y));
+  const d=y-scrollY,V=innerHeight;
+  if(Math.abs(d)<2)return;
+  if(rmq.matches){scrollTo({top:y,behavior:'instant'});return}
+  const smooth=()=>scrollTo({top:y,behavior:'smooth'});
+  /* already next to each other: an ordinary scroll */
+  if(Math.abs(d)<=V*1.15||!wheel.animate){smooth();return}
+  const topOf=el=>el.getBoundingClientRect().top,seen=(r,s=0)=>r.bottom-s>HH+2&&r.top-s<V;
+  const was=SECS.map(s=>s.getBoundingClientRect()),before=was.map(r=>seen(r)),after=was.map(r=>seen(r,d));
+  /* within one long section there is nothing to skip */
+  if(before.some((b,i)=>b&&after[i]&&i!==WI)){smooth();return}
+  const turn=before[WI]&&after[WI],near=v=>Math.max(0,Math.min(N-1,Math.round(v))),kA=near(cur||0),kB=near((y-was[WI].top-scrollY)/seg);
+  if(turn&&kA===kB){smooth();return}
+  /* the parts that stay put while their section scrolls: the demos' stage, and each resting section */
+  const held=[stage,...KEEP],inner=held.map(topOf),s0=cur||0,f0=railAt(scrollY),c0=tintAt(HH),A=slides[kA],B=slides[kB],tA=A.style.transform;
+  frozen=true;clearTimeout(settleT);
+  if(!navPick)navHold(navFor(y));
+  scrollTo({top:y,behavior:'instant'});
+  rootEl.classList.add('cut');
+  if(after[WI]){cur=target();draw(cur);scrollMin(turn?kA:-1);$$('.sl.opening',stage).forEach(s=>s.classList.remove('opening'))}
+  void stage.offsetWidth;rootEl.classList.remove('cut');
+  const c1=tintAt(HH),f1=railAt(y),go=Math.sign(d)*(V-HH),an=[],undo=[],o={duration:760,delay:60,easing:'cubic-bezier(.42,0,.4,1)',fill:'both'};
+  /* only what is on screen travels: each part is cut to the piece that shows under the header */
+  const move=(el,top,bottom,from,to,rest='')=>{
+    el.style.clipPath=`inset(${Math.max(0,HH-top)}px 0px ${Math.max(0,bottom-V)}px 0px)`;
+    an.push(el.animate([{transform:`translateY(${from}px) ${rest}`},{transform:`translateY(${to}px) ${rest}`}],o));undo.push(()=>{el.style.clipPath=''});
+  };
+  const now=SECS.map(s=>s.getBoundingClientRect());
+  SECS.forEach((s,i)=>{
+    if(turn&&i===WI)return;
+    const r=now[i],w=was[i];
+    if(before[i]){
+      held.forEach((h,q)=>{if(!s.contains(h))return;const off=(inner[q]-w.top)-(topOf(h)-r.top);if(Math.abs(off)>.5){h.style.translate=`0 ${off}px`;undo.push(()=>{h.style.translate=''})}});
+      move(s,w.top,w.bottom,w.top-r.top,w.top-r.top-go);
+    }else if(after[i])move(s,r.top,r.bottom,go,0);
+  });
+  if(turn){
+    /* from one demo to another: the two slides pass by like sections */
+    const at=topOf(stage),up=inner[0]-at;
+    for(const [el,k] of [[A,kA],[B,kB]]){el.style.visibility=el.style.opacity='';el.style.background=`rgb(${BG[k]})`;undo.push(()=>{el.style.background=''})}
+    move(A,inner[0],inner[0]+sh,up,up-go,tA);move(B,at,at+sh,go,0,B.style.transform);
+  }
+  let id=0,t0=0,over=false;
+  const step=t=>{
+    if(over)return;t0=t0||t;
+    const p=Math.max(0,Math.min(1,(t-t0-60)/760)),e=p*p*(3-2*p),q=Math.max(0,Math.min(1,go>0?(p-.55)/.45:p/.45)),m=q*q*(3-2*q);
+    headTint(c0.slice(0,3).map((v,i)=>v+(c1[i]-v)*m));railDraw(f0+(f1-f0)*e);if(turn)drawDial(s0+(cur-s0)*e);
+    id=requestAnimationFrame(step);
+  };
+  id=requestAnimationFrame(step);
+  const end=leapEnd=()=>{
+    if(over)return;over=true;if(leapEnd===end)leapEnd=null;cancelAnimationFrame(id);
+    rootEl.classList.add('cut');undo.forEach(f=>f());an.forEach(a=>a.cancel());frozen=false;
+    cur=target();draw(cur);scrollMin();lastTint='';railDraw();void stage.offsetWidth;rootEl.classList.remove('cut');settle();
+  };
+  Promise.all(an.map(a=>a.finished)).then(end,end);setTimeout(end,1300);
+}
+$$('[data-top]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();leap(0)}));
+$$('a[href^="#"]:not([data-top]):not([data-go]):not([href="#demos"])').forEach(a=>a.addEventListener('click',e=>{
+  const h=a.getAttribute('href'),s=h.length>1&&$(h);if(!s||rmq.matches)return;
+  e.preventDefault();
+  try{history.pushState(null,'',h)}catch(_){}
+  leap(s.getBoundingClientRect().top+scrollY-HH);
+  /* keyboard users carry on from the section they picked */
+  if(!e.detail){s.tabIndex=-1;s.focus({preventScroll:true})}
+}));
 document.addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(!b)return;e.preventDefault();go(+b.dataset.go)});
+/* links to the demos open on the first one */
+$$('a[href="#demos"]:not([data-go])').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();if(rmq.matches)go(0);else leap(demoY(0))}));
+if(location.hash==='#demos')addEventListener('load',()=>setTimeout(()=>go(0),60));
 /* "See more demos": open the six newer demos in place of that slide, then go to the one picked */
 const WORDS=['','One','Two','Three','Four','Five','Six'];
 function moreDemos(pick){
@@ -1086,11 +1353,11 @@ function moreDemos(pick){
   const rest=$$('.slide.xtra',stage).length;
   if(!rest)mo.classList.add('gone');else $('#mo-k').textContent=`${WORDS[rest]} more business${rest>1?'es':''}`;
   slides=$$('.slide:not(.xtra):not(.gone)',stage);N=slides.length;NAMES=slides.map(s=>s.dataset.name);SHOP_K=slides.indexOf($('.s-shop'));
-  readBG();buildDial();buildPins();rNow=-1;placeSegs();layout();railLayout();
+  readBG();buildDial();buildPins();rNow=-1;placeSegs();layout();railLayout();fitCards();
   const t0=picks[0],k0=slides.indexOf(t0);
   if(rmq.matches){scrollMin();go(k0);return}
   /* land at the start of the first opened demo, with its chat showing */
-  scrollTo({top:wheel.getBoundingClientRect().top+scrollY+(LEAD+k0)*seg+seg*.04,behavior:'instant'});
+  scrollTo({top:demoY(k0),behavior:'instant'});
   cur=target();draw(cur);scrollMin();
   t0.classList.add('fresh');setTimeout(()=>t0.classList.remove('fresh'),1500);
   flyIn(fly,moreBG);
