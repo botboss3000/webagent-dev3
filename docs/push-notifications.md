@@ -139,6 +139,13 @@ Nothing for `cancelled`, a stop by the person (`stopped_by` = `user`), `module_s
 decide it (the pending authorization's owner, else the requester, else the chat's owner);
 everything else to the requester, else the chat's owner.
 
+**Known limit: an approver outside the chat is never told.** When the pending authorization's
+owner (the owner of the credential the tool uses) is neither the chat's owner nor a participant,
+check 6 drops the job (`no_access`), as for anyone else who cannot see the chat. A content-free
+"an approval waits" was not built: the app has no approvals place outside the chat where that
+person could decide it, so the notice could only lead to a chat they may not open. They see the
+card only if they are added to the chat.
+
 **Usage limits.** `limit_wait` names an open limit wait (`begin_limit_wait`: where a provider
 limit's resume is scheduled and where the daily limit pauses the run; `limit_waits` counts
 them, and both are kept when a role model's failure is copied back). When the model answers
@@ -181,7 +188,10 @@ unless said otherwise):
 | 10 | For a completed run, the rules below | dropped, or looked at again |
 | 11 | The waiting rules below | later, or `seen` |
 | 12 | The switch for the final kind is on | `off` |
-| 13 | At most 30 an hour per device, 60 Needs you; the 30th adds "More news is in the app." | `limit` |
+| 13 | At most 30 an hour per device, 60 Needs you; the 30th adds "More news is in the app." Every sent notification counts; approvals, decisions and completed runs that ask a question count as Needs you (the sender marks such a completed run `urgent` before sending, `jobs::set_needs_you`) | `limit` |
+
+Checks 1 to 5 are one function over facts read fresh for the send (`sender::gate`), and check 6
+over the access read is `sender::may_see`; each refusal has its own test (`sender::tests`).
 
 A database or account that cannot be reached is not a refusal: the job is looked at again in
 30 seconds. Only a refusal of access itself (`webagent_app_chat_access::is_refusal`) drops a job;
@@ -204,7 +214,8 @@ that long after the person's own last message; otherwise `short`. "The model's f
 **Looking** (`decide::wait`, `presence`): the chat page sends `looking=<device id or 1>` with
 its refresh while it is visible, focused, on screen and touched within 3 minutes; deciding an
 approval counts too; observers never count. Looks are kept in the API's memory for 30
-minutes. A look at least 3 seconds after the event is "seen": the notification is dropped,
+minutes, at most 8 devices per person (the oldest look is dropped first; the device id comes
+from the page) and 20,000 people and chats in all. A look at least 3 seconds after the event is "seen": the notification is dropped,
 except that an approval or decision still open gets one reminder 15 minutes after the event
 (5 minutes later if the person is looking just then). A look in the 30 seconds before the event
 delays it to event + 20 seconds; activity on another of the person's devices within 2 minutes
@@ -217,6 +228,10 @@ time: each is checked again, chats the person has seen since are left out, and o
 without sound names them. It replaces the earlier one of its kind (same tag), so it also names
 the chats that one named while they are still true (sent in the last 24 hours)
 ("Daily usage limit reached. 4 chats continue by themselves: A, B, C and 1 more.").
+A participant's run in someone else's shared chat paused by the daily limit is not resumed at
+the day's turn (`resume_limited_runs` resumes only runs the chat's owner asked for), so it is
+named apart: "1 chat waits until you continue it: B." (`sender::continues`). A provider's limit
+is retried by the engine whoever asked.
 
 **Texts** (`decide::body`; the title is the chat title, "Main chat › helper chat" for a helper,
 at most 80 characters; the text at most 160): "Needs your approval: Send email. *the newest

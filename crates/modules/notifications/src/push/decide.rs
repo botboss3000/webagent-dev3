@@ -317,14 +317,36 @@ pub fn names(titles: &[String]) -> String {
 /// What the notification says.
 #[derive(Clone, Copy, Debug)]
 pub enum Text<'a> {
-    Approval { tool: &'a str, line: &'a str },
-    Reminder { tool: &'a str },
-    Decision { tool: &'a str },
-    Failed { reason: &'a str },
-    Stopped { reason: &'a str },
-    Completed { outcome: Outcome, line: &'a str },
-    Limited { daily: bool, titles: &'a [String] },
-    Resumed { titles: &'a [String] },
+    Approval {
+        tool: &'a str,
+        line: &'a str,
+    },
+    Reminder {
+        tool: &'a str,
+    },
+    Decision {
+        tool: &'a str,
+    },
+    Failed {
+        reason: &'a str,
+    },
+    Stopped {
+        reason: &'a str,
+    },
+    Completed {
+        outcome: Outcome,
+        line: &'a str,
+    },
+    /// `titles` continue by themselves; `by_hand` wait until someone continues them (a
+    /// participant's run in another person's shared chat is not resumed at the day's turn).
+    Limited {
+        daily: bool,
+        titles: &'a [String],
+        by_hand: &'a [String],
+    },
+    Resumed {
+        titles: &'a [String],
+    },
 }
 
 /// The text of a notification (the title is the chat title); the sender clips it to 160
@@ -354,18 +376,34 @@ pub fn body(text: Text<'_>) -> String {
             Outcome::Scheduled { reminder: true } => joined("Reminder:", line),
             Outcome::Scheduled { reminder: false } => joined("Scheduled task:", line),
         },
-        Text::Limited { daily, titles } => {
+        Text::Limited {
+            daily,
+            titles,
+            by_hand,
+        } => {
             let head = if daily {
                 "Daily usage limit reached."
             } else {
                 "The model's usage limit is reached."
             };
-            let chats = if titles.len() == 1 {
-                "1 chat continues by itself".to_owned()
-            } else {
-                format!("{} chats continue by themselves", titles.len())
-            };
-            format!("{head} {chats}: {}.", names(titles))
+            let mut parts = vec![head.to_owned()];
+            if !titles.is_empty() {
+                let chats = if titles.len() == 1 {
+                    "1 chat continues by itself".to_owned()
+                } else {
+                    format!("{} chats continue by themselves", titles.len())
+                };
+                parts.push(format!("{chats}: {}.", names(titles)));
+            }
+            if !by_hand.is_empty() {
+                let chats = if by_hand.len() == 1 {
+                    "1 chat waits until you continue it".to_owned()
+                } else {
+                    format!("{} chats wait until you continue them", by_hand.len())
+                };
+                parts.push(format!("{chats}: {}.", names(by_hand)));
+            }
+            parts.join(" ")
         }
         Text::Resumed { titles } => {
             let chats = if titles.len() == 1 {

@@ -183,3 +183,222 @@ fn chat_rows_give_their_text() {
     assert_eq!(row_text(&json!({"content": {"text": "Hi"}})), "Hi");
     assert_eq!(row_text(&json!({})), "");
 }
+
+fn test_device() -> Device {
+    Device {
+        id: "d1".into(),
+        user_id: "p".into(),
+        service: "google".into(),
+        address_digest: String::new(),
+        sealed: Vec::new(),
+        key_id: "k1".into(),
+        proof: String::new(),
+        on: true,
+        end_reason: None,
+        ended_at: None,
+        generation: "g1".into(),
+        auth_epoch: None,
+        auth_key: "auth:x".into(),
+        auth_expires: 9_000,
+        switches: webagent_notifications::push::store::Switches {
+            needs_you: true,
+            stopped: true,
+            resumed: true,
+            finished: true,
+            scheduled: true,
+        },
+        created_at: 0,
+        opened_at: 0,
+        sent_at: None,
+        last_result: None,
+    }
+}
+
+fn test_account() -> Value {
+    json!({"user_id":"p","status":"active","tier_id":"administrator","access_revision":1,
+        "generation":"g1"})
+}
+
+/// The facts of checks 1 to 5 that are not the device or the account.
+struct Knobs {
+    audience: webagent_notifications::push::Audience,
+    origin: bool,
+    expires_at: i64,
+    signed_in: bool,
+    key_id: &'static str,
+}
+
+/// Checks 1 to 5 over the given facts, all passing unless changed.
+fn gate_with(change: impl FnOnce(&mut Device, &mut Value, &mut Knobs)) -> Option<Refusal> {
+    let mut device = test_device();
+    let mut account = test_account();
+    let mut knobs = Knobs {
+        audience: webagent_notifications::push::Audience::Administrators,
+        origin: true,
+        expires_at: 2_000,
+        signed_in: true,
+        key_id: "k1",
+    };
+    change(&mut device, &mut account, &mut knobs);
+    gate(&Gate {
+        device: &device,
+        person: "p",
+        account: Some(&account),
+        audience: knobs.audience,
+        origin: knobs.origin,
+        expires_at: knobs.expires_at,
+        signed_in: knobs.signed_in,
+        key_id: knobs.key_id,
+        now: 1_000,
+    })
+}
+
+fn dropped(word: &'static str) -> Option<Refusal> {
+    Some(Refusal { word, end: None })
+}
+
+#[test]
+fn every_check_passes_for_an_admitted_device() {
+    assert_eq!(gate_with(|_, _, _| {}), None);
+}
+
+#[test]
+fn a_device_that_is_off_or_anothers_is_refused() {
+    assert_eq!(gate_with(|d, _, _| d.on = false), dropped("device"));
+    assert_eq!(
+        gate_with(|d, _, _| d.user_id = "q".into()),
+        dropped("device")
+    );
+    let device = test_device();
+    let gone = Gate {
+        device: &device,
+        person: "p",
+        account: None,
+        audience: webagent_notifications::push::Audience::Everyone,
+        origin: true,
+        expires_at: 2_000,
+        signed_in: true,
+        key_id: "k1",
+        now: 1_000,
+    };
+    assert_eq!(gate(&gone), dropped("device"));
+}
+
+#[test]
+fn a_guest_test_inactive_or_unadmitted_account_is_refused() {
+    let audience = Some(Refusal {
+        word: "audience",
+        end: None,
+    });
+    assert_eq!(
+        gate_with(|_, a, _| a["tier_id"] = json!("anonymous")),
+        audience
+    );
+    assert_eq!(
+        gate_with(|_, a, _| a["is_test_account"] = json!(true)),
+        audience
+    );
+    assert_eq!(
+        gate_with(|_, a, _| a["status"] = json!("suspended")),
+        audience
+    );
+    // A member outside an administrators-only audience, and any account with the audience off.
+    assert_eq!(gate_with(|_, a, _| a["tier_id"] = json!("free")), audience);
+    assert_eq!(
+        gate_with(|_, _, g| g.audience = webagent_notifications::push::Audience::Off),
+        audience
+    );
+    assert_eq!(gate_with(|_, _, g| g.origin = false), audience);
+    // Widening the audience admits a member.
+    assert_eq!(
+        gate_with(|_, a, g| {
+            a["tier_id"] = json!("free");
+            g.audience = webagent_notifications::push::Audience::Everyone;
+        }),
+        None
+    );
+}
+
+#[test]
+fn a_late_job_is_refused() {
+    assert_eq!(gate_with(|_, _, g| g.expires_at = 1_000), dropped("late"));
+}
+
+#[test]
+fn a_changed_account_ends_the_device() {
+    assert_eq!(
+        gate_with(|_, a, _| a["generation"] = json!("g2")),
+        Some(Refusal {
+            word: "account_changed",
+            end: Some(End::AccountChanged),
+        })
+    );
+}
+
+#[test]
+fn a_signed_out_or_revoked_sign_in_ends_the_device_unless_it_simply_ran_out() {
+    assert_eq!(
+        gate_with(|_, _, g| g.signed_in = false),
+        Some(Refusal {
+            word: "revoked",
+            end: Some(End::Revoked),
+        })
+    );
+    // Gone after its own end: an ordinary expiry, the send goes on.
+    assert_eq!(
+        gate_with(|d, _, g| {
+            g.signed_in = false;
+            d.auth_expires = 1_000;
+        }),
+        None
+    );
+}
+
+#[test]
+fn a_device_on_an_old_server_key_is_refused() {
+    assert_eq!(gate_with(|_, _, g| g.key_id = "k2"), dropped("key"));
+}
+
+#[test]
+fn only_an_owner_or_participant_of_the_same_owner_may_see_the_chat() {
+    assert_eq!(
+        may_see(Ok((&AccessKind::Owner, "owner")), "owner"),
+        Some(true)
+    );
+    assert_eq!(
+        may_see(Ok((&AccessKind::Participant, "owner")), "owner"),
+        Some(true)
+    );
+    // Observer refused.
+    assert_eq!(
+        may_see(Ok((&AccessKind::Observer, "owner")), "owner"),
+        Some(false)
+    );
+    // Owner changed.
+    assert_eq!(
+        may_see(Ok((&AccessKind::Participant, "other")), "owner"),
+        Some(false)
+    );
+    // Access lost: a refusal of the access read.
+    let lost = anyhow::anyhow!("Session not found");
+    assert_eq!(may_see(Err(&lost), "owner"), Some(false));
+    // Any other error is no refusal: looked at again.
+    let busy = anyhow::anyhow!("database is locked");
+    assert_eq!(may_see(Err(&busy), "owner"), None);
+}
+
+#[test]
+fn a_participants_daily_limited_run_in_anothers_chat_does_not_continue_by_itself() {
+    let daily = |requester: Value| {
+        json!({"status":"paused","error":"Daily usage limit reached for today.",
+            "requester_user_id":requester})
+    };
+    assert!(continues(&daily(json!("owner")), "owner"));
+    assert!(continues(&daily(Value::Null), "owner"));
+    assert!(!continues(&daily(json!("participant")), "owner"));
+    // A provider's limit is retried by the engine whoever asked.
+    assert!(continues(
+        &json!({"status":"running","requester_user_id":"participant"}),
+        "owner"
+    ));
+}

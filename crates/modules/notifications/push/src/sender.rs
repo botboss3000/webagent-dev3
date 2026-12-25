@@ -191,44 +191,29 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
     let Some(kind) = job.event_kind() else {
         return Ok(device_step(job, &device, now));
     };
-    // 1: the device is on and belongs to the person, and the audience includes them.
-    if !device.on || device.user_id != job.person {
-        return Ok(Step::Drop("device"));
-    }
-    let Some(account) = storage.account_by_id(&job.person).await? else {
-        return Ok(Step::Drop("device"));
-    };
-    let admitted = Principal::from_account(&account).is_ok_and(|principal| {
-        principal.active()
-            && principal.role != webagent_access::Role::Guest
-            && !principal.test_account
-            && Settings::live().audience.admits(principal.administrator())
-    });
-    if !admitted || crate::public_origin().is_none() {
-        return Ok(Step::Drop("audience"));
-    }
-    // 2: still in time.
-    if job.expires_at <= now {
-        return Ok(Step::Drop("late"));
-    }
-    // 3: the account's password or sign-in settings did not change.
-    if account["generation"].as_str() != Some(device.generation.as_str()) {
-        end_device(storage, &device, End::AccountChanged, now).await?;
-        return Ok(Step::Drop("account_changed"));
-    }
-    // 4: the sign-in exists, or simply ran out.
+    // 1 to 5, decided by `gate` over facts read fresh for this send.
+    let account = storage.account_by_id(&job.person).await?;
     let signed_in: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM docs WHERE key=?)")
         .bind(&device.auth_key)
         .fetch_one(&core.app_pool)
         .await?;
-    if !signed_in && device.auth_expires > now {
-        end_device(storage, &device, End::Revoked, now).await?;
-        return Ok(Step::Drop("revoked"));
-    }
-    // 5: subscribed with the current server key.
     let key = keys::current(&core.app_pool, core).await?;
-    if device.key_id != key.id() {
-        return Ok(Step::Drop("key"));
+    let facts = Gate {
+        device: &device,
+        person: &job.person,
+        account: account.as_ref(),
+        audience: Settings::live().audience,
+        origin: crate::public_origin().is_some(),
+        expires_at: job.expires_at,
+        signed_in,
+        key_id: key.id(),
+        now,
+    };
+    if let Some(refusal) = gate(&facts) {
+        if let Some(end) = refusal.end {
+            end_device(storage, &device, end, now).await?;
+        }
+        return Ok(Step::Drop(refusal.word));
     }
     let (Some(chat), Some(owner)) = (job.session_id.clone(), job.owner_user.clone()) else {
         return Ok(Step::Drop("handled"));
@@ -323,6 +308,9 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
     if limited {
         return Ok(Step::Drop("limit"));
     }
+    if switch == Switch::NeedsYou && !job.urgent {
+        jobs::set_needs_you(&core.app_pool, job).await?;
+    }
     let mut outgoing = match kind {
         Kind::Limited | Kind::Resumed => group(app, job, kind, &facts, now).await?,
         _ => single(job, kind, outcome, reminder, &facts),
@@ -338,6 +326,90 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
         outgoing.body = format!("{} {MORE}", outgoing.body);
     }
     Ok(Step::Send(outgoing))
+}
+
+/// What checks 1 to 5 read about the device, the account, the sign-in and the server key.
+struct Gate<'a> {
+    device: &'a Device,
+    person: &'a str,
+    /// The person's account record, `None` when it is gone.
+    account: Option<&'a Value>,
+    audience: webagent_notifications::push::Audience,
+    /// Whether the app has a public address to open.
+    origin: bool,
+    expires_at: i64,
+    /// Whether the device's sign-in record still exists.
+    signed_in: bool,
+    /// The current server key's id.
+    key_id: &'a str,
+    now: i64,
+}
+
+/// Why checks 1 to 5 refuse a send, and whether the device is ended with it.
+#[derive(Debug, PartialEq, Eq)]
+struct Refusal {
+    word: &'static str,
+    end: Option<End>,
+}
+
+fn refuse(word: &'static str) -> Option<Refusal> {
+    Some(Refusal { word, end: None })
+}
+
+/// Checks 1 to 5 in order, over already-read facts: `None` lets the send go on.
+fn gate(facts: &Gate) -> Option<Refusal> {
+    let device = facts.device;
+    // 1: the device is on and belongs to the person, and the audience includes them.
+    if !device.on || device.user_id != facts.person {
+        return refuse("device");
+    }
+    let Some(account) = facts.account else {
+        return refuse("device");
+    };
+    let admitted = Principal::from_account(account).is_ok_and(|principal| {
+        principal.active()
+            && principal.role != webagent_access::Role::Guest
+            && !principal.test_account
+            && facts.audience.admits(principal.administrator())
+    });
+    if !admitted || !facts.origin {
+        return refuse("audience");
+    }
+    // 2: still in time.
+    if facts.expires_at <= facts.now {
+        return refuse("late");
+    }
+    // 3: the account's password or sign-in settings did not change.
+    if account["generation"].as_str() != Some(device.generation.as_str()) {
+        return Some(Refusal {
+            word: "account_changed",
+            end: Some(End::AccountChanged),
+        });
+    }
+    // 4: the sign-in exists, or simply ran out.
+    if !facts.signed_in && device.auth_expires > facts.now {
+        return Some(Refusal {
+            word: "revoked",
+            end: Some(End::Revoked),
+        });
+    }
+    // 5: subscribed with the current server key.
+    if device.key_id != facts.key_id {
+        return refuse("key");
+    }
+    None
+}
+
+/// Check 6 over the access read (its kind and the chat's owner): `Some(true)` when the person
+/// sees the chat as its owner or a participant and its owner is still `owner`; `Some(false)` for
+/// an observer, a chat that moved to another owner, or a refusal (access lost); `None` for an
+/// error that is no refusal (a busy database), which is looked at again.
+fn may_see(access: Result<(&AccessKind, &str), &anyhow::Error>, owner: &str) -> Option<bool> {
+    match access {
+        Ok((kind, chat_owner)) => Some(*kind != AccessKind::Observer && chat_owner == owner),
+        Err(error) if webagent_app_chat_access::is_refusal(error) => Some(false),
+        Err(_) => None,
+    }
 }
 
 /// A chat left out of the chat list: never a notification about it.
@@ -389,15 +461,19 @@ struct ChatFacts {
 /// Check 6 and everything the later checks read: `None` when the person may no longer see
 /// the chat as its owner or a participant, or it moved to another owner.
 async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Option<ChatFacts>> {
-    // Only a refusal means no access; any other error (a busy database) is looked at again.
-    let access = match webagent_app_chat_access::resolve_store(&app.store, chat, &job.person).await
-    {
-        Ok(access) => access,
-        Err(error) if webagent_app_chat_access::is_refusal(&error) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if access.kind == AccessKind::Observer || access.owner_id != owner {
-        return Ok(None);
+    let access = webagent_app_chat_access::resolve_store(&app.store, chat, &job.person).await;
+    match may_see(
+        access.as_ref().map(|a| (&a.kind, a.owner_id.as_str())),
+        owner,
+    ) {
+        Some(true) => {}
+        Some(false) => return Ok(None),
+        // Not a refusal (a busy database): the job is looked at again.
+        None => {
+            return Err(access
+                .err()
+                .unwrap_or_else(|| anyhow::anyhow!("Chat unavailable")))
+        }
     }
     let storage = app.store.0.for_user(owner).await?;
     let Some(session) = storage.get(&format!("session:{chat}")).await? else {
@@ -452,7 +528,11 @@ async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Opt
     let mut title = own_title.clone();
     if let Some(parent) = &parent {
         let reach = webagent_app_chat_access::resolve_store(&app.store, parent, &job.person).await;
-        if reach.is_ok_and(|a| a.kind != AccessKind::Observer && a.owner_id == owner) {
+        if may_see(
+            reach.as_ref().map(|a| (&a.kind, a.owner_id.as_str())),
+            owner,
+        ) == Some(true)
+        {
             if let Some(main) = storage.get(&format!("session:{parent}")).await? {
                 if !unlisted(&main) {
                     title = format!("{} \u{203a} {own_title}", title_of(&main));
@@ -605,7 +685,19 @@ const GROUP_MEMORY: i64 = 24 * 3600;
 /// each checked, the chats the person sees now left out, one notification without sound.
 async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) -> Result<Outgoing> {
     let pool = &app.store.core.app_pool;
-    let mut titles = vec![facts.title.clone()];
+    // Chats that continue by themselves, and chats that wait until someone continues them.
+    let mut titles = Vec::new();
+    let mut by_hand = Vec::new();
+    let mut place = |title: String, run: &Value, owner: &str| {
+        if kind != Kind::Limited || continues(run, owner) {
+            titles.push(title);
+        } else {
+            by_hand.push(title);
+        }
+    };
+    if let Some(owner) = job.owner_user.as_deref() {
+        place(facts.title.clone(), &facts.run, owner);
+    }
     let mut named = vec![job.session_id.clone()];
     let mut group = Vec::new();
     for other in jobs::take_group(pool, job, now).await? {
@@ -625,7 +717,7 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
                 && !unlisted(&more.session)
                 && !seen
             {
-                titles.push(more.title);
+                place(more.title, &more.run, owner.as_str());
                 named.push(other.session_id.clone());
                 keep = true;
             }
@@ -648,7 +740,7 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
                 && !unlisted(&more.session)
                 && !seen
             {
-                titles.push(more.title);
+                place(more.title, &more.run, owner.as_str());
                 named.push(sent.session_id.clone());
             }
         }
@@ -660,6 +752,7 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
         decide::body(Text::Limited {
             daily,
             titles: &titles,
+            by_hand: &by_hand,
         })
     } else {
         decide::body(Text::Resumed { titles: &titles })
@@ -681,6 +774,20 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
         silent: true,
         group: members,
     })
+}
+
+/// Whether a limited run continues by itself: the day's turn resumes only runs its chat's owner
+/// requested (`resume_limited_runs`, root `src/access_jobs.rs`), so a participant's run in
+/// someone else's shared chat stays paused until it is continued by hand. A provider's limit
+/// is retried by the engine whoever asked.
+fn continues(run: &Value, owner: &str) -> bool {
+    let daily = run["error"]
+        .as_str()
+        .is_some_and(|error| error.starts_with("Daily usage limit reached"));
+    !daily
+        || run["requester_user_id"]
+            .as_str()
+            .is_none_or(|by| by == owner)
 }
 
 /// End a device and tell its person on their Notifications page why.

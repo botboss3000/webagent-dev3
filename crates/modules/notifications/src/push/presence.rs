@@ -10,14 +10,17 @@ use std::sync::Mutex;
 const KEEP: i64 = 30 * 60;
 /// Most people and chats kept before old looks are dropped.
 const MAX_LOOKS: usize = 20_000;
+/// Most devices kept per person; the oldest look is dropped first. The device id comes from
+/// the page, so without this one person could grow the list without end.
+const MAX_DEVICES: usize = 8;
 
 #[derive(Default)]
 struct Looks {
     /// `(person, chat)` → when they last looked.
     chats: HashMap<(String, String), i64>,
-    /// `(person, device)` → when that device last reported a look (`1` = a page without a
-    /// device of its own).
-    devices: HashMap<(String, String), i64>,
+    /// person → `(device, when that device last reported a look)`, at most [`MAX_DEVICES`]
+    /// (`1` = a page without a device of its own).
+    devices: HashMap<String, Vec<(String, i64)>>,
 }
 
 static LOOKS: Mutex<Option<Looks>> = Mutex::new(None);
@@ -35,14 +38,27 @@ pub fn seen_at(person: &str, chat: &str, device: Option<&str>, now: i64) {
     with(|looks| {
         if looks.chats.len() + looks.devices.len() >= MAX_LOOKS {
             looks.chats.retain(|_, at| *at > now - KEEP);
-            looks.devices.retain(|_, at| *at > now - KEEP);
+            looks.devices.retain(|_, list| {
+                list.retain(|(_, at)| *at > now - KEEP);
+                !list.is_empty()
+            });
         }
         looks
             .chats
             .insert((person.to_owned(), chat.to_owned()), now);
-        looks
-            .devices
-            .insert((person.to_owned(), device.unwrap_or("1").to_owned()), now);
+        let device = device.unwrap_or("1");
+        let list = looks.devices.entry(person.to_owned()).or_default();
+        match list.iter_mut().find(|(on, _)| on == device) {
+            Some(entry) => entry.1 = now,
+            None => {
+                if list.len() >= MAX_DEVICES {
+                    if let Some(oldest) = (0..list.len()).min_by_key(|index| list[*index].1) {
+                        list.swap_remove(oldest);
+                    }
+                }
+                list.push((device.to_owned(), now));
+            }
+        }
     });
 }
 
@@ -69,8 +85,9 @@ pub fn active_elsewhere(person: &str, device: &str, now: i64) -> Option<i64> {
     with(|looks| {
         looks
             .devices
+            .get(person)?
             .iter()
-            .filter(|((who, on), at)| who == person && on != device && **at > now - KEEP)
+            .filter(|(on, at)| on != device && *at > now - KEEP)
             .map(|(_, at)| *at)
             .max()
     })
@@ -95,5 +112,31 @@ mod tests {
         seen_at("presence-p", "c1", None, 1_020);
         assert_eq!(active_elsewhere("presence-p", "d1", 1_030), Some(1_020));
         assert_eq!(active_elsewhere("presence-q", "d1", 1_030), None);
+    }
+
+    #[test]
+    fn a_person_keeps_at_most_eight_devices_oldest_dropped() {
+        for index in 0..20 {
+            seen_at(
+                "presence-many",
+                "c",
+                Some(&format!("d{index}")),
+                2_000 + index,
+            );
+        }
+        let kept = with(|looks| looks.devices["presence-many"].clone());
+        assert_eq!(kept.len(), MAX_DEVICES);
+        let mut names: Vec<_> = kept.iter().map(|(on, _)| on.clone()).collect();
+        names.sort();
+        let mut newest: Vec<_> = (12..20).map(|index| format!("d{index}")).collect();
+        newest.sort();
+        assert_eq!(names, newest);
+        // A known device is refreshed in place, not added again.
+        seen_at("presence-many", "c", Some("d19"), 2_100);
+        assert_eq!(
+            with(|looks| looks.devices["presence-many"].len()),
+            MAX_DEVICES
+        );
+        assert_eq!(active_elsewhere("presence-many", "d0", 2_101), Some(2_100));
     }
 }

@@ -314,3 +314,33 @@ async fn a_group_takes_every_waiting_job_of_its_kind_and_remembers_what_it_sent(
         .unwrap()
         .is_empty());
 }
+
+#[tokio::test]
+async fn the_hourly_count_holds_ordinary_notices_and_questions_as_needs_you() {
+    let db = db().await;
+    device(&db, "d1", "p", "google", &[]).await;
+    let mut stopped = staged(Kind::Stopped, 1_000);
+    stopped.event_id = "e-stopped";
+    let mut completed = staged(Kind::Completed, 1_000);
+    completed.event_id = "e-completed";
+    assert_eq!(enqueue_now(&db, stopped, 1_000).await, 1);
+    assert_eq!(enqueue_now(&db, completed, 1_000).await, 1);
+    for _ in 0..2 {
+        let mut job = take(&db.pool, "google", 1_000).await.unwrap().unwrap();
+        assert!(!job.urgent);
+        if job.kind == "push.completed" {
+            // The sender found the completed run asks the person something.
+            set_needs_you(&db.pool, &mut job).await.unwrap();
+            assert!(job.urgent);
+        }
+        assert!(claim(&db.pool, &mut job, 1_001).await.unwrap());
+        settle(&db.pool, &job, true, "sent", 1_002).await.unwrap();
+    }
+    // Both count against the device's hour; the question also as Needs you.
+    assert_eq!(sent_last_hour(&db.pool, "d1", 1_010).await.unwrap(), (2, 1));
+    // An hour later neither counts.
+    assert_eq!(
+        sent_last_hour(&db.pool, "d1", 1_002 + 3600).await.unwrap(),
+        (0, 0)
+    );
+}

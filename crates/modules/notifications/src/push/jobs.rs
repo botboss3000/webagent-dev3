@@ -331,7 +331,19 @@ pub async fn set_place(pool: &SqlitePool, job: &mut Job, place: &str) -> Result<
     Ok(())
 }
 
-/// Notifications sent to `device` in the hour before `now`: all of them, and Needs you.
+/// Count a completed run that turned out to be a question as Needs you (check 13 and the
+/// `Urgency` header): only the sender can tell, so it was queued as an ordinary job.
+pub async fn set_needs_you(pool: &SqlitePool, job: &mut Job) -> Result<()> {
+    sqlx::query("UPDATE push_job SET urgent=1 WHERE id=? AND state='waiting'")
+        .bind(job.id)
+        .execute(pool)
+        .await?;
+    job.urgent = true;
+    Ok(())
+}
+
+/// Notifications sent to `device` in the hour before `now`: all of them, and those
+/// counted as Needs you (approvals, decisions and questions).
 pub async fn sent_last_hour(pool: &SqlitePool, device: &str, now: i64) -> Result<(i64, i64)> {
     let row = sqlx::query(
         "SELECT COUNT(*) AS every,COALESCE(SUM(urgent),0) AS needs FROM push_job \

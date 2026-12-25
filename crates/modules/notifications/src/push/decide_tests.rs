@@ -232,9 +232,28 @@ fn texts_name_the_event_and_never_arguments() {
     assert_eq!(
         body(Text::Limited {
             daily: true,
-            titles: &titles
+            titles: &titles,
+            by_hand: &[],
         }),
         "Daily usage limit reached. 4 chats continue by themselves: A, B, C and 1 more."
+    );
+    // A participant's run in someone else's shared chat is not continued by itself.
+    assert_eq!(
+        body(Text::Limited {
+            daily: true,
+            titles: &titles[..1],
+            by_hand: &titles[1..2],
+        }),
+        "Daily usage limit reached. 1 chat continues by itself: A. 1 chat waits until you \
+         continue it: B."
+    );
+    assert_eq!(
+        body(Text::Limited {
+            daily: false,
+            titles: &[],
+            by_hand: &titles[..2],
+        }),
+        "The model's usage limit is reached. 2 chats wait until you continue them: A and B."
     );
     assert_eq!(
         body(Text::Resumed {
