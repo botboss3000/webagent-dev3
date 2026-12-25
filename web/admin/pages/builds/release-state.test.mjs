@@ -46,7 +46,7 @@ test('a broker update is told from request to commit', () => {
   assert.match(tried.text, /The new broker runs since T-300\. Its own release, which commits it, failed at T-100: boom\./);
   const own = release('completed', {operation: 'host_service_deploy'}), went = install({state: 'done', created_at: NOW - 600});
   assert.deepEqual([updateOpen(went), updateOpen(went, [release('failed')]), updateOpen(went, [own]), updateOpen(undefined)], [true, true, false, false]);
-  assert.equal(words({state: 'done', created_at: NOW - 600}, {jobs: [check('fmt', 'completed', {finished_at: NOW - 20}), own], commit: 'abc'}).word, 'ready to install');
+  assert.equal(words({state: 'done', created_at: NOW - 600}, {jobs: [check('fmt', 'completed', {finished_at: NOW - 20}), own], closeout: {commit: 'abc'}}).word, 'ready to install');
   // The helper's list is cut before this task's check: an update may be missing from it.
   assert.match(restState({task: task(), planned: 'Broker update', jobs: [check('python_test')], installsFrom: NOW - 100, clock}).text, /older broker update would not show/);
   assert.match(restState({task: task(), planned: 'Broker update', jobs: [check('python_test')], heard: NOW - 9, clock}).text, /last answered at T-9, so a newer broker update would not show/);
@@ -82,7 +82,7 @@ test('green is only for finished and live', () => {
   assert.deepEqual(of({task: task(), jobs: [release()]}), ['ready', 'live, not committed', 'It went live at T-100. Its commit is not known here yet.', 'full']);
   // A check that ran after the release does not hide it.
   assert.deepEqual(of({task: task(), jobs: [check('fmt', 'completed', {created_at: NOW - 50, finished_at: NOW - 40}), release()]}).slice(1, 2), ['live, not committed']);
-  assert.deepEqual(of({jobs: [release()], commit: 'abcdef0123456'}).slice(0, 3), ['success', 'live and committed', 'It went live at T-100. Commit abcdef01.']);
+  assert.deepEqual(of({jobs: [release()], closeout: {commit: 'abcdef0123456', status: 'complete'}}).slice(0, 3), ['success', 'live and committed', 'It went live at T-100. Commit abcdef01.']);
   assert.deepEqual(of({jobs: [release()]}).slice(0, 2), ['success', 'live']);
   assert.deepEqual(of({task: task(), jobs: [release('failed', {reason: 'UI tests failed\nrest'})]}).slice(0, 3), ['danger', 'release failed', 'Ended at T-100: UI tests failed. Nothing is queued.']);
   assert.deepEqual(of({jobs: [release('completed', {operation: 'moon_deploy'})]}).slice(0, 2), ['idle', 'finished']);
@@ -112,6 +112,31 @@ test('every kind of build has a name, and an unknown one says so', () => {
 test('changed files stand in readable groups', () => {
   const groups = fileGroups(['path:build-service/host.py', 'v3/build-service/scheduler.py', 'tests/test_a.py', 'web/admin/pages/builds/builds.js', 'crates/modules/chat/src/lib.rs', 'abilities/Core/base/skills/base.skill.md', 'docs/a.md']);
   assert.equal(filesLine(groups), 'Build broker (2 files), Tests (1 file), Page builds (1 file), App module chat (1 file), Ability base (1 file), Docs (1 file)');
+});
+
+test('a failed closing step says what is true: committed with reservations held, or commit unknown', () => {
+  // The five receipts of 12-24 (issue-lane-b9-side-names among them): the broker made the commit, then refused its own release_claims.
+  const refused = {status: 'failed', reason: 'Current synchronized completed release required'}, why = 'the broker did not accept the release as finished and in step with the source';
+  const held = 'Its file reservations are still held; other work isn’t blocked. They were not given back because ';
+  assert.deepEqual(of({task: task(), jobs: [release()], closeout: refused}), ['success', 'live and committed', 'It went live at T-100. ' + held + why + '.', 'recent']);
+  assert.deepEqual(of({task: task(), jobs: [release()], closeout: {status: 'failed', reason: 'boom.', commit: 'd3019eeb2abc'}}), ['success', 'live and committed', 'It went live at T-100. Commit d3019eeb. ' + held + 'boom.', 'recent']);
+  // A step still being tried again after the commit, a complete one whose task is not closed yet, and a task closed since.
+  assert.match(of({task: task(), jobs: [release()], closeout: {status: 'retrying', commit: 'd3019eeb2abc'}})[2], /Commit d3019eeb\. Its file reservations are still held; other work isn’t blocked\.$/);
+  assert.deepEqual(of({task: task(), jobs: [release()], closeout: {status: 'complete', commit: 'd3019eeb2abc'}}).slice(1), ['live and committed', 'It went live at T-100. Commit d3019eeb.', 'recent']);
+  assert.deepEqual(of({jobs: [release()], closeout: refused}), ['success', 'live and committed', 'It went live at T-100.', undefined]);
+  // Its session is gone, or a check ran since: still live and committed.
+  assert.deepEqual(of({task: task({state: 'orphaned'}), jobs: [release()], closeout: refused}).slice(1, 2), ['live and committed']);
+  assert.deepEqual(of({task: task(), jobs: [check('fmt', 'completed', {created_at: NOW - 50, finished_at: NOW - 40}), release()], closeout: {status: 'failed', reason: 'Task has unresolved execution'}}).filter((_, at) => at !== 2), ['success', 'live and committed', 'recent']);
+  // The shared build files are the one reservation others wait for; without reservations none are named.
+  assert.match(of({task: task({scopes: ['module:workspace']}), jobs: [release()], closeout: refused})[2], /still held; only tasks that change the shared build files may have to wait for it\./);
+  assert.equal(of({task: task(), jobs: [release()], closeout: {status: 'failed', reason: 'Explicit held scopes required'}})[2], 'It went live at T-100.');
+  assert.match(of({task: task(), jobs: [release()], closeout: {status: 'failed', reason: 'Release dependency changed; revalidate'}})[2], /something the release depends on changed since\.$/);
+  // Stopped before the commit, or by something this page does not know: the commit is not claimed.
+  const unknown = {status: 'failed', reason: 'Checkout differs from the released files; release left uncommitted'};
+  assert.deepEqual(of({task: task(), jobs: [release()], closeout: unknown}), ['danger', 'live, closing failed',
+    'It went live at T-100. The step that commits it and gives back its file reservations failed: the source files changed after the release. Whether it is committed is not known here.', 'full']);
+  assert.match(of({task: task(), jobs: [release()], closeout: {status: 'failed'}})[2], /reservations failed\. Whether/);
+  assert.match(of({jobs: [release()], closeout: {status: 'failed', reason: 'git: index locked'}})[2], /Its commit is not known here\. The step that commits it failed: git: index locked\.$/);
 });
 
 test('an uncommitted task and one whose update waits keep a place in the lane of their kind', () => {

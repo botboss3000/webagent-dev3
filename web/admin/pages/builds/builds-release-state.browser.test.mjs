@@ -29,6 +29,9 @@ const EXPECT={
  'installed-task':['broker','ready','live, not committed',/Live, not committed[\s\S]*The new broker runs since/],
  'failed-update':['idle','danger','broker update failed',/the trial broker did not start/],
  'uncommitted':['full','ready','live, not committed',/Live, not committed[\s\S]*Its commit is not known here yet/],
+ 'held-files':['recent','success','live and committed',/Live and committed[\s\S]*file reservations are still held; other work isn’t blocked[\s\S]*in step with the source/],
+ 'named-commit':['recent','success','live and committed',/Commit d3019eeb\.[\s\S]*file reservations are still held/],
+ 'closing-failed':['full','danger','live, closing failed',/its closing step failed[\s\S]*the source files changed after the release[\s\S]*Whether it is committed is not known here/],
  'run-task':['full','running','on track',/App release with Rust compile by/],
  'check-task':['checks','running','checking',/Page and asset release \(expected\) by Chat of check-task\. Now: Page test check/],
  'held-task':['full','warning','held',/Held[\s\S]*Waits for the broker update of task issue-fix-12-pending-record \(Chat of issue-fix-12-pending-record\), since/],
@@ -44,6 +47,7 @@ const done=(id,label,operation,more={})=>job(id,label,operation,'completed',{pha
 const receipts=[check('c-old','checked-task','ui_test','completed',{created_at:now-4000,finished_at:now-3500}),
  check('c-bad','half-checked','python_test','failed',{created_at:now-4000,finished_at:now-3500,reason:'test_queue_order failed'}),
  done('d-app','done-app','build_deploy'),done('d-page','done-page','ui_deploy'),done('d-ability','done-ability','plugin_deploy'),done('d-broker','done-broker','host_service_deploy'),
+ ...[['held-files','Current synchronized completed release required'],['named-commit','boom','d3019eeb2abc'],['closing-failed','Checkout differs from the released files; release left uncommitted']].map(([label,reason,commit])=>done('d-'+label,label,'build_deploy',{rebuild_closeout:{status:'failed',reason,...(commit&&{commit})}})),
  done('d-stable','done-stable','build_deploy',{release_mode:'stable'}),done('d-moon','moon-task','moon_deploy',{rebuild_closeout:null}),job('d-stop','stopped-task','build_deploy','cancelled')];
 const jobs=[...receipts.slice(2).map(({phase_timings,changed_paths,rebuild_closeout,...row})=>row),
  check('c-new','checked-task','combined','completed',{check_parts_result:[{part:'fmt',status:'passed',seconds:3},{part:'ui_test',status:'passed',seconds:80}]}),check('c-fmt','half-checked','fmt','completed'),
@@ -53,7 +57,7 @@ const jobs=[...receipts.slice(2).map(({phase_timings,changed_paths,rebuild_close
  job('r-held','held-task','build_deploy','queued',{waiting_reason:HELD}),job('r-page','held-page','ui_deploy','queued',{waiting_reason:HELD})];
 receipts.push(...jobs.filter(row=>!receipts.some(other=>other.job_id===row.job_id)&&row.finished_at));
 const tasks=[task('draft-task',PAGE,{summary:'Usage page: the monthly total stands first [origin=claude-code; session=Chat of draft-task]',audit:{state:'intent_frozen'}}),task('checked-task',PAGE),task('half-checked',BROKER),task('failed-release',PAGE),
- task(HOLDER,BROKER),task('behind-update',BROKER),task('asks-update',BROKER),task('installed-task',BROKER),task('failed-update',BROKER),task('uncommitted',RUST),task('run-task',RUST),task('check-task',PAGE),task('held-task',RUST),task('held-page',PAGE)];
+ task(HOLDER,BROKER),task('behind-update',BROKER),task('asks-update',BROKER),task('installed-task',BROKER),task('failed-update',BROKER),task('uncommitted',RUST),task('held-files',RUST),task('named-commit',RUST),task('closing-failed',RUST),task('run-task',RUST),task('check-task',PAGE),task('held-task',RUST),task('held-page',PAGE)];
 const pending=[install('i-ask','asks-update','pending')];
 const recent=[install('i-hold',HOLDER,'running',{install_wait:{phase:'draining',gap:false,since:now-960,at:now-5}}),install('i-behind','behind-update','approved',{waiting_for:'i-hold'}),
  install('i-done','installed-task','done',{finished_at:now-300}),install('i-fail','failed-update','failed',{finished_at:now-300,error:'Traceback\nthe trial broker did not start'}),
@@ -97,7 +101,9 @@ try{
   if(light)await page.evaluate(()=>document.body.classList.add('light-mode'));
   await page.waitForSelector('[data-lane=broker] .qchip[data-job="task:'+HOLDER+'"]');
   const shot=async name=>{if(process.env.SHOTS)await page.locator('#tab-builds').screenshot({path:path.join(process.env.SHOTS,name+'-'+viewport.width+(light?'-light':'-dark')+'.png')});};
-  await page.waitForFunction(()=>document.querySelector('.qchip[data-job="task:half-checked"]')?.dataset.tone==='danger',null,{timeout:8000});
+  // The receipts are read one task at a time: until then a chip says what the list alone tells.
+  await page.waitForFunction(()=>['half-checked','closing-failed'].every(id=>document.querySelector('.qchip[data-job="task:'+id+'"]')?.dataset.tone==='danger')
+   &&['held-files','named-commit'].every(id=>document.querySelector('[data-lane=recent] .qchip[data-job="task:'+id+'"]')),null,{timeout:15000});
   await shot('lanes');
   // Every unfinished task stands in exactly one place, and a host action that belongs to no open task in the Host lane.
   const chips=await page.evaluate(()=>[...document.querySelectorAll('.qchip')].map(chip=>({task:chip.querySelector('.qchip-name').textContent,lane:chip.closest('.qstrip').dataset.lane,tone:chip.dataset.tone,icon:chip.querySelector('.tone-icon').textContent,job:chip.dataset.job})));

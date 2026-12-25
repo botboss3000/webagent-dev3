@@ -15,7 +15,7 @@ import {cardModel, stepTable, verdictLine, plainPhase, STUCK_SECONDS} from './ca
 import {stagesOf, stripOf, waitLine, expectedStart, middle, whole} from './card-stages.js';
 import {filled, cardStrip, toneIcon, stagePart, queuePart, timeList, clock, asidePart} from './build-card.js';
 import {splitSections, checkName, isCheck, combinedParts, age as shortAge, receiptStages, RECENT_PAGE} from './sections.js';
-import {restState, installState, heldBy, kindOf, plannedKind, fileGroups, filesLine, goesLive, installOf, isInstalling, updateOpen, newestChecks, ICONS} from './release-state.js';
+import {restState, closeoutOf, installState, heldBy, kindOf, plannedKind, fileGroups, filesLine, goesLive, installOf, isInstalling, updateOpen, newestChecks, ICONS} from './release-state.js';
 import {taskLinks, provenance, sessionOf, sessionNode} from './task-links.js';
 import {newVersionNotice} from '../../../components/new-version/new-version.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
@@ -899,12 +899,12 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const task = row?.task || openTaskOf(group.task_id), receipt = !live && known ? receiptFor(main.job_id) : null;
     const update = task && installOf(host.installs(), group.task_id);
     const inside = mergedInside(main, model);
-    const rest = row ? restingState(row) : !live && !aside ? restState({jobs: [main], commit: commitOf(main), clock}) : null;
+    const rest = row ? restingState(row) : !live && !aside ? restState({jobs: [main], closeout: closeoutRecord(main), clock}) : null;
     // Each release of a merged build has a commit of its own; the build has none.
     if (inside?.length && rest && main.status === 'completed') {
-      const open = inside.filter(item => !item.commit).length;
+      const open = inside.filter(item => !item.committed).length;
       Object.assign(rest, {word: open ? 'live' : 'live and committed', title: open ? 'Live' : 'Live and committed',
-        text: 'It went live at ' + clock(main.finished_at) + '. ' + (open ? 'The commit of ' + open + ' of its ' + inside.length + ' releases is not known here.' : 'Each release has its own commit, named below.')});
+        text: 'It went live at ' + clock(main.finished_at) + '. ' + (open ? 'The commit of ' + open + ' of its ' + inside.length + ' releases is not known here.' : inside.every(item => item.commit) ? 'Each release has its own commit, named below.' : 'Each release is committed.')});
     }
     const state = rest || (!aside && isInstalling(update) ? installState(update, {jobs: snapshot.jobs, installs: host.installs(), clock}) : null);
     const health = () => (rest ? {...rest, seconds: 0, percent: rest.tone === 'success' ? 100 : 0} : healthOf(main, model, at(), old() ? readAt : undefined));
@@ -1065,7 +1065,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     if (live || aside || row) tickers.push(draw);
     return card;
   }
-  // The releases a merged build carries: {jobId, task, title, session, files, reading, commit}; null for any other job. The step detail names
+  // The releases a merged build carries: {jobId, task, title, session, files, reading, commit, committed}; null for any other job. The step detail names
   // them while it is read, the job record afterwards.
   function mergedInside(job, model) {
     if (job.task_id || !/^Merged build of /.test(job.summary || '')) return null;
@@ -1078,7 +1078,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
       // Its commit comes after the build went live, so then the record is read again until it is there.
       const record = job.status === 'completed' ? receiptFor(jobId) : receipts.get(jobId), text = provenance(listed?.summary).text.replace(/^Merged with \d+ others · /, '');
       return {jobId, task: named?.task_id || listed?.task_id || record?.task_id || '', title: text === jobId ? '' : text, session: sessionOf(listed || record || {}),
-        files: fileGroups(record?.changed_paths || []), reading: receipts.get(jobId) === null, commit: job.status === 'completed' && record?.rebuild_closeout?.commit || ''};
+        files: fileGroups(record?.changed_paths || []), reading: receipts.get(jobId) === null, ...(job.status === 'completed' ? closeoutOf(record?.rebuild_closeout) : {})};
     });
   }
   function insidePart(inside) {
@@ -1086,12 +1086,12 @@ export function mountBuilds(panel, onStatus = () => {}) {
     part.className = 'bc-inside';
     title.className = 'bc-text';
     title.textContent = inside.length ? 'Releases in this build:' : 'Which releases are in this build is not known yet.';
-    for (const {jobId, task, title: about, session, files, reading, commit} of inside) {
+    for (const {jobId, task, title: about, session, files, reading, commit, committed} of inside) {
       const row = document.createElement('li');
       row.append(task || 'Release ' + jobId.slice(0, 8));
       // The page adds the session to a task it knows (task-links.js); this one names it where that has none.
       if (session.name && !links.owner(task).name) row.append(' (', sessionNode(session), ')');
-      row.append((about ? ': ' + about.replace(/\.$/, '') : '') + '. ' + (files.length ? 'Changes: ' + filesLine(files) + '.' : reading ? 'Reading which files it changes…' : 'Its files are not listed here.') + (commit ? ' Commit ' + commit.slice(0, 8) + '.' : ''));
+      row.append((about ? ': ' + about.replace(/\.$/, '') : '') + '. ' + (files.length ? 'Changes: ' + filesLine(files) + '.' : reading ? 'Reading which files it changes…' : 'Its files are not listed here.') + (commit ? ' Commit ' + commit.slice(0, 8) + '.' : committed ? ' Committed.' : ''));
       rows.append(row);
     }
     part.append(title, rows);
@@ -1383,7 +1383,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
   const idleId = row => 'task:' + row.label;
   const idleName = row => groupName({task_id: row.label, jobs: historyOf(row.label).jobs, main: {summary: row.summary, job_id: ''}});
   const openTaskOf = label => (label && ((snapshot.scheduler?.tasks || []).find(task => task.label === label) || taskRows.get(label))) || null;
-  const commitOf = job => job.rebuild_closeout?.commit || receipts.get(job.job_id)?.rebuild_closeout?.commit || '';
+  const closeoutRecord = job => ({...receipts.get(job.job_id)?.rebuild_closeout, ...job.rebuild_closeout});
+  const commitOf = job => closeoutRecord(job).commit || '';
   // All jobs of an open task. The list keeps only the newest, so the broker is asked for the others' IDs and statuses, one task at a
   // time; their receipts are read for an open card, or where one of them did not pass. {jobs, complete, failed, unread}
   const HISTORY_MAX = 60, HISTORY_RETRY_MS = 30000;
@@ -1429,7 +1430,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
   // Where an open task stands while no job of it runs or waits (release-state.js).
   const restingState = row => {
     const {jobs, complete} = historyOf(row.label), last = jobs.find(job => !isCheck(job)), heard = host.heardAt();
-    const state = restState({task: row.task, jobs, complete, installs: host.installs(), installsFrom: host.listedFrom(), heard, all: snapshot.jobs, commit: last ? commitOf(last) : '', planned: plannedKind(row.task.scopes), clock});
+    const state = restState({task: row.task, jobs, complete, installs: host.installs(), installsFrom: host.listedFrom(), heard, all: snapshot.jobs, closeout: last && closeoutRecord(last), planned: plannedKind(row.task.scopes), clock});
     return heard && state.lane === 'broker' ? {...state, text: state.text + ' The host helper last answered at ' + clock(heard) + '.'} : state;
   };
   // An open task as the group its card draws; `status: 'none'` stands in while it has no job.
@@ -1438,7 +1439,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     return {key: idleId(row), cardId: idleId(row), row, task_id: row.label, jobs, main, others: jobs.slice(1), active: false};
   };
   const auditWords = audit => String(audit.state || 'unknown').replaceAll('_', ' ') + [['prebuild', 'before the build'], ['postbuild', 'after it went live']].filter(([key]) => audit[key]).map(([key, words]) => ', ' + words + ': ' + String(audit[key]).replaceAll('_', ' ')).join('') + '.';
-  const idleHealth = row => () => ({...restingState(row), seconds: Math.max(0, pageClock() / 1000 + serverOffset() - (row.lastActive || row.opened || 0)), box: '', percent: 0});
+  const idleHealth = row => () => { const state = restingState(row); return {...state, ago: state.lane === 'recent', seconds: Math.max(0, pageClock() / 1000 + serverOffset() - (row.lastActive || row.opened || 0)), box: '', percent: 0}; };
   const idleChip = row => { const state = restingState(row); return laneChip({jobId: idleId(row), name: row.label, title: idleName(row), marker: state.tone === 'running' ? 'building' : null, whole: false, dim: row.dim && !state.lane && !openIds.has(idleId(row)), health: idleHealth(row)}, 'Open task: ' + spoken({task_id: row.label, jobs: [], main: {summary: row.summary, job_id: ''}})); };
   // One thing the steward found stuck: its chip and its card, which leads to the build or task it is about.
   const stuckChip = view => laneChip({jobId: steward.id(view), name: view.rule, marker: view.waiting_on_user ? null : 'waiting', whole: true, health: steward.health(view)}, 'Steward: ' + view.rule);
@@ -1525,9 +1526,11 @@ export function mountBuilds(panel, onStatus = () => {}) {
   const RECEIPT_AGAIN_MS = 10000, COMMIT_WAIT_SECONDS = 3600;
   const receiptAt = new Map();
   const unsettled = job => !job || isActive(job) || goesLive(job) && job.status === 'completed' && !job.rebuild_closeout?.commit && Date.now() / 1000 - (job.finished_at || 0) < COMMIT_WAIT_SECONDS;
+  // A failed closing step may be tried again at any time.
+  const closingFailed = job => job && job.rebuild_closeout?.status === 'failed' && !job.rebuild_closeout.commit;
   function receiptFor(jobId) {
-    const kept = receipts.get(jobId);
-    if (kept === undefined || kept !== null && unsettled(kept) && Date.now() - receiptAt.get(jobId) > RECEIPT_AGAIN_MS) void readReceipt(jobId);
+    const kept = receipts.get(jobId), waited = Date.now() - receiptAt.get(jobId);
+    if (kept === undefined || kept !== null && (unsettled(kept) && waited > RECEIPT_AGAIN_MS || closingFailed(kept) && waited > HISTORY_RETRY_MS)) void readReceipt(jobId);
     return receipts.get(jobId) || null;
   }
   async function readReceipt(jobId) {
@@ -1750,11 +1753,12 @@ export function mountBuilds(panel, onStatus = () => {}) {
     const atWork = running + releasing.filter(release => release.status !== 'awaiting_approval').length;
     const busy = now.length || releasing.length || asking;
     // Every open task is in one place: an installing or uncommitted one in the lane of its kind, any other among the open tasks.
-    const resting = parts.coming.map(row => ({row, lane: restingState(row).lane})).filter(item => item.lane), elsewhere = parts.coming.filter(row => !resting.some(item => item.row === row));
+    // One that is live and committed but still holds file reservations stands with the finished releases.
+    const placed = parts.coming.map(row => ({row, lane: restingState(row).lane})).filter(item => item.lane), resting = placed.filter(item => item.lane !== 'recent'), elsewhere = parts.coming.filter(row => !placed.some(item => item.row === row));
     const installs = host.installs() || [], updating = label => {
       if (!openTaskOf(label)) return false;
       const {jobs} = historyOf(label), release = jobs.find(job => !isCheck(job));
-      return updateOpen(installOf(installs, label), jobs) || release?.operation === 'host_service_deploy' && release.status === 'completed' && !commitOf(release);
+      return updateOpen(installOf(installs, label), jobs) || release?.operation === 'host_service_deploy' && release.status === 'completed' && !closeoutOf(closeoutRecord(release)).committed;
     }, waitingUpdates = parts.coming.filter(row => isInstalling(installOf(installs, row.label))).length;
     list.append(sectionHead('Builds', [busy ? '' : 'nothing running or waiting', settle ? settle + ' to settle' : '', asking ? asking + (asking === 1 ? ' needs approval' : ' need approval') : '', atWork ? atWork + ' running' : '', queued ? queued + ' waiting' : '', audits ? audits + ' in audit' : '',
       decisions ? decisions + (decisions === 1 ? ' needs a decision' : ' need a decision') : '',
@@ -1762,8 +1766,12 @@ export function mountBuilds(panel, onStatus = () => {}) {
     // What is open under the lanes: the chip's card, or all of a lane. A build that finishes while its card is open keeps
     // the card, with its result.
     const rows = laneRows(now, isActive, resting, (group, job) => (updating(group.task_id) ? 'broker' : laneOf(shownBy(job)).id)).map(row => ({...row, items: mergedFirst(row.items, item => item.job || {job_id: idleId(item.row)}, buildOf)})), idle = elsewhere, all = openCard?.lane;
-    const recent = mergedFirst(parts.recent.slice(0, recentShown), item => item.release, buildOf);
-    if (all === 'recent') for (const item of recent) openCard.ids.add(item.release.job_id);
+    const finished = [...parts.recent, ...placed.filter(item => item.lane === 'recent').map(({row}) => {
+      const release = historyOf(row.label).jobs.find(job => !isCheck(job));
+      return {row, release, finished: release.finished_at || release.created_at || 0};
+    })].sort((a, b) => b.finished - a.finished);
+    const recent = mergedFirst(finished.slice(0, recentShown), item => item.release, buildOf);
+    if (all === 'recent') for (const item of recent) openCard.ids.add(item.row ? idleId(item.row) : item.release.job_id);
     else if (all && all !== 'idle' && all !== 'steward') for (const item of rows.find(row => row.lane.id === all)?.items || []) openCard.ids.add(item.row ? idleId(item.row) : item.job.job_id);
     if (all === 'idle') for (const row of idle) openCard.ids.add(idleId(row));
     // The card of an ID: the live job of its task, else the open task itself, else that finished job. A task keeps its card
@@ -1794,9 +1802,9 @@ export function mountBuilds(panel, onStatus = () => {}) {
     if (stuck.length) lanes.append(laneCarousel({lane: {id: 'steward', name: 'Steward', unit: 'problem', about: 'What the build steward found stuck' + (steward.runs() ? '; it is working on it now' : '')}, items: stuck, chips: stuck.map(stuckChip)}, stuck.length, laneScroll.get('steward') || 0));
     if (idle.length) lanes.append(laneCarousel({lane: {id: 'idle', name: 'Open tasks', unit: 'task', about: 'Tasks being written, ready to release or stopped; nothing of them runs or waits'}, items: idle, chips: idle.map(idleChip)}, idle.length, laneScroll.get('idle') || 0));
     if (recent.length) {
-      const older = parts.recent.length > recentShown || unlistedOlder().length;
+      const older = finished.length > recentShown || unlistedOlder().length;
       lanes.append(laneCarousel({lane: {id: 'recent', name: 'Recent', unit: 'release', about: 'Finished releases, newest first'}, items: recent,
-        chips: [...recent.map(recentChip), ...(older ? [moreChip('Show older releases', () => { recentShown += RECENT_PAGE; render(); })] : [])]}, recent.length, laneScroll.get('recent') || 0));
+        chips: [...recent.map(item => (item.row ? idleChip(item.row) : recentChip(item))), ...(older ? [moreChip('Show older releases', () => { recentShown += RECENT_PAGE; render(); })] : [])]}, recent.length, laneScroll.get('recent') || 0));
     }
     list.append(lanes);
     for (const item of cards) list.append(taskPanel(item.group, openKeys, linkedId));

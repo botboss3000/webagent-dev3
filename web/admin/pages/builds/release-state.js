@@ -101,14 +101,35 @@ export function newestChecks(jobs) {
   return [...newest].map(([name, job]) => ({name, job}));
 }
 
+// What the broker recorded about closing a live release (`rebuild_closeout`): it commits the released files, then gives back the
+// task's file reservations. {commit, committed, held: committed, but the reservations not given back, failed, why: in plain words}
+// A broker that does not record the commit of a failed step still tells: some refusals only come after the commit was made.
+// The task had no reservations left to give back.
+const NOTHING_HELD = /^Explicit held scopes required/;
+// [refusal, in plain words, whether the commit was made before it]
+const CLOSING_FAULTS = [[/^Current synchronized completed release required/, 'the broker did not accept the release as finished and in step with the source', true],
+  [/^(Latest source generation must be published|Source generation changed after submission|Published ownership generation changed)/, 'the task has a newer version than the released one', true],
+  [/^Task has unresolved execution/, 'another job of the task had not ended', true], [/^Release dependency changed/, 'something the release depends on changed since', true],
+  [/^Promoted source changed after release/, 'the source files changed after the release', true], [/^Stale ownership revision/, 'the record of its reservations changed at the same moment', true],
+  [/^(Commit bytes differ from release|Release path absent from selected commit|Release commit verification rejected)/, 'the broker could not match the commit with the release', true],
+  [NOTHING_HELD, '', true],
+  [/^Deployment not healthy/, 'the app was not healthy at that moment'], [/^Checkout differs from the released files/, 'the source files changed after the release'],
+  [/^Release files were pruned/, 'the files of the release were already cleaned up']];
+export function closeoutOf(record) {
+  const commit = record?.commit || '', failed = record?.status === 'failed', reason = firstLine(record?.reason).replace(/\.$/, '');
+  const known = CLOSING_FAULTS.find(([test]) => test.test(reason)), committed = Boolean(commit) || failed && known?.[2] === true;
+  return {commit, committed, held: committed && Boolean(record?.status) && record.status !== 'complete' && !NOTHING_HELD.test(reason), failed, why: known ? known[1] : reason};
+}
+
 // Where a task stands when nothing of it runs or waits: {tone, word, title, text, lane}. `task` is its open row, null for a job whose
 // task is closed or not asked about; `jobs` its known jobs, newest first; `installs` the host's broker updates (null: not answered
-// yet), `installsFrom` when their list begins, if it is cut, `heard` when the host helper last answered, if it does not now; `all` the broker's whole job list; `commit` the commit of its newest
-// release, when known; `complete` whether no job is known to be missing that could have failed.
-export function restState({task = null, jobs = [], installs = [], installsFrom = null, heard = null, all = [], commit = '', planned = '', complete = true, clock}) {
+// yet), `installsFrom` when their list begins, if it is cut, `heard` when the host helper last answered, if it does not now; `all` the broker's whole job list; `closeout` what the broker recorded
+// about closing its newest release (closeoutOf); `complete` whether no job is known to be missing that could have failed.
+export function restState({task = null, jobs = [], installs = [], installsFrom = null, heard = null, all = [], closeout = null, planned = '', complete = true, clock}) {
   const last = jobs[0] || null, id = task?.label || last?.task_id, install = installOf(installs, id);
   const broker = Boolean(install) || planned === KINDS.host_service_deploy[0], released = jobs.find(job => !isCheck(job)) || null;
   const at = job => clock(job.finished_at || job.created_at), whyOf = job => firstLine(job.reason).replace(/\.$/, '');
+  const closing = closeoutOf(closeout), because = closing.why ? ': ' + closing.why : '';
   if (task && isInstalling(install)) return inLane('broker', installState(install, {jobs: all, installs, clock}));
   if (task && updateOpen(install, jobs)) {
     const since = 'The new broker runs since ' + clock(install.finished_at || install.decided_at || install.created_at) + '.', tried = released?.created_at > install.created_at && released.status !== 'completed' ? released : null;
@@ -116,7 +137,19 @@ export function restState({task = null, jobs = [], installs = [], installsFrom =
       : say('ready', 'live, not committed', 'Live, not committed', [since, 'Its own release, which commits it, is not queued.']));
   }
   // A release that went live stays the state until its commit is there, whatever check ran since.
-  if (task && released && liveRelease(released) && !commit) return inLane(laneOf(released).id, say('ready', 'live, not committed', 'Live, not committed', ['It went live at ' + at(released) + '.', 'Its commit is not known here yet.']));
+  if (task && released && liveRelease(released) && !closing.committed) return inLane(laneOf(released).id, closing.failed
+    ? say('danger', 'live, closing failed', 'Live, but its closing step failed', ['It went live at ' + at(released) + '.', 'The step that commits it and gives back its file reservations failed' + because + '.', 'Whether it is committed is not known here.'])
+    : say('ready', 'live, not committed', 'Live, not committed', ['It went live at ' + at(released) + '.', 'Its commit is not known here yet.']));
+  // Nothing is left to do for a committed release, so it stands with the finished ones though its task still counts as open: also
+  // when its session is gone or a check ran since, as long as its reservations are held.
+  const live = () => {
+    const {commit, committed, held, why, failed} = closing, shared = task?.scopes_truncated || task?.scopes?.includes('module:workspace');
+    const state = say('success', committed ? 'live and committed' : 'live', committed ? 'Live and committed' : 'Live', ['It went live at ' + at(released) + '.',
+      commit ? 'Commit ' + commit.slice(0, 8) + '.' : committed ? '' : 'Its commit is not known here.', !committed && failed ? 'The step that commits it failed' + because + '.' : '',
+      task && held ? 'Its file reservations are still held; ' + (shared ? 'only tasks that change the shared build files may have to wait for it.' : 'other work isn’t blocked.') + (why ? ' They were not given back because ' + why + '.' : '') : '']);
+    return task ? inLane('recent', state) : state;
+  };
+  if (task && released && liveRelease(released) && closing.held) return live();
   if (task?.state === 'orphaned') return say('danger', 'session gone', 'Its session is gone', ['The session that owns this task stopped answering.', 'Nothing is queued.']);
   const unseen = task && broker && installs === null ? 'The host helper has not answered yet, so a broker update would not show here.'
     : task && broker && heard ? 'The host helper last answered at ' + clock(heard) + ', so a newer broker update would not show here.'
@@ -135,7 +168,7 @@ export function restState({task = null, jobs = [], installs = [], installsFrom =
     const why = whyOf(released);
     if (released.status === 'completed') {
       if (!goesLive(released)) return say('idle', 'finished', 'Finished', ['Ended at ' + at(released) + '.', KINDS[released.operation] ? 'This kind of build puts nothing live.' : 'This page does not know this kind of build, so it cannot say whether anything went live.']);
-      return say('success', commit ? 'live and committed' : 'live', commit ? 'Live and committed' : 'Live', ['It went live at ' + at(released) + '.', commit ? 'Commit ' + commit.slice(0, 8) + '.' : 'Its commit is not known here.']);
+      return live();
     }
     if (!ENDED[released.status]) return say('idle', 'status “' + released.status + '”', 'Status “' + String(released.status).replaceAll('_', ' ') + '”', ['This page does not know this status.']);
     return say(released.status === 'cancelled' ? 'idle' : 'danger', released.status === 'cancelled' ? 'release cancelled' : 'release ' + (released.status === 'failed' ? 'failed' : released.status.replaceAll('_', ' ')),
