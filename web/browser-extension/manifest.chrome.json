@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WebAgent Browser Extension",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Lets your WebAgent agent work in its own Chrome window on the sites your organization allows, while you watch and can take over.",
   "minimum_chrome_version": "116",
   "icons": { "16": "icon-16.png", "32": "icon-32.png", "48": "icon-48.png", "128": "icon-128.png" },

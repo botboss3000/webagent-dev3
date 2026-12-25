@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {COMMANDS, consentRefusal, describeTab, forbiddenHost, frameRefusal, siteAllowed, tabRefusal} from './guard.js';
+import {COMMANDS, consentRefusal, describeTab, forbiddenHost, frameRefusal, pickTab, siteAllowed, tabRefusal} from './guard.js';
 
 const APP = ['dev.webagent.live'];
 const rules = {sites: ['example.com'], blocked: APP, group: 7};
@@ -132,7 +132,7 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.7.1', browser);
+    assert.equal(manifest.version, '0.7.2', browser);
   }
   assert.match(source, /'x-webagent-extension': VERSION/);
   assert.match(source, /response\.status === 426/);
@@ -144,4 +144,17 @@ test('the extension names its version and asks before linking to another account
   assert.match(source, /fromConfirm = page === chrome\.runtime\.getURL\('confirm\.html'\)/);
   const builds = readFileSync(new URL('./builds.js', import.meta.url), 'utf8');
   for (const file of ['confirm.html', 'confirm.js']) assert.ok(builds.includes(`'${file}'`), file);
+});
+
+test('own agents and another owner\'s agents never share a tab', () => {
+  const tabs = [{id: 1}, {id: 2}, {id: 3}];
+  // Tab 3 was opened by another owner's agent: never picked by default or by number.
+  assert.equal(pickTab(tabs, null, 3, [3]).id, 2);
+  assert.equal(pickTab(tabs, 3, 1, [3]), null);
+  assert.equal(pickTab(tabs, null, 1, [3]).id, 1);
+  // With no tab of its own, nothing: the agent opens one.
+  assert.equal(pickTab([{id: 3}], null, 3, [3]), null);
+  // The confined call names its own tab (the server fills it in).
+  assert.equal(pickTab(tabs, 3, 1, []).id, 3);
+  assert.equal(pickTab(tabs, 9, 1, []), null);
 });

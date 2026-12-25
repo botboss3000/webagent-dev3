@@ -102,3 +102,13 @@ export function describeTab(tab, context) {
   return shown ? {tab: tab.id, url: tab.url, title: tab.title}
     : {tab: tab.id, host: hostOf(tab.url), not_allowed: true};
 }
+
+// Which agent tab an action works in. `wanted` is the tab the call names (or null), `current`
+// the extension's current tab, `avoid` the tabs another owner's agents opened in this browser
+// run (the extension's own record, applied to the person's own agents only), so the two sets stay apart:
+// such a tab is never picked by number or by default. Null when there is none to use.
+export function pickTab(tabs, wanted, current, avoid = []) {
+  const usable = tabs.filter(tab => !avoid.includes(tab.id));
+  if (wanted != null) return usable.find(tab => tab.id === wanted) || null;
+  return usable.find(tab => tab.id === current) || usable.at(-1) || null;
+}

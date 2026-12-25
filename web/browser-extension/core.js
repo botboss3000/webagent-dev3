@@ -9,7 +9,7 @@
 // agent's own tabs, and post the result. The agent never touches tabs outside its own tabs,
 // never acts on a site outside the agent's list, and never on this app's own address or a
 // private one (guard.js, checked at every action and again before each input).
-import {consentRefusal, describeTab, forbiddenHost, frameRefusal, hostOf, siteAllowed, tabRefusal} from './guard.js';
+import {consentRefusal, describeTab, forbiddenHost, frameRefusal, hostOf, pickTab, siteAllowed, tabRefusal} from './guard.js';
 import {overlayLook} from './look.js';
 
 const API = '/api/v3/browser';
@@ -256,7 +256,7 @@ async function run(link, call) {
     // The app's own hosts: those the server names, plus the one this browser is linked to.
     const blocked = [...new Set([...(call.blocked_hosts || []), ...APP_HOSTS, hostOf(link.origin)].filter(Boolean))];
     body = {id: call.id, output: await act(call.args, {sites: call.sites || [], blocked, consent: call.consent ?? null,
-      look})};
+      look, confined: call.confined === true})};
   } catch (error) {
     body = {id: call.id, error: String(error.message || error), started: error.started === true};
   }
@@ -302,12 +302,19 @@ async function agentTabs() {
   return tabs;
 }
 
-async function currentTab(wanted) {
+// Tabs opened for another owner's agent in this browser run, kept from the moment the tab
+// exists (also when its open then fails). The person's own agents never reach them.
+async function avoided(rules) {
+  return rules.confined ? [] : await session.get('confinedTabs') || [];
+}
+
+// A confined call (another owner's agent) names its tab and never moves the shared current tab;
+// the person's own agents never reach a tab in `avoid` (pickTab in guard.js).
+async function currentTab(wanted, rules = {}) {
   const tabs = await agentTabs();
-  const id = wanted ?? await session.get('current');
-  const tab = tabs.find(t => t.id === id) || (wanted == null ? tabs.at(-1) : null);
+  const tab = pickTab(tabs, wanted ?? null, await session.get('current'), await avoided(rules));
   if (!tab) throw failure(wanted == null ? 'No agent tab is open; use open first' : `Tab ${wanted} is not an agent tab; call tabs`);
-  await session.set('current', tab.id);
+  if (!rules.confined) await session.set('current', tab.id);
   return tab;
 }
 
@@ -328,7 +335,7 @@ async function guard(tabId, action, rules) {
   return tab;
 }
 
-async function openTab(url, agent) {
+async function openTab(url, agent, confined = false) {
   const tabs = await agentTabs();
   let tab;
   if (tabs.length || typeof chrome.windows?.create !== 'function') {
@@ -354,8 +361,10 @@ async function openTab(url, agent) {
   } else {
     await session.set('group', OWN);
   }
+  if (confined) await session.set('confinedTabs', [...await session.get('confinedTabs') || [], tab.id]);
   await session.set('tabs', [...tabs.map(t => t.id), tab.id]);
-  await session.set('current', tab.id);
+  // A tab another owner's agent opened never becomes the current tab of the person's own agents.
+  if (!confined) await session.set('current', tab.id);
   return tab;
 }
 
@@ -422,7 +431,9 @@ async function act(args, rules) {
   if (action === 'tabs') {
     const current = await session.get('current');
     const ctx = await context(rules);
-    return {tabs: (await agentTabs()).map(t => ({...describeTab(t, ctx), current: t.id === current}))};
+    const avoid = await avoided(rules);
+    const own = (await agentTabs()).filter(t => !avoid.includes(t.id));
+    return {tabs: own.map(t => ({...describeTab(t, ctx), current: t.id === current}))};
   }
   if ((action === 'open' || action === 'navigate') && !siteAllowed(args.url, rules.sites, rules.blocked)) {
     throw failure(`${args.url} is not on this agent's site list, or is an address the agent never opens`);
@@ -430,7 +441,7 @@ async function act(args, rules) {
   const unagreed = (action === 'open' || action === 'navigate') && consentRefusal(args.url, rules.sites, rules.consent);
   if (unagreed) throw failure(unagreed);
   if (action === 'open') {
-    const tab = await openTab(args.url, rules.look.name);
+    const tab = await openTab(args.url, rules.look.name, rules.confined);
     await driver.attach(tab.id);
     await driver.settle(tab.id);
     // A redirect to a forbidden host lets go of the tab and says so.
@@ -439,7 +450,7 @@ async function act(args, rules) {
   }
   // Checked at every action against where the tab is now; navigate's target was checked
   // above, so it may also lead off a page that left the list.
-  const tab = await guard((await currentTab(args.tab)).id, action, rules);
+  const tab = await guard((await currentTab(args.tab, rules)).id, action, rules);
   if (action === 'close') {
     await driver.detach(tab.id);
     await chrome.tabs.remove(tab.id);

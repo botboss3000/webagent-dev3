@@ -308,8 +308,16 @@ pub(crate) async fn next(
                     app.store.delete(&key).await?;
                     continue;
                 }
+                // Another owner's agent's calls go only to extensions that send a run id (0.7.2+),
+                // which keep its tabs apart from the person's own agents.
                 if !rules::open(&call, now())
                     || !rules::pin_admits(&call["pin"], &device.id, boot.as_deref())
+                    || (call["confined"] == true
+                        && (boot.is_none()
+                            || !rules::extension_supported(
+                                version.as_deref(),
+                                rules::CONFINED_MIN,
+                            )))
                 {
                     continue;
                 }
@@ -338,7 +346,7 @@ fn offer(call: &Value) -> Value {
     };
     json!({"id":call["id"],"args":call["args"],"sites":call["sites"],
         "blocked_hosts":blocked,"consent":call["consent"],"session":call["session"],
-        "look":call["look"]})
+        "look":call["look"],"confined":call["confined"] == true})
 }
 
 fn call_id(input: &Value) -> Result<&str, ApiError> {
@@ -1997,8 +2005,18 @@ pub(crate) async fn execute(
             .list(&format!("{DEVICES}{user}:"))
             .await?
             .iter()
+            .filter(|d| {
+                rules::extension_supported(d["version"].as_str(), rules::CONFINED_MIN)
+                    && rules::recently_seen(d["last_seen"].as_u64(), now())
+            })
             .filter_map(|d| Some((d["id"].as_str()?.to_owned(), d["boot"].as_str()?.to_owned())))
             .collect();
+        if live.is_empty() && online {
+            return Ok(json!({"status":"denied","no_effect":true,"output":format!(
+                "The user's WebAgent browser extension is too old for agents of other owners: ask them to update it to 0.7.2 or newer (download it again from {} and reload it in the browser's extensions page).",
+                install_url()
+            )}));
+        }
         let opened: Vec<Value> = opened_tabs(app, &user, &opened_key)
             .await?
             .into_iter()
@@ -2073,7 +2091,7 @@ pub(crate) async fn execute(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites,
                     "blocked_hosts":blocked,"consent":consent,"look":agent_look(app, &agent).await,
-                    "pin":pin,"state":"pending","created":now()}),
+                    "pin":pin,"confined":!whole,"state":"pending","created":now()}),
             )
             .await?;
     }

@@ -293,6 +293,10 @@ pub fn extension_status(devices: &[Value], sites: &[String], whole: bool) -> Val
     output
 }
 
+/// The oldest extension that takes another owner's agent's calls: it sends a run id and keeps
+/// those tabs apart from the person's own agents (0.7.2).
+pub const CONFINED_MIN: (u32, u32, u32) = (0, 7, 2);
+
 /// Refusal of `tabs` and `close` on another owner's agent.
 pub const OTHER_OWNER_TABS: &str = "Listing and closing the browser's agent tabs works only on the person's own agents and the app's; open a site's page with another action instead";
 
