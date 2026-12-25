@@ -1,5 +1,5 @@
 """Independent cache assertions: actual compiled inputs and complete artifact bytes govern reuse."""
-import hashlib,importlib.util,json,tempfile,types,unittest,unittest.mock,uuid
+import contextlib,hashlib,importlib.util,json,subprocess,tempfile,time,types,unittest,unittest.mock,uuid
 from unittest.mock import patch
 from pathlib import Path
 import test_admin_build as fixtures
@@ -1129,61 +1129,150 @@ class FailedTestReportTests(unittest.TestCase):
                          "passes on published abcdef12: caused by this task: a::one")
         self.assertIn("published-base result unavailable for: c::three",host.rust_base_verdict_line(
             {"status":"compared","published":{"commit":"abcdef123456"},"failed":["a::one"],"passed":["b::two"],"unknown":["c::three"]}))
-        self.assertEqual(host.rust_base_verdict_line({"status":"unavailable","reason":"no artifacts"}),"")
+        self.assertEqual(host.rust_base_verdict_line({"status":"unavailable","reason":"no artifacts"}),
+                         "not measured whether it also fails without this change: no artifacts")
+        self.assertEqual(host.rust_base_verdict_line({"status":"unavailable","reason":""}),"");self.assertEqual(host.rust_base_verdict_line(None),"")
+        self.assertEqual(host.rust_base_verdict_line({"status":"compared","published":{"source_sha256":"ab"*32},"failed":["a::one"],"live_changed":["config/x.json","docs/y.md"]}),
+                         "also fails on published base abababababab: pre-existing, not caused by this task: a::one (edited live since then: config/x.json)")
 
 class PublishedBaseTestVerdictTests(unittest.TestCase):
+    """12-24, #689: 18 of 19 comparisons gave no answer, because base.tar (what the task was written on) was held against
+    the digest of the release the task was merged onto (admitted_base.tar)."""
+    NAMES=("execution_entries","execution_archive","execution_live","execution_application_blob","execution_source_digest","execution_source_digest_blob")
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
-        self.state=self.root/"state";self.job_id=str(uuid.uuid4());folder=self.state/self.job_id;folder.mkdir(parents=True)
-        self.blob=fixtures.context(extra={"v3/src/main.rs":"fn main() {}","v3/config/embedded.json":"base value"})
-        self.digest=fixtures.host.context_digest(self.blob)[0];(folder/"base.tar").write_bytes(self.blob)
-        self.runner=types.SimpleNamespace(**{name:getattr(fixtures.host.Runner,name)for name in
-            ("execution_entries","execution_application_blob","execution_source_digest","execution_source_digest_blob")})
+        self.state=self.root/"state";self.job_id=str(uuid.uuid4());self.folder=self.state/self.job_id;self.folder.mkdir(parents=True)
+        self.runner=types.SimpleNamespace(**{name:getattr(fixtures.host.Runner,name)for name in self.NAMES})
         self.worker=module.Executor(self.runner,None,{"state_root":str(self.state)})
-        self.job={"job_id":self.job_id,"base_inputs_sha256":self.digest,"base_release":{"job_id":"base-job","commit":"abcdef123456"}}
+        self.job={"job_id":self.job_id,"changed_paths":["v3/src/main.rs","v3/src/added.rs"]}
+        self.job["rust_test_rerun"]={"status":"rerun","tests":{"mod::test":"failed"}}
+        self.task({"v3/src/main.rs":"older"},{"v3/src/main.rs":"mine","v3/src/added.rs":"mine"})
+        self.save({},{"v3/src/main.rs":"mine","v3/src/added.rs":"mine"})
         self.manifest={"tests":[{"file":"tests/webagent_v3-0123456789abcdef","target_name":"webagent-v3","source_path":"/build/src/main.rs","kind":["bin"],"package_id":"x"}]}
         self.calls=[]
+    def source(self,extra):
+        return fixtures.context(extra={"v3/src/main.rs":"fn main() {}","v3/config/embedded.json":"released","v3/config/read.json":"released",
+            "v3/live-files.json":json.dumps({"version":1,"files":["config/read.json","config/embedded.json"]}),**extra})
+    def task(self,before,after,job_id=None):
+        folder=self.state/(job_id or self.job_id);folder.mkdir(exist_ok=True)
+        for name,extra in(("base.tar",before),("task.tar",after)):(folder/name).write_bytes(self.source(extra))
+    def save(self,published,candidate):
+        for name,field,extra in(("admitted_base.tar","base_inputs_sha256",published),("candidate.tar","inputs_sha256",candidate)):
+            blob=self.source(extra);(self.folder/name).write_bytes(blob);self.job[field]=fixtures.host.context_digest(blob)[0]
     def extract(self,root,blob):fixtures.host.release.extract(root,blob,fixtures.host.context_digest)
     def phase(self,job,phase,kind,source,output,argv,recipe,timeout=3600):
-        self.calls.append((phase,recipe,argv))
-        if recipe=="engine:rust1.90:compile_test":return"compiled\n"
+        self.calls.append((phase,recipe,argv,timeout));self.seen={name:(source/name).read_text()for name in("src/main.rs","config/read.json")}
+        self.assertFalse((source/"src/added.rs").exists())
         if recipe=="engine:rust1.90:base-compare":return self.response
         raise AssertionError(recipe)
-    def run_compare(self,response):
+    def run_compare(self,response,cached=True):
         self.response=response
         root=self.state/"execution"/self.job_id
-        with unittest.mock.patch.object(self.worker,"cached_engine",return_value=(root/"fake-artifacts",{"job_id":"base-job"})), \
+        with unittest.mock.patch.object(self.worker,"cached_engine",return_value=(root/"fake-artifacts",{"job_id":"base-job"})if cached else None), \
+             unittest.mock.patch.object(self.worker,"compiler_recipe",return_value="recipe"), \
              unittest.mock.patch.object(self.worker,"test_manifest",return_value=self.manifest), \
              unittest.mock.patch.object(self.worker,"restore_test_support"), \
              unittest.mock.patch.object(self.worker,"phase",side_effect=self.phase):
-            return self.worker.compare_failed_tests_to_base(self.job,["mod::test"],root,self.extract)
-    def test_cached_base_artifacts_rerun_only_failing_tests_and_classify(self):
+            result=self.worker.compare_failed_tests_to_base(self.job,["mod::test"],root,self.extract)
+        self.assertFalse(root.exists()and any(p.name.startswith("published-base-")for p in root.iterdir()))
+        return result
+    def keep(self,compiled):
+        """A finished build's record, its tests compiled from these bytes."""
+        files=self.runner.execution_entries(self.source({}));folder=self.state/"engine-artifacts";folder.mkdir(exist_ok=True)
+        (folder/(uuid.uuid4().hex+".json")).write_text(json.dumps({"recipe":"recipe","release_mode":"dev","rust_inputs":self.worker.rust_inputs(files),
+            "compiled_inputs":{name:hashlib.sha256(text.encode()).hexdigest()for name,text in compiled.items()}}))
+    def test_kept_tests_run_only_the_failing_names_on_the_release_the_task_was_merged_onto(self):
         failed=self.run_compare("BASE_TEST_FAILED mod::test\n")
         self.assertEqual((failed["status"],failed["verdict"],failed["failed"],failed["passed"]),("compared","pre_existing",["mod::test"],[]))
-        self.assertEqual(failed["artifacts"],"cached")
+        self.assertEqual((failed["artifacts"],failed["live_changed"]),("cached",[]));self.assertEqual(self.seen["src/main.rs"],"fn main() {}")
+        self.assertEqual(failed["published"],{"source_sha256":self.job["base_inputs_sha256"]})
         passed=self.run_compare("BASE_TEST_PASSED mod::test\n")
         self.assertEqual((passed["status"],passed["verdict"],passed["failed"],passed["passed"]),("compared","caused_by_task",[],["mod::test"]))
-        compare=[call for call in self.calls if call[1]=="engine:rust1.90:base-compare"]
-        self.assertEqual(len(compare),2);self.assertIn("--exact",compare[0][2][2]);self.assertIn("mod::test",compare[0][2])
-    def test_cache_miss_compiles_base_with_bounded_fallback_and_cleans_temp(self):
-        self.response=""
-        root=self.state/"execution"/self.job_id
-        self.phase_original=self.phase
-        def phase(*args):
-            result=self.phase_original(*args)
-            return "BASE_TEST_PASSED mod::test\n" if args[6]=="engine:rust1.90:base-compare" else result
-        with unittest.mock.patch.object(self.worker,"cached_engine",return_value=None), \
-             unittest.mock.patch.object(self.worker,"dependencies",return_value="offline\n"), \
-             unittest.mock.patch.object(self.worker,"retain_test_manifest",return_value=self.manifest), \
-             unittest.mock.patch.object(self.worker,"restore_test_support"), \
-             unittest.mock.patch.object(self.worker,"phase",side_effect=phase):
-            result=self.worker.compare_failed_tests_to_base(self.job,["mod::test"],root,self.extract)
-        self.assertEqual(result["verdict"],"caused_by_task");self.assertEqual(result["artifacts"],"compiled")
-        self.assertEqual([call[1] for call in self.calls],["engine:rust1.90:compile_test","engine:rust1.90:base-compare"])
-        self.assertFalse(any(p.name.startswith("published-base-")for p in root.iterdir()))
+        self.assertEqual({call[1]for call in self.calls},{"engine:rust1.90:base-compare"});self.assertEqual(len(self.calls),2)
+        self.assertIn("--exact",self.calls[0][2][2]);self.assertIn("mod::test",self.calls[0][2]);self.assertLessEqual(self.calls[0][3],module.BASE_TEST_COMPARE_SECONDS)
+        self.assertRegex(self.calls[0][2][2],r"^DEADLINE=\d+\n")
+    def test_a_live_edit_is_part_of_the_comparison(self):
+        self.save({},{"v3/src/main.rs":"mine","v3/src/added.rs":"mine","v3/config/read.json":"edited live"})
+        result=self.run_compare("BASE_TEST_FAILED mod::test\n")
+        self.assertEqual((self.seen["config/read.json"],result["live_changed"]),("edited live",["config/read.json"]))
+        # A release resumed after a decision counts everybody's live edits among its own paths.
+        self.job["changed_paths"].append("v3/config/read.json");self.run_compare("BASE_TEST_FAILED mod::test\n")
+        self.assertEqual(self.seen["config/read.json"],"edited live")
+    def test_a_live_file_the_change_edits_goes_back_to_what_its_author_started_from(self):
+        code={"v3/src/main.rs":"mine","v3/src/added.rs":"mine"};self.job["changed_paths"].append("v3/config/read.json")
+        self.task({"v3/config/read.json":"live before"},{**code,"v3/config/read.json":"mine"});self.save({},{**code,"v3/config/read.json":"mine"})
+        result=self.run_compare("BASE_TEST_FAILED mod::test\n")
+        self.assertEqual((self.seen["config/read.json"],result["live_changed"]),("live before",["config/read.json"]));self.calls=[]
+        self.save({},{**code,"v3/config/read.json":"mine and theirs"});result=self.run_compare("BASE_TEST_PASSED mod::test\n")
+        self.assertEqual((result["reason"],self.calls),("somebody else also edited a file of this change: config/read.json",[]))
+        # Merged releases: each member's own start; two members on one live file is refused as well.
+        self.save({},{**code,"v3/config/read.json":"mine"});members=[str(uuid.uuid4())for _ in range(2)];self.job["merge_members"]=members
+        (self.folder/"base.tar").unlink();self.task({"v3/config/read.json":"live before"},{"v3/config/read.json":"mine"},members[0]);self.task({},code,members[1])
+        self.assertEqual(self.run_compare("BASE_TEST_FAILED mod::test\n")["verdict"],"pre_existing");self.assertEqual(self.seen["config/read.json"],"live before")
+        self.task({},{"v3/config/read.json":"mine"},members[1]);self.assertIn("somebody else also edited",self.run_compare("")["reason"])
+    def test_a_test_that_fails_only_sometimes_is_never_blamed_on_the_task(self):
+        self.job["rust_test_rerun"]["tests"]={"mod::test":"passed"};result=self.run_compare("BASE_TEST_PASSED mod::test\n")
+        self.assertEqual((result["status"],self.calls),("unavailable",[]));self.assertIn("fails only sometimes",result["reason"])
+        for rerun in({"status":"unavailable","tests":{}},{"status":"rerun","tests":{"mod::test":"unknown"}},None):
+            self.job["rust_test_rerun"]=rerun;result=self.run_compare("BASE_TEST_PASSED mod::test\n")
+            self.assertEqual((result["status"],result["passed"],result["tests"]),("unavailable",[],{"mod::test":"unknown"}));self.assertIn("not run a second time",result["reason"])
+            self.assertEqual(self.run_compare("BASE_TEST_FAILED mod::test\n")["verdict"],"pre_existing")
+    def test_one_end_time_covers_the_wait_for_a_place_and_the_container_start(self):
+        """The wait itself: test_build_service, test_a_check_queued_behind_a_running_holder..."""
+        limits=[];runner=self.runner;runner.job_context=types.SimpleNamespace(phase_deadline=time.monotonic()+3)
+        def refuse(argv,timeout=None,**_):limits.append(timeout);raise TimeoutError("late")
+        runner.command=refuse
+        with self.assertRaises(TimeoutError):self.worker.create_phase_container(self.job,"n",["docker","create"],lambda name:None)
+        self.assertEqual(len(limits),1);self.assertLessEqual(limits[0],3)
+        self.worker.runner=runner;runner.job_context.phase_deadline=None
+        with unittest.mock.patch.object(self.worker,"phase",side_effect=lambda *a,**k:self.held.append(runner.job_context.phase_deadline)or"BASE_TEST_FAILED mod::test\n"),\
+             unittest.mock.patch.object(self.worker,"cached_engine",return_value=(self.root/"x",{"job_id":"b"})),\
+             unittest.mock.patch.object(self.worker,"test_manifest",return_value=self.manifest),unittest.mock.patch.object(self.worker,"restore_test_support"):
+            self.held=[];began=time.monotonic();self.worker.compare_failed_tests_to_base(self.job,["mod::test"],self.state/"execution"/self.job_id,self.extract)
+        self.assertAlmostEqual(self.held[0]-began,module.BASE_TEST_COMPARE_SECONDS,delta=2);self.assertIsNone(runner.job_context.phase_deadline)
+    def test_a_live_edit_that_is_compiled_in_is_named_not_measured_with_the_old_value(self):
+        """12-24 cc541668: callbacks.json was switched on live; the kept tests hold the old value and would have passed."""
+        self.save({},{"v3/src/main.rs":"mine","v3/src/added.rs":"mine","v3/config/embedded.json":"edited live"})
+        self.keep({"v3/config/embedded.json":"released","v3/src/main.rs":"fn main() {}"})
+        self.keep({"v3/config/embedded.json":"released","v3/src/main.rs":"another source"})
+        result=self.run_compare("",cached=False)
+        self.assertEqual((result["status"],result["suspect_live"],self.calls),("unavailable",["config/embedded.json"],[]))
+        self.assertIn("edited live, and that edit may be the cause: config/embedded.json",result["reason"])
+    def test_without_kept_tests_it_says_so_and_never_compiles(self):
+        self.keep({"v3/src/main.rs":"another source"})
+        with unittest.mock.patch.object(self.worker,"dependencies",side_effect=AssertionError("compiled")):result=self.run_compare("",cached=False)
+        self.assertEqual((result["status"],self.calls),("unavailable",[]));self.assertIn("no finished build",result["reason"]);self.assertNotIn("suspect_live",result)
+    def test_source_that_is_gone_or_was_moved_onto_a_newer_release_is_refused(self):
+        self.job["base_inputs_sha256"]="0"*64;self.assertIn("another release went live",self.run_compare("")["reason"])
+        (self.folder/"admitted_base.tar").unlink();self.assertIn("is gone",self.run_compare("")["reason"]);self.assertEqual(self.calls,[])
+    def test_the_limit_covers_the_copy_and_a_late_test_is_never_called_failed(self):
+        late=self.run_compare("BASE_TEST_TIMEOUT mod::test\n");self.assertEqual((late["status"],late["tests"]),("unavailable",{"mod::test":"unknown"}))
+        self.assertIn("longer than its limit of 90 seconds",late["reason"]);self.calls=[]
+        with unittest.mock.patch.object(module,"BASE_TEST_COMPARE_SECONDS",0):late=self.run_compare("BASE_TEST_FAILED mod::test\n")
+        self.assertIn("longer than its limit",late["reason"]);self.assertEqual(self.calls,[])
+        locks=[];self.runner.plugin_build_lock=lambda *args:locks.append(args)or contextlib.nullcontext()
+        with self.worker.target_lock(time.monotonic()+30):pass
+        with self.worker.target_lock():pass
+        self.assertEqual((locks[0][0],locks[1]),("execution-targets",("execution-targets",)));self.assertLessEqual(locks[0][1],30)
+        with unittest.mock.patch.object(module.subprocess,"run",side_effect=module.subprocess.TimeoutExpired("x",5))as run:
+            self.assertEqual(self.worker.take_kept_output(self.root/"a",self.root/"b",{},5),"failed")
+        self.assertEqual(run.call_args.kwargs["timeout"],5)
+    def test_the_script_stops_at_its_deadline(self):
+        output=self.root/"output";tests=output/"artifacts/tests";tests.mkdir(parents=True)
+        fake=tests/"suite-1";fake.write_text('#!/bin/sh\n[ "$1" = --list ] && { echo "a::quick: test"; echo "a::slow: test"; echo "a::bad: test"; exit 0; }\n'
+            '[ "$2" = a::slow ] && sleep 30\n[ "$2" = a::bad ] && exit 101\necho "test $2 ... ok"\n');fake.chmod(0o755)
+        script=self.worker.BASE_TEST_SCRIPT.replace("/output",str(output)).replace('"$(rustc --print target-libdir)','"')
+        # The check sandbox mounts /tmp noexec: start the stand-in through sh.
+        for old,new,count in (('[ -x "$b" ]','[ -f "$b" ]',2),('run "$b" ','run sh "$b" ',3)):
+            self.assertEqual(script.count(old),count);script=script.replace(old,new)
+        def run(head,*names):return subprocess.run(["sh","-c",head+script,"base-compare",*names],capture_output=True,text=True,timeout=20).stdout.split("\n")[:-1]
+        self.assertEqual(run("","a::quick","a::bad","a::gone"),["BASE_TEST_PASSED a::quick","BASE_TEST_FAILED a::bad","BASE_TEST_MISSING a::gone"])
+        self.assertEqual(run("DEADLINE=%d\n"%(time.time()+3),"a::quick","a::bad","a::slow","a::quick"),
+                         ["BASE_TEST_PASSED a::quick","BASE_TEST_FAILED a::bad","BASE_TEST_TIMEOUT a::slow","BASE_TEST_TIMEOUT a::quick"])
+        self.assertEqual(run("DEADLINE=1\n","a::quick"),["BASE_TEST_TIMEOUT a::quick"])
 
 class RerunAloneTests(unittest.TestCase):
-    setUp=PublishedBaseTestVerdictTests.setUp
+    setUp,NAMES,source,task,save=(getattr(PublishedBaseTestVerdictTests,name)for name in("setUp","NAMES","source","task","save"))
     def phase(self,job,phase,kind,source,output,argv,recipe,timeout=3600):
         self.calls.append((phase,recipe,argv))
         if recipe=="engine:rust1.90:rerun-alone":return self.response

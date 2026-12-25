@@ -298,7 +298,8 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertTrue(all(files == set(self.TREE) for files, _names in runs[1:]))
         self.assertEqual((job["python_test_result"]["status"], job["python_test_result"]["failing_on_published_too"]), ("passed", ["test_a.A.test_1"]))
         self.assertNotIn("python_gate_proof", job)
-        with self.assertRaisesRegex(RuntimeError, "passed with them: test_a.A.test_1. .*GATE_WHOLE_TREE") as raised:
+        with self.assertRaisesRegex(RuntimeError, r"passed in the second \(with them\): test_a.A.test_1. .*GATE_WHOLE_TREE.*"
+                                    "if not, the test fails by chance") as raised:  # 12-24: a clean-up race was blamed on missing files
             self.gate_run(self.broker, job, self.TREE, [fail, PASSED])
         self.assertEqual(raised.exception.failed_tests, ["test_a.A.test_1"])
         self.assertNotIn("python_gate_proof", job)

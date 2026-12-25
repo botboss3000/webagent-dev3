@@ -309,6 +309,16 @@ class Ownership:
         try:
             with contextlib.closing(sqlite3.connect(self.path,timeout=5))as db:db.execute("PRAGMA journal_mode=WAL")
         except sqlite3.OperationalError:pass
+        # One connection stays open and idle, outside any transaction, and is used for nothing: SQLite writes the log back
+        # and deletes it when the last connection closes, which happened after every write here, so each heartbeat waited
+        # for four disk syncs under the broker lock (#563: 10.6 s once on 12-24). The log is now written back every
+        # 1,000 pages (SQLite's default) and reused. Never open and close the database file itself in this process
+        # (as above, before this connection exists): that drops SQLite's locks on it.
+        self._open=sqlite3.connect(self.path,timeout=5,check_same_thread=False)  # close() may come from another thread
+        self._open.execute("SELECT count(*)FROM sqlite_master").fetchone()
+    def close(self):
+        """At a clean stop: the last connection to close leaves ownership.sqlite complete, without a log beside it."""
+        self._open.close()
     def connect(self,sync="FULL"):
         """Bound SQLite waits and keep writes serialized with explicit transactions.
 
@@ -317,6 +327,7 @@ class Ownership:
         if sync not in ("FULL","NORMAL"):raise ValueError("Unknown synchronous level")
         db=sqlite3.connect(self.path,timeout=5,factory=Connection);db.row_factory=sqlite3.Row
         db.execute("PRAGMA busy_timeout=5000");db.execute("PRAGMA foreign_keys=ON");db.execute("PRAGMA synchronous="+sync)
+        db.execute("PRAGMA journal_size_limit=16777216")  # a log grown past it by a burst shrinks when it starts over
         return db
     @contextlib.contextmanager
     def transaction(self,sync="FULL"):

@@ -1325,8 +1325,10 @@ def dependency_miss_reason(error,changes):
     return text if len(text)<=600 else text[:597]+"..."
 
 def rust_base_verdict_line(result):
-    """The published-base verdict phrase for a failed Rust release test stage."""
-    if not isinstance(result,dict) or result.get("status")!="compared":return""
+    """The published-base verdict phrase for a failed Rust release test stage, or why there is none."""
+    if not isinstance(result,dict):return""
+    if result.get("status")!="compared":
+        return"not measured whether it also fails without this change: "+str(result["reason"])if result.get("reason")else""
     published=result.get("published")or{}
     commit=published.get("commit")
     if isinstance(commit,str)and commit:label=commit[:8]
@@ -1337,7 +1339,11 @@ def rust_base_verdict_line(result):
     failed=[str(name)for name in result.get("failed")or[]]
     unknown=[str(name)for name in result.get("unknown")or[]]
     pieces=[]
-    if failed:pieces.append("also fails on published "+label+": pre-existing, not caused by this task: "+", ".join(failed[:5]))
+    if failed:
+        # Settings and guidance edited in place since that release were part of the comparison: name them as suspects.
+        live=[str(name)for name in result.get("live_changed")or[]if not str(name).endswith(".md")]
+        pieces.append("also fails on published "+label+": pre-existing, not caused by this task: "+", ".join(failed[:5])
+                      +(" (edited live since then: "+", ".join(live[:5])+")"if live else""))
     if passed:pieces.append("passes on published "+label+": caused by this task: "+", ".join(passed[:5]))
     if unknown:pieces.append("published-base result unavailable for: "+", ".join(unknown[:5]))
     return "; ".join(pieces)
@@ -3165,6 +3171,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         finally:connection.close()
     execution_application_blob=staticmethod(lambda blob:release.archive({n:v for n,v in release.entries(blob,context_digest).items()if not release.inspection_path(n)},context_digest))
     execution_entries=staticmethod(lambda blob:release.entries(blob,context_digest))
+    execution_archive=staticmethod(lambda files:release.archive(files,context_digest))
+    @staticmethod
+    def execution_live(files):
+        """Whether a path is one this source's live-files.json lets people edit in place."""
+        patterns=release.live_patterns(files);return lambda name:release.is_live(name,patterns)
     execution_source_digest_blob=staticmethod(lambda blob:context_digest(blob)[0])
     execution_source_digest=staticmethod(lambda root:context_digest(release.snapshot(root,CONTEXT,context_digest))[0])
     execution_source_blob=staticmethod(lambda root:release.snapshot(root,CONTEXT,context_digest))
@@ -3428,12 +3439,12 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         return value
 
     @contextlib.contextmanager
-    def plugin_build_lock(self,key):
+    def plugin_build_lock(self,key,seconds=3600):
         """Serialize one artifact key while unrelated package builds retain independent execution."""
         folder=STATE/"plugin-build-locks";folder.mkdir(mode=0o700,parents=True,exist_ok=True)
         fd=os.open(folder/key,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
         try:
-            deadline=time.monotonic()+3600
+            deadline=time.monotonic()+seconds
             while True:
                 try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);break
                 except BlockingIOError:
@@ -4119,6 +4130,29 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     if last:
                         return last
             return self.command([*git, "rev-parse", "HEAD"], timeout=30).strip()
+
+    def released_commit(self, job_id, files, made=None):
+        """The commit that already holds a release: made for it (its message names the broker job) and holding exactly its
+        bytes ({path: (mode, bytes), None for a deletion}), or `made`, which commit_release just returned: also when a
+        file was merged with another release's, but never the later commit of somebody else it may name. None when
+        there is none. Reads only."""
+        with getattr(self, "git_lock", contextlib.nullcontext()):
+            git = ["git", "-C", CONFIG["checkout_root"], "--literal-pathspecs"]
+            named = self.command([*git, "log", "-5", "--format=%H", "--fixed-strings", "--grep=broker job " + job_id], timeout=30).split()
+            wanted = {path: None if value is None else ("100755" if value[0] & 0o100 else "100644",
+                      hashlib.sha1(b"blob %d\0" % len(value[1]) + value[1]).hexdigest()) for path, value in files.items()}
+            for commit in named if wanted else ():
+                if commit == made:
+                    return commit
+                held = {}
+                for row in self.command([*git, "ls-tree", "-r", "-z", commit, "--", *wanted], timeout=30).split("\0"):
+                    if row:
+                        entry, path = row.split("\t", 1)
+                        mode, _, blob = entry.split()
+                        held[path] = (mode, blob)
+                if all(held.get(path) == value for path, value in wanted.items()):
+                    return commit
+        return None
 
     def verify_ui(self, changed=()):
         # A docs-only release (every changed path a docs/*.md page) changes nothing served, so
@@ -4864,6 +4898,8 @@ _PREFLIGHT_LOCAL = threading.local()
 _AUDIT_VIEW = threading.local()  # this thread's auditor view as worked out before the lock (Broker._audit_view_ahead)
 _AUDIT_VIEW_SLOTS = threading.BoundedSemaphore(2)  # auditors opening files at once; the next one waits, without the lock
 AUDIT_VIEWS_KEPT = 16  # results, each one file's diff (at most AUDIT_FULL_DIFF_BYTES characters) or one file list
+_FINISH_AHEAD = threading.local()  # this thread's finish candidates as merged before the lock (Broker._finish_ahead)
+_FINISH_SLOTS = threading.BoundedSemaphore(2)  # finishes that may hold their draft and these at once (about 80 MB each)
 _REBASE_AHEAD = threading.local()  # this thread's rebase as worked out before the lock (Broker._rebase_ahead)
 _PREFLIGHT_TREE_SLOTS = threading.BoundedSemaphore(2)  # a preflight's draft read-ahead; the four above stay for the rest
 _PREFLIGHT_SLOTS = threading.BoundedSemaphore(2)  # its own, so waiting preflights never take a closeout's read-ahead
@@ -10659,8 +10695,10 @@ class Broker:
         if new:
             alone = sorted(set(narrow_failed) - set(failures(whole_text)))
             hint = "" if not alone else (
-                "\nFailed without the app's own files (" + ", ".join(p[3:-1] for p in GATE_LEFT_OUT) + ") and passed with them: "
-                + ", ".join(alone) + ". A test file that needs them belongs in GATE_WHOLE_TREE (build-service/host.py).")
+                "\nFailed in the first run (without the app's own files: " + ", ".join(p[3:-1] for p in GATE_LEFT_OUT)
+                + ") and passed in the second (with them): " + ", ".join(alone) + ". Read the error below: if it misses one of "
+                "those files, the test file belongs in GATE_WHOLE_TREE (build-service/host.py); if not, the test fails by "
+                "chance (timing, left-over threads): fix the test.")
             error = RuntimeError(summary + ": " + ", ".join(new) + hint + "\n" + python_failure_report(output, new, known)); error.failed_tests = new
             raise error
         return summary
@@ -11330,6 +11368,7 @@ class Broker:
         summary = {"status": job.get("status"), "phase": job.get("phase"),
                    **({"commit": closeout["commit"]} if closeout.get("commit") else {}),
                    **({"closeout": closeout["status"]} if closeout.get("status") else {}),
+                   **({"claims": "held"} if closeout.get("claims") == "held" else {}),
                    "stages": [stage_summary(t) for t in job.get("phase_timings") or [] if t.get("seconds") is not None][-12:],
                    **({"failing_tests": view["failing_tests"]} if view.get("failing_tests") else {})}
         heavy = ("preparation", "plugin_artifacts", "engine_artifacts", "compiler_runtime", "phase_timings")
@@ -14194,7 +14233,11 @@ class Broker:
         0f1437df held the slot 185 s for 56 s of publication; release 7d7b1e05 waited 192 s).
 
         A task whose session committed and closed it first (a merged build closes its members one after another) has no
-        claims left to release: the commit it was closed with is recorded, and nothing is committed again (#559)."""
+        claims left to release: the commit it was closed with is recorded, and nothing is committed again (#559).
+
+        A failure is kept as {status: failed, reason, tries, tried_at}, `claims: held` while the task still has
+        reservations, `commit` when the released files are committed all the same, and `retry: automatic` while retry_closeouts still takes it up."""
+        before, commit, files = job.get("rebuild_closeout") or {}, None, None
         try:
             item = next(i for i in self.work.values() if i.get("job_id") == job["job_id"])
             candidate = self.state / job["job_id"] / "candidate.tar"
@@ -14270,9 +14313,84 @@ class Broker:
                 # A broker stop ends the closeout's commands: no result, so the next start finishes it.
                 broker_log("closeout of release " + job["job_id"][:8] + " cut off by the broker's stop")
                 return
-            job["rebuild_closeout"] = {"status": "failed", "reason": scrub(str(error), self.runner.secrets)[:300]}
+            commit = before.get("commit") or self._commit_made_for(job, files, commit)
+            held = self._closeout_claims_held(job)
+            job["rebuild_closeout"] = {"status": "failed", "reason": scrub(str(error), self.runner.secrets)[:300],
+                                       "tries": int(before.get("tries") or 0) + 1, "tried_at": time.time(),
+                                       **({"commit": commit} if commit else {}),
+                                       **({"claims": "held"} if held else {}),
+                                       **({"retry": "automatic"} if held and self._closeout_retry_open(job) else {})}
         with self.lock:
             self._save(job)
+
+    def _commit_made_for(self, job, files, made):
+        """The commit that holds this release's files, when a failed closeout did not get as far as naming it."""
+        find = getattr(self.runner, "released_commit", None)
+        if not callable(find):
+            return None
+        try:
+            if files is None:
+                files = self.scheduler_entries((self.state / job["job_id"] / "candidate.tar").read_bytes())
+            return find(job["job_id"], {p.removeprefix("v3/"): files.get(p) for p in job.get("changed_paths", ()) if p.startswith("v3/")}, made)
+        except Exception as error:  # noqa: BLE001 - not knowing the commit is what the receipt then says
+            broker_log("closeout of release " + job["job_id"][:8] + ": its commit was not looked up: " + type(error).__name__)
+            return None
+
+    def closeout_let_go(self, job):
+        """The reservations of a failed closeout were freed another way (expired, or an administrator's reason)."""
+        if (job.get("rebuild_closeout") or {}).get("status") == "failed":
+            job["rebuild_closeout"] = {key: value for key, value in job["rebuild_closeout"].items() if key not in ("claims", "retry")}
+            self._save(job)
+
+    def _closeout_claims_held(self, job):
+        try:
+            item = next(i for i in self.work.values() if i.get("job_id") == job["job_id"])
+            return bool(self.scheduler.store.get(item["key"])["scopes"])
+        except Exception:  # noqa: BLE001 - no readable task: nothing is known to be held
+            return False
+
+    CLOSEOUT_RETRY_SECONDS, CLOSEOUT_RETRY_JOBS = 7 * 86400, 5
+
+    def _closeout_retry_open(self, job):
+        return self._closes_itself(job) and time.time() - (job.get("finished_at") or 0) < self.CLOSEOUT_RETRY_SECONDS
+
+    def retry_closeouts(self, after=()):
+        """Run failed closeouts again: once after a broker start and once after each completed release (`after`: that
+        release and its members, which were just tried). At most CLOSEOUT_RETRY_JOBS a round, the longest untried first,
+        none older than CLOSEOUT_RETRY_SECONDS. _rebuild_closeout decides with the same checks as the first time.
+        12-24: #684 left five releases committed or committable, and only `abandon` by hand ran the step again."""
+        guard = self.__dict__.setdefault("_closeout_retry_lock", threading.Lock())
+        if not guard.acquire(blocking=False):
+            return  # a round is running
+        try:
+            with self.lock:
+                closed = [item for item in self.work.values() if not item.get("closeout_waived") and self.scheduler.closeout_failed(item)]
+                jobs = [self.jobs[item["job_id"]] for item in closed if item["job_id"] not in after]
+            due = sorted((job for job in jobs if self._closeout_retry_open(job) and self._closeout_claims_held(job)),
+                         key=lambda job: ((job.get("rebuild_closeout") or {}).get("tried_at") or 0, job.get("finished_at") or 0))
+            for job in due[:self.CLOSEOUT_RETRY_JOBS]:
+                # It may commit checkout files, so never beside a release's own publication; that one's end starts a new round.
+                if self.stopping or not self.deploy_lock.acquire(timeout=5):
+                    return
+                try:
+                    if (job.get("rebuild_closeout") or {}).get("status") != "failed":
+                        continue  # abandon closed it meanwhile
+                    self._unstage_cut_closeout(job)  # a stop may have cut off the last try between its add and its commit
+                    self._closeout_in_publication(job)
+                finally:
+                    self.deploy_lock.release()
+                self._after_publication_work(job, retried=True)
+                closeout = job.get("rebuild_closeout") or {}
+                broker_log("closeout of release " + job["job_id"][:8] + " tried again: " + str(closeout.get("status")) + " "
+                           + str(closeout.get("commit") if closeout.get("status") == "complete" else closeout.get("reason") or "")[:200])
+        except Exception as error:  # noqa: BLE001 - the next round tries again
+            broker_log("closeout retries stopped: " + type(error).__name__ + ": " + str(error)[:200])
+        finally:
+            guard.release()
+
+    def closeouts_after_start(self):
+        self.resume_closeouts()
+        self.retry_closeouts()
 
     def unfinished_closeouts(self):
         """Releases that completed in the last day but whose closeout left no result, in the order they were released.
@@ -14308,15 +14426,18 @@ class Broker:
                 return  # it stays listed, so its claims stay too, and the next start takes it up again
             self._closeouts_cut_off.remove(job)
 
+    def _unstage_cut_closeout(self, job):
+        try:
+            unstage = getattr(self.runner, "unstage_cut_commit", None)
+            if callable(unstage):
+                files = self.scheduler_entries((self.state / job["job_id"] / "candidate.tar").read_bytes())
+                unstage({p.removeprefix("v3/"): files.get(p) and files[p][1] for p in job.get("changed_paths", ()) if p.startswith("v3/")})
+        except Exception as error:  # noqa: BLE001 - the closeout itself then says what is wrong
+            broker_log("closeout of release " + job["job_id"][:8] + ": staged files not looked at: " + type(error).__name__)
+
     def _finish_cut_closeout(self, job):
         if not job.get("rebuild_closeout"):
-            try:
-                unstage = getattr(self.runner, "unstage_cut_commit", None)
-                if callable(unstage):
-                    files = self.scheduler_entries((self.state / job["job_id"] / "candidate.tar").read_bytes())
-                    unstage({p.removeprefix("v3/"): files.get(p) and files[p][1] for p in job.get("changed_paths", ()) if p.startswith("v3/")})
-            except Exception as error:  # noqa: BLE001 - the closeout itself then says what is wrong
-                broker_log("closeout of release " + job["job_id"][:8] + ": staged files not looked at: " + type(error).__name__)
+            self._unstage_cut_closeout(job)
             self._rebuild_closeout(job)
             closeout = job.get("rebuild_closeout") or {}
             broker_log("closeout of release " + job["job_id"][:8] + " resumed after a broker restart: "
@@ -14329,15 +14450,27 @@ class Broker:
         else:
             self._remerge_open_drafts(job, item, live)
 
-    def _after_publication_work(self, job):
+    def _after_publication_work(self, job, retried=False):
         """A closeout's deferred draft re-merge, run once the publication lock is free (from _run: once the job
-        left the build slot); its seconds go on the job as after_publication_seconds. Never raises."""
+        left the build slot); its seconds go on the job as after_publication_seconds. Never raises.
+        A completed release then has older failed closeouts tried again, on a thread of their own. A retried closeout
+        re-merges onto what is live now: its own release may be older than the one the drafts already stand on."""
+        try:
+            self._remerge_pending(job, retried)
+        finally:
+            if not retried and self._closes_itself(job) and not self.stopping:
+                retry = threading.Thread(target=self.retry_closeouts, args=({job["job_id"], *(job.get("merge_members") or ()), *(job.get("batch_members") or ())},),
+                                         name="closeout-retry", daemon=True)
+                retry.start()
+                self.__dict__["_closeout_retries"] = [t for t in self.__dict__.get("_closeout_retries", []) if t.is_alive()] + [retry]
+
+    def _remerge_pending(self, job, retried):
         pending = self.__dict__.get("_after_publication", {}).pop(job["job_id"], None)
         if pending is None:
             return
         started = time.monotonic()
         try:
-            self._remerge_open_drafts(*pending)
+            self._remerge_open_drafts(*(pending if not retried else (*pending[:2], self._current_release_blob())))
         except Exception as error:  # noqa: BLE001 - drafts re-merge again at the next release
             broker_log("release " + job["job_id"][:8] + " draft re-merge deferred: " + type(error).__name__)
         with self.lock:
@@ -18421,6 +18554,9 @@ class Broker:
         view = self._audit_view_ahead(request)
         if view is not None:
             _AUDIT_VIEW.value = view
+        merged = self._finish_ahead(request, _TREE_AHEAD.value) if ahead is None else None
+        if merged is not None:
+            _FINISH_AHEAD.value = merged
         if ahead is None:
             _TREE_AHEAD.used = False  # only the locked step's use counts
         try:
@@ -18439,6 +18575,8 @@ class Broker:
                     shutil.rmtree(rebase["staged"], ignore_errors=True)  # renamed away when it was used
             if view is not None:
                 _AUDIT_VIEW.value = None
+            if merged is not None:
+                _FINISH_AHEAD.value = None
             if checkout:
                 _PREFLIGHT_LOCAL.checkout = None
                 _PREFLIGHT_SLOTS.release()
@@ -18595,14 +18733,14 @@ class Broker:
         fingerprint (_tree_snapshot). For a release_claims that verifies a completed release (the closeout:
         scheduler.verified read the whole tree under the lock, held 70.8 s on 12-23, every session stalled) and for
         rebase and reopen (rebase_draft read it up to three times, holds of 10-16 s) and a preflight (11 s once on 12-24,
-        right after an apply), of the caller's own task only, so
+        right after an apply) and a finish, of the caller's own task only, so
         no request reads another owner's tree; a take_over (another owner's task, rare) reads under the lock as before.
         Best effort and read-only; None when the request reads no task tree of the caller's, this thread holds the broker
         lock already, _TREE_AHEAD_SLOTS is full, or anything fails. A read-ahead no locked step used is counted (handle,
         prewarm_unused), and handle gives its slot back when the request ends."""
         args = request.get("arguments") if isinstance(request, dict) else None
         if (not isinstance(args, dict) or request.get("name") not in {"build_work", "v3_build_work"}
-                or args.get("action") not in {"release_claims", "rebase", "reopen", "preflight"}
+                or args.get("action") not in {"release_claims", "rebase", "reopen", "preflight", "finish"}
                 or getattr(self.lock, "holder_ident", None) == threading.get_ident()):
             return None
         try:
@@ -18610,11 +18748,12 @@ class Broker:
             item = next((i for i in list(self.work.values()) if i.get("task_id") == args.get("task_id")
                          and i.get("user_id") == trusted.get("user_id") and i.get("workspace") == request.get("workspace")
                          and i.get("mode") == "isolated" and i.get("key") and i.get("workspace_path")), None)
-            if item is None or (args["action"] == "preflight" and self.jobs.get(item.get("job_id") or "")) or (
+            if item is None or (args["action"] == "finish" and item.get("status") != "open") or (
+                    args["action"] == "preflight" and self.jobs.get(item.get("job_id") or "")) or (
                     args["action"] == "release_claims" and not (
                     args.get("commit") and self.jobs.get(item.get("job_id") or "", {}).get("status") == "completed")):
                 return None
-            slots = _PREFLIGHT_TREE_SLOTS if args["action"] == "preflight" else _TREE_AHEAD_SLOTS
+            slots = {"preflight": _PREFLIGHT_TREE_SLOTS, "finish": _FINISH_SLOTS}.get(args["action"], _TREE_AHEAD_SLOTS)
             if not slots.acquire(blocking=False):
                 return None
             tree = self.work_dir / "trees" / item["key"]
@@ -18635,6 +18774,40 @@ class Broker:
             return found
         except Exception:  # noqa: BLE001 - a head start only; the locked step reads the tree itself
             return None
+
+    def _finish_ahead(self, request, tree):
+        """Before the broker lock (#563): merge what a finish merges under it (its draft onto its base and onto the live
+        release) and work out the release plan; a finish sent by release-when-passed held the lock 6.0 s with this on
+        12-24. tree: this request's draft read-ahead. The locked finish still reads the draft, its base and the live
+        release itself and takes a result only for exactly these bytes (_finish_candidate); it makes every check and
+        reads the checkout as before. Best effort and read-only: None when this is not the finish of the draft as read
+        or anything fails; the draft's own slot (_FINISH_SLOTS) bounds how many run."""
+        args = request.get("arguments") if isinstance(request, dict) else None
+        if tree is None or args.get("action") != "finish":
+            return None
+        started, read, written = time.monotonic(), *_process_io()
+        try:
+            task = tree[2]
+            if context_digest(task)[0] != args.get("expected_inputs_sha256"):
+                raise ValueError("another draft")
+            base, live = (tree[0] / "baseline.tar").read_bytes(), self._current_release_blob()
+            made = {}
+            for onto in (base, live):
+                made[blob_key(base), blob_key(task), blob_key(onto)] = release.candidate(base, task, onto, context_digest, allow_empty=True)
+            changed = made[blob_key(base), blob_key(task), blob_key(live)][1]
+            candidate, indexed = self._docs_index_candidate(made[blob_key(base), blob_key(task), blob_key(live)][0], changed)
+            self._cached_release_plan(indexed, changed, candidate, base, request["trusted"])
+        except Exception:  # noqa: BLE001 - a head start only; the locked finish works it out and reports a real fault
+            return None
+        _record_step("finish_ahead", started, read, written)
+        return made
+
+    @staticmethod
+    def _finish_candidate(base, task, live):
+        """release.candidate for a finish under the lock: this request's own result for the same three archives, else merged here."""
+        made = getattr(_FINISH_AHEAD, "value", None)
+        found = made.get((blob_key(base), blob_key(task), blob_key(live))) if made else None
+        return (found[0], list(found[1])) if found is not None else release.candidate(base, task, live, context_digest, allow_empty=True)
 
     def _begin_source(self, trusted, workspace, inspect=True):
         """A new draft's source archive (current release plus the checkout's live files, and an administrator's private
@@ -20053,6 +20226,8 @@ class Broker:
                             released = {"scopes": before["scopes"], "requested": before["requested"]}
                             self.scheduler.notify_waiters(item["task_id"],before["scopes"],
                                 "Task abandoned by its owner" if reason is None else "Task abandoned by administrator: " + reason)
+                            if item.get("closeout_waived"):
+                                self.closeout_let_go(self.jobs[item["job_id"]])
                     return {"task_id": task_id, "status": "abandoned", "open_count": len(self._open_work()),
                             "previous_state": previous_state,
                             "released_scopes": len(released["scopes"]), "cleared_requests": len(released["requested"]),
@@ -20105,7 +20280,7 @@ class Broker:
                 if item.get("mode") == "isolated":
                     folder = self.work_dir / "trees" / key
                     perf_begin("finish")
-                    task_blob = release.snapshot(folder, TASK_CONTEXT, context_digest)
+                    task_blob = self._tree_snapshot(folder)
                     current, _ = context_digest(task_blob)
                     perf_mark("snapshot")
                     if current != expected:
@@ -20208,8 +20383,8 @@ class Broker:
                     own.sort(key=lambda j: (rank.get(j.get("check_task"), 9), -(j.get("created_at") or 0)))
                     # A passed page-test check proves the pages, not Rust: with Rust files changed it is skipped here, so a
                     # valid compile or test check can still qualify (review 12-22).
-                    _, planned = release.candidate((folder / "baseline.tar").read_bytes(), task_blob,
-                                                   (folder / "baseline.tar").read_bytes(), context_digest, allow_empty=True)
+                    own_base = (folder / "baseline.tar").read_bytes()
+                    _, planned = self._finish_candidate(own_base, task_blob, own_base)
                     rust_changed = any(scheduler_module.rust_path(p) for p in planned)
                     def red(j):
                         """A test or page result that failed on exactly these inputs (a stopped check is neither red nor
@@ -20317,11 +20492,11 @@ class Broker:
                                                + check_job["job_id"][:8] + " would have qualified"}
                             check_evidence = None
                     base_blob = (folder / "baseline.tar").read_bytes()
-                    _, changed = release.candidate(base_blob, task_blob, base_blob, context_digest, allow_empty=True)
+                    _, changed = self._finish_candidate(base_blob, task_blob, base_blob)
                     # Refuse a mismatched or uninstalled-broker plan before any reservation or job exists.
                     perf_mark("evidence")
                     live = self._current_release_blob()
-                    try:early, early_changed = release.candidate(base_blob, task_blob, live, context_digest, allow_empty=True)
+                    try:early, early_changed = self._finish_candidate(base_blob, task_blob, live)
                     except release.SourceConflict as conflict:
                         # Do not seal a job that can only fail: report the conflict, keep the
                         # task open with its claims and draft, and name the unblocking actions.
@@ -20341,7 +20516,7 @@ class Broker:
                     self.scheduler.submit(item,trusted,workspace,changed,current)
                     live = self._current_release_blob()
                     try:
-                        candidate, current_changed = release.candidate(base_blob, task_blob, live, context_digest, allow_empty=True)
+                        candidate, current_changed = self._finish_candidate(base_blob, task_blob, live)
                     except release.SourceConflict as conflict:
                         # Live source moved after the early check: report the conflict object
                         # and keep the task open rather than sealing a job that must fail.
@@ -21738,6 +21913,9 @@ class Broker:
         self.ui_pool.shutdown(wait=True)
         # Unblock notices post on boards off the save path; let them finish before the state goes away.
         for notice in self.__dict__.get("_notices",[]):notice.join(timeout=5)
+        # So does a retry round (retry_closeouts), started by a job that ended just now; a stop ends its commands.
+        for retry in self.__dict__.get("_closeout_retries",[]):retry.join(timeout=30)
+        self.scheduler.store.close()
         if self.lease is not None:
             os.close(self.lease)
             self.lease = None
@@ -21879,8 +22057,8 @@ def main():
     # The first journal index fill, off the broker lock, so the first heartbeat after a start does not scan
     # (12-21: a cold scan parses all ~207,000 records, 30 s under the lock).
     threading.Thread(target=broker.scheduler.journal_rescan, name="journal-fill", daemon=True).start()
-    # Closeouts the last restart cut off, listed while the broker was built.
-    threading.Thread(target=broker.resume_closeouts, name="closeout-resume", daemon=True).start()
+    # Closeouts the last restart cut off, listed while the broker was built; then the ones that had failed.
+    threading.Thread(target=broker.closeouts_after_start, name="closeout-resume", daemon=True).start()
     async def run():
         task = asyncio.create_task(serve(broker, listener))
         async def notice_postprocess():

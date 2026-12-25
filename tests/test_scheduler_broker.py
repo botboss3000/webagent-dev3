@@ -1,5 +1,5 @@
 """Broker boundary regressions for ownership, retries, publication and corrections."""
-import hashlib,importlib.util,json,os,subprocess,tempfile,time,unittest,uuid
+import hashlib,importlib.util,json,os,subprocess,tempfile,threading,time,unittest,uuid
 from pathlib import Path
 from unittest.mock import patch
 import test_admin_build as fixtures
@@ -614,6 +614,100 @@ class SchedulerBrokerTests(unittest.TestCase):
         with patch.object(self.broker,"_closed_by_hand",side_effect=[None,commit]),patch.object(self.broker,"_start_next"):
             self.broker._rebuild_closeout(job)
         self.assertEqual(job["rebuild_closeout"],{"status":"complete","commit":commit,"claims":"complete"})
+    def failed(self,label,commits=True):
+        """A release whose closeout failed at its last step (#684): its files are committed, or not, and its claims are held."""
+        job,item,git=self.cut_off(label);real=self.runner.commit_release;handle=self.broker.handle
+        runner=type("R",(),{"command":lambda self,argv,timeout=0,**k:subprocess.run(argv,stdout=subprocess.PIPE,check=True).stdout.decode()})()
+        def lookup(job_id,files,made=None):
+            with patch.dict(fixtures.host.CONFIG,{"checkout_root":str(self.root/"live")}):return fixtures.host.Runner.released_commit(runner,job_id,files,made)
+        self.runner.released_commit=lookup
+        def refuse(request):raise ValueError("Current synchronized completed release required")
+        blocked=patch.object(self.broker,"handle",refuse)if commits else patch.object(self.runner,"commit_release",side_effect=ValueError("staged by another writer"))
+        with blocked,patch.object(self.broker,"_start_next"):self.broker._rebuild_closeout(job)
+        self.assertEqual(self.runner.commit_release,real);return job,item,git
+    def test_a_failed_closeout_says_whether_the_files_are_committed(self):
+        job,item,git=self.failed("held-task");closeout=job["rebuild_closeout"]
+        self.assertEqual(("failed","held","automatic",1,git("rev-parse","HEAD")),tuple(closeout[k]for k in("status","claims","retry","tries","commit")))
+        self.assertIn("synchronized",closeout["reason"]);self.assertTrue(self.broker.scheduler.store.get(item["key"])["scopes"])
+        self.assertEqual((closeout["commit"],"failed","held"),tuple(self.broker._view(job)["summary"][k]for k in("commit","closeout","claims")))
+        # Changed again by a later release: the step stops earlier, and the commit stays known.
+        (self.root/"live/README.md").write_text("a later release\n");self.broker._rebuild_closeout(job)
+        self.assertEqual((closeout["commit"],2),(job["rebuild_closeout"]["commit"],job["rebuild_closeout"]["tries"]));self.assertIn("differs",job["rebuild_closeout"]["reason"])
+        # A receipt from before this change has no commit: the commit made for this job is found, only with exactly its bytes.
+        git("commit","-qam","later");job["rebuild_closeout"]={"status":"failed","reason":"old"};self.broker._rebuild_closeout(job)
+        self.assertEqual(closeout["commit"],job["rebuild_closeout"]["commit"])
+        self.assertIsNone(self.runner.released_commit(job["job_id"],{"README.md":(0o644,b"other bytes")}));self.assertIsNone(self.runner.released_commit(job["job_id"],{"README.md":None}))
+        self.assertIsNone(self.runner.released_commit(job["job_id"],{"README.md":(0o755,b"rebuilt\n")}));self.assertIsNone(self.runner.released_commit("another-job",{"README.md":(0o644,b"rebuilt\n")}))
+        self.assertIsNone(self.runner.released_commit(job["job_id"],{}))
+    def test_a_later_commit_of_a_shared_file_is_not_named_as_the_releases(self):
+        """commit_release names the newest commit on the paths when nothing is left to commit."""
+        job,item,git=self.failed("shared-later-task");own=job["rebuild_closeout"]["commit"]
+        (self.root/"live/README.md").write_text("rebuilt\nand more\n");git("commit","-qam","another release (broker job other)")
+        def refuse(request):raise ValueError("still refused")
+        for known in(True,False):
+            if not known:job["rebuild_closeout"]={"status":"failed","reason":"old"}
+            with patch.object(self.broker,"_shared_change_explained",lambda *a:True),patch.object(self.broker,"handle",refuse):self.broker._rebuild_closeout(job)
+            self.assertEqual(("still refused",own),(job["rebuild_closeout"]["reason"],job["rebuild_closeout"]["commit"]))
+        # Its own commit of a merged file counts although the bytes are not only its own; without either there is none.
+        self.assertEqual(own,self.runner.released_commit(job["job_id"],{"README.md":(0o644,b"merged")},own))
+        self.assertIsNone(self.runner.released_commit(job["job_id"],{"README.md":(0o644,b"merged")},git("rev-parse","HEAD")))
+    def test_files_a_stopped_retry_left_staged_do_not_block_the_next(self):
+        job,item,git=self.failed("stopped-retry-task",commits=False);git("add","README.md")
+        def unstage(released):
+            with patch.dict(fixtures.host.CONFIG,{"checkout_root":str(self.root/"live"),"service_home":str(self.root)}):return fixtures.host.Runner.unstage_cut_commit(object(),released)
+        self.runner.unstage_cut_commit=unstage
+        with patch.object(self.broker,"_start_next"):self.broker.retry_closeouts()
+        self.assertEqual("complete",job["rebuild_closeout"]["status"],job["rebuild_closeout"]);self.assertEqual("",git("diff","--cached","--name-only"))
+    def test_an_expired_failed_closeout_no_longer_says_its_claims_are_held(self):
+        job,item,git=self.failed("expired-hold-task");job["finished_at"]=time.time()-8*86400;self.broker.scheduler.settle()
+        self.assertEqual([],self.broker.scheduler.store.get(item["key"])["scopes"]);self.assertEqual("held",item["closeout_waived"]["closeout"]["claims"])
+        self.assertEqual(("failed",True,False,False),(job["rebuild_closeout"]["status"],*(k in job["rebuild_closeout"]for k in("commit","claims","retry"))))
+    def test_an_uncommitted_release_is_not_called_committed(self):
+        job,item,git=self.failed("loose-task",commits=False)
+        self.assertNotIn("commit",job["rebuild_closeout"]);self.assertEqual("held",job["rebuild_closeout"]["claims"]);self.assertEqual("before rebuild",git("log","-1","--format=%s"))
+    def test_a_failed_closeout_of_a_committed_release_is_tried_again_by_itself(self):self.tried_again(True)
+    def test_a_failed_closeout_of_an_uncommitted_release_is_tried_again_by_itself(self):self.tried_again(False)
+    def tried_again(self,commits):
+        job,item,git=self.failed("again-task-%d"%commits,commits);made=int(git("rev-list","--count","HEAD"));merged=[];now=self.broker._current_release_blob()
+        with patch.object(self.broker,"_start_next"),\
+                patch.object(self.broker,"_remerge_open_drafts",lambda job,item,live:merged.append(live is now or live==now)):
+            self.broker.retry_closeouts({job["job_id"]});self.assertEqual("failed",job["rebuild_closeout"]["status"])  # it was just tried
+            self.broker.closeouts_after_start();self.broker.retry_closeouts()
+        self.assertEqual("complete",job["rebuild_closeout"]["status"],job["rebuild_closeout"]);self.assertEqual([],self.broker.scheduler.store.get(item["key"])["scopes"])
+        self.assertEqual((made+(not commits),[True]),(int(git("rev-list","--count","HEAD")),merged))  # drafts go onto what is live now, once
+    def test_a_release_whose_own_file_differs_keeps_its_claims_however_often_it_is_tried(self):
+        job,item,git=self.failed("differs-task",commits=False);(self.root/"live/README.md").write_text("edited since\n")
+        for _ in range(3):self.broker.retry_closeouts()
+        self.assertEqual(("failed",4),(job["rebuild_closeout"]["status"],job["rebuild_closeout"]["tries"]));self.assertTrue(self.broker.scheduler.store.get(item["key"])["scopes"])
+        self.assertEqual("before rebuild",git("log","-1","--format=%s"))
+    def test_a_retry_round_is_short_fair_and_never_beside_a_publication(self):
+        now=time.time();broker=self.broker
+        rows={str(n):{"job_id":str(n),"status":"completed","operation":"plugin_deploy","finished_at":now-n,"rebuild_closeout":{"status":"failed","tried_at":now-n}}for n in range(8)}
+        rows["old"]={**rows["7"],"job_id":"old","finished_at":now-8*86400};rows["waived"]={**rows["7"],"job_id":"waived"}
+        work={n:{"job_id":n,"key":n,**({"closeout_waived":{"by":"broker"}}if n=="waived"else{})}for n in rows};tried=[]
+        def close(job):tried.append(job["job_id"]);job["rebuild_closeout"]={"status":"failed","tried_at":time.time()}
+        with patch.object(broker,"jobs",rows),patch.object(broker,"work",work),patch.object(broker.scheduler,"closeout_failed",lambda item:True),patch.object(broker,"_closeout_claims_held",lambda job:job["job_id"]!="0"),patch.object(broker,"_rebuild_closeout",close):
+            broker.retry_closeouts();self.assertEqual(["7","6","5","4","3"],tried)
+            broker.retry_closeouts();self.assertEqual(["2","1","7","6","5"],tried[5:]);del tried[:]
+            holder=threading.Event();done=threading.Event()
+            def publish():
+                with broker.deploy_lock:holder.set();done.wait(20)
+            thread=threading.Thread(target=publish);thread.start();holder.wait(5)
+            try:broker.retry_closeouts();self.assertEqual([],tried)
+            finally:done.set();thread.join(5)
+            broker.stopping=True;broker.retry_closeouts();self.assertEqual([],tried);broker.stopping=False
+            with patch.object(broker,"retry_closeouts")as again:
+                for status in("failed","completed"):broker._after_publication_work({"job_id":"g","status":status,"operation":"build_deploy","merge_members":["a"]})
+                broker._after_publication_work({"job_id":"c","status":"completed","operation":"check"})
+                limit=time.monotonic()+5
+                while not again.called and time.monotonic()<limit:time.sleep(.01)
+                time.sleep(.05);again.assert_called_once_with({"g","a"})
+    def test_the_brokers_stop_waits_for_a_running_retry_round(self):
+        began=threading.Event();ended=[]
+        def round_(after):began.set();time.sleep(.3);ended.append(after)
+        with patch.object(self.broker,"retry_closeouts",round_):
+            self.broker._after_publication_work({"job_id":"last","status":"completed","operation":"plugin_deploy"});self.assertTrue(began.wait(5));self.broker.shutdown()
+        self.assertEqual([{"last"}],ended)
     def test_a_closeout_inside_the_publication_lock_re_merges_drafts_after_it(self):
         """12-20: the draft re-merge (a snapshot of every open task tree) held the publication slot ~129 s."""
         merged=[]
@@ -734,7 +828,7 @@ class SchedulerBrokerTests(unittest.TestCase):
             result=self.broker.handle({"name":"build_work","workspace":session,"trusted":trusted,"arguments":{
                 "action":"abandon","task_id":"waive-closeout-task","task_key":item["key"],"reason":"release files pruned"}})
         self.assertEqual(result["status"],"abandoned",result)
-        self.assertEqual(item["closeout_waived"]["reason"],"release files pruned")
+        self.assertEqual(item["closeout_waived"]["reason"],"release files pruned");self.assertNotIn("claims",self.broker.jobs[item["job_id"]]["rebuild_closeout"])
         self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],[])
     def test_failed_closeout_claims_expire_after_the_closeout_grace(self):
         """A failed closeout keeps its claims for retries, then the clean-up pass frees them with the reason recorded."""
@@ -1106,8 +1200,8 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(done["evidence"]["deployment"]["commit"],commit)
         self.assertTrue(self.broker.scheduler.retention_allowed(item["key"]))
         available,_=self.action(other["task_id"],"reserve",paths=["README.md"]);self.assertTrue(available["acquired"])
-    def test_release_claims_accepts_acknowledged_drift_the_build_did_not_touch(self):
-        """A proceed past unrelated checkout drift still frees the task; affected or unacknowledged drift does not."""
+    def test_release_claims_accepts_drift_the_build_did_not_touch(self):
+        """Unrelated checkout drift still frees the task, asked about or not; drift in its own files does not."""
         item=self.begin("proceed-release-task")
         self.write(item,"README.md","published\n");job,commit=self.publish(item)
         def release(n):
@@ -1115,14 +1209,29 @@ class SchedulerBrokerTests(unittest.TestCase):
             request={"action":"release_claims","task_id":item["task_id"],"scopes":value["scopes"],"reason":"Deployed and committed",
                 "commit":commit,"request_id":f"proceed-release-{n}","expected_revision":value["revision"],"expected_epoch":value["epoch"]}
             with patch.object(self.broker,"_start_next"):return self.call("build_work",request)
-        # The final report is recomputed after deployment, so its digest differs from the acknowledged one.
-        drift={"status":"drift","digest":"e"*64,"affected":0,"promotion_conflicts":0}
-        for n,(sync,ack) in enumerate([(drift,None),(drift|{"affected":1},"d"*64),(drift|{"promotion_conflicts":1},"d"*64)]):
+        own=lambda *paths:{"status":"drift","digest":"e"*64,"affected":0,"promotion_conflicts":0,"total":len(paths),"files":[{"path":p}for p in paths]}
+        drift=own("config/other.json")
+        for n,(sync,ack) in enumerate([(drift|{"affected":1},"d"*64),(drift|{"promotion_conflicts":1},"d"*64),({"status":"unavailable"},None),
+                                      (own("config/other.json","README.md"),None),(drift|{"total":41},None),(drift|{"files":None},None)]):
             job.update(synchronization=sync,sync_ack_digest=ack)
             with self.assertRaisesRegex(ValueError,"Current synchronized completed release required"):release(n)
-        job.update(synchronization=drift,sync_ack_digest="d"*64)
+        job.update(synchronization=drift,sync_ack_digest=None)
         done=release(9)
         self.assertEqual((done["state"],done["scopes"]),("complete",[]))
+    def test_a_real_drift_report_tells_the_releases_own_files_from_others(self):
+        """Its own file edited, made executable or deleted after promotion keeps the claims, also in settle's gate."""
+        released=fixtures.context(extra={"v3/README.md":"published\n","v3/config/other.json":"{}\n"})
+        entries=self.broker.scheduler_entries(released)
+        def report(name,value):
+            files=dict(entries);files.pop(name)
+            if value:files[name]=value
+            # As after a deployment: against the release itself, without the job's paths.
+            return fixtures.host.release.checkout_drift(released,fixtures.host.release.archive(files,fixtures.host.context_digest),released,(),fixtures.host.context_digest)
+        mode,body=entries["v3/README.md"]
+        gate=lambda sync:self.broker.scheduler.release_synchronized({"synchronization":sync,"changed_paths":["v3/README.md"]})
+        for value in((mode,b"edited\n"),(mode|0o100,body),None):
+            sync=report("v3/README.md",value);self.assertEqual(("drift",0),(sync["status"],sync["affected"]));self.assertFalse(gate(sync))
+        self.assertTrue(gate(report("v3/config/other.json",(mode,b"[]\n"))))
     def test_acceptance_allows_content_identical_path_absent_from_commit(self):
         """A mode-only released path has nothing to commit; a real change still must be committed."""
         self.runner.blob=fixtures.context(extra={"v3/README.md":"original\n","v3/docs/keep.md":"same\n"})

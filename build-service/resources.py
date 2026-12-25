@@ -503,6 +503,7 @@ class Resources:
         # So is image packaging on the disk cache (#484): 2 to 5.5 GB measured, booked at its 10 GB cap before.
         if(compiler or cache_packaging)and hard_cap is not None:estimate=self.compiler_estimate(profile,hard_cap)
         deadline_at=time.time()+timeout if timeout is not None else None
+        fixed=getattr(getattr(self.runner,"job_context",None),"phase_deadline",None)is not None  # its wait ends on time, whoever holds the component, and it stops no check
         progress=getattr(self.runner,"resource_progress",lambda _:None)
         disk_wait=None;cpu_wait=False;wait_started=time.monotonic();wait_since=time.time();asked=set();asked_at=None;slice_refused=False;release_ahead=False
         # A check keeps to the line of phases waiting for memory (README "Release priority"): the longest-waiting first.
@@ -567,7 +568,7 @@ class Resources:
                 if busy+1>self.policy.get("max_phases",4)-2 or not eligible():raise EarlyDeferred("Early phase deferred to its usual step")
             while self.enabled and not eligible():
                 # A running job on the same component will free it, so a job queued for that component keeps its place; any other wait times out on its own deadline.
-                if deadline is not None and component not in SHARED_COMPONENTS and any(r.get("component")==component and r["job_id"]!=job["job_id"]and r["state"]=="running"for r in self.rows.values()):
+                if deadline is not None and not fixed and component not in SHARED_COMPONENTS and any(r.get("component")==component and r["job_id"]!=job["job_id"]and r["state"]=="running"for r in self.rows.values()):
                     deadline=time.monotonic()+timeout;deadline_at=time.time()+timeout
                 if deadline is not None and time.monotonic()>=deadline:
                     value=job.pop("resource_waiting",None)
@@ -604,7 +605,7 @@ class Resources:
                     for w in self.waiting_ahead(job,line_since,me["again"]):
                         if len(ahead)<16:ahead.setdefault((w["job_id"],w["phase"]),who(w))
                     if ahead:waiting["ahead"]=list(ahead.values())
-                victims=[] if self.stop_under_way(asked,asked_at)or blockers or slot_line or cpu_wait or stuck or disk_wait else self.preempt_victims(job,estimate,asked,slice_refused,profile,time.monotonic()-wait_started,timeout)
+                victims=[] if fixed or self.stop_under_way(asked,asked_at)or blockers or slot_line or cpu_wait or stuck or disk_wait else self.preempt_victims(job,estimate,asked,slice_refused,profile,time.monotonic()-wait_started,timeout)
                 hook=getattr(self,"preempt_checks",None)
                 if victims and callable(hook):
                     asked.update(victims);asked_at=time.monotonic();waiting.update(reason="preempting_checks",preempted=sorted(victims))

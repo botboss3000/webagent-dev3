@@ -3073,6 +3073,12 @@ class SameJobPhaseOverlapTests(unittest.TestCase):
     self.assertEqual(outcome,[])
     waiting=queued["resource_waiting"];self.assertEqual(waiting["reason"],"component_busy")
     self.assertEqual(waiting["owners"][0]["task_id"],"holder-task")
+    # A phase under one fixed end time (the comparison with the base, #689) gives up on time, and stops no check for room.
+    runner.job_context=types.SimpleNamespace(phase_deadline=time.monotonic()+.2);started=time.monotonic()
+    late={"job_id":"late-job","lease_until":time.time()+60,"artifact_component":"engine","operation":"build_deploy"}
+    with unittest.mock.patch.object(scheduler,"preempt_victims",side_effect=AssertionError("asked for checks to stop")):
+     with self.assertRaisesRegex(TimeoutError,"component_busy"):scheduler.enter("late",late,"test","engine:rust1.90:base-compare","test",timeout=.2)
+    self.assertLess(time.monotonic()-started,3)
    finally:scheduler.finish("holder",True);thread.join(5)
    self.assertEqual(outcome,["admitted"]);scheduler.finish("queued",True);scheduler.close()
  def test_a_headroom_wait_times_out_on_its_own_deadline_while_another_job_runs(self):

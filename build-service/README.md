@@ -2534,7 +2534,7 @@ is still seen there. A copy kept between requests was considered and left out fo
 Task trees are read before the broker lock too (#474). A request whose locked step reads a whole task tree reads it
 first (`Broker._tree_prewarm` in `handle`, then `_tree_read_ahead`), for the caller's own task only: the release
 closeout's `release_claims` with its commit (`scheduler.verified`), `rebase` and `reopen` (`rebase_draft`,
-`scheduler_preserve_inspection`), at most four such requests at a time (`_TREE_AHEAD_SLOTS`, about 40 MB each); a check reads its tree the same way before its end-of-check comparison
+`scheduler_preserve_inspection`), at most four such requests at a time (`_TREE_AHEAD_SLOTS`, about 40 MB each); preflight and finish do the same with slots of their own; a check reads its tree the same way before its end-of-check comparison
 (`_execute_check`). A `take_over` (another owner's task) reads under the lock as before.
 Under the lock `_tree_snapshot` takes only the tree's stat fingerprint (`_draft_fingerprint`: path, device, inode,
 size, mtime, ctime and mode of the tree folder and of everything in it) and uses the bytes read ahead only while that
@@ -2598,6 +2598,12 @@ retry the closeout. One that a broker restart cut off (no result on the receipt)
 (`unfinished_closeouts`, `resume_closeouts`): same checks, files already committed are not committed again, files left
 staged by the cut-off commit are unstaged first when they are exactly this release's (`unstage_cut_commit`), and its claims
 are not settled meanwhile. A stop of the broker during a closeout records no failure.
+The broker also runs a failed closeout again by itself, once after its start and once after each completed release
+(`retry_closeouts`: releases of the last 7 days, at most 5 a round, the longest untried first, the same checks, never
+beside a release's own publication; files a stopped try left staged are unstaged first). The receipt's `rebuild_closeout` then has `status: failed`, `reason`, `claims: held` while
+reservations are held, `tries`, `tried_at`, `retry: automatic` while the broker still tries, and `commit` when the released files are
+committed all the same (`released_commit`: a commit naming this job and holding exactly its bytes). No `commit`
+means the files are not known to be committed.
 Each retry sends a new request ID, so it checks again
 instead of replaying the first refusal. An administrator's `abandon` with a
 `reason` frees the claims when the retry still fails (for example the release
@@ -2890,7 +2896,10 @@ rollback-journal file; it stays set in the file). A heartbeat that leaves the ta
 it is commits with `synchronous=NORMAL`, an append with no disk sync, so a power cut can lose
 only the last renewals, which the next heartbeat restores. Claims, releases, installs and a
 heartbeat that changes the state (an orphaned task revived) commit with `synchronous=FULL`.
-Each transaction opens its own connection, so the level never carries over. A copy of the
+Each transaction opens its own connection, so the level never carries over. One further connection stays
+open and idle until a clean stop (12-24, #563): without it the last close wrote the log back and deleted it after
+every transaction, four disk syncs per heartbeat under the broker lock. SQLite writes the log back about every 1,000 pages
+and reuses the file once no reader is in the way; one grown past 16 MB shrinks then (`journal_size_limit`); after a crash the log is applied at the next open. A copy of the
 database must use SQLite's backup API, or take `ownership.sqlite` together with its `-wal` and
 `-shm` files.
 
@@ -3593,6 +3602,11 @@ they were made from, so the next page of a diff compares nothing again. A result
 fingerprint is still the same under the lock; a draft being written is tried once more after `TREE_SETTLE_SECONDS`, then
 read under the lock as before. A draft that cannot be read is answered with `unreadable` instead of `files` or `diff`.
 
+Finishes before the lock (12-24, #563): a finish, also one sent by release-when-passed, reads its draft (#474), merges it
+onto its base and onto the live release and works out the release plan before the broker lock (`_finish_ahead`, step
+`finish_ahead`), at most two at once, with slots of their own. Under the lock it makes every check as before, reads the draft's fingerprint, its base,
+the live release and the checkout itself, and takes a merge only for exactly the same bytes; otherwise it merges there.
+
 Prepared starts (12-24, #468): starting one release alone (its candidate, drift report and about 3,000 unpacked, synced
 files) took 6-9 s under the broker lock, inside whichever call ran the queue (a finish or a closeout, up to 15.6 s). The
 pass that reaches a release now hands that work to a `start-prepare` thread (`_prepare_start`) and leaves it queued with
@@ -4191,7 +4205,15 @@ on the published base (`rust_test_base`), and `passed_alone`, those that passed 
 own (`rust_test_rerun`, likely flaky). Each name is byte-identical to its entry in `failing_tests`
 and in the same order, and both are cut at 20 like it (`test_fault_lists`); in practice at most 10, as the base comparison and
 rerun measure the first `BASE_TEST_COMPARE_LIMIT` names. An empty or absent list
-means not measured. A refused request's `error_kind` is set by its raise site when it knows it:
+means not measured. The comparison (`compare_failed_tests_to_base`) runs the failing tests on this
+release's frozen source without its own changes: the published release it was merged onto plus every
+settings or guidance file edited live since (`source_without_the_change`, #689). A live file that both
+this change and somebody else edited gives no answer. "Caused by this task" also needs the test to have failed
+a second time when run alone; one that then passed is not compared. It never compiles: only
+an earlier build's kept tests of exactly that source answer, and all of it, waiting included, takes at
+most `BASE_TEST_COMPARE_SECONDS` (90 s). When it cannot answer, `failure_line` says why. A settings file
+edited live and compiled into the tests is named as the possible cause (`suspect_live`), because the kept
+tests still hold its old value; live edits that were measured are named too (`live_changed`). A refused request's `error_kind` is set by its raise site when it knows it:
 a private draft edit whose `old_text` matched nothing is `old_text_not_found`, one that matched
 several times `ambiguous_match` (the Rust worker's own `file_edit` still names a zero match
 `ambiguous_match`). Otherwise the kind is read from the message and the answer carries

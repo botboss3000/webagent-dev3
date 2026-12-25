@@ -674,6 +674,7 @@ class Scheduler:
                     item["closeout_waived"]={"by":"broker","reason":reason,"closeout":job.get("rebuild_closeout")}
                     self.broker._save_work()
                     self.store.retire(item["key"],reason)
+                    self.broker.closeout_let_go(job)
             elif any(job["job_id"]==item.get("job_id")for job in list(getattr(self.broker,"_closeouts_cut_off",()))):
                 continue  # the broker finishes this one right after its start (resume_closeouts)
             elif self.closeout_unfinished(item):
@@ -1126,14 +1127,16 @@ class Scheduler:
         return self.broker.work[key]
     @staticmethod
     def release_synchronized(job):
-        """Synchronized, or an acknowledged proceed past checkout drift the build neither changed nor overwrote.
-        That drift belongs to the checkout, not the task; promoted bytes and the commit are still verified.
-        The report is recomputed after deployment (its digest covers the new live release), so the
-        acknowledgement is matched by presence and the final report must still show nothing affected."""
+        """Synchronized, or past checkout drift the build neither changed nor overwrote: that belongs to the checkout,
+        not the task; promoted bytes and the commit are still verified. No acknowledgement is asked for, as at admission
+        (_sync_job): 12-24 a settings edit made while 6e609553 ran left it committed with its claims held. The report
+        is recomputed after deployment without the job's paths, so its own files are looked for here (bytes or executable
+        bit); a list that is not whole counts as one of them."""
         sync=job.get("synchronization")or{}
         if sync.get("status")=="synchronized":return True
-        return(sync.get("status")=="drift"and bool(job.get("sync_ack_digest"))
-            and sync.get("affected")==0 and sync.get("promotion_conflicts")==0)
+        files=sync.get("files")or[]
+        return(sync.get("status")=="drift"and sync.get("affected")==0 and sync.get("promotion_conflicts")==0
+            and sync.get("total")==len(files)>0 and not{"v3/"+f["path"]for f in files}&set(job.get("changed_paths")or()))
     def verified(self,item,args,*,deployment_only=False):
         """Verify terminal publication, current promoted bytes and exact Git history before acceptance."""
         job=self.broker.jobs.get(args.get("job_id"))

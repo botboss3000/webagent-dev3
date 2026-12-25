@@ -145,6 +145,70 @@ class ThenReleaseTests(unittest.TestCase):
         self.assertEqual(1, len(self.releases(item)))
         self.assertNotIn("then_release", item)
 
+    def merges(self, during=None):
+        """Each merge a finish makes, as whether it ran under the broker lock; during runs before the locked step."""
+        made, real, locked = [], host.release.candidate, self.broker._handle
+        def candidate(*args, **kwargs):
+            made.append(self.broker.lock.held_here())
+            return real(*args, **kwargs)
+        def handle(request):
+            if during: during()
+            return locked(request)
+        for each in (patch.object(host.release, "candidate", candidate), patch.object(self.broker, "_handle", handle),
+                     patch.object(host, "TREE_SETTLE_SECONDS", 0)):
+            each.start();self.addCleanup(each.stop)
+        return made
+
+    def test_the_finish_merges_its_draft_before_the_lock(self):
+        """#563 (12-24): a finish sent by release-when-passed held the broker lock 6.0 s merging its draft three times."""
+        item, job = self.pending("then-release-ahead")
+        time.sleep(0.05)
+        with patch.object(self.broker, "_start_next"):
+            made = self.merges()
+            self.broker._then_release_pass()
+        self.assertEqual([False], sorted(set(made)))
+        self.assertEqual(1, len(self.releases(item)))
+        self.assertIsNone(getattr(host._FINISH_AHEAD, "value", None))
+        taken = [host._FINISH_SLOTS.acquire(blocking=False) for _ in range(2)]
+        for each in taken:
+            if each: host._FINISH_SLOTS.release()
+        self.assertEqual([True, True], taken)
+
+    def test_waiting_finishes_leave_the_closeouts_places_alone(self):
+        self.pending("then-release-slots")
+        time.sleep(0.05)
+        free, handle = [], self.broker._handle
+        def locked(request):
+            taken = [host._TREE_AHEAD_SLOTS.acquire(blocking=False) for _ in range(4)]
+            for each in taken:
+                if each: host._TREE_AHEAD_SLOTS.release()
+            free.append((getattr(host._TREE_AHEAD, "value", None) is not None, taken))
+            return handle(request)
+        with patch.object(self.broker, "_start_next"), patch.object(self.broker, "_handle", locked), patch.object(host, "TREE_SETTLE_SECONDS", 0):
+            self.broker._then_release_pass()
+        self.assertEqual([(True, [True] * 4)], free)
+
+    def test_live_source_that_moved_meanwhile_is_merged_again_under_the_lock(self):
+        item, job = self.pending("then-release-moved")
+        time.sleep(0.05)
+        files = host.release.entries(self.runner.blob, host.context_digest)
+        def move():
+            files["v3/Dockerfile"] = (0o644, files["v3/Dockerfile"][1] + b"# released meanwhile\n")
+            self.runner.blob = host.release.archive(files, host.context_digest)
+        with patch.object(self.broker, "_start_next"):
+            made = self.merges(move)
+            self.broker._then_release_pass()
+        self.assertEqual([False, True], sorted(set(made)))
+        self.assertEqual(1, len(self.releases(item)))
+
+    def test_a_draft_edited_meanwhile_is_refused_as_before(self):
+        item, job = self.pending("then-release-edited")
+        time.sleep(0.05)
+        with patch.object(self.broker, "_start_next"):
+            self.merges(lambda: self.write(item, "README.md", "edited meanwhile\n"))
+            self.broker._then_release_pass()
+        self.assertEqual([], self.releases(item))
+
     def test_an_in_app_requester_releases_through_the_app_entry(self):
         item, job = self.pending("then-release-in-app")
         job["then_release"]["local"] = False

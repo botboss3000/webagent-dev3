@@ -1,5 +1,5 @@
 """Reservation acceptance using real broker metadata, never application databases."""
-import importlib.util,json,tempfile,unittest,hashlib
+import contextlib,importlib.util,json,os,shutil,sqlite3,tempfile,threading,unittest,hashlib
 from pathlib import Path
 path=Path(__file__).resolve().parents[1]/"build-service/ownership.py"
 spec=importlib.util.spec_from_file_location("ownership",path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
@@ -8,7 +8,7 @@ class OwnershipTests(unittest.TestCase):
     def setUp(self):
         self.root=tempfile.TemporaryDirectory();self.time=1000
         self.store=m.Ownership(Path(self.root.name)/"ownership.sqlite",lambda:self.time);self.sequence=0
-    def tearDown(self):self.root.cleanup()
+    def tearDown(self):self.store.close();self.root.cleanup()
     def request(self):
         self.sequence+=1;return "ownership-test-"+str(self.sequence)
     def begin(self,name,owner="agent"):
@@ -18,6 +18,34 @@ class OwnershipTests(unittest.TestCase):
     def current(self,value):return self.store.get(value["id"])
     def evidence(self,value):
         return {"generation":value["generation"],"release_id":"release","inputs_sha256":"a"*64,"promoted_hashes":{"module.py":"b"*64},"checks":["test-receipt"],"acceptance":["acceptance-receipt"],"commit":"c"*40}
+    def test_the_log_stays_between_writes_is_bounded_and_a_clean_stop_leaves_none(self):
+        """#563 (12-24): the only connection closed after each write, so each heartbeat deleted, recreated and synced the
+        log under the broker lock (10.6 s once). One idle connection keeps it."""
+        log=Path(str(self.store.path)+"-wal");value=self.begin("log");first=log.stat().st_ino
+        errors=[]
+        def beat():
+            try:self.store.heartbeat(value["id"],"agent",value["revision"],value["epoch"],self.request())
+            except Exception as error:errors.append(error)
+        for _ in range(3):
+            thread=threading.Thread(target=beat);thread.start();thread.join()  # its thread uses its own connection
+        self.assertEqual(([],first),(errors,log.stat().st_ino))
+        with contextlib.closing(sqlite3.connect(self.store.path))as db:
+            for _ in range(40):db.execute("INSERT INTO events(task,at,event)VALUES('t',1,?)",("x"*1_000_000,));db.commit()
+        self.assertLess(log.stat().st_size,12_000_000)  # 40 MB written: written back and reused, not grown
+        self.store.close()
+        self.assertFalse(log.exists())
+        with contextlib.closing(sqlite3.connect(self.store.path))as db:
+            self.assertEqual(("ok",),db.execute("PRAGMA integrity_check").fetchone())
+        self.assertEqual("log",self.store.get(value["id"])["label"])
+    def test_a_confirmed_write_survives_a_crash_and_is_in_every_copy(self):
+        """A crash leaves the log beside the database; copies are made with the backup API, or of both files."""
+        value=self.begin("kept");folder=Path(self.root.name)
+        for ending in ("","-wal"):shutil.copyfile(str(self.store.path)+ending,str(folder/"crashed.sqlite")+ending)
+        os.chmod(folder/"crashed.sqlite",0o600)
+        after=m.Ownership(folder/"crashed.sqlite");self.addCleanup(after.close)
+        self.assertEqual("kept",after.get(value["id"])["label"])
+        with contextlib.closing(sqlite3.connect(self.store.path))as source,contextlib.closing(sqlite3.connect(folder/"copy.sqlite"))as copy:
+            source.backup(copy);self.assertEqual((1,),copy.execute("SELECT count(*)FROM tasks").fetchone())
     def test_same_module_remains_blocked_until_agent_completion(self):
         """Release and acceptance do not themselves release ownership."""
         a=self.acquire(self.begin("owner"),["module:engine","path:src"])["task"];b=self.begin("waiting")

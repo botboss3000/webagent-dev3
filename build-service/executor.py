@@ -421,9 +421,8 @@ FAILED_TEST_NAME_CHARS=200
 FAILURE_EXCERPT_CHARS=8000
 FAILURE_REASON_CHARS=1200
 BASE_TEST_COMPARE_LIMIT=10
-BASE_TEST_COMPILE_SECONDS=150
+BASE_TEST_COMPARE_SECONDS=90  # the whole comparison with the base, waiting for a place included
 BASE_TEST_RUN_SECONDS=90
-BASE_COMPILE_TEST_ARGV=["sh","-c","set -e\ncargo test --workspace --locked --offline --no-run --message-format=json-render-diagnostics > /output/test-artifacts.json\ncargo build --workspace --exclude webagent-v3 --locked --offline --bins --message-format=json-render-diagnostics >> /output/test-artifacts.json"]
 FIRST_ERROR_CHARS=2000
 def failure_log_excerpt(log,limit=8000):
     """The end of a failed check's log, at most `limit` characters, that still shows the first compiler error.
@@ -783,7 +782,10 @@ class Executor:
         that Docker was still finishing made the next tries fail at once on the name). A stop request
         (PermissionError) is never retried. Each retry is kept in the receipt's `container_create_retries` with a
         safe reason (`create_reason`), never Docker's own text; after the last try ContainerNotStarted says that no
-        container ever ran, so the check is queued again once instead of failing."""
+        container ever ran, so the check is queued again once instead of failing.
+        Under a job_context.phase_deadline there is one try within it; the phase's own clean-up removes the name."""
+        hard=getattr(getattr(self.runner,"job_context",None),"phase_deadline",None)
+        if hard is not None:return self.runner.command(create,timeout=max(1,min(self.CREATE_LIMITS[0],hard-time.monotonic())),private_raw=True)
         for attempt,limit in enumerate(self.CREATE_LIMITS,1):
             try:return self.runner.command(create,timeout=limit,private_raw=True)
             except (TimeoutError,RuntimeError)as error:
@@ -882,7 +884,8 @@ class Executor:
             if not isinstance(candidate,str)or not re.fullmatch(r"[a-f0-9]{64}",candidate)or created.get("state")!="created"or created.get("phase")!=phase:raise ValueError("Compiler container identity invalid")
             identity=candidate;mark("identified")
             with self.resources.lock:self.resources.rows[name]["container_id"]=identity
-            self.runner.command(["docker","start",name],timeout=30);mark("started")
+            hard=getattr(self.runner.job_context,"phase_deadline",None)
+            self.runner.command(["docker","start",name],timeout=30 if hard is None else max(1,min(30,hard-time.monotonic())));mark("started")
             if cap is not None:self.runner.resource_request({"operation":"seal","container":name,"expected_id":identity})
             self.resources.attached(name,identity)
             self.runner.job_context.phase_container=name
@@ -3138,12 +3141,13 @@ class Executor:
         """Detect all core Rust/Cargo source changes and added files, independent of old compiler dependencies."""
         return {name:hashlib.sha256(body).hexdigest()for name,(_,body)in files.items()
             if name in {"v3/Cargo.toml","v3/Cargo.lock","v3/build.rs"}or(name.startswith("v3/crates/")or name.startswith("v3/src/")and(name.endswith(".rs")or name.startswith("v3/src/plugin_packages/"))or name.startswith("v3/abilities/Core/mcp/service/")or name.startswith("v3/abilities/")and name.endswith(".rs"))}
-    def cached_engine(self,blob,output,mode="dev"):
-        """Reuse only artifacts whose pinned recipe, release mode and complete compiled inputs still match the candidate."""
+    def cached_engine(self,blob,output,mode="dev",deadline=None):
+        """Reuse only artifacts whose pinned recipe, release mode and complete compiled inputs still match the candidate.
+        `deadline` (monotonic) bounds the wait for the lock and the copy; past it the answer is None or TimeoutError."""
         cache=Path(self.config["state_root"])/"engine-artifacts";cache.mkdir(mode=0o700,exist_ok=True)
         files=self.runner.execution_entries(blob);rust=self.rust_inputs(files)
-        with self.target_lock():return self._cached_engine(cache,files,rust,output,mode)
-    def _cached_engine(self,cache,files,rust,output,mode):
+        with self.target_lock(deadline):return self._cached_engine(cache,files,rust,output,mode,deadline)
+    def _cached_engine(self,cache,files,rust,output,mode,deadline=None):
         for path in sorted(cache.glob("*.json"),key=lambda p:p.stat().st_mtime,reverse=True)[:64]:
             if path.is_symlink():raise ValueError("Engine cache receipt symlink")
             value=json.loads(path.read_text())
@@ -3155,21 +3159,22 @@ class Executor:
             if not source.exists()and not source.is_symlink():continue
             # Output retained under an older inventory rule (e.g. before a service joined
             # SERVICE_SOURCES) cannot replay its tests: compile fresh instead of failing.
-            destination=output/"artifacts";taken=self.take_kept_output(source,destination,value["artifacts"])
+            destination=output/"artifacts";taken=self.take_kept_output(source,destination,value["artifacts"],
+                **({}if deadline is None else{"seconds":max(1,deadline-time.monotonic())}))
             if taken=="unusable":continue
             if taken!="copied":return None
             return destination,value
         return None
     KEPT_OUTPUT_SECONDS=600
     def kept_output_argv(self):return [sys.executable,"-I","-B",str(Path(__file__).resolve()),"take-kept-output"]
-    def take_kept_output(self,source,destination,expected):
+    def take_kept_output(self,source,destination,expected,seconds=None):
         """check_and_copy_kept_output in its own process: "copied", "unusable" (its test manifest is not valid today)
         or "failed". In a broker thread the 14,000 small files waited for every other thread's turn (12-21 f9e5d11a:
         41 s, 4 s alone). A mismatch raises as before. A helper that fails, is killed or runs out of time proved
         nothing: its partial copy is deleted and the release compiles itself."""
         try:
             done=subprocess.run(self.kept_output_argv(),input=json.dumps({"source":str(source),"destination":str(destination),"artifacts":expected}),
-                capture_output=True,text=True,timeout=self.KEPT_OUTPUT_SECONDS)
+                capture_output=True,text=True,timeout=seconds or self.KEPT_OUTPUT_SECONDS)
             answer=json.loads(done.stdout)if done.returncode==0 else{}
             if not isinstance(answer,dict):answer={}
             reason="exit "+str(done.returncode)+": "+done.stderr.strip()[-300:]
@@ -3378,10 +3383,11 @@ class Executor:
                 newer+=1
                 if info.st_mtime_ns<=newest:os.utime(path,ns=(newest+10**9,newest+10**9),follow_symlinks=False)
         return restored,newer
-    def target_lock(self):
+    def target_lock(self,deadline=None):
         """Serialize seeding copies with target pruning so a copy never reads a target being deleted."""
         lock=getattr(self.runner,"plugin_build_lock",None)
-        return lock("execution-targets")if lock is not None else contextlib.nullcontext()
+        if lock is None:return contextlib.nullcontext()
+        return lock("execution-targets")if deadline is None else lock("execution-targets",max(0,deadline-time.monotonic()))
     def seed_cargo_cache(self,job,blob,output):
         """Seed under the execution-target lock (see _seed_cargo_cache)."""
         with self.target_lock():return self._seed_cargo_cache(job,blob,output)
@@ -4896,10 +4902,17 @@ class Executor:
     BASE_TEST_SCRIPT=r'''set -u
 export LD_LIBRARY_PATH="$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 mkdir -p /output/base-compare
+# DEADLINE (epoch seconds, optional): past it a test is stopped and named TIMEOUT, never FAILED.
+run() {
+  if [ -z "${DEADLINE:-}" ]; then "$@"; return; fi
+  left=$((DEADLINE - $(date +%s)))
+  [ "$left" -gt 0 ] || return 124
+  timeout -k 1 "$left" "$@"
+}
 for b in /output/artifacts/tests/*; do
   [ -x "$b" ] || continue
   base=$(basename "$b")
-  "$b" --list > "/output/base-compare/$base.list" 2>/dev/null || true
+  run "$b" --list > "/output/base-compare/$base.list" 2>/dev/null || true
 done
 for name in "$@"; do
   found=0
@@ -4910,20 +4923,23 @@ for name in "$@"; do
       found=1
       dir=$(cat "/output/base-compare-dirs/$base" 2>/dev/null || true)
       if [ -n "$dir" ]; then
-        (cd "/build/$dir" && "$b" --exact "$name" --test-threads=1) > "/output/base-compare/current.log" 2>&1
+        (cd "/build/$dir" && run "$b" --exact "$name" --test-threads=1) > "/output/base-compare/current.log" 2>&1
       else
-        "$b" --exact "$name" --test-threads=1 > "/output/base-compare/current.log" 2>&1
+        run "$b" --exact "$name" --test-threads=1 > "/output/base-compare/current.log" 2>&1
       fi
       code=$?
       if [ $code -eq 0 ] && grep -Fq "test $name ... ok" "/output/base-compare/current.log"; then
         echo "BASE_TEST_PASSED $name"
+      elif [ -n "${DEADLINE:-}" ] && [ "$(date +%s)" -ge "$DEADLINE" ]; then
+        echo "BASE_TEST_TIMEOUT $name"
       else
         echo "BASE_TEST_FAILED $name"
       fi
       break
     fi
   done
-  [ $found -eq 1 ] || echo "BASE_TEST_MISSING $name"
+  [ $found -eq 1 ] && continue
+  if [ -n "${DEADLINE:-}" ] && [ "$(date +%s)" -ge "$DEADLINE" ]; then echo "BASE_TEST_TIMEOUT $name"; else echo "BASE_TEST_MISSING $name"; fi
 done
 exit 0
 '''
@@ -4955,88 +4971,128 @@ exit 0
         result["flaky"]=[name for name in failed_tests if result["tests"][name]=="passed"]
         result.update(status="rerun",reason="")
         return result
+    def source_without_the_change(self,job):
+        """(source, files): what this release would be without its own changes, and the other files that moved since the
+        published release it started from (admitted_base.tar; base.tar is what the task was written on). Code the job
+        changed has the published bytes. A live file counts as frozen in the candidate, live edits included; one the
+        change edits goes back to what its author started from, and when somebody else edited it live as well, no saved
+        version is without only this change: refused. All refusals are ValueError in words for the release's owner."""
+        state=Path(self.config["state_root"]);folder=state/job["job_id"];blobs={}
+        # _rebase_after_ui moves a release onto a newer one but keeps the first admitted_base.tar: refused, not guessed.
+        for name,recorded in(("admitted_base.tar","base_inputs_sha256"),("candidate.tar","inputs_sha256")):
+            if not(folder/name).is_file():raise ValueError("the saved source of this release is gone")
+            blobs[name]=(folder/name).read_bytes()
+            if self.runner.execution_source_digest_blob(blobs[name])!=job.get(recorded):
+                raise ValueError("another release went live while this one was built, and what it was moved onto is not saved for this")
+        published,candidate=(self.runner.execution_entries(blob)for blob in blobs.values())
+        own=set(job.get("changed_paths")or());live=self.runner.execution_live(candidate)
+        body=lambda files,name:files.get(name,(0,None))[1]
+        edits={}  # live file -> (before, after) of every task in this release that changed it
+        for part in job.get("merge_members")or[job["job_id"],*(job.get("batch_members")or[])]:
+            if not all((state/part/name).is_file()for name in("base.tar","task.tar")):raise ValueError("the saved source of this release is gone")
+            before,after=(self.runner.execution_entries((state/part/name).read_bytes())for name in("base.tar","task.tar"))
+            for name in set(before)|set(after):
+                if live(name)and body(before,name)!=body(after,name):edits.setdefault(name,[]).append((before,after))
+        files={}
+        for name in set(published)|set(candidate)|set(edits):
+            if name in edits:
+                (before,after),*more=edits[name]
+                if more or body(after,name)!=body(candidate,name):
+                    raise ValueError("somebody else also edited a file of this change: "+name.removeprefix("v3/"))
+                source=before
+            else:source=published if name in own and not live(name)else candidate
+            if name in source:files[name]=source[name]
+        moved=sorted(name for name in set(published)|set(files)if body(published,name)!=body(files,name))
+        return self.runner.execution_archive(files),moved
+    def kept_tests_built_from_other(self,blob,mode,moved):
+        """The live files that alone keep a finished build's tests from standing for `blob`: they were compiled in with
+        other bytes. Empty when no kept build is that close."""
+        files=self.runner.execution_entries(blob);rust=self.rust_inputs(files);moved=set(moved);found=[]
+        for path in(Path(self.config["state_root"])/"engine-artifacts").glob("*.json"):
+            try:value=json.loads(path.read_text())
+            except(OSError,ValueError):continue
+            if value.get("recipe")!=self.compiler_recipe()or value.get("rust_inputs")!=rust or value.get("release_mode","dev")!=mode:continue
+            other=sorted(name for name,sha in value["compiled_inputs"].items()if name not in files or hashlib.sha256(files[name][1]).hexdigest()!=sha)
+            if other and set(other)<=moved:found.append(other)
+        return min(found,key=len,default=[])
     def compare_failed_tests_to_base(self,job,failed_tests,root,extract):
-        """Best-effort bounded verdict for failing Rust tests against the published base snapshot.
-
-        Uses cached base test artifacts when present, otherwise a bounded base test compile. Any
-        missing evidence or timeout returns unavailable instead of changing the original failure."""
-        failed_tests=list(dict.fromkeys(failed_tests or []))[:BASE_TEST_COMPARE_LIMIT]
-        published=dict(job.get("base_release")or{})
-        result={"status":"unavailable","published":published,"tests":{},"reason":"published base comparison unavailable"}
+        """Does each failing Rust test also fail without this release's change? Best effort, within
+        BASE_TEST_COMPARE_SECONDS, never compiling: only the kept tests of an earlier build with exactly that source
+        answer. Otherwise `reason` says in plain words why not; the release's own failure never changes.
+        One pass proves nothing about a test that fails only sometimes: a test that passed when run again alone is not
+        compared, and "caused by this task" also needs that second failure (rust_test_rerun)."""
+        again=(job.get("rust_test_rerun")or{}).get("tests")or{}
+        named=list(dict.fromkeys(failed_tests or []))[:BASE_TEST_COMPARE_LIMIT];failed_tests=[name for name in named if again.get(name)!="passed"]
+        result={"status":"unavailable","published":{},"tests":{},"reason":""}
         def unavailable(reason):
             result["status"]="unavailable";result["reason"]=reason[:300];return result
-        if not failed_tests:return unavailable("no failing Rust test names")
-        if job.get("revoked") or job.get("cancel_request"):return unavailable("job is revoked; base comparison skipped")
-        folder=Path(self.config["state_root"])/job["job_id"]
-        base_path=folder/"base.tar"
-        if not base_path.is_file():return unavailable("this job has no published base snapshot")
-        try:
-            base_blob=base_path.read_bytes()
-            base_digest=self.runner.execution_source_digest_blob(base_blob)
-        except Exception as error:
-            return unavailable("published base snapshot unreadable: "+str(error))
-        result["published"]["source_sha256"]=base_digest
-        if job.get("base_inputs_sha256")and base_digest!=job["base_inputs_sha256"]:
-            return unavailable("base snapshot digest differs from the admitted base")
+        if not named:return result
+        if not failed_tests:return unavailable("run again alone it passed, so it fails only sometimes")
+        if job.get("revoked") or job.get("cancel_request"):return unavailable("the release was cancelled")
+        started=time.monotonic();deadline=started+BASE_TEST_COMPARE_SECONDS
+        late="it took longer than its limit of %d seconds"%BASE_TEST_COMPARE_SECONDS
         temporary=root/("published-base-"+uuid.uuid4().hex)
         base_source=temporary/"source";base_output=temporary/"output"
         try:
+            try:base_blob,moved=self.source_without_the_change(job)
+            except(OSError,ValueError)as error:return unavailable(str(error))
+            result["published"]={"source_sha256":job["base_inputs_sha256"]};result["live_changed"]=[name.removeprefix("v3/")for name in moved][:20]
             base_app_blob=self.runner.execution_application_blob(base_blob)
-            temporary.mkdir(parents=True);base_output.mkdir(parents=True)
-            extract(base_source,base_app_blob)
-            base_application=base_source/"v3"
             mode="stable"if job.get("release_mode")=="stable"else"dev"
-            artifacts=None;manifest=None
-            try:
-                cached=self.cached_engine(base_app_blob,base_output,mode)
-            except Exception:
-                cached=None
-            if cached:
-                artifacts,old=cached
-                manifest=self.test_manifest(artifacts)
-                self.restore_test_support(base_output,artifacts,manifest)
-                result["artifacts"]="cached";result["source_job_id"]=old.get("job_id")
-            else:
-                saved_dependency=job.get("dependency_cache")
-                try:
-                    self.dependencies(job,base_application,base_output,prepare=False,timeout=BASE_TEST_COMPILE_SECONDS)
-                    artifacts=base_output/"artifacts";artifacts.mkdir(parents=True,exist_ok=True)
-                    self.phase(job,"compile_test","engine",base_application,base_output,BASE_COMPILE_TEST_ARGV,
-                               "engine:rust1.90:compile_test",BASE_TEST_COMPILE_SECONDS)
-                    manifest=self.retain_test_manifest(base_output,artifacts)
-                    self.restore_test_support(base_output,artifacts,manifest)
-                    result["artifacts"]="compiled"
-                except Exception as error:
-                    return unavailable("published base test artifacts unavailable: "+(getattr(error,"log",None)or str(error))[:180])
-                finally:
-                    if saved_dependency is None:job.pop("dependency_cache",None)
-                    else:job["dependency_cache"]=saved_dependency
+            temporary.mkdir(parents=True);base_output.mkdir(parents=True)
+            cached=self.cached_engine(base_app_blob,base_output,mode,deadline)
+            if time.monotonic()>=deadline:return unavailable(late)
+            if not cached:
+                other=[name.removeprefix("v3/")for name in self.kept_tests_built_from_other(base_app_blob,mode,moved)]
+                if other:
+                    result["suspect_live"]=other[:20]
+                    return unavailable("the kept tests were built before a settings file was edited live, and that edit may be the cause: "+", ".join(other[:5]))
+                return unavailable("no finished build of the source without this change is kept, and it is not compiled just for this")
+            artifacts,old=cached
+            extract(base_source,base_app_blob);base_application=base_source/"v3"
+            manifest=self.test_manifest(artifacts);self.restore_test_support(base_output,artifacts,manifest)
+            result["artifacts"]="cached";result["source_job_id"]=old.get("job_id")
             dirs=base_output/"base-compare-dirs";dirs.mkdir(parents=True,exist_ok=True)
             for row in manifest.get("tests",[]):
                 file=str(row.get("file")or"")
                 if not file.startswith("tests/")or"/"in file.removeprefix("tests/"):continue
                 (dirs/file.removeprefix("tests/")).write_text(self.base_test_directory(base_application,row))
-            logs=self.phase(job,"test","test",base_application,base_output,
-                            ["sh","-c",self.BASE_TEST_SCRIPT,"base-compare",*failed_tests],
-                            "engine:rust1.90:base-compare",BASE_TEST_RUN_SECONDS)
+            left=deadline-time.monotonic()
+            if left<=1:return unavailable(late)
+            # The script stops itself at DEADLINE, so tests already run keep their answer; phase_deadline also ends the
+            # wait for a place and the container's start, which otherwise have limits of their own (minutes).
+            context=getattr(self.runner,"job_context",None)
+            try:
+                if context is not None:context.phase_deadline=deadline
+                logs=self.phase(job,"test","test",base_application,base_output,
+                                ["sh","-c","DEADLINE=%d\n"%int(time.time()+left)+self.BASE_TEST_SCRIPT,"base-compare",*failed_tests],
+                                "engine:rust1.90:base-compare",left)
+            finally:
+                if context is not None:context.phase_deadline=None
             outcomes={}
             for line in logs.splitlines():
-                match=re.match(r"^BASE_TEST_(PASSED|FAILED|MISSING) (.+)$",line)
+                match=re.match(r"^BASE_TEST_(PASSED|FAILED|MISSING|TIMEOUT) (.+)$",line)
                 if match and match[2]in failed_tests:
-                    outcomes[match[2]]={"PASSED":"passed","FAILED":"failed","MISSING":"unknown"}[match[1]]
-            result["tests"]={name:outcomes.get(name,"unknown")for name in failed_tests}
+                    outcomes[match[2]]=match[1]
+            result["tests"]={name:{"PASSED":"passed","FAILED":"failed"}.get(outcomes.get(name),"unknown")for name in failed_tests}
+            single=[name for name in failed_tests if result["tests"][name]=="passed"and again.get(name)!="failed"]
+            for name in single:result["tests"][name]="unknown"
             passed=[name for name in failed_tests if result["tests"][name]=="passed"]
             failed=[name for name in failed_tests if result["tests"][name]=="failed"]
             unknown=[name for name in failed_tests if result["tests"][name]=="unknown"]
             result["passed"]=passed;result["failed"]=failed;result["unknown"]=unknown
-            if not passed and not failed:return unavailable("failing tests were not found in published-base test executables")
+            if single and not passed and not failed:
+                return unavailable("it passes without this change, but was not run a second time with it, so it may fail only sometimes")
+            if not passed and not failed:
+                return unavailable(late if "TIMEOUT"in outcomes.values()else"the failing tests do not exist without this change")
             if passed and not failed and not unknown:verdict="caused_by_task"
             elif failed and not passed and not unknown:verdict="pre_existing"
             else:verdict="mixed"
             result.update(status="compared",verdict=verdict)
             return result
         except Exception as error:
-            return unavailable("base comparison failed: "+(getattr(error,"log",None)or str(error))[:220])
+            if time.monotonic()>=deadline:return unavailable(late)
+            return unavailable("the comparison itself failed: "+(getattr(error,"log",None)or str(error))[:220])
         finally:
             shutil.rmtree(temporary,ignore_errors=True)
     def engine(self,job,blob,extract,digest,defer_tests=False):
@@ -5463,7 +5519,7 @@ exit 0
                     job["rust_test_base"]=self.compare_failed_tests_to_base(job,names,root,extract)
                 except Exception as error:
                     job["rust_test_base"]={"status":"unavailable","tests":{},
-                        "reason":("base comparison error: "+str(error))[:300]}
+                        "reason":("the comparison itself failed: "+str(error))[:300]}
                 raise test_failure
             artifacts,dependencies,hashes=finish()
             self.retain_engine(job,blob,dependencies,hashes,logs)
