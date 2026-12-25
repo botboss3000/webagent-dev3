@@ -159,6 +159,7 @@
 
 .chat-agent-avatar {
   display: inline-flex;
+  flex: none;
   margin-inline: var(--space-1);
   overflow: hidden;
 }

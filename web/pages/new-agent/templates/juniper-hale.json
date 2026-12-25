@@ -618,6 +618,11 @@
         ]
       },
       "widget": {
+        "controls": {
+          "default": {
+            "space_px_coarse": 0
+          }
+        },
         "rows": [
           {
             "center": [],

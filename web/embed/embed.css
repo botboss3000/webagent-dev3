@@ -9,6 +9,8 @@ body { background: var(--bg-0); color: var(--fg-1); font-family: var(--font-sans
    buttons only Close is left. The Close button embed-app.js adds for a panel stays out of a floating window. */
 html[data-embed-panel] #chat-panel > .chat-surface { margin: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
 html[data-embed-panel] .chat-panel-head :is(.chat-window-grip, .chat-window-minimize) { display: none; }
+/* On a phone the header has little room, and Minimize and Close both lead back to the website's button. */
+@media (max-width: 399px) { html:not([data-panel-close]) .chat-panel-head .chat-head-row:has(.chat-window-close) .chat-window-minimize { display: none; } }
 html[data-panel-close]:not([data-embed-panel]) .chat-panel-head .chat-window-close { display: none; }
 
 /* Grown frame: the host loader enlarged the iframe so panels can draw past the chat's edge. The

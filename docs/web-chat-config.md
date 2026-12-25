@@ -400,8 +400,8 @@ Agent owners need not be administrators, so every value is untrusted input:
 - contrast of every changed fill/ink pair is computed in **both** themes (over the page when
   `fill_alpha` is below 1) and a poor result is returned as a warning in the save response,
   never blocked; `auto` ink is judged where it is painted;
-- an unknown control id under `controls` is dropped when resolved, with one log line, rather
-  than refused;
+- a control id under `controls` that the shipped file does not name (under `controls` or in `rows`) is dropped
+  when resolved, with one log line, rather than refused;
 - a bare `null` is refused: write `{ "$none": true }` to paint nothing, or patch the key to
   `null` to inherit the app's value again.
 
@@ -513,7 +513,8 @@ Each group takes `tone.shift` (−0.3–0.3), `color`, `ink`, `shape` and `font`
   else the chat card's outer shadows (`frame` surface) at 0.6 of their offset, blur and spread
   (rings keep their size), else the `elevation` preset. Inside a painted panel the app tokens
   (`--bg-*`, `--fg-*`, `--border*`, `--accent-soft`) are redefined from the panel fill and ink, so
-  rows, hover and selected states, separators and secondary text follow the theme. With a
+  rows, hover and selected states, separators and secondary text follow the theme. Cards in the
+  transcript and above the message box take the text tokens (`--fg-*`) the same way. With a
   `misc`/`theme` colour the chat itself (header buttons, rows, hover and pressed states) also gets
   `--bg-tint`, `--bg-tint-2` and `--bg-tint-strong` as steps (6, 10, 16 %) from that fill toward the
   ink, so hover shades follow the colour in both themes; an unthemed chat keeps the app grey.

@@ -20,12 +20,13 @@
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  max-width: 100%;
   margin-left: auto;
   align-self: center;
 }
 /* Right-aligned controls keep their natural width inside the slot (the shared
    `.ac-input` is width:100%, which would blow out the row). */
-.ac-config-control > .ac-input { width: auto; }
+.ac-config-control > .ac-input { width: auto; max-width: 100%; }
 /* A number stepper's width in a setting row; the stepper itself is in web/components/config-controls/config-controls.css. */
 .ac-config-control > .ac-num-stepper { width: 96px; }
 /* A stepper with a unit or currency inside grows by its text */

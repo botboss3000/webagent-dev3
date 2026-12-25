@@ -1033,6 +1033,13 @@ fn every_chat_template_passes_the_check() {
         if let Err(error) = check(&base, &template["overlay"]) {
             panic!("template {id} refused: {error}");
         }
+        // A setting for a control the shipped files do not name never reaches a real chat.
+        for file in ["chat-header.json", "chat-footer.json"] {
+            let resolved = resolve_file(&base, file, "widget", &template["overlay"])
+                .expect("resolves")
+                .expect("the file exists");
+            assert_eq!(resolved.dropped, Vec::<String>::new(), "{id} {file}");
+        }
     }
 }
 

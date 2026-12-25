@@ -134,6 +134,7 @@ const PANEL_TOKENS = [
   '--accent-soft: color-mix(in oklab, var(--accent) 16%, var(--ap-misc-fill))',
 ].join('; ');
 
+const INK_TOKENS = PANEL_TOKENS.split('; ').filter((token) => token.startsWith('--fg-')).join('; ');
 const TINT_TOKENS = PANEL_TOKENS.split('; ').filter((token) => token.startsWith('--bg-tint')).join('; ');
 
 /**
@@ -186,7 +187,9 @@ export function applyChatLook(host, appearance, frame = host?._chatFrame) {
     const scale = num(shape.inner_scale);
     set('--ap-radius-inner', scale !== null ? `${Math.round(radius * scale)}px` : `max(0px, calc(${radius}px - 8px))`);
   }
-  if (miscPaint.ink) rule(MISC, 'color: var(--ap-misc-ink);');
+  // Labels and hints inside a card read the --fg tokens: with a panel colour they take its ink, so a
+  // dark card in the light theme stays readable.
+  if (miscPaint.ink) rule(MISC, `${miscPaint.fill ? INK_TOKENS + '; ' : ''}color: var(--ap-misc-ink);`);
   if (miscPaint.fill) {
     rule(`${POPOVERS},${SHEETS}`, `${PANEL_TOKENS}; background-color: var(--ap-misc-fill) !important; color: var(--ap-misc-ink);`);
     const line = 'var(--ap-misc-border-width, var(--border-width, 1px)) solid var(--ap-misc-border)';
