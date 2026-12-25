@@ -5369,8 +5369,10 @@ RELEASE_OPERATIONS = frozenset(("deploy", "build_deploy", "ui_deploy", "plugin_d
 # (the workspace executor's read-only bind mount, host.py:3970); no other runtime reader; host-only releases leave that
 # copy stale but unused. deploy.py also loads config.py and install.py beside it; those two stay host-only through the
 # scope list, which in_host_scope checks first (a listed module's bytes are compared with the installed broker in
-# host_source_only), for the same reason.
-BROKER_APP_INPUTS = frozenset(("deploy.py", "config.py", "install.py"))
+# host_source_only), for the same reason. production.py is here not because an app build reads it but by the 12-24
+# decision (review_modules in host_source_scope): it decides what is published to production, so its change keeps the
+# full release even when the installed broker carries its bytes.
+BROKER_APP_INPUTS = frozenset(("deploy.py", "config.py", "install.py", "production.py"))
 AHEAD_TASKS = frozenset(("merge_precheck", "early_release"))
 
 
