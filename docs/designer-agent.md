@@ -178,9 +178,36 @@ The page's test fixture answers from `designer-answers.json`, examples of what `
 A hidden session's runs make only the Designer's own model calls. Its first message starts no automatic naming
 (`begin_session_naming` and `queue_session_naming` skip `designer_hidden` sessions), and its reply gets no
 status, note or suggestions call (`closing_enabled` is false for a run marked `designer_hidden` at admission);
-the chips come from `designer_propose`. Compaction and turn-end reminders apply as in any session. A hidden session
+the chips come from `designer_propose`. Its model calls carry no publish tool (`publish_main_message`): the run loop
+offers it to no run marked `designer_hidden` (`crates/modules/engine/src/runtime/run.rs`), since nobody reads the
+hidden chat. Compaction applies as in any session. The session task list (filing each request as a task, the
+turn-end reminders and the task tools) is the Task Progress ability, which the Designer agent's Operator and Member
+levels set to off, as they also leave Main Notes off; each run is capped at 6 model steps (level `runtime.max_steps`).
+A hidden session
 also raises no notification, push, unread count or sound: `stage_notification` and `stage_run_notification` skip it
 (`crates/host-core/src/notifications.rs`).
+
+## Setting up an agent as the Designer
+
+These are settings of the one agent the app setting names (made in the app; no code holds them). Another agent
+chosen as Designer needs the same:
+
+- **Access** (Identity): app-login members off, visitor access off, share link off, conversations private. Its
+  only member is its owner. Who may use it from the Ask tab is checked by `live_access` (docs above).
+- **Tools**: only its own six are on: `designer_propose`, `designer_read_element`, `designer_add_picture`,
+  `generate_image`, `list_skills`, `load_skill`. Any other tool on refuses every member's session
+  (`tools_beyond`, 503). Saving a capability level resets the agent's tool permissions, so set the tool
+  permissions after the levels and read them back.
+- **Abilities** (Operator and Member levels): Designer always loaded, Image Generation on request, Task Progress
+  off (no request filed as a task, no turn-end reminders, no task tools), Main Notes off.
+- **Limits** (Member level): 30 messages a day, 90 a week, one run at a time; every level `runtime.max_steps` 6.
+  A hidden run that reaches a run limit fails instead of pausing (`limit_status` in
+  `crates/modules/engine/src/runtime/run.rs`): nobody can continue it, so the page stops waiting at once and the run's
+  status says what happened (the next message would cancel a paused one anyway, `supersede_stopped_runs`). The page treats a paused run as over too, with "The Designer could not finish
+  this; try a simpler request." and the text kept.
+- **Closing message** off. Message visibility stays manual (the publish tool is left out of hidden runs by code).
+- **Modes**: `element` (the default) and `picture`, each with its own instructions and optionally its own model.
+- **Models**: a Modes default and a System default; an Image model only when paid pictures are chosen.
 
 ## Message and picture limits
 

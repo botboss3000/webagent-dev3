@@ -59,6 +59,8 @@ try{
    const request=async(url,method='GET',body)=>{
     await new Promise(r=>setTimeout(r,10));
     state.calls.push({url,method,body:structuredClone(body)});
+    // The person leaves while this request is under way: it still answers, after the page is gone.
+    if(state.leaveOn&&new RegExp(state.leaveOn.url).test(url)&&method===state.leaveOn.method){state.leaveOn=null;window.leavePage();}
     // A refusal the next matching call answers with, worded as the server words it.
     if(state.gone&&(url==='/sessions/'+state.gone+'?tail=1'||url==='/sessions/'+state.gone+'/messages'))
      throw Object.assign(Error(state.goneAnswer.message),{status:state.goneAnswer.status});
@@ -93,6 +95,8 @@ try{
    // The server's answer, with a 1 s lock so the test runs quickly.
    state.designer={...ANSWERS.status,unlock_seconds:1};
    renderChatDesigner(register.stage,request,{agentId:'one',canManage:true,designer:Promise.resolve(state.designer)});
+   window.leavePage=()=>{for(const item of document.querySelectorAll('[data-chat-designer],.cd-pop'))item.remove();
+    dispatchEvent(new PageTransitionEvent('pagehide'));};
    window.renderAgain=designer=>{const again=document.createElement('main');again.id='again';document.body.append(again);
     const list=createSubpageList(again,{label:'Identity settings',categories:[{id:'chat-designer',hint:'Chat designer',icon:''}]});
     renderChatDesigner(list.stage,request,{agentId:'two',canManage:true,designer});list.present();list.open('chat-designer');};
@@ -516,6 +520,61 @@ try{
   await wait(2500);
   assert.equal(await calls('\\?tail=1$','GET'),polls,'no polling after leaving');
   assert.equal(await page.evaluate(()=>Object.keys(localStorage).concat(Object.keys(sessionStorage)).filter(k=>/designer/i.test(k)).length),0,'no lock is stored');
+
+  // A run stopped at its step limit (failed on the server; an older paused one alike) ends the wait at once with a
+  // plain line, keeps the text, unlocks, and the next request is sent without waiting.
+  await page.evaluate(()=>renderAgain(Promise.resolve(stub.designer)));
+  await page.locator('#again .cd-host .bubble-user').first().waitFor({timeout:15000});
+  await openPart('Your messages');await askTab().click();
+  const joinedBefore=await page.evaluate(()=>stub.joined);
+  for(const status of ['failed','paused']){
+   await sendText('Make everything perfect');
+   await page.evaluate(([r,s])=>{stub.status[r]=s;},[await lastRun(),status]);
+   await pop.getByText('The Designer could not finish this; try a simpler request.').waitFor({timeout:3000});
+   assert.equal(await field().inputValue(),'Make everything perfect','the text is kept ('+status+')');
+   assert.ok(await pop.locator('.cd-ask-send').isEnabled(),'the element is unlocked ('+status+')');
+   const asked=Date.now();await sendText('Rounder');
+   assert.ok(Date.now()-asked<3000,'the next request did not wait ('+status+')');
+   assert.equal(await page.evaluate(()=>stub.joined),joinedBefore,'nothing joined a stopped run ('+status+')');
+   await page.evaluate(r=>propose(r,{},'Nothing.'),await lastRun());
+   await until(()=>pop.locator('.cd-ask-send').isEnabled(),'the next request answered ('+status+')');
+   await until(()=>page.evaluate(()=>stub.status['r'+stub.runs]==='completed'),'its run ended');
+  }
+  await page.evaluate(()=>leavePage());
+
+  // Leaving while a queued request waits for its run: that run is stopped once it starts.
+  await page.evaluate(()=>renderAgain(Promise.resolve(stub.designer)));
+  await page.locator('#again .cd-host .bubble-user').first().waitFor({timeout:15000});
+  await openPart('Your messages');await askTab().click();
+  const cancelsBefore=await calls('/cancel$'),messagesBefore=await calls('/messages$');
+  await page.evaluate(()=>{stub.queueNext=true;});
+  await sendText('Softer',{started:false});
+  await until(async()=>await calls('/messages$')>messagesBefore,'the queued message was sent');
+  await page.evaluate(()=>leavePage());
+  await until(async()=>await calls('/cancel$')===cancelsBefore+1,'the run the queued request started is stopped');
+
+  // Leaving during any wait posts nothing: during the new session's POST, and during a follow-up's snapshot read that
+  // the server refuses (an erased session) — each would otherwise post the message afterwards.
+  await page.evaluate(()=>renderAgain(Promise.resolve(stub.designer)));
+  await page.locator('#again .cd-host .bubble-user').first().waitFor({timeout:15000});
+  await openPart('Your messages');await askTab().click();
+  let leftBefore=await calls('/messages$');
+  await page.evaluate(()=>{stub.leaveOn={url:'^/designer/sessions$',method:'POST'};});
+  await sendText('Rounder',{started:false});
+  await wait(1500);
+  assert.equal(await calls('/messages$'),leftBefore,'leaving while the session is made posts no message');
+  await page.evaluate(()=>renderAgain(Promise.resolve(stub.designer)));
+  await page.locator('#again .cd-host .bubble-user').first().waitFor({timeout:15000});
+  await openPart('Your messages');await askTab().click();
+  await sendText('Rounder');
+  await page.evaluate(r=>propose(r,{},'Nothing.'),await lastRun());
+  await until(()=>pop.locator('.cd-ask-send').isEnabled(),'the first proposal arrived');
+  await until(()=>page.evaluate(()=>stub.status['r'+stub.runs]==='completed'),'the first run ended');
+  leftBefore=await calls('/messages$');
+  await page.evaluate(()=>{stub.leaveOn={url:'\\?tail=1$',method:'GET'};stub.fail={url:'\\?tail=1$',method:'GET',status:404,message:'Session not found'};});
+  await sendText('Rounder still',{started:false});
+  await wait(1500);
+  assert.equal(await calls('/messages$'),leftBefore,'leaving during a refused snapshot read posts no message');
 
   // No Designer chosen (GET /designer answers unavailable, or fails): the page is as it was, with no Ask tab.
   await page.evaluate(()=>renderAgain(Promise.resolve({available:false})));

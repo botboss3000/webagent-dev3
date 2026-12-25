@@ -3964,7 +3964,9 @@ impl<
                     &access.owner_tier_id,
                     crate::now(),
                 ) {
-                    run["status"] = json!("paused");
+                    // Nobody can continue a hidden Chat designer run, so it ends instead of
+                    // pausing: the page stops waiting and the next request runs at once.
+                    run["status"] = json!(limit_status(&run));
                     run["error"] = json!(reason);
                     app.save(&mut run).await?;
                     return Ok(());
@@ -4420,14 +4422,13 @@ impl<
                     gate_registry::selected(&workflow_policy, workflow::Checkpoint::ModelDispatch)?;
                 let agent_visibility =
                     gate_controls::agent_visibility(app.store.records(), &agent_id).await?;
-                let promotion_mode = if before_model
-                    .iter()
-                    .any(|item| item.id == gate_registry::MESSAGE_VISIBILITY)
-                {
-                    agent_visibility.mode
-                } else {
-                    gate_controls::PromotionMode::None
-                };
+                let promotion_mode = promotion_mode(
+                    &run,
+                    before_model
+                        .iter()
+                        .any(|item| item.id == gate_registry::MESSAGE_VISIBILITY),
+                    agent_visibility.mode,
+                );
                 // The publish tool is offered the same way whether or not every message is
                 // promoted (no schema change when the toggle flips); its guidance is part of
                 // the mode's per-turn guidance.
@@ -7649,6 +7650,31 @@ fn improvement_settings(visibility: &Value) -> Value {
     json!({"enabled": ability_on(visibility, "issue_reporting", false)})
 }
 
+/// The run's message promotion: the agent's own while the message-visibility gate is selected,
+/// none otherwise. A hidden Chat designer run answers only through designer_propose and nobody
+/// reads its chat, so it gets none and is offered no publish tool (docs/designer-agent.md).
+fn promotion_mode(
+    run: &Value,
+    gate_selected: bool,
+    agent: gate_controls::PromotionMode,
+) -> gate_controls::PromotionMode {
+    if run["designer_hidden"] == true || !gate_selected {
+        gate_controls::PromotionMode::None
+    } else {
+        agent
+    }
+}
+
+/// The status of a run that reached a run limit: paused, for someone to continue, except a hidden
+/// Chat designer run, which nobody can continue, so it fails and the page stops waiting at once.
+fn limit_status(run: &Value) -> &'static str {
+    if run["designer_hidden"] == true {
+        "failed"
+    } else {
+        "paused"
+    }
+}
+
 /// Whether ability `id` is on for the agent (its Abilities page toggle): its saved visibility
 /// is not `off`; an unsaved one is `unsaved`, as the catalog's own default for that ability.
 fn ability_on(visibility: &Value, id: &str, unsaved: bool) -> bool {
@@ -7869,7 +7895,7 @@ mod step_end_tests {
 
 #[cfg(test)]
 mod ability_toggle_tests {
-    use super::{ability_on, improvement_settings};
+    use super::{ability_on, improvement_settings, limit_status, promotion_mode};
     use serde_json::json;
 
     /// The Issue Reporting toggle alone turns friction detection on.
@@ -7880,6 +7906,30 @@ mod ability_toggle_tests {
         let off = json!({"visibility":{"issue_reporting":"off"}});
         assert_eq!(improvement_settings(&off)["enabled"], false);
         assert_eq!(improvement_settings(&json!({}))["enabled"], false);
+    }
+
+    /// A hidden Chat designer run fails at a run limit; any other run pauses.
+    #[test]
+    fn a_hidden_designer_run_fails_at_a_run_limit_and_others_pause() {
+        assert_eq!(limit_status(&json!({})), "paused");
+        assert_eq!(limit_status(&json!({"designer_hidden": true})), "failed");
+    }
+
+    /// A hidden Chat designer run gets no promotion, so no publish tool; any other run keeps the
+    /// agent's while the gate is selected.
+    #[test]
+    fn a_hidden_designer_run_gets_no_promotion() {
+        use super::gate_controls::PromotionMode;
+        let manual = PromotionMode::Manual;
+        assert_eq!(promotion_mode(&json!({}), true, manual), manual);
+        assert_eq!(
+            promotion_mode(&json!({}), false, manual),
+            PromotionMode::None
+        );
+        assert_eq!(
+            promotion_mode(&json!({"designer_hidden": true}), true, manual),
+            PromotionMode::None
+        );
     }
 
     /// An unsaved toggle takes the ability's own default.

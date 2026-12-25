@@ -1187,6 +1187,8 @@ pub(crate) mod tests {
         for (rank, sid) in ids.iter().rev().enumerate() {
             let mut record = app.store.get(&key("session", sid)).await.unwrap().unwrap();
             record["created_at"] = json!(second);
+            // Activity never precedes creation (a record made in the second before would be refused).
+            record["last_active_at"] = json!(second);
             if *sid == oldest {
                 record.as_object_mut().unwrap().remove(DESIGNER_ORDER);
             } else {

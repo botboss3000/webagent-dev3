@@ -13,7 +13,8 @@ export const UNLOCK_SECONDS = 15;
 const POLL_MS = 1000;
 /** How many unlock times a follow-up waits for the session's last run to end before giving up (its text is kept). */
 export const SETTLE_UNLOCKS = 4;
-const TERMINAL = ['completed', 'failed', 'cancelled', 'interrupted'];
+// A paused run is over for the page too: nobody can continue a hidden session.
+const TERMINAL = ['completed', 'failed', 'cancelled', 'interrupted', 'paused'];
 const RECENT = 3;
 const GROUP_NAMES = {mine: 'under your messages', replies: 'under replies', menu: 'sessions menu', swipe: 'session swipe', launcher: 'widget launcher'}; // results passed on to a new element's session
 
@@ -203,6 +204,13 @@ export function createAsk(host) {
   let pending = null; // {key, sid, rid, text, before, locked, cancelled, timer, poll, cancelSent}
 
   const keyOf = (part, sub) => part + '|' + (sub || '');
+  // After every wait: true when this request is over, because it was replaced, cancelled or the person left the page
+  // (leaving clears it, so nothing later posts, and nothing is counted).
+  const gone = mine => {
+    if (pending !== mine) return true;
+    if (!host.alive()) { pending = null; return true; }
+    return false;
+  };
   const lockedKey = () => (pending?.locked ? pending.key : null);
   const lock = on => { if (!pending) return; pending.locked = on; if (!on) clearTimeout(pending.timer); host.onLock(lockedKey()); };
 
@@ -238,9 +246,10 @@ export function createAsk(host) {
     host.onChange();
     try {
       const {sid, fresh} = await ensureSession(key, part);
-      if (pending !== mine) return;
+      if (gone(mine)) return;
       mine.sid = sid;
       // A message sent while the last run still finishes would join that run and never be answered: wait for it.
+      // A paused run is no wait: the server cancels it when the message arrives (supersede_stopped_runs).
       if (!fresh && !(await settled(mine))) return;
       const message = isFresh => ({text: requestText(text, host.about(part, sub), isFresh ? recent : []), attachment_ids: [],
         client_message_id: crypto.randomUUID()});
@@ -252,19 +261,20 @@ export function createAsk(host) {
         if (fresh || ![404, 410].includes(failure.status)) throw failure;
         sessions.delete(key);
         const again = await ensureSession(key, part);
-        if (pending !== mine) return;
+        if (gone(mine)) return;
         mine.sid = again.sid;
         sent = await host.request('/sessions/' + encodeURIComponent(again.sid) + '/messages', 'POST', message(true));
       }
       mine.rid = sent.run_id || '';
       if (mine.rid) lastRun.set(mine.sid, mine.rid);
       mine.queued = !mine.rid && sent.delivery_state === 'queued';
-      if (pending !== mine) { if (mine.cancelled) (mine.queued ? stopQueued(mine) : stopRun(mine)); return; }
+      // Cancelled or left while the message was sent: stop what it started (pagehide had no run id yet).
+      if (gone(mine)) { if (mine.cancelled || !host.alive()) (mine.queued ? stopQueued(mine) : stopRun(mine)); return; }
       // Accepted but queued (a run was still going): it runs next, so it is watched, never sent again.
       if (!mine.rid && sent.delivery_state !== 'queued') throw Error('The Designer did not start.');
       watch(mine);
     } catch (failure) {
-      if (pending !== mine) return;
+      if (gone(mine)) return;
       results.set(key, {error: failure.message || 'The request failed.'});
       if (!fromChip) typed.set(key, text);
       end();
@@ -278,19 +288,18 @@ export function createAsk(host) {
     let lost = false; // the last read found no connection
     for (;;) {
       // The person left the page meanwhile: nothing is posted, so nothing is counted.
-      if (!host.alive()) { if (pending === mine) pending = null; return false; }
+      if (gone(mine)) return false;
       try {
         const snapshot = await host.request('/sessions/' + encodeURIComponent(mine.sid) + '?tail=1');
-        if (pending !== mine) return false;
         // Also when they left during this read.
-        if (!host.alive()) { pending = null; return false; }
+        if (gone(mine)) return false;
         lost = false;
         mine.known = new Set((snapshot.runs || []).map(item => item.id));
         // Any run still working, also one this page never saw start (a queued message of a cancelled request).
         const busy = (snapshot.runs || []).some(item => !TERMINAL.includes(item.status));
         if (!busy) return true;
       } catch (failure) {
-        if (pending !== mine) return false;
+        if (gone(mine)) return false;
         // The server erased the session: no run can be live there. The message then gets the same 404, and send()
         // replaces the session once.
         if ([404, 410].includes(failure?.status)) return true;
@@ -311,7 +320,7 @@ export function createAsk(host) {
         return false;
       }
       await new Promise(done => setTimeout(done, POLL_MS));
-      if (pending !== mine) return false;
+      if (gone(mine)) return false;
     }
   }
 
@@ -319,10 +328,11 @@ export function createAsk(host) {
     mine.poll = setTimeout(async () => {
       if (pending !== mine) return;
       // Leaving the page (or switching to another agent) drops the request here: a lock is never stored.
-      if (!host.alive()) { pending = null; stopRun(mine); return; }
+      if (!host.alive()) { pending = null; mine.rid ? stopRun(mine) : stopQueued(mine); return; }
       try {
         const snapshot = await host.request('/sessions/' + encodeURIComponent(mine.sid) + '?tail=1');
         if (pending !== mine) return;
+        if (!host.alive()) { pending = null; mine.rid ? stopRun(mine) : stopQueued(mine); return; }
         // A queued request takes the first run that was not there when it was sent.
         if (!mine.rid) {
           const started = (snapshot.runs || []).find(item => !mine.known?.has(item.id) && item.id !== lastRun.get(mine.sid));
@@ -340,7 +350,8 @@ export function createAsk(host) {
         const run = (snapshot.runs || []).find(item => item.id === mine.rid);
         if (run && TERMINAL.includes(run.status)) {
           results.set(mine.key, {error: run.status === 'completed' ? 'The Designer made no change. Try saying it another way.'
-            : 'The Designer could not finish (' + run.status + ').'});
+            : ['failed', 'paused'].includes(run.status) ? 'The Designer could not finish this; try a simpler request.'
+              : 'The Designer could not finish (' + run.status + ').'});
           typed.set(mine.key, mine.text);
           end();
           return;
@@ -400,7 +411,8 @@ export function createAsk(host) {
       } catch {
         // Retried below.
       }
-      if (Date.now() < until && host.alive()) setTimeout(look, POLL_MS);
+      // Also after the person left: the run it would start is still theirs to stop.
+      if (Date.now() < until) setTimeout(look, POLL_MS);
     };
     look();
   }
