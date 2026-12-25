@@ -5373,6 +5373,11 @@ RELEASE_OPERATIONS = frozenset(("deploy", "build_deploy", "ui_deploy", "plugin_d
 # decision (review_modules in host_source_scope): it decides what is published to production, so its change keeps the
 # full release even when the installed broker carries its bytes.
 BROKER_APP_INPUTS = frozenset(("deploy.py", "config.py", "install.py", "production.py"))
+# Broker files the installer never copies (they are not in install.py INSTALLED_MODULES): each is installed by hand, so
+# no broker_install can make the running broker carry them, and the release plan never asks for one (12-25, audit of
+# installed-app-inputs). They keep the full build, alone or beside other files. Kept equal to NOT_INSTALLED in
+# tests/test_admin_build_install.py by a test.
+HAND_INSTALLED = frozenset(("local_models_relay.py", "sidekick_bootstrap.py"))
 AHEAD_TASKS = frozenset(("merge_precheck", "early_release"))
 
 
@@ -16350,8 +16355,11 @@ class Broker:
         # Broker code this release would commit outside the host lane. For an administrator or local operator it goes out
         # in the task's own lane when the installed broker already carries exactly its bytes (12-25: production.py and
         # deploy.py are BROKER_APP_INPUTS, never host-lane, so a refusal that ignored the installed bytes looped forever).
-        unlaned=[p for p in broker_code if not host_split or not self.in_host_scope(p)]
-        installed_ok=False;differs=None
+        # Only top-level files the installer copies can be installed: a hand-installed file (HAND_INSTALLED) or one in a
+        # subfolder never reaches the running broker by broker_install, so asking for one would refuse forever (12-25).
+        unlaned=[p for p in broker_code if (not host_split or not self.in_host_scope(p))
+                 and "/" not in p.removeprefix("v3/build-service/") and p.removeprefix("v3/build-service/") not in HAND_INSTALLED]
+        installed_ok=bool(broker_code) and not unlaned;differs=None
         if (not host_only and unlaned and (host_split or not all(self.in_host_scope(p) for p in current_changed))
                 and self.administrator(trusted)):
             try:differs=self._installed_differs([p.removeprefix("v3/build-service/") for p in unlaned],files)
@@ -16360,7 +16368,7 @@ class Broker:
         if not host_only and unlaned and not installed_ok and (host_split or not all(self.in_host_scope(p) for p in current_changed)):
             # 12-18: a mixed release committed host.py without installing it, so the running broker never had it.
             refusal=("Broker code is not installed: this release would commit "+", ".join(p.removeprefix("v3/") for p in unlaned[:5])
-                     +" while the old broker keeps running"+(" (the running broker's build-service/"+differs+" differs)" if differs else "")+". "
+                     +" while the old broker keeps running"+(" (the running broker's build-service/"+differs+" differs; if it is new, list it in install.py INSTALLED_MODULES, or in host.py HAND_INSTALLED and the tests' NOT_INSTALLED)" if differs else "")+". "
                      +("Install this task tree while idle (lifecycle.py install --install-tree <task tree hash>), then finish again; the other files then release in their own lane."
                        if trusted.get("local_caller")else"Request host_admin broker_install with this task_id and the tree_hash that status and preflight return; once it is installed, finish again and the other files release in their own lane."))
         # 12-23: a task mixing broker code and app files held every release and check for ~23 min (gap wait, then a full

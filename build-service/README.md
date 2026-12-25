@@ -916,7 +916,11 @@ bytes were already approved and health-tested, so publishing them adds no code.
 by installing them and then finishing, as build_deploy (12-25). For an administrator or the local operator, finish
 accepts broker code outside the host lane once the installed broker carries exactly its bytes (`_installed_differs`,
 the check host_source_only uses); otherwise it refuses with "Broker code is not installed" and names the first file
-that differs. The same check covers such files beside host-lane files.
+that differs. The same check covers such files beside host-lane files. Two exceptions (12-25): a broker file the
+installer never copies (`HAND_INSTALLED`: `local_models_relay.py`, `sidekick_bootstrap.py`, installed by hand) or a file
+in a subfolder of build-service/ is never asked to be installed and keeps the full build. A new module the running
+broker does not carry yet is still refused until it is installed; the refusal says to list it in install.py
+`INSTALLED_MODULES`, or in host.py `HAND_INSTALLED` and the tests' `NOT_INSTALLED`, if it is new.
 
 Preflight also reports `checkout_drift` (digest, total, paths) when the checkout
 differs from the deployed release on its own; that digest is the

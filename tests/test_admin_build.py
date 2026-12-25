@@ -692,12 +692,12 @@ class BuildTests(unittest.TestCase):
             plan = self.call("v3_build_work", {"action":"preflight", "task_id":"newmod-task"}, trusted=admin)["release_plan"]
             self.assertIn("changes both the broker and the app", plan["warning"])
 
-    def installed_app_input(self, task_id, task_files, installed_files):
+    def installed_app_input(self, task_id, task_files, installed_files, base=None, administrator=True):
         """Preflight and finish (as an administrator) a task changing task_files (paths under the task tree) while the
         protected installed broker holds installed_files. Returns (plan, finish job or the refusal text)."""
-        admin = {**self.trusted, "administrator": True}
+        admin = {**self.trusted, "administrator": administrator}
         self.runner.blob = context(extra={"v3/build-service/production.py":"p = 0\n", "v3/build-service/deploy.py":"d = 0\n",
-                                          "v3/build-service/host.py":"h = 0\n"})
+                                          "v3/build-service/host.py":"h = 0\n", **(base or {})})
         real_fstat = host.os.fstat
         def as_root(fd):
             info = real_fstat(fd)
@@ -750,6 +750,46 @@ class BuildTests(unittest.TestCase):
                                              {"host.py": "h = 1\n", "production.py": "p = 1\n"})
         self.assertIsNone(plan["refusal"])
         self.assertIsInstance(job, dict)
+
+    def test_hand_installed_broker_files_match_the_installers_not_installed_list(self):
+        import test_admin_build_install
+        listed = {n for n in test_admin_build_install.InstalledModulesListTests.NOT_INSTALLED if n.endswith(".py")}
+        self.assertEqual(set(host.HAND_INSTALLED), listed)
+
+    def test_a_hand_installed_file_beside_the_readme_keeps_the_full_build(self):
+        """12-25 audit: local_models_relay.py is never copied by the installer, so asking for an install looped forever."""
+        for files in ({"build-service/local_models_relay.py": "relay = 1\n", "build-service/README.md": "broker docs\n"},
+                      {"build-service/sidekick_bootstrap.py": "boot = 1\n"}):
+            with self.subTest(files=sorted(files)):
+                plan, job = self.installed_app_input("hand-installed-" + "ab"[len(files) - 1], files, {"host.py": "h = 0\n"},
+                                                     base={"v3/build-service/local_models_relay.py": "relay = 0\n",
+                                                           "v3/build-service/sidekick_bootstrap.py": "boot = 0\n"})
+                self.assertEqual((plan["operation"], plan["refusal"], plan["broker_install_required"]), ("build_deploy", None, False))
+                self.assertIsInstance(job, dict)
+
+    def test_a_hand_installed_file_keeps_the_full_build_for_a_non_administrator_too(self):
+        plan, job = self.installed_app_input("hand-installed-user", {"build-service/local_models_relay.py": "relay = 1\n"},
+                                             {"host.py": "h = 0\n"}, base={"v3/build-service/local_models_relay.py": "relay = 0\n"},
+                                             administrator=False)
+        self.assertEqual((plan["operation"], plan["refusal"], plan["broker_install_required"]), ("build_deploy", None, False))
+        self.assertIsInstance(job, dict)
+
+    def test_build_service_has_no_subfolder_with_code_host_py_loads(self):
+        """The plan leaves subfolder files out of the install refusal because the installer copies only top-level files;
+        that is safe only while no broker code lives in a subfolder."""
+        folder = Path(host.__file__).resolve().parent
+        code = sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file() and p.parent != folder
+                      and "__pycache__" not in p.parts and (p.suffix == ".py" or p.name in (
+                          "scheduler-defaults.json", "ui-test.Dockerfile", "compiler.Dockerfile")))
+        self.assertEqual(code, [])
+
+    def test_a_new_module_never_installed_is_still_refused(self):
+        for files in ({"build-service/newmod.py": "x = 1\n"}, {"build-service/newmod.py": "x = 1\n", "build-service/README.md": "docs\n"}):
+            with self.subTest(files=sorted(files)):
+                plan, refused = self.installed_app_input("new-module-" + str(len(files)), files, {"host.py": "h = 0\n"})
+                self.assertIsInstance(refused, str)
+                self.assertIn("build-service/newmod.py differs; if it is new, list it in install.py INSTALLED_MODULES, "
+                              "or in host.py HAND_INSTALLED and the tests' NOT_INSTALLED", refused)
 
     def test_uninstalled_broker_only_change_is_refused_before_any_job(self):
         digest = self.broker_fixture({"build-service/README.md":"broker edit"})
