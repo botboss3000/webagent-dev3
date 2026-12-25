@@ -123,6 +123,10 @@ mod model_catalog;
 mod model_usage;
 #[path = "../../crates/modules/notifications/host/api.rs"]
 pub(crate) mod notifications;
+// Its routes come with the MCP endpoint (docs/outside-agents.md); only tests call until then.
+#[cfg_attr(not(test), allow(dead_code))]
+#[path = "../../crates/modules/chat/host/api/outside_calls_port.rs"]
+pub(crate) mod outside_calls_port;
 #[path = "../../crates/modules/chat/host/api/outside_port.rs"]
 pub(crate) mod outside_port;
 #[path = "../../crates/modules/chat/host/api/panel_answer.rs"]

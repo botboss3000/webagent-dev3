@@ -997,3 +997,24 @@ async fn find_lists_ranked_blocks_and_refuses_drafts() {
     assert_eq!(refused["error_kind"], "invalid_arguments");
     assert!(host.sent().is_empty());
 }
+
+/// The helper knows only the chat of a request, so the app keeps the outside agent's run itself;
+/// a request that was not filed leaves nothing behind.
+#[tokio::test]
+async fn a_filed_host_request_keeps_the_run_that_asked_for_it() {
+    let dir = root();
+    let host = Fake::new(dir.path()).await;
+    let refused = json!({"status":"error","output":"The host helper is unavailable"});
+    crate::tools::keep_origin(&host, SID, RUN, &refused)
+        .await
+        .unwrap();
+    let origins = host.store.list("host_request_origin:").await.unwrap();
+    assert!(origins.is_empty());
+    let filed = json!({"status":"success","output":{"id":"request-1"}});
+    crate::tools::keep_origin(&host, SID, RUN, &filed)
+        .await
+        .unwrap();
+    let key = crate::host_tool::origin_key("request-1");
+    let origin = host.store.get(&key).await.unwrap().unwrap();
+    assert_eq!(origin, json!({"session_id":SID,"run_id":RUN}));
+}

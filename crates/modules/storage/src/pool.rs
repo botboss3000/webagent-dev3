@@ -471,6 +471,13 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
             CREATE TABLE IF NOT EXISTS outside_messages(message_id TEXT PRIMARY KEY,session_id TEXT NOT NULL,created_at INTEGER NOT NULL,delivered_to TEXT);
             CREATE INDEX IF NOT EXISTS outside_messages_open ON outside_messages(session_id,created_at) WHERE delivered_to IS NULL;")
             .execute(&pool).await?;
+        // The direct tool calls of outside agents, written by `webagent-outside-run`: which call
+        // came when, and when its result was handed over. No arguments; the state is the run's.
+        sqlx::raw_sql("CREATE TABLE IF NOT EXISTS outside_calls(run_id TEXT PRIMARY KEY,connection_id TEXT NOT NULL,session_id TEXT NOT NULL,call_key TEXT NOT NULL,burst_id TEXT NOT NULL,created_at INTEGER NOT NULL,handed_over_at INTEGER);
+            CREATE INDEX IF NOT EXISTS outside_calls_key ON outside_calls(connection_id,call_key,created_at);
+            CREATE INDEX IF NOT EXISTS outside_calls_time ON outside_calls(connection_id,created_at);
+            CREATE INDEX IF NOT EXISTS outside_calls_chat ON outside_calls(session_id,created_at);")
+            .execute(&pool).await?;
         let interaction_columns = sqlx::query("PRAGMA table_info(interactions)")
             .fetch_all(&pool)
             .await?;

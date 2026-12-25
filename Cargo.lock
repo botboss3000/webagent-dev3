@@ -3813,6 +3813,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-outside-run"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "webagent-access",
+ "webagent-access-host-storage",
+ "webagent-app-access",
+ "webagent-app-state",
+ "webagent-engine",
+ "webagent-files-host-storage",
+ "webagent-host-core",
+ "webagent-native-catalog",
+ "webagent-outside-agents",
+ "webagent-outside-agents-host",
+ "webagent-outside-agents-host-storage",
+ "webagent-person-requests",
+ "webagent-storage",
+ "webagent-storage-host",
+ "webagent-store-host",
+]
+
+[[package]]
 name = "webagent-person-requests"
 version = "0.1.0"
 dependencies = [
@@ -4144,6 +4171,7 @@ dependencies = [
  "webagent-outside-agents-host",
  "webagent-outside-agents-host-storage",
  "webagent-outside-protocols",
+ "webagent-outside-run",
  "webagent-person-requests",
  "webagent-platform",
  "webagent-provider-contracts",

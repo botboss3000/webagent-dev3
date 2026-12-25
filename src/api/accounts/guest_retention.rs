@@ -197,7 +197,8 @@ async fn run(app: &App, now: u64, dry_run: bool, watch_health: bool) -> anyhow::
     Ok(summary)
 }
 
-/// One guest's chats: session id and its retention, newest message (or creation) first used.
+/// One guest's chats: session id and its retention, newest message or direct call (or creation)
+/// first used.
 /// Sub-agent sessions go with their parent, so only those whose parent is gone count alone.
 async fn chats(app: &App, store: &Store) -> anyhow::Result<Vec<(String, GuestChat)>> {
     let facts = store
@@ -209,12 +210,16 @@ async fn chats(app: &App, store: &Store) -> anyhow::Result<Vec<(String, GuestCha
         .filter(|fact| fact.status.as_deref() != Some("deleted"))
         .map(|fact| fact.id.as_str())
         .collect();
-    let last: HashMap<String, i64> =
-        sqlx::query_as("SELECT session_id,MAX(created_at) FROM chat GROUP BY session_id")
-            .fetch_all(&store.pool)
-            .await?
-            .into_iter()
-            .collect();
+    // A direct call of an outside agent writes no message.
+    let last: HashMap<String, i64> = sqlx::query_as(
+        "SELECT session_id,MAX(at) FROM (SELECT session_id,MAX(created_at) AS at FROM chat \
+         GROUP BY session_id UNION ALL SELECT session_id,MAX(created_at) FROM outside_calls \
+         GROUP BY session_id) GROUP BY session_id",
+    )
+    .fetch_all(&store.pool)
+    .await?
+    .into_iter()
+    .collect();
     let mut days: HashMap<String, u32> = HashMap::new();
     let mut chats = Vec::new();
     for fact in &facts {
@@ -515,6 +520,34 @@ mod tests {
         assert_eq!(due_at(&app, &idle).await, None);
         assert!(exists(&app, &active).await);
         assert!(app.store.for_user(&idle).await.is_err());
+    }
+
+    /// An outside agent that calls the tools itself writes no message, yet uses the chat.
+    #[tokio::test]
+    async fn a_direct_call_counts_as_use_of_a_guests_chat() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        let (guest, _) = new_guest(&app).await;
+        let start = due_at(&app, &guest).await.unwrap() - DAY;
+        let sid = chat_used_at(&app, &guest, start).await;
+        let store = app.store.for_user(&guest).await.unwrap();
+        sqlx::query("INSERT INTO outside_calls VALUES('r1','c1',?,'k','r1',?,NULL)")
+            .bind(&sid)
+            .bind(i64::try_from(start + 20 * DAY).unwrap())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        drop(store);
+        webagent_engine::due::set(&app.store.app_pool, &guest, GUEST_EXPIRY_DUE, Some(start))
+            .await
+            .unwrap();
+        let report = run(&app, start + 31 * DAY, false, false).await.unwrap();
+        assert_eq!(report["chats"], 0);
+        assert!(exists(&app, &guest).await);
+        assert_eq!(due_at(&app, &guest).await, Some(start + 50 * DAY));
+        let report = run(&app, start + 50 * DAY, false, false).await.unwrap();
+        assert_eq!(report["accounts"], json!([guest.clone()]));
+        assert!(!exists(&app, &guest).await);
     }
 
     #[tokio::test]

@@ -287,17 +287,33 @@ async fn production_notice(
     Ok(())
 }
 
+/// Where the Administrator pack keeps the run that filed host request `id`: its own
+/// `host_tool::origin_key`, spelled again because this file also builds without that pack.
+fn origin_key(id: &str) -> String {
+    webagent_host_core::key("host_request_origin", id)
+}
+
 /// Wake the chat that filed `request` with a background notice of its outcome, the same
 /// delivery that reports a finished build or background tool call.
 async fn wake(app: &App, request: &Value) -> anyhow::Result<()> {
-    let Some((user, key, notice)) = outcome_notice(request, crate::now()) else {
+    let Some((user, key, mut notice)) = outcome_notice(request, crate::now()) else {
         return Ok(());
     };
     let store = app.store.for_user(user).await?;
     if store.get(&key).await?.is_some() {
         return Ok(());
     }
+    // Filed by an outside agent's run: the notice names it, so its work is that agent's.
+    let id = request["id"].as_str().unwrap_or_default();
+    let origin_key = origin_key(id);
+    let origin = store.get(&origin_key).await?;
+    if let Some(origin) = &origin {
+        notice["run_id"] = origin["run_id"].clone();
+    }
     store.put(&key, &notice).await?;
+    if origin.is_some() {
+        store.delete(&origin_key).await?;
+    }
     crate::wake::notify(app).await;
     Ok(())
 }
@@ -420,5 +436,27 @@ mod tests {
         );
         let grant = json!({"id":"r3","state":"done","requester":{"channel":"app","user":"admin"}});
         assert!(outcome_notice(&grant, 7).is_none());
+    }
+
+    /// The notice of a request that an outside agent's run filed names that run, so what it
+    /// starts goes on for that agent; the person's own request names none.
+    #[tokio::test]
+    async fn the_outcome_of_an_outside_agents_request_names_its_run() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let user = app.store.current_user_id().to_owned();
+        let origin = webagent_administration_host::host_tool::origin_key("r1");
+        app.store
+            .put(&origin, &json!({"session_id":"s1","run_id":"run-1"}))
+            .await
+            .unwrap();
+        for (id, named) in [("r1", json!("run-1")), ("r2", Value::Null)] {
+            let request = json!({"id":id,"action":"file_write","state":"done","result":{},
+                "requester":{"channel":"app","session":"s1","user":user}});
+            wake(&app, &request).await.unwrap();
+            let key = format!("background_notice:s1:host:{id}:done");
+            let notice = app.store.get(&key).await.unwrap().unwrap();
+            assert_eq!(notice["run_id"], named, "{id}");
+        }
+        assert!(app.store.get(&origin).await.unwrap().is_none());
     }
 }

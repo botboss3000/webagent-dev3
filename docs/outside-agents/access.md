@@ -276,7 +276,7 @@ the **run's dispatch before each tool call and model call** (through `outside_al
 `carried_on(app, connection_id) -> Option<Connection>` is for work that starts later by itself (a notice, an automation): an open or paused connection gives itself; one that ended only because its 30 days were over gives the newest open connection of the same line; one that ended for any other reason gives none, and the work does not start. A stream also ends at token expiry.
 `last_used_at` is written at most every 5 minutes per connection.
 The app's Designer agent (`docs/designer-agent.md`) is never open to an outside agent: `rights` answers as for an agent the person may not use, so nobody can allow a connection to it and an existing one pauses.
-Still to do with each part that lists, searches or reads chats for an outside agent (R5, P1-P5): a hidden Designer session (`designer_hidden`) is left out and answers as an unknown id.
+Hidden chats (`designer_hidden`, `module_silent`) stay out of every session tool (R5): `in_scope` and `session_in_reach` in `abilities/Core/agent_management/tools/shared/orchestration.rs` answer as for an unknown id, for the app's own agents too (except the chat itself, and the sub agent of a silent chat that answers its parent), and `module_events` passes on no event of a `designer_hidden` chat, so no watch or automation follows one. Still to do with each protocol part that lists or reads chats (P1-P5).
 
 ## 6. The credential kind `OutsideAgent`
 

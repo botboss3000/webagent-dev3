@@ -49,6 +49,12 @@ async fn helper_at(path: &std::path::Path, message: &Value) -> Result<Reply> {
     Ok(Reply::Done(value["output"].clone()))
 }
 
+/// Where the run that filed host request `id` is kept while the request waits, when an outside
+/// agent started that run: the helper itself only knows the chat.
+pub fn origin_key(id: &str) -> String {
+    format!("host_request_origin:{id}")
+}
+
 /// The helper message that cancels an approved install that has not started, recording `user`
 /// as the canceller.
 fn cancel_message(request_id: Option<String>, user: &str) -> Result<Value> {

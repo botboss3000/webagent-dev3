@@ -162,11 +162,34 @@ pub async fn session_in_reach(host: &dyn NativeHost, sid: &str, target: &str) ->
         .await?
         .filter(|s| matches!(s["status"].as_str(), Some("active" | "archived")))
         .ok_or_else(|| anyhow!("invalid_arguments: Session unavailable"))?;
+    if hidden(&session) && !knows_hidden(host, sid, &session).await? {
+        return Err(anyhow!("invalid_arguments: Session unavailable"));
+    }
     let agent = session["agent_id"].as_str().unwrap_or("shared_default");
     if !agent_in_reach(host, sid, agent).await? {
         return Err(anyhow!("invalid_arguments: Session unavailable"));
     }
     Ok(())
+}
+
+/// A chat no list shows. Its id answers like one that never was.
+fn hidden(session: &Value) -> bool {
+    session["module_silent"] == true || session["designer_hidden"] == true
+}
+
+/// Whether session `sid` may name the hidden chat `session` all the same: it is that chat itself
+/// or the sub agent of a silent one, which answers its parent.
+async fn knows_hidden(host: &dyn NativeHost, sid: &str, session: &Value) -> Result<bool> {
+    if session["id"] == sid {
+        return Ok(true);
+    }
+    if session["designer_hidden"] == true {
+        return Ok(false);
+    }
+    let own = host.store().get(&key("session", sid)).await?;
+    Ok(own.is_some_and(|own| {
+        own["parent_session_id"].is_string() && own["parent_session_id"] == session["id"]
+    }))
 }
 
 fn owner_required(host: &dyn NativeHost) -> Result<()> {
@@ -230,6 +253,9 @@ pub async fn in_scope(host: &dyn NativeHost, sid: &str, target: &str) -> Result<
         .await?
         .filter(|s| matches!(s["status"].as_str(), Some("active" | "archived")))
         .ok_or_else(|| anyhow!("invalid_arguments: Session unavailable"))?;
+    if hidden(&session) && !knows_hidden(host, sid, &session).await? {
+        return Err(anyhow!("invalid_arguments: Session unavailable"));
+    }
     let agent = session["agent_id"].as_str().unwrap_or("shared_default");
     if !private_admitted(host, &reach(host, sid).await?, agent).await? {
         return Err(anyhow!("invalid_arguments: Session unavailable"));
@@ -288,11 +314,7 @@ async fn reachable(host: &dyn NativeHost, sid: &str) -> Result<(Vec<Value>, bool
     let mut rows = Vec::new();
     for session in host.store().list("session:").await? {
         let id = session["id"].as_str().unwrap_or("");
-        if id == sid
-            || session["status"] != "active"
-            || session["module_silent"] == true
-            || session["designer_hidden"] == true
-        {
+        if id == sid || session["status"] != "active" || hidden(&session) {
             continue;
         }
         let relation = relation(sid, &session);

@@ -83,12 +83,12 @@ later: check_request(request_id) returns the result, also if the outside agent n
 | `session_id` | TEXT NOT NULL | the chat |
 | `call_key` | TEXT NOT NULL | digest of (connection id, chat id, `retry_guard::key(tool, arguments)`), so no argument text is stored |
 | `burst_id` | TEXT NOT NULL | run id of the first call of the burst |
-| `created_at` | INTEGER NOT NULL | |
+| `created_at` | INTEGER NOT NULL | seconds |
 | `handed_over_at` | INTEGER | when a final result was first returned to the outside agent; null until then |
 
 Indexes: `outside_calls_key(connection_id, call_key, created_at DESC)`, `outside_calls_time(connection_id, created_at DESC)`.
-No state column: the state is always read from `run_index`, so the two can't disagree. Clean-up: each insert deletes the connection's rows older than 48 h
-(longer than the 24 h life of a card), except the newest row of each chat. The guest clean-up reads that row: a chat's last use is the later of its newest `chat` row and its newest `outside_calls` row
+A third index is on `session_id`. No state column: the state is always read from the run, so the two can't disagree. Clean-up: each insert deletes the account's rows older than 48 h
+(longer than the 24 h life of a card), except the newest row of each chat and those of unfinished runs; the rows of a chat go with the chat, and all of them with the account's database. The guest clean-up reads that row: a chat's last use is the later of its newest `chat` row and its newest `outside_calls` row
 (`chats()` in `src/api/accounts/guest_retention.rs` reads only `chat`, where a direct call writes nothing). Add the table to the ownership table in `docs/workflow-foundation.md`. Creation is `CREATE TABLE IF NOT EXISTS`, ignored by older releases.
 
 ### 4.3 Settings
@@ -98,6 +98,18 @@ release (`crates/modules/access/src/configuration.rs`, test `saved_policy_extens
 The two settings `ask_for_administrator_writes` and `ask_for_tools` are dropped (C1): a tool that should ask gets `critical` in its `tool.json`.
 
 ## 5. Starting a call: `start_call`
+
+**Built (R5)** in `crates/modules/outside_agents/run` (`webagent-outside-run`); nothing calls it before P3. Where it differs from the text of sections 5, 7 and 8:
+
+- `start_call(app, tools, from, chat, tool, args)` takes the live `Connection` instead of a `Caller`. `tools` is a `ToolPort`: the list of tools and the stop of one run come from the app
+  (`crates/modules/chat/host/api/outside_calls_port.rs`), because neither the engine's host side nor the run commands are a crate this one may depend on.
+- The run, its row, the count of a new burst and the loop's command are one transaction (`Store::queue_run_in`), which asks `held` first; so no row is ever without its run by a crash. A stopped client gets `stopped_by_person`.
+- A call that ended as `not_run` runs again at once when it is sent again: it had no effect to protect.
+- "Same burst" in rule 5 means the time rules only. A burst that ended because it had its number of calls still counts there, which holds a repeat back rather than letting it through.
+- `cancel` asks for the ordinary cancel of the run. A call that is over but whose request to the person (a form, a credential) still waits stays `waiting_for_person`.
+- A hidden or deleted chat takes its calls with it: starting one there is `access_ended`, reading one is "no such request".
+- The chat's label names the connection of its newest call.
+- The time from start to first answer is logged for each call (`direct call of an outside agent`: tool, state, `elapsed_ms`).
 
 New crate `crates/modules/outside_agents/run` (package `webagent-outside-run`), file `src/admit.rs`. It never goes through `prepare_message_inner_body`: that function assembles the
 instructions and the model plan (`CHATAPI/message_admission.rs:1000-1105`).
@@ -173,9 +185,9 @@ fault is an error, never a yes. What such a run causes carries a mark of kind `c
 - **Notices** in a chat of the outside agent, or in one its work opened: the run goes on for the connection. A switch off: the notice waits. Connection over: the text is
   stored in the chat and no run starts. An answer to a request goes on for the run that asked. A run that also holds something the person typed is the person's.
 - **Notices in the person's own chat (R4)** follow the same rules when an outside agent caused them: the run the notice names has the mark, or the chat it reports on belongs to a connection
-  (`caused_by`, `CHAT/session_messaging.rs`). Notices of different connections and the person's own are separate messages, so the person's own take no mark and wait for no paused
-  connection. The run of a marked one is its own (`own_run`). Not recognized: a host request's outcome and a broker board note, which name neither a run nor a chat they come from;
-  they start the person's own run. While a marked run works in the person's chat, the person's messages and own notices still join it, as they join any run there.
+  (`caused_by`, `CHAT/session_messaging.rs`). A host request filed by such a run keeps that run in `host_request_origin:{request id}`, and the notice of its outcome names it (R5). Notices of different connections and the person's own are separate messages, so the person's own take no mark and wait for no paused
+  connection. The run of a marked one is its own (`own_run`). Not recognized: a broker board note, because a broker task records the chat that owns it and no run;
+  it starts the person's own run. While a marked run works in the person's chat, the person's messages and own notices still join it, as they join any run there.
 - **Automations and watches:** `origin_outside` is set when an outside agent's run makes, changes or resumes one, and cleared when the person does. A switch off: that one run is
   skipped (a one-time automation is paused). Connection cancelled: the automation is paused and says why.
 
@@ -222,7 +234,7 @@ Per-run command limits (2 at once, 3,600 s) mean nothing with one call per run; 
 
 ## 7. Answers
 
-`wait_call(app, caller, run_id, seconds)` reads the plain `run_index` status every 200 ms, then every 500 ms after 5 s (no decryption, one indexed row). It stops early on an end state or on a waiting card.
+`wait_call(app, from, run_id, seconds, offset, answer)` reads the plain `run_index` status every 200 ms, then every 500 ms after 5 s (no decryption, one indexed row). It stops early on an end state or on a waiting card.
 
 | Run state | `state` in the answer | Text / fields |
 |---|---|---|
@@ -242,6 +254,7 @@ Common shape: `{state, request_id, tool, result?, result_part?, messages_from_pe
 - **Large results**: no overall size limit exists in the engine; the worker keeps at most 1 MiB. The stored result is always complete. The answer carries at most `result_max_chars` (45,000, because Claude Code puts a result over 50,000 characters into a file), its first line says "Part 1 of N; ask check_request with offset X for the next part.", cut at a character boundary, with
   `result_part: {offset, next_offset, total}`; `check_request` with `offset` gives the next part.
 - **Handed over** is recorded (`handed_over_at`) when a `finished`, `not_run` or `outcome_unknown` answer is built.
+- **Built (R5):** `answer` names the request that is answered, so asking again under the same name brings the same messages. `messages` holds only what the person wrote; the app's own notices are in `notices`.
 - **Messages from the person** and answers to forms, credentials and site requests are taken from the chat part's list for this connection and added to the next answer of any kind.
 - The outside agent cancels with the protocol's cancel: the existing `command(run, "cancel")` (`src/api/chat.rs:626`) after the same ownership check. A write that was already going ends as `outcome_unknown`.
 
@@ -297,9 +310,10 @@ No new status.
   and "every enabled tool's schema is sent; only Off hides it" (:2099). So `loaded_abilities: []` gives every tool the level has, in the list and at dispatch, and the reset at RUN:3790 is harmless.
 - Extract RUN:4075-4150 (schemas, gates, core tools, the `start_session` and `web_search` changes, the decision filter) into `ENG/runtime/offered.rs`:
   `offered_tools(app, access, agent_id, visibility, ability_state, loaded, presence) -> Vec<Value>`. The model part calls it with the same inputs, so its list stays byte-identical (test).
+- **Built (R5)** as `Runtime::outside_tools(chat, person, agent)` in `ENG/runtime/outside.rs`, with `LEFT_OUT` and `RESERVED`; `has_guide` is added by the port.
 - `outside_tools(app, caller)` = `offered_tools` (after `hide_without_model_role`) minus the hidden list, minus `_execution_mode`, plus per tool: `effect`, `critical`, `asks_person` (policy after the execution mode, or `must_ask`), `has_guide`.
   Used by the list **and** by step 6 of `start_call`, so a tool that is not listed can't be called.
-- **Left out** (C3): only tools that cannot work for an outside caller. One constant `OUTSIDE_LEFT_OUT` in `ENG/runtime/outside.rs`; a test checks that each id exists:
+- **Left out** (C3): only tools that cannot work for an outside caller. One constant `LEFT_OUT` in `ENG/runtime/outside.rs`; a test checks that each id exists:
 
 | Id | Why it cannot work |
 |---|---|
@@ -312,8 +326,8 @@ No new status.
 
   Everything else follows the level's ordinary permission, also `load_skill`, `list_skills`, `read_own_prompt`, `prompt_slot_read`, `task_list_read`, `task_list_write` and `set_execution_mode`
   (entering Auto needs the person's approval by its own rule). `read_session`, `search_sessions`, `list_sessions`, `main_notes_read` and `action_ledger_read` let the outside agent read the person's **other** chats and notes; the consent page says so.
-- **Guidance**: `load_skill` and `list_skills` are ordinary listed tools; the separate `get_tool_guide` is dropped. One change: for a run with `run.outside`, `load_skill` always returns the full text. Today `skill_acknowledgment`
-  (`crates/modules/abilities/host/base/skills_adapter.rs:406`) answers only "already supplied to the current model context", or a receipt whose text reaches the model through the prompt; an outside agent has no such prompt.
+- **Guidance**: `load_skill` and `list_skills` are ordinary listed tools; the separate `get_tool_guide` is dropped. For a direct call `load_skill` always returns the full text (`supply_text`, R5). For the app's own model `skill_acknowledgment`
+  (`crates/modules/abilities/host/base/skills_adapter.rs`) answers only "already supplied to the current model context", or a receipt whose text reaches the model through the prompt; an outside agent has no such prompt.
 - `check_request` and `cancel_request` are reserved names; a test refuses a tool definition with either name.
 
 ## 12. Rollback to an older release
@@ -567,8 +581,8 @@ The fence and the refusal are written here because without them "direct tool use
 **Built (R4).** A direct chat is one whose `outside_agent.way` is `mcp_tools` (`messages::direct`, `crates/modules/chat/person_requests`).
 
 - **Notices** of every source are stored as one message with a row in `outside_messages`, in the same transaction; no run or queued run is made. This holds whatever the connection may do now.
-  The notice records go right after that; the stored receipt keeps a repeat of the same notices after a crash from adding the message again. Nothing hands the rows to the outside agent before R5. A row is a notice, not the
-  person's words, when `message_meta:{id}` has `platform_notice`: R5 has to keep the two apart in its answer.
+  The notice records go right after that; the stored receipt keeps a repeat of the same notices after a crash from adding the message again. `wait_call` hands the rows over with the next answer (R5). A row is a notice, not the
+  person's words, when `messages::take` returns it with `notice` set (`message_meta:{id}` has `platform_notice`); the answer keeps the two apart.
 - **Refusal:** `prepare_message_inner_body` makes no run in a direct chat, whoever asks (a notice, the queue, another chat's message, a module).
 - **Builds:** `build_work` in a direct call (`finish`, `check`, `wait`, `decide`) makes no background task. The run waits as `waiting_external`, over restarts too, and the job's end is the result
   of the call. A stalled job, or a broker that can't be read, ends the call early with that as its result; a new call with `action=wait` waits on.
@@ -577,7 +591,7 @@ The fence and the refusal are written here because without them "direct tool use
 
 | Crate / file | Change |
 |---|---|
-| new `crates/modules/outside_agents/run` (`webagent-outside-run`) | `admit.rs` start_call; `repeat.rs` section 8 (pure function + table reads); `burst.rs`; `wait.rs` answers, paging, cancel; `tools.rs` list and guides. Depends on engine, app-state, app-access, store-host, abilities. About 1,200 lines. No routes: the protocol crate calls it |
+| new `crates/modules/outside_agents/run` (`webagent-outside-run`) | `admit.rs` start_call; `repeat.rs` section 8 (pure function); `burst.rs`; `wait.rs` answers, paging, cancel. The list of tools is in the engine (`runtime/outside.rs`), reached through `CHATAPI/outside_calls_port.rs`. Depends on engine, app-state, app-access, store-host, abilities. About 1,200 lines. No routes: the protocol crate calls it |
 | `crates/modules/engine` | new `runtime/outside.rs`, `runtime/offered.rs`; small edits in `runtime/{run,batch,mod,policy,auto_plus,ports}.rs`, `tools/dispatch.rs`, `repository.rs` |
 | `crates/modules/chat/access` | `outside_allowed` implementation, through the access part's `still_open` |
 | `crates/modules/extensions/host/modules.rs`, `abilities/Core/automation/service/engine.rs` | `origin_outside` (6.3) |
@@ -614,7 +628,7 @@ R1 and R2 can go in parallel with every other part. R3 needs nothing else. R4 ne
 ## 18. Not verified
 
 - Nothing was compiled or run; all statements are from reading.
-- Time per call (admission + claim + result) is not measured. The client waits up to 300 ms for the loop's poll if the wake is missed.
+- Time per call (admission + claim + result) is logged for each call (R5) and printed by the test `the_time_of_a_direct_read_is_measured`; no figure from the live app exists before P3. The client waits up to 300 ms for the loop's poll if the wake is missed.
 - The behaviour of older releases with an outside run (section 12) was read, not tried. R5 tests the functions, not an old release.
 - `resolve_external` and stalled builds: `follow_build` returns an early result when a build raises an alert. For an outside run that early result ends the call; the outside agent then asks `build_work` status. Read, not tried.
 - Whether the page draws a chat that has tool calls but no user or assistant messages well, and how a waiting call shows when a later one has finished (`latest_run_statuses`, `crates/modules/chat/src/session.rs:357`, shows the newest run only). Chat part.

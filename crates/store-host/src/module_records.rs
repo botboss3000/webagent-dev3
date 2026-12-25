@@ -1,6 +1,6 @@
 //! Optional package data belongs to the authenticated user, always AEAD sealed.
 use super::*;
-use crate::session::MainNotesStoreExt;
+use crate::session::{ChatSessionStoreExt, MainNotesStoreExt};
 #[allow(async_fn_in_trait)]
 pub trait ModuleRecordsStoreExt {
     /// Only failed work with no consequential calls can retry as a new occurrence attempt.
@@ -152,6 +152,22 @@ impl ModuleRecordsStoreExt for Store {
             .last()
             .and_then(|v| v["seq"].as_i64())
             .unwrap_or(after);
+        if !events.is_empty() {
+            // No automation or watch follows a hidden chat; its id is not told anywhere.
+            let hidden: std::collections::HashSet<String> = self
+                .session_facts()
+                .await
+                .ok_or_else(|| anyhow!("Session facts unavailable"))?
+                .into_iter()
+                .filter(|fact| fact.has(webagent_storage::revisions::FLAG_HIDDEN))
+                .map(|fact| fact.id)
+                .collect();
+            events.retain(|event| {
+                event["session_id"]
+                    .as_str()
+                    .is_none_or(|sid| !hidden.contains(sid))
+            });
+        }
         Ok(json!({"events":events,"next_seq":next}))
     }
 }

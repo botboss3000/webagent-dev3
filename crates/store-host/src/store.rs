@@ -1326,14 +1326,8 @@ impl StoreExt for Store {
                 .or_else(|| payload["id"].as_str())
                 .ok_or_else(|| anyhow!("Run command has no id"))?;
             let command_id = command_id.unwrap_or_else(|| format!("{kind}:{run_id}"));
-            sqlx::query("INSERT INTO loop_commands(command_id,run_id,schema_version,kind,payload,created_at) VALUES(?,?,1,?,?,strftime('%s','now'))")
-                .bind(command_id).bind(run_id).bind(kind)
-                .bind(self.encode_user_record(&json!({"schema_version":1,"run_id":run_id,
-                    "kind":kind,"status":payload["status"]}))?)
-                .execute(&mut *tx).await?;
-            sqlx::query("INSERT INTO loop_events(run_id,schema_version,kind,payload,created_at) VALUES(?,1,?,?,strftime('%s','now'))")
-                .bind(run_id).bind(kind).bind(self.encode_user_record(&json!({"schema_version":1,
-                    "run_id":run_id,"kind":kind}))?).execute(&mut *tx).await?;
+            self.tell_loop(&mut tx, &command_id, run_id, kind, &payload["status"])
+                .await?;
         }
         tx.commit().await?;
         if touches_session {
@@ -1632,6 +1626,77 @@ fn failure_filed(
             owner,
         ),
         _ => {}
+    }
+}
+
+impl Store {
+    /// Put the new `run` in the loop's queue inside the caller's write transaction, which
+    /// stores something of its own with it. For a run no message starts; the caller has
+    /// reserved its place (`reserve_requester_run`) and wakes the loop after the commit.
+    pub async fn queue_run_in(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        run: &mut Value,
+    ) -> Result<()> {
+        let text = |value: &Value, what: &str| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow!("Run has no {what}"))
+        };
+        let id = text(&run["id"], "id")?;
+        let sid = text(&run["session_id"], "session")?;
+        let key = format!("run:{id}");
+        let known: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM docs WHERE key=?")
+            .bind(&key)
+            .fetch_one(&mut **tx)
+            .await?;
+        if known != 0 {
+            return Err(anyhow!("Run already exists"));
+        }
+        run["run_revision"] = json!(1);
+        // Checks that the chat is active and the account still takes part in it.
+        self.write_document(tx, &key, run).await?;
+        self.index_run(tx, run).await?;
+        let shown = webagent_run_presentation::public_run(run);
+        sqlx::query(
+            "INSERT INTO events(session_id,kind,payload,run_id) VALUES(?,'run_status',?,?)",
+        )
+        .bind(&sid)
+        .bind(self.encode_user_record(&shown)?)
+        .bind(&id)
+        .execute(&mut **tx)
+        .await?;
+        let command_id = format!("run_status:{id}");
+        self.tell_loop(tx, &command_id, &id, "run_status", &run["status"])
+            .await
+    }
+
+    /// The loop's command and event for run `run_id`.
+    async fn tell_loop(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        command_id: &str,
+        run_id: &str,
+        kind: &str,
+        status: &Value,
+    ) -> Result<()> {
+        let command = json!({"schema_version":1,"run_id":run_id,"kind":kind,"status":status});
+        let event = json!({"schema_version":1,"run_id":run_id,"kind":kind});
+        sqlx::query("INSERT INTO loop_commands(command_id,run_id,schema_version,kind,payload,created_at) VALUES(?,?,1,?,?,strftime('%s','now'))")
+            .bind(command_id)
+            .bind(run_id)
+            .bind(kind)
+            .bind(self.encode_user_record(&command)?)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("INSERT INTO loop_events(run_id,schema_version,kind,payload,created_at) VALUES(?,1,?,?,strftime('%s','now'))")
+            .bind(run_id)
+            .bind(kind)
+            .bind(self.encode_user_record(&event)?)
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
     }
 }
 

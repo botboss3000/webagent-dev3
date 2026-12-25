@@ -184,5 +184,6 @@ Accepted by the user or shown to the user without objection on 2026-12-24. Each 
 | 5 | Real visitor addresses reach the app, or no agent is open to outside visitors | S9 |
 | 6 | An attack test by someone who did not build it: approve my own request, reach another chat, keep access after Cancel, reach a private address, use a link twice | all |
 | 7 | Switching off was tried on the running app: all requests refused, streams closed, waiting work stopped | all |
+| 8 | The build broker records which run caused a build, or the user accepts the gap. The build broker's board messages don't say which run caused the build. When an outside agent works in one of the person's own chats and starts a build there, a later board message about it starts an ordinary run of the person, outside the connection. In the outside agent's own chats this can't happen. | S14 |
 
 **Order of the stronger methods, by effect for the effort:** same browser for visitor links (S3, S4) · short administrator connections and no allow-all window for outside runs (S5) · real visitor addresses and a bot check (S9) · owner's list and audit events (S11) · level ceilings, TOOL-9 (S1) · approval after untrusted content, TOOL-13 (S6) · passkey per approval (S2) · key-bound tokens (S7).

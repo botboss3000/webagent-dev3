@@ -70,6 +70,12 @@ fn read_action(name: &str, args: &Value) -> bool {
         .any(|(tool, actions)| *tool == name && actions.contains(&action))
 }
 
+/// Whether `args` of tool `name` may simply run again: nothing of it is guarded or recorded.
+#[must_use]
+pub fn repeatable(name: &str, args: &Value, retry: &Retry) -> bool {
+    matches!(retry.risk, Risk::None | Risk::Exempt) || read_action(name, args)
+}
+
 /// How a repeat of a matching call is treated.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -220,7 +226,7 @@ pub fn admit(
     retry: &Retry,
     batch_seen: Option<&std::collections::HashMap<String, String>>,
 ) -> Admission {
-    if matches!(retry.risk, Risk::None | Risk::Exempt) || read_action(name, args) {
+    if repeatable(name, args, retry) {
         return Admission::Run;
     }
     let lowered;

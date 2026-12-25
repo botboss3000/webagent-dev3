@@ -1996,6 +1996,13 @@ impl<H: Host> Catalog<H> {
         Self::core_skill(ability)
     }
 
+    /// Whether tool `name` has guidance of its own, which `load_skill` gives.
+    pub fn has_tool_skill(&self, name: &str) -> bool {
+        self.abilities
+            .iter()
+            .any(|ability| ability.tool_skills.contains_key(name))
+    }
+
     /// Read current viewer guidance and validate selectable frontmatter from current text.
     pub fn configuration_skill_asset(
         &self,

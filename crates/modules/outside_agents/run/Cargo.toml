@@ -1,0 +1,32 @@
+[package]
+name = "webagent-outside-run"
+version = "0.1.0"
+edition = "2021"
+
+# The direct tool calls of outside agents, from their start to their answer. Each one is a run
+# without a model; the tool list and the Stop come from the app, through `ToolPort`.
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1", features = ["time"] }
+tracing = "0.1"
+webagent-access = { path = "../../access" }
+webagent-access-host-storage = { path = "../../access/host-storage" }
+webagent-app-access = { path = "../../access/app" }
+webagent-app-state = { path = "../../../app-state" }
+webagent-engine = { path = "../../engine", default-features = false }
+webagent-files-host-storage = { path = "../../files/host-storage" }
+webagent-host-core = { path = "../../../host-core" }
+webagent-native-catalog = { path = "../../abilities/catalog" }
+webagent-outside-agents = { path = ".." }
+webagent-outside-agents-host = { path = "../host" }
+webagent-outside-agents-host-storage = { path = "../host-storage" }
+webagent-person-requests = { path = "../../chat/person_requests" }
+webagent-storage = { path = "../../storage" }
+webagent-storage-host = { path = "../../storage/host" }
+webagent-store-host = { path = "../../../store-host" }
+
+[lints]
+workspace = true

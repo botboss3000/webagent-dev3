@@ -172,7 +172,7 @@ CREATE INDEX outside_messages_open ON outside_messages(session_id, created_at) W
 ```
 
 The text stays in the `chat` row. This only says which answer carried it, so a repeated answer carries the same messages.
-Code (H5b): `messages.rs` in `crates/modules/chat/person_requests`: `typed_in`, `unread` and `take`. Nothing calls `take` before R5 and the P releases.
+Code (H5b): `messages.rs` in `crates/modules/chat/person_requests`: `typed_in`, `unread` and `take`. `wait_call` in `crates/modules/outside_agents/run` calls `take` for direct calls (R5); no route calls it yet.
 
 ### 3.5 Session and run fields
 

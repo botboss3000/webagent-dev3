@@ -123,6 +123,8 @@ struct View {
     loaded_skills: Value,
     version: String,
     fingerprint: String,
+    /// The run is one direct call of an outside agent, which sees no prompt of this app.
+    direct: bool,
 }
 /// Resolve private caller/agent scope and fingerprint current source, selectors and live authority.
 /// A caller who may not read loaded skills: a normal state, not a failure to retry.
@@ -198,6 +200,7 @@ async fn view(app: &App, sid: &str, run_id: &str, name: &str) -> Result<View> {
         loaded_skills,
         version,
         fingerprint,
+        direct: webagent_engine::runtime::outside::call(&run),
     })
 }
 /// Describe current exposure or retained selection after authorized source resolution.
@@ -421,6 +424,13 @@ fn skill_acknowledgment(asset: &Value, catalog_version: &str) -> Value {
     }
     ack
 }
+/// The answer for a caller without this app's prompt: always with the text, never "already
+/// supplied".
+fn supply_text(ack: &mut Value, asset: &Value) {
+    ack["status"] = json!("loaded");
+    ack["message"] = json!("The text of this guidance follows.");
+    ack["text"] = asset["text"].clone();
+}
 #[cfg(test)]
 /// Rehydrate guidance under current authority at every model boundary.
 pub(crate) async fn active_guidance(app: &App, sid: &str, run_id: &str) -> Result<String> {
@@ -639,7 +649,11 @@ async fn work(app: &App, sid: &str, run_id: &str, name: &str, args: &Value) -> R
             };
             let mut skill = load_asset(&current, &selector)?;
             mark_availability(&mut skill, &current.loaded_skills, &current.loaded);
-            skill_acknowledgment(&skill, &current.version)
+            let mut ack = skill_acknowledgment(&skill, &current.version);
+            if current.direct {
+                supply_text(&mut ack, &skill);
+            }
+            ack
         }
         _ => unreachable!(),
     };
@@ -761,6 +775,12 @@ mod tests {
         asset["availability"] = json!("loaded");
         let visible = skill_acknowledgment(&asset, &"a".repeat(64));
         assert_eq!(visible["status"], "already_available");
+        assert!(visible["text"].is_null());
+        // An outside agent has no prompt that could hold it.
+        let mut sent = visible.clone();
+        supply_text(&mut sent, &asset);
+        assert_eq!(sent["status"], "loaded");
+        assert_eq!(sent["text"], "PRIVATE_SKILL_BODY");
         let mut unchanged = initial.clone();
         apply_selection(
             &mut unchanged,

@@ -12,7 +12,7 @@ use webagent_store_host::followup_queue::FollowupQueueStoreExt;
 const AGENT: &str = "shared_default";
 
 /// A connection of `client` through `way` in the administrator's name.
-async fn connection(app: &App, id: &str, client: &str, way: &str) {
+pub(super) async fn connection(app: &App, id: &str, client: &str, way: &str) {
     let facts = ClientFacts {
         client_id: client.into(),
         name: "Claude".into(),
@@ -42,7 +42,7 @@ async fn connection(app: &App, id: &str, client: &str, way: &str) {
 }
 
 /// A chat that the client of connection `id` started, made as the server makes one.
-async fn chat_of(app: &App, id: &str, way: &str) -> String {
+pub(super) async fn chat_of(app: &App, id: &str, way: &str) -> String {
     let body = json!({"client_request_id":uuid(),"title":"Claude, 25 December"});
     let mut prepared = crate::api::chat_sessions::prepare_session_id(app, &body, None)
         .await
@@ -79,7 +79,7 @@ async fn status_of(app: &App, id: &str) -> String {
     run["status"].as_str().unwrap().to_owned()
 }
 
-async fn say(app: &App, sid: &str, id: &str, text: &str) -> Value {
+pub(super) async fn say(app: &App, sid: &str, id: &str, text: &str) -> Value {
     let body = json!({"client_message_id":id,"text":text});
     let (_, Json(sent)) = send(State(app.clone()), Path(sid.to_owned()), Json(body))
         .await
@@ -108,7 +108,7 @@ async fn hold_of(app: &App, sid: &str) -> Option<String> {
 }
 
 /// A person with one client connected in two ways.
-async fn desk() -> (TempDir, App) {
+pub(super) async fn desk() -> (TempDir, App) {
     let (root, app) = fixture().await;
     schema(&app.store.app_pool).await.unwrap();
     connection(&app, "tools", "claude.ai", "mcp_tools").await;

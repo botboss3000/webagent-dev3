@@ -174,6 +174,7 @@ Encrypted content and sensitive metadata follow the sensitivity noted above.
 | `prompt_slots` | Agent; legacy compatibility source | Private | Retain for rollback; active reads use `agent_prompts` |
 | `chat` | User; canonical accepted publication | Private content | Append once per accepted message |
 | `interactions` | User; canonical private execution history | Private content | Append by run step; retain for replay |
+| `outside_calls` | User; one row per direct tool call of an outside agent (`docs/outside-agents/direct-tools.md` 4.2) | Ids and a digest of the call, no arguments or results | Written with its run in one transaction; deleted after 48 hours (not the newest of a chat, nor of unfinished runs) and with the chat |
 | `deleted_chat_copies`, `deleted_chat_days` | User; the Main Notes copies the clean-up of long-deleted chats erased, and how many went per day | Private, sealed as the originals | Made by the first erase; copies go after `copy_days` (`docs/storage-limits.md`) |
 | `run_index` | User; projection of run documents | Private metadata | Update with run; rebuild or verify against it |
 | `events` | App or user; operational event stream | Redacted metadata | Append; bounded retention |

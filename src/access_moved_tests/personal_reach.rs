@@ -7,6 +7,7 @@ use crate::plus_tier_moved_tests::{add_tier, member, owned_agent};
 use crate::runtime_tests::fixture;
 use crate::store::session::FollowupQueueStoreExt;
 use crate::store::StoreRootExt;
+use crate::tools::native::orchestration::{in_scope, session_in_reach};
 use crate::tools::native::{Call, NativeHost, PersonalReach};
 use crate::tools::native_host::Host;
 use crate::App;
@@ -431,6 +432,112 @@ async fn started_from(view: &App, from: &str, target: &str) {
     let mut session = view.store.get(&key).await.unwrap().unwrap();
     session["started_by_session_id"] = json!(from);
     view.store.put(&key, &session).await.unwrap();
+}
+
+/// A chat no list shows (a silent one, a Chat designer's) is told by no session tool: it is
+/// missing from lists and searches, and named by its id it answers like an unknown one.
+#[tokio::test]
+async fn a_hidden_chat_answers_every_session_tool_like_an_unknown_one() {
+    const WORD: &str = "zanzibar";
+    let (_root, app) = fixture().await;
+    let agent = "shared_default";
+    let tools = [
+        "list_sessions",
+        "search_sessions",
+        "read_session",
+        "stop_session",
+        "promote_spawn",
+    ];
+    allow(&app, agent, "agent_management", &tools).await;
+    let sid = chat_with(&app, agent).await;
+    let hidden = chat_with(&app, agent).await;
+    started_from(&app, &sid, &hidden).await;
+    let said = json!({"type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":WORD}]});
+    sqlx::query(
+        "INSERT INTO interactions(session_id,run_id,step,item,created_at) \
+         VALUES(?,'earlier','model:1',?,1)",
+    )
+    .bind(&hidden)
+    .bind(app.store.encode_user_record(&said).unwrap())
+    .execute(&app.store.pool)
+    .await
+    .unwrap();
+    for (name, args) in [
+        ("list_sessions", json!({})),
+        ("search_sessions", json!({"query":WORD})),
+    ] {
+        let found = agent_tool(&app, &sid, agent, name, args).await.unwrap();
+        assert!(found.to_string().contains(&hidden), "{name}: {found}");
+    }
+    let unknown = crate::uuid();
+    for field in ["module_silent", "designer_hidden"] {
+        let key = format!("session:{hidden}");
+        let mut session = app.store.get(&key).await.unwrap().unwrap();
+        for name in ["module_silent", "designer_hidden"] {
+            session[name] = json!(name == field);
+        }
+        session["title"] = json!(WORD);
+        // No ordinary write hides a chat.
+        sqlx::query("UPDATE docs SET value=? WHERE key=?")
+            .bind(app.store.encode_user_record(&session).unwrap())
+            .bind(&key)
+            .execute(&app.store.pool)
+            .await
+            .unwrap();
+        app.store.invalidate_document(&key);
+        for (name, args) in [
+            ("list_sessions", json!({})),
+            ("search_sessions", json!({"query":WORD})),
+        ] {
+            let found = agent_tool(&app, &sid, agent, name, args).await.unwrap();
+            assert!(!found.to_string().contains(&hidden), "{name}: {found}");
+        }
+        for (name, more) in [
+            ("read_session", json!({})),
+            ("search_sessions", json!({"query":WORD})),
+            ("stop_session", json!({})),
+            ("promote_spawn", json!({"name":"A","instructions":"B"})),
+        ] {
+            let mut answers = Vec::new();
+            for target in [&hidden, &unknown] {
+                let mut args = more.clone();
+                args["session_id"] = json!(target);
+                let refused = agent_tool(&app, &sid, agent, name, args).await.unwrap_err();
+                answers.push(refused.to_string());
+            }
+            assert_eq!(answers[0], answers[1], "{name} {field}");
+        }
+        // message_session, manage_session and watch_sessions ask these first.
+        let host = Host(&app);
+        let mut answers = Vec::new();
+        for target in [&hidden, &unknown] {
+            answers.push((
+                in_scope(&host, &sid, target).await.unwrap_err().to_string(),
+                session_in_reach(&host, &sid, target)
+                    .await
+                    .unwrap_err()
+                    .to_string(),
+            ));
+        }
+        assert_eq!(answers[0], answers[1], "{field}");
+        // The chat itself still is what its own agent may name.
+        session_in_reach(&host, &hidden, &hidden).await.unwrap();
+        // A sub agent answers its silent parent, never a Chat designer's session.
+        let child = chat_with(&app, agent).await;
+        let child_key = format!("session:{child}");
+        let mut session = app.store.get(&child_key).await.unwrap().unwrap();
+        session["parent_session_id"] = json!(hidden);
+        sqlx::query("UPDATE docs SET value=? WHERE key=?")
+            .bind(app.store.encode_user_record(&session).unwrap())
+            .bind(&child_key)
+            .execute(&app.store.pool)
+            .await
+            .unwrap();
+        app.store.invalidate_document(&child_key);
+        let answered = in_scope(&host, &child, &hidden).await;
+        assert_eq!(answered.is_ok(), field == "module_silent", "{field}");
+    }
 }
 
 /// On Bob's agent list_sessions and read_session reach only Alice's chats with Bob's agents,

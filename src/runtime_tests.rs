@@ -38,6 +38,7 @@ mod live_access_statements_tests;
 mod models_tests;
 mod outside_a2a_tests;
 mod outside_asks_tests;
+mod outside_calls_tests;
 mod outside_mcp_tests;
 mod outside_runs_tests;
 mod outside_stop_tests;

@@ -177,7 +177,7 @@ adding a row, so a client retrying past its cap adds at most one row an hour.
 ## Retention
 
 Each guest chat is kept for its agent's retention, counted from the chat's last use (its newest
-message, or its creation when it has none): the agent owner's tier `owner_limits.guest_retention_days`
+message or direct call of an outside agent, or its creation when it has neither): the agent owner's tier `owner_limits.guest_retention_days`
 (Free 30, Plus 365), or `request_limits.default_guest_retention_days` (30) for an administrator's
 agent (`shared_default` included), an owner whose plan sets none, or an agent that is gone
 (`guest_retention_days` in `src/api/embed.rs`; rules in `crates/modules/accounts/src/guest_retention.rs`).

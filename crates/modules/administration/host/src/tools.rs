@@ -19,6 +19,23 @@ fn refused_with(reply: &Value, phrase: &str) -> bool {
     reply["status"] != "success" && reply.to_string().contains(phrase)
 }
 
+/// Remember that run `run_id`, which an outside agent started, filed the request in `reply`, so
+/// that its outcome goes on for that agent and never as the person's own work.
+pub(crate) async fn keep_origin(
+    host: &dyn AdministrationHost,
+    sid: &str,
+    run_id: &str,
+    reply: &Value,
+) -> Result<()> {
+    let Some(id) = reply["output"]["id"].as_str() else {
+        return Ok(());
+    };
+    // The chat's id lets the record go with its chat.
+    let origin = json!({"session_id":sid,"run_id":run_id});
+    let key = crate::host_tool::origin_key(id);
+    host.store().put(&key, &origin).await
+}
+
 /// One Administrator tool call in a run.
 pub struct Call<'a> {
     pub sid: &'a str,
@@ -59,7 +76,14 @@ async fn execute_body(
     match name {
         "host_admin" => {
             // Writes still wait for an administrator's decision in the helper.
-            crate::host_tool::call(args, sid, host.actor()).await
+            let reply = crate::host_tool::call(args, sid, host.actor()).await?;
+            if run["outside"].is_object() && args["action"] == "request" {
+                // The request is filed either way, so this may not turn its answer into an error.
+                if let Err(error) = keep_origin(host, sid, run_id, &reply).await {
+                    tracing::warn!(%error, "host request origin not kept");
+                }
+            }
+            Ok(reply)
         }
         "file_list" | "file_read" | "file_search" | "file_edit" | "file_write" => {
             let lookup = name == "file_search" && args["find"] == true;

@@ -1393,6 +1393,7 @@ impl ChatSessionStoreExt for Store {
             "activity_summary_marks",
             "person_requests",
             "outside_messages",
+            "outside_calls",
         ] {
             sqlx::query(&format!("DELETE FROM {table} WHERE session_id=?"))
                 .bind(sid)

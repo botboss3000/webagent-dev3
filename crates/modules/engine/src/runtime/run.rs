@@ -7913,10 +7913,19 @@ pub fn append_tool(
         _ => result,
     };
     workflow::record_tool_result(run, result)?;
-    let previous_tools = run["selected_tools"].clone();
-    let previous_skills = run["loaded_skills"].clone();
-    apply_skill_selection(run, result);
-    crate::context_assets::record_tool_operation(run, result, &previous_tools, &previous_skills)?;
+    // A direct call of an outside agent has no prompt, so it loads nothing for its chat: the
+    // guide it asked for is in the result.
+    if !super::outside::call(run) {
+        let previous_tools = run["selected_tools"].clone();
+        let previous_skills = run["loaded_skills"].clone();
+        apply_skill_selection(run, result);
+        crate::context_assets::record_tool_operation(
+            run,
+            result,
+            &previous_tools,
+            &previous_skills,
+        )?;
+    }
     crate::tool_output::record(run, result)?;
     super::health::record_result(run, result);
     friction_observe(run, result);

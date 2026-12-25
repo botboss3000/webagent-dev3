@@ -1181,38 +1181,47 @@ async fn deliver_conversation(
         return Ok(());
     }
     // The person's answers go alone: only they pass the message limits, so the other notices
-    // wait for the next pass, which checks them as before.
+    // wait for the next pass, which checks them as before. Answers that all wait for a paused
+    // outside agent hold back nothing.
     let (requests, others): (Vec<Value>, Vec<Value>) = notices
         .into_iter()
         .partition(|n| n["source"] == webagent_person_requests::SOURCE);
-    let answers_request = !requests.is_empty();
-    let notices = if answers_request { requests } else { others };
     let direct = webagent_person_requests::messages::direct(&session);
-    let groups = if direct {
-        vec![(Value::Null, notices)]
-    } else {
-        stage
-            .run(
-                "find the outside agent",
-                &parent,
-                by_connection(app, &session, notices, answers_request),
-            )
-            .await?
-    };
-    for (behind, notices) in groups {
-        let tie = if direct {
-            Tie::Direct
+    for (notices, answers_request) in [(requests, true), (others, false)] {
+        if notices.is_empty() {
+            continue;
+        }
+        let groups = if direct {
+            vec![(Value::Null, notices)]
         } else {
             stage
                 .run(
-                    "check the outside agent",
+                    "find the outside agent",
                     &parent,
-                    outside_tie(app, behind, answers_request),
+                    by_connection(app, &session, notices, answers_request),
                 )
                 .await?
         };
-        if !matches!(tie, Tie::Waits) {
-            deliver_together(app, &session, &parent, &notices, &tie, stage).await?;
+        let mut all_wait = true;
+        for (behind, notices) in groups {
+            let tie = if direct {
+                Tie::Direct
+            } else {
+                stage
+                    .run(
+                        "check the outside agent",
+                        &parent,
+                        outside_tie(app, behind, answers_request),
+                    )
+                    .await?
+            };
+            if !matches!(tie, Tie::Waits) {
+                all_wait = false;
+                deliver_together(app, &session, &parent, &notices, &tie, stage).await?;
+            }
+        }
+        if !all_wait {
+            break;
         }
     }
     Ok(())
@@ -1787,6 +1796,32 @@ mod tests {
                 assert_eq!(entries[1]["template"]["outside"], mark);
             }
         }
+    }
+    /// An answer that waits for a paused outside agent holds back nothing of the person's own.
+    #[tokio::test]
+    async fn an_answer_for_a_paused_outside_agent_holds_back_no_other_notice() {
+        use crate::runtime_tests::{connected, conversation, switches};
+        use webagent_outside_agents::Way;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let connection = connected(&app, Way::McpAgent).await;
+        let own = conversation(&app).await;
+        let rid = work_in(&app, &own, &connection).await;
+        let answer = stage(&app, &own, webagent_person_requests::SOURCE, "answer").await;
+        let mut record = app.store.get(&answer).await.unwrap().unwrap();
+        record["asked_by_run"] = json!(rid);
+        app.store.put(&answer, &record).await.unwrap();
+        let mine = stage(&app, &own, "build", "mine").await;
+        switches(&app, Way::McpAgent, false, true).await;
+        deliver_notices(&app).await.unwrap();
+        assert!(app.store.get(&answer).await.unwrap().is_some());
+        assert!(app.store.get(&mine).await.unwrap().is_none());
+        assert!(last(&app, &own).await["template"].get("outside").is_none());
+        // The answer goes on once the connection may work again.
+        switches(&app, Way::McpAgent, true, true).await;
+        deliver_notices(&app).await.unwrap();
+        assert!(app.store.get(&answer).await.unwrap().is_none());
+        let mark = last(&app, &own).await["template"]["outside"].clone();
+        assert_eq!(mark["connection_id"], connection.id.as_str());
     }
     /// A notice of any source in a direct chat, whatever its connection may do now: its text waits
     /// for the outside agent, and nothing is made that a model could read.
