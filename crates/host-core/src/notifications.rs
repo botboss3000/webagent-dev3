@@ -10,6 +10,19 @@ use webagent_notifications::staging::Notice;
 use webagent_notifications::{outbox, Source};
 
 impl StoreCore {
+    /// Whether `sid` is a hidden Chat designer session (docs/designer-agent.md): it raises no notification, push,
+    /// unread count or sound; its page reads the result itself.
+    async fn hidden_session(&self, tx: &mut Transaction<'_, Sqlite>, sid: &str) -> Result<bool> {
+        let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+            .bind(format!("session:{sid}"))
+            .fetch_optional(&mut **tx)
+            .await?;
+        Ok(match raw {
+            Some(raw) => self.unseal(&raw)?["designer_hidden"] == true,
+            None => false,
+        })
+    }
+
     fn notification_source(&self) -> Source<'_> {
         Source {
             user_id: &self.user_id,
@@ -28,6 +41,9 @@ impl StoreCore {
         rid: Option<&str>,
         status: Option<&str>,
     ) -> Result<()> {
+        if self.hidden_session(tx, sid).await? {
+            return Ok(());
+        }
         let notice = Notice {
             event_key,
             kind,
@@ -47,6 +63,11 @@ impl StoreCore {
         tx: &mut Transaction<'_, Sqlite>,
         run: &Value,
     ) -> Result<()> {
+        if let Some(sid) = run["session_id"].as_str() {
+            if self.hidden_session(tx, sid).await? {
+                return Ok(());
+            }
+        }
         outbox::stage_run(tx, &self.notification_source(), run, |raw| self.unseal(raw)).await
     }
 

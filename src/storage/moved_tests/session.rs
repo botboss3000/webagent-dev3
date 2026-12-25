@@ -1,6 +1,7 @@
 //! Tests of `webagent_store_host::session` that need the whole app (root split P2b kept them in the root).
 #[allow(unused_imports)]
 use super::*;
+use webagent_store_host::naming::SessionNamingStoreExt;
 #[allow(unused_imports)]
 use webagent_store_host::session::*;
 #[cfg(test)]
@@ -222,6 +223,57 @@ mod tests {
                 .unwrap();
         }
         tx.commit().await.unwrap();
+        // A hidden session raises no notification (so no push, unread count or sound); an ordinary one does.
+        let mut tx = store.pool.begin().await.unwrap();
+        for sid in ["new-hidden", "plain"] {
+            store
+                .stage_notification(
+                    &mut tx,
+                    &format!("created:{sid}"),
+                    "session.created",
+                    sid,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            let run = json!({"id": format!("run-{sid}"), "session_id": sid, "status": "failed"});
+            store.stage_run_notification(&mut tx, &run).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        store.relay_notifications().await.unwrap();
+        let page = store.notification_page(0, 200).await.unwrap().to_string();
+        assert!(
+            page.contains("plain"),
+            "the ordinary session is notified: {page}"
+        );
+        assert!(
+            !page.contains("new-hidden"),
+            "the hidden one is not: {page}"
+        );
+        // A hidden session is never named, so its first message queues no naming work.
+        let mut tx = store.pool.begin().await.unwrap();
+        store
+            .begin_session_naming(
+                &mut tx,
+                "new-hidden",
+                "run-new-hidden",
+                &json!({"content": "make it blue"}),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let named = store.get("session:new-hidden").await.unwrap().unwrap();
+        assert_eq!(
+            named["auto_naming"]["stage"], "awaiting_message",
+            "no naming is started"
+        );
+        assert_eq!(named["title"], "t", "the title stays as made");
+        assert!(store
+            .get("session_naming:new-hidden")
+            .await
+            .unwrap()
+            .is_none());
         let turn = format!("turn:designer:{:012}:m1", now - 100);
         store.put(&turn, &json!(now - 100)).await.unwrap();
 
@@ -230,6 +282,15 @@ mod tests {
             1,
             "hidden ones never count"
         );
+        {
+            use webagent_store_host::session_messaging::SessionMessagingStoreExt;
+            let mut connection = store.pool.acquire().await.unwrap();
+            assert_eq!(
+                store.live_session_count_on(&mut connection).await.unwrap(),
+                1,
+                "nor in the count an agent-started session and a fork use"
+            );
+        }
         let listed: Vec<Value> = store.ordered_visible_sessions_status(false).await.unwrap();
         let ids: Vec<&str> = listed.iter().filter_map(|s| s["id"].as_str()).collect();
         assert_eq!(ids, vec!["plain"], "hidden ones are never listed");

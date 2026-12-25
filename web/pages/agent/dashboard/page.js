@@ -100,7 +100,7 @@ export async function renderDashboard(host,request,{agentId}){
   row(people,'People at once','People with a run going or waiting in line now. Past the limit new people wait in line; nobody is refused.',now,nowShare);
   for(const level of data.users.levels||[]){
     if(level.operator)continue;
-    const limits=[level.runs_at_once!=null?level.runs_at_once+' runs at once':'',level.daily_turns!=null?level.daily_turns+' messages a day':'',level.monthly_turns!=null?level.monthly_turns+' in 30 days':''].filter(Boolean);
+    const limits=[level.runs_at_once!=null?level.runs_at_once+' runs at once':'',level.daily_turns!=null?level.daily_turns+' messages a day':'',level.weekly_turns!=null?level.weekly_turns+' in 7 days':'',level.monthly_turns!=null?level.monthly_turns+' in 30 days':''].filter(Boolean);
     row(people,level.name,limits.length?limits.join(' · '):'No message limits.',number(level.users)+(level.users===1?' person':' people'));
   }
   body.append(node('p','Levels and their limits are edited on the Identity page.','ac-hint'));

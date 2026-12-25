@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the config/system/designer.json app setting. Server built, page planned.
+summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the config/system/designer.json app setting; the Ask tab (GET /designer, the lock, result line, Undo, chips), the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server and page built; the agent itself is step 3.
 ---
 
 # Designer agent
@@ -9,8 +9,43 @@ An ordinary agent owned by the administrator and shared with members. It answers
 designer's Ask tab (`web/pages/agent/identity/chat-designer/`) about one clicked element of an agent the person
 manages (the *designed agent*). It changes only the page's unsaved draft; Save stays with the person.
 
-Status: the server part is built (broker task `designer-server`). The Ask tab, result line, Undo and chips are
-**planned** (step 2). Creating the agent, its instructions and its model are step 3.
+Status: the server (broker task `designer-server`) and the page (broker task `designer-page`) are built. Creating
+the agent, its instructions and its model are step 3.
+
+## The Ask tab (`designer-ask.js`)
+
+`GET /designer` tells the page `{available, unlock_seconds}`: whether the setting names a Designer (never to a guest)
+and how long an element stays locked while it works (15 s). It names nothing about the agent. With `available` false
+or no answer, the page has no Ask tab and looks exactly as before.
+
+The person's words come first; the page's description of the element (its options with what each allows and the
+draft's current value, the theme it inherits, its container, the other elements and the last three changes) follows
+under the app's `[Untrusted page context selected by user]` marker, cut to 8000 characters, the options first.
+Each clicked element has its own hidden session, made on its first Send; a session the server erased (404 or 410) is
+replaced once. One request runs at a time. While it runs, that element's options, the Content board and the canvas
+part are locked, with Cancel and edit, until the answer or `unlock_seconds`. Leaving the page or switching agents
+stops the run; going offline unlocks the element and stops it once back online.
+
+A proposal arrives while its run is still finishing. A follow-up or chip to the same session therefore waits, with
+the element shown as working, until that run has ended; sent earlier, it would join that run and never be answered.
+A run that does not end within four unlock times gives up with "still finishing" and the typed text kept, and a
+cancel during the wait sends nothing, so neither counts a message. A message the server still queues is watched, not
+sent again: the first new run in the session is taken as its answer.
+
+A result enters the draft as one Undo step. Undo puts back only values still as the request set them. If the person
+changed a value the result also changes, the result waits ("Designer's change is ready", Apply or Dismiss). Removed
+buttons are listed by the server's own rule (`controls::placed`); the cases in
+`crates/modules/chat/src/removed-controls.cases.json` are run by both sides (the page reads its own copy beside it; a Rust test keeps the two the same).
+
+## Merging a proposal
+
+`designer_propose` and the page lay the patch over the look with the same rule
+(`agent_config::merge_design_patch`, `mergePatch` in `designer-ask.js`): RFC 7396 merge, an emptied object
+dropped, and a colour value replaced whole only when it changes between "paint nothing" (`{"$none": true}`) and a
+light/dark pair. Mixing both is a value Save refuses; changing one colour of a pair keeps the other. The cases in
+`crates/modules/chat/src/merge-patch.cases.json` are run by both sides (the page reads its own copy beside it; a Rust test keeps the two the same). The server checks the merge against the saved
+look, the page lays it over the draft; Save validates the whole draft again, and a refusal names the setting and
+keeps the draft. Save's own merge is unchanged.
 
 ## App setting
 
@@ -32,10 +67,17 @@ Status: the server part is built (broker task `designer-server`). The Ask tab, r
 - guests;
 - callers who do not manage `target_agent`;
 - a Designer that can use tools beyond its own (`designer_propose`, `designer_read_element`, `designer_add_picture`,
-  `list_skills`, `load_skill`, `generate_image`), as for Broker Steward runs.
+  `list_skills`, `load_skill`, `generate_image`), as for Broker Steward runs. The listing is read as the
+  Designer's owner whoever asks, and only for this check; runtime controls (`publish_main_message`, the run loop's
+  locked reply) are not tools and are not counted. The same check runs again at every message to a hidden session
+  (`admit_tools`, from message admission), so a tool turned on after the session was made stops it there too (503).
 
-It then creates a session with the Designer marked `designer_hidden`, with `designer_target`, `designer_element`
-and `conversation_privacy: private`. That privacy is fixed whatever the agent's own setting, so its operators,
+It then creates a session with the Designer marked `designer_hidden`, with `designer_target`, `designer_element`,
+`designer_order` and `conversation_privacy: private`. After making it, the route erases the account's unused hidden
+sessions (no message yet), keeping the one just made and the `SPARED_UNUSED` (5) newest others made in the last 120
+seconds, whose first message may still be on its way. Newest goes by `designer_order`: milliseconds, strictly
+increasing for every session the API makes, so sessions made in the same second or millisecond still have a certain
+order. A record made before the field counts as made at the start of its second; equal orders fall back to the id. That privacy is fixed whatever the agent's own setting, so its operators,
 the administrator included, cannot read the session.
 - **Never listed or counted.** `FLAG_HIDDEN` in the session facts, together with module-silent (`UNLISTED`), keeps
   these sessions out of:
@@ -102,7 +144,7 @@ the administrator included, cannot read the session.
 The hidden session's snapshot carries `designer_proposal`: the latest unexpired proposal, only when the signed-in
 person is its `actor_id`.
 
-The page (planned) applies it only when all of these hold:
+The page applies it only when all of these hold:
 - the designed agent is the one open on the page;
 - `(session_id, element, request_id)` matches a pending request that was not cancelled;
 - the `proposal_id` is new.
@@ -111,7 +153,20 @@ The page works out the list of changed parts from the patch itself, not from the
 cannot go unmentioned. A result therefore still lands after the person clicks another element. It is dropped after Cancel and edit,
 leaving the page, or switching agents.
 
-## Limits
+The page's test fixture answers from `designer-answers.json`, examples of what `GET /designer`,
+`POST /designer/sessions` (made, and each refusal), a message to an erased session and the snapshot's
+`designer_proposal` look like; `the_examples_are_what_the_routes_answer` checks them against the real handlers.
+
+## Cost
+
+A hidden session's runs make only the Designer's own model calls. Its first message starts no automatic naming
+(`begin_session_naming` and `queue_session_naming` skip `designer_hidden` sessions), and its reply gets no
+status, note or suggestions call (`closing_enabled` is false for a run marked `designer_hidden` at admission);
+the chips come from `designer_propose`. Compaction and turn-end reminders apply as in any session. A hidden session
+also raises no notification, push, unread count or sound: `stage_notification` and `stage_run_notification` skip it
+(`crates/host-core/src/notifications.rs`).
+
+## Message limits
 
 Each member level has `weekly_turns` (rolling 7 days) beside the 24-hour and 30-day ones (docs/person-limits.md).
 The Designer's levels are set to 30 a day and 90 a week, with one run at a time (step 3). Chips are messages and

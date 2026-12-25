@@ -1219,6 +1219,7 @@ pub(crate) fn router() -> Router<App> {
         )
         .route("/user/status", get(user_status))
         .route("/sessions", get(sessions).post(create_session))
+        .route("/designer", get(crate::api::designer::status))
         .route("/designer/sessions", post(crate::api::designer::create))
         .route("/storage", get(storage))
         .route("/storage/cleanup", post(storage_cleanup))

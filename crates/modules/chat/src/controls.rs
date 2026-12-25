@@ -560,24 +560,31 @@ pub fn placed(base: &Value, web: &Value) -> BTreeSet<String> {
             let Ok(Some(mut resolved)) = web_config::resolve_file(base, file, profile, web) else {
                 continue;
             };
-            lists(file, &mut resolved.document, &mut |groups, ids| {
-                for id in ids.iter().filter_map(Value::as_str) {
-                    for group in groups {
-                        found.insert(format!("{group}.{id}"));
-                        if id == "details" {
-                            found.extend(DETAILS.iter().map(|row| format!("{group}.{row}")));
-                        }
-                    }
-                }
-            });
-            if file == "chat-widget.json" {
-                found.extend(corners(&mut resolved.document).filter_map(|corner| {
-                    Some(format!("launcher.{}", corner.get("type")?.as_str()?))
-                }));
-            }
+            placed_in(file, &mut resolved.document, &mut found);
         }
     }
     found
+}
+
+/// The controls one resolved settings file places, as `<group>.<id>` (the rule [`placed`]
+/// applies to every layout and file; the page's `placedControls` follows the same one).
+fn placed_in(file: &str, document: &mut Value, found: &mut BTreeSet<String>) {
+    lists(file, &mut *document, &mut |groups, ids| {
+        for id in ids.iter().filter_map(Value::as_str) {
+            for group in groups {
+                found.insert(format!("{group}.{id}"));
+                if id == "details" {
+                    found.extend(DETAILS.iter().map(|row| format!("{group}.{row}")));
+                }
+            }
+        }
+    });
+    if file == "chat-widget.json" {
+        found.extend(
+            corners(&mut *document)
+                .filter_map(|corner| Some(format!("launcher.{}", corner.get("type")?.as_str()?))),
+        );
+    }
 }
 
 fn empty_list(document: &Value, pointer: &str) -> bool {
@@ -785,6 +792,29 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The removed-control cases the page's test reads too
+    /// (`designer-ask.test.mjs`), so the two rules cannot drift apart.
+    #[test]
+    fn removed_controls_match_the_page_cases() {
+        let cases: Value =
+            serde_json::from_str(include_str!("removed-controls.cases.json")).unwrap();
+        let of = |side: &Value| {
+            let mut found = BTreeSet::new();
+            for files in side.as_object().unwrap().values() {
+                for (file, document) in files.as_object().unwrap() {
+                    placed_in(file, &mut document.clone(), &mut found);
+                }
+            }
+            found
+        };
+        for case in cases["cases"].as_array().unwrap() {
+            let after = of(&case["after"]);
+            let removed: Vec<String> = of(&case["before"]).difference(&after).cloned().collect();
+            let expected: Vec<String> = serde_json::from_value(case["removed"].clone()).unwrap();
+            assert_eq!(removed, expected, "{}", case["name"]);
+        }
+    }
 
     /// The shipped files with a catalogue whose levels differ.
     fn chat(web: Value, controls: Value) -> Chat {

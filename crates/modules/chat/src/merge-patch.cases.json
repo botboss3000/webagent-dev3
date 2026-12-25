@@ -1,0 +1,310 @@
+{
+ "_about": "Merge-patch cases shared by the page (web/pages/agent/identity/chat-designer/designer-ask.test.mjs) and the server (designer_propose tests), so what the Designer validated is what the page shows. Whole replacement only when exactly one side is {\"$none\": true} and the other a light/dark pair; otherwise RFC 7396, and an object left empty is dropped.",
+ "cases": [
+  {
+   "name": "one colour of a pair keeps the other",
+   "target": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#111",
+        "dark": "#222"
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#fff"
+       }
+      }
+     }
+    }
+   },
+   "result": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#fff",
+        "dark": "#222"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "a pair over a pair",
+   "target": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#111",
+        "dark": "#222"
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#fff",
+        "dark": "#000"
+       }
+      }
+     }
+    }
+   },
+   "result": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#fff",
+        "dark": "#000"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "paint nothing over a pair replaces it whole",
+   "target": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#111",
+        "dark": "#222"
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "$none": true
+       }
+      }
+     }
+    }
+   },
+   "result": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "$none": true
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "a pair over paint nothing replaces it whole",
+   "target": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "$none": true
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#fff",
+        "dark": "#000"
+       }
+      }
+     }
+    }
+   },
+   "result": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#fff",
+        "dark": "#000"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "one colour over paint nothing replaces it whole",
+   "target": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "$none": true
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#fff"
+       }
+      }
+     }
+    }
+   },
+   "result": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#fff"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "null removes a value",
+   "target": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": "#111",
+       "style": "glass"
+      }
+     }
+    }
+   },
+   "patch": {
+    "composer": {
+     "common": {
+      "surface": {
+       "style": null
+      }
+     }
+    }
+   },
+   "result": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": "#111"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "removing the last value drops the emptied objects",
+   "target": {
+    "composer": {
+     "common": {
+      "surface": {
+       "style": "glass"
+      }
+     }
+    },
+    "header": {
+     "common": {
+      "height": 48
+     }
+    }
+   },
+   "patch": {
+    "composer": {
+     "common": {
+      "surface": {
+       "style": null
+      }
+     }
+    }
+   },
+   "result": {
+    "header": {
+     "common": {
+      "height": 48
+     }
+    }
+   }
+  },
+  {
+   "name": "an empty object in the patch adds nothing",
+   "target": {
+    "header": {
+     "common": {
+      "height": 48
+     }
+    }
+   },
+   "patch": {
+    "composer": {}
+   },
+   "result": {
+    "header": {
+     "common": {
+      "height": 48
+     }
+    }
+   }
+  },
+  {
+   "name": "a plain value replaces an object",
+   "target": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": {
+        "light": "#111",
+        "dark": "#222"
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": "#333"
+      }
+     }
+    }
+   },
+   "result": {
+    "composer": {
+     "common": {
+      "surface": {
+       "fill": "#333"
+      }
+     }
+    }
+   }
+  }
+ ]
+}

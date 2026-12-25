@@ -7,6 +7,9 @@ use axum::Extension;
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
 use webagent_engine::due;
 
+/// The refusal when the assigned Designer could use a tool beyond its own.
+const TOOLS_BEYOND: &str = "Designer unavailable: it has tools beyond its own";
+
 /// What the page refuses to start a Designer session for.
 pub(crate) const NOT_HERE: &str = "This agent is used from the Chat designer";
 
@@ -29,12 +32,28 @@ pub(crate) async fn create(
     Extension(identity): Extension<Value>,
     Json(body): Json<DesignerSessionBody>,
 ) -> Api {
-    let designer = webagent_configuration::designer::assigned().ok_or_else(absent)?;
+    create_for(
+        &app,
+        &identity,
+        webagent_configuration::designer::assigned(),
+        &body,
+    )
+    .await
+}
+
+/// `create` with the assigned Designer passed in (the setting is one process-wide file, so tests pass it here).
+async fn create_for(
+    app: &App,
+    identity: &Value,
+    designer: Option<String>,
+    body: &DesignerSessionBody,
+) -> Api {
+    let designer = designer.ok_or_else(absent)?;
     if identity["_role"] == "guest" {
         return Err(absent());
     }
     // As for Broker Steward runs: a Designer that can use any tool beyond its own starts nothing.
-    let beyond = tools_beyond(&app, &designer).await?;
+    let beyond = tools_beyond(app, &designer).await?;
     if !beyond.is_empty() {
         tracing::warn!(
             count = beyond.len(),
@@ -42,14 +61,50 @@ pub(crate) async fn create(
         );
         return Err(ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Designer unavailable: it has tools beyond its own".into(),
+            TOOLS_BEYOND.into(),
         ));
     }
-    create_with(&app, &identity, &designer, &body).await
+    create_with(app, identity, &designer, body).await
+}
+
+/// How long a new unused hidden session is spared when the next one is made: its first message may still be being
+/// admitted (a click on another element, or a second tab, meanwhile).
+const SPARE_SECONDS: i64 = 120;
+
+/// How long the page keeps an element locked while the Designer works; a later answer still arrives.
+const UNLOCK_SECONDS: u64 = 15;
+
+/// `GET /designer`: whether the Chat designer's Ask tab is offered to this caller, and for how long it locks an
+/// element. Nothing about the Designer agent itself (which one, its tools) is shown.
+pub(crate) async fn status(Extension(identity): Extension<Value>) -> Api {
+    Ok(Json(status_for(
+        &identity,
+        webagent_configuration::designer::assigned().is_some(),
+    )))
+}
+
+fn status_for(identity: &Value, assigned: bool) -> Value {
+    json!({"available": assigned && identity["_role"] != "guest", "unlock_seconds": UNLOCK_SECONDS})
 }
 
 fn absent() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Designer unavailable".into())
+}
+
+/// A strictly increasing millisecond stamp for each session made, so sessions made in the same millisecond still
+/// have a certain order (the API is one process; after a restart the clock is past the last stamp).
+fn next_order() -> i64 {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let previous = LAST
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |last| {
+            Some(now.max(last + 1))
+        })
+        .unwrap_or_default();
+    now.max(previous + 1)
 }
 
 /// `create` once the setting and the Designer's tools are known good.
@@ -98,9 +153,7 @@ async fn create_with(
     )
     .await?;
     let now = crate::now() as i64;
-    // At most one hidden session without a message: the unused one goes, so the number of sessions is bounded by
-    // the message limits. Expired ones go too, so the deadline below is the true next one.
-    app.store.erase_unused_hidden_sessions().await?;
+    // Expired ones go first, so the deadline below is the true next one.
     let next = app.store.expire_hidden_sessions(now).await?;
     let deadline = |next: Option<i64>| {
         let mine = now + webagent_store_host::session::HIDDEN_SESSION_SECONDS;
@@ -123,6 +176,7 @@ async fn create_with(
             value["designer_element"] = json!(element);
             // Private whatever the agent's own setting: its operators, the administrator included, cannot read it.
             value["conversation_privacy"] = json!("private");
+            value[webagent_store_host::session::DESIGNER_ORDER] = json!(next_order());
         }
     }
     let sid = prepared.result["id"]
@@ -133,6 +187,11 @@ async fn create_with(
         .atomic_docs_event(prepared.docs, &sid, "session_created", &prepared.result)
         .await?;
     super::chat_sessions::finish_session_creation(&app.store, &prepared.result).await?;
+    // Unused ones beyond the newest few go, so the number of sessions is bounded by the message limits. The one
+    // just made is always kept, whatever the clock says.
+    app.store
+        .erase_unused_hidden_sessions(now - SPARE_SECONDS, &sid)
+        .await?;
     due::set(
         &app.store.app_pool,
         &user,
@@ -168,7 +227,7 @@ fn check_proposal(base: &Value, saved: &Value, args: &ProposeArgs) -> Result<Vec
         .filter(|patch| !patch.is_empty())
         .ok_or("patch must be a non-empty object")?;
     let mut merged = saved.as_object().cloned().unwrap_or_default();
-    webagent_chat::agent_config::merge_patch(&mut merged, patch);
+    webagent_chat::agent_config::merge_design_patch(&mut merged, patch);
     let merged = Value::Object(merged);
     webagent_chat::agent_config::validate(
         webagent_chat::agent_config::WEB_DOCUMENT,
@@ -228,13 +287,21 @@ fn read_element(base: &Value, saved: &Value, element: &str) -> Value {
 const ALSO_ALLOWED: [&str; 3] = ["list_skills", "load_skill", "generate_image"];
 
 /// The tools the Designer agent can use (read as its owner, from its Abilities page) beyond [`TOOLS`] and
-/// [`ALSO_ALLOWED`]; a tool without a readable permission counts as usable.
+/// [`ALSO_ALLOWED`]; a tool without a readable permission counts as usable, a runtime control is no tool.
 async fn tools_beyond(app: &App, designer: &str) -> std::result::Result<Vec<String>, ApiError> {
-    let owner = admin_agent_view(app, designer).await?;
-    let caller = owner.store.current_user_id().to_owned();
+    // Read as the Designer's owner, whoever is asking: a member does not manage that agent, and the listing is used
+    // only for this check, never returned to the caller.
+    let view = admin_agent_view(app, designer).await?;
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+            .bind(designer)
+            .fetch_optional(&app.store.app_pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+    let owner = owner.ok_or_else(absent)?;
     let listing = crate::api::ability_admin::read(
-        State(owner),
-        Extension(json!({"_user_id": caller})),
+        State(view),
+        Extension(json!({"_user_id": owner})),
         Path(designer.to_owned()),
     )
     .await?;
@@ -248,6 +315,8 @@ fn beyond_allowed(abilities: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|ability| ability["tools"].as_array())
         .flatten()
+        // A runtime control (publish_main_message) is the run loop's own locked reply, not a tool to turn off.
+        .filter(|tool| tool["runtime_control"] != true)
         .filter(|tool| tool["effective"]["permission"] != "off")
         .filter_map(|tool| tool["name"].as_str())
         .filter(|name| !TOOLS.contains(name) && !ALSO_ALLOWED.contains(name))
@@ -310,6 +379,26 @@ pub(crate) fn listed(assigned: Option<&str>, agent: &str, can_manage: bool) -> b
     can_manage || assigned != Some(agent)
 }
 
+/// Checks the Designer's tools again at each message to a hidden session, as at its creation: a tool turned on for
+/// the Designer afterwards stops it there too. Other sessions are not read.
+pub(crate) async fn admit_tools(
+    app: &App,
+    agent: &str,
+    session: &Value,
+) -> std::result::Result<(), ApiError> {
+    if session["designer_hidden"] != true {
+        return Ok(());
+    }
+    if !tools_beyond(app, agent).await?.is_empty() {
+        tracing::warn!("Designer agent has tools beyond its own; message refused");
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            TOOLS_BEYOND.into(),
+        ));
+    }
+    Ok(())
+}
+
 fn admit_with(
     designer: Option<&str>,
     agent: &str,
@@ -337,6 +426,38 @@ pub(crate) async fn projection(app: &App, sid: &str, session: &Value) -> Value {
         return Value::Null;
     }
     proposal
+}
+
+/// A saved proposal as the page reads it from the snapshot's `designer_proposal`
+/// (`designer-answers.json` holds its keys for the page's test).
+#[allow(clippy::too_many_arguments)]
+fn proposal_record(
+    proposal_id: &str,
+    rid: &str,
+    element: &Value,
+    user: &str,
+    target: &str,
+    sid: &str,
+    patch: &Value,
+    summary: &str,
+    chips: &Value,
+    removes: &Value,
+    now: i64,
+) -> Value {
+    json!({
+        "proposal_id": proposal_id,
+        "request_id": rid,
+        "element": element,
+        "actor_id": user,
+        "target_agent": target,
+        "session_id": sid,
+        "patch": patch,
+        "summary": summary,
+        "chips": chips,
+        "removes": removes,
+        "created_at": now,
+        "expires_at": now + PROPOSAL_SECONDS,
+    })
 }
 
 /// The Designer's tools, run only inside a hidden session (docs/designer-agent.md "Tools").
@@ -463,20 +584,19 @@ pub(crate) async fn execute(
             let id = proposal_key(sid);
             let mut state = app.store.module_state(&id).await?;
             let revision = state["revision"].as_u64().unwrap_or(0);
-            state["state"] = json!({
-                "proposal_id": digest(&json!([sid, rid, pending_id])),
-                "request_id": rid,
-                "element": session["designer_element"],
-                "actor_id": user,
-                "target_agent": target,
-                "session_id": sid,
-                "patch": args.patch,
-                "summary": summary,
-                "chips": args.chips,
-                "removes": removes,
-                "created_at": now,
-                "expires_at": now + PROPOSAL_SECONDS,
-            });
+            state["state"] = proposal_record(
+                &digest(&json!([sid, rid, pending_id])),
+                rid,
+                &session["designer_element"],
+                &user,
+                target,
+                sid,
+                &args.patch,
+                summary,
+                &json!(args.chips),
+                &json!(removes),
+                now,
+            );
             app.store.module_cas(&id, revision, &state).await?;
             Ok(
                 json!({"status": "success", "output": {"proposed": true, "removes": removes, "delivery": "the person's open Chat designer, unsaved draft"}}),
@@ -535,6 +655,99 @@ async fn add_picture(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The example answers the page's test serves (`crates/modules/chat/src/designer-answers.json`).
+    fn answers() -> Value {
+        serde_json::from_str(include_str!("../../src/designer-answers.json")).unwrap()
+    }
+
+    fn keys(value: &Value) -> Vec<String> {
+        let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    #[tokio::test]
+    async fn the_examples_are_what_the_routes_answer() {
+        let examples = answers();
+        let refusal = |name: &str| &examples["refusals"][name];
+        assert_eq!(
+            status_for(&json!({"_role": "member"}), true),
+            examples["status"]
+        );
+        let ApiError(status, message) = absent();
+        assert_eq!(
+            (status.as_u16(), message.as_str()),
+            (404, refusal("unassigned")["message"].as_str().unwrap())
+        );
+        assert_eq!(refusal("tools_beyond")["status"], 503);
+        assert_eq!(TOOLS_BEYOND, refusal("tools_beyond")["message"]);
+        let record = proposal_record(
+            "p",
+            "r",
+            &json!("e"),
+            "u",
+            "t",
+            "s",
+            &json!({}),
+            "x",
+            &json!([]),
+            &json!([]),
+            0,
+        );
+        assert_eq!(
+            keys(&record),
+            keys(&examples["proposal"]),
+            "the proposal the page reads"
+        );
+
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let me = json!({"_user_id": app.store.current_user_id()});
+        let made = create_with(&app, &me, "shared_default", &body("shared_default"))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(
+            keys(&made),
+            keys(&examples["session_made"]),
+            "the made session"
+        );
+        let sid = made["id"].as_str().unwrap().to_owned();
+        let stored = app.store.get(&key("session", &sid)).await.unwrap().unwrap();
+        assert!(
+            projection(&app, &sid, &stored).await.is_null(),
+            "no proposal yet: the snapshot has no key"
+        );
+        let gone = crate::api::chat::send_message(
+            app.clone(),
+            crate::uuid(),
+            json!({"text": "hi", "client_message_id": crate::uuid()}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(gone.0.as_u16(), refusal("session_gone")["status"]);
+        assert_eq!(gone.1, refusal("session_gone")["message"]);
+    }
+
+    #[test]
+    fn the_page_is_told_only_whether_the_ask_tab_is_offered() {
+        let member = json!({"_role": "member"});
+        let guest = json!({"_role": "guest"});
+        assert_eq!(
+            status_for(&member, true),
+            json!({"available": true, "unlock_seconds": 15})
+        );
+        assert_eq!(
+            status_for(&member, false)["available"],
+            false,
+            "no Designer chosen: no Ask tab"
+        );
+        assert_eq!(
+            status_for(&guest, true)["available"],
+            false,
+            "guests never get it"
+        );
+    }
 
     fn propose(patch: Value) -> ProposeArgs {
         ProposeArgs {
@@ -768,22 +981,45 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert!(!found.to_string().contains(&sid), "{found}");
-        // That message makes it used, so the next ones leave it in place.
-        // A used one stays; an unused one is replaced by the next.
-        let _second = create_with(&app, &me, "shared_default", &body("shared_default"))
-            .await
-            .unwrap()
-            .0;
-        let third = create_with(&app, &me, "shared_default", &body("shared_default"))
-            .await
-            .unwrap()
-            .0;
-        let mut expected = vec![sid.clone(), third["id"].as_str().unwrap().to_owned()];
-        expected.sort();
-        let mut ids = hidden_ids(&app).await;
-        ids.sort();
-        assert_eq!(ids, expected, "the unused second one went");
-        let second = third;
+        // That message makes it used, so the next ones leave it in place. Unused ones made in the last
+        // SPARE_SECONDS are spared (a first message may still be on its way to each), up to SPARED_UNUSED.
+        let request = body("shared_default");
+        let make = || create_with(&app, &me, "shared_default", &request);
+        let id = |made: &Value| made["id"].as_str().unwrap().to_owned();
+        let sorted = |mut ids: Vec<String>| {
+            ids.sort();
+            ids
+        };
+        let mut recent = Vec::new();
+        // The one just made is kept beside the cap of others, so the cap plus one exist; one more makes the oldest go.
+        for _ in 0..webagent_store_host::session::SPARED_UNUSED + 2 {
+            recent.push(id(&make().await.unwrap().0));
+        }
+        let mut expected = vec![sid.clone()];
+        expected.extend(recent[1..].iter().cloned());
+        assert_eq!(
+            sorted(hidden_ids(&app).await),
+            sorted(expected),
+            "the oldest recent one goes once SPARED_UNUSED newer ones exist"
+        );
+        // A message to a spared session is still accepted (the Designer must have only its own tools, as at create).
+        only_own_tools(&app).await;
+        let sent = crate::api::chat::send_message(
+            app.clone(),
+            recent[1].clone(),
+            json!({"text": "darker", "client_message_id": crate::uuid()}),
+        )
+        .await;
+        assert!(sent.is_ok(), "{:?}", sent.err().map(|e| e.1));
+        assert_eq!(
+            app.store
+                .erase_unused_hidden_sessions(i64::MAX, "")
+                .await
+                .unwrap(),
+            webagent_store_host::session::SPARED_UNUSED,
+            "with no age left every unused one goes; the one with a message stays"
+        );
+        let second = make().await.unwrap().0;
         // A stale writer cannot turn it into an ordinary chat.
         let sid = second["id"].as_str().unwrap();
         let mut stale = app.store.get(&key("session", sid)).await.unwrap().unwrap();
@@ -796,6 +1032,60 @@ pub(crate) mod tests {
         assert_eq!(kept["designer_hidden"], true);
         assert_eq!(kept["designer_target"], "shared_default");
         assert_eq!(kept["conversation_privacy"], "private");
+    }
+
+    #[tokio::test]
+    async fn sessions_made_in_one_second_go_oldest_first_and_the_new_one_stays() {
+        use webagent_store_host::session::{DESIGNER_ORDER, SPARED_UNUSED};
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let me = json!({"_user_id": app.store.current_user_id()});
+        let request = body("shared_default");
+        let mut ids = Vec::new();
+        for _ in 0..=SPARED_UNUSED {
+            let made = create_with(&app, &me, "shared_default", &request)
+                .await
+                .unwrap()
+                .0;
+            ids.push(made["id"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(hidden_ids(&app).await.len(), SPARED_UNUSED + 1);
+        // All in one second. The record without the field (oldest by order) has a middle id, and the others are
+        // ranked against their id order, so neither the id order nor the order the facts come in can pass for it.
+        ids.sort();
+        let oldest = ids[2].clone();
+        let second = crate::now() as i64;
+        for (rank, sid) in ids.iter().rev().enumerate() {
+            let mut record = app.store.get(&key("session", sid)).await.unwrap().unwrap();
+            record["created_at"] = json!(second);
+            if *sid == oldest {
+                record.as_object_mut().unwrap().remove(DESIGNER_ORDER);
+            } else {
+                record[DESIGNER_ORDER] = json!(second * 1000 + rank as i64 + 1);
+            }
+            app.store.put(&key("session", sid), &record).await.unwrap();
+        }
+        let erase = |keep: String| {
+            let app = app.clone();
+            async move {
+                app.store
+                    .erase_unused_hidden_sessions(second - 10, &keep)
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(
+            erase(oldest.clone()).await,
+            0,
+            "the one just made stays even when it sorts oldest"
+        );
+        assert_eq!(erase(String::new()).await, 1);
+        let mut left = hidden_ids(&app).await;
+        left.sort();
+        let kept: Vec<String> = ids.iter().filter(|sid| **sid != oldest).cloned().collect();
+        assert_eq!(
+            left, kept,
+            "the oldest by order went, not one an id order would pick"
+        );
     }
 
     #[tokio::test]
@@ -1062,6 +1352,174 @@ pub(crate) mod tests {
     }
 
     /// The real Abilities page handler, read as the Designer's owner: an agent with other tools on is caught.
+    /// Through the real create route (the tool check included), as a Free member: a Designer with only its own
+    /// tools on makes a session, and the same Designer with one more tool on refuses with 503.
+    #[tokio::test]
+    async fn a_member_gets_a_session_only_while_the_designer_has_only_its_own_tools() {
+        use webagent_access_host_storage::AccessPolicyStore;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let (other, identity, mine) = member_with_agent(&app, "designerroute").await;
+        let only_own = |extra: Option<&str>| {
+            let mut tools = json!({"*": "off"});
+            for name in TOOLS
+                .iter()
+                .chain(ALSO_ALLOWED.iter())
+                .copied()
+                .chain(extra)
+            {
+                tools[name] = json!("auto");
+            }
+            tools
+        };
+        let set = |tools: Value| {
+            let app = app.clone();
+            async move {
+                let revision = app
+                    .store
+                    .agent_tool_permissions("shared_default")
+                    .await
+                    .unwrap()["revision"]
+                    .as_u64()
+                    .unwrap_or(0);
+                app.store
+                    .set_agent_permissions("shared_default", revision, json!({}), tools)
+                    .await
+                    .unwrap();
+            }
+        };
+        set(only_own(None)).await;
+        assert_eq!(
+            tools_beyond(&other, "shared_default").await.unwrap(),
+            Vec::<String>::new()
+        );
+        let made = create_for(
+            &other,
+            &identity,
+            Some("shared_default".into()),
+            &body(&mine),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(made["agent_id"], "shared_default", "{made}");
+        set(only_own(Some("file_read"))).await;
+        let refused = create_for(
+            &other,
+            &identity,
+            Some("shared_default".into()),
+            &body(&mine),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            (refused.0, refused.1.as_str()),
+            (StatusCode::SERVICE_UNAVAILABLE, TOOLS_BEYOND)
+        );
+        // The session made before the tool was turned on takes no message now either.
+        let sid = made["id"].as_str().unwrap().to_owned();
+        let message = || json!({"text": "warmer", "client_message_id": crate::uuid()});
+        let refused = crate::api::chat::send_message(other.clone(), sid.clone(), message())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (refused.0, refused.1.as_str()),
+            (StatusCode::SERVICE_UNAVAILABLE, TOOLS_BEYOND)
+        );
+        set(only_own(None)).await;
+        let sent = crate::api::chat::send_message(other.clone(), sid, message()).await;
+        assert!(sent.is_ok(), "{:?}", sent.err().map(|e| e.1));
+        let unassigned = create_for(&other, &identity, None, &body(&mine))
+            .await
+            .unwrap_err();
+        assert_eq!(unassigned.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_tool_the_owner_turns_off_after_a_level_grant_reaches_no_member_run() {
+        use webagent_access_host_storage::AccessPolicyStore;
+        use webagent_accounts_host::AccountsStore;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let user = app
+            .store
+            .create_user_account("levelorder", "x".repeat(24).as_str())
+            .await
+            .unwrap();
+        let id = user["user_id"].as_str().unwrap();
+        app.store
+            .update_account_access(id, 1, crate::access::AccountStatus::Active, "free")
+            .await
+            .unwrap();
+        app.store
+            .set_agent_membership(id, "shared_default", crate::access::Relationship::Member, 0)
+            .await
+            .unwrap();
+        // A tool this member's level really grants: the first from the agent's listing that is not off for them.
+        let listing = crate::api::ability_admin::read(
+            State(admin_agent_view(&app, "shared_default").await.unwrap()),
+            Extension(json!({"_user_id": app.store.current_user_id()})),
+            Path("shared_default".to_owned()),
+        )
+        .await
+        .unwrap();
+        let decide = |tool: String, ability: String| {
+            let app = app.clone();
+            let id = id.to_owned();
+            async move {
+                app.store
+                    .live_access(&id, "shared_default")
+                    .await
+                    .unwrap()
+                    .tool_decision_for_abilities(&tool, &[ability], true, true)
+            }
+        };
+        let mut granted = None;
+        for ability in listing.0["abilities"].as_array().unwrap() {
+            for tool in ability["tools"].as_array().into_iter().flatten() {
+                let (Some(name), Some(owner)) = (tool["name"].as_str(), ability["id"].as_str())
+                else {
+                    continue;
+                };
+                if granted.is_none()
+                    && decide(name.into(), owner.into()).await.permission
+                        != crate::access::Permission::Off
+                {
+                    granted = Some((name.to_owned(), owner.to_owned()));
+                }
+            }
+        }
+        let (tool, ability) = granted.expect("the member level grants some tool");
+        // The levels grant it explicitly too; then the owner turns it off for the agent.
+        crate::runtime_tests::set_tool_permission(&app, &tool, crate::access::Permission::Auto)
+            .await;
+        assert_ne!(
+            decide(tool.clone(), ability.clone()).await.permission,
+            crate::access::Permission::Off
+        );
+        let revision = app
+            .store
+            .agent_tool_permissions("shared_default")
+            .await
+            .unwrap()["revision"]
+            .as_u64()
+            .unwrap_or(0);
+        app.store
+            .set_agent_permissions(
+                "shared_default",
+                revision,
+                json!({}),
+                Value::Object([(tool.clone(), json!("off"))].into_iter().collect()),
+            )
+            .await
+            .unwrap();
+        let after = decide(tool.clone(), ability).await;
+        assert_eq!(
+            after.permission,
+            crate::access::Permission::Off,
+            "{:?}",
+            after.reason
+        );
+    }
+
     #[tokio::test]
     async fn tools_beyond_reads_the_real_listing() {
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -1071,6 +1529,26 @@ pub(crate) mod tests {
             "the default agent has many other tools on"
         );
         assert!(beyond.iter().all(|name| !TOOLS.contains(&name.as_str())));
+    }
+
+    /// Leaves the default agent only the Designer's own tools, so its hidden sessions take messages.
+    async fn only_own_tools(app: &App) {
+        use webagent_access_host_storage::AccessPolicyStore;
+        let mut tools = json!({"*": "off"});
+        for name in TOOLS.iter().chain(ALSO_ALLOWED.iter()) {
+            tools[*name] = json!("auto");
+        }
+        let revision = app
+            .store
+            .agent_tool_permissions("shared_default")
+            .await
+            .unwrap()["revision"]
+            .as_u64()
+            .unwrap_or(0);
+        app.store
+            .set_agent_permissions("shared_default", revision, json!({}), tools)
+            .await
+            .unwrap();
     }
 
     /// A member with an agent of their own, and their identity.
@@ -1127,6 +1605,15 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert_eq!(refused.0, StatusCode::FORBIDDEN, "{}", refused.1);
+        let example = &answers()["refusals"]["over_limit"];
+        assert_eq!(example["status"], 403);
+        assert!(
+            refused
+                .1
+                .starts_with(example["message_starts"].as_str().unwrap()),
+            "{}",
+            refused.1
+        );
         assert!(hidden_ids(&other).await.is_empty(), "no session was made");
     }
 

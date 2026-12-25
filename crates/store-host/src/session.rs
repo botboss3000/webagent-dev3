@@ -148,6 +148,14 @@ impl webagent_chat::RecordCodec for crate::Store {
 /// How long a hidden Chat designer session is kept after creation (docs/designer-agent.md).
 pub const HIDDEN_SESSION_SECONDS: i64 = 86_400;
 
+/// How many recent unused hidden sessions `erase_unused_hidden_sessions` spares at most besides the one just made,
+/// so one more than this can exist.
+pub const SPARED_UNUSED: usize = 5;
+
+/// The hidden session field that orders sessions made in the same second: milliseconds, strictly increasing for
+/// each one made (see the Designer's `next_order`). A record without it counts as made at the start of its second.
+pub const DESIGNER_ORDER: &str = "designer_order";
+
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
 #[allow(async_fn_in_trait)]
@@ -172,8 +180,10 @@ pub trait ChatSessionStoreExt {
     /// Permanently erase this account's hidden Chat designer sessions created at least 24 hours
     /// before `now`; returns when the next one is due, or `None` when none is left.
     async fn expire_hidden_sessions(&self, now: i64) -> Result<Option<i64>>;
-    /// Permanently erase this account's hidden Chat designer sessions that have no message yet.
-    async fn erase_unused_hidden_sessions(&self) -> Result<usize>;
+    /// Permanently erase this account's hidden Chat designer sessions that have no message yet, except `keep` (the
+    /// one just made) and up to [`SPARED_UNUSED`] of the newest others made after `spare_after` (a first message
+    /// may still be being admitted to each). Newest goes by [`DESIGNER_ORDER`], then id, so the choice is certain.
+    async fn erase_unused_hidden_sessions(&self, spare_after: i64, keep: &str) -> Result<usize>;
     async fn purge_deleted_session(&self, sid: &str) -> Result<bool>;
     async fn session_statistics_page(
         &self,
@@ -524,29 +534,47 @@ impl ChatSessionStoreExt for Store {
         Ok(children)
     }
 
-    async fn erase_unused_hidden_sessions(&self) -> Result<usize> {
+    async fn erase_unused_hidden_sessions(&self, spare_after: i64, keep: &str) -> Result<usize> {
         use webagent_storage::revisions as rev;
         let Some(facts) = self.session_facts().await else {
             return Ok(0);
         };
-        let mut erased = 0;
-        for session in facts
-            .into_iter()
-            .filter(|s| s.has(rev::FLAG_HIDDEN) && s.status.as_deref() != Some("deleted"))
-        {
+        let mut unused = Vec::new();
+        for session in facts.into_iter().filter(|s| {
+            s.has(rev::FLAG_HIDDEN) && s.status.as_deref() != Some("deleted") && s.id != keep
+        }) {
             let used: Option<i64> =
                 sqlx::query_scalar("SELECT 1 FROM chat WHERE session_id=? LIMIT 1")
                     .bind(&session.id)
                     .fetch_optional(&self.pool)
                     .await?;
             if used.is_none() {
-                if erased == 0 {
-                    self.record_missing_owners().await?;
-                }
-                self.delete_agent_session(&session.id).await?;
-                self.purge_deleted_session(&session.id).await?;
-                erased += 1;
+                // Seconds alone tie for sessions made together, and the facts come in id order (random).
+                let order = self
+                    .get(&format!("session:{}", session.id))
+                    .await?
+                    .and_then(|record| record[DESIGNER_ORDER].as_i64())
+                    .unwrap_or(session.created_at.saturating_mul(1000));
+                unused.push((order, session));
             }
+        }
+        // Newest first; recent ones are spared up to the cap, so unused sessions cannot pile up. A message to one
+        // erased past the cap gets 404, and the page starts a new session keeping the typed text.
+        unused.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| y.id.cmp(&x.id)));
+        let spared = unused
+            .iter()
+            .take(SPARED_UNUSED)
+            .take_while(|(_, s)| s.created_at > spare_after)
+            .count();
+        unused.drain(..spared);
+        let mut erased = 0;
+        for (_, session) in unused {
+            if erased == 0 {
+                self.record_missing_owners().await?;
+            }
+            self.delete_agent_session(&session.id).await?;
+            self.purge_deleted_session(&session.id).await?;
+            erased += 1;
         }
         Ok(erased)
     }

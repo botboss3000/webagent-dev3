@@ -412,7 +412,9 @@ impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
             let key = format!("session:{sid}");
             let session = webagent_host_core::StoreCore::get_shared(store, &key)
                 .await?
-                .ok_or_else(|| anyhow!("Session not found"))?;
+                // An erased session answers as an archived one does (404 "Session not found"), so a page
+                // holding its id starts a new one (the Designer's Ask tab after its 24-hour erase).
+                .ok_or(webagent_store_host::session::ArchivedSession)?;
             if session["status"] != "active" {
                 return Err(webagent_store_host::session::ArchivedSession.into());
             }

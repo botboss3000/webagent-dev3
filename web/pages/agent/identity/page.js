@@ -268,7 +268,9 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   renderVoiceOutput(stage, agent, persist);
   void renderWelcome(stage, request, {agentId, canManage: agent.can_manage});
   renderAppearance(stage, request, {agentId, canManage: agent.can_manage});
-  renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage, levels: agent.capability_levels, identity: () => agent});
+  // Whether the app has a Designer agent for the Ask tab; no answer means no tab.
+  const designer = agent.can_manage ? request('/designer').catch(() => null) : null;
+  renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage, levels: agent.capability_levels, identity: () => agent, designer});
 
   await renderLifecycle(stage, request, {agentId});
   register.present();

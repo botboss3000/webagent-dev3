@@ -83,6 +83,51 @@ pub fn deep_merge(base: &Value, overlay: &Value) -> Value {
     Value::Object(merged)
 }
 
+/// Which kind of colour value a settings object is: "paint nothing", a light/dark pair, or neither.
+fn colour_kind(value: &Value) -> Option<&'static str> {
+    let object = value.as_object()?;
+    if object.get("$none") == Some(&Value::Bool(true)) {
+        Some("none")
+    } else if object.contains_key("light") || object.contains_key("dark") {
+        Some("pair")
+    } else {
+        None
+    }
+}
+
+/// [`merge_patch`] as the Chat designer lays a Designer proposal over a look (the page's `mergePatch` in
+/// `designer-ask.js` follows the same rule): a colour value that changes between "paint nothing" and a light/dark
+/// pair is replaced whole, because mixing both is a value Save refuses; everything else merges as usual, so
+/// changing one colour of a pair keeps the other. Save's own merge is not this one.
+pub fn merge_design_patch(target: &mut Map<String, Value>, patch: &Map<String, Value>) {
+    for (key, value) in patch {
+        match value {
+            Value::Null => {
+                target.remove(key);
+            }
+            Value::Object(inner) => {
+                let mut child = match target.remove(key) {
+                    Some(old) => match (colour_kind(&old), colour_kind(value)) {
+                        (Some(from), Some(to)) if from != to => Map::new(),
+                        _ => match old {
+                            Value::Object(child) => child,
+                            _ => Map::new(),
+                        },
+                    },
+                    None => Map::new(),
+                };
+                merge_design_patch(&mut child, inner);
+                if !child.is_empty() {
+                    target.insert(key.clone(), Value::Object(child));
+                }
+            }
+            _ => {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
 /// RFC 7386 merge patch: `null` removes a key so it falls back to base; objects left empty are pruned.
 pub fn merge_patch(target: &mut Map<String, Value>, patch: &Map<String, Value>) {
     for (key, value) in patch {
@@ -390,4 +435,90 @@ pub async fn save<C: RecordCodec>(
     .await?;
     tx.commit().await?;
     Ok(record)
+}
+
+#[cfg(test)]
+mod design_patch_tests {
+    use super::*;
+
+    /// The merge cases the page's test reads too (`designer-ask.test.mjs`), so what the Designer validated is what
+    /// the page shows.
+    #[test]
+    fn design_patches_merge_as_the_page_merges_them() {
+        let cases: Value = serde_json::from_str(include_str!("merge-patch.cases.json")).unwrap();
+        for case in cases["cases"].as_array().unwrap() {
+            let mut target = case["target"].as_object().unwrap().clone();
+            merge_design_patch(&mut target, case["patch"].as_object().unwrap());
+            assert_eq!(Value::Object(target), case["result"], "{}", case["name"]);
+        }
+    }
+
+    /// The SHA-256 of each shared file. The page's node test (`designer-ask.test.mjs`) asserts the same
+    /// values on its copies, so a change to one copy alone fails a test on its side; change both copies and both
+    /// lists together.
+    const SHARED_FILES: [(&str, &str, &str); 3] = [
+        (
+            "merge-patch.cases.json",
+            include_str!("merge-patch.cases.json"),
+            "2f1e71b0d3709358f5b207f5c074ed678e6d84d4b68c829a4f907ac6a0d5a29c",
+        ),
+        (
+            "removed-controls.cases.json",
+            include_str!("removed-controls.cases.json"),
+            "d75643e32cf1b1bb6aae53de17b2757fa7377f4b238f9bbd15b195e81a52cae8",
+        ),
+        (
+            "designer-answers.json",
+            include_str!("designer-answers.json"),
+            "575109af073767e4e38f42e987d64c5c9753dab06c953743a5e9ff1a9e54a0a0",
+        ),
+    ];
+
+    #[test]
+    fn the_shared_files_are_the_agreed_versions() {
+        use sha2::{Digest, Sha256};
+        for (name, text, sha) in SHARED_FILES {
+            let digest: String = Sha256::digest(text.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            assert_eq!(
+                digest, sha,
+                "{name} changed: update it beside the page too, then both hash lists"
+            );
+        }
+    }
+
+    /// The page's tests read their own copies beside the page (the UI test mount has no `crates/`, the Rust
+    /// build no `web/`); where the whole checkout is present (the broker's focused crate run) both copies must
+    /// be the same bytes.
+    #[test]
+    fn the_page_reads_the_same_shared_cases() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let page = root.join("web/pages/agent/identity/chat-designer");
+        if !page.is_dir() {
+            eprintln!("skipped: no checkout web/ beside this build");
+            return;
+        }
+        for (name, ours) in [
+            (
+                "merge-patch.cases.json",
+                include_str!("merge-patch.cases.json"),
+            ),
+            (
+                "removed-controls.cases.json",
+                include_str!("removed-controls.cases.json"),
+            ),
+            (
+                "designer-answers.json",
+                include_str!("designer-answers.json"),
+            ),
+        ] {
+            let theirs = std::fs::read_to_string(page.join(name)).unwrap();
+            assert_eq!(
+                theirs, ours,
+                "{name}: the page's copy differs from crates/modules/chat/src/{name}"
+            );
+        }
+    }
 }

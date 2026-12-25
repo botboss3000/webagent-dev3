@@ -8,9 +8,10 @@ use crate::store::StoreRootExt;
 use anyhow::Context;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_configuration::{digest, read};
-const IDS: [&str; 22] = [
+const IDS: [&str; 23] = [
     "app_settings",
     "build_audit",
+    "designer",
     "app_ui",
     "chat",
     "prompts",
@@ -498,6 +499,33 @@ pub(crate) async fn publication(State(app): State<App>) -> Api {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every configuration this route saves is one it can find again by its file, and (where the checkout's
+    /// live-files.json is present) one the broker accepts as a live file: config/system/designer.json was missing from
+    /// both, so the Designer could not be assigned from the app.
+    #[tokio::test]
+    async fn every_saved_configuration_is_a_live_file() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        assert_eq!(
+            id_for_live(&app, "config/system/designer.json"),
+            Some("designer")
+        );
+        validate("designer", &json!({"agent_id": ""})).unwrap();
+        let root = webagent_configuration::paths::checkout();
+        if !root.join("live-files.json").is_file() {
+            eprintln!("skipped: no checkout live-files.json beside this build");
+            return;
+        }
+        let files = config_files().unwrap();
+        for id in IDS {
+            if let Some(path) = live_path(&app, id) {
+                assert!(
+                    files.contains(&path),
+                    "{id}: {path} is not in live-files.json"
+                );
+            }
+        }
+    }
 
     /// STORAGE-SETTINGS-SAVE: the shipped storage settings file passes its administrator
     /// validator unchanged (it was refused as "Unknown storage setting"); an unknown key and an

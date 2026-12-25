@@ -81,7 +81,10 @@ impl SessionNamingStoreExt for Store {
         let Some(mut session) = self.naming_session(tx, sid).await? else {
             return Ok(());
         };
-        if session["auto_naming"]["stage"] != "waiting_turn" || !naming_participation(&session) {
+        if session["auto_naming"]["stage"] != "waiting_turn"
+            || !naming_participation(&session)
+            || session["designer_hidden"] == true
+        {
             return Ok(());
         }
         // A later successful turn can trigger a failed first run's naming, but
@@ -309,10 +312,12 @@ impl SessionNamingStoreExt for Store {
         let Some(mut session) = self.naming_session(tx, sid).await? else {
             return Ok(());
         };
+        // A hidden Chat designer session is never named: nobody sees its title, and naming would cost a model call.
         if !matches!(
             session["auto_naming"]["stage"].as_str(),
             Some("awaiting_message" | "cancelled")
         ) || session["participation"]["active"] == false
+            || session["designer_hidden"] == true
         {
             return Ok(());
         }

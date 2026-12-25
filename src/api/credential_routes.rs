@@ -257,6 +257,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/issues/{id}"),
     // A signed-in page's own script errors; not for widgets or agent browsers.
     // The Chat designer's hidden session for one element (docs/designer-agent.md).
+    none("/api/v3/designer"),
     none("/api/v3/designer/sessions"),
     none("/api/v3/diagnostics/script-errors"),
     none("/api/v3/admin/models/catalog/history"),
@@ -573,6 +574,8 @@ pub(crate) const ROUTES: &[Route] = &[
     // The page where a person allows an outside agent, and what it shows.
     public("/oauth/authorize"),
     public("/api/v3/oauth/consent/preview"),
+    // Continue without an account; the handler asks for the page's own origin.
+    public("/api/v3/oauth/consent/visitor"),
     // Allow: a person's own sign-in only (guests and other credentials refused in the handler).
     none("/api/v3/oauth/consent/approve"),
     public("/robots.txt"),

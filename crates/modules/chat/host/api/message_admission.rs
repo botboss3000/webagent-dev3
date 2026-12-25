@@ -714,6 +714,7 @@ async fn prepare_message_inner_body(
         .unwrap_or("shared_default")
         .to_owned();
     crate::api::designer::admit(&agent_id, &session)?;
+    crate::api::designer::admit_tools(app, &agent_id, &session).await?;
     let access =
         crate::shared_chat::live_access(&app.store, crate::shared_chat::actor(app), id, &agent_id)
             .await
@@ -1130,6 +1131,11 @@ async fn prepare_message_inner_body(
     let mut run = json!({"agent_id":agent_id,"selection_plan":plan,"failover_state":model_selection::FailoverState::default(),"instructions":instructions,"provider_selection":selection.value(),"id":run_id,"session_id":id,"status":"queued","phase":"model","context_hydration_pending":true,"input":input,"calls":[],"call_index":0,"loaded_abilities":[],"ability_catalog_version":app.abilities.version(),
         "turns":0,"attempt":0,"pending":null,"generation":"","uncertain":false,"error":null,"created_at":now(),"updated_at":now()});
     run["requester_user_id"] = json!(crate::shared_chat::actor(app));
+    // A hidden Chat designer run: the page shows only the Designer's proposal, so no status, note or suggestions
+    // call follows its reply (docs/designer-agent.md "Cost").
+    if session["designer_hidden"] == true {
+        run["designer_hidden"] = json!(true);
+    }
     if model_fixed {
         run["chat_model_fixed"] = json!(true);
     }

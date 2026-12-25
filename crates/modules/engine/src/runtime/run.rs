@@ -7364,6 +7364,10 @@ struct TasksLeft {
 
 /// Whether the agent wants a Run status and the publication policy selects it.
 fn closing_enabled(run: &Value, policy: &workflow::Policy) -> Result<bool> {
+    // A hidden Chat designer run has no reader for a status, note or suggestions.
+    if run["designer_hidden"] == true {
+        return Ok(false);
+    }
     let closing: gate_controls::AgentClosing =
         serde_json::from_value(run["closing_settings"].clone()).unwrap_or_default();
     Ok(closing.active()

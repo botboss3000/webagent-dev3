@@ -66,12 +66,17 @@ impl SessionMessagingStoreExt for Store {
         {
             return Ok(facts
                 .iter()
-                .filter(|s| s.status.as_deref() != Some("deleted"))
+                // Hidden Designer sessions never count towards the person's limit (as in live_session_count).
+                .filter(|s| {
+                    s.status.as_deref() != Some("deleted")
+                        && !s.has(webagent_storage::revisions::FLAG_HIDDEN)
+                })
                 .count());
         }
         let mut live = 0;
         for raw in webagent_storage::docs::scan(connection, "session:").await? {
-            if self.decode_document(connection, &raw).await?["status"] != "deleted" {
+            let session = self.decode_document(connection, &raw).await?;
+            if session["status"] != "deleted" && session["designer_hidden"] != true {
                 live += 1;
             }
         }

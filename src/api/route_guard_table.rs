@@ -150,6 +150,7 @@ GET /api/v3/browser/sites
 GET /api/v3/builds/tasks/{task_id}
 GET /api/v3/config/settings
 GET /api/v3/core/webhooks/{id}/setup
+GET /api/v3/designer
 GET /api/v3/diagnostics/ui-trace/config
 GET /api/v3/embed/challenges/{id}
 GET /api/v3/git-hosts/grants

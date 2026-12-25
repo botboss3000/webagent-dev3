@@ -1,0 +1,46 @@
+{
+ "_about": "Example answers of the Designer routes, shared by the server (designer.rs test the_examples_are_what_the_routes_answer) and the page (designer-ask.browser.test.mjs fixture), so the page is tested against what the server really says.",
+ "status": {
+  "available": true,
+  "unlock_seconds": 15
+ },
+ "session_made": {
+  "id": "d1",
+  "agent_id": "designer",
+  "target_agent": "one",
+  "element": "bubble.user"
+ },
+ "refusals": {
+  "unassigned": {
+   "status": 404,
+   "message": "Designer unavailable"
+  },
+  "tools_beyond": {
+   "status": 503,
+   "message": "Designer unavailable: it has tools beyond its own"
+  },
+  "over_limit": {
+   "status": 403,
+   "message_starts": "Message limit reached: "
+  },
+  "session_gone": {
+   "status": 404,
+   "message": "Session not found"
+  }
+ },
+ "proposal": {
+  "proposal_id": "p1",
+  "request_id": "r1",
+  "element": "bubble.user",
+  "actor_id": "me",
+  "target_agent": "one",
+  "session_id": "d1",
+  "patch": {},
+  "summary": "Done.",
+  "chips": [],
+  "removes": [],
+  "created_at": 0,
+  "expires_at": 300
+ },
+ "snapshot_without_proposal_has_no_key": true
+}

@@ -32,6 +32,8 @@ import {ART_FIELDS, COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice,
   clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
   placeControl, removeControl, shiftControl, writeLayout, zoneSettingPath} from './designer-model.js';
 import {createContentBoard} from './content-board.js';
+import {createAsk} from './designer-ask.js';
+import {csrf} from '../../../../shell/api.js';
 import {dropArrangement, lookOnly, pickStyle, whoHas, withArrange, withWidgetLayout} from './arrangement.js';
 import {LAYOUT_SAVED} from '../widget-layout.js';
 
@@ -82,7 +84,7 @@ const describe = value => {
   return String(value);
 };
 
-export function renderChatDesigner(stage, request, {agentId, canManage, levels = null, identity = () => null}) {
+export function renderChatDesigner(stage, request, {agentId, canManage, levels = null, identity = () => null, designer = null}) {
   const {body} = createSubpage(stage, {id: 'chat-designer', title: 'Chat designer'});
   body.dataset.chatDesigner = agentId;
   body.append(node('p', 'ac-hint', 'Click any part of the sample chat to change how it looks. The Theme sets the look every part '
@@ -185,6 +187,62 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       }
     },
   });
+  // The Ask tab: requests to the app's Designer agent, laid over this draft (designer-ask.js).
+  const ask = createAsk({request, agentId, parts: PARTS,
+    draft: () => draft,
+    setDraft(next) { draft = next; memory.clear(); changed(); },
+    files(overlay) {
+      const resolved = draftEffective(web.inherited, overlay, web.effective);
+      return Object.fromEntries(PROFILES.map(profile => [profile, draftFiles(savedFiles?.[profile] || {}, resolved, overlay, profile)]));
+    },
+    titled,
+    controlName: id => CONTROL_TITLES[id] || titleOf(id),
+    onLock() { markBusy(); popover.refresh(); },
+    onChange() { popover.refresh(); },
+    alive: () => body.isConnected,
+    csrf,
+    unlockSeconds: () => askInfo?.unlock_seconds,
+    about: (part, sub) => askAbout(part, sub),
+  });
+  // The app's Designer (GET /designer): {available, unlock_seconds}. Without one there is no Ask tab.
+  let askInfo = null;
+  Promise.resolve(designer).then(info => { askInfo = info?.available ? info : null; if (askInfo) popover.refresh(); }, () => {});
+  // What the Designer is told about the clicked element, from the draft on screen (design decision 13).
+  const leaves = (tree, keep, path = [], out = {}) => {
+    for (const [key, value] of Object.entries(tree && typeof tree === 'object' && !Array.isArray(tree) ? tree : {})) {
+      const here = [...path, key];
+      if (value && typeof value === 'object' && !Array.isArray(value)) leaves(value, keep, here, out);
+      else if (keep.test(here.join('.')) && Object.keys(out).length < 30) out[here.join('.')] = value;
+    }
+    return out;
+  };
+  function askAbout(part, sub) {
+    const look = effective?.components || {};
+    const options = partOptions(part, web.inherited, sub, extras()).flatMap(group => group.options)
+      .filter(option => option.spec?.kind !== 'slots' || LAYOUT_PARTS.has(part))
+      .map(option => {
+        const value = layer => getAt(look[option.component]?.[layer] || {}, option.path);
+        const now = {common: value('common')};
+        for (const layer of PROFILES) if (JSON.stringify(value(layer)) !== JSON.stringify(now.common)) now[layer] = value(layer);
+        return {id: option.id, allowed: option.spec, now};
+      });
+    return {
+      element: PARTS[part]?.take?.[0]?.[0] || part,
+      title: PARTS[part]?.title || part,
+      button: sub ? CONTROL_TITLES[sub] || titleOf(sub) : '',
+      options,
+      theme: leaves(look.theme?.common, /colou?r|font|border|radius|corner|accent/),
+      container: part === 'frame' ? {} : leaves(look.frame?.common, /fill|colou?r|padding|gap|spacing|margin/),
+      others: Object.entries(PARTS).filter(([id]) => id !== part).map(([, item]) => item.title),
+    };
+  }
+  // The element the Designer works on wears its busy mark in the sample, also after a redraw.
+  function markBusy() {
+    for (const item of host.querySelectorAll('[data-designer-busy]')) item.removeAttribute('data-designer-busy');
+    const busy = ask.busyPart();
+    const element = busy && elementOf(busy.part, busy.sub);
+    if (element) element.setAttribute('data-designer-busy', 'Designer is working');
+  }
   const showWarnings = list => {
     warnings.replaceChildren(...(list || []).map(text => node('li', '', text)));
     warnings.hidden = !(list || []).length;
@@ -683,6 +741,21 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       event.stopPropagation();
       // Mouse down would focus the field; the rest would act. Touches and keys go on to scrolling and clicks.
       if (['mousedown', 'dblclick', 'contextmenu', 'dragstart', 'submit'].includes(type)) event.preventDefault();
+    }, {capture: true});
+  }
+  // The part the Designer works on takes no drag, pinch, edge pull or wheel; a tap still opens it, for Cancel.
+  for (const type of ['pointerdown', 'touchstart', 'wheel']) {
+    canvas.addEventListener(type, event => {
+      const busy = ask.busyPart();
+      if (!busy) return;
+      // The footer's or header's Content grid belongs to its bar and to every button in it.
+      const barOf = part => ({header: 'header', 'header-control': 'header', composer: 'composer', 'composer-control': 'composer', field: 'composer'})[part] || '';
+      if (board.contains(event.target) && popover.current && barOf(busy.part) && barOf(busy.part) === barOf(popover.current.part)) {
+        event.stopImmediatePropagation();
+        return;
+      }
+      const hit = event.target.closest?.('.cd-edge') ? popover.current : partOf(event.target);
+      if (hit && hit.part === busy.part && (hit.sub || '') === (busy.sub || '')) event.stopImmediatePropagation();
     }, {capture: true});
   }
   canvas.addEventListener('click', event => {
@@ -1368,6 +1441,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       markGrab();
     }
     if (pendingPick) { const {part, sub} = pendingPick; pendingPick = null; pickFromList(part, sub); }
+    markBusy();
   }
   // The Widget sample is clipped and shadowed as the real window is (chat/widget/window.js paintLook):
   // the chat card's corners and outer shadow, or the window's own radius until the card reports them.
@@ -1545,7 +1619,19 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     if (!document.querySelector(`link[href^="${SLIDE_CSS}"]`)) linkCss(SLIDE_CSS);
     const slide = createShelf({side: 'bottom', panel, home: {panel: {parent: document.body, next: null}}});
     const api = {current: null, anchor: null,
+      /** Switch the open pop-up to its Ask tab, with `text` in the box (for buttons such as "Make with AI");
+       * false when the app has no Designer. */
+      showAsk(text = '') {
+        if (!askInfo || !api.current) return false;
+        if (text) ask.type(api.current.part, api.current.sub || '', text);
+        api.tab = 'ask';
+        api.refresh(true);
+        const field = panel.querySelector('.cd-ask-field');
+        field?.focus({preventScroll: true});
+        return true;
+      },
       mode: 'design', // the footer and the header: Design (their look) or Content (what sits where)
+      tab: 'options', // Options (set it by hand) or Ask (tell the Designer)
       layout: {stage: 'idle', cell: '', control: '', only: false},
       open(found, anchor) {
         // The footer and the header are picked whole, wherever in them the click landed.
@@ -1556,9 +1642,11 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
           || [...partPicker.options].find(option => option.value === found.part + '|');
         partPicker.value = value ? value.value : '';
         api.mode = 'design';
+        api.tab = 'options';
         api.layout = {stage: 'idle', cell: '', control: '', only: false};
         if (!panel.isConnected) { document.body.append(scrim, panel); dragOn(panel); }
         api.refresh(true);
+        ask.forget(found.part, found.sub || '');
         panel.hidden = false;
         scrim.hidden = true;
         place();
@@ -1651,6 +1739,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         for (const layer of ['common', ...PROFILES]) marks.append(Object.assign(node('span', '', PROFILE_TITLES[layer].charAt(0)), {title: PROFILE_TITLES[layer]}));
         columns.append(marks);
         const scroll = node('div', 'cd-pop-body');
+        if (askInfo) { scroll.id = 'cd-ask-room'; scroll.setAttribute('role', 'tabpanel'); }
         if (control) scroll.append(controlActions(control));
         if (!groups.length) scroll.append(node('p', 'ac-hint', 'This part has no options of its own: the Theme sets its look.'));
         groups.forEach((group, index) => {
@@ -1662,7 +1751,22 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
           if (section.open) { section.dataset.drawn = '1'; groupBody(group, section); }
           scroll.append(section);
         });
-        panel.replaceChildren(...[grip, head, modes, templateStrip(part, sub, title), columns, scroll].filter(Boolean));
+        const tabs = askTabs();
+        if (api.tab === 'ask') {
+          const room = node('div', 'cd-pop-body cd-ask-body');
+          room.id = 'cd-ask-room';
+          room.setAttribute('role', 'tabpanel');
+          room.append(ask.panel(part, sub));
+          panel.replaceChildren(...[grip, head, modes, tabs, room].filter(Boolean));
+          fit();
+          return;
+        }
+        const strip = templateStrip(part, sub, title);
+        // While the Designer works on this part its manual controls rest; "Cancel and edit" frees them at once.
+        const locked = ask.locked(part, sub);
+        for (const area of [modes, strip, columns, scroll]) if (area) area.inert = locked;
+        const busy = locked ? lockNote() : null;
+        panel.replaceChildren(...[grip, head, modes, tabs, busy, strip, columns, scroll].filter(Boolean));
         if (!fresh) scroll.scrollTop = keep;
         fit();
       },
@@ -1787,6 +1891,41 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       const top = Math.max(12, Math.min(a.top - 40, window.innerHeight - height - 12 - below));
       Object.assign(panel.style, {left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto'});
     }
+    function askTabs() {
+      if (!askInfo) { api.tab = 'options'; return null; }
+      const box = node('div', 'cd-modes cd-ask-tabs');
+      box.setAttribute('role', 'tablist');
+      box.setAttribute('aria-label', 'Set it by hand or ask the Designer');
+      for (const [id, label] of [['options', 'Options'], ['ask', 'Ask']]) {
+        const item = button(label, () => {
+          if (api.tab === id) return;
+          api.tab = id;
+          api.refresh(true);
+          place();
+          if (id === 'ask') panel.querySelector('.cd-ask-field')?.focus({preventScroll: true});
+        }, 'cd-tab');
+        item.dataset.tab = id;
+        item.setAttribute('role', 'tab');
+        item.setAttribute('aria-selected', String(api.tab === id));
+        item.setAttribute('aria-controls', 'cd-ask-room');
+        item.tabIndex = api.tab === id ? 0 : -1;
+        item.addEventListener('keydown', event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          const next = event.key === 'Home' ? 'options' : event.key === 'End' ? 'ask' : id === 'ask' ? 'options' : 'ask';
+          box.querySelector(`[data-tab="${next}"]`)?.click();
+          panel.querySelector(`.cd-ask-tabs [data-tab="${next}"]`)?.focus();
+        });
+        box.append(item);
+      }
+      return box;
+    }
+    function lockNote() {
+      const note = node('div', 'cd-ask-busy');
+      note.setAttribute('role', 'status');
+      note.append(node('span', '', 'Designer is working…'), button('Cancel and edit', () => ask.cancel(), 'ac-btn ac-btn-sm cd-ask-cancel'));
+      return note;
+    }
     // ---- Content mode: the footer's or header's grid in the sample, and its cell or control in the shelf
     function laying() { return !!api.current && api.mode === 'content' && LAYOUT_PARTS.has(api.current.part); }
     function modeSwitch(bar) {
@@ -1842,6 +1981,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     }
     function pickControl(key, id) {
       api.layout = {...api.layout, cell: key, control: id};
+      ask.forget(...Object.values(api.shown()));
       api.refresh(true);
     }
     // Press, hold and drag a placed control to another cell, or to another place in its own cell.

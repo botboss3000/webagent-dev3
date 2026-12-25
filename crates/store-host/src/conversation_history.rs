@@ -3,6 +3,7 @@
 use super::session::SessionPatchOutcome;
 use super::*;
 use crate::session::FollowupQueueStoreExt;
+use crate::session_messaging::SessionMessagingStoreExt;
 use std::collections::{HashMap, HashSet};
 use webagent_files_host_storage::AttachmentStoreExt;
 
@@ -162,12 +163,9 @@ impl ConversationHistoryStoreExt for Store {
         let result;
         let mut touched = vec![session_key.clone()];
         if let Some((mut child, mode, max_sessions)) = fork {
-            let count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM docs WHERE key>='session:' AND key<'session;'",
-            )
-            .fetch_one(&mut *tx)
-            .await?;
-            if count as usize >= max_sessions {
+            // The same count as every other session limit: deleted and hidden Designer sessions left out.
+            let count = self.live_session_count_on(&mut tx).await?;
+            if count >= max_sessions {
                 return Ok(Conflict("Session limit reached"));
             }
             let cutoff: Option<i64> = sqlx::query_scalar(
