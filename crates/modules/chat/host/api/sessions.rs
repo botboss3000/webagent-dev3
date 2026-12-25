@@ -825,6 +825,19 @@ pub(crate) async fn snapshot_query(
     if !designer_proposal.is_null() {
         body["designer_proposal"] = designer_proposal;
     }
+    // Only a chat an outside agent started carries this key: what it has not read yet, and the
+    // request its person ends to let it go on after a Stop.
+    if _session["outside_agent"].is_object()
+        && crate::shared_chat::actor(&app) == app.store.current_user_id()
+    {
+        let unread = if webagent_person_requests::messages::direct(&_session) {
+            webagent_person_requests::messages::unread(&app.store, &id).await?
+        } else {
+            Vec::new()
+        };
+        let held = webagent_outside_agents_host::held_in(&app.store, &id, &_session).await?;
+        body["outside"] = json!({"unread":unread,"held":held});
+    }
     // Issue reports waiting for this person's Send: the oldest one, how many wait, and the card's
     // access sentence chosen from the chat's own privacy and whether the person asked owns the
     // chat (docs/issue-reporting.md). Absent when none wait.

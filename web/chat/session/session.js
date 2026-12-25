@@ -18,6 +18,7 @@ import { createKeys } from './keys.js';
 import { createAccess } from './access.js';
 import { sendWithRetry, postMessage, transient } from './send.js';
 import { mountFollowups } from './followups.js';
+import { mountOutsideChat } from './outside-chat.js';
 import { mountServerNotices } from './server-notices.js';
 import { createAppView } from './app-view.js';
 import { armNewSession } from './new-session.js';
@@ -203,6 +204,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     list: transcript.querySelector('#chat-messages-inner') || transcript, client, getSession: () => session.id,
     canWrite: () => access.canManageQueue(), guard, note, keys, onSnapshot: (data) => onSnapshot(data),
   });
+  const outside = mountOutsideChat({
+    composer, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
+    sessionId: session.id, request, canControl: () => access.canControl(), refresh: () => progress.poll(),
+  });
   // The Chat options details rows: sub-agents, tasks, builds, artifacts, actions and Main Notes.
   const details = mountDetails({
     sessionId: session.id,
@@ -227,6 +232,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     notices.update(data);
     appView.handle(data.app_view);
     followups.update(data);
+    outside.update(data);
   };
   void notices.refresh();
   const attachments = mountAttachments({ surface, composer: surface.querySelector('#composer'), sessionId: session.id, client, note: (message) => progress.note(message) });
@@ -278,9 +284,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       transcript.showTranscript(data.messages || []);
       seen(data);
       followups.paint();
+      outside.paint();
       paintedLook(data);
     },
-    (item) => { transcript.addMessage(item); followups.paint(); progress.paint(); details.published(item); return true; },
+    (item) => { transcript.addMessage(item); followups.paint(); outside.paint(); progress.paint(); details.published(item); return true; },
     (summary) => {
       history.changed(summary);
       progress.statusSaved(summary);
@@ -296,7 +303,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   surface.chatRuns = runCache;
   surface.chatRequest = request;
   // Rows the window brings in repaint the activity groups once.
-  transcript.onBatch = () => progress.paint();
+  transcript.onBatch = () => { progress.paint(); outside.paint(); };
   surface.chatRefreshMessage = async (item) => {
     // One message by its seq; a full read only when the history is unknown.
     let fresh = await client.message(session.id, item.seq).catch(() => null);
@@ -430,6 +437,13 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
 
   async function stop() {
     if (!access.canControl()) return;
+    // An outside agent works in more chats than this one: the server holds all of it.
+    if (outside.active()) {
+      try { await client.stopSession(session.id, { client_request_id: crypto.randomUUID() }); }
+      catch (error) { note(error.message); return; }
+      void progress.poll();
+      return;
+    }
     const snapshot = await client.snapshot(session.id).catch(() => null);
     if (snapshot) runs = new Map((snapshot.runs || []).map((run) => [run.id, run.status]));
     for (const [id, status] of runs) {
@@ -497,6 +511,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     idle.destroy();
     history.destroy();
     followups.destroy();
+    outside.destroy();
     notices.destroy();
     dictation.destroy();
     attachments.destroy();

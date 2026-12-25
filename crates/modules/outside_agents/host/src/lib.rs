@@ -5,6 +5,7 @@ mod clients;
 mod consent;
 mod handover;
 mod handover_page;
+mod hold;
 mod https;
 mod links;
 mod routes;
@@ -14,6 +15,7 @@ mod visitor;
 
 pub use clients::{client, Unknown};
 pub use handover::{from_page, page_bearer, page_record};
+pub use hold::{held, held_in, stopped};
 pub use links::{link_for, Handed, Renew, PAGE_KEY};
 pub use routes::{public_router, signed_in_router};
 pub use service::service;

@@ -7,6 +7,7 @@ use webagent_accounts_host::AccountsStore;
 use webagent_app_state::App;
 use webagent_host_core::ApiError;
 use webagent_native_catalog::tool_execution::NativeActions;
+use webagent_store_host::background_tasks::BackgroundTaskStoreExt;
 use webagent_store_host::store::StoreExt;
 
 fn invalid(message: &str) -> ApiError {
@@ -226,16 +227,7 @@ pub async fn stop_runs(
         if let Some(token) = caller.active.lock().await.get(id) {
             token.cancel();
         }
-        // Low-risk parallel writes settle as outcome unknown; only high-risk ones need review.
-        if run["uncertain"] == true
-            || (run["pending"]["state"] == "executing"
-                && !webagent_native_catalog::is_read(run["pending"]["name"].as_str().unwrap_or(""))
-                && run["pending"]["external_job"]["kind"] != "v3_build")
-            || (webagent_engine::runtime::batch::executing_write::<NativeActions>(&run)
-                && webagent_engine::runtime::batch::mark_uncertain_writes::<NativeActions>(
-                    &mut run,
-                ))
-        {
+        if needs_review(&mut run) {
             run["status"] = json!("recovery");
             run["uncertain"] = json!(true);
             // Access revocation preserves reconciliation for every in-flight write.
@@ -255,6 +247,99 @@ pub async fn stop_runs(
             ));
         }
         caller.save_override(&mut run).await?;
+    }
+    Ok(())
+}
+
+/// Whether stopping `run` now leaves a write whose outcome nobody knows. Low-risk parallel
+/// writes settle as outcome unknown here; only high-risk ones need review.
+fn needs_review(run: &mut Value) -> bool {
+    run["uncertain"] == true
+        || (run["pending"]["state"] == "executing"
+            && !webagent_native_catalog::is_read(run["pending"]["name"].as_str().unwrap_or(""))
+            && run["pending"]["external_job"]["kind"] != "v3_build")
+        || (webagent_engine::runtime::batch::executing_write::<NativeActions>(run)
+            && webagent_engine::runtime::batch::mark_uncertain_writes::<NativeActions>(run))
+}
+
+/// End background task `task`. With `keep_builds` a running broker job keeps running: its chip
+/// keeps updating but it no longer wakes the agent. Returns whether it was only made quiet.
+pub fn stop_task(task: &mut Value, keep_builds: bool) -> bool {
+    let quiet = keep_builds && task["detached"] == true && task["external_pending"].is_object();
+    if quiet {
+        task["quiet"] = json!(true);
+    } else {
+        task["status"] = json!("cancelled");
+    }
+    quiet
+}
+
+/// Every status of a run that is not over. A stopped or paused run counts: the person could
+/// resume it.
+pub const UNFINISHED: &[&str] = &[
+    "queued",
+    "running",
+    "waiting_approval",
+    "waiting_gate",
+    "waiting_external",
+    "paused",
+    "stopped",
+];
+
+/// Cancel every unfinished run that outside agents started through `connections`, in all chats
+/// of `caller`'s account, and what those runs left going in the background. The person's own
+/// runs and the chats stay. A write in progress goes to recovery and is never repeated.
+/// `cause` is the run's message. Takes App.gate itself: the caller must not hold it.
+pub async fn stop_connection_runs(
+    caller: &App,
+    connections: &[String],
+    cause: &str,
+) -> Result<(), ApiError> {
+    if connections.is_empty() {
+        return Ok(());
+    }
+    let ours = |run: &Value| {
+        run["outside"]["connection_id"]
+            .as_str()
+            .is_some_and(|id| connections.iter().any(|connection| connection == id))
+    };
+    let _guard = caller.gate.lock().await;
+    for view in caller.store.runs_with_status(UNFINISHED).await? {
+        let id = view["id"].as_str().unwrap_or("");
+        let mut run = caller.run(id).await?;
+        if !ours(&run) || !UNFINISHED.contains(&run["status"].as_str().unwrap_or("failed")) {
+            continue;
+        }
+        if let Some(token) = caller.active.lock().await.get(id) {
+            token.cancel();
+        }
+        if needs_review(&mut run) {
+            run["status"] = json!("recovery");
+            run["uncertain"] = json!(true);
+            webagent_engine::runtime::batch::mark_uncertain_writes::<NativeActions>(&mut run);
+        } else {
+            run["status"] = json!("cancelled");
+        }
+        run["component_pause"] = Value::Null;
+        run["error"] = json!(cause);
+        // As the person's own cancel: a background result does not start this work again.
+        run["stopped_by"] = json!("user");
+        caller.save_override(&mut run).await?;
+    }
+    for mut task in caller.store.background_scan(None).await? {
+        if !matches!(task["status"].as_str(), Some("queued" | "running")) {
+            continue;
+        }
+        let run = caller
+            .run_fields(task["run_id"].as_str().unwrap_or(""))
+            .await;
+        if !run.is_ok_and(|run| ours(&run)) {
+            continue;
+        }
+        let revision = task["revision"].as_u64().unwrap_or(0);
+        stop_task(&mut task, true);
+        // A lost race means the task already moved on; its executor rechecks authority.
+        caller.store.background_cas(&task, Some(revision)).await?;
     }
     Ok(())
 }

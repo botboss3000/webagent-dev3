@@ -179,7 +179,11 @@ pub(crate) async fn send_message(
     drop(waiting);
     // Declared after the holds, so it is dropped (and records) just before they are released.
     let _held = webagent_chat::admission_metrics::GATE_HOLD.start();
-    let agent_id = session_agent_id(&app, &id).await?;
+    let session = crate::shared_chat::active_session(&app.store, &id).await?;
+    let agent_id = session["agent_id"]
+        .as_str()
+        .unwrap_or("shared_default")
+        .to_owned();
     let receipt_key = format!(
         "receipt:message:{id}:{}:{request_id}",
         crate::shared_chat::actor(&app)
@@ -214,8 +218,21 @@ pub(crate) async fn send_message(
         }
         return Ok((StatusCode::ACCEPTED, Json(result)));
     }
+    // The outside agent may be at work in another chat, or between two calls: its person's
+    // typed stop holds it although nothing runs here.
+    if !generated
+        && session["outside_agent"].is_object()
+        && crate::shared_chat::actor(&app) == app.store.current_user_id()
+        && only_stop(&body, text)
+    {
+        drop((_held, _accounts, _guard));
+        let stopped = stop_outside(&app, &id, &session, &receipt_key, &body).await?;
+        return Ok((StatusCode::ACCEPTED, Json(stopped)));
+    }
     let participation = app.store.participation_state(&id).await?;
+    // A direct chat has no queue: its messages wait for the outside agent, not for a run.
     let legacy = participation["active"] == true
+        && !webagent_person_requests::messages::direct(&session)
         && !crate::shared_chat::uses_shared_queue(&app, &id).await?;
     if legacy {
         // Conditions that block every run refuse the message now rather than queue it
@@ -302,6 +319,28 @@ fn stop_phrase(text: &str) -> bool {
             | "cancel"
     )
 }
+/// Whether the message is a stop phrase and nothing else.
+fn only_stop(body: &Value, text: &str) -> bool {
+    let attached = body["attachment_ids"]
+        .as_array()
+        .is_some_and(|ids| !ids.is_empty());
+    !attached && stop_phrase(text)
+}
+/// A stop typed in the chat of an outside agent: the Stop button's hold, without a message.
+async fn stop_outside(
+    app: &App,
+    sid: &str,
+    session: &Value,
+    receipt_key: &str,
+    body: &Value,
+) -> std::result::Result<Value, ApiError> {
+    super::session_stop::stop_client(app, sid, session).await?;
+    let result = json!({"run_id":null,"stopped":"outside_agent"});
+    app.store
+        .put(receipt_key, &json!({"digest":digest(body),"result":result}))
+        .await?;
+    Ok(result)
+}
 /// A bare stop phrase typed while work is in flight stops that run without recording
 /// a message or calling a model. Its message receipt makes retries return the same stop.
 async fn typed_stop(
@@ -311,14 +350,11 @@ async fn typed_stop(
     text: &str,
     request_id: &str,
 ) -> std::result::Result<Option<Value>, ApiError> {
-    let attached = body["attachment_ids"]
-        .as_array()
-        .is_some_and(|ids| !ids.is_empty());
     let receipt_key = format!(
         "receipt:message:{sid}:{}:{request_id}",
         crate::shared_chat::actor(app)
     );
-    if attached || !stop_phrase(text) || app.store.get(&receipt_key).await?.is_some() {
+    if !only_stop(body, text) || app.store.get(&receipt_key).await?.is_some() {
         return Ok(None);
     }
     let running = app
@@ -334,8 +370,14 @@ async fn typed_stop(
                 )
         });
     let Some(run_id) = running.as_ref().and_then(|run| run["id"].as_str()) else {
+        // `send_message` holds the outside agent of the chat, if it has one.
         return Ok(None);
     };
+    let own = crate::shared_chat::actor(app) == app.store.current_user_id();
+    // Only the run says who asked for it; the list read above does not.
+    if own && app.run_fields(run_id).await?["outside"].is_object() {
+        return Ok(None);
+    }
     let Json(run) = command(
         State(app.clone()),
         Path((run_id.to_owned(), "cancel".to_owned())),
@@ -765,7 +807,14 @@ async fn prepare_message_inner_body(
             Err(error)
         }
     })?;
-    if participation["active"] != true {
+    // What the person types in a direct chat is for the outside agent: stored, no run, no model.
+    let direct = !followup
+        && supplied_session.is_none()
+        && webagent_person_requests::messages::direct(&session);
+    if direct && body["compaction_only"] == true {
+        return Err(bad("This chat has nothing to compact"));
+    }
+    if direct || participation["active"] != true {
         let run_id = message_run_id(app, id, body);
         let mut prepared = attachments::prepare(body.get("attachments"), id, &run_id)
             .map_err(|_| bad("Invalid attachments"))?;
@@ -781,17 +830,41 @@ async fn prepare_message_inner_body(
         if text.trim().is_empty() && prepared.metadata.is_empty() {
             return Err(bad("Message text or attachments required"));
         }
-        let message = json!({"role":"user","content":text,"run_id":run_id,"author_id":crate::shared_chat::actor(app),"participation_generation":participation["generation"].as_u64().unwrap_or(0)});
+        let mut message = json!({"role":"user","content":text,"run_id":run_id,"author_id":crate::shared_chat::actor(app),"participation_generation":participation["generation"].as_u64().unwrap_or(0)});
         let mut docs = prepared.records;
         docs.push((
             format!("message_attachments:{run_id}"),
             json!(prepared.metadata),
         ));
+        let mut result =
+            json!({"run_id":null,"agent_active":false,"attachments":prepared.metadata});
+        // Only its own person's words reach the outside agent, not those of someone who joined.
+        if direct && crate::shared_chat::actor(app) == app.store.current_user_id() {
+            message["to_outside_agent"] = json!(true);
+            result["delivered_to"] = json!("outside_agent");
+        }
+        if let Some(panel) = body["component_id"].as_str().filter(|_| direct) {
+            let revision = body["component_revision"]
+                .as_u64()
+                .ok_or_else(|| bad("component_revision required"))?;
+            docs.push(
+                app.store
+                    .base_component_answered(
+                        id,
+                        panel,
+                        revision,
+                        &body["component_answer"],
+                        &run_id,
+                    )
+                    .await
+                    .map_err(|error| conflict(&error.to_string()))?,
+            );
+        }
         return Ok(PreparedMessage {
             docs,
             kind: "human_message",
             message,
-            result: json!({"run_id":null,"agent_active":false,"attachments":prepared.metadata}),
+            result,
         });
     }
     // Whoever asks for a run: in a direct chat (docs/outside-agents.md) no model ever works.

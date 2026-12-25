@@ -316,9 +316,14 @@ pub fn public_router() -> Router<App> {
         .merge(crate::handover::router())
 }
 
-/// The one route behind the ordinary sign-in: the person's Allow.
+/// The routes behind the ordinary sign-in: the person's Allow, and "Let it continue" after a
+/// Stop, which the page a link opened for a visitor may use too.
 pub fn signed_in_router() -> Router<App> {
     Router::new()
         .route("/oauth/consent/approve", post(consent::approve))
+        .route(
+            "/outside-agents/chats/{sid}/continue",
+            post(crate::hold::continue_client),
+        )
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }

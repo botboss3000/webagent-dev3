@@ -12,6 +12,7 @@ use webagent_host_core::{now, StoreCore};
 
 use requests::{State, Told};
 
+pub mod hold;
 pub mod messages;
 pub mod requests;
 

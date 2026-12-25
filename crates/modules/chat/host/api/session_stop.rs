@@ -150,13 +150,8 @@ async fn stop_runs_and_tasks(
     for mut task in app.store.background_scan(Some(sid)).await? {
         if matches!(task["status"].as_str(), Some("queued" | "running")) {
             let revision = task["revision"].as_u64().unwrap_or(0);
-            if keep_builds && task["detached"] == true && task["external_pending"].is_object() {
+            if webagent_app_runs::stop_task(&mut task, keep_builds) {
                 quiet.push(task["id"].clone());
-                // The broker job keeps running; its chip keeps updating but it no longer
-                // wakes the agent with notices.
-                task["quiet"] = json!(true);
-            } else {
-                task["status"] = json!("cancelled");
             }
             // A lost race means the task already moved on; its executor rechecks authority.
             app.store.background_cas(&task, Some(revision)).await?;
@@ -300,12 +295,44 @@ pub(crate) async fn background(State(app): State<App>, Path(sid): Path<String>) 
     Ok(Json(json!({"count":processes.len(),"processes":processes})))
 }
 
+// doc: message-policy#stop
+/// Hold the outside agent of chat `sid`, whose record is `session`, and stop its work in every
+/// chat. Nothing in a chat that no outside agent started, or for someone who only joined it:
+/// their stop ends this chat's work, not the owner's agent everywhere. Held first, so nothing new starts
+/// while its runs are stopped. The caller holds no App.gate.
+pub(crate) async fn stop_client(app: &App, sid: &str, session: &Value) -> Result<(), ApiError> {
+    let own = crate::shared_chat::actor(app) == app.store.current_user_id();
+    if !own || !session["outside_agent"].is_object() {
+        return Ok(());
+    }
+    let mut running = Vec::new();
+    for view in app
+        .store
+        .session_runs_with_status(sid, webagent_app_runs::UNFINISHED)
+        .await?
+    {
+        // Only the run says who asked for it; the list does not.
+        if let Some(id) = view["id"].as_str() {
+            let run = app.run_fields(id).await?;
+            running.extend(run["outside"]["connection_id"].as_str().map(str::to_owned));
+        }
+    }
+    let connections =
+        webagent_outside_agents_host::stopped(&app.store, sid, session, running).await?;
+    webagent_app_runs::stop_connection_runs(app, &connections, "Stopped by the person").await?;
+    crate::wake::notify_account(app, crate::wake::Kind::Run).await;
+    Ok(())
+}
+
 pub(crate) async fn stop(
     State(app): State<App>,
     Path(sid): Path<String>,
     Json(body): Json<Value>,
 ) -> Api {
     let request = required(&body, "client_request_id", 128)?;
+    if let Some(session) = app.store.get(&key("session", &sid)).await? {
+        stop_client(&app, &sid, &session).await?;
+    }
     let (stopped, still_building) = stop_session_work(&app, &sid, request, true).await?;
     Ok(Json(
         json!({"stopped":stopped,"still_building":still_building,"count":0}),

@@ -402,6 +402,8 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/git-hosts/grants").page("POST"),
     none("/api/v3/git-hosts/grants/dismiss").page("POST"),
     none("/api/v3/git-hosts/grants/{id}").page("DELETE"),
+    // "Let it continue" after a Stop, for the person of that chat.
+    none("/api/v3/outside-agents/chats/{sid}/continue").page("POST"),
     none("/api/v3/git-hosts/access"),
     none("/api/v3/git-hosts/credentials/{name}/check"),
     none("/api/v3/git-hosts/credentials/{name}"),

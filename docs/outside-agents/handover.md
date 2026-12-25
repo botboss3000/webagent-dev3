@@ -172,10 +172,11 @@ CREATE INDEX outside_messages_open ON outside_messages(session_id, created_at) W
 ```
 
 The text stays in the `chat` row. This only says which answer carried it, so a repeated answer carries the same messages.
+Code (H5b): `messages.rs` in `crates/modules/chat/person_requests`: `typed_in`, `unread` and `take`. Nothing calls `take` before R5 and the P releases.
 
 ### 3.5 Session and run fields
 
-- `session.outside_agent = {connection_id, line_id, way, name}`. Set only by the server. `connection_id` moves to the connection of the newest ask or call in the chat, because a renewed connection has a new id; the other fields never change and the record is never removed.
+- `session.outside_agent = {connection_id, line_id, way, name}`. Set only by the server and never removed. As built, no field changes after the chat is made (`crates/modules/chat/src/session.rs`). So Stop also uses the connections of the chat's unfinished runs, and "Let NAME continue" works in the chat in which Stop was pressed after its first connection is gone. Not built: moving `connection_id` to the connection of the newest ask or call. The release that first lets a renewed connection go on in an old chat has to do that, or such a chat does not show a Stop made elsewhere.
 - `run.outside = {kind, connection_id, line_id, way, client_name, client_host, answers?}`. Set only by the server. `answers`: the request ids whose outcome notices this run received. A sub-agent run started by such a run inherits it with `kind:"child"`.
 
 ## 4. Where each row is written and settled
@@ -415,27 +416,31 @@ Whoever finds that too much removes the flag in `tool.json`, for the app's own a
 | ask chat, a run active | goes into that run at its next step, as today. While an approval waits it is read after the decision (section 5) |
 | direct chat | stored as the person's own row; **no run, no model**. Delivered with the next tool result, `check_request` or status read |
 
-Direct chat, exactly: in `send_message` (`message_admission.rs:146`), after its checks and `typed_stop`, a chat with `outside_agent.way == "mcp_tools"` takes the path that today stores a message
-for an inactive agent (`:738-774`: kind `human_message`, no run) with the result `{"run_id":null,"delivered_to":"outside_agent"}`; `atomic_admission_body` inserts the
-`outside_messages` row in the same transaction. A form answered in a direct chat takes the same path.
+Direct chat, exactly (H5b): in `send_message` (`message_admission.rs`) a chat with `outside_agent.way == "mcp_tools"` has no message queue and takes the path that stores a message
+for an inactive agent (kind `human_message`, no run) with the result `{"run_id":null,"delivered_to":"outside_agent"}`. `admit_shared_message_in` (`crates/store-host/src/participation.rs`) inserts the
+`outside_messages` row in the same transaction. A form answered in a direct chat takes the same path and ends its request there. Only the words of the chat's own person are delivered; what somebody who joined the chat writes stays in the chat.
+`/compact` is refused: no model has a history there.
 
-Delivery: when an answer is composed, `UPDATE outside_messages SET delivered_to=? WHERE session_id=? AND delivered_to IS NULL`, then select by
-`delivered_to`. A repeat of the same call finds the same rows. At most 20 messages and 8,000 characters per answer; the rest go with the next. They stand in their own
-field, "Messages from the person since your last step", never mixed into a tool's output. The page shows "Not read yet" until delivered.
+Delivery: `messages::take(store, sid, answer)`, with `answer` the digest of the call or status read, marks the oldest unread messages and returns them with their file names. A repeat of the same call gets the same ones, and two answers at once never carry the same one.
+At most 20 messages and 8,000 characters per answer (a longer single message goes alone); the rest go with the next. A message taken back with Undo is not delivered. They stand in their own
+field, "Messages from the person since your last step", never mixed into a tool's output. The page shows "Not read yet" until delivered; it reads that with its ordinary status read, so the words go at most 15 s later.
+
+The chat's snapshot carries `outside: {unread: [message id], held: request id or null}`, for the chat's own person and only in an outside chat.
 
 ### Stop
 
-Stop is the existing `session_stop.rs` stop (and a typed "stop"). In an outside chat it also:
+Stop is the existing `session_stop.rs` stop, `POST /sessions/{id}/stop`, and a typed "stop", which works although nothing runs in the chat. The Stop button of an outside chat calls it (in other chats the button cancels the run only). The button shows while something runs in the chat, as everywhere; between two calls the person types "stop". In an outside chat Stop also:
 1. cancels running and waiting work; waiting rows become `cancelled` through `index_run_after`;
-2. **stops this client's other open work too**, in all its chats and ways, for this person and agent (`stop_connection_runs` for each of its connections, release H5b);
-3. writes one `continue` request with `hold_key` = digest(agent, the client's `client_key`, `access.md` 4.2). While it waits, every start of work by that client for this person and agent is refused right after `admit_call`, whatever chat, label, way or connection it uses: a message, an A2A message, a direct call, with or without a chat id.
+2. **stops this client's other open work too**, in all its chats and ways, for this person and agent: `webagent_app_runs::stop_connection_runs(caller, connections, cause)` cancels every unfinished run whose `run.outside` names one of them, and ends their background tasks. A write in progress goes to recovery. The person's own runs go on;
+3. writes, before it stops anything, one `continue` request with `hold_key` = digest(agent, the client's `client_key`, `access.md` 4.2). While it waits, every start of work by that client for this person and agent is refused right after `admit_call`, whatever chat, label, way or connection it uses: a message, an A2A message, a direct call, with or without a chat id.
    Answer: "The person stopped this. Ask them. If they want you to go on, give them this link." The link opens the chat in which Stop was pressed. `check_request` and `cancel_request` still work.
 
 Holding only that one chat would mean nothing: a caller could leave out `chat_id` or change `_conversation` and go on a second later. The other side of the rule: any customer of a business who presses Stop holds the business's whole connection (the overview section 4).
-An ask or call without a stop costs one indexed look-up.
+Every start asks `webagent_outside_agents_host::held(store, tx, connection)` inside the transaction that stores the work (P1, R5), so none slips in beside a Stop. It costs two indexed look-ups: the connection's client, then the hold.
+Archiving the chat keeps the hold. Deleting the chat in which Stop was pressed ends it, because its requests go with it.
 
 The person lets it go on with "Let NAME continue" in the chat: `POST /api/v3/outside-agents/chats/{sid}/continue`, `{request_id}` → `{state:"completed"}`; only `Person` or
-`HandoverPage`. It has no expiry. Ending the connection for good is the connection list (identity part).
+`HandoverPage`. It works in every chat of that client; another chat, a hidden one and an unknown request answer "Session not found". Pressed again it says the same. It has no expiry. Ending the connection for good is the connection list (identity part).
 
 ## 10. Restart, repeat, two at once, switched off, cancel, rollback
 

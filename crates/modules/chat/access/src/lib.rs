@@ -23,6 +23,19 @@ pub async fn session_agent_id(app: &App, sid: &str) -> Result<String> {
     use webagent_engine::runtime::ports::ChatAuthority;
     EngineChat.agent_id(&app.store, sid).await
 }
+/// The record of an active chat. Asked several times at every model step: a kept one is not
+/// copied (#503).
+pub async fn active_session(store: &Store, sid: &str) -> Result<std::sync::Arc<Value>> {
+    let session = webagent_host_core::StoreCore::get_shared(store, &key("session", sid))
+        .await?
+        // An erased session answers as an archived one does (404 "Session not found"), so a page
+        // holding its id starts a new one (the Designer's Ask tab after its 24-hour erase).
+        .ok_or(webagent_store_host::session::ArchivedSession)?;
+    if session["status"] != "active" {
+        return Err(webagent_store_host::session::ArchivedSession.into());
+    }
+    Ok(session)
+}
 pub fn actor(app: &App) -> &str {
     app.chat_actor
         .as_deref()
@@ -408,16 +421,7 @@ impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<String>> + Send + 'a {
         async move {
-            // Asked several times at every model step: a kept one is not copied (#503).
-            let key = format!("session:{sid}");
-            let session = webagent_host_core::StoreCore::get_shared(store, &key)
-                .await?
-                // An erased session answers as an archived one does (404 "Session not found"), so a page
-                // holding its id starts a new one (the Designer's Ask tab after its 24-hour erase).
-                .ok_or(webagent_store_host::session::ArchivedSession)?;
-            if session["status"] != "active" {
-                return Err(webagent_store_host::session::ArchivedSession.into());
-            }
+            let session = active_session(store, sid).await?;
             Ok(session["agent_id"]
                 .as_str()
                 .unwrap_or("shared_default")

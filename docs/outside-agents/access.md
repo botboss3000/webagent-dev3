@@ -415,7 +415,7 @@ Body size (2 MB) and the 30-second body timeout already cover all routes; regist
 2. `stop_connection_work`: stop runs carrying this connection id; pause the automations it made (they would not start anyway, `carried_on`); close the resources of its chats with `stop_session_runs` (`crates/app-runs/src/lib.rs:40`); end its waiting requests, handover links and call-back registrations (handover part).
 3. `stopped_at`. A minute pass, spawned once from `outside::start(app)`, repeats step 2 for rows still without it, writes `expired`, and prunes.
 
-Today's stop functions select by account and agent only (`stop_runs`, :206), and stopping by agent would also stop the person's own chats. So `app-runs` gets, in release H5b (Stop needs it first), `stop_connection_runs(app, user, connection_id, cause)`, sharing `stop_runs`' body with one more filter.
+Today's stop functions select by account and agent only (`stop_runs`, :206), and stopping by agent would also stop the person's own chats. So `app-runs` has, since release H5b (Stop needed it first), `stop_connection_runs(caller, connections, cause)`, where `caller` is the app bound to the person's account. It ends the runs' background tasks too.
 A write in progress goes to `recovery` as it does today, and is never repeated. The chats stay, readable and usable by the person in the app.
 
 ## 11. Restart, repeat, two at once, rollback

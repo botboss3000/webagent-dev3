@@ -45,6 +45,9 @@ There are three ways to stop, and they reach different amounts of work.
 | **A typed stop word** ("stop", "wait", "hold on", "cancel", "pause" and a few more, alone) | The same as the Stop button; the word is not saved as a message and no model is called | The same |
 | **Stop everything** (`POST /sessions/{id}/stop`, owner only) | Runs, sub-agent runs, background tasks, automations (paused), terminals and tunnels | A broker build keeps building but goes quiet; the next message tells the agent what was stopped |
 
+In a chat that an outside agent started, the Stop button and a typed stop word do "Stop everything" and also hold that
+agent in all its chats until the person presses **Let NAME continue** ([outside-agents/handover.md](outside-agents/handover.md), section 9).
+
 The run is marked at once: `cancelled` with `stopped_by: "user"`. Two exceptions:
 - a write tool that was executing leaves the run in **`recovery`**, because the write may or may
   not have happened. The chat shows the recovery panel (Run again, Use my result, End run) and

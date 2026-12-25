@@ -1,0 +1,8 @@
+/* "Not read yet" under a message an outside agent has not picked up (outside-chat.js). */
+.bubble-row:has(> .outside-unread) { flex-wrap: wrap; }
+.bubble-row > .outside-unread { flex: 0 0 100%; margin: 4px 0 0; font-size: 12px; color: var(--fg-2); text-align: end; padding-inline-end: var(--bubble-edge-user, var(--bubble-pad)); }
+/* Who reads the message. Not a .chat-band-hint: that would hide the run's progress for good. */
+.outside-line { margin: 2px 12px; font-size: 12px; line-height: 1.4; color: var(--fg-3); text-align: center; overflow-wrap: anywhere; }
+/* A name without a space must not push the card wider than a phone. */
+.outside-held :is(strong, .chat-action-message) { overflow-wrap: anywhere; min-width: 0; }
+.outside-held .chat-action-action { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

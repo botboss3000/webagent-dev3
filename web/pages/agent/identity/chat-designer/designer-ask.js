@@ -280,6 +280,8 @@ export function createAsk(host) {
       try {
         const snapshot = await host.request('/sessions/' + encodeURIComponent(mine.sid) + '?tail=1');
         if (pending !== mine) return false;
+        // Also when they left during this read.
+        if (!host.alive()) { pending = null; return false; }
         lost = false;
         mine.known = new Set((snapshot.runs || []).map(item => item.id));
         // Any run still working, also one this page never saw start (a queued message of a cancelled request).

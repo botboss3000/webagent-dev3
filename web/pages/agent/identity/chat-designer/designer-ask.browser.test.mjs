@@ -80,7 +80,7 @@ try{
      return {run_id:null,delivery_state:'queued',message:{role:'user'}};}
     if(m&&method==='POST'){const rid='r'+(++state.runs);state.runOf[rid]=m[1];state.status[rid]='running';return {run_id:rid,message:{role:'user'}};}
     m=url.match(/^\/sessions\/([^/?]+)\?tail=1$/);
-    if(m){const sid=m[1];const runs=Object.entries(state.runOf).filter(([,s])=>s===sid).map(([id])=>({id,status:state.status[id]}));
+    if(m){const during=state.during;state.during=null;during?.();const sid=m[1];const runs=Object.entries(state.runOf).filter(([,s])=>s===sid).map(([id])=>({id,status:state.status[id]}));
      // As the server sends it: the key only when a fresh proposal exists.
      const snap={id:sid,runs,messages:[]};if(state.proposals[sid])snap.designer_proposal=state.proposals[sid];return snap;}
     m=url.match(/^\/runs\/([^/]+)\/cancel$/);
@@ -505,9 +505,10 @@ try{
   const beforeLeave=await calls('/messages$');
   await sendText('Darker still',{started:false});
   await pop.locator('.cd-ask-busy').waitFor();
-  await page.evaluate(()=>{document.querySelector('[data-chat-designer]').remove();document.querySelector('.cd-pop')?.remove();});
-  await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide')));
-  await page.evaluate(r=>{stub.hold=false;stub.status[r]='completed';},header);
+  // The person leaves and the run ends while the page is asking whether it ended.
+  await page.evaluate(r=>new Promise(left=>{stub.during=()=>{document.querySelector('[data-chat-designer]').remove();
+   document.querySelector('.cd-pop')?.remove();dispatchEvent(new PageTransitionEvent('pagehide'));
+   stub.hold=false;stub.status[r]='completed';left();};}),header);
   await wait(1500);
   assert.equal(await calls('/messages$'),beforeLeave,'a follow-up waiting when the person left is never posted');
   await wait(1200);

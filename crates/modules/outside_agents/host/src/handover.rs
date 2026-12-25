@@ -285,7 +285,9 @@ async fn in_chat(caller: &App, page: &Page, path: &str) -> Result<bool> {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     let own = |sid: &Value| sid.as_str() == Some(page.session_id.as_str());
     Ok(match parts.as_slice() {
-        ["sessions", sid, ..] | ["core", "vault", sid, ..] => *sid == page.session_id,
+        ["sessions", sid, ..]
+        | ["core", "vault", sid, ..]
+        | ["outside-agents", "chats", sid, ..] => *sid == page.session_id,
         ["runs", id, ..] => caller
             .store
             .get(&format!("run:{id}"))

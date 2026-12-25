@@ -29,6 +29,7 @@ pub fn note_admission_database_error(error: &anyhow::Error) {
 }
 
 use webagent_chat::shared::participation_state as state;
+use webagent_person_requests::requests;
 /// Test-only fault: an admission to a chat named here fails right after its slot is
 /// reserved, as a crash between the two databases would (admission-lock design W2). Each name
 /// fails once.
@@ -430,6 +431,18 @@ impl ParticipationStoreExt for Store {
             result["queued"] = json!(queued);
             result["agent_active"] = current["active"].clone();
         }
+        // Typed in a direct chat (docs/outside-agents.md): it waits for the outside agent's next
+        // answer, and an answered form ends the request that asked for it.
+        let to_outside_agent = message["to_outside_agent"] == true;
+        if to_outside_agent {
+            webagent_person_requests::messages::typed_in(&mut tx, sid, rid).await?;
+            let form = docs
+                .iter()
+                .find_map(|(_, document)| requests::answered_form(document));
+            if let Some(form) = form {
+                requests::form_answered_in(&mut tx, self, &form).await?;
+            }
+        }
         let mut retained = Vec::new();
         for (key, mut value) in docs {
             if key.starts_with("receipt:message:") || key.starts_with("receipt:module:") {
@@ -446,8 +459,9 @@ impl ParticipationStoreExt for Store {
         self.write_document(&mut tx,&format!("message_meta:{rid}"),&json!({"author_id":message["author_id"],"message_kind":message["message_kind"],"context_eligible":eligible,"queued":queued})).await?;
         self.insert_chat(&mut tx, sid, rid, "user", &message["content"])
             .await?;
-        // A participant's or another session's message is a request; a notice is not.
-        if !message["platform_notice"].is_object() {
+        // A participant's or another session's message is a request; a notice is not, nor is a
+        // message no model of this app reads.
+        if !message["platform_notice"].is_object() && !to_outside_agent {
             let text = message["content"]
                 .as_str()
                 .map_or_else(|| message["content"].to_string(), str::to_owned);
