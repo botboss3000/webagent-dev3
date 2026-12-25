@@ -389,7 +389,7 @@ Writing tools that run without asking in Auto: guard on 84 (27 administrator + 5
 | source_remote_read | git_control | read | asks / asks / asks | runs (read) | no (ability off) |
 | source_review | native_tools | read | runs / runs / runs | runs (read) | ? |
 | source_site_status | git_control | read | asks / asks / asks | runs (read) | no (ability off) |
-| state_inspect | codebase_admin | read | runs (live: asks) / runs / runs | runs (read) | no (tool off) |
+| state_inspect | codebase_admin | read | runs (live: asks) / off / off | runs (read) | no (tool off) |
 | terminal_list | terminal_control | read | runs / asks / asks | runs (read) | no (ability off) |
 | terminal_read | terminal_control | read | runs / asks / asks | runs (read) | no (ability off) |
 | terminal_wait | terminal_control | read | runs / asks / asks | runs (read) | no (ability off) |
