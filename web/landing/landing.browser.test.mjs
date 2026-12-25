@@ -188,9 +188,13 @@ test('A device that cannot keep up stays with the simple page, now and on the ne
   await again.waitForFunction(() => document.querySelector('.bb')?.style.visibility === 'visible', null, { timeout: 15000 });
   assert.ok(await street(again) === before, 'the street should stand still');
   assert.equal(await again.evaluate(() => window.WebAgentMotion.level), 1);
+  // Then the staff message comes in below it.
+  const staff = () => again.waitForFunction(() => [...document.querySelectorAll('.stf')].some((message) => message.style.visibility === 'visible' && message.innerText.includes('Staff only')), null, { timeout: 15000 });
+  await staff();
   // The next business still arrives, and Down still goes from slide to slide, one at a time.
   await again.keyboard.press('ArrowRight');
   await again.waitForTimeout(400);
+  assert.equal(await again.evaluate(() => [...document.querySelectorAll('.stf')].filter((message) => message.style.visibility === 'visible').length), 0, 'the last staff message should be gone');
   assert.ok(await street(again) !== before, 'the next business should be on show');
   await walk(again, 'ArrowDown', VIEWS.slice(1, 4));
   assert.equal(await shown(again), 1);

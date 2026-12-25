@@ -956,7 +956,7 @@ if(hero&&cv){
   /* the first step of lighter.js: the street is painted once and stands still while the words, the bubble and the staff
    * message go on over it. It is painted again only when something in it changed, and moves for a moment after a touch */
   let awake=0,seal='';const still1=()=>motion.level<2&&!mo&&!hand&&t>=awake;
-  function hold(dt){t+=dt;cam=at;BUSY.a=0;const e=lot(at),k=[at,e.id,w,h,dpr,dark,Y,sc].join();pops(e,dt);
+  function hold(dt){t+=dt;cam=at;BUSY.a=0;const e=lot(at),k=[at,e.id,w,h,dpr,dark,Y,sc,e.stage?1:0].join();/* draw() is what shows and hides the staff message */pops(e,dt);
     if(k!==seal||!e.pic){seal=k;scene()}else bubble(e,X)}
   function step(dt){
     seal='';BUSY.step(dt);t+=dt;if(mo){mo.t+=dt/mo.d;cam=mix(mo.a,mo.b,smooth(mo.t));if(mo.t>=1){const f=mo.f;mo=null;cam=at;swept=t;f?.()}}
