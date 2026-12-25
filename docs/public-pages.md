@@ -14,20 +14,47 @@ tags to each as it sends it. Code: `crates/modules/webapp/src/pages.rs` (`routes
 
 ## Landing page
 
-`web/landing/` holds the page as three files: `landing.html` (markup), `landing.css`
-(styles) and `landing.js` (behaviour). The script is a file of its own because the app's
-Content Security Policy (`script-src 'self'`, set in `src/api/mod.rs`) blocks inline
-scripts; for the same reason the page loads no fonts from other sites. Inter and
+`web/landing/` holds the page as seven files. The scripts are files of their own because
+the app's Content Security Policy (`script-src 'self'`, set in `src/api/mod.rs`) blocks
+inline scripts, and they load in this order:
+
+| File | Holds |
+| --- | --- |
+| `landing.html`, `landing.css` | Markup and styles, light and dark |
+| `landing.js` | The demos and their wheel, sample dates, header links, jumps between sections, the scroll rail |
+| `hero.js` | The street at the top of the page, its drawing tools and the first three businesses |
+| `thread.js` | The silk strips under the headings of the lower sections |
+| `motion.js` | The interactive pieces in Safety, How it works, FAQ and Pricing |
+| `streets.js` | The other nine businesses of the street; loads with `defer` and uses the tools `hero.js` shares in `window.WebAgentStreet`, so the first view never waits for it |
+
+If `streets.js` fails to load, the street has the first three businesses. The Content
+Security Policy is also why the page loads no fonts from other sites. Inter and
 JetBrains Mono come from `web/vendor/fonts/fonts.css`; the display fonts the demos use
 (Instrument Serif, Fraunces, DM Serif Display, DM Sans, Nunito, Space Grotesk, Lexend,
 Archivo, Bricolage Grotesque, IBM Plex Sans, IBM Plex Mono, Libre Baskerville, Courier
 Prime) come from `web/vendor/fonts/display.css`, which only the landing page loads. They
 are latin subsets vendored from `@fontsource` 5.3.x under the SIL Open Font License 1.1.
 
+The page runs in this order: the street, the demos, Safety, How it works, FAQ, Pricing. The
+header links Demos, Safety, FAQ and Pricing.
+
+- **Street:** twelve sample businesses, each with its own heading, a question that types
+  itself, an answer and one staff message. Visitors can swipe, drag, use the dots or the
+  left and right keys, touch the scenery, or type a line of their own, which is matched to a
+  scripted answer in the browser. Only the scene on show and its neighbours keep painted
+  backdrops.
+- **Demos:** the first one is already in place under the street. Skip the demos goes to
+  Safety. Sample dates count from today (`DT` in `landing.js`).
+- **Lower sections:** Safety, How it works and FAQ each rest in place for about a third of a
+  screen before the next one (`.keep`, `rests()`).
+- **Jumps:** a header link, Skip the demos or a tap on the rail scrolls one screen straight to
+  the section, up or down, without showing what lies between (`leap()`).
+- **Reduced motion:** still drawings, and jumps with no animation. Drawings off screen pause.
+
 The demo chats, the role switches and each demo's minimize button and launcher are
-scripted previews: nothing on the page calls the app API or sends data. The page follows
-the "WebAgent landing page" design artifact. The header's Proceed to app button (and the
-hero and pricing buttons) point to `/app`; the page has no footer and no early-access form.
+scripted previews: nothing on the page calls the app API or sends data, including what a
+visitor types in the street or the FAQ box. The header's Proceed to app button (and the
+pricing buttons) point to `/app`; the page has no footer and no early-access form.
 The wheel shows six demos and Admin first; a "More demos" slide after Admin opens the other
 six one at a time or all at once, below Admin. A UI-only change to these files releases
 through the broker's `ui_deploy` lane with no Rust build.
