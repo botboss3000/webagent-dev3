@@ -394,7 +394,8 @@ impl Browsers {
         };
         if let Some(socket) = &self.settings.host {
             let mut stream = tokio::net::UnixStream::connect(socket).await?;
-            stream.write_all(b"{\"op\":\"session\"}\n").await?;
+            let line = super::host::request_line(socket, json!({"op":"session"}));
+            stream.write_all(&line).await?;
             let (read, write) = stream.into_split();
             return Ok(item(
                 0,
@@ -674,8 +675,7 @@ pub(super) fn sweep_folders(
 async fn ask(socket: &Path, request: &Value) -> Option<Value> {
     let stream = tokio::net::UnixStream::connect(socket).await.ok()?;
     let (read, mut write) = stream.into_split();
-    let mut line = request.to_string().into_bytes();
-    line.push(b'\n');
+    let line = super::host::request_line(socket, request.clone());
     let reply = async {
         write.write_all(&line).await.ok()?;
         let mut raw = Vec::new();

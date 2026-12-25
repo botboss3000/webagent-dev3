@@ -4,12 +4,16 @@
 //! process and relays its frames until either side closes, and the other operations answer
 //! once for the private folders the worker cannot reach (screenshots, sizes, deletion).
 //! Only the worker's UID may connect; the host's own UID may only ping, which is the
-//! container health check `--browser-host ping`.
+//! container health check `--browser-host ping`. Everything the worker starts shares its UID,
+//! so each start also writes a new key beside the socket ([`write_key`]) that the worker
+//! sends with every request ([`request_line`]). The host does not insist on it yet: the next
+//! release does, so that a worker which does not send it is never shut out during a release.
 use super::pool::{folder_bytes, folder_of, sweep_folders};
 use super::service::{read_artifact, Limits};
 use super::Settings;
 use serde_json::{json, Value};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -53,6 +57,47 @@ pub fn run(spec: &str) -> i32 {
     runtime.block_on(serve(&socket, Settings::from_env(), client))
 }
 
+/// The key file beside `socket`.
+fn key_file(socket: &Path) -> PathBuf {
+    socket.with_file_name("host.key")
+}
+
+/// Writes this start's random key beside `socket`, replacing the last one in one step. Only
+/// the host may write in that folder, and its group (the worker's) may read. Commands, Git
+/// and ability plugins share the worker's UID and group but run inside a Landlock fence
+/// ([`crate::sandbox`]) that does not include the folder, so only the worker itself can read
+/// the key.
+fn write_key(socket: &Path) -> std::io::Result<String> {
+    let key = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let path = key_file(socket);
+    let new = path.with_extension("new");
+    let _ = std::fs::remove_file(&new);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o640)
+        .open(&new)?;
+    file.write_all(key.as_bytes())?;
+    std::fs::rename(&new, &path)?;
+    Ok(key)
+}
+
+/// `request` as the header line for the host behind `socket`, with its current key. Call it
+/// once connected: the host writes the key before it listens, so a restarted host's new key
+/// is always the one read. A host from before the key has none and needs none.
+pub(super) fn request_line(socket: &Path, mut request: Value) -> Vec<u8> {
+    if let Ok(key) = std::fs::read_to_string(key_file(socket)) {
+        request["key"] = key.into();
+    }
+    let mut line = request.to_string().into_bytes();
+    line.push(b'\n');
+    line
+}
+
 async fn ping(socket: &Path) -> bool {
     let check = async {
         let mut stream = UnixStream::connect(socket).await.ok()?;
@@ -77,6 +122,9 @@ pub async fn serve(socket: &Path, settings: Settings, client: u32) -> i32 {
         .recursive(true)
         .create(&settings.root);
     let _ = std::fs::remove_file(socket);
+    if write_key(socket).is_err() {
+        return 1;
+    }
     let Ok(listener) = UnixListener::bind(socket) else {
         return 1;
     };
@@ -301,7 +349,19 @@ mod tests {
         }
         assert!(ping(&socket).await);
         let usage = format!(r#"{{"op":"usage","sid":"{sid}"}}"#);
+        // During a release one side can be older: a request without the key, as an older
+        // worker sends it, and one with it are both answered.
         assert_eq!(ask(&socket, &usage).await["bytes"], 7);
+        let line = request_line(&socket, json!({"op":"usage","sid":sid}));
+        let line = String::from_utf8(line).unwrap();
+        let key = std::fs::read_to_string(key_file(&socket)).unwrap();
+        assert!(key.len() == 64 && line.contains(&key));
+        assert_eq!(ask(&socket, line.trim_end()).await["bytes"], 7);
+        let mode = std::fs::metadata(key_file(&socket)).unwrap().permissions();
+        assert_eq!(mode.mode() & 0o777, 0o640);
+        // The other way round: a host from before the key wrote none, and gets none.
+        let old = request_line(&dir.path().join("none/host.sock"), json!({"op":"ping"}));
+        assert_eq!(old, b"{\"op\":\"ping\"}\n");
         let sweep = format!(r#"{{"op":"sweep","keep":["{sid}"],"running":[]}}"#);
         assert_eq!(ask(&socket, &sweep).await["usage"][sid], 7);
         assert_eq!(
