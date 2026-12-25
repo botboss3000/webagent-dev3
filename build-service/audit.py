@@ -128,6 +128,22 @@ AUDIT_PAUSE_SECONDS = 3600
 AUDIT_PAUSE_FAILURES = 3
 AUDIT_PAUSE_WAITING = 3
 PAUSED_AUDITOR = "broker (audits paused)"
+# The third send-back of one audit asks the user, whatever the finding.
+SEND_BACKS_BEFORE_USER = 3
+FINDING_CHOICES = ["Proceed anyway", "Fix it first", "Stop this change"]
+FINDING_QUESTION_CHARS = 600
+# Statuses of a numbered finding that still hold its release (audit_findings.status).
+BLOCKING_FINDINGS = ("open", "disputed", "stands", "fix first", "user decides")
+# Stages of a verdict given before the release. R3a records `dispute`; after it that is an audit's latest verdict.
+PRE_STAGES = ("pre", "dispute")
+TEXT_CHOICE = "choose Proceed anyway, Fix it first or Stop this change; your text is kept with it"
+VERDICT_SETTLED = "Not recorded: the builder contested this send-back or the user was asked about it; stop here."
+TEXT_CHANGED = "closed: the change was finished again, and an auditor judges the new version"
+TEXT_ABANDONED = "closed: the task was abandoned"
+TEXT_OFF = "closed: no build auditor is assigned any more"
+TEXT_STOPPED = "closed: the user stopped this change"
+TEXT_REBUILD = "Waiting for the user's answer; it builds again after it"
+TEXT_RELEASES_AGAIN = "closed: the task releases again and gets an audit of its own"
 
 
 class AuditError(ValueError):
@@ -239,6 +255,56 @@ def _wanted(item):
     """One wanted change as a line for the builder: its harm, how sure the auditor is, and the fix."""
     about = ", ".join(str(item[key]) for key in ("harm", "confidence") if item.get(key) and item[key] != "none")
     return item["required_change"][:1200] + (" (" + about + ")" if about else "")
+
+
+def _effective(stage, verdict, checked):
+    """The verdict as recorded: a pre-build send-back whose wanted changes are all harmless is a pass, and its
+    findings are the release's follow-ups."""
+    if stage == "pre" and verdict == "revise":
+        wanted = [item for item in checked if _unmet(item)]
+        if wanted and all(_harmless(item) for item in wanted):
+            return "pass"
+    return verdict
+
+
+def _automatic(text):
+    """The outcome of a card that closed by itself."""
+    return _canonical({"choice": None, "text": text, "user_id": None, "automatic": True})
+
+
+def _send_back_question(count, items):
+    """The question of a send-back that reaches the user; items are (number, claim)."""
+    shown = items[:5]
+    head = "This change was sent back %d times. Still open: " % count
+    tail = ("; and %d more" % (len(items) - len(shown)) if len(items) > len(shown) else "") + ". What should happen?"
+    room = (FINDING_QUESTION_CHARS - len(head) - len(tail)) // len(shown)
+    parts = []
+    for number, claim in shown:
+        lead = "finding %d: " % number
+        parts.append(lead + _clip(claim, room - len(lead) - 2).rstrip("."))
+    return head + "; ".join(parts) + tail
+
+
+def change_fingerprint(files):
+    """A digest of a task's own change that other releases do not move: per file its path, kind, executable bit and
+    changed blocks with three lines around them, without line numbers; file hashes when either side is not text."""
+    rows = []
+    for name, before, after in sorted(files, key=lambda row: row[0]):
+        path = name[3:] if name.startswith("v3/") else name
+        kind = "added" if before is None else "deleted" if after is None else "changed"
+        bits = [None if side is None else bool(side[0] & 0o100) for side in (before, after)]
+        try:
+            old, new = ("" if side is None else side[1].decode("utf-8") for side in (before, after))
+            text = "\0" not in old and "\0" not in new
+        except UnicodeDecodeError:
+            text = False
+        if text:
+            lines = list(difflib.unified_diff(old.split("\n"), new.split("\n"), n=3, lineterm=""))[2:]
+            rows.append([path, kind, *bits, "text", ["@@" if line.startswith("@@") else line for line in lines]])
+        else:
+            rows.append([path, kind, *bits, "binary",
+                         *(None if side is None else hashlib.sha256(side[1]).hexdigest() for side in (before, after))])
+    return "chg1:" + hashlib.sha256(_canonical(rows).encode("utf-8")).hexdigest()
 
 
 def _validate_findings(findings, criteria):
@@ -372,6 +438,14 @@ class AuditStore:
         for column in ("cited_requests", "part", "other_requests", "request_source", "later_messages"):
             if column not in columns:
                 self.db.execute("ALTER TABLE audits ADD COLUMN " + column + " TEXT")
+        # Added for send-backs: the decisions the last pre-build launch was shown, auditor wait and the late audit.
+        for column, kind in (("decisions", "TEXT"), ("wait_seconds", "REAL"), ("late_audit", "TEXT")):
+            if column not in columns:
+                self.db.execute("ALTER TABLE audits ADD COLUMN " + column + " " + kind)
+        if "launch_id" not in {row[1] for row in self.db.execute("PRAGMA table_info(verdicts)")}:
+            self.db.execute("ALTER TABLE verdicts ADD COLUMN launch_id TEXT")
+        if "findings" not in {row[1] for row in self.db.execute("PRAGMA table_info(cards)")}:
+            self.db.execute("ALTER TABLE cards ADD COLUMN findings TEXT")
         # Added after the first release: the builder session each auditor chat nests under.
         launch_columns = {row[1] for row in self.db.execute("PRAGMA table_info(auditor_launches)")}
         if "builder_session_id" not in launch_columns:
@@ -432,7 +506,7 @@ class AuditStore:
             )
         return self.snapshot(audit_id)
 
-    def supersede(self, audit_id):
+    def supersede(self, audit_id, text=TEXT_RELEASES_AGAIN):
         """Close an earlier release's audit because its task releases again: unfinished stages count as skipped,
         and its open auditors and questions end. The task's next release gets an audit of its own."""
         now = _now()
@@ -443,8 +517,7 @@ class AuditStore:
                             "AND status IN ('pending','launched')", (now, audit_id))
             self.db.execute(
                 "UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE audit_id=? AND status='open'",
-                (_canonical({"choice": None, "text": "closed: the task releases again and gets an audit of its own",
-                             "user_id": None, "automatic": True}), now, audit_id))
+                (_automatic(text), now, audit_id))
 
     def latest_for_task(self, task_id):
         """The newest audit snapshot for one broker task, or None."""
@@ -780,13 +853,23 @@ class AuditStore:
             rerun = True
         elif state in ("building", "prebuild_passed"):
             rerun = bool(inputs) and audited is not None and audited != inputs
+        elif state == "awaiting_user" and self._latest_stage(audit_id) in PRE_STAGES:
+            # A question about the pre-build audit: a changed draft closes it, and an auditor judges the new version.
+            rerun = bool(inputs) and audited != inputs
+            if not rerun:
+                return False
         else:
             return False
+        now = _now()
         with self.db:
             self.db.execute(
                 "UPDATE audits SET state=?,audited_inputs=?,updated_at=? WHERE id=?",
-                ("revising" if rerun and state == "prebuild_passed" else state,
-                 inputs or audited, _now(), audit_id))
+                ("revising" if rerun and state in ("prebuild_passed", "awaiting_user") else state,
+                 inputs or audited, now, audit_id))
+            if rerun:
+                self.db.execute("UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE audit_id=? AND "
+                                "status='open' AND batch IN ('stage','ask','finding')",
+                                (_automatic(TEXT_CHANGED), now, audit_id))
         if rerun:
             # An auditor still judging the earlier inputs may not decide these: its verdict is refused.
             self.finish_launches(audit_id, "prebuild", "superseded")
@@ -878,6 +961,96 @@ class AuditStore:
             )
             self.db.execute("UPDATE audits SET updated_at=? WHERE id=?", (now, audit_id))
         return _evidence_view(self._row("evidence", "id", record))
+
+    def _latest_stage(self, audit_id):
+        """The stage of the audit's newest verdict, or None."""
+        row = self.db.execute("SELECT stage FROM verdicts WHERE audit_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
+                              (audit_id,)).fetchone()
+        return row["stage"] if row is not None else None
+
+    def sent_back(self, audit_id):
+        """Whether this exact draft was sent back: the inputs of the last send-back are the audited ones."""
+        row = self._audit(audit_id)
+        return bool(row["revise_inputs"]) and row["revise_inputs"].rsplit("#", 1)[0] == (row["audited_inputs"] or "")
+
+    def _send_backs(self, audit_id):
+        """How often the pre-build auditor sent this audit back; a launch's correction counts once."""
+        row = self.db.execute(
+            "SELECT COUNT(DISTINCT launch_id) + SUM(launch_id IS NULL) FROM verdicts WHERE audit_id=? AND stage='pre' "
+            "AND verdict='revise' AND timed_out=0", (audit_id,)).fetchone()
+        return row[0] or 0
+
+    def _insert_card(self, row, criterion, stage, question, choices, batch, now, findings=None):
+        """Insert one card of the audit row and return its id. Opens no transaction: the caller's holds it."""
+        card_id = "card-" + uuid.uuid4().hex[:12]
+        self.db.execute(
+            "INSERT INTO cards(id,audit_id,session_id,criterion,stage,question,choices,status,batch,created_at,"
+            "findings) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (card_id, row["id"], row["session_id"], criterion, stage, question.strip(), _canonical(choices), "open",
+             batch, now, _canonical(findings) if findings is not None else None))
+        return card_id
+
+    def _settle_send_back(self, audit_id, now):
+        """Set the state after a send-back's findings were decided, inside the caller's transaction: a question still
+        open waits for the user, a finding that still blocks sends it back, else it passes."""
+        last = self.db.execute(
+            "SELECT id FROM verdicts WHERE audit_id=? AND stage='pre' AND verdict='revise' AND timed_out=0 "
+            "ORDER BY created_at DESC,rowid DESC LIMIT 1", (audit_id,)).fetchone()
+        statuses = [r["status"] for r in self.db.execute(
+            "SELECT status FROM audit_findings WHERE audit_id=? AND verdict_id=?", (audit_id, last["id"] if last else ""))]
+        asking = self.db.execute("SELECT 1 FROM cards WHERE audit_id=? AND status='open' AND batch='finding' LIMIT 1",
+                                 (audit_id,)).fetchone()
+        if asking is not None or "user decides" in statuses:
+            state = "awaiting_user"
+        elif any(status in BLOCKING_FINDINGS for status in statuses):
+            state = "revising"
+        else:
+            state = "prebuild_passed"
+        self.db.execute("UPDATE audits SET state=?,updated_at=? WHERE id=?", (state, now, audit_id))
+
+    def repeated_verdict(self, launch_id, verdict, findings):
+        """The stored result when this launch sends the same verdict and findings again, else None. Writes nothing."""
+        row = self.db.execute("SELECT * FROM verdicts WHERE launch_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
+                              (launch_id,)).fetchone() if launch_id else None
+        if row is None:
+            return None
+        try:
+            checked = _validate_findings(findings, self._version(row["audit_id"]))
+        except AuditError:
+            return None
+        if row["verdict"] == _effective(row["stage"], verdict, checked) and row["findings"] == _canonical(checked):
+            return {"audit": self.snapshot(row["audit_id"]), "cards_for_user": [], "findings": checked}
+        return None
+
+    def verdict_settled(self, launch):
+        """Whether this launch gave the newest pre-build verdict and the builder contested one of its findings or
+        the user was asked about them: then that auditor may not change it."""
+        last = self.db.execute(
+            "SELECT id,launch_id FROM verdicts WHERE audit_id=? AND stage='pre' ORDER BY created_at DESC,rowid DESC "
+            "LIMIT 1", (launch["audit_id"],)).fetchone()
+        if last is None or last["launch_id"] != launch["id"]:
+            return False
+        return self.db.execute(
+            "SELECT 1 FROM cards WHERE audit_id=? AND status='open' AND batch='finding' UNION ALL SELECT 1 FROM "
+            "audit_findings WHERE audit_id=? AND verdict_id=? AND (status<>'open' OR contested_at IS NOT NULL) LIMIT 1",
+            (launch["audit_id"], launch["audit_id"], last["id"])).fetchone() is not None
+
+    def closed_cards(self, now=None):
+        """App questions that closed by themselves within the last hour, for the app to settle in their chats."""
+        now = _now() if now is None else now
+        rows = self.db.execute(
+            "SELECT c.id,c.audit_id,c.session_id,c.outcome,a.task_id FROM cards c JOIN audits a ON a.id=c.audit_id "
+            "WHERE c.status='answered' AND c.answered_at>=? AND c.session_id IS NOT NULL ORDER BY c.answered_at,c.id",
+            (now - 3600,)).fetchall()
+        closed = []
+        for row in rows:
+            outcome = json.loads(row["outcome"]) if row["outcome"] else {}
+            if not outcome.get("automatic"):
+                continue
+            reason = str(outcome.get("text") or "").removeprefix("closed: ").rstrip(".")
+            closed.append({"id": row["id"], "audit_id": row["audit_id"], "task_id": row["task_id"],
+                           "session_id": row["session_id"], "note": "No answer is needed any more: " + reason + "."})
+        return closed
 
     def _revise_key(self, audit_id, inputs):
         """The inputs digest plus the builder's evidence count, so new evidence after a revise counts as a change."""
@@ -1016,7 +1189,7 @@ class AuditStore:
         }
 
     def enqueue_launch(self, audit_id, role, agent_id, message, *, kind="launch",
-                       user_id=None, timeout_seconds=None, deadline_at=None, not_before=None):
+                       user_id=None, timeout_seconds=None, deadline_at=None, not_before=None, decisions=None):
         """Queue one auditor session launch (or register-only lookup) for the app to deliver."""
         row = self._audit(audit_id)
         if role not in AUDITOR_ROLES:
@@ -1043,6 +1216,8 @@ class AuditStore:
         with self.db:
             launch_id = self._insert_launch(row, role, stage, agent_id, message, kind, user_id, now, deadline_at,
                                             not_before)
+            if role == "prebuild" and kind == "launch" and decisions is not None:
+                self.db.execute("UPDATE audits SET decisions=? WHERE id=?", (_canonical(list(decisions)), audit_id))
         return self.launch_view(launch_id)
 
     def _insert_launch(self, row, role, stage, agent_id, message, kind, user_id, now, deadline_at, not_before=None):
@@ -1312,6 +1487,13 @@ class AuditStore:
         expired.extend(self._recover_asks())
         return expired
 
+    def _proven_harm(self, audit_id):
+        """Whether the newest pre-build verdict proves a harmful finding (an ask may sit beside one)."""
+        row = self.db.execute("SELECT findings FROM verdicts WHERE audit_id=? AND stage='pre' ORDER BY created_at DESC,"
+                              "rowid DESC LIMIT 1", (audit_id,)).fetchone()
+        return row is not None and any(_unmet(f) and not _harmless(f) and f.get("confidence") == "proven"
+                                       for f in json.loads(row["findings"]))
+
     def _sweep_cards(self, now):
         """Expire unanswered cards on the low tier; normal and high keep holding deployment."""
         rows = self.db.execute(
@@ -1322,6 +1504,12 @@ class AuditStore:
         for row in rows:
             deadline = row["created_at"] + AUDITOR_TIMEOUT_SECONDS.get(row["tier"], 1800)
             if deadline > now or row["tier"] != "low":
+                continue
+            # Only the no-verdict question and an auditor's own question answer themselves; a finding never does.
+            if not (row["batch"] in ("ask", "amendment") or (
+                    row["batch"] == "stage" and row["question"].startswith(NO_VERDICT_QUESTIONS))):
+                continue
+            if row["batch"] == "ask" and self._proven_harm(row["audit_id"]):
                 continue
             proceeds = row["batch"] in ("stage", "ask")
             chosen = "Proceed on best guess" if proceeds else None
@@ -1358,7 +1546,8 @@ class AuditStore:
             })
         return expired
 
-    def record_verdict(self, audit_id, stage, auditor, verdict, findings, *, timed_out=False, correction=False):
+    def record_verdict(self, audit_id, stage, auditor, verdict, findings, *, timed_out=False, correction=False,
+                       launch_id=None):
         """Apply a pre-build, post-build or second-auditor verdict mapped to frozen criteria. With correction, the
         auditor that passed the pre-build stage may take its pass back until the release is live."""
         if stage not in ("pre", "post", "second"):
@@ -1383,10 +1572,8 @@ class AuditStore:
             )
         if timed_out:
             verdict = "ask" if row["tier"] == "high" else "pass"
-        elif stage == "pre" and verdict == "revise":
-            wanted = [item for item in checked if _unmet(item)]
-            if wanted and all(_harmless(item) for item in wanted):
-                verdict = "pass"  # No proven harm: the release goes on and the findings are its follow-ups.
+        else:
+            verdict = _effective(stage, verdict, checked)  # no proven harm: the findings are follow-ups
         opened_cards = []
         state = row["state"]
         if verdict == "pass":
@@ -1405,8 +1592,8 @@ class AuditStore:
                 if item["verdict"] == "not met" and item["required_change"] and item["criterion"] != OTHER_FAULT:
                     cid = item["criterion"]
                     round_counts[cid] = round_counts.get(cid, 0) + 1
-                    if round_counts[cid] > MAX_FIX_ROUNDS:
-                        opened_cards.append(cid)
+                    if round_counts[cid] > MAX_FIX_ROUNDS and stage != "pre":
+                        opened_cards.append(cid)  # the pre-build stage asks at the third send-back instead
             state = "revising"
         now = _now()
         with self.db:
@@ -1417,15 +1604,45 @@ class AuditStore:
                 (_canonical({"choice": None, "text": "closed: the auditor judged again with the user's later "
                              "messages", "user_id": None, "automatic": True}), now, audit_id),
             )
+            if not timed_out:
+                # A real answer makes "nobody has checked this" untrue.
+                for card in self.db.execute("SELECT id,question FROM cards WHERE audit_id=? AND status='open' AND "
+                                            "batch='stage'", (audit_id,)).fetchall():
+                    if card["question"].startswith(NO_VERDICT_QUESTIONS):
+                        self.db.execute("UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE id=?",
+                                        (_canonical({"choice": None, "text": "closed: the auditor answered",
+                                                     "user_id": None, "automatic": True}), now, card["id"]))
             if stage == "pre" and verdict == "revise":
                 self.db.execute("UPDATE audits SET revise_inputs=? WHERE id=?",
                                 (self._revise_key(audit_id, row["audited_inputs"]), audit_id))
+            verdict_id = "ver-" + uuid.uuid4().hex[:12]
             self.db.execute(
-                "INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at) "
-                "VALUES(?,?,?,?,?,?,?,?)",
-                ("ver-" + uuid.uuid4().hex[:12], audit_id, stage, auditor.strip(), verdict,
-                 _canonical(checked), int(bool(timed_out)), now),
+                "INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at,launch_id) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (verdict_id, audit_id, stage, auditor.strip(), verdict,
+                 _canonical(checked), int(bool(timed_out)), now, launch_id),
             )
+            numbered, finding_cards = [], []
+            if stage == "pre" and verdict == "revise" and not timed_out:
+                # Each harmful wanted change gets the audit's next number; numbers are never reused.
+                number = self.db.execute("SELECT COALESCE(MAX(number),0) FROM audit_findings WHERE audit_id=?",
+                                         (audit_id,)).fetchone()[0]
+                for position, item in enumerate(checked):
+                    if _unmet(item) and not _harmless(item):
+                        number += 1
+                        numbered.append((number, item))
+                        self.db.execute("INSERT INTO audit_findings(audit_id,number,verdict_id,position,status) "
+                                        "VALUES(?,?,?,?,'open')", (audit_id, number, verdict_id, position))
+                count = self._send_backs(audit_id) if numbered else 0
+                if count >= SEND_BACKS_BEFORE_USER:
+                    # The third send-back asks the user, whatever the finding.
+                    first = numbered[0][1]["criterion"]
+                    criterion = first if first != OTHER_FAULT else criteria[0]["id"]
+                    self._insert_card(row, criterion, "pre", _send_back_question(
+                        count, [(n, item.get("evidence") or "") for n, item in numbered]),
+                        FINDING_CHOICES, "finding", now, [n for n, _ in numbered])
+                    state = "awaiting_user"
+                    finding_cards.append(criterion)
             self.db.execute(
                 "UPDATE audits SET state=?,rounds=?,updated_at=?,prebuild_verdict=CASE WHEN ?='pre' "
                 "THEN ? ELSE prebuild_verdict END,postbuild_verdict=CASE WHEN ?='post' THEN ? ELSE "
@@ -1439,7 +1656,7 @@ class AuditStore:
                            "still finds it unmet. Continue anyway, or stop this change?",
                            ["Proceed on best guess", "Stop this change"])
         ask_cards = self._open_ask_cards(audit_id, card_stage, checked) if verdict == "ask" and not timed_out else []
-        return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards + ask_cards,
+        return {"audit": self.snapshot(audit_id), "cards_for_user": opened_cards + finding_cards + ask_cards,
                 "findings": checked}
 
     # Pass over an audit stage with no auditor assigned: no verdict row, so nothing is delivered or shown.
@@ -1450,7 +1667,8 @@ class AuditStore:
                    "post": ("deployed", "postbuilding"), "second": ("second_review",)}
         if stage not in allowed:
             raise AuditError("stage must be pre, post or second")
-        if row["state"] not in allowed[stage]:
+        asking = stage == "pre" and row["state"] == "awaiting_user" and self._latest_stage(audit_id) in PRE_STAGES
+        if row["state"] not in allowed[stage] and not asking:
             raise AuditError(stage + " stage cannot be skipped in state " + row["state"])
         if stage == "pre":
             state = "prebuild_passed"
@@ -1471,13 +1689,19 @@ class AuditStore:
                 "AND status IN ('pending','launched')",
                 (audit_id, {"pre": "prebuild", "post": "postbuild", "second": "second"}[stage]),
             )
+            if asking:
+                self.db.execute("UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE audit_id=? AND "
+                                "status='open'", (_automatic(TEXT_OFF), now, audit_id))
         return self.snapshot(audit_id)
 
     def record_timeout(self, audit_id, stage, auditor, reason=""):
         """Apply the auditor timeout policy: the release goes on marked not audited; the high tier (access, payment,
         deletion, tool permission, broker authority) holds for the user.
-        reason says why an auditor whose run failed gives no verdict; empty means it was only too slow."""
+        reason says why an auditor whose run failed gives no verdict; empty means it was only too slow.
+        A send-back stands when a second look at the same draft crashes or is too slow: nothing is recorded."""
         row = self._audit(audit_id)
+        if stage == "pre" and row["state"] == "revising" and self.sent_back(audit_id):
+            return {"audit": self.snapshot(audit_id), "cards_for_user": [], "findings": []}
         criteria = self._version(audit_id)
         high = row["tier"] == "high"
         findings = [{
@@ -1511,15 +1735,8 @@ class AuditStore:
         if not isinstance(question, str) or not question.strip() or len(question) > 200:
             raise AuditError("card question must be 1-200 characters")
         checked = _validate_choices(choices)
-        card_id = "card-" + uuid.uuid4().hex[:12]
-        now = _now()
         with self.db:
-            self.db.execute(
-                "INSERT INTO cards(id,audit_id,session_id,criterion,stage,question,choices,status,"
-                "batch,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                (card_id, audit_id, row["session_id"], criterion, stage, question.strip(),
-                 _canonical(checked), "open", batch, now),
-            )
+            card_id = self._insert_card(row, criterion, stage, question, checked, batch, _now())
         return self.card(card_id)
 
     def answer_card(self, card_id, answer, user_id=None):
@@ -1540,6 +1757,10 @@ class AuditStore:
             raise AuditError("card text must be at most 2000 characters")
         if not choice and not text.strip():
             raise AuditError("choose an option or write an answer")
+        if row["batch"] == "finding":
+            if choice is None:
+                raise AuditError(TEXT_CHOICE)
+            return self._answer_finding_card(row, choice, text.strip(), user_id)
         outcome = _canonical({"choice": choice, "text": text.strip(), "user_id": user_id})
         now = _now()
         with self.db:
@@ -1589,6 +1810,35 @@ class AuditStore:
             return view
         return self.card(card_id)
 
+    def _answer_finding_card(self, row, choice, text, user_id):
+        """Apply the user's answer to a send-back question: its findings are allowed or must be fixed first, or the
+        change stops and every other question of the audit closes."""
+        audit_id, now = row["audit_id"], _now()
+        numbers = json.loads(row["findings"]) if row["findings"] else []
+        marks = ",".join("?" * len(numbers))
+        with self.db:
+            self.db.execute("UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE id=?",
+                            (_canonical({"choice": choice, "text": text, "user_id": user_id}), now, row["id"]))
+            if choice == "Stop this change":
+                self.db.execute("UPDATE audits SET state='stopped',updated_at=? WHERE id=?", (now, audit_id))
+                self.db.execute("UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE audit_id=? AND "
+                                "status='open'", (_automatic(TEXT_STOPPED), now, audit_id))
+            else:
+                status = "allowed" if choice == "Proceed anyway" else "fix first"
+                if numbers:
+                    self.db.execute("UPDATE audit_findings SET status=?,decided_at=? WHERE audit_id=? AND number IN ("
+                                    + marks + ")", (status, now, audit_id, *numbers))
+                self._settle_send_back(audit_id, now)
+        about = ", ".join(str(n) for n in numbers)
+        if choice == "Proceed anyway":
+            self.record_accuracy(audit_id, "user_override", _clip(("The user let finding " + about + " go live. "
+                                                                   + text).strip(), 2000), criterion=row["criterion"])
+        if text:
+            later = self.intent_record(audit_id)["later_messages"]
+            self._store_later(audit_id, later + [{"role": "user", "at": now, "card": row["id"], "text": _clip(
+                "The user answered \"" + choice + "\" about finding " + about + ": " + text, 1500)}])
+        return self.card(row["id"])
+
     def _apply_stage_card_answer(self, row, choice):
         """Apply a round-limit card answer: proceed to deploy or stop the change."""
         audit_id = row["audit_id"]
@@ -1598,6 +1848,9 @@ class AuditStore:
                 self.db.execute(
                     "UPDATE audits SET state='stopped',updated_at=? WHERE id=?", (now, audit_id)
                 )
+                # deploy_gate looks at open cards first: one left open would hold the stopped release forever.
+                self.db.execute("UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE audit_id=? AND "
+                                "status='open' AND id<>?", (_automatic(TEXT_STOPPED), now, audit_id, row["id"]))
             return
         if choice != "Proceed on best guess":
             return
@@ -2428,6 +2681,7 @@ def _card_view(row):
         "choices": json.loads(row["choices"]), "status": row["status"],
         "batch": row["batch"], "outcome": json.loads(row["outcome"]) if row["outcome"] else None,
         "created_at": row["created_at"], "answered_at": row["answered_at"],
+        "findings": json.loads(row["findings"]) if row["findings"] else [],
     }
 
 
@@ -2851,7 +3105,10 @@ CREATE TABLE IF NOT EXISTS audits (
   postbuild_verdict TEXT,
   rounds TEXT NOT NULL DEFAULT '{}',
   created_at REAL NOT NULL,
-  updated_at REAL NOT NULL
+  updated_at REAL NOT NULL,
+  decisions TEXT,
+  wait_seconds REAL,
+  late_audit TEXT
 );
 CREATE TABLE IF NOT EXISTS intent_versions (
   audit_id TEXT NOT NULL REFERENCES audits(id),
@@ -2870,8 +3127,13 @@ CREATE TABLE IF NOT EXISTS verdicts (
   verdict TEXT NOT NULL,
   findings TEXT NOT NULL,
   timed_out INTEGER NOT NULL,
-  created_at REAL NOT NULL
+  created_at REAL NOT NULL,
+  launch_id TEXT
 );
+CREATE TABLE IF NOT EXISTS audit_findings (
+  audit_id TEXT NOT NULL, number INTEGER NOT NULL, verdict_id TEXT NOT NULL, position INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open', claim TEXT, contested_at REAL, evidence TEXT, quote_from TEXT, quote TEXT,
+  decided_at REAL, issue_entry INTEGER, PRIMARY KEY (audit_id, number));
 CREATE TABLE IF NOT EXISTS cards (
   id TEXT PRIMARY KEY,
   audit_id TEXT NOT NULL REFERENCES audits(id),
@@ -2884,7 +3146,8 @@ CREATE TABLE IF NOT EXISTS cards (
   batch TEXT NOT NULL,
   outcome TEXT,
   created_at REAL NOT NULL,
-  answered_at REAL
+  answered_at REAL,
+  findings TEXT
 );
 CREATE TABLE IF NOT EXISTS audit_gaps (
   id TEXT PRIMARY KEY,

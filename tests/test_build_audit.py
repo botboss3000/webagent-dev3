@@ -179,7 +179,7 @@ class StateMachineTests(unittest.TestCase):
     def test_three_fix_rounds_then_one_card_per_criterion(self):
         self.intent()
         self.store.start_build(self.aid)
-        for _ in range(3):
+        for _ in range(audit.SEND_BACKS_BEFORE_USER - 1):
             result = self.store.record_verdict(
                 self.aid, "pre", "prebuild-auditor", "revise", [finding("guide", "not met", "Fix it")]
             )
@@ -276,7 +276,7 @@ class StateMachineTests(unittest.TestCase):
     def test_low_tier_silence_proceeds_with_a_recorded_gap(self):
         self.intent()
         self.assertEqual(self.store.snapshot(self.aid)["tier"], "low")
-        card = self.store.open_card(self.aid, "guide", "pre", "Which way?",
+        card = self.store.open_card(self.aid, "guide", "pre", audit.NO_VERDICT_QUESTIONS[1] + ", so nobody checked.",
                                     ["Proceed on best guess", "Stop this change"])
         expired = self.store.sweep_timeouts(audit._now() + audit.AUDITOR_TIMEOUT_SECONDS["low"] + 1)
         self.assertEqual([item["card_id"] for item in expired], [card["id"]])
@@ -1427,10 +1427,168 @@ class AskCardTests(unittest.TestCase):
     def test_round_limit_card_asks_plainly(self):
         item = {"criterion": "hide", "verdict": "not met", "evidence": "still shown",
                 "required_change": "hide them", "user_input_needed": False}
-        for _ in range(audit.MAX_FIX_ROUNDS + 1):
+        for _ in range(audit.SEND_BACKS_BEFORE_USER):
             self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "revise", [item])
         question = self.cards()[0]["question"]
-        self.assertIn("still finds it unmet. Continue anyway, or stop this change?", question)
+        self.assertEqual("This change was sent back 3 times. Still open: finding 3: still shown. What should happen?",
+                         question)
+
+
+class SendBackTests(unittest.TestCase):
+    """R1b: change fingerprints, numbered findings, the third send-back's question and its three answers."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.aid = self.audit("main", "src/a.rs")
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def audit(self, name, path):
+        aid = self.store.create_audit(name, "chat-" + name, None, [path], name)["id"]
+        self.store.snapshot_intent(aid, [{"role": "user", "text": name}], {})
+        self.store.freeze_intent(aid, [{"id": "guide", "text": name}], "broker", "frozen")
+        self.store.start_build(aid, "in-1")
+        return aid
+
+    def send_back(self, aid, launch, findings=None):
+        return self.store.record_verdict(aid, "pre", "auditor", "revise",
+                                         findings or [finding("guide", "not met", "fix it")], launch_id=launch)
+
+    def asked(self, aid=None):
+        aid = aid or self.aid
+        for n in range(audit.SEND_BACKS_BEFORE_USER):
+            self.send_back(aid, "l%d" % n)
+        return [c for c in self.store.cards(aid, "open") if c["batch"] == "finding"][0]
+
+    def test_change_fingerprint_rules(self):
+        lines = ["line %d" % n for n in range(100)]
+        text = lambda rows: "\n".join(rows).encode()
+        edit = lambda rows, n, value: rows[:n] + [value] + rows[n + 1:]
+        fp = lambda before, after, modes=(0o644, 0o644), name="v3/a.py": audit.change_fingerprint(
+            [(name, None if before is None else (modes[0], before), None if after is None else (modes[1], after))])
+        first = fp(text(lines), text(edit(lines, 50, "changed")))
+        above = ["new top %d" % n for n in range(20)]
+        self.assertEqual(first, fp(text(above + lines), text(above + edit(lines, 50, "changed"))))
+        moved = lines[:10] + lines[60:70] + lines[10:60] + lines[70:]
+        others = [
+            fp(text(lines), text(edit(edit(lines, 50, "changed"), 52, "also"))),
+            fp(text(lines), text(moved)),
+            fp(text(lines), text(edit(lines, 50, "    line 50"))),
+            fp(text(lines), text(lines), (0o644, 0o755)),
+            fp(b"\0bin", b"\0bon"),
+            fp(None, text(lines)),
+            fp(text(lines), None),
+        ]
+        self.assertEqual(len({first, *others}), len(others) + 1)
+        self.assertTrue(first.startswith("chg1:"))
+
+    def test_the_third_send_back_asks_the_user_whatever_the_finding(self):
+        self.send_back(self.aid, "l1")
+        self.send_back(self.aid, "l2", [finding("guide", "not met", "a"), finding("guide", "partly", "b")])
+        self.assertEqual(self.store.cards(self.aid, "open"), [])
+        result = self.send_back(self.aid, "l3", [dict(finding("other", "not met", "rename"), evidence="wrong name"),
+                                                 finding("guide")])
+        cards = self.store.cards(self.aid, "open")
+        self.assertEqual(len(cards), 1)
+        card = cards[0]
+        self.assertEqual((card["batch"], card["choices"], card["criterion"], card["findings"]),
+                         ("finding", audit.FINDING_CHOICES, "guide", [4]))
+        self.assertEqual(card["question"],
+                         "This change was sent back 3 times. Still open: finding 4: wrong name. What should happen?")
+        self.assertEqual(result["cards_for_user"], ["guide"])
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "awaiting_user")
+
+    def test_a_correction_is_not_another_send_back(self):
+        self.send_back(self.aid, "l1")
+        self.send_back(self.aid, "l1", [finding("guide", "not met", "fix it better")])
+        self.send_back(self.aid, "l2")
+        self.assertEqual(self.store._send_backs(self.aid), 2)
+        self.assertEqual(self.store.cards(self.aid, "open"), [])
+
+    def test_the_three_answers_to_a_finding_question(self):
+        expected = {"Proceed anyway": ("allowed", "prebuild_passed"), "Fix it first": ("fix first", "revising"),
+                    "Stop this change": ("open", "stopped")}
+        for choice, (status, state) in expected.items():
+            aid = self.audit(choice, "src/b.rs")
+            card = self.asked(aid)
+            self.store.answer_card(card["id"], {"choice": choice})
+            found = self.store.db.execute("SELECT status FROM audit_findings WHERE audit_id=? AND number=3",
+                                          (aid,)).fetchone()[0]
+            self.assertEqual((found, self.store.snapshot(aid)["state"]), (status, state), choice)
+            overrides = self.store.db.execute("SELECT COUNT(*) FROM accuracy WHERE audit_id=? AND kind='user_override'",
+                                              (aid,)).fetchone()[0]
+            self.assertEqual(overrides, choice == "Proceed anyway")
+        self.assertTrue(self.store.deploy_gate(self.store.latest_for_task("Proceed anyway")["id"])["deploy"])
+
+    def test_stopping_a_change_closes_its_other_questions(self):
+        card = self.asked()
+        row = self.store._audit(self.aid)
+        with self.store.db:
+            other = self.store._insert_card(row, "guide", "pre", "Which way?", ["A", "B"], "ask", audit._now())
+        self.store.answer_card(card["id"], {"choice": "Stop this change"})
+        self.assertEqual(self.store.cards(self.aid, "open"), [])
+        self.assertEqual(self.store.card(other)["outcome"]["text"], audit.TEXT_STOPPED)
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "cancel")
+
+    def test_text_alone_does_not_answer_a_finding_question(self):
+        card = self.asked()
+        with self.assertRaisesRegex(audit.AuditError, "choose Proceed anyway"):
+            self.store.answer_card(card["id"], {"text": "do it"})
+        self.assertEqual(self.store.card(card["id"])["status"], "open")
+        self.store.answer_card(card["id"], {"choice": "Fix it first", "text": "do it"})
+        later = self.store.intent_record(self.aid)["later_messages"][-1]
+        self.assertEqual(later["text"], 'The user answered "Fix it first" about finding 3: do it')
+
+    def test_silence_never_answers_a_finding_question(self):
+        aid = self.audit("low", "docs/a.md")
+        card = self.asked(aid)
+        self.store.sweep_timeouts(audit._now() + 10 ** 6)
+        self.assertEqual(self.store.card(card["id"])["status"], "open")
+        self.assertFalse(self.store.deploy_gate(aid)["deploy"])
+
+    def test_silence_never_answers_an_ask_beside_a_proven_finding(self):
+        ask = dict(finding("guide", "unclear"), question="Keep it?", choices=["Yes", "No"])
+        proven = dict(finding("guide", "not met", "keep the lock"), harm="broken behaviour", confidence="proven")
+        held, free = self.audit("held", "docs/a.md"), self.audit("free", "docs/b.md")
+        self.store.record_verdict(held, "pre", "auditor", "ask", [ask, proven])
+        self.store.record_verdict(free, "pre", "auditor", "ask", [ask])
+        self.store.sweep_timeouts(audit._now() + 10 ** 6)
+        self.assertEqual(len(self.store.cards(held, "open")), 1)
+        self.assertFalse(self.store.deploy_gate(held)["deploy"])
+        self.assertEqual(self.store.cards(free, "open"), [])
+
+    def test_a_timeout_never_releases_a_sent_back_draft(self):
+        self.send_back(self.aid, "l1")
+        self.store.submit_evidence(self.aid, "guide", "checked it again")
+        self.assertTrue(self.store.sent_back(self.aid))
+        result = self.store.record_timeout(self.aid, "pre", "auditor", reason="crashed")
+        self.assertEqual((result["findings"], self.store.snapshot(self.aid)["state"]), ([], "revising"))
+        self.assertTrue(self.store.bind_inputs(self.aid, "in-2"))
+        self.assertFalse(self.store.sent_back(self.aid))
+
+    def test_a_late_verdict_closes_the_no_verdict_question(self):
+        aid = self.audit("high", "crates/modules/access/a.rs")
+        self.store.record_timeout(aid, "pre", "auditor", reason="crashed")
+        self.assertFalse(self.store.deploy_gate(aid)["deploy"])
+        self.store.record_verdict(aid, "pre", "auditor", "pass", [finding("guide")])
+        self.assertTrue(self.store.deploy_gate(aid)["deploy"])
+
+    def test_turning_the_auditor_off_closes_a_finding_question(self):
+        card = self.asked()
+        self.store.skip_stage(self.aid, "pre")
+        self.assertEqual(self.store.cards(self.aid, "open"), [])
+        self.assertEqual(self.store.card(card["id"])["outcome"]["text"], audit.TEXT_OFF)
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "allow")
+
+    def test_older_rows_and_tables_gain_the_new_columns(self):
+        for table, column in (("verdicts", "launch_id"), ("cards", "findings"), ("audits", "decisions"),
+                              ("audits", "wait_seconds"), ("audits", "late_audit")):
+            self.assertIn(column, {row[1] for row in self.store.db.execute("PRAGMA table_info(" + table + ")")})
+        self.assertEqual(self.store.card(self.store.open_card(self.aid, "guide", "pre", "Q?", ["A", "B"])["id"])
+                         ["findings"], [])
 
 
 if __name__ == "__main__":

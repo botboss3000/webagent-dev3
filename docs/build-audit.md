@@ -1,7 +1,7 @@
 ---
 status: living
 covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, abilities/Administrator/postbuild_audit/**, abilities/Administrator/docs_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json, config/system/build-audit.settings.json
-summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder and the performance tracker; a stage with no auditor assigned (None) is skipped and recorded as skipped; the audit judges the requests the task list cites, later chat messages re-judge ask cards, and ask cards carry the auditor's own question and choices
+summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder and the performance tracker; a stage with no auditor assigned (None) is skipped and recorded as skipped; the audit judges the requests the task list cites, later chat messages re-judge ask cards, ask cards carry the auditor's own question and choices, the audit judges a fingerprint of the task's own change, and the third send-back asks the user
 ---
 
 # Build audit pipeline
@@ -24,6 +24,8 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback, verdict delivery, tests review and performance tracker | Current |
 
 ## Revise verdicts, repeat audits and ask cards
+
+The audited inputs are the fingerprint of the task's own change (`change_fingerprint` in `build-service/audit.py`, worked out by `Broker._change_of` from `_change_files`): per changed file its path, kind, executable bit and changed blocks with three lines around them, without line numbers (file hashes when a side is not text). Other releases do not change it, and `docs/index.md` and inspection snapshots never count. Finishing a changed draft closes the questions about the old one ("closed: the change was finished again, and an auditor judges the new version"), and a pre-build auditor judges the new version.
 
 When a pre-build auditor answers revise, the broker stores the inputs digest that verdict judged together with the number of evidence entries the builder had recorded, in the audit's revise inputs column (`AuditStore._revise_key`, written by `AuditStore.record_verdict`). A release that then arrives with that same digest and no new evidence while the audit is still revising is refused by `AuditStore.bind_inputs` with "No changes since the revise verdict; address its findings first: change the task, or record new evidence with build_work action=evidence, then finish again", so no auditor is launched for it. A release with a different digest, or the same digest after the builder recorded new evidence, reruns the pre-build auditor, and its opening message carries that evidence; if that rerun also answers revise, the newer key replaces the stored one.
 
@@ -59,7 +61,7 @@ A builder can send up to 12 decisions with a release (`release_decisions` in `bu
 
 While an audit is open, the app's audit watcher (`forward_later_messages` in `crates/modules/administration/host/api/audit_watch.rs`) sends the 20 newest user messages of the builder chat (listed by the broker `pending` page's `open_audits`) to the broker action `later_messages`. `AuditStore.add_later_messages` keeps those sent after intent version 1 froze, without repeats, in `later_messages` (last 20); they never rewrite the frozen intent. The auditor sees them under "Later user messages". When an ask card is open and the audit is awaiting the user, the auditor for that stage is launched again to re-judge. `AuditStore._recover_asks`, run from `AuditStore.sweep_timeouts`, gives any audit left awaiting the user with no open card the cards its latest ask verdict needed.
 
-The fix-round-limit card asks "The builder tried to fix this N times and the auditor still finds it unmet. Continue anyway, or stop this change?" and the auditor-timeout card "The auditor did not reply in time, so nobody has checked this change against your request. Continue without that check, or stop this change?"; their choices are "Proceed on best guess" and "Stop this change".
+Each harmful wanted change of a pre-build send-back gets a number of its audit (`audit_findings`, permanent id `AUDIT_ID#NUMBER`); follow-ups get none. The third send-back of one release (`SEND_BACKS_BEFORE_USER`; corrections by the same auditor count once) asks the user, whatever the finding, with one `finding` card: "This change was sent back K times. Still open: finding N: CLAIM; … What should happen?" (at most five findings, 600 characters). "Proceed anyway" lets those findings go live and records a user override; "Fix it first" sends the release back for them; "Stop this change" stops it and closes the other open questions of that release. Text alone does not answer it, and an auditor cannot change a send-back the user was asked about. The older fix-round-limit card applies to post-build and second auditors only: it asks "The builder tried to fix this N times and the auditor still finds it unmet. Continue anyway, or stop this change?" The auditor-timeout card "The auditor did not reply in time, so nobody has checked this change against your request. Continue without that check, or stop this change?"; their choices are "Proceed on best guess" and "Stop this change".
 
 The opening message for an auditor (`auditor_message` in `build-service/audit.py`) lists the frozen intent record criteria, the changed paths, the builder's verification evidence (pre-build too), the diff summary and the builder's task list (section titles and status) before the raw user request. Every changed path is listed (no count cap), and the diff summary comes after the paths, evidence and task list. The diff is built by `bounded_diff` (`build-service/audit.py`, called from `_audit_diff` in `build-service/host.py`): every changed file gets an even share of `AUDIT_DIFF_BYTES` (24000 characters, at least 300 each), and a file cut short ends with a `... trimmed: N more diff lines of <path>` line telling the auditor to call `prebuild_audit_task_view` with that path. Each raw request message is capped at 1500 characters and the brief is cut to fit one message as described under "How critical the pre-build audit is", so criteria, paths and evidence always arrive whole.
 
@@ -69,7 +71,7 @@ The pre-build auditor's instructions (`PREBUILD_AUDITOR_INSTRUCTIONS` and the `p
 
 A built release whose pre-build audit has not decided when it reaches the deploy step parks instead of holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `build-service/host.py`). It gets status `parked`, phase `parked_for_audit`, keeps its built images and its task's claims, and frees the slot for other queued work. Merged batches and hot UI releases cannot park: a hot release stays queued until the verdict (`_audit_queue_wait`), and one that starts undecided waits in place until `park_after_minutes` after its finish. The auditor starts at finish (`_audit_begin`), so a queued release usually has its verdict before its turn, and a passed one may join a merged build.
 
-`_resume_parked`, run from `_start_next` and every `PARK_WATCH_SECONDS` (15 s) by a broker thread that `_watch_parked` starts only while a release is parked, restarts a parked release once the audit gate is no longer `hold`. `RESUME_POSITION` (`"next"` by default) puts it ahead of other queued work; `"end"` starts it only after them. A resumed release skips the build and the audit start. Before it deploys, `_rebase_resumed` compares its base with the live release: on unmoved source it deploys as built; otherwise `_rebase_after_ui` rebases it onto current source, and when that changes its inputs the pre-build auditor is launched again on them and the release parks until it decides; a rebase that would change compiled inputs drops the parked build (`rebuild_on_resume`) and the release rebuilds on current source. Parked releases survive a broker restart.
+`_resume_parked`, run from `_start_next` and every `PARK_WATCH_SECONDS` (15 s) by a broker thread that `_watch_parked` starts only while a release is parked, restarts a parked release once the audit gate is no longer `hold`. `RESUME_POSITION` (`"next"` by default) puts it ahead of other queued work; `"end"` starts it only after them. A resumed release skips the build and the audit start. Before it deploys, `_rebase_resumed` compares its base with the live release: on unmoved source it deploys as built; otherwise `_rebase_after_ui` rebases it onto current source, and when that changes its inputs the pre-build auditor is launched again on them and the release parks until it decides; a rebase that would change compiled inputs drops the parked build (`rebuild_on_resume`) and the release rebuilds on current source. A parked release with a question for the user returns to the queue at once and builds again after the answer. A sent-back release resumes without a new audit, and its gate ends it with its findings. A rebased resume compares the task's own files, live files included, so only a rebase that changes the task's own change runs the auditor again. Parked releases survive a broker restart.
 
 `scheduler.park_after_minutes` (5–60, default 15, in `build-service/scheduler-defaults.json`) is the broker's one waiting limit: it is how long a release may stay parked, how long a release that cannot park waits for the audit, every tier's auditor timeout (`AUDITOR_TIMEOUT_SECONDS`, set by `_audit_enqueue_launch` before each launch; card timeouts follow it), and how long an ordinary failed release keeps its claims (`Scheduler.failure_grace`). A config that sets `failure_grace_seconds` loads, and the value is ignored.
 
@@ -195,16 +197,17 @@ the criterion verdict is `met`, `partly`, `not met`, `unclear` or `out of scope`
 whose criterion is not in the frozen intent version is refused. `tests` is the auditor's
 review of the tests behind the criterion (section 8.6).
 
-The pre-build verdict holds only for the inputs it judged: the broker stores the inputs
-digest when the build starts, and a later release job with different inputs (a reopened
+The pre-build verdict holds only for the inputs it judged: the broker stores the change
+fingerprint (`change_fingerprint`) when the build starts, and a later release job with a different one (a reopened
 and changed task) sends a passed audit back to `revising` and the pre-build auditor runs
 again on the final revision. A rebase onto other releases' changes at deploy time leaves
 the builder's own diff unchanged; for a release that was not parked it does not re-audit,
 and a same-lines conflict fails the job. A resumed parked release whose rebase changes its
 inputs goes back to the pre-build auditor (see "Parked releases").
 
-Each criterion gets at most three fix rounds. After a fourth `not met`, the broker opens
-one audit card for that criterion. A builder may rebut once with evidence: on low tier
+For the post-build and second auditors each criterion gets at most three fix rounds; after a
+fourth `not met` the broker opens one audit card for that criterion. The pre-build stage asks
+the user at the third send-back instead (see "Revise verdicts, repeat audits and ask cards"). A builder may rebut once with evidence: on low tier
 the auditor decides, on normal the auditor decides and a repeated disagreement reaches a
 card, and on high tier the user decides. There is no tie-breaker model.
 
@@ -228,7 +231,8 @@ Stage cards decide how to continue after the fix-round limit: `Proceed on best g
 moves the audit to `prebuild_passed` (pre-build) or `complete` (post-build) once no
 other card is open, and `Stop this change` stops it. Amendment cards approve or reject
 a change to the frozen intent. While any card is open the deploy gate holds
-deployment. If the user does not answer, the low tier expires the card after its
+deployment. Only the no-verdict question and an auditor's own question answer themselves; a question about
+a finding never does, nor an ask beside a proven harmful finding. If the user does not answer, the low tier expires the card after its
 timeout (`park_after_minutes`, 15 minutes by default): a stage card proceeds on its best guess with the gap recorded
 on the audit (`gaps` in the snapshot), and an amendment card rejects the change and
 keeps the frozen intent; normal and high keep holding. Silence on `pass` sends

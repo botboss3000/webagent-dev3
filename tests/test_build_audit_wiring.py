@@ -513,6 +513,70 @@ class HostAuditRequestTests(unittest.TestCase):
                           "findings": [finding("guide", "not met", "add the index")]})
         self.assertEqual(held["audit"]["state"], "revising")
 
+    # R1b: the verdict action against repeats, older chats and settled send-backs; closed questions for the app.
+
+    def send_back_call(self, session, change="fix it"):
+        return self.call({"action": "verdict", "session_id": session, "verdict": "revise",
+                          "findings": [finding("guide", "not met", change)]})
+
+    def test_an_auditor_cannot_change_a_verdict_the_user_was_asked_about(self):
+        self.store.start_build(self.aid, "in-1")
+        for n in range(audit.SEND_BACKS_BEFORE_USER - 1):
+            self.store.record_verdict(self.aid, "pre", "auditor", "revise", [finding("guide", "not met", "fix")],
+                                      launch_id="old-%d" % n)
+        self.pre_auditor("sess-3")
+        self.send_back_call("sess-3")
+        card = self.store.cards(self.aid, "open")[0]
+        with self.assertRaisesRegex(ValueError, "contested this send-back or the user was asked"):
+            self.send_back_call("sess-3", "something else")
+        self.store.answer_card(card["id"], {"choice": "Fix it first"})
+        with self.assertRaisesRegex(ValueError, "contested this send-back or the user was asked"):
+            self.send_back_call("sess-3", "something else")
+        self.assertTrue(self.store.bind_inputs(self.aid, "in-2"))  # the builder fixed it
+        self.pre_auditor("sess-new")
+        self.send_back_call("sess-new", "still not right")
+        self.assertEqual(self.store.verdicts(self.aid)[-1]["findings"][0]["required_change"], "still not right")
+
+    def test_the_same_verdict_twice_is_stored_once(self):
+        self.store.start_build(self.aid, "in-1")
+        self.pre_auditor()
+        first = self.send_back_call("sess-pre")
+        feedback = len(self.store.pending_feedback())
+        second = self.send_back_call("sess-pre")
+        self.assertEqual(len(self.store.verdicts(self.aid)), 1)
+        self.assertEqual(first["result"]["findings"], second["result"]["findings"])
+        self.assertEqual(len(self.store.pending_feedback()), feedback)
+
+    def test_an_older_auditor_cannot_judge_a_newer_draft(self):
+        self.store.start_build(self.aid, "in-1")
+        self.pre_auditor("sess-a")
+        self.send_back_call("sess-a")
+        self.assertTrue(self.store.bind_inputs(self.aid, "in-2"))
+        newer = self.pre_auditor("sess-b")
+        with self.assertRaisesRegex(ValueError, "The task changed after"):
+            self.send_back_call("sess-a", "another change")
+        self.assertEqual(self.store.launch_view(newer)["status"], "launched")
+
+    def test_closed_cards_lists_app_questions_for_an_hour(self):
+        local = self.store.create_audit("task-local", "chat-l", None, ["docs/a.md"], "docs")["id"]
+        self.store.snapshot_intent(local, [{"role": "user", "text": "x"}], {})
+        self.store.freeze_intent(local, [{"id": "guide", "text": "x"}], "broker", "frozen")
+        self.broker.work = {"a": {"task_id": "task-1", "audit_id": self.aid, "user_id": "builder"},
+                            "l": {"task_id": "task-local", "audit_id": local, "user_id": "t480"}}
+        cards = [self.store.open_card(aid, "guide", "pre", "Q%d?" % n, ["A", "B"])["id"]
+                 for n, aid in enumerate((self.aid, local, self.aid, self.aid))]
+        automatic = audit._automatic(audit.TEXT_CHANGED)
+        with self.store.db:
+            for card, outcome, at in ((cards[0], automatic, time.time()), (cards[1], automatic, time.time()),
+                                      (cards[2], json.dumps({"choice": "A", "text": "", "user_id": "builder"}), time.time()),
+                                      (cards[3], automatic, time.time() - 4000)):
+                self.store.db.execute("UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE id=?",
+                                      (outcome, at, card))
+        closed = self.call({"action": "pending"})["closed_cards"]
+        self.assertEqual(closed, [{"id": cards[0], "audit_id": self.aid, "session_id": "session-1", "user_id": "builder",
+                                   "note": "No answer is needed any more: the change was finished again, and an "
+                                           "auditor judges the new version."}])
+
     def test_a_late_verdict_from_a_failed_run_does_not_count(self):
         launch = self.pre_auditor()
         self.store.start_build(self.aid)
@@ -552,8 +616,10 @@ class HostAuditRequestTests(unittest.TestCase):
         later = self.pre_auditor("sess-later")
         self.broker._audit_pass_asked = {later: 0}
         self.call({"action": "verdict", "session_id": "sess-later", "verdict": "pass", "findings": [finding("guide")]})
-        with self.assertRaisesRegex(ValueError, "not valid in state prebuild_passed"):
-            self.call(revise)
+        self.assertEqual(self.call(revise)["result"]["cards_for_user"], [])  # its own verdict again: stored, no new row
+        self.assertTrue(self.store.deploy_gate(self.aid)["deploy"])
+        with self.assertRaisesRegex(ValueError, "The task changed after"):  # a different one is refused
+            self.call(dict(revise, findings=[finding("guide", "not met", "rename it")]))
         self.store.mark_deployed(self.aid, "job")
         with self.assertRaisesRegex(ValueError, "not valid in state deployed"):
             self.call(dict(revise, session_id="sess-later"))
@@ -1212,6 +1278,190 @@ class DeployHoldTests(unittest.TestCase):
         self.assertEqual(store.launch_view(launch["id"])["status"], "pending")
         self.assertEqual([r["id"] for r in store.pending_launches()], [launch["id"]])
 
+    # R1b: finishing again, parked releases with a question, abandoning, the fingerprint's files.
+
+    def asked_audit(self, kind):
+        """An audit of self.broker's task that waits for the user with a question of this kind."""
+        aid = self.make(kind, "crates/modules/access/" + kind + ".rs" if kind == "no verdict" else "crates/a.rs")
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET audited_inputs='in-1' WHERE id=?", (aid,))
+        if kind == "ask":
+            self.store.record_verdict(aid, "pre", "auditor", "ask", [
+                dict(finding("guide", "unclear"), question="Keep it?", choices=["Yes", "No"])])
+        elif kind == "no verdict":
+            self.store.record_timeout(aid, "pre", "auditor", reason="crashed")
+        else:
+            for n in range(audit.SEND_BACKS_BEFORE_USER):
+                self.store.record_verdict(aid, "pre", "auditor", "revise", [finding("guide", "not met", "fix")],
+                                          launch_id="l%d" % n)
+        self.assertEqual(self.store.snapshot(aid)["state"], "awaiting_user")
+        return aid
+
+    def test_finishing_a_changed_draft_closes_its_questions(self):
+        started = []
+        self.broker._audit_enqueue_launch = lambda aid, role, paths=(): started.append((aid, role))
+        for kind in ("ask", "no verdict", "finding"):
+            aid = self.asked_audit(kind)
+            host.Broker._audit_begin(self.broker, aid, "in-2", ["crates/a.rs"], "build_deploy")
+            self.assertEqual(started[-1], (aid, "prebuild"), kind)
+            closed = self.store.cards(aid)
+            self.assertEqual([c["outcome"]["text"] for c in closed], [audit.TEXT_CHANGED], kind)
+            self.store.record_verdict(aid, "pre", "auditor", "pass", [finding("guide")])
+            self.assertTrue(self.store.deploy_gate(aid)["deploy"], kind)
+
+    def test_an_unassigned_auditor_frees_a_release_held_by_a_finding_question(self):
+        self.real_skip()
+        aid = self.asked_audit("finding")
+        self.broker._audit_stages = lambda: {"prebuild": False, "postbuild": True, "second": True}
+        self.broker._audit_skip_unassigned(aid)
+        self.assertEqual([c["outcome"]["text"] for c in self.store.cards(aid)], [audit.TEXT_OFF])
+        self.assertTrue(self.store.deploy_gate(aid)["deploy"])
+
+    def live_release_files(self):
+        """A release with one Rust file, one live file and another release's file, as {path: (mode, bytes)}."""
+        rust = "\n".join("let line_%d = %d;" % (n, n) for n in range(40)) + "\n"
+        return {"v3/live-files.json": (0o644, json.dumps({"version": 1, "files": ["config/x.json"]}).encode()),
+                "v3/src/a.rs": (0o644, rust.encode()), "v3/config/x.json": (0o644, b'{"a": 1}\n'),
+                "v3/src/other.rs": (0o644, b"other\n")}
+
+    def resumed_live_task(self, live_edit):
+        """A parked job of a task that changed a.rs and its live file; another release changed other.rs since.
+        live_edit is the live file in the rebased candidate. Returns (broker, job, started launches)."""
+        valid = lambda blob: ("digest", 1)
+        patch = unittest.mock.patch.object(host, "context_digest", valid)
+        patch.start()
+        self.addCleanup(patch.stop)
+        arc = lambda files: host.release.archive(files, valid)
+        base = self.live_release_files()
+        task = dict(base, **{"v3/src/a.rs": (0o644, base["v3/src/a.rs"][1].replace(b"line_20 = 20", b"line_20 = 99")),
+                             "v3/config/x.json": (0o644, b'{"a": 2}\n')})
+        live = dict(base, **{"v3/src/other.rs": (0o644, b"moved\n")})
+        rebased = dict(live, **{"v3/src/a.rs": task["v3/src/a.rs"], "v3/config/x.json": (0o644, live_edit)})
+        broker = self.broker
+        broker.state = Path(self.temp.name)
+        (broker.state / "job-1").mkdir()
+        (broker.state / "job-1" / "base.tar").write_bytes(arc(base))
+        (broker.state / "job-1" / "task.tar").write_bytes(arc(task))
+        broker._change_files, broker._start_inputs = host.Broker._change_files, host.Broker._start_inputs  # static
+        for name in ("_change_of", "_resume_change"):
+            setattr(broker, name, getattr(host.Broker, name).__get__(broker))
+        finished = broker._change_of(arc(base), arc(task))  # the finish's value
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET audited_inputs=? WHERE id=?", (finished, self.aid))
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        broker._current_release_blob = broker._checkout_live = lambda: arc(live)
+        broker._rebase_after_ui = lambda job, blob, tested_runtime=False: arc(rebased)
+        started = []
+        broker._audit_enqueue_launch = lambda aid, role, paths=(): started.append(aid)
+        broker._park_job = lambda job, gate: job.update(status="parked")
+        job = {"job_id": "job-1", "audit_id": self.aid, "base_inputs_sha256": "old", "inputs_sha256": "rebased",
+               "changed_paths": ["v3/src/a.rs"]}
+        return broker, job, started
+
+    def test_a_rebased_resume_with_live_files_needs_no_new_audit(self):
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
+        broker, job, started = self.resumed_live_task(b'{"a": 2}\n')
+        self.assertTrue(host.Broker._rebase_resumed(broker, job, b"built")[1])
+        self.assertEqual(started, [])
+
+    def test_a_rebased_resume_whose_live_file_changed_is_audited_again(self):
+        self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
+        broker, job, started = self.resumed_live_task(b'{"a": 3}\n')
+        self.assertFalse(host.Broker._rebase_resumed(broker, job, b"built")[1])
+        self.assertEqual((started, job["status"]), ([self.aid], "parked"))
+
+    def test_the_finish_finds_the_fingerprint_worked_out_before_the_lock(self):
+        valid = lambda blob: ("digest", 1)
+        files = self.live_release_files()
+        base = host.release.archive(files, valid)
+        task = host.release.archive(dict(files, **{"v3/src/other.rs": (0o644, b"changed\n")}), valid)
+        tree = Path(self.temp.name) / "tree"
+        tree.mkdir()
+        (tree / "baseline.tar").write_bytes(base)
+        broker = self.broker
+        broker.work = {"k": {"task_id": "task-1", "status": "open", "user_id": "builder", "workspace": "w",
+                             "workspace_path": str(tree / "v3")}}
+        broker._change_files, broker._start_inputs = host.Broker._change_files, host.Broker._start_inputs  # static
+        broker._change_of = host.Broker._change_of.__get__(broker)
+        request = {"name": "build_work", "arguments": {"action": "finish", "task_id": "task-1"},
+                   "trusted": {"user_id": "builder"}, "workspace": "w"}
+        with unittest.mock.patch.object(host, "context_digest", valid), \
+                unittest.mock.patch.object(host.release, "snapshot", lambda *a: task):
+            host.Broker._change_ahead(broker, request)
+            with unittest.mock.patch.object(host.audit_sibling(), "change_fingerprint",
+                                            side_effect=AssertionError("worked out again under the lock")):
+                value = broker._change_of(base, task)
+        self.assertTrue(value.startswith("chg1:"))
+
+    def test_finishing_an_unchanged_draft_keeps_the_question(self):
+        aid = self.asked_audit("finding")
+        with self.assertRaisesRegex(ValueError, "holds this job in state awaiting_user; answer its open question"):
+            host.Broker._audit_begin(self.broker, aid, "in-1", ["crates/a.rs"], "build_deploy")
+        self.assertEqual(len(self.store.cards(aid, "open")), 1)
+
+    def test_a_parked_release_with_a_question_returns_to_the_queue_at_once(self):
+        broker, job = self.parked_broker()
+        self.store.record_verdict(self.aid, "pre", "auditor", "ask", [
+            dict(finding("guide", "unclear"), question="Keep it?", choices=["Yes", "No"])])
+        job["park_expires_at"] = time.time() + 600
+        host.Broker._resume_parked(broker, False)
+        self.assertEqual((job["status"], job["rebuild_on_resume"]), ("queued", audit.TEXT_REBUILD))
+
+    def test_a_pause_never_releases_a_sent_back_draft(self):
+        self.real_skip()
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET audited_inputs='in-1' WHERE id=?", (self.aid,))
+        self.revise("security")
+        for n in range(audit.AUDIT_PAUSE_FAILURES):
+            self.store.record_timeout(self.make("f%d" % n, "crates/a.rs"), "pre", "agent-pre", "no connection")
+        self.store.check_pause(0)
+        self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "second look")  # running on the same draft
+        self.broker._audit_skip_unassigned(self.aid)
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "revising")
+        self.store.finish_launches(self.aid, "prebuild")
+        self.assertTrue(self.store.bind_inputs(self.aid, "in-2"))  # a changed draft may pass during the pause
+        self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")
+        self.broker._audit_skip_unassigned(self.aid)
+        self.assertTrue(self.store.deploy_gate(self.aid)["deploy"])
+
+    def test_an_abandoned_task_closes_its_audit(self):
+        card = self.store.open_card(self.aid, "guide", "pre", "Which way?", ["A", "B"])
+        broker = self.broker
+        broker._save_work, broker._lifecycle, broker.scheduler = lambda: None, unittest.mock.Mock, unittest.mock.Mock()
+        item = {"task_id": "task-1", "audit_id": self.aid, "key": "k"}
+        host.Broker.mark_abandoned(broker, item)
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "complete")
+        self.assertEqual(self.store.card(card["id"])["outcome"]["text"], audit.TEXT_ABANDONED)
+
+    def test_the_docs_index_and_inspection_files_never_count(self):
+        files = {"v3/src/a.rs": (0o644, b"a"), host.docs_index.INDEX_PATH: (0o644, b"index"),
+                 host.release.INSPECTION_CONTEXT[0] + "/admin.db": (0o644, b"db")}
+        changed = {name: (mode, body + b"!") for name, (mode, body) in files.items()}
+        valid = lambda blob: ("digest", 1)  # these small archives lack the inputs a real snapshot needs
+        base, task = (host.release.archive(f, valid) for f in (files, changed))
+        with unittest.mock.patch.object(host, "context_digest", valid):
+            self.assertEqual([row[0] for row in host.Broker._change_files(base, task)], ["v3/src/a.rs"])
+            self.assertEqual(host.Broker._change_files(base, task, {"v3/other.rs"}), [])
+
+    def test_an_unreadable_draft_never_equals_itself(self):
+        item = {"workspace_path": str(Path(self.temp.name) / "missing" / "v3")}
+        values = [host.Broker._draft_change(self.broker, item) for _ in range(2)]
+        self.assertTrue(all(v.startswith("chg1:unreadable:") for v in values))
+        self.assertNotEqual(*values)
+
+    def test_a_sent_back_parked_release_ends_with_its_findings(self):
+        def rebase(job, blob, tested_runtime=False):
+            return b"rebased"
+        broker, job = self.resumed_broker(rebase)
+        broker.audit.deploy_gate.return_value = {"deploy": False, "decision": "revise", "reason": "fix it"}
+        with unittest.mock.patch.object(host, "context_digest", return_value=("new",)):
+            self.assertEqual(host.Broker._rebase_resumed(broker, job, b"built"), (b"rebased", True))
+        broker.audit.bind_inputs.assert_not_called()
+        gate_job = {"audit_id": self.aid}
+        self.revise("security")
+        host.Broker._audit_deploy_allowed(self.broker, gate_job)
+        self.assertTrue(gate_job["ended_by_audit"])
+
     def test_audits_that_keep_failing_stop_holding_releases_but_not_security_changes(self):
         self.real_skip()
         for n in range(audit.AUDIT_PAUSE_FAILURES - 1):
@@ -1265,10 +1515,12 @@ class DeployHoldTests(unittest.TestCase):
         for name in ("_audit_open", "_audit_begin"):
             setattr(broker, name, getattr(host.Broker, name).__get__(broker))
         self.inputs = "a" * 64
-        for target, name, value in ((host.release, "snapshot", lambda *a: b""), (host, "context_digest", lambda b: (self.inputs, 1))):
-            patch = unittest.mock.patch.object(target, name, value)
-            patch.start()
-            self.addCleanup(patch.stop)
+        (Path(self.temp.name) / "tree").mkdir(exist_ok=True)
+        (Path(self.temp.name) / "tree" / "baseline.tar").write_bytes(b"")
+        patch = unittest.mock.patch.object(host.release, "snapshot", lambda *a: b"")
+        patch.start()
+        self.addCleanup(patch.stop)
+        broker._change_of = lambda *a: self.inputs
         return lambda: host.Broker._audit_install_gate(
             broker, {"action": "install_gate", "task_id": "task-1"}, {"local_caller": True})
 
@@ -1366,6 +1618,8 @@ class DeployHoldTests(unittest.TestCase):
         broker._current_release_blob.return_value = b"live"
         broker._rebase_after_ui.side_effect = rebase
         broker._park_job = lambda job, gate: job.update(status="parked", audit_gate=gate)
+        broker.audit.deploy_gate.return_value = {"deploy": True}
+        broker._resume_change.return_value = "chg1:new"
         job = {"job_id": "job-1", "audit_id": "aud", "audit_resume": True, "base_inputs_sha256": "old",
                "inputs_sha256": "built", "changed_paths": ["web/x.js"]}
         return broker, job
@@ -1385,7 +1639,8 @@ class DeployHoldTests(unittest.TestCase):
         with unittest.mock.patch.object(host, "context_digest", return_value=("new",)):
             blob, proceed = host.Broker._rebase_resumed(broker, job, b"built")
         self.assertEqual((blob, proceed), (b"rebased", False))
-        broker.audit.bind_inputs.assert_called_once_with("aud", "rebased")
+        broker.audit.bind_inputs.assert_called_once_with("aud", "chg1:new")
+        self.assertEqual(job["audit_inputs"], "chg1:new")
         broker._audit_enqueue_launch.assert_called_once_with("aud", "prebuild", ["web/x.js"])
         self.assertEqual(job["status"], "parked")
 
@@ -2041,3 +2296,31 @@ class HostWithoutAuditTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReportOpenerShutdownTests(unittest.TestCase):
+    """Broker shutdown waits for report-only audit threads, all of them within one shared limit."""
+
+    def test_shutdown_waits_for_a_running_report_thread(self):
+        done = threading.Event()
+        def work():
+            time.sleep(0.2)
+            done.set()
+        broker = host.Broker.__new__(host.Broker)
+        broker._report_openers = [threading.Thread(target=work, daemon=True)]
+        broker._report_openers[0].start()
+        with unittest.mock.patch.object(host, "REPORT_OPENERS_STOP_SECONDS", 5):
+            host.Broker._join_report_openers(broker)
+        self.assertTrue(done.is_set())
+
+    def test_two_hung_threads_share_one_limit(self):
+        hang = threading.Event()
+        broker = host.Broker.__new__(host.Broker)
+        broker._report_openers = [threading.Thread(target=hang.wait, daemon=True) for _ in range(2)]
+        for thread in broker._report_openers:
+            thread.start()
+        started = time.monotonic()
+        with unittest.mock.patch.object(host, "REPORT_OPENERS_STOP_SECONDS", 1):
+            host.Broker._join_report_openers(broker)
+        self.assertLess(time.monotonic() - started, 1.8)
+        hang.set()

@@ -2051,7 +2051,9 @@ ones while an auditor is assigned. They have no app chat, so `buildctl audit TAS
 
 ### When the audit runs
 
-`finish` starts the pre-build auditor (`_audit_begin`) for the task's own inputs digest, so it works
+`finish` starts the pre-build auditor (`_audit_begin`) for the fingerprint of the task's own change
+(`change_fingerprint`; other releases do not move it, and finishing a changed draft closes the questions about
+the old one), so it works
 while the release waits its turn. A live-asset release (`HOT_OPERATIONS`) stays queued until the
 verdict (`_audit_queue_wait`) instead of waiting under the publication lock. A broker change is judged
 before its install goes live: `lifecycle.py trial` asks `buildctl.py audit TASK --install-gate`
@@ -2065,7 +2067,8 @@ two retries, when the next would start too late, or when it could not start at a
 deletion, tool permission or broker authority; `HIGH_RULES`), which waits for the user. `buildctl.py audit TASK --rerun` starts it once more,
 with its own retries, without answering that question; no longer once that stage went without a verdict more than
 `AUDIT_RERUNS` (2) times. The broker takes the same from a builder in the app (`v3_build_audit` action `rerun`, own chat's
-task only); the app's button for it is planned (#555). A verdict (pass, revise, stopped) is never asked for again, and a question the auditor asked itself stays the user's. At most `BLOCKING_AUDITORS` (3)
+task only); the app's button for it is planned (#555). A verdict (pass, revise, stopped) is never asked for again, and a question the auditor asked itself stays the user's. The third send-back of one release asks the user ("Proceed anyway", "Fix it first",
+"Stop this change"); a question about a finding never answers itself. At most `BLOCKING_AUDITORS` (3)
 blocking auditors run at once; a launch that waited for a place until its deadline counts as no verdict (`NO_FREE_AUDITOR`),
 but not towards the off switch. Once an auditor answers again, unanswered high-tier audits run again by themselves, one per
 poll. Each launch names its `mode`.
@@ -2117,7 +2120,8 @@ is no longer `hold`, the release rejoins the queue at `RESUME_POSITION` (`"next"
 queued work; `"end"`: after it), skips the build and the audit start, and `_rebase_resumed`
 rebases it onto current source if the live release moved. Changed inputs go back to the
 pre-build auditor and the release parks again; a rebase that would change compiled inputs drops
-the parked build and the release rebuilds. Parked releases survive a broker restart.
+the parked build and the release rebuilds. A parked release with a question for the user returns
+to the queue at once and builds again after the answer. Parked releases survive a broker restart.
 
 `scheduler.park_after_minutes` (5–60, default 15) is the broker's one waiting limit: how long a
 release may stay parked, how long a release that cannot park waits, every tier's auditor timeout
