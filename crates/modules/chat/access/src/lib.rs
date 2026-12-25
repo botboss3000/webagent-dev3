@@ -248,6 +248,23 @@ async fn resolve_store_internal(
         viewer: webagent_chat::controls::Viewer::of(&live),
     })
 }
+/// Whether an error of [`resolve_store`] is a refusal (no such chat or account, or no access)
+/// rather than a failure to read (a busy database), which callers may try again.
+pub fn is_refusal(error: &anyhow::Error) -> bool {
+    error.is::<SessionAuthorityDenied>() || REFUSALS.contains(&error.to_string().as_str())
+}
+
+/// The texts [`resolve_store`] refuses with.
+const REFUSALS: [&str; 7] = [
+    "Account not found",
+    "Account unavailable",
+    "Session not found",
+    "Invalid directory",
+    "Session unavailable",
+    "Owner access required",
+    "Session agent conflict",
+];
+
 pub async fn resolve_store(store: &Store, sid: &str, user: &str) -> Result<SessionAccess> {
     resolve_store_internal(store, sid, user, None, false, false).await
 }
@@ -295,6 +312,28 @@ fn still_available(read: Result<Option<Value>>, epoch: u64) -> bool {
             s["status"] == "active" && s["execution_epoch"].as_u64().unwrap_or(0) == epoch
         })
     })
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::{is_refusal, SessionAuthorityDenied, REFUSALS};
+
+    #[test]
+    fn only_refusals_count_as_no_access() {
+        // Each text is one resolve_store really refuses with.
+        let source = include_str!("lib.rs");
+        for text in REFUSALS {
+            assert!(
+                source.contains(&format!("anyhow!(\"{text}\")"))
+                    || source.contains(&format!("bail!(\"{text}\")")),
+                "{text}"
+            );
+            assert!(is_refusal(&anyhow::anyhow!(text)));
+        }
+        assert!(is_refusal(&SessionAuthorityDenied.into()));
+        assert!(!is_refusal(&anyhow::anyhow!("database is locked")));
+        assert!(!is_refusal(&anyhow::anyhow!("pool timed out")));
+    }
 }
 
 #[cfg(test)]

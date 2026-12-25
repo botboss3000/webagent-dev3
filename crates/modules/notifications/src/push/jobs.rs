@@ -219,18 +219,36 @@ pub async fn next_due(pool: &SqlitePool, service: &str) -> Result<Option<i64>> {
 }
 
 /// The other waiting jobs of `kind` for the device of `job`, taken together with it (grouped
-/// continued and limit notifications). Each is leased like [`take`].
-pub async fn take_group(pool: &SqlitePool, job: &Job, now: i64) -> Result<Vec<Job>> {
+/// continued and limit notifications), whatever their own due time: a group is one notice for
+/// all of them. Each is leased like [`take`] and counts an attempt, so a sender that took one
+/// of them on its own can no longer claim it, and a member skipped again and again still ends.
+pub async fn take_group(pool: &SqlitePool, job: &Job, _now: i64) -> Result<Vec<Job>> {
     Ok(sqlx::query(
-        "UPDATE push_job SET due_at=? WHERE device_id=? AND kind=? AND state='waiting' \
-         AND id!=? AND due_at<=? RETURNING *",
+        "UPDATE push_job SET due_at=?,attempts=attempts+1 WHERE device_id=? AND kind=? \
+         AND state='waiting' AND id!=? AND attempts<? RETURNING *",
     )
     .bind(job.due_at)
     .bind(&job.device_id)
     .bind(&job.kind)
     .bind(job.id)
-    // Only jobs already due: one still waiting for a later look is not sent early.
-    .bind(now)
+    .bind(MAX_ATTEMPTS)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(Job::from_row)
+    .collect())
+}
+
+/// Jobs of `kind` sent to the device of `job` since `since`, oldest first: a grouped notice
+/// replaces the one before it (same tag), so it names their chats again while still true.
+pub async fn sent_in_group(pool: &SqlitePool, job: &Job, since: i64) -> Result<Vec<Job>> {
+    Ok(sqlx::query(
+        "SELECT * FROM push_job WHERE device_id=? AND kind=? AND state='sent' AND done_at>? \
+         ORDER BY event_at,id",
+    )
+    .bind(&job.device_id)
+    .bind(&job.kind)
+    .bind(since)
     .fetch_all(pool)
     .await?
     .iter()

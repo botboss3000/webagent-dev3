@@ -279,3 +279,38 @@ async fn the_series_rule_sees_a_later_held_result() {
     assert_eq!(job.event_id, "e1");
     assert!(later_in_series(&db.pool, &job).await.unwrap());
 }
+
+#[tokio::test]
+async fn a_group_takes_every_waiting_job_of_its_kind_and_remembers_what_it_sent() {
+    let db = db().await;
+    device(&db, "d1", "p", "google", &[]).await;
+    let mut a = staged(Kind::Limited, 1_000);
+    a.event_id = "e-a";
+    a.session_id = "chat-a";
+    let mut b = staged(Kind::Limited, 1_010);
+    b.event_id = "e-b";
+    b.session_id = "chat-b";
+    enqueue_now(&db, a, 1_000).await;
+    enqueue_now(&db, b, 1_010).await;
+    // Chat A's job is due; chat B's is still waiting for its own later look.
+    let job = take(&db.pool, "google", 1_005).await.unwrap().unwrap();
+    assert_eq!(job.session_id.as_deref(), Some("chat-a"));
+    sqlx::query("UPDATE push_job SET due_at=9000 WHERE session_id='chat-b'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let group = take_group(&db.pool, &job, 1_005).await.unwrap();
+    assert_eq!(group.len(), 1);
+    assert_eq!(group[0].session_id.as_deref(), Some("chat-b"));
+    // What a grouped notice sent is found again for the next one of its kind.
+    let mut job = job;
+    assert!(claim(&db.pool, &mut job, 1_006).await.unwrap());
+    settle(&db.pool, &job, true, "sent", 1_007).await.unwrap();
+    let sent = sent_in_group(&db.pool, &job, 0).await.unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].session_id.as_deref(), Some("chat-a"));
+    assert!(sent_in_group(&db.pool, &job, 1_007)
+        .await
+        .unwrap()
+        .is_empty());
+}

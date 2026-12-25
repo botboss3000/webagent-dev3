@@ -389,9 +389,12 @@ struct ChatFacts {
 /// Check 6 and everything the later checks read: `None` when the person may no longer see
 /// the chat as its owner or a participant, or it moved to another owner.
 async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Option<ChatFacts>> {
-    let Ok(access) = webagent_app_chat_access::resolve_store(&app.store, chat, &job.person).await
-    else {
-        return Ok(None);
+    // Only a refusal means no access; any other error (a busy database) is looked at again.
+    let access = match webagent_app_chat_access::resolve_store(&app.store, chat, &job.person).await
+    {
+        Ok(access) => access,
+        Err(error) if webagent_app_chat_access::is_refusal(&error) => return Ok(None),
+        Err(error) => return Err(error),
     };
     if access.kind == AccessKind::Observer || access.owner_id != owner {
         return Ok(None);
@@ -595,11 +598,15 @@ fn single(
     }
 }
 
+/// How far back a grouped notice looks for chats it names again (a limit lasts at most a day).
+const GROUP_MEMORY: i64 = 24 * 3600;
+
 /// The grouped continued or limit notification: every waiting job of that kind for the device,
 /// each checked, the chats the person sees now left out, one notification without sound.
 async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) -> Result<Outgoing> {
     let pool = &app.store.core.app_pool;
     let mut titles = vec![facts.title.clone()];
+    let mut named = vec![job.session_id.clone()];
     let mut group = Vec::new();
     for other in jobs::take_group(pool, job, now).await? {
         let (Some(chat), Some(owner)) = (other.session_id.clone(), other.owner_user.clone()) else {
@@ -607,7 +614,11 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
             continue;
         };
         let mut keep = false;
-        if let Ok(Some(more)) = chat_facts(app, &other, &chat, &owner).await {
+        // An error is not a refusal: that job stays waiting and is looked at again.
+        let Ok(found) = chat_facts(app, &other, &chat, &owner).await else {
+            continue;
+        };
+        if let Some(more) = found {
             let seen = presence::last_look(&other.person, &chat, now)
                 .is_some_and(|at| at >= other.event_at);
             if still_true(kind, &more.run, &owner, &other.event_id)
@@ -615,10 +626,32 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
                 && !seen
             {
                 titles.push(more.title);
+                named.push(other.session_id.clone());
                 keep = true;
             }
         }
         group.push((other, keep));
+    }
+    // This notice replaces the earlier one of its kind (same tag): it names their chats too
+    // while each is still true, so a later notice never names fewer chats than are waiting.
+    for sent in jobs::sent_in_group(pool, job, now - GROUP_MEMORY).await? {
+        if named.contains(&sent.session_id) {
+            continue;
+        }
+        let (Some(chat), Some(owner)) = (sent.session_id.clone(), sent.owner_user.clone()) else {
+            continue;
+        };
+        if let Ok(Some(more)) = chat_facts(app, &sent, &chat, &owner).await {
+            let seen =
+                presence::last_look(&sent.person, &chat, now).is_some_and(|at| at >= sent.event_at);
+            if still_true(kind, &more.run, &owner, &sent.event_id)
+                && !unlisted(&more.session)
+                && !seen
+            {
+                titles.push(more.title);
+                named.push(sent.session_id.clone());
+            }
+        }
     }
     let daily = facts.run["error"]
         .as_str()
@@ -695,19 +728,21 @@ pub(crate) async fn handled_places(
     let mut closed = Vec::new();
     for sent in jobs::recent_needs(&storage.core.app_pool, device, now).await? {
         let still = match (sent.owner_user.as_deref(), sent.run_id.as_deref()) {
+            // A failed read says nothing: the place is neither open nor closed this time.
             (Some(owner), Some(run_id)) => match storage.for_user(owner).await {
                 Ok(owner_storage) => {
-                    StoreCore::run_fields(&owner_storage, &format!("run:{run_id}"))
-                        .await
-                        .ok()
-                        .flatten()
-                        .and_then(|run| run_event(&run, owner))
+                    let Ok(run) =
+                        StoreCore::run_fields(&owner_storage, &format!("run:{run_id}")).await
+                    else {
+                        continue;
+                    };
+                    run.and_then(|run| run_event(&run, owner))
                         .is_some_and(|event| {
                             webagent_notifications::staging::event_id(owner, &event.key)
                                 == sent.event_id
                         })
                 }
-                Err(_) => false,
+                Err(_) => continue,
             },
             _ => false,
         };

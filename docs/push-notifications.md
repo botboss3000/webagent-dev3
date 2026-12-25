@@ -184,7 +184,9 @@ unless said otherwise):
 | 13 | At most 30 an hour per device, 60 Needs you; the 30th adds "More news is in the app." | `limit` |
 
 A database or account that cannot be reached is not a refusal: the job is looked at again in
-30 seconds.
+30 seconds. Only a refusal of access itself (`webagent_app_chat_access::is_refusal`) drops a job;
+a grouped job whose chat cannot be read stays waiting, and a failed read never counts a needs-you
+place as closed.
 
 **A completed run** (`decide::completed`), in this order: a helper chat (sub-agent or one that
 reports to another) is dropped; so is a run started only by "a helper waits for your approval"
@@ -210,8 +212,10 @@ to event + 5 minutes (Needs you: + 1 minute); a finished background update to ev
 and 10 minutes after the last one at that place, and an earlier one is dropped when a later one
 waits (`series`); continued and limit notifications to event + 2 minutes.
 
-**Grouping.** Continued and limit jobs of one device go out together: each is checked again,
-chats the person has seen since are left out, and one notification without sound names them
+**Grouping.** Continued and limit jobs of one device go out together, whatever their own due
+time: each is checked again, chats the person has seen since are left out, and one notification
+without sound names them. It replaces the earlier one of its kind (same tag), so it also names
+the chats that one named while they are still true (sent in the last 24 hours)
 ("Daily usage limit reached. 4 chats continue by themselves: A, B, C and 1 more.").
 
 **Texts** (`decide::body`; the title is the chat title, "Main chat › helper chat" for a helper,
