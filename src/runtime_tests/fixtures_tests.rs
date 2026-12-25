@@ -58,12 +58,12 @@ pub(crate) async fn fixture_uninitialized() -> (TempDir, App) {
     runtime.persist(&runtime_path).unwrap();
     // Isolate fixture edits; production imports legacy JSON only if data authority is absent.
     // COMPACTION FIXTURE: isolate JSON edits per test while exercising the same
-    // Config::read call-boundary path as main.rs. This copy is test-only, not
-    // production bootstrap; deploy.sh mounts the single repository config file.
+    // Config::read call-boundary path as main.rs. The values are fixed: the shipped file
+    // is live, so a permitted change to it must not decide how these runs behave.
     let compaction_config_path = root.path().join("context-compaction.json");
-    std::fs::copy(
-        context_compaction::Config::configured_path(),
+    std::fs::write(
         &compaction_config_path,
+        include_bytes!("context-compaction.json"),
     )
     .unwrap();
     let app = App {

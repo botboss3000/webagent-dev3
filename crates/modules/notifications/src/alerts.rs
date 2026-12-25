@@ -88,10 +88,11 @@ fn bounded(value: &Value, key: &str, min: u64, max: u64) -> Result<u64> {
 }
 
 impl Config {
-    /// Parses and bounds the live file; unknown keys, kinds and channels are refused.
+    /// Parses and bounds the live file; unknown keys, kinds and channels are refused, and so
+    /// is a file without a rule for every kind, since that kind would never alert.
     ///
     /// # Errors
-    /// Invalid JSON, an unknown key, a value out of range or an unavailable channel enabled.
+    /// Invalid JSON, an unknown key, a missing event, a value out of range or an unavailable channel enabled.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let value: Value = serde_json::from_slice(bytes)?;
         let top = object(&value, "Alert configuration")?;
@@ -137,6 +138,9 @@ impl Config {
                     window_seconds: bounded(rule, "window_seconds", 60, 86_400)?,
                 },
             );
+        }
+        if let Some(kind) = KINDS.iter().find(|kind| !rules.contains_key(**kind)) {
+            bail!("Alert event {kind} is missing; set its notify to false to turn it off");
         }
         let mut channels = BTreeMap::new();
         for (name, channel) in object(&value["channels"], "channels")? {
@@ -509,6 +513,37 @@ mod tests {
     #[test]
     fn shipped_file_parses_with_a_rule_for_every_kind() {
         assert_eq!(Config::shipped().rules.len(), KINDS.len());
+    }
+
+    /// An edit that drops a kind is refused by name and never replaces the version in use; a
+    /// process that starts on such a file uses the release's copy.
+    #[test]
+    fn a_file_without_a_rule_for_every_kind_is_refused_and_the_last_good_one_stays() {
+        use webagent_configuration::live::parsed_from;
+        let shipped = include_bytes!("../../../../config/notifications/admin-alerts.json");
+        let mut value: Value = serde_json::from_slice(shipped).unwrap();
+        value["events"]
+            .as_object_mut()
+            .unwrap()
+            .remove("memory_high");
+        let partial = serde_json::to_vec(&value).unwrap();
+        let refused = Config::parse(&partial).unwrap_err().to_string();
+        assert!(refused.contains("memory_high is missing"), "{refused}");
+
+        let folder = tempfile::tempdir().unwrap();
+        let roots = ["checkout", "release"].map(|name| folder.path().join(name));
+        for root in &roots {
+            std::fs::create_dir(root).unwrap();
+            std::fs::write(root.join("alerts.json"), shipped).unwrap();
+        }
+        let read = |roots: &[std::path::PathBuf]| {
+            parsed_from(roots, "alerts.json", MAX_BYTES, Config::parse)
+        };
+        let good = read(&roots[..1]).unwrap();
+        std::fs::write(roots[0].join("alerts.json"), &partial).unwrap();
+        assert_eq!(read(&roots[..1]).unwrap(), good);
+        // Other roots are another cache entry, as in a process that has just started.
+        assert_eq!(read(&roots).unwrap(), good);
     }
 
     #[test]

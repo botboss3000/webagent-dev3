@@ -346,6 +346,13 @@ pub fn parsed_from<T: Clone + Send + Sync + 'static>(
         match attempt {
             Ok(None) => continue,
             Ok(Some((stamp, value))) => {
+                // A process that started on a broken edit has no last good value yet.
+                if let Some(error) = &first_error {
+                    eprintln!(
+                        "Live file {relative} is invalid; serving the copy in {}: {error:#}",
+                        root.display()
+                    );
+                }
                 let mut cache = cache(&PARSED);
                 let entry = cache.entry(key).or_default();
                 // A good fallback copy leaves a broken checkout version marked as broken.

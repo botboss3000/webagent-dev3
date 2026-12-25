@@ -174,7 +174,8 @@ mod tests {
         policy["tier_order"] = json!(["free", "administrator", "plus", "anonymous"]);
         assert!(inherited(&policy, "plus").is_empty());
     }
-    /// The shipped policy ranks Plus between Administrator and Free.
+    /// The shipped policy ranks Plus between Administrator and Free. Its figures are live,
+    /// so only their allowed range is checked: valid, and no more than the server runs.
     #[test]
     fn the_shipped_policy_ranks_plus_above_free() {
         let path = concat!(
@@ -188,12 +189,13 @@ mod tests {
             ["administrator", "plus", "free", "anonymous"]
         );
         assert_eq!(policy["tier_names"]["plus"], "Plus");
-        let plus = effective(&policy, "plus").unwrap();
-        // Provisional values that fit the server's 10 runs at once (spec 8.2).
-        assert_eq!(plus.max_active_runs, 9);
-        assert_eq!(plus.owner_limits.runs_at_once, Some(9));
-        crate::run_limits::check_ceiling(&policy, 10).unwrap();
-        assert!(crate::run_limits::check_ceiling(&policy, 8).is_err());
+        effective(&policy, "plus").unwrap();
+        // Joined at run time: the run limits are no compile input of this crate.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../config/engine/loop-runtime.json");
+        let runtime: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let ceiling = runtime["scheduler"]["max_active_runs"].as_u64().unwrap();
+        crate::run_limits::check_ceiling(&policy, usize::try_from(ceiling).unwrap()).unwrap();
         assert_eq!(inherited(&policy, "plus"), ["plus", "free", "anonymous"]);
     }
     #[test]
