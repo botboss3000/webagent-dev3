@@ -105,7 +105,7 @@ struct RosterQuery {
 }
 /// What `caller` may know of an agent the safety check stopped, or None when it is open or not
 /// theirs to know: the reason is for its owner and administrators. Nothing is read from the
-/// agent's own database, so its name is not known here.
+/// agent's own database, so its name is the last known one.
 async fn stopped_agent(
     app: &App,
     caller: &Principal,
@@ -130,6 +130,13 @@ async fn stopped_agent(
             ("Its stop mark could not be read".to_owned(), Value::Null)
         }
     };
+    let name = webagent_storage::agent_start::last_known_name(
+        &app.store.app_pool,
+        agent,
+        &caller.user_id,
+        caller.administrator(),
+    )
+    .await?;
     let folder = app.store.root.join("agent_data").join(agent);
     let folder_created = tokio::fs::metadata(folder)
         .await
@@ -138,9 +145,55 @@ async fn stopped_agent(
         .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|since| since.as_secs());
     Ok(Some(
-        json!({"id":agent,"is_owner":is_owner,"reason":reason,"stopped_at":stopped_at,
+        json!({"id":agent,"name":name,"is_owner":is_owner,"reason":reason,"stopped_at":stopped_at,
         "folder_created_at":folder_created,"can_check":caller.administrator()}),
     ))
+}
+/// Report each agent a start stopped in the issue tracker, by its ID and the fixed reason
+/// alone; also those of a start that ended before it could.
+pub(crate) async fn report_stopped(store: &crate::store::Store) -> anyhow::Result<()> {
+    use webagent_issue_reporting::{Detected, Issues, Open};
+    let stopped = webagent_storage::agent_start::unreported(&store.app_pool).await?;
+    if stopped.is_empty() {
+        return Ok(());
+    }
+    let tracker = Issues::open(&store.root).await?;
+    for found in &stopped {
+        let agent = &found.agent;
+        // A second one is an entry of its own: an entry's priority stays as it was filed.
+        let place = if found.another {
+            format!(
+                "agent {agent} stopped at start: second agent in 7 days, look for a common cause"
+            )
+        } else {
+            format!("agent {agent} stopped at start")
+        };
+        let evidence = format!(
+            "The safety check at start refused the database of agent {agent} twice and stopped the \
+             agent: {}. The app started without it. An administrator can press Check again on its page.",
+            found.reason
+        );
+        tracker
+            .file_detected(
+                &Detected {
+                    source: "the safety check at start",
+                    feature: "Agents",
+                    kind: "bug",
+                    priority: if found.another { "high" } else { "normal" },
+                    place: &place,
+                    cause: "",
+                    evidence: &evidence,
+                    meta: &json!({"agent_id": agent}),
+                    open: Open::AtOnce,
+                    sighting: "",
+                },
+                "",
+                "system",
+            )
+            .await?;
+        webagent_storage::agent_start::reported(&store.app_pool, found).await?;
+    }
+    Ok(())
 }
 // AGENT-DISCOVERY: list only agents the caller can use or explicitly administer.
 async fn agents(
@@ -583,6 +636,15 @@ async fn identity_put(
         .await
         .map_err(|_| crate::conflict("Identity changed; reload before saving"))?;
     transaction.commit().await.map_err(anyhow::Error::from)?;
+    if let Some(name) = &own_update.name {
+        // The new name is saved; the next start repairs this copy.
+        if let Err(error) =
+            webagent_storage::agent_start::remember_name(&app.store.app_pool, &id, name.trim())
+                .await
+        {
+            tracing::warn!(%error, agent = %id, "Last known agent name not kept");
+        }
+    }
     identity_get(State(app.clone()), Extension(identity), Path(id)).await
 }
 
@@ -1001,13 +1063,46 @@ mod tests {
         assert!(listed(&before));
         assert_eq!(before["stopped"], json!([]));
 
+        // The new name is the one shown while the agent is stopped.
+        let caller = json!({"_user_id":owner});
+        let known = identity_get(
+            State(app.clone()),
+            Extension(caller.clone()),
+            Path(agent.clone()),
+        )
+        .await
+        .unwrap()
+        .0;
+        let renamed = json!({"revision":known["revision"],"name":"Harbour"});
+        identity_put(
+            State(app.clone()),
+            Extension(caller),
+            Path(agent.clone()),
+            Json(serde_json::from_value(renamed).unwrap()),
+        )
+        .await
+        .unwrap();
+
         app.store.stop_agent(&agent, "Foreign rows").await.unwrap();
+        // One entry in the tracker, without the name, and none on a second call.
+        for _ in 0..2 {
+            report_stopped(&app.store).await.unwrap();
+            let tracker = webagent_issue_reporting::Issues::open(&app.store.root)
+                .await
+                .unwrap();
+            let table = tracker.table().await.unwrap();
+            assert_eq!(table["entries"].as_array().unwrap().len(), 1);
+            assert_eq!(table["entries"][0]["occurrences"], 1);
+            assert!(table.to_string().contains(agent.as_str()));
+            assert!(!table.to_string().contains("Harbour"));
+        }
         for (user, is_owner, can_check) in [(owner.as_str(), true, false), ("admin", false, true)] {
             let answer = list(user).await.unwrap().0;
             assert!(!listed(&answer), "{answer}");
             let row = &answer["stopped"][0];
             assert_eq!(row["id"], agent.as_str());
             assert_eq!(row["reason"], "Foreign rows");
+            assert_eq!(row["name"], "Harbour");
             assert!(row["stopped_at"].is_i64() || row["stopped_at"].is_u64());
             assert_eq!(row["is_owner"], is_owner);
             assert_eq!(row["can_check"], can_check);

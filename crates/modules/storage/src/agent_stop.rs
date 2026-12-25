@@ -111,7 +111,7 @@ impl Gate {
     }
 }
 
-/// Create the mark's table. `pending_removals` are memberships of accounts deleted while their
+/// Create the mark's table; `agent_directory` must exist. `pending_removals` are memberships of accounts deleted while their
 /// agent was stopped; they go before the agent returns.
 pub async fn install(app: &SqlitePool) -> Result<()> {
     sqlx::raw_sql(
@@ -122,7 +122,7 @@ pub async fn install(app: &SqlitePool) -> Result<()> {
     )
     .execute(app)
     .await?;
-    Ok(())
+    crate::agent_start::install(app).await
 }
 
 async fn row(connection: &mut sqlx::SqliteConnection, agent: &str) -> Result<Option<Stop>> {
@@ -163,6 +163,8 @@ pub async fn find(app: &SqlitePool, root: &Path, agent: &str) -> Result<Option<S
         stop.reason
     });
     let stop = new_stop(agent, reason)?;
+    // Nothing when the row was there; without it, this stop was not recorded either.
+    crate::agent_start::record_stop(&mut tx, &stop).await?;
     save(&mut tx, root, &stop).await?;
     tx.commit().await?;
     Ok(Some(stop))
@@ -231,6 +233,8 @@ pub async fn stop(app: &SqlitePool, root: &Path, agent: &str, reason: &str) -> R
     if registered == 0 {
         return Err(anyhow!("Agent not found"));
     }
+    // Before the mark, so a second process that stops the same agent changes nothing here.
+    crate::agent_start::record_stop(&mut tx, &stop).await?;
     save(&mut tx, root, &stop).await?;
     tx.commit().await?;
     Ok(stop)
@@ -318,7 +322,6 @@ mod tests {
         let app = open_pool(&root.join("db/app.db"), true, false)
             .await
             .unwrap();
-        install(&app).await.unwrap();
         sqlx::raw_sql(
             "CREATE TABLE agent_directory(id TEXT PRIMARY KEY);
             INSERT INTO agent_directory VALUES('a1'),('a2'),('missing')",
@@ -326,6 +329,7 @@ mod tests {
         .execute(&app)
         .await
         .unwrap();
+        install(&app).await.unwrap();
         app
     }
 

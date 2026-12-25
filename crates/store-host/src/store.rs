@@ -6,6 +6,12 @@ use anyhow::Context as _;
 pub trait StoreExt: Sized {
     /// Initialize the three storage authorities, migrations and shared per-owner handles under one encryption key.
     async fn open(root: &Path) -> Result<Self>;
+    /// The first part of [`Self::open`], which itself checks no agent: everything before an agent's own database is opened, so
+    /// that a start can check the agents first. [`Self::open_agents`] must follow.
+    async fn open_before_agents(root: &Path) -> Result<Self>;
+    /// The rest of [`Self::open`]: open and update every agent that is not stopped, then every
+    /// account.
+    async fn open_agents(&self) -> Result<()>;
     /// Abilities seeds absent connections without overriding saved choices.
     async fn ensure_agent_connections(&self, ability_ids: &[String]) -> Result<()>;
     /// Read ability controls for the agent already selected by this handle.
@@ -217,6 +223,11 @@ pub trait StoreExt: Sized {
 impl StoreExt for Store {
     /// Initialize the three storage authorities, migrations and shared per-owner handles under one encryption key.
     async fn open(root: &Path) -> Result<Self> {
+        let store = Self::open_before_agents(root).await?;
+        store.open_agents().await?;
+        Ok(store)
+    }
+    async fn open_before_agents(root: &Path) -> Result<Self> {
         std::fs::create_dir_all(root)?;
         let codec = Codec::open(root)?;
         // A malformed file was refused by `Codec::open` above; a missing one keeps the default.
@@ -345,6 +356,10 @@ impl StoreExt for Store {
         store.init_agent_tables().await?;
         store.ensure_default_agent_directory().await?;
         store.initialize_agent_encryption().await?;
+        Ok(store)
+    }
+    async fn open_agents(&self) -> Result<()> {
+        let store = self;
         // Complete the bounded authority conversion before either API or loop can serve work.
         for agent in store.open_agent_ids().await? {
             // Name the agent: a failure here stops the start.
@@ -382,7 +397,7 @@ impl StoreExt for Store {
             .models_repository()
             .ensure_agent_roster_storage()
             .await?;
-        Ok(store)
+        Ok(())
     }
     /// Abilities seeds absent connections without overriding saved choices.
     async fn ensure_agent_connections(&self, ability_ids: &[String]) -> Result<()> {

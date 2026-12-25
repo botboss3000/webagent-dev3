@@ -599,6 +599,7 @@ fn only_the_full_check_goes_past_the_stop_mark() {
                 }
             } else if path.extension().is_some_and(|kind| kind == "rs") {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let text = text.replace("pub(crate) mod tests", "mod tests");
                 let code = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
                 for line in code.lines() {
                     let line = line.trim_start();
@@ -613,19 +614,24 @@ fn only_the_full_check_goes_past_the_stop_mark() {
     for (call, only) in [
         (
             concat!("open_stopped_agent", "_for_check("),
-            "agent_plane.rs",
+            &["agent_plane.rs"][..],
         ),
-        (concat!(".stopped_agent", "_for_check("), "lib.rs"),
-        (concat!("clear_after", "_check("), "lib.rs"),
+        // "Check again", and the check at start, which decides before any agent is used.
+        (
+            concat!(".stopped_agent", "_for_check("),
+            &["lib.rs", "start.rs"],
+        ),
+        (concat!("clear_after", "_check("), &["lib.rs"]),
         // Read-only, and never handed on.
-        (concat!("open_to", "_look("), "agent_plane.rs"),
-        (concat!(".agent_to", "_look_at("), "look.rs"),
+        (concat!("open_to", "_look("), &["agent_plane.rs"]),
+        (concat!(".agent_to", "_look_at("), &["look.rs"]),
     ] {
         let mut found = Vec::new();
         for folder in ["src", "crates", "abilities"] {
             count(&root.join(folder), call, &mut found);
         }
-        assert_eq!(found, [only], "{call}");
+        found.sort();
+        assert_eq!(found, only, "{call}");
     }
 }
 

@@ -124,8 +124,13 @@ pub async fn open_stopped_agent_for_check(path: &Path) -> Result<SqlitePool> {
     let folder = path
         .parent()
         .ok_or_else(|| anyhow!("Database path has no parent"))?;
-    if !std::fs::symlink_metadata(folder)?.is_dir() || !std::fs::symlink_metadata(path)?.is_file() {
+    let file = std::fs::symlink_metadata(path)?;
+    if !std::fs::symlink_metadata(folder)?.is_dir() || !file.is_file() {
         return Err(anyhow!("Agent database is not a file in its own folder"));
+    }
+    // SQLite would take an empty file for a new database and fill it.
+    if file.len() == 0 {
+        return Err(anyhow!("The agent's database is missing or cannot be read"));
     }
     set_up_schema(
         connect_pool_body(path, false, false, None).await?,

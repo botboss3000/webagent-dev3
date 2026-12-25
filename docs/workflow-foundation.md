@@ -168,6 +168,8 @@ Encrypted content and sensitive metadata follow the sensitivity noted above.
 | `agent_memberships` | App; canonical caller relationships (tiers live in `config/access/policy.json`) | Private security configuration | Revisioned; changes rotate account generation and recheck running work |
 | `agent_directory` | App; canonical agent ID and owner index | Private identity metadata | Add after validated agent storage; check each referenced agent file |
 | `agent_stops`, `agent_stop_removals` (and the files `db/agent_stops/<agent>`) | App; canonical mark of agents stopped by the safety check, and memberships to remove before they return | Private security state | Set by the check; removed only after a passed full check |
+| `started_programs`, `agent_stop_times` | App; programs that completed a start, and when and why each agent was last stopped | Operational; no content | Written by the start; a time outlives the agent's return |
+| `agent_names` | App; copy of each agent's last known name, for the page of a stopped agent | Private identity metadata | Written at start, creation, rename and return; deleted with the directory row |
 | `agents`, `agent_connections`, `agent_prompts` | Agent; canonical configuration | Private | Revisioned agent lifecycle; nondefault agents use separate validated files |
 | `prompt_slots` | Agent; legacy compatibility source | Private | Retain for rollback; active reads use `agent_prompts` |
 | `chat` | User; canonical accepted publication | Private content | Append once per accepted message |
@@ -257,14 +259,33 @@ agent is never marked. Its owner and administrators get it from `GET /api/v3/mod
 from `agents`, with the reason, the time and when its folder was made; its page shows these in place of the agent's
 pages. Only administrators can have it checked again
 (`POST /api/v3/admin/access/agents/{id}/safety-check`), and there is no way to start it without a passed check.
-Everyone else reads that the agent is unavailable. Nothing sets the mark yet: a failed check at start still stops the start.
+Everyone else reads that the agent is unavailable.
+
+**At start** the web part and each loop check every agent but the default one before they use any of them
+(`agents/host-storage/src/start.rs`). The read-only look described below judges a database that is up to date and at rest. One made by
+an older version, or with a side file beside it, is opened normally, updated and checked in full; if it is locked, up to
+four openings each wait about five seconds, and then the start stops. A refused agent is judged a second time after two
+seconds with a new connection, and only a second refusal counts.
+- The first start of a program (web part or one loop, and the fingerprint of its file, `started_programs` in `app.db`) stops when it refuses any
+  agent, so a release that refuses an agent the version before it accepted fails. A program is recorded once it is ready.
+- Any other start stops when it refuses two or more agents and they are over one in five of those checked. Agents already
+  marked do not count.
+- Otherwise each refused agent is marked and the app starts without it. The mark is reported in the issue tracker by agent ID and
+  reason; when another agent was marked within seven days (`agent_stop_times`, which outlives a return), with high priority.
+- Trouble of the machine (disk, memory, open files, the app's own database) or a mark that cannot be read or saved stops the start. A stopped
+  start names every refused agent and saves no mark, unless saving a mark itself failed.
+
+Known limit: when a whole table such as `agent_prompts` or `agent_connections` is missing from an agent's database, the normal opening creates
+it again empty and the check passes, because it cannot tell damage from a table an older version did not have.
+
+`agent_names` in `app.db` keeps each agent's last known name, written at start, when the agent is made or renamed and after a passed
+check, and deleted with it. Only the owner and administrators get it, with the stopped agent.
 
 Two minutes after it is ready, the web part looks once at every agent's database, except the default agent's, by
 the start check's rules (`agents/host-storage/src/look.rs`). It logs only counts: passed, busy, made by an older
 version, trouble of the machine, not reached in time, and refused by fixed reason. "Busy" also holds a database
 nobody has open whose `-wal` file stayed because its last connections closed at the same moment. The look opens the files
 read-only, creates nothing and decides nothing; a half-saved stop mark it meets on the way is made whole.
-Using it at start is planned (#519, step 4).
 
 ## Acceptance evidence
 

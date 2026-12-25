@@ -12,7 +12,7 @@ pub enum Look {
     Passed,
     /// Open in this or another process, or SQLite left its side file: nothing is known.
     Busy,
-    /// Made by an older version and not updated yet, so these rules do not fit it.
+    /// Made by an older version, or new, and not brought up to date by a start yet.
     Older,
     /// The disk, the memory or the number of open files failed; it says nothing on the agent.
     Machine,
@@ -20,8 +20,8 @@ pub enum Look {
     Refused(&'static str),
 }
 
-const UNREADABLE: &str = "The agent's database is missing or cannot be read";
-const OTHER: &str = "A record cannot be read";
+pub(crate) const UNREADABLE: &str = "The agent's database is missing or cannot be read";
+pub(crate) const OTHER: &str = "A record cannot be read";
 /// Every reason a look gives. Other texts could hold content, so they become [`OTHER`].
 const REASONS: [&str; 14] = [
     UNREADABLE,
@@ -40,7 +40,7 @@ const REASONS: [&str; 14] = [
     "Agent database contains foreign rows",
 ];
 
-fn judge(error: &anyhow::Error) -> Look {
+pub(crate) fn judge(error: &anyhow::Error) -> Look {
     if error.is::<webagent_storage_host::NoAgentKeyYet>() {
         return Look::Older;
     }
@@ -92,7 +92,7 @@ fn judge(error: &anyhow::Error) -> Look {
     )
 }
 
-async fn owner(store: &Store, id: &str) -> Result<Option<String>> {
+pub(crate) async fn owner(store: &Store, id: &str) -> Result<Option<String>> {
     Ok(
         sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
             .bind(id)
@@ -101,21 +101,39 @@ async fn owner(store: &Store, id: &str) -> Result<Option<String>> {
     )
 }
 
+/// The start check's rules, and whether the start still has to bring the memberships over from
+/// the application's database: then nothing can be said before the normal opening.
+async fn check(view: &Store, id: &str, owner: &str) -> Result<Look> {
+    validate_destination(view, &view.agent_pool, id, owner).await?;
+    let brought: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM docs WHERE key=?)")
+        .bind(format!("agent:{id}:membership_storage_v1"))
+        .fetch_one(&view.agent_pool)
+        .await?;
+    Ok(if brought { Look::Passed } else { Look::Older })
+}
+
 /// Look once at the database of the registered agent `id`. An error is one of the app's own
 /// database.
 pub async fn look(store: &Store, id: &str) -> Result<Look> {
+    Ok(look_with_cause(store, id).await?.0)
+}
+
+/// [`look`], and the error behind what it found.
+pub(crate) async fn look_with_cause(
+    store: &Store,
+    id: &str,
+) -> Result<(Look, Option<anyhow::Error>)> {
     let Some(registered) = owner(store, id).await? else {
         // Deleted meanwhile.
-        return Ok(Look::Busy);
+        return Ok((Look::Busy, None));
     };
     let found = match store.agent_resting(id) {
-        Ok(None) => return Ok(Look::Busy),
+        Ok(None) => return Ok((Look::Busy, None)),
         Ok(Some(before)) => {
             let checked = match store.agent_to_look_at(id).await {
                 Ok(view) => {
                     let view = Store(view);
-                    let checked =
-                        validate_destination(&view, &view.agent_pool, id, &registered).await;
+                    let checked = check(&view, id, &registered).await;
                     view.agent_pool.close().await;
                     checked
                 }
@@ -123,18 +141,18 @@ pub async fn look(store: &Store, id: &str) -> Result<Look> {
             };
             // Changed by somebody during the look: what was read may be half old, half new.
             if store.agent_resting(id).ok().flatten() != Some(before) {
-                return Ok(Look::Busy);
+                return Ok((Look::Busy, None));
             }
             checked
         }
         Err(error) => Err(error.into()),
     };
     if owner(store, id).await?.as_ref() != Some(&registered) {
-        return Ok(Look::Busy);
+        return Ok((Look::Busy, None));
     }
     Ok(match found {
-        Ok(()) => Look::Passed,
-        Err(error) => judge(&error),
+        Ok(look) => (look, None),
+        Err(error) => (judge(&error), Some(error)),
     })
 }
 
@@ -211,7 +229,7 @@ pub async fn after_start(store: &Store) -> Option<Counts> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::AgentStorageStoreExt;
     use serde_json::json;
@@ -219,12 +237,12 @@ mod tests {
     use webagent_storage_host::agent_plane::open_agent_pool;
     use webagent_store_host::store::StoreExt;
 
-    fn file(root: &Path, id: &str) -> std::path::PathBuf {
+    pub(crate) fn file(root: &Path, id: &str) -> std::path::PathBuf {
         root.join("agent_data").join(id).join(format!("{id}.db"))
     }
 
     /// Registered, passed by the start check, and closed in this process.
-    async fn agents(root: &Path, ids: &[&str]) -> Store {
+    pub(crate) async fn agents(root: &Path, ids: &[&str]) -> Store {
         let store = Store::open(root).await.unwrap();
         store.migrate_agent_storage(root).await.unwrap();
         for id in ids {
@@ -244,6 +262,9 @@ mod tests {
         }
         store.migrate_agent_storage(root).await.unwrap();
         for id in ids {
+            let view = store.for_agent(id).await.unwrap();
+            view.import_agent_memberships().await.unwrap();
+            drop(view);
             close(&store, id).await;
         }
         store
@@ -288,7 +309,7 @@ mod tests {
     }
 
     /// Names, sizes, bytes and change times of everything in the agent's folder.
-    fn contents(
+    pub(crate) fn contents(
         root: &Path,
         id: &str,
     ) -> Vec<(std::ffi::OsString, Vec<u8>, std::time::SystemTime)> {

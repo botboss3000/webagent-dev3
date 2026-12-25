@@ -17,11 +17,12 @@ use webagent_access_host_storage::AccountsInit;
 #[cfg(test)]
 use webagent_access_host_storage::CapabilityStore;
 use webagent_accounts_host::AccountsStore;
-use webagent_storage_host::agent_stop;
+use webagent_storage_host::{agent_start, agent_stop};
 use webagent_store_host::store::StoreExt;
 use webagent_store_host::Store;
 
 pub mod look;
+pub mod start;
 
 const MARKER: &str = "storage:agent_split_v1";
 
@@ -77,9 +78,9 @@ struct Snapshot {
 
 pub use webagent_storage_host::agent_plane::open_agent_pool;
 
-async fn snapshot(pool: &SqlitePool, id: &str) -> Result<Option<Snapshot>> {
+async fn snapshot(connection: &mut sqlx::SqliteConnection, id: &str) -> Result<Option<Snapshot>> {
     let row = sqlx::query("SELECT id,name,description,provider,model,status,metadata,revision,created_at,updated_at FROM agents WHERE id=?")
-        .bind(id).fetch_optional(pool).await?;
+        .bind(id).fetch_optional(&mut *connection).await?;
     let Some(row) = row else { return Ok(None) };
     let agent = AgentRow {
         id: row.try_get("id")?,
@@ -94,13 +95,13 @@ async fn snapshot(pool: &SqlitePool, id: &str) -> Result<Option<Snapshot>> {
         updated_at: row.try_get("updated_at")?,
     };
     let connections=sqlx::query("SELECT id,agent_id,connection_type,section,enabled,config,revision,created_at,updated_at FROM agent_connections WHERE agent_id=? ORDER BY id")
-        .bind(id).fetch_all(pool).await?.into_iter().map(|row| Ok(ConnectionRow {
+        .bind(id).fetch_all(&mut *connection).await?.into_iter().map(|row| Ok(ConnectionRow {
             id:row.try_get("id")?,agent_id:row.try_get("agent_id")?,connection_type:row.try_get("connection_type")?,
             section:row.try_get("section")?,enabled:row.try_get("enabled")?,config:row.try_get("config")?,
             revision:row.try_get("revision")?,created_at:row.try_get("created_at")?,updated_at:row.try_get("updated_at")?
         })).collect::<Result<Vec<_>>>()?;
     let prompts=sqlx::query("SELECT id,agent_id,slot_name,order_index,lock,merge_mode,content,revision,updated_at FROM agent_prompts WHERE agent_id=? ORDER BY id")
-        .bind(id).fetch_all(pool).await?.into_iter().map(|row| Ok(PromptRow {
+        .bind(id).fetch_all(&mut *connection).await?.into_iter().map(|row| Ok(PromptRow {
             id:row.try_get("id")?,agent_id:row.try_get("agent_id")?,slot_name:row.try_get("slot_name")?,
             order_index:row.try_get("order_index")?,lock:row.try_get("lock")?,merge_mode:row.try_get("merge_mode")?,
             content:row.try_get("content")?,revision:row.try_get("revision")?,updated_at:row.try_get("updated_at")?
@@ -115,7 +116,7 @@ async fn snapshot(pool: &SqlitePool, id: &str) -> Result<Option<Snapshot>> {
     .bind(prefix)
     .bind(root_key)
     .bind(ability_key)
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?
     .into_iter()
     .map(|row| {
@@ -161,7 +162,7 @@ async fn copy_snapshot(pool: &SqlitePool, source: &Snapshot) -> Result<()> {
             .await?;
     }
     tx.commit().await?;
-    let destination = snapshot(pool, &a.id)
+    let destination = snapshot(&mut *pool.acquire().await?, &a.id)
         .await?
         .ok_or_else(|| anyhow!("Agent copy missing after commit"))?;
     if destination != *source {
@@ -191,6 +192,15 @@ async fn copy_snapshot(pool: &SqlitePool, source: &Snapshot) -> Result<()> {
     Ok(())
 }
 
+/// Keep the name in the open database of `id` as its last known one, shown while it is stopped.
+async fn keep_name(store: &Store, pool: &SqlitePool, id: &str) -> Result<()> {
+    let name: String = sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    agent_start::remember_name(&store.app_pool, id, &name).await
+}
+
 /// Says which agent stopped the start: the ID only, never a name or content.
 fn refused(id: &str) -> String {
     format!("The start check refused agent {id}")
@@ -202,7 +212,10 @@ async fn validate_destination(
     id: &str,
     owner: &str,
 ) -> Result<()> {
-    let value = snapshot(pool, id)
+    // One state of the database: a row another process adds between two of these reads would
+    // look like a foreign one.
+    let mut tx = pool.begin().await?;
+    let value = snapshot(&mut tx, id)
         .await?
         .ok_or_else(|| anyhow!("Migrated agent database is missing its agent"))?;
     let metadata: Value = store.unseal(&value.agent.metadata)?;
@@ -240,7 +253,7 @@ async fn validate_destination(
     // The first deployed ability policy slice wrote encrypted audit receipts
     // without an agent namespace. Preserve them without accepting foreign docs.
     let legacy_audits=sqlx::query("SELECT key,value FROM docs WHERE key LIKE 'capability_audit:%' OR key LIKE 'ability_policy_audit:%' OR key LIKE 'ability_visibility_audit:%'")
-        .fetch_all(pool).await?;
+        .fetch_all(&mut *tx).await?;
     for row in &legacy_audits {
         let key: String = row.try_get("key")?;
         let (kind, suffix) = key
@@ -269,7 +282,7 @@ async fn validate_destination(
     // Notes owns these exact encrypted records outside the agent: namespace: the owner's under
     // the bare key, and each other person's under `<key>:user:<id>` (store-host main_notes.rs).
     let notes=sqlx::query("SELECT key,value FROM docs WHERE key IN ('main_chat','main_chat_pending','main_notes_emitted') OR key GLOB 'main_chat:user:*' OR key GLOB 'main_chat_pending:user:*' OR key GLOB 'main_notes_emitted:user:*'")
-        .fetch_all(pool).await?;
+        .fetch_all(&mut *tx).await?;
     for row in &notes {
         let key: String = row.try_get("key")?;
         let Some(base) = notes_key_base(&key) else {
@@ -289,16 +302,16 @@ async fn validate_destination(
         }
     }
     let agent_count: i64 = sqlx::query_scalar("SELECT count(*) FROM agents")
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
     let conn_count: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_connections")
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
     let prompt_count: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_prompts")
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
     let doc_count: i64 = sqlx::query_scalar("SELECT count(*) FROM docs")
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
     if agent_count != 1
         || conn_count != value.connections.len() as i64
@@ -307,6 +320,7 @@ async fn validate_destination(
     {
         bail!("Agent database contains foreign rows");
     }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -489,7 +503,13 @@ impl AgentStorageStoreExt for Store {
             Ok(view) => Store(view),
             Err(error) => return Ok(Recheck::Refused(refusal(&error))),
         };
-        let checked = check_stopped(self, &view, id, &owner).await;
+        let checked = async {
+            let removed = check_stopped(self, &view, id, &owner).await?;
+            // It may have been replaced by a copy with another name.
+            keep_name(self, &view.agent_pool, id).await?;
+            Ok::<_, anyhow::Error>(removed)
+        }
+        .await;
         view.agent_pool.close().await;
         let removed = match checked {
             Ok(removed) => removed,
@@ -517,7 +537,7 @@ impl AgentStorageStoreExt for Store {
                 bail!("Invalid legacy agent identity");
             }
             sources.push(
-                snapshot(&self.agent_pool, &id)
+                snapshot(&mut *self.agent_pool.acquire().await?, &id)
                     .await
                     .and_then(|found| found.ok_or_else(|| anyhow!("Legacy agent disappeared")))
                     .with_context(|| refused(&id))?,
@@ -618,7 +638,11 @@ impl AgentStorageStoreExt for Store {
                 .await
                 .with_context(|| refused(&id))?;
             let scoped = self.for_agent(&id).await.with_context(|| refused(&id))?;
-            let result = validate_destination(&scoped, &pool, &id, &owner).await;
+            let result = async {
+                validate_destination(&scoped, &pool, &id, &owner).await?;
+                keep_name(self, &pool, &id).await
+            }
+            .await;
             pool.close().await;
             result.with_context(|| refused(&id))?;
         }
@@ -647,10 +671,14 @@ impl AgentStorageStoreExt for Store {
         } else {
             None
         };
-        let verified =
-            validate_destination(scoped.as_ref().unwrap_or(self), &pool, id, owner).await;
+        let verified = async {
+            validate_destination(scoped.as_ref().unwrap_or(self), &pool, id, owner).await?;
+            let name = sqlx::query_scalar("SELECT name FROM agents WHERE id=?");
+            Ok::<String, anyhow::Error>(name.bind(id).fetch_one(&pool).await?)
+        }
+        .await;
         pool.close().await;
-        verified?;
+        let name = verified?;
         if self.account_by_id(owner).await?.is_none() {
             bail!("Agent owner account not found");
         }
@@ -667,6 +695,8 @@ impl AgentStorageStoreExt for Store {
             .bind(owner)
             .execute(&self.app_pool)
             .await?;
+        // The agent is registered; the next start writes a name that could not be kept.
+        let _ = agent_start::remember_name(&self.app_pool, id, &name).await;
         Ok(())
     }
 
@@ -778,13 +808,16 @@ mod tests {
             .unwrap();
         sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('agent_1','Second','','openai_subscription','gpt-6-luna','active',?,1,1,1)")
             .bind(metadata).execute(&store.agent_pool).await.unwrap();
-        let source = snapshot(&store.agent_pool, "agent_1")
+        let source = snapshot(&mut *store.agent_pool.acquire().await.unwrap(), "agent_1")
             .await
             .unwrap()
             .unwrap();
         store.migrate_agent_storage(dir.path()).await.unwrap();
         let destination = open_agent_pool(dir.path(), "agent_1").await.unwrap();
-        let migrated = snapshot(&destination, "agent_1").await.unwrap().unwrap();
+        let migrated = snapshot(&mut *destination.acquire().await.unwrap(), "agent_1")
+            .await
+            .unwrap()
+            .unwrap();
         let color: String =
             sqlx::query_scalar("SELECT avatar_color FROM agents WHERE id='agent_1'")
                 .fetch_one(&destination)
@@ -804,7 +837,7 @@ mod tests {
         assert_eq!(migrated.connections, source.connections);
         assert_eq!(migrated.prompts, source.prompts);
         assert_eq!(
-            snapshot(&store.agent_pool, "agent_1")
+            snapshot(&mut *store.agent_pool.acquire().await.unwrap(), "agent_1")
                 .await
                 .unwrap()
                 .unwrap(),
@@ -816,10 +849,12 @@ mod tests {
             .unwrap();
         destination.close().await;
         store.migrate_agent_storage(dir.path()).await.unwrap();
-        assert!(snapshot(&store.agent_pool, "agent_1")
-            .await
-            .unwrap()
-            .is_some());
+        assert!(
+            snapshot(&mut *store.agent_pool.acquire().await.unwrap(), "agent_1")
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
     #[tokio::test]
     async fn agent_views_isolate_config_and_preserve_legacy_source() {
@@ -846,7 +881,7 @@ mod tests {
             .unwrap();
         assert_eq!(agent.agent_model().await.unwrap()["model"], "model-new");
         assert_ne!(store.agent_model().await.unwrap()["model"], "model-new");
-        let source = snapshot(&store.agent_pool, "agent_4")
+        let source = snapshot(&mut *store.agent_pool.acquire().await.unwrap(), "agent_4")
             .await
             .unwrap()
             .unwrap();

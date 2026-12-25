@@ -674,7 +674,21 @@ pub(crate) async fn run_process() -> Result<()> {
                 .into_owned()
         }),
     ));
-    let store = Store::open(&root).await?;
+    // The agents are checked before anything opens one (#519).
+    let store = Store::open_before_agents(&root).await?;
+    // Each loop counts for itself: one that is ready does not make this version known to another.
+    let part = member.map_or_else(|| role.clone(), |member| format!("{role}{}", member.index));
+    let program = crate::agent_storage::start::program(&part).await?;
+    let checking = std::time::Instant::now();
+    let stopped_agents = crate::agent_storage::start::check(&store, &program).await?;
+    tracing::info!(
+        seconds = checking.elapsed().as_secs_f32(),
+        "The agents' databases were checked"
+    );
+    for found in &stopped_agents {
+        tracing::error!(agent = %found.agent, reason = %found.reason, "Agent stopped by the safety check");
+    }
+    store.open_agents().await?;
     // C6: the shared application database keeps a connection open; checkpoint it when idle.
     tokio::spawn(webagent_storage::pool::checkpoint_when_idle(
         store.app_pool.clone(),
@@ -776,6 +790,21 @@ pub(crate) async fn run_process() -> Result<()> {
             stop.cancel();
         });
     }
+    // Once ready, this program's next starts are ordinary restarts for the check of the agents.
+    let started = app.clone();
+    tokio::spawn(async move {
+        while !started.ready.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let store = &started.store;
+        if let Err(error) = webagent_storage::agent_start::started(&store.app_pool, &program).await
+        {
+            tracing::warn!(%error, "This version's first start was not recorded");
+        }
+        if let Err(error) = crate::agents_api::report_stopped(store).await {
+            tracing::warn!(%error, "A stopped agent was not filed as an issue");
+        }
+    });
     match role.as_str() {
         "loop" => serve_loop(app, lock, stop).await,
         "api" => serve_api(app, true, stop).await,
