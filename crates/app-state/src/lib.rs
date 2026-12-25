@@ -83,6 +83,11 @@ pub struct App {
 }
 
 impl App {
+    /// [`person_only`] for the caller of the request this handle serves.
+    pub fn person_only(&self) -> std::result::Result<(), webagent_host_core::ApiError> {
+        let credential = self.identity.as_ref().map(|caller| caller.kind.name());
+        person_only(&json!({"_credential": credential}))
+    }
     /// Save the run and its public projection, telling the run observer about the write.
     pub async fn save(&self, run: &mut Value) -> Result<()> {
         // Terminal documents are immutable in storage. Preserve their last
@@ -170,6 +175,19 @@ pub async fn guest_created(pool: &sqlx::SqlitePool, user: &str, now: u64) -> any
         now.saturating_add(86_400),
     )
     .await
+}
+
+/// Refuses an outside agent's connection where only the person may act. `identity` is the
+/// request's identity document, for handlers whose app handle does not carry the caller.
+pub fn person_only(identity: &Value) -> std::result::Result<(), webagent_host_core::ApiError> {
+    use webagent_access::identity::{OUTSIDE_AGENT, PERSON_ONLY};
+    if identity["_credential"] == OUTSIDE_AGENT {
+        return Err(webagent_host_core::ApiError(
+            axum::http::StatusCode::FORBIDDEN,
+            PERSON_ONLY.into(),
+        ));
+    }
+    Ok(())
 }
 
 /// The app scoped to an existing agent's database: not found when the agent is unknown.

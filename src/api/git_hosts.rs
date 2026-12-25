@@ -42,7 +42,9 @@ pub struct Create {
     note: Option<String>,
 }
 
+/// The signed-in person: Git access and tokens are theirs alone to see and decide.
 fn caller(identity: &Value) -> std::result::Result<String, ApiError> {
+    webagent_app_state::person_only(identity)?;
     identity["_user_id"]
         .as_str()
         .map(str::to_owned)

@@ -19,6 +19,7 @@ pub async fn save(
     Path((sid, name)): Path<(String, String)>,
     Json(body): Json<Save>,
 ) -> Api {
+    webagent_app_state::person_only(&identity)?;
     let actor = identity["_user_id"]
         .as_str()
         .ok_or_else(|| bad("Caller required"))?;
@@ -99,6 +100,7 @@ pub async fn dismiss(
     Path((sid, name)): Path<(String, String)>,
     Json(body): Json<Dismiss>,
 ) -> Api {
+    webagent_app_state::person_only(&identity)?;
     let actor = identity["_user_id"]
         .as_str()
         .ok_or_else(|| bad("Caller required"))?;

@@ -51,7 +51,9 @@ fn now() -> u64 {
         .as_secs()
 }
 
+/// The signed-in person: their linked browser and the sites allowed in it are theirs alone.
 fn signed_in(identity: &Value) -> Result<&str, ApiError> {
+    webagent_app_state::person_only(identity)?;
     identity["_user_id"]
         .as_str()
         .ok_or_else(|| ApiError(StatusCode::UNAUTHORIZED, "Sign in first".into()))
@@ -596,6 +598,7 @@ pub(crate) async fn consents(Extension(app): Extension<App>) -> Result<Json<Valu
 
 /// The caller's agreement `id`, after checking the sign-in may change settings.
 async fn own_consent(app: &App, id: &str) -> Result<(String, Value), ApiError> {
+    app.person_only()?;
     // The request's identity, set by the sign-in middleware; none means refused.
     if !app
         .identity

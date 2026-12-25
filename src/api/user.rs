@@ -1069,6 +1069,9 @@ async fn approval(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(error) = app.person_only() {
+        return error.into_response();
+    }
     let actor = crate::shared_chat::actor(&app).to_owned();
     let mut candidates = vec![app.clone()];
     match app.store.shared_sessions_for(&actor).await {
@@ -1421,6 +1424,9 @@ async fn component_dismiss(
     Path((sid, cid)): Path<(String, String)>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
+    if let Err(error) = app.person_only() {
+        return error.into_response();
+    }
     let app = match session_app(app, &sid).await {
         Ok(app) => app,
         Err(e) => return e.into_response(),
@@ -1467,6 +1473,9 @@ async fn component_answer(
     Path((sid, cid)): Path<(String, String)>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
+    if let Err(error) = app.person_only() {
+        return error.into_response();
+    }
     let app = match session_app(app, &sid).await {
         Ok(app) => app,
         Err(e) => return e.into_response(),
@@ -1715,6 +1724,106 @@ mod session_statistics_tests {
         assert_eq!(result["sessions"][0]["id"], "mine");
         assert_eq!(result["sessions"][0]["message_count"], 1);
         assert!(result["sessions"][0]["usage"].is_null());
+    }
+}
+
+#[cfg(test)]
+mod person_only_tests {
+    use super::*;
+    use crate::access::identity::{CredentialKind, Identity, PERSON_ONLY};
+    use serde_json::json;
+    use std::sync::Arc;
+    use webagent_accounts_host::AccountsStore;
+
+    async fn refused(response: Response) -> bool {
+        let forbidden = response.status() == axum::http::StatusCode::FORBIDDEN;
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        forbidden && String::from_utf8_lossy(&body).contains(PERSON_ONLY)
+    }
+
+    /// An outside agent acting for a person is refused wherever the app asks the person;
+    /// the person's own sign-in gets past that check in the same calls.
+    #[tokio::test]
+    async fn an_outside_agent_cannot_act_in_the_persons_place() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let account = app.store.account_by_id("admin").await.unwrap().unwrap();
+        let principal = crate::access::Principal::from_account(&account).unwrap();
+        for kind in [CredentialKind::OutsideAgent, CredentialKind::Person] {
+            let outside = kind == CredentialKind::OutsideAgent;
+            let mut caller = app.clone();
+            caller.identity = Some(Arc::new(Identity {
+                principal: principal.clone(),
+                username: "admin".into(),
+                generation: "g".into(),
+                auth_epoch: None,
+                kind,
+                credential_key: "connection".into(),
+                credential_record: Vec::new(),
+                agent_id: Some("shared_default".into()),
+            }));
+            let doc = Extension(json!({"_user_id":"admin","_credential":kind.name()}));
+            let app = || Extension(caller.clone());
+            let state = || crate::State(caller.clone());
+            let sid = crate::uuid();
+            let request = "a".repeat(64);
+            let site = json!({"session":sid,"request_id":request,"decision":"allow"});
+            let body = json!({"request_id":request,"expected_revision":0,"value":"fixture"});
+            let name = || Path((sid.clone(), "KEY".to_owned()));
+            let part = || Path((sid.clone(), "component-1".to_owned()));
+            use crate::api::git_hosts;
+            use crate::tools::core_vault as vault;
+            let answers = [
+                approval(
+                    app(),
+                    Path("a1".into()),
+                    Json(json!({"decision":"approve"})),
+                )
+                .await,
+                component_answer(app(), part(), Json(json!({"answer":{}}))).await,
+                component_dismiss(app(), part(), Json(json!({"answer":null}))).await,
+                vault::save(state(), doc.clone(), name(), typed(&body))
+                    .await
+                    .into_response(),
+                vault::dismiss(
+                    state(),
+                    doc.clone(),
+                    name(),
+                    typed(&json!({"request_id":request})),
+                )
+                .await
+                .into_response(),
+                git_hosts::save_token(
+                    state(),
+                    doc.clone(),
+                    Path("GITHUB_TOKEN".into()),
+                    typed(&json!({"value":""})),
+                )
+                .await
+                .into_response(),
+                git_hosts::dismiss(
+                    state(),
+                    doc.clone(),
+                    typed(&json!({"session":sid,"request_id":request})),
+                )
+                .await
+                .into_response(),
+                crate::browser::decide_site(state(), doc.clone(), typed(&site))
+                    .await
+                    .into_response(),
+                crate::browser::allow_consent(app(), Path("c1".into()))
+                    .await
+                    .into_response(),
+            ];
+            for (index, answer) in answers.into_iter().enumerate() {
+                assert_eq!(refused(answer).await, outside, "{kind:?}, call {index}");
+            }
+        }
+    }
+
+    fn typed<T: serde::de::DeserializeOwned>(body: &Value) -> Json<T> {
+        Json(serde_json::from_value(body.clone()).unwrap())
     }
 }
 
