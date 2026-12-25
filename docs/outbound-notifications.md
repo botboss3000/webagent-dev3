@@ -44,6 +44,12 @@ dropping its event. Global ordering is relay order, not cross-user execution
 order; created_at preserves the source timestamp. There is no historical
 reconstruction from existing conversations.
 
+Push notification rows (`push.*` event types, docs/push-notifications.md) use the same
+staging table and watermark but never reach the outbox or the event list: the relay's commit
+turns each into `push_job` rows for the person's devices in the same transaction. Unlike the
+other events, a push row is skipped (not an error) when staging is full or the audience is
+off, so it never fails the originating transaction.
+
 ## Retention and backfill
 
 The outbox retains history for cursor backfill for up to 30 days from relay

@@ -12,6 +12,7 @@ import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat
 import { fontStack } from '../../components/appearance/fonts.js';
 import { makeCarousel } from '../../components/carousel/carousel.js';
 import { activityState, promptsFor, suggestionChip } from '../controls/run-activity/run-activity.js';
+import { looking } from '../../push/looking.js';
 
 // Run states as the activity view names them (the old panel's paintActivity mapping).
 const STATE = { completed: 'completed', failed: 'failed', stopped: 'cancelled', waiting_gate: 'finalizing' };
@@ -129,7 +130,11 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
     if (idlePaused()) { schedule(); return; }
     try {
       // A queued run of this tab asks for the reader's place in the agent's people line.
-      const data = await client.poll(sessionId, { line: latest.some((run) => run.status === 'queued') });
+      const data = await client.poll(sessionId, {
+        line: latest.some((run) => run.status === 'queued'),
+        // A push notification about this chat waits or stays quiet while the person looks.
+        looking: looking(surface, me),
+      });
       progress.line?.(Number.isInteger(data.line_place) ? data.line_place : null);
       runs(data.runs || []);
       onSnapshot(data);

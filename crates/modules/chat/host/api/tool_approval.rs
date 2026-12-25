@@ -70,6 +70,8 @@ pub(crate) async fn approval(
             ));
         }
     }
+    // Deciding counts as a look at the chat: its push notification stays quiet.
+    webagent_notifications::push::presence::seen(crate::shared_chat::actor(&app), sid, None);
     if !crate::credential_authorization::valid(&app.store, &run, &run["pending"]).await? {
         run["pending"]["state"] = json!("cancelled");
         run["pending"]["decision"] = Value::Null;

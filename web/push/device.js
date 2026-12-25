@@ -203,6 +203,12 @@ async function openOnce() {
   if (answer.state === 'on' && entry) {
     keep(person, { device: answer.id, key: entry.key, key_id: entry.key_id, proof: proofOf(answer, entry) });
     for (const shown of await found.getNotifications({ tag: PAUSED_TAG }).catch(() => [])) shown.close();
+    // Approvals and questions handled since (the server names the places still open).
+    if (Array.isArray(answer.open)) {
+      for (const shown of await found.getNotifications().catch(() => [])) {
+        if (shown.tag?.startsWith('needs:') && !answer.open.includes(shown.tag)) shown.close();
+      }
+    }
   } else if (answer.state === 'stopped') {
     if (subscription) await subscription.unsubscribe().catch(() => {});
     if (entry) keep(person, { ...entry, stopped: true });

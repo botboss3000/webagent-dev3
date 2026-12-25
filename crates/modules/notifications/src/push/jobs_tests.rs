@@ -1,0 +1,281 @@
+// The workspace has no clippy.toml with `allow-unwrap-in-tests` yet.
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+
+struct Db {
+    _root: tempfile::TempDir,
+    pool: SqlitePool,
+}
+
+async fn db() -> Db {
+    let root = tempfile::tempdir().unwrap();
+    let pool = webagent_storage::pool::open_pool(&root.path().join("app.db"), true, false)
+        .await
+        .unwrap();
+    super::super::store::schema(&pool).await.unwrap();
+    super::super::store::schema(&pool).await.unwrap();
+    Db { _root: root, pool }
+}
+
+/// A device that is on, with the given switches off.
+async fn device(db: &Db, id: &str, user: &str, service: &str, off: &[&str]) {
+    sqlx::query("INSERT OR IGNORE INTO docs(key,value) VALUES(?,x'00')")
+        .bind(format!("auth:{id}"))
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO push_device(id,user_id,service,address_digest,sealed,key_id,proof,status,\
+         generation,auth_key,auth_expires,created_at,opened_at) \
+         VALUES(?,?,?,?,x'00','k','p','on','g',?,5000,100,100)",
+    )
+    .bind(id)
+    .bind(user)
+    .bind(service)
+    .bind(format!("digest-{id}"))
+    .bind(format!("auth:{id}"))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    for switch in off {
+        sqlx::query(&format!("UPDATE push_device SET {switch}=0 WHERE id=?"))
+            .bind(id)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+}
+
+fn staged(kind: Kind, event_at: i64) -> Staged<'static> {
+    Staged {
+        event_id: "owner:run:r:push:x",
+        kind,
+        person: "p",
+        owner: "owner",
+        session_id: "chat",
+        run_id: Some("r"),
+        event_at,
+    }
+}
+
+async fn enqueue_now(db: &Db, staged: Staged<'_>, now: i64) -> u64 {
+    let mut conn = db.pool.acquire().await.unwrap();
+    enqueue(&mut conn, staged, now).await.unwrap()
+}
+
+async fn jobs_of(db: &Db, device: &str) -> Vec<(String, String, String)> {
+    sqlx::query_as("SELECT kind,place,state FROM push_job WHERE device_id=? ORDER BY id")
+        .bind(device)
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn jobs_go_to_the_persons_devices_whose_switch_lets_them_through() {
+    let db = db().await;
+    device(&db, "d1", "p", "google", &[]).await;
+    device(&db, "d2", "p", "mozilla", &["needs_you"]).await;
+    device(&db, "d3", "someone-else", "google", &[]).await;
+    assert_eq!(
+        enqueue_now(&db, staged(Kind::Approval, 1_000), 1_000).await,
+        1
+    );
+    assert_eq!(
+        jobs_of(&db, "d1").await,
+        vec![(
+            "push.approval".into(),
+            "needs:chat".into(),
+            "waiting".into()
+        )]
+    );
+    assert!(jobs_of(&db, "d2").await.is_empty());
+    assert!(jobs_of(&db, "d3").await.is_empty());
+    // Queued once per device: a repeat adds nothing.
+    assert_eq!(
+        enqueue_now(&db, staged(Kind::Approval, 1_000), 1_000).await,
+        0
+    );
+    // A completed run is queued while any switch it may end under is on.
+    let mut completed = staged(Kind::Completed, 1_000);
+    completed.event_id = "owner:run:r:push:completed:1";
+    assert_eq!(enqueue_now(&db, completed, 1_000).await, 2);
+    // Past its lifetime: not queued.
+    let mut late = staged(Kind::Resumed, 1_000);
+    late.event_id = "owner:run:r:push:resumed:1";
+    assert_eq!(enqueue_now(&db, late, 1_000 + 1_800).await, 0);
+    // No device: no job.
+    let mut nobody = staged(Kind::Stopped, 1_000);
+    nobody.person = "nobody";
+    assert_eq!(enqueue_now(&db, nobody, 1_000).await, 0);
+}
+
+#[tokio::test]
+async fn a_taken_job_is_posted_once_and_needs_you_comes_first() {
+    let db = db().await;
+    device(&db, "d1", "p", "google", &[]).await;
+    let mut stopped = staged(Kind::Stopped, 900);
+    stopped.event_id = "e-stopped";
+    enqueue_now(&db, stopped, 1_000).await;
+    enqueue_now(&db, staged(Kind::Approval, 950), 1_000).await;
+    let mut job = take(&db.pool, "google", 1_000).await.unwrap().unwrap();
+    assert_eq!(job.kind, "push.approval");
+    assert_eq!(job.due_at, 1_000 + LEASE);
+    assert!(take(&db.pool, "mozilla", 1_000).await.unwrap().is_none());
+    // A second sender that read the same row cannot claim it after the first did.
+    let mut copy = job.clone();
+    assert!(claim(&db.pool, &mut job, 1_001).await.unwrap());
+    assert!(!claim(&db.pool, &mut copy, 1_001).await.unwrap());
+    settle(&db.pool, &job, true, "sent", 1_002).await.unwrap();
+    // The stale copy cannot change the result.
+    settle(&db.pool, &copy, false, "late", 1_003).await.unwrap();
+    let state: (String, String) = sqlx::query_as("SELECT state,result FROM push_job WHERE id=?")
+        .bind(job.id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(state, ("sent".into(), "sent".into()));
+    let next = take(&db.pool, "google", 1_002).await.unwrap().unwrap();
+    assert_eq!(next.kind, "push.stopped");
+    // A job taken but not yet due again is not handed out twice.
+    assert!(take(&db.pool, "google", 1_003).await.unwrap().is_none());
+    assert_eq!(sent_last_hour(&db.pool, "d1", 1_010).await.unwrap(), (1, 1));
+    assert_eq!(
+        recent_needs(&db.pool, "d1", 1_010).await.unwrap()[0].place,
+        "needs:chat"
+    );
+    assert_eq!(
+        newest_sent(&db.pool, "d1").await.unwrap(),
+        Some(("chat".into(), 1_002))
+    );
+}
+
+#[tokio::test]
+async fn later_drops_a_job_after_its_last_attempt() {
+    let db = db().await;
+    device(&db, "d1", "p", "google", &[]).await;
+    enqueue_now(&db, staged(Kind::Stopped, 1_000), 1_000).await;
+    let mut job = take(&db.pool, "google", 1_000).await.unwrap().unwrap();
+    later(&db.pool, &job, 1_500, 1_000).await.unwrap();
+    assert!(take(&db.pool, "google", 1_400).await.unwrap().is_none());
+    job = take(&db.pool, "google", 1_500).await.unwrap().unwrap();
+    job.attempts = MAX_ATTEMPTS;
+    sqlx::query("UPDATE push_job SET attempts=? WHERE id=?")
+        .bind(MAX_ATTEMPTS)
+        .bind(job.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    later(&db.pool, &job, 2_000, 1_500).await.unwrap();
+    assert_eq!(jobs_of(&db, "d1").await[0].2, "dropped");
+}
+
+#[tokio::test]
+async fn an_ended_device_gets_one_last_message_per_place() {
+    let db = db().await;
+    device(&db, "d1", "p", "google", &[]).await;
+    enqueue_now(&db, staged(Kind::Approval, 1_000), 1_000).await;
+    let mut job = take(&db.pool, "google", 1_000).await.unwrap().unwrap();
+    assert!(claim(&db.pool, &mut job, 1_000).await.unwrap());
+    settle(&db.pool, &job, true, "sent", 1_000).await.unwrap();
+    let mut other = staged(Kind::Stopped, 1_000);
+    other.event_id = "e2";
+    enqueue_now(&db, other, 1_000).await;
+    let mut tx = db.pool.begin().await.unwrap();
+    assert!(super::super::store::end_with_message(
+        &mut tx,
+        "d1",
+        super::super::End::Revoked,
+        1_100
+    )
+    .await
+    .unwrap());
+    tx.commit().await.unwrap();
+    let jobs = jobs_of(&db, "d1").await;
+    assert_eq!(jobs[1].2, "dropped", "the waiting stop is dropped");
+    assert_eq!(
+        jobs[2],
+        ("ending".into(), "needs:chat".into(), "waiting".into())
+    );
+    assert_eq!(jobs.len(), 3);
+    // A changed account always gets one, at the device's own place.
+    device(&db, "d2", "p", "google", &[]).await;
+    let mut tx = db.pool.begin().await.unwrap();
+    super::super::store::end_with_message(&mut tx, "d2", super::super::End::AccountChanged, 1_100)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        jobs_of(&db, "d2").await,
+        vec![("ending".into(), "device".into(), "waiting".into())]
+    );
+    // Signing out sends none.
+    device(&db, "d3", "p", "google", &[]).await;
+    let mut tx = db.pool.begin().await.unwrap();
+    super::super::store::end_sign_in(&mut tx, "auth:d3", super::super::End::SignedOut)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(jobs_of(&db, "d3").await.is_empty());
+}
+
+#[tokio::test]
+async fn the_hourly_clean_up_ends_revoked_and_unused_devices() {
+    let db = db().await;
+    let now = 100 + UNUSED_AFTER + 10;
+    device(&db, "old", "p", "google", &[]).await;
+    device(&db, "quiet", "p", "google", &[]).await;
+    device(&db, "revoked", "p", "google", &[]).await;
+    sqlx::query("UPDATE push_device SET opened_at=? WHERE id='quiet'")
+        .bind(now - LAST_CALL_AFTER - 10)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE push_device SET opened_at=?,auth_expires=? WHERE id='revoked'")
+        .bind(now)
+        .bind(now + 100)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM docs WHERE key='auth:revoked'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let done = clean_up(&db.pool, now).await.unwrap();
+    assert_eq!(done.revoked, 1);
+    assert_eq!(done.last_calls, 1);
+    assert_eq!(done.unused, vec![("p".to_owned(), "old".to_owned())]);
+    assert_eq!(jobs_of(&db, "quiet").await[0].0, LAST_CALL);
+    // The last call is queued once.
+    assert_eq!(clean_up(&db.pool, now + 3600).await.unwrap().last_calls, 0);
+    let reason: Option<String> =
+        sqlx::query_scalar("SELECT end_reason FROM push_device WHERE id='revoked'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(reason.as_deref(), Some("revoked"));
+    // Thirty days later the ended rows go.
+    clean_up(&db.pool, now + UNUSED_AFTER + 10).await.unwrap();
+    let left: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM push_device WHERE id IN('old','revoked')")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn the_series_rule_sees_a_later_held_result() {
+    let db = db().await;
+    device(&db, "d1", "p", "google", &[]).await;
+    let mut first = staged(Kind::Completed, 1_000);
+    first.event_id = "e1";
+    let mut second = staged(Kind::Completed, 1_050);
+    second.event_id = "e2";
+    enqueue_now(&db, first, 1_000).await;
+    enqueue_now(&db, second, 1_050).await;
+    let job = take(&db.pool, "google", 1_100).await.unwrap().unwrap();
+    assert_eq!(job.event_id, "e1");
+    assert!(later_in_series(&db.pool, &job).await.unwrap());
+}

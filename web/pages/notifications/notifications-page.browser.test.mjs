@@ -31,6 +31,9 @@ const read=page=>page.evaluate(()=>({
  badge:document.querySelector('#tab-button-notifications .alerts-badge')?.hidden?'':document.querySelector('#tab-button-notifications .alerts-badge')?.textContent,
  rows:[...document.querySelectorAll('#mount .alert-item')].map(row=>({read:row.dataset.read,button:Boolean(row.querySelector('button')),meta:row.querySelector('.alert-meta').textContent.split(' · ').pop()})),
  empty:document.querySelector('#mount .alerts-empty')?.textContent||null,
+ news:document.querySelector('#mount .alerts-chat-news')?.textContent||null,
+ links:[...document.querySelectorAll('#mount .alerts-chat-news a')].map(a=>a.getAttribute('href')),
+ key:Boolean(document.querySelector('#mount .alerts-push-key')),
 }));
 const DEVICE={id:40,kind:'device',message:'Notifications were turned on for Chrome on Linux.'};
 const STORAGE={id:39,kind:'storage_level',message:'Storage is nearly full.'};
@@ -71,7 +74,13 @@ try{
 
  // Nothing yet: the empty text names device changes too.
  page=await open({notices:[]});
- assert.equal((await read(page)).empty,'Nothing new. Security warnings about your account, storage warnings, automatic cleanups and changes to your devices appear here.');
+ seen=await read(page);
+ assert.equal(seen.empty,'Nothing new. Security warnings about your account, storage warnings, automatic cleanups and changes to your devices appear here.');
+ // News from chats goes to devices: one line says so, with the chat list and the section.
+ assert.equal(seen.news,'News from your chats is not kept here. Chats that need you are marked in the chat list. Open the chat list \u00b7 Notifications on your devices');
+ assert.deepEqual(seen.links,['#/sessions','#/account']);
+ // The new-key button is for administrators only.
+ assert.equal(seen.key,false);
  await page.close();
  assert.deepEqual(errors,[]);
  console.log('notifications page fixture: all scenarios passed');

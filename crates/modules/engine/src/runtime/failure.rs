@@ -325,6 +325,7 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         state.retries = 0;
         run["attempt"] = json!(0);
         run["usage_resets"] = json!(usage_resets + 1);
+        begin_limit_wait(run);
         // The resumed call compacts first when over the trigger (run.rs), so the fresh
         // bridge session starts from the folded context.
         run["usage_resume"] = json!(true);
@@ -432,11 +433,31 @@ fn usage_fallback_wait(waits: u64) -> u64 {
     (900u64 << waits.min(8)).min(3600)
 }
 
+/// A usage-limit wait begins (a provider limit's scheduled resume, or the daily limit's
+/// pause): `limit_waits` counts them and `limit_wait` names the open one, so its push
+/// notification is sent once (`docs/push-notifications.md`, "Continued by itself"). Not the
+/// error text or `usage_resume`, which other steps clear or reuse.
+pub fn begin_limit_wait(run: &mut Value) {
+    let waits = run["limit_waits"].as_u64().unwrap_or(0) + 1;
+    run["limit_waits"] = json!(waits);
+    run["limit_wait"] = json!(waits);
+}
+
 /// Clear a queued retry's error once the retried model call answers, so a run that goes on
 /// to complete does not still say it is retrying; the activity's retry row keeps the record.
+/// An open usage-limit wait ends here, whatever the error text says: it becomes
+/// `push_resumed` (one "continued by itself" notification); otherwise that marker goes.
 pub fn retry_answered(run: &mut Value) {
     if let Some(fields) = run.as_object_mut() {
         fields.remove("database_retries");
+        match fields.remove("limit_wait") {
+            Some(wait) if wait.is_u64() => {
+                fields.insert("push_resumed".into(), wait);
+            }
+            _ => {
+                fields.remove("push_resumed");
+            }
+        }
     }
     if run["error"].as_str().is_some_and(|error| {
         error.starts_with(BOUNDED_RETRY)
@@ -533,7 +554,7 @@ pub fn refused_run(
 }
 
 /// Run errors a chat user can act on, or that name nothing internal, shown as written.
-const USER_ERRORS: [&str; 29] = [
+const USER_ERRORS: [&str; 31] = [
     MODEL_UNREACHABLE,
     DATABASE_BUSY,
     DATABASE_FAILED,
@@ -563,6 +584,8 @@ const USER_ERRORS: [&str; 29] = [
     "Read tool interrupted",
     "Provider request interrupted",
     "Context summary interrupted",
+    "Daily usage limit reached",
+    "This run reached its time limit",
 ];
 
 const RETRY_SCHEDULED: &str = "The model did not answer; a retry is scheduled";
@@ -915,6 +938,8 @@ pub fn role_model_failure(
         "offline_resumes",
         "usage_resets",
         "usage_resume",
+        "limit_waits",
+        "limit_wait",
         "retry_rows",
         "_activity_items",
     ] {

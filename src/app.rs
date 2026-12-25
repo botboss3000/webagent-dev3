@@ -1024,6 +1024,8 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
         api::tool_use_totals::service(app.clone()),
     ));
     tokio::spawn(api::mail::service(app.clone()));
+    // Browser notifications: one sender per push service and the hourly clean-up.
+    webagent_push::start(&app);
     tokio::spawn(webagent_issue_reporting::system::system_task(
         api::loop_stall::service(app.clone()),
     ));

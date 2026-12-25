@@ -357,8 +357,9 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
      *  not yet drawn chat), the full snapshot. Its messages are not drawn: the stream and
      *  recover() own the transcript. Its runs are always the whole newest list: a delta answer's
      *  changed runs are merged into the tab's copy (mergeRuns). `line` (the tab shows a queued run)
-     *  asks for the reader's place in the agent's people-at-once line (`line_place`). */
-    poll:(id,{line=false}={})=>{const asked=line?'&line=1':'';const state=current;const held=state&&state.id===id&&!state.historyChanged&&Number.isSafeInteger(state.last)&&state.last>0&&Number.isSafeInteger(state.historyRevision)&&state.historyRevision>=0;
+     *  asks for the reader's place in the agent's people-at-once line (`line_place`); `looking`
+     *  (web/push/looking.js) says the person is looking at this chat now. */
+    poll:(id,{line=false,looking=''}={})=>{const asked=(line?'&line=1':'')+(looking?'&looking='+encodeURIComponent(looking):'');const state=current;const held=state&&state.id===id&&!state.historyChanged&&Number.isSafeInteger(state.last)&&state.last>0&&Number.isSafeInteger(state.historyRevision)&&state.historyRevision>=0;
       if(held)return readRuns(state,'/sessions/'+encodeURIComponent(id)+'?since='+state.last+'&history_revision='+state.historyRevision+'&tail=1'+asked);
       return request('/sessions/'+encodeURIComponent(id)+'?tail=1'+asked).then(data=>state&&state.id===id&&valid(state)?mergeRuns(state,data):data);},
     /** Uploads a staged attachment to the selected session. */

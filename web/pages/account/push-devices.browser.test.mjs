@@ -40,7 +40,8 @@ async function setup(options){
   if(refusal)throw Object.assign(Error(refusal.error),{status:refusal.status});
   if(path==='/push'){
    if(options.refuseStatus)throw Object.assign(Error('Notifications on your devices need your own sign-in'),{status:options.refuseStatus});
-   return options.available===false?{available:false}:{available:true,key:'AQID',key_id:'k1',devices:JSON.parse(JSON.stringify(f.devices))};
+   if(options.account)return {available:false,account:true};
+   return options.available===false?{available:false}:{available:true,key:'AQID',key_id:'k1',finished_after_seconds:120,devices:JSON.parse(JSON.stringify(f.devices))};
   }
   if(path==='/notices')return {notices:JSON.parse(JSON.stringify(f.notices)),unread:f.notices.filter(n=>n.read_at===null).length};
   if(path==='/push/devices'&&method==='POST'){
@@ -138,6 +139,12 @@ try{
  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('webagent.push.caused.u1'))),[40],'the entry this browser caused is kept');
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('webagent.push.u1')).proof),'proof-d-here');
  await fits(page,'computer, dark, on');
+ // The five switches of this device; one change sends all five.
+ const switches=await page.evaluate(()=>[...document.querySelectorAll('#account-push input[type=checkbox]')].map(i=>[i.getAttribute('aria-label'),i.checked]));
+ assert.deepEqual(switches,[['Needs your approval or an answer',true],['Failed or stopped',true],['Continued by itself after a usage limit',true],['Finished, for runs over 2 minutes',true],['Reminders and scheduled tasks',true]]);
+ const toggle=await page.evaluate(()=>{const i=[...document.querySelectorAll('#account-push input[type=checkbox]')][3];const t=i.closest('label');t.scrollIntoView({block:'center'});const r=t.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+ await page.mouse.click(toggle.x,toggle.y);await page.waitForTimeout(400);
+ assert.deepEqual((await calls(page)).at(-1),{path:'/push/devices/d-here',method:'PATCH',body:{switches:{needs_you:true,stopped:true,resumed:true,finished:false,scheduled:true}}});
  await tap(page,'Send a test');
  assert.ok((await section(page)).text.endsWith('Test notification sent.'));
  assert.deepEqual((await calls(page)).at(-2),{path:'/push/devices/d-here',method:'PATCH',body:{test:true}});
@@ -208,14 +215,21 @@ try{
   await page.close();
  }
 
- // Not shown: the setting leaves this person out, the server refuses, or a guest (no request).
- for(const options of [{available:false},{refuseStatus:403},{guest:true}]){
+ // Not shown: the setting leaves this person out, the server refuses (a guest while not
+ // every account gets notifications).
+ for(const options of [{available:false},{refuseStatus:403},{guest:true,refuseStatus:403}]){
   page=await open(options);
   s=await section(page);
   assert.equal(s.hidden,true,JSON.stringify(options));
-  if(options.guest)assert.deepEqual(await page.evaluate(()=>fixture.calls),[]);
   await page.close();
  }
+ // A guest while every account gets notifications: only that an account would.
+ page=await open({guest:true,account:true},{width:360,height:740});
+ s=await section(page);
+ assert.equal(s.hidden,false);
+ assert.equal(s.text.trim(),'Notifications on your devices\nCreate an account to get notifications on your devices.');
+ assert.deepEqual(s.buttons,[]);
+ await page.close();
  assert.deepEqual(errors,[]);
  console.log('push-devices fixture: all scenarios passed');
 }finally{await browser?.close();server.close();}

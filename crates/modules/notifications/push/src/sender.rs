@@ -1,0 +1,866 @@
+//! The sender (`docs/push-notifications.md`, "The sender"): one task per push service, each with
+//! its own wake signal and up to four sends at once, plus the hourly clean-up. Every job is
+//! checked again just before it is posted, nothing cached: the device, the audience, the
+//! account, the sign-in, the server key, the person's access to the chat, whether the event is
+//! still true, whether they answered, dismissed or saw it, the switches and the hourly limit.
+//! Only then are the chat title and the first line read from the encrypted chat, encrypted
+//! for that one device and posted; the text is stored nowhere.
+//!
+//! Logs name the device, the service and the status only, never an address or a text.
+use crate::address::Subscription;
+use crate::device_name::device_name;
+use crate::keys::{self, ServerKey};
+use crate::send::{self, Message, Refused};
+use anyhow::Result;
+use serde_json::Value;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::task::JoinSet;
+use webagent_access::Principal;
+use webagent_accounts_host::AccountsStore;
+use webagent_app_chat_access::AccessKind;
+use webagent_app_state::App;
+use webagent_host_core::StoreCore;
+use webagent_notifications::push::decide::{self, Completed, Outcome, Started, Switch, Text, Wait};
+use webagent_notifications::push::events::{run_event, Kind};
+use webagent_notifications::push::jobs::{self, Job};
+use webagent_notifications::push::store::{self, Device};
+use webagent_notifications::push::{presence, End, Settings};
+use webagent_notifications_host_storage::UserNotices;
+use webagent_storage_host::StorageStore;
+
+/// The push services, one sending task each.
+const SERVICES: [&str; 4] = ["google", "mozilla", "apple", "microsoft"];
+/// Sends one service task runs at once.
+const AT_ONCE: usize = 4;
+/// Seconds between looks at the queue without a wake signal.
+const LOOK_EVERY: u64 = 60;
+/// Seconds before a job the database was too busy for is tried again.
+const BUSY_AGAIN: i64 = 30;
+/// Waits after a failed post: 1, 5, 15 and 30 minutes, then hourly.
+const BACKOFF: [i64; 5] = [60, 300, 900, 1800, 3600];
+/// Notifications per device and hour, and Needs you per device and hour.
+const PER_HOUR: i64 = 30;
+const NEEDS_PER_HOUR: i64 = 60;
+/// Newest chat rows read for the first line and the person's own messages.
+const ROWS: i64 = 20;
+/// What the 30th notification of an hour adds.
+const MORE: &str = "More news is in the app.";
+/// The title of messages about the device itself.
+const APP_NAME: &str = "WebAgent";
+
+fn now() -> i64 {
+    i64::try_from(webagent_host_core::now()).unwrap_or(i64::MAX)
+}
+
+/// Start the four service tasks and the hourly clean-up, beside the mail service.
+pub fn start(app: &App) {
+    for service in SERVICES {
+        tokio::spawn(serve(app.clone(), service));
+    }
+    tokio::spawn(clean_up(app.clone()));
+}
+
+/// A service's run of failures: after failures of three different jobs in a row it pauses for
+/// 1, 5, then 15 minutes at a time; paused jobs use up no attempts.
+#[derive(Default)]
+struct Health {
+    failed_jobs: Vec<i64>,
+    pauses: usize,
+    paused_until: i64,
+}
+
+impl Health {
+    fn failed(&mut self, job: i64, now: i64) {
+        if !self.failed_jobs.contains(&job) {
+            self.failed_jobs.push(job);
+        }
+        if self.failed_jobs.len() >= 3 {
+            let pause = [60, 300, 900][self.pauses.min(2)];
+            self.paused_until = now + pause;
+            self.pauses += 1;
+            self.failed_jobs.clear();
+        }
+    }
+
+    fn delivered(&mut self) {
+        self.failed_jobs.clear();
+        self.pauses = 0;
+    }
+}
+
+async fn serve(app: App, service: &'static str) {
+    let mut woken = jobs::woken();
+    let health = Arc::new(Mutex::new(Health::default()));
+    let mut running = JoinSet::new();
+    loop {
+        if app.stop.is_cancelled() {
+            break;
+        }
+        let paused = health
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .paused_until;
+        if paused <= now() {
+            loop {
+                while running.len() >= AT_ONCE {
+                    running.join_next().await;
+                }
+                match jobs::take(&app.store.core.app_pool, service, now()).await {
+                    Ok(Some(job)) => {
+                        let (app, health) = (app.clone(), health.clone());
+                        running.spawn(async move { handle(&app, job, &health).await });
+                    }
+                    Ok(None) => break,
+                    Err(_) => {
+                        tracing::warn!(service, "push: the queue could not be read");
+                        break;
+                    }
+                }
+            }
+        }
+        let next = jobs::next_due(&app.store.core.app_pool, service)
+            .await
+            .ok()
+            .flatten()
+            .map_or(LOOK_EVERY, |due| {
+                u64::try_from(due.max(paused) - now())
+                    .unwrap_or(1)
+                    .clamp(1, LOOK_EVERY)
+            });
+        tokio::select! {
+            () = app.stop.cancelled() => break,
+            _ = woken.changed() => {},
+            () = tokio::time::sleep(Duration::from_secs(next)) => {},
+        }
+    }
+}
+
+/// What the checks decided for one job.
+enum Step {
+    /// Dropped with this result word.
+    Drop(&'static str),
+    /// Looked at again at this time.
+    Later(i64),
+    /// Goes out with this message.
+    Send(Outgoing),
+}
+
+/// A message ready to post, with the jobs it ends (more than one when grouped).
+struct Outgoing {
+    title: String,
+    body: String,
+    chat: Option<String>,
+    place: String,
+    silent: bool,
+    group: Vec<Job>,
+}
+
+async fn handle(app: &App, mut job: Job, health: &Mutex<Health>) {
+    let pool = &app.store.core.app_pool;
+    let step = match decide_job(app, &mut job).await {
+        Ok(step) => step,
+        // Busy is not refused: the database or an account was not reachable just now.
+        Err(_) => Step::Later(now() + BUSY_AGAIN),
+    };
+    let result = match step {
+        Step::Drop(word) => jobs::settle(pool, &job, false, word, now()).await,
+        Step::Later(due) => jobs::later(pool, &job, due, now()).await,
+        Step::Send(outgoing) => post(app, &mut job, outgoing, health).await,
+    };
+    if result.is_err() {
+        tracing::warn!(device = %job.device_id, "push: a job could not be recorded");
+    }
+}
+
+/// The device row, its subscription and the server key, for any send to it.
+async fn device(core: &StoreCore, id: &str) -> Result<Option<Device>> {
+    let mut conn = core.app_pool.acquire().await?;
+    store::get(&mut conn, id).await
+}
+
+/// Checks 1 to 13, in order, fresh for this send.
+async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
+    let storage: &StorageStore = &app.store.0;
+    let core: &StoreCore = &storage.core;
+    let now = now();
+    let Some(device) = device(core, &job.device_id).await? else {
+        return Ok(Step::Drop("device"));
+    };
+    // Messages about the device itself go to it whether or not it is still on.
+    let Some(kind) = job.event_kind() else {
+        return Ok(device_step(job, &device, now));
+    };
+    // 1: the device is on and belongs to the person, and the audience includes them.
+    if !device.on || device.user_id != job.person {
+        return Ok(Step::Drop("device"));
+    }
+    let Some(account) = storage.account_by_id(&job.person).await? else {
+        return Ok(Step::Drop("device"));
+    };
+    let admitted = Principal::from_account(&account).is_ok_and(|principal| {
+        principal.active()
+            && principal.role != webagent_access::Role::Guest
+            && !principal.test_account
+            && Settings::live().audience.admits(principal.administrator())
+    });
+    if !admitted || crate::public_origin().is_none() {
+        return Ok(Step::Drop("audience"));
+    }
+    // 2: still in time.
+    if job.expires_at <= now {
+        return Ok(Step::Drop("late"));
+    }
+    // 3: the account's password or sign-in settings did not change.
+    if account["generation"].as_str() != Some(device.generation.as_str()) {
+        end_device(storage, &device, End::AccountChanged, now).await?;
+        return Ok(Step::Drop("account_changed"));
+    }
+    // 4: the sign-in exists, or simply ran out.
+    let signed_in: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM docs WHERE key=?)")
+        .bind(&device.auth_key)
+        .fetch_one(&core.app_pool)
+        .await?;
+    if !signed_in && device.auth_expires > now {
+        end_device(storage, &device, End::Revoked, now).await?;
+        return Ok(Step::Drop("revoked"));
+    }
+    // 5: subscribed with the current server key.
+    let key = keys::current(&core.app_pool, core).await?;
+    if device.key_id != key.id() {
+        return Ok(Step::Drop("key"));
+    }
+    let (Some(chat), Some(owner)) = (job.session_id.clone(), job.owner_user.clone()) else {
+        return Ok(Step::Drop("handled"));
+    };
+    // 6: the person may still see this chat as its owner or a participant.
+    let Some(facts) = chat_facts(app, job, &chat, &owner).await? else {
+        return Ok(Step::Drop("no_access"));
+    };
+    // A chat left out of the chat list (`designer_hidden`, UNLISTED) never notifies.
+    if unlisted(&facts.session) {
+        return Ok(Step::Drop("unlisted"));
+    }
+    // 7: the event is still true.
+    if !still_true(kind, &facts.run, &owner, &job.event_id) {
+        return Ok(Step::Drop("handled"));
+    }
+    // 8: the person has not written in this chat since (not for approvals and decisions).
+    if !kind.needs_you() && facts.own_messages.iter().any(|at| *at > job.event_at) {
+        return Ok(Step::Drop("answered"));
+    }
+    // 9: the person has not dismissed this run's mark in the chat list.
+    if facts.session["flag_run_id"].as_str() == job.run_id.as_deref()
+        && facts.session["flag_dismissed"] == true
+    {
+        return Ok(Step::Drop("dismissed"));
+    }
+    // 10: what a completed run means.
+    let settings = Settings::live();
+    let outcome = if kind == Kind::Completed {
+        match decide::completed(&completed_facts(job, &facts, now, &settings)) {
+            Completed::Drop(word) => return Ok(Step::Drop(word)),
+            Completed::Wait(seconds) => return Ok(Step::Later(now + seconds)),
+            Completed::Send(outcome) => Some(outcome),
+        }
+    } else {
+        None
+    };
+    // 11: the waiting rules.
+    let background = matches!(outcome, Some(Outcome::Finished { background: true }));
+    if background && jobs::later_in_series(&core.app_pool, job).await? {
+        return Ok(Step::Drop("series"));
+    }
+    let wait = decide::wait(&decide::WaitFacts {
+        event_at: job.event_at,
+        now,
+        needs_you: kind.needs_you(),
+        background,
+        limit: matches!(kind, Kind::Limited | Kind::Resumed),
+        last_look: presence::last_look(&job.person, &chat, now),
+        elsewhere: presence::active_elsewhere(&job.person, &job.device_id, now),
+        last_at_place: if background {
+            jobs::last_sent_at(&core.app_pool, &job.device_id, &job.place, now).await?
+        } else {
+            None
+        },
+    });
+    let reminder = match wait {
+        Wait::Send => false,
+        Wait::Remind => true,
+        Wait::Until(at) => return Ok(Step::Later(at)),
+        Wait::Seen => return Ok(Step::Drop("seen")),
+    };
+    // 12: the switch for the final kind.
+    let switch = outcome.map_or(
+        match kind {
+            Kind::Approval | Kind::Decision => Switch::NeedsYou,
+            Kind::Stopped | Kind::Limited => Switch::Stopped,
+            Kind::Resumed => Switch::Resumed,
+            Kind::Completed => Switch::Finished,
+        },
+        Outcome::switch,
+    );
+    let switches = device.switches;
+    let on = match switch {
+        Switch::NeedsYou => switches.needs_you,
+        Switch::Stopped => switches.stopped,
+        Switch::Resumed => switches.resumed,
+        Switch::Finished => switches.finished,
+        Switch::Scheduled => switches.scheduled,
+    };
+    if !on {
+        return Ok(Step::Drop("off"));
+    }
+    // 13: the hourly limit.
+    let (every, needs) = jobs::sent_last_hour(&core.app_pool, &job.device_id, now).await?;
+    let others = every - needs;
+    let limited = if kind.needs_you() || switch == Switch::NeedsYou {
+        needs >= NEEDS_PER_HOUR
+    } else {
+        others >= PER_HOUR
+    };
+    if limited {
+        return Ok(Step::Drop("limit"));
+    }
+    let mut outgoing = match kind {
+        Kind::Limited | Kind::Resumed => group(app, job, kind, &facts, now).await?,
+        _ => single(job, kind, outcome, reminder, &facts),
+    };
+    if let Some(Outcome::Scheduled { .. }) = outcome {
+        if let Some(task) = facts.run["module_binding"]["automation_id"].as_str() {
+            let place = format!("auto:{task}");
+            jobs::set_place(&core.app_pool, job, &place).await?;
+            outgoing.place = place;
+        }
+    }
+    if !kind.needs_you() && others == PER_HOUR - 1 {
+        outgoing.body = format!("{} {MORE}", outgoing.body);
+    }
+    Ok(Step::Send(outgoing))
+}
+
+/// A chat left out of the chat list: never a notification about it.
+fn unlisted(session: &Value) -> bool {
+    !matches!(session["designer_hidden"], Value::Null | Value::Bool(false))
+}
+
+/// The last message, or the last call, for a device.
+fn device_step(job: &Job, device: &Device, now: i64) -> Step {
+    if job.expires_at <= now {
+        return Step::Drop("late");
+    }
+    if job.kind == jobs::LAST_CALL && !device.on {
+        return Step::Drop("device");
+    }
+    let body = match (job.kind.as_str(), job.place.as_str()) {
+        (jobs::LAST_CALL, _) => "Open WebAgent on this device to keep notifications.",
+        (_, "device") => {
+            "Notifications stopped here. Open WebAgent on this device to start them again."
+        }
+        _ => "Notifications are off on this device.",
+    };
+    Step::Send(Outgoing {
+        title: APP_NAME.to_owned(),
+        body: body.to_owned(),
+        chat: None,
+        place: job.place.clone(),
+        silent: true,
+        group: Vec::new(),
+    })
+}
+
+/// What the sender read about the chat and its run.
+struct ChatFacts {
+    session: Value,
+    run: Value,
+    title: String,
+    helper: bool,
+    /// The newest chat rows, oldest first.
+    rows: Vec<Value>,
+    /// When the person wrote their own messages among them.
+    own_messages: Vec<i64>,
+    /// `message_meta:{run}` of the run.
+    meta: Value,
+    /// The run's error in the safe wording every chat reader sees (`run_view.public_error`).
+    public_error: String,
+}
+
+/// Check 6 and everything the later checks read: `None` when the person may no longer see
+/// the chat as its owner or a participant, or it moved to another owner.
+async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Option<ChatFacts>> {
+    let Ok(access) = webagent_app_chat_access::resolve_store(&app.store, chat, &job.person).await
+    else {
+        return Ok(None);
+    };
+    if access.kind == AccessKind::Observer || access.owner_id != owner {
+        return Ok(None);
+    }
+    let storage = app.store.0.for_user(owner).await?;
+    let Some(session) = storage.get(&format!("session:{chat}")).await? else {
+        return Ok(None);
+    };
+    let Some(run_id) = job.run_id.as_deref() else {
+        return Ok(None);
+    };
+    let Some(run) = StoreCore::run_fields(&storage, &format!("run:{run_id}")).await? else {
+        return Ok(None);
+    };
+    let meta = storage
+        .get(&format!("message_meta:{run_id}"))
+        .await?
+        .unwrap_or_default();
+    let public_error = storage
+        .get(&format!("run_view:{run_id}"))
+        .await?
+        .and_then(|view| view["public_error"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let (rows, _) = storage.chat_snapshot_before(chat, i64::MAX, ROWS).await?;
+    let mut own_messages = Vec::new();
+    for row in rows.iter().filter(|row| row["role"] == "user") {
+        let Some(at) = row["created_at"].as_i64() else {
+            continue;
+        };
+        let Some(id) = row["run_id"].as_str() else {
+            continue;
+        };
+        let row_meta = storage
+            .get(&format!("message_meta:{id}"))
+            .await?
+            .unwrap_or_default();
+        // Only the person's own messages: in a shared chat another participant's message
+        // does not answer this person's notification. Rows without an author are the owner's.
+        let author = row_meta["author_id"].as_str().unwrap_or(owner);
+        if row_meta["platform_notice"].is_null()
+            && row_meta["agent_message"].is_null()
+            && author == job.person
+        {
+            own_messages.push(at);
+        }
+    }
+    let parent = session["parent_session_id"]
+        .as_str()
+        .or_else(|| session["notify_session_id"].as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
+    let own_title = title_of(&session);
+    // The main chat's title only when the person may see that chat too and it is listed;
+    // otherwise the helper chat's own title alone.
+    let mut title = own_title.clone();
+    if let Some(parent) = &parent {
+        let reach = webagent_app_chat_access::resolve_store(&app.store, parent, &job.person).await;
+        if reach.is_ok_and(|a| a.kind != AccessKind::Observer && a.owner_id == owner) {
+            if let Some(main) = storage.get(&format!("session:{parent}")).await? {
+                if !unlisted(&main) {
+                    title = format!("{} \u{203a} {own_title}", title_of(&main));
+                }
+            }
+        }
+    }
+    Ok(Some(ChatFacts {
+        session,
+        run: Value::clone(&run),
+        title,
+        helper: parent.is_some(),
+        rows,
+        own_messages,
+        meta,
+        public_error,
+    }))
+}
+
+fn title_of(session: &Value) -> String {
+    session["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or("Chat")
+        .to_owned()
+}
+
+/// Check 7: the event is still true. Continued: the run still runs and no new limit wait began.
+fn still_true(kind: Kind, run: &Value, owner: &str, event_id: &str) -> bool {
+    if kind == Kind::Resumed {
+        return matches!(run["status"].as_str(), Some("running" | "queued"))
+            && run["limit_wait"].is_null();
+    }
+    run_event(run, owner).is_some_and(|event| {
+        webagent_notifications::staging::event_id(owner, &event.key) == event_id
+    })
+}
+
+/// The text of a chat row.
+fn row_text(row: &Value) -> &str {
+    row["content"]
+        .as_str()
+        .or_else(|| row["content"]["text"].as_str())
+        .unwrap_or("")
+}
+
+/// The run's newest reply.
+fn reply<'a>(facts: &'a ChatFacts, run_id: Option<&str>) -> &'a str {
+    facts
+        .rows
+        .iter()
+        .rev()
+        .find(|row| row["role"] == "assistant" && row["run_id"].as_str() == run_id)
+        .map_or("", row_text)
+}
+
+fn completed_facts<'a>(
+    job: &Job,
+    facts: &'a ChatFacts,
+    now: i64,
+    settings: &Settings,
+) -> decide::CompletedFacts<'a> {
+    let run = &facts.run;
+    let started = if run["module_binding"]["automation_id"].is_string() {
+        Started::Automation {
+            reminder: run["module_binding"]["reminder"] == true,
+        }
+    } else if !run["received_agent_message"].is_null() {
+        Started::Agent
+    } else if !facts.meta["platform_notice"].is_null() {
+        let notices = facts.meta["platform_notice"]["notices"].as_array();
+        Started::Background {
+            helper_approvals_only: notices.is_some_and(|notices| {
+                !notices.is_empty()
+                    && notices
+                        .iter()
+                        .all(|notice| notice["status"] == "waiting_approval")
+            }),
+        }
+    } else {
+        Started::Person
+    };
+    let created = run["created_at"].as_i64().unwrap_or(job.event_at);
+    decide::CompletedFacts {
+        helper: facts.helper,
+        started,
+        closing: &run["closing"],
+        closing_pending: !run["closing_pending"].is_null(),
+        age: now - job.event_at,
+        ends_in_question: decide::ends_in_question(reply(facts, job.run_id.as_deref())),
+        run_seconds: job.event_at - created,
+        since_own_message: facts.own_messages.iter().max().map(|at| job.event_at - at),
+        finished_after: i64::try_from(settings.finished_after_seconds).unwrap_or(60),
+    }
+}
+
+/// One notification about one run.
+fn single(
+    job: &Job,
+    kind: Kind,
+    outcome: Option<Outcome>,
+    reminder: bool,
+    facts: &ChatFacts,
+) -> Outgoing {
+    let run = &facts.run;
+    let tool = decide::tool_words(run["pending"]["name"].as_str().unwrap_or(""));
+    let text = reply(facts, job.run_id.as_deref());
+    let first = decide::first_line(text);
+    let public = if facts.public_error.is_empty() {
+        "This run stopped".to_owned()
+    } else {
+        facts.public_error.clone()
+    };
+    let body = match (kind, outcome) {
+        (Kind::Approval, _) if reminder => decide::body(Text::Reminder { tool: &tool }),
+        (Kind::Approval, _) => decide::body(Text::Approval {
+            tool: &tool,
+            line: &first,
+        }),
+        (Kind::Decision, _) => decide::body(Text::Decision { tool: &tool }),
+        (Kind::Stopped, _) if run["status"] == "failed" => {
+            decide::body(Text::Failed { reason: &public })
+        }
+        (Kind::Stopped, _) => decide::body(Text::Stopped { reason: &public }),
+        (_, Some(Outcome::Question)) => decide::body(Text::Completed {
+            outcome: Outcome::Question,
+            line: &decide::question_line(text),
+        }),
+        (_, Some(outcome)) => decide::body(Text::Completed {
+            outcome,
+            line: &first,
+        }),
+        _ => first,
+    };
+    Outgoing {
+        title: facts.title.clone(),
+        body,
+        chat: job.session_id.clone(),
+        place: job.place.clone(),
+        silent: false,
+        group: Vec::new(),
+    }
+}
+
+/// The grouped continued or limit notification: every waiting job of that kind for the device,
+/// each checked, the chats the person sees now left out, one notification without sound.
+async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) -> Result<Outgoing> {
+    let pool = &app.store.core.app_pool;
+    let mut titles = vec![facts.title.clone()];
+    let mut group = Vec::new();
+    for other in jobs::take_group(pool, job, now).await? {
+        let (Some(chat), Some(owner)) = (other.session_id.clone(), other.owner_user.clone()) else {
+            group.push((other, false));
+            continue;
+        };
+        let mut keep = false;
+        if let Ok(Some(more)) = chat_facts(app, &other, &chat, &owner).await {
+            let seen = presence::last_look(&other.person, &chat, now)
+                .is_some_and(|at| at >= other.event_at);
+            if still_true(kind, &more.run, &owner, &other.event_id)
+                && !unlisted(&more.session)
+                && !seen
+            {
+                titles.push(more.title);
+                keep = true;
+            }
+        }
+        group.push((other, keep));
+    }
+    let daily = facts.run["error"]
+        .as_str()
+        .is_some_and(|error| error.starts_with("Daily usage limit reached"));
+    let body = if kind == Kind::Limited {
+        decide::body(Text::Limited {
+            daily,
+            titles: &titles,
+        })
+    } else {
+        decide::body(Text::Resumed { titles: &titles })
+    };
+    // Jobs left out are dropped now; the others end with this one.
+    let mut members = Vec::new();
+    for (other, keep) in group {
+        if keep {
+            members.push(other);
+        } else {
+            jobs::settle(pool, &other, false, "handled", now).await?;
+        }
+    }
+    Ok(Outgoing {
+        title: APP_NAME.to_owned(),
+        body,
+        chat: None,
+        place: job.place.clone(),
+        silent: true,
+        group: members,
+    })
+}
+
+/// End a device and tell its person on their Notifications page why.
+async fn end_device(storage: &StorageStore, device: &Device, end: End, now: i64) -> Result<()> {
+    let mut tx = storage.core.app_pool.begin().await?;
+    let ended = store::end_with_message(&mut tx, &device.id, end, now).await?;
+    tx.commit().await?;
+    if ended && matches!(end, End::Gone | End::AccountChanged | End::Unused) {
+        tell(storage, &device.user_id, &name(&storage.core, device)).await;
+    }
+    Ok(())
+}
+
+fn name(core: &StoreCore, device: &Device) -> String {
+    let agent = core
+        .unseal(&device.sealed)
+        .ok()
+        .and_then(|value| value["user_agent"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    device_name(&agent)
+}
+
+/// The Notifications page entry for a device that stopped by itself.
+async fn tell(storage: &StorageStore, person: &str, name: &str) {
+    let text = format!(
+        "{name} no longer receives notifications. Open WebAgent there to start them again."
+    );
+    let added = match storage.for_user(person).await {
+        Ok(own) => own.add_notice("device", "info", &text).await.is_ok(),
+        Err(_) => false,
+    };
+    if !added {
+        tracing::warn!("push: a device entry could not be added");
+    }
+}
+
+/// Places whose Needs you notifications on `device` are no longer open: closed with the next
+/// message, and by the page when it opens (`PUT /push/device`).
+pub(crate) async fn handled_places(
+    storage: &StorageStore,
+    device: &str,
+    now: i64,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let mut open = Vec::new();
+    let mut closed = Vec::new();
+    for sent in jobs::recent_needs(&storage.core.app_pool, device, now).await? {
+        let still = match (sent.owner_user.as_deref(), sent.run_id.as_deref()) {
+            (Some(owner), Some(run_id)) => match storage.for_user(owner).await {
+                Ok(owner_storage) => {
+                    StoreCore::run_fields(&owner_storage, &format!("run:{run_id}"))
+                        .await
+                        .ok()
+                        .flatten()
+                        .and_then(|run| run_event(&run, owner))
+                        .is_some_and(|event| {
+                            webagent_notifications::staging::event_id(owner, &event.key)
+                                == sent.event_id
+                        })
+                }
+                Err(_) => false,
+            },
+            _ => false,
+        };
+        if still {
+            open.push(sent.place);
+        } else {
+            closed.push(sent.place);
+        }
+    }
+    Ok((open, closed))
+}
+
+/// The wait after a failed post: 1, 5, 15, 30 minutes, then hourly, never past the job's end.
+fn backoff(job: &Job, now: i64) -> i64 {
+    let index = usize::try_from(job.attempts.saturating_sub(1)).unwrap_or(0);
+    now + BACKOFF[index.min(BACKOFF.len() - 1)]
+}
+
+async fn post(app: &App, job: &mut Job, outgoing: Outgoing, health: &Mutex<Health>) -> Result<()> {
+    let storage: &StorageStore = &app.store.0;
+    let core = &storage.core;
+    let pool = &core.app_pool;
+    let now = now();
+    let (Some(device), Some(origin)) =
+        (device(core, &job.device_id).await?, crate::public_origin())
+    else {
+        return jobs::settle(pool, job, false, "device", now).await;
+    };
+    let Ok(to) = core
+        .unseal(&device.sealed)
+        .map_err(|_| ())
+        .and_then(|value| Subscription::from_sealed(&value).map_err(|_| ()))
+    else {
+        return jobs::settle(pool, job, false, "address", now).await;
+    };
+    let key: ServerKey = keys::current(pool, core).await?;
+    let (_, closed) = if job.event_kind().is_some() {
+        handled_places(storage, &device.id, now).await?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let closed: Vec<String> = closed
+        .into_iter()
+        .filter(|place| *place != outgoing.place)
+        .collect();
+    let navigate = crate::app_address(&origin, outgoing.chat.as_deref());
+    let urgent = job.urgent || job.kind == Kind::Stopped.as_str();
+    let ttl = u64::try_from((job.expires_at - now).max(60)).unwrap_or(60);
+    // Claimed just before posting: only one sender posts it.
+    if !jobs::claim(pool, job, now).await? {
+        return Ok(());
+    }
+    let message = Message {
+        title: &outgoing.title,
+        body: &outgoing.body,
+        navigate: &navigate,
+        place: &outgoing.place,
+        event: &job.event_id,
+        chat: outgoing.chat.as_deref(),
+        silent: outgoing.silent,
+        urgent,
+        ttl,
+        closed: &closed,
+    };
+    let outcome = send::post(
+        &to,
+        &device.id,
+        &key,
+        &origin,
+        &message,
+        webagent_host_core::now(),
+    )
+    .await;
+    let lock = || {
+        health
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let service = device.service.as_str();
+    match outcome {
+        Ok(200..=299) => {
+            lock().delivered();
+            jobs::settle(pool, job, true, "sent", now).await?;
+            for member in &outgoing.group {
+                jobs::settle(pool, member, true, "sent", now).await?;
+            }
+            let mut conn = pool.acquire().await?;
+            store::record(&mut conn, &device.id, None, now).await
+        }
+        Ok(status @ (404 | 410)) => {
+            tracing::info!(device = %device.id, service, status, "push: subscription gone");
+            jobs::settle(pool, job, false, "gone", now).await?;
+            end_device(storage, &device, End::Gone, now).await
+        }
+        Ok(status @ (429 | 406)) => {
+            tracing::warn!(device = %device.id, service, status, "push: the push service asks to wait");
+            jobs::later(pool, job, now + 600, now).await
+        }
+        Ok(status @ (401 | 403)) => {
+            // Our own token, most likely: a fresh one next time, then like a failure.
+            keys::forget(&key, &to.origin());
+            tracing::warn!(device = %device.id, service, status, "push: push_refused");
+            lock().failed(job.id, now);
+            let mut conn = pool.acquire().await?;
+            store::record(&mut conn, &device.id, Some("refused"), now).await?;
+            jobs::later(pool, job, backoff(job, now), now).await
+        }
+        Ok(status @ 500..=599) => {
+            tracing::warn!(device = %device.id, service, status, "push: the push service failed");
+            lock().failed(job.id, now);
+            jobs::later(pool, job, backoff(job, now), now).await
+        }
+        Ok(status) => {
+            tracing::warn!(device = %device.id, service, status, "push: the push service refused a notification");
+            let mut conn = pool.acquire().await?;
+            store::record(&mut conn, &device.id, Some("refused"), now).await?;
+            jobs::settle(pool, job, false, "refused", now).await
+        }
+        // Refused by our own address check: never retried, and the service is not paused.
+        Err(error) if error.downcast_ref::<Refused>().is_some() => {
+            tracing::warn!(device = %device.id, service, "push: address refused");
+            jobs::settle(pool, job, false, "address", now).await
+        }
+        Err(_) => {
+            tracing::warn!(device = %device.id, service, "push: push service unreachable");
+            lock().failed(job.id, now);
+            jobs::later(pool, job, backoff(job, now), now).await
+        }
+    }
+}
+
+/// The hourly clean-up ([`jobs::clean_up`]), and the Notifications page entries for devices
+/// that ended unused.
+async fn clean_up(app: App) {
+    loop {
+        tokio::select! {
+            () = app.stop.cancelled() => break,
+            () = tokio::time::sleep(Duration::from_secs(3600)) => {},
+        }
+        let storage: &StorageStore = &app.store.0;
+        match jobs::clean_up(&storage.core.app_pool, now()).await {
+            Ok(done) => {
+                for (person, id) in done.unused {
+                    if let Ok(Some(device)) = device(&storage.core, &id).await {
+                        tell(storage, &person, &name(&storage.core, &device)).await;
+                    }
+                }
+            }
+            Err(_) => tracing::warn!("push: the hourly clean-up was deferred"),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "sender_tests.rs"]
+mod tests;

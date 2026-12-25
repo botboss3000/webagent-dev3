@@ -1281,6 +1281,13 @@ impl<
         if ask == StatusAsk::FlagOnly {
             return Ok(Some((status, rows)));
         }
+        // The model's own flag, kept before code may replace it: push notifications tell a
+        // question or a finished run apart by it (docs/push-notifications.md, check 10).
+        if status["fallback"] != true {
+            if let Some(flag) = status["flag"].as_str() {
+                status["model_flag"] = json!(flag);
+            }
+        }
         // The code-decided flag always wins over the model's.
         if let Some(flag) = Self::code_flag(app, run).await {
             status["flag"] = json!(flag);
@@ -3952,6 +3959,7 @@ impl<
                     .await?;
                     run["status"] = json!("paused");
                     run["error"] = json!(reason);
+                    super::failure::begin_limit_wait(&mut run);
                     app.save(&mut run).await?;
                     return Ok(());
                 }

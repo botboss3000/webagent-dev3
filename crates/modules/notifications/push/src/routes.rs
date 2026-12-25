@@ -237,6 +237,7 @@ fn device_message<'a>(
         silent: false,
         urgent,
         ttl: DEVICE_TTL,
+        closed: &[],
     }
 }
 
@@ -320,6 +321,7 @@ fn view(core: &StoreCore, device: &Device) -> Value {
             "stopped": device.switches.stopped,
             "resumed": device.switches.resumed,
             "finished": device.switches.finished,
+            "scheduled": device.switches.scheduled,
         },
     })
 }
@@ -342,6 +344,17 @@ async fn status(Extension(app): Extension<App>) -> Api {
 }
 
 async fn status_in<S: Sender>(push: &Push<'_, S>, identity: Option<&Identity>) -> Api {
+    // A guest is told that an account gets notifications, only while every member does.
+    let guest = identity.is_some_and(|identity| {
+        identity.kind == CredentialKind::Person
+            && identity.principal.role == webagent_access::Role::Guest
+    });
+    if guest
+        && push.settings.audience == webagent_notifications::push::Audience::Everyone
+        && push.origin.is_some()
+    {
+        return Ok(Json(json!({"available": false, "account": true})));
+    }
     let identity = person(identity)?;
     if push.admitted(identity).is_none() {
         return Ok(Json(json!({"available": false})));
@@ -354,6 +367,7 @@ async fn status_in<S: Sender>(push: &Push<'_, S>, identity: Option<&Identity>) -
         "key": key.public(),
         "key_id": key.id(),
         "max_devices": store::MAX_DEVICES,
+        "finished_after_seconds": push.settings.finished_after_seconds,
         "devices": devices.iter().map(|device| view(core, device)).collect::<Vec<_>>(),
     })))
 }
@@ -587,6 +601,19 @@ async fn opened_in<S: Sender>(
         Opened::SignedOut => return Err(refused(StatusCode::UNAUTHORIZED, SIGN_IN)),
     };
     tx.commit().await.map_err(anyhow::Error::from)?;
+    let mut state = state;
+    // The open places, so the browser closes handled approvals and questions, and the newest
+    // notification sent here (an iPhone's tap may only bring the app forward).
+    if state["state"] == "on" {
+        if let Some(id) = state["id"].as_str().map(str::to_owned) {
+            let (open, _) = crate::sender::handled_places(push.store, &id, written_at).await?;
+            state["open"] = json!(open);
+            let newest =
+                webagent_notifications::push::jobs::newest_sent(&core.app_pool, &id).await?;
+            state["newest"] =
+                newest.map_or(Value::Null, |(chat, at)| json!({"chat": chat, "at": at}));
+        }
+    }
     Ok(Json(state))
 }
 
@@ -596,10 +623,12 @@ fn switches(value: &Value) -> Option<Switches> {
         stopped: value["stopped"].as_bool()?,
         resumed: value["resumed"].as_bool()?,
         finished: value["finished"].as_bool()?,
+        // The fifth switch came later: a browser that does not send it keeps it on.
+        scheduled: value["scheduled"].as_bool().unwrap_or(true),
     })
 }
 
-/// `PATCH /push/devices/{id}`: `{"switches": {…all four…}}` changes the device's switches;
+/// `PATCH /push/devices/{id}`: `{"switches": {…all five…}}` changes the device's switches;
 /// `{"test": true}` sends it a test notification.
 async fn change(
     Extension(app): Extension<App>,
@@ -643,8 +672,9 @@ async fn change_in<S: Sender>(
     // last opened (design check 3): it stops, and comes back when its owner opens the app
     // there again, signed in.
     if device.generation != identity.generation {
-        let mut conn = connection(core).await?;
-        store::end(&mut conn, &device.id, End::AccountChanged, stamp(at)).await?;
+        let mut tx = write(core).await?;
+        store::end_with_message(&mut tx, &device.id, End::AccountChanged, stamp(at)).await?;
+        tx.commit().await.map_err(anyhow::Error::from)?;
         return Err(refused(StatusCode::CONFLICT, ACCOUNT_CHANGED));
     }
     if !push

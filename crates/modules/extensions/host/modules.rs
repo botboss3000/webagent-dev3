@@ -1244,7 +1244,7 @@ async fn admit(app: &App, id: &str, gen: &str, admission: &Value) -> Result<Valu
         return Err(anyhow!("Destination agent inactive"));
     }
     separate_automation_message(&mut prepared, prompt, &text);
-    let binding = json!({"id":id,"generation":gen,"occurrence_id":oid,"automation_id":admission["automation_id"],"definition_revision":admission["revision"],"causal_chain":admission["causal_chain"],"attempt":attempt});
+    let binding = json!({"id":id,"generation":gen,"occurrence_id":oid,"automation_id":admission["automation_id"],"definition_revision":admission["revision"],"causal_chain":admission["causal_chain"],"attempt":attempt,"reminder":admission["reminder"]==true});
     for (key, record) in &mut prepared.docs {
         if key.starts_with("run:") {
             record["module_binding"] = binding.clone();

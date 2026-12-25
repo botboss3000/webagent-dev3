@@ -16,6 +16,7 @@ fn message<'a>(title: &'a str, body: &'a str) -> Message<'a> {
         silent: false,
         urgent: true,
         ttl: 600,
+        closed: &[],
     }
 }
 

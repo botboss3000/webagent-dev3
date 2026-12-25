@@ -51,7 +51,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Page previews at their own address](page-previews.md) | The separate web address for page previews — what it answers, how a preview is opened, its sample data and its settings. | current |
 | [Per-person message limits with an agent](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings | spec |
 | [Public pages: landing page and search tags](public-pages.md) | Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings | living |
-| [Push notifications on a person's own devices](push-notifications.md) | Browser notifications on a person's own devices (Web Push) - devices, server key, encryption, routes, the browser part; releases 1 and 2 of 4, setting off | wip |
+| [Push notifications on a person's own devices](push-notifications.md) | Browser notifications on a person's own devices (Web Push) - run events, the queue and its sender, devices, server key, encryption, routes, the browser part; releases 1 to 3 of 4 (the installed app planned) | current |
 | [Recovery policy](recovery-policy.md) | Failure classes, retries, run limits by agent level and owner's plan, bridge route model detection and timers, and a build finish that got no broker reply | living |
 | [Optional service modules](removable-modules.md) | Removable module lifecycle | product |
 | [Recreate the development installation from Git](restore-development.md) | Recreate the dev installation from Git | runbook |
@@ -161,7 +161,6 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Sign in with a passkey (2026-12-24)](roadmap/passkey-sign-in.md) | Signing in with a passkey instead of a password is built but not validated, so its button and Add a passkey are hidden and it is not provided to users until it is validated and ready | planned |
 | [Small-model support and escalation (roadmap)](roadmap/small-model-support.md) | Roadmap, partly shipped - tool and guidance fixes so small models stop failing on routine build work. Shipped - file_edit line ranges and match fallbacks, invalid tool.json or skill files named by tests and refused at preflight, assertion and panic messages in failure lines. Not built - run-all-checks; Part 2 guidance; Part 3 replaced by Auto-plus | planned |
 | [Tool reach and file access (scheduled 2026-12-23)](roadmap/tool-reach-file-access.md) | Tool reach, scheduled 2026-12-23 - drop the old /live-checkout seed prefix; measure the sandbox connect-rule cost and build only at about 15 ms or more | planned |
-| [Push notifications for run events](roadmap/web-push-run-events.md) | Browser push notifications for run events (scheduled 2026-12-23, issue #256) - Web Push per device, with a preview line, each event switchable | planned |
 
 ## roadmap-deferred/
 

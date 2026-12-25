@@ -141,7 +141,8 @@ async fn turning_on_writes_one_row_per_address_and_keeps_the_persons_row() {
             needs_you: true,
             stopped: false,
             resumed: true,
-            finished: false
+            finished: false,
+            scheduled: true,
         }
     )
     .await
@@ -392,6 +393,7 @@ async fn only_the_owner_changes_or_removes_a_device() {
         stopped: false,
         resumed: false,
         finished: false,
+        scheduled: false,
     };
     assert!(!set_switches(&db.pool, "b", "d1", off).await.unwrap());
     assert!(!remove(&db.pool, "b", "d1", 300).await.unwrap());

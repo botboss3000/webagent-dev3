@@ -325,7 +325,6 @@ async fn a_pass_with_nothing_staged_writes_nothing() {
     assert_eq!(watermarks, 0);
 }
 
-
 async fn insert_callback_event(
     planes: &Planes,
     event_id: &str,
@@ -423,4 +422,79 @@ async fn interrupted_callback_attempt_is_recovered_and_exhausted_attempt_is_fail
     .unwrap();
     assert_eq!(delivery_status, "failed");
     assert_eq!(callback_status, "disabled");
+}
+
+/// A push row becomes a job for each of the person's devices and never an event-list row.
+#[tokio::test]
+async fn push_rows_become_device_jobs_and_never_reach_the_event_list() {
+    use crate::push::settings::Audience;
+    let planes = planes().await;
+    sqlx::query(
+        "INSERT INTO push_device(id,user_id,service,address_digest,sealed,key_id,proof,status,\
+         generation,auth_key,auth_expires,created_at,opened_at) \
+         VALUES('d1','admin','google','x',x'00','k','p','on','g','auth:x',0,0,0)",
+    )
+    .execute(&planes.app)
+    .await
+    .unwrap();
+    let run = json!({"id":"r","session_id":"s","status":"failed","lease_epoch":1,
+        "error":"private"});
+    for audience in [Audience::Off, Audience::Administrators, Audience::Everyone] {
+        let mut tx = planes.user.begin().await.unwrap();
+        let staged = crate::push::stage::stage_with(&mut tx, &SOURCE, &run, audience)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        // Off stages nothing; the second time the key is already emitted.
+        assert_eq!(staged, audience == Audience::Administrators, "{audience:?}");
+    }
+    let payload: String = sqlx::query_scalar("SELECT payload FROM notification_stage")
+        .fetch_one(&planes.user)
+        .await
+        .unwrap();
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(payload, json!({"v": 1, "person": "admin"}));
+    assert_eq!(relay(&planes.app, &planes.user, "admin").await.unwrap(), 1);
+    let events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notification_outbox")
+        .fetch_one(&planes.app)
+        .await
+        .unwrap();
+    assert_eq!(events, 0);
+    let job: (String, String, String) =
+        sqlx::query_as("SELECT kind,place,owner_user FROM push_job WHERE device_id='d1'")
+            .fetch_one(&planes.app)
+            .await
+            .unwrap();
+    assert_eq!(
+        job,
+        ("push.stopped".into(), "chat:s".into(), "admin".into())
+    );
+    // Relaying again adds nothing.
+    assert_eq!(relay(&planes.app, &planes.user, "admin").await.unwrap(), 0);
+}
+
+/// A full staging table skips the push and never fails the run's own save.
+#[tokio::test]
+async fn a_full_staging_table_skips_the_push() {
+    use crate::push::settings::Audience;
+    let planes = planes().await;
+    for n in 0..9_000 {
+        sqlx::query(
+            "INSERT INTO notification_stage(event_id,type,session_id,agent_id,actor,payload,created_at) \
+             VALUES(?,'run.started','s','a','runtime','{}',0)",
+        )
+        .bind(format!("filler-{n}"))
+        .execute(&planes.user)
+        .await
+        .unwrap();
+    }
+    let run = json!({"id":"r","session_id":"s","status":"completed","lease_epoch":1});
+    let mut tx = planes.user.begin().await.unwrap();
+    assert!(
+        !crate::push::stage::stage_with(&mut tx, &SOURCE, &run, Audience::Everyone)
+            .await
+            .unwrap()
+    );
+    stage_run(&mut tx, &SOURCE, &run, plain).await.unwrap();
+    tx.commit().await.unwrap();
 }

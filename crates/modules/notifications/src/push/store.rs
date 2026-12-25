@@ -29,13 +29,23 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
             needs_you INTEGER NOT NULL DEFAULT 1,stopped INTEGER NOT NULL DEFAULT 1,
             resumed INTEGER NOT NULL DEFAULT 1,finished INTEGER NOT NULL DEFAULT 1,
             created_at INTEGER NOT NULL,opened_at INTEGER NOT NULL,
-            sent_at INTEGER,last_result TEXT);
+            sent_at INTEGER,last_result TEXT,scheduled INTEGER NOT NULL DEFAULT 1);
         CREATE INDEX IF NOT EXISTS push_device_user ON push_device(user_id,status);
         CREATE INDEX IF NOT EXISTS push_device_auth ON push_device(auth_key);",
     )
     .execute(pool)
     .await?;
-    Ok(())
+    // The fifth switch (reminders and scheduled tasks) came after the table.
+    let columns: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('push_device')")
+            .fetch_all(pool)
+            .await?;
+    if !columns.iter().any(|name| name == "scheduled") {
+        sqlx::query("ALTER TABLE push_device ADD COLUMN scheduled INTEGER NOT NULL DEFAULT 1")
+            .execute(pool)
+            .await?;
+    }
+    super::jobs::schema(pool).await
 }
 
 /// Why a device stopped receiving notifications.
@@ -76,7 +86,7 @@ impl End {
     }
 }
 
-/// The person's four switches on one device.
+/// The person's five switches on one device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Switches {
     /// Needs your approval or an answer.
@@ -87,6 +97,8 @@ pub struct Switches {
     pub resumed: bool,
     /// Finished, for runs over the configured length.
     pub finished: bool,
+    /// Reminders and scheduled tasks, at any length.
+    pub scheduled: bool,
 }
 
 /// The sign-in a device is turned on or opened under: its record key, the account generation
@@ -158,6 +170,7 @@ impl Device {
                 stopped: flag("stopped"),
                 resumed: flag("resumed"),
                 finished: flag("finished"),
+                scheduled: flag("scheduled"),
             },
             created_at: row.get("created_at"),
             opened_at: row.get("opened_at"),
@@ -185,18 +198,36 @@ impl Device {
 }
 
 /// End every device turned on under the sign-in record `key`, inside the transaction that
-/// deletes that record. Returns how many ended.
+/// deletes that record. A revoked device gets its last message. Returns how many ended.
 pub async fn end_sign_in(conn: &mut SqliteConnection, key: &str, end: End) -> Result<u64> {
-    Ok(sqlx::query(
-        "UPDATE push_device SET status='ended',end_reason=?,ended_at=? \
-         WHERE auth_key=? AND status='on'",
-    )
-    .bind(end.as_str())
-    .bind(i64::try_from(crate::now()).unwrap_or(i64::MAX))
-    .bind(key)
-    .execute(conn)
-    .await?
-    .rows_affected())
+    let now = i64::try_from(crate::now()).unwrap_or(i64::MAX);
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM push_device WHERE auth_key=? AND status='on'")
+            .bind(key)
+            .fetch_all(&mut *conn)
+            .await?;
+    let mut ended = 0;
+    for id in ids {
+        if end_with_message(&mut *conn, &id, end, now).await? {
+            ended += 1;
+        }
+    }
+    Ok(ended)
+}
+
+/// End one device (if it is on) and, when it ends as revoked, removed or changed account, queue
+/// its last message ([`super::jobs::queue_ending`]). Returns whether it was on.
+pub async fn end_with_message(
+    conn: &mut SqliteConnection,
+    id: &str,
+    reason: End,
+    now: i64,
+) -> Result<bool> {
+    let ended = end(&mut *conn, id, reason, now).await?;
+    if ended && matches!(reason, End::Revoked | End::Removed | End::AccountChanged) {
+        super::jobs::queue_ending(conn, id, reason == End::AccountChanged, now).await?;
+    }
+    Ok(ended)
 }
 
 /// End one device (if it is on). Returns whether it was on.
@@ -594,13 +625,14 @@ pub async fn set_switches(
     switches: Switches,
 ) -> Result<bool> {
     Ok(sqlx::query(
-        "UPDATE push_device SET needs_you=?,stopped=?,resumed=?,finished=? \
+        "UPDATE push_device SET needs_you=?,stopped=?,resumed=?,finished=?,scheduled=? \
          WHERE id=? AND user_id=?",
     )
     .bind(switches.needs_you)
     .bind(switches.stopped)
     .bind(switches.resumed)
     .bind(switches.finished)
+    .bind(switches.scheduled)
     .bind(id)
     .bind(user_id)
     .execute(pool)
@@ -609,20 +641,34 @@ pub async fn set_switches(
         == 1)
 }
 
-/// Remove the person's device `id`: it ends as `removed` and never comes back by itself.
-/// Returns whether it was theirs (and not already removed).
+/// Remove the person's device `id`: it ends as `removed` and never comes back by itself; a
+/// device that was on gets its last message. Returns whether it was theirs (and not already
+/// removed).
 pub async fn remove(pool: &SqlitePool, user_id: &str, id: &str, now: i64) -> Result<bool> {
-    Ok(sqlx::query(
+    let mut tx = pool.begin().await?;
+    let was_on: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM push_device WHERE id=? AND user_id=? AND status='on')",
+    )
+    .bind(id)
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let removed = sqlx::query(
         "UPDATE push_device SET status='ended',end_reason='removed',ended_at=? \
          WHERE id=? AND user_id=? AND NOT(status='ended' AND end_reason='removed')",
     )
     .bind(now)
     .bind(id)
     .bind(user_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected()
-        == 1)
+        == 1;
+    if removed && was_on {
+        super::jobs::queue_ending(&mut tx, id, false, now).await?;
+    }
+    tx.commit().await?;
+    Ok(removed)
 }
 
 /// End the device at the push address with `digest` (the browser dropped its subscription).

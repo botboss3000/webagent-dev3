@@ -2,8 +2,10 @@
 // Notifications: every signed-in user's own notifications (changes to how the account signs
 // in, storage nearly full, what an automatic cleanup removed, a device turned on for
 // notifications), then, for administrators, the security alerts section from
-// web/admin/notifications/alerts.js (served only to signed-in administrators). An entry this
-// browser caused (web/push/caused.js) shows as read here only.
+// web/admin/notifications/alerts.js (served only to signed-in administrators) and their
+// "Make a new notification key" button. An entry this browser caused (web/push/caused.js)
+// shows as read here only. News from chats is not kept here: it goes to people's devices
+// (docs/push-notifications.md).
 import { causedHere } from '../../push/caused.js';
 
 const NOTICE_LABELS = {
@@ -36,6 +38,7 @@ export function start(mount) {
     });
   let me = null;
   let timer = null;
+  let keySection = null;
 
   function setUnread(count) {
     for (const badge of badges) {
@@ -92,9 +95,52 @@ export function start(mount) {
     return head;
   }
 
+  /** The line that says where news from chats goes, with links to the chat list and to the
+   *  Manage account section for devices. */
+  function chatNews() {
+    const line = el('p', 'alerts-chat-news', 'News from your chats is not kept here. Chats that need you are marked in the chat list. ');
+    const chats = el('a', '', 'Open the chat list');
+    chats.href = '#/sessions';
+    const devices = el('a', '', 'Notifications on your devices');
+    devices.href = '#/account';
+    line.append(chats, ' \u00b7 ', devices);
+    return line;
+  }
+
+  /** Administrators: replace the server's notification key after a theft. */
+  function newKey() {
+    const section = el('section', 'alerts-push-key');
+    section.append(el('h2', '', 'Notification key'));
+    section.append(el('p', 'alerts-empty', 'Make a new key if the server\u2019s notification key may have been stolen. '
+      + 'Devices get nothing until WebAgent is opened on them again, which switches them to the new key. '
+      + 'Until then, a stolen key stays usable against a device.'));
+    const button = el('button', '', 'Make a new notification key');
+    button.type = 'button';
+    const status = el('p', 'alerts-empty');
+    status.setAttribute('role', 'status');
+    button.onclick = async () => {
+      if (!window.confirm('Make a new notification key? Every device needs WebAgent opened on it again.')) return;
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/v3/admin/push/new-key', {
+          method: 'POST', credentials: 'same-origin',
+          headers: {'Content-Type': 'application/json', 'x-csrf-token': me.csrf_token},
+          body: '{}',
+        });
+        status.textContent = response.ok ? 'A new notification key was made.' : 'The key could not be replaced.';
+      } catch {
+        status.textContent = 'The key could not be replaced.';
+      }
+      button.disabled = false;
+    };
+    section.append(button, status);
+    return section;
+  }
+
   function renderNotices(page) {
     const section = el('section');
     section.append(header('Your notifications', page.unread, '/api/v3/notices/read'));
+    section.append(chatNews());
     section.append(page.notices.length
       ? list(page.notices, '/api/v3/notices/read', item => NOTICE_LABELS[item.kind] || item.kind)
       : el('p', 'alerts-empty', 'Nothing new. Security warnings about your account, storage warnings, automatic cleanups and changes to your devices appear here.'));
@@ -132,12 +178,18 @@ export function start(mount) {
     const wrap = el('div', 'alerts-wrap');
     wrap.append(renderNotices(notices));
     if (shown) wrap.append(...section.renderAlerts(shown, {el, header, list}));
+    // Kept across the minute's refresh, so a confirmation on screen is not lost.
+    if (me.is_admin) {
+      keySection ||= newKey();
+      wrap.append(keySection);
+    }
     mount.replaceChildren(wrap);
   }
 
   async function syncIdentity() {
     clearInterval(timer);
     timer = null;
+    keySection = null;
     setUnread(0);
     mount.replaceChildren();
     const response = await fetch('/api/v3/auth/me', {credentials: 'same-origin'});

@@ -1,11 +1,12 @@
 'use strict';
 // Notifications on your devices (Manage account; docs/push-notifications.md, "In the browser"):
 // turn notifications on or off for this browser, send it a test, and remove the person's other
-// devices. Hidden while the setting leaves this person out (GET /push: `available: false`) and
-// for guests, whom the server refuses. The browser part (permission, service worker,
-// subscription, what this browser remembers) is web/push/device.js. The four switches per device
-// come with notifications about runs.
+// devices. Hidden while the setting leaves this person out (GET /push: `available: false`); a
+// guest sees only that an account gets notifications, while every member does. The browser part (permission, service worker,
+// subscription, what this browser remembers) is web/push/device.js. The five switches belong to
+// the device: what it is told about.
 import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
+import { createConfigList, createToggleRow } from '../../components/config-rows/config-rows.js';
 import * as push from '../../push/device.js';
 import { newestEntry, noteCaused } from '../../push/caused.js';
 
@@ -31,7 +32,26 @@ const BROWSER = {
   unanswered: 'Look for a bell in the address bar and choose Allow, then tap Turn on again.',
   worker: 'This browser could not start notifications. Reload the page and try again.',
 };
+const GUEST = 'Create an account to get notifications on your devices.';
 const DAY = 24 * 60 * 60;
+
+/** "Finished, for runs over 1 minute" for the configured length. */
+function finishedTitle(seconds) {
+  const s = Number(seconds) || 60;
+  const length = s % 60 === 0
+    ? (s === 60 ? '1 minute' : (s / 60) + ' minutes')
+    : s + ' seconds';
+  return 'Finished, for runs over ' + length;
+}
+
+/** The device's switches, in the section's order. */
+const SWITCHES = [
+  ['needs_you', () => 'Needs your approval or an answer'],
+  ['stopped', () => 'Failed or stopped'],
+  ['resumed', () => 'Continued by itself after a usage limit'],
+  ['finished', (server) => finishedTitle(server.finished_after_seconds)],
+  ['scheduled', () => 'Reminders and scheduled tasks'],
+];
 
 const date = (seconds) => new Date(seconds * 1000).toLocaleDateString([], { day: 'numeric', month: 'long' });
 
@@ -110,6 +130,7 @@ export function mountPushDevices(host, request, me) {
       if (turnedOn?.id === here.id) parts.push(node('p', turnedOn.again ? AGAIN : SENT, 'account-session-help'));
       if (here.last_result) parts.push(node('p', FAILED, 'account-status'));
       const path = '/push/devices/' + encodeURIComponent(here.id);
+      parts.push(switchList(server, here, path));
       parts.push(actions(
         button('Send a test', false, () => request(path, 'PATCH', { test: true }).then(() => TESTED)),
         button('Turn off', false, () => push.turnOff(me, here.id, request).then(() => { turnedOn = null; return ''; }))));
@@ -121,6 +142,25 @@ export function mountPushDevices(host, request, me) {
       return [node('p', STOPPED, 'account-session-help'), actions(button('Turn on again', true, () => turnOn(server)))];
     }
     return [actions(button('Turn on for this device', true, () => turnOn(server)))];
+  }
+
+  /** The five switches of this device; each change saves all five. */
+  function switchList(server, here, path) {
+    const box = node('div', null, 'account-push-switches');
+    const list = createConfigList(box, { label: 'What this device is told about' });
+    const current = {};
+    for (const [key] of SWITCHES) current[key] = here.switches?.[key] !== false;
+    for (const [key, title] of SWITCHES) {
+      createToggleRow(list, {
+        title: title(server), value: current[key], hover: false,
+        onSave: async (value) => {
+          const next = { ...current, [key]: value };
+          await request(path, 'PATCH', { switches: next });
+          current[key] = value;
+        },
+      });
+    }
+    return box;
   }
 
   function otherDevices(devices) {
@@ -139,7 +179,6 @@ export function mountPushDevices(host, request, me) {
 
   async function load() {
     const current = ++generation;
-    if (me?.role === 'guest') { host.hidden = true; return; }
     let answer;
     try {
       answer = await request('/push');
@@ -152,6 +191,12 @@ export function mountPushDevices(host, request, me) {
       return;
     }
     if (disposed || current !== generation) return;
+    // A guest is told only while every account gets notifications.
+    if (!answer.available && answer.account) {
+      host.hidden = false;
+      host.replaceChildren(node('h2', TITLE, 'account-section-title'), node('p', GUEST, 'account-session-help'));
+      return;
+    }
     if (!answer.available) { host.hidden = true; host.replaceChildren(); return; }
     const devices = answer.devices || [];
     const entry = push.remembered(me);

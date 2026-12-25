@@ -1,6 +1,7 @@
 //! Browser notifications on a person's own devices (Web Push): the server key and its signed
 //! tokens ([`keys`]), message encryption ([`crypto`]), the push-address rules ([`address`]),
-//! the outgoing request ([`send`]) and the routes ([`routes`]). The device records and live
+//! the outgoing request ([`send`]), the routes ([`routes`]) and the sender with its hourly
+//! clean-up ([`sender`]). The device records and live
 //! settings live in `webagent_notifications::push`, which the sign-in code also uses.
 //!
 //! Built apart from `webagent-notifications` (which `accounts` and `host-core` depend on), with
@@ -12,8 +13,10 @@ pub mod device_name;
 pub mod keys;
 pub mod routes;
 pub mod send;
+pub mod sender;
 
 pub use routes::{admin_router, public_router, router};
+pub use sender::start;
 
 /// This installation's public address, from `V3_PUBLIC_ORIGIN`: https only, as an origin
 /// (`https://host`). `None` when it is not set or not https: notifications are then not

@@ -20,6 +20,7 @@ tracing = "0.1"
 webagent-access = { path = "../../access" }
 webagent-accounts = { path = "../../accounts" }
 webagent-accounts-host = { path = "../../accounts/host" }
+webagent-app-chat-access = { path = "../../chat/access" }
 webagent-app-state = { path = "../../../app-state" }
 webagent-configuration = { path = "../../configuration" }
 webagent-host-core = { path = "../../../host-core" }

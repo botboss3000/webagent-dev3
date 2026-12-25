@@ -555,6 +555,10 @@ pub(crate) struct SnapshotArgs {
     /// `line=1`: the reader shows a queued run of theirs; the answer's `line_place` is their place
     /// in the agent's people-at-once line when that line holds it (absent otherwise).
     pub line: Option<u8>,
+    /// `looking=<device id, or 1>`: the page is visible, focused, shows this chat and was
+    /// touched within three minutes. Push notifications wait or stay quiet for what the reader
+    /// sees ([`webagent_notifications::push::presence`]); an observer's look never counts.
+    pub looking: Option<String>,
 }
 /// The newest runs a snapshot carries; a cursor read sends only those written since.
 const SNAPSHOT_RUNS: usize = 100;
@@ -687,6 +691,9 @@ pub(crate) async fn snapshot_query(
         app.store
             .shared_observe_audit(&id, crate::shared_chat::actor(&app))
             .await?;
+    } else if let Some(looking) = args.looking.as_deref().filter(|value| value.len() <= 64) {
+        let device = (looking != "1").then_some(looking);
+        webagent_notifications::push::presence::seen(crate::shared_chat::actor(&app), &id, device);
     }
     // The same row the full snapshot carries as "session", after the same session lookup,
     // access guard and observer audit, without reading the history.

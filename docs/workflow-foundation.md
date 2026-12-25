@@ -182,7 +182,8 @@ Encrypted content and sensitive metadata follow the sensitivity noted above.
 | `docs`: all remaining keys, including `workflow_policy`, provider tokens, shutoff, auth, model catalog, `storage:split_migrated`, `storage:access_v1`, and `storage:agent_split_v1` | App; canonical policy, secret, control, or migration marker | Security sensitive or secret | Revisioned, revoked, or versioned by family |
 
 | `docs`: `user_agent_page_preferences:` | User; canonical ordered Agent page favorites | Private UI preference | Revision-fenced writes; caller identity selects user file; retained with account |
-| `push_device` | App; canonical notification devices, written only by `webagent_notifications::push::store` | Private: push address, browser keys and user-agent text are one sealed value; plain columns hold ids, the address digest, service, times, switches and the sign-in key | Written only while its sign-in record exists; ended with that sign-in (Sign Out, Revoke); at most 10 on per person; ended rows kept until the release 3 clean-up ([push-notifications.md](push-notifications.md)) |
+| `push_device` | App; canonical notification devices, written only by `webagent_notifications::push::store` | Private: push address, browser keys and user-agent text are one sealed value; plain columns hold ids, the address digest, service, times, switches and the sign-in key | Written only while its sign-in record exists; ended with that sign-in (Sign Out, Revoke); at most 10 on per person; ended rows kept 30 days, removed ones a day, by the hourly clean-up ([push-notifications.md](push-notifications.md)) |
+| `push_job` | App; derived notification queue, written only by `webagent_notifications::push::jobs` (queued by the notification relay from staged `push.*` rows, which never reach `notification_outbox`) | Ids, times and a fixed result word only; never a title or text | Kept 2 days after it ends; dropped with its device |
 | `docs`: `push_server_key` | App; canonical notification signing key | Secret, sealed | Made on first use; replaced only by an administrator's new key |
 
 The `docs` routing is implemented in `Store::pool_for`; new prefixes must be
@@ -224,8 +225,8 @@ future schema changes need their own versioned marker and tested retry path.
 
 Restoring a backup brings back notification devices a person had removed, their sign-ins and
 the notification key together. Before a restored server starts, run on its `db/app.db`:
-`DELETE FROM push_device; DELETE FROM docs WHERE key='push_server_key';` (release 3 of push
-notifications adds `DELETE FROM push_job;`); people then turn notifications on again
+`DELETE FROM push_device; DELETE FROM push_job; DELETE FROM docs WHERE key='push_server_key';`;
+people then turn notifications on again
 ([push-notifications.md](push-notifications.md)).
 
 The Phase 3 agent split keeps `agent_data/shared_default/shared_default.db` as the

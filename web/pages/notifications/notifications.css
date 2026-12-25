@@ -16,6 +16,9 @@
 #tab-notifications .alert-message{overflow-wrap:anywhere;font-weight:600}
 #tab-notifications .alert-meta{font-size:.78rem;color:var(--fg-3)}
 #tab-notifications .alerts-empty{color:var(--fg-3)}
+#tab-notifications .alerts-chat-news{margin:0;font-size:.82rem;color:var(--fg-3);overflow-wrap:anywhere}
+#tab-notifications .alerts-chat-news a{display:inline-block;padding:12px 0;color:var(--accent)}
+#tab-notifications .alerts-push-key button{justify-self:start;min-height:44px}
 #tab-notifications section{display:grid;gap:10px}
 #tab-notifications .alerts-help{margin:0;font-size:.82rem;color:var(--fg-3);overflow-wrap:anywhere}
 #tab-notifications .alerts-rows{display:grid;gap:8px}

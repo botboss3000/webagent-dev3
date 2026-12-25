@@ -207,3 +207,4 @@ body.light-mode .account-status { color: var(--fg-2); }
 /* Authenticator app section: the confirm panel and the codes shown once. */
 .account-reauth { display: flex; flex-direction: column; gap: 6px; }
 .account-codes-list { display: block; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-1); font-family: var(--font-mono, monospace); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.account-push-switches { margin: 4px 0 8px; }

@@ -3809,6 +3809,7 @@ dependencies = [
  "webagent-access",
  "webagent-accounts",
  "webagent-accounts-host",
+ "webagent-app-chat-access",
  "webagent-app-state",
  "webagent-configuration",
  "webagent-host-core",

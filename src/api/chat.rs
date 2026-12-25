@@ -668,6 +668,13 @@ pub(crate) async fn command(
             }) {
                 return Err(conflict("Another run owns this conversation"));
             }
+            // A person's Resume ends a usage-limit wait without a "continued by itself"
+            // notification; the automatic resume at the day's turn (`limit-resume-…`) keeps it.
+            if !req.starts_with("limit-resume-") {
+                if let Some(fields) = run.as_object_mut() {
+                    fields.remove("limit_wait");
+                }
+            }
             if run["provider_recovery"]["version"] == 1
                 && run["provider_recovery"]["safe_to_resume"] == true
             {

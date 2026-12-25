@@ -1,0 +1,241 @@
+//! Which saved runs become a notification (`docs/push-notifications.md`, "Which events"): a
+//! pure map from a run record to at most one push event, its key and its one recipient. Kept
+//! apart from [`crate::staging::run_notice`], which also wakes parent agents and keys its events
+//! for the run's whole life.
+use serde_json::Value;
+
+/// The kinds of push event. Each saved run gives at most one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// An approval card is open (one per card).
+    Approval,
+    /// An action may or may not have run: the person must check it.
+    Decision,
+    /// The run failed, stopped or paused.
+    Stopped,
+    /// The run waits for a usage limit (grouped, without sound).
+    Limited,
+    /// The run continued by itself after a usage limit (grouped, without sound).
+    Resumed,
+    /// The run completed: the sender decides whether it is a question, a failure to do it,
+    /// a finished run or a reminder, or nothing.
+    Completed,
+}
+
+/// Every kind, in the order of [`Kind::as_str`].
+pub const KINDS: [Kind; 6] = [
+    Kind::Approval,
+    Kind::Decision,
+    Kind::Stopped,
+    Kind::Limited,
+    Kind::Resumed,
+    Kind::Completed,
+];
+
+impl Kind {
+    /// The staging type (`push.*`): such rows never reach the event list.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Approval => "push.approval",
+            Self::Decision => "push.decision",
+            Self::Stopped => "push.stopped",
+            Self::Limited => "push.limited",
+            Self::Resumed => "push.resumed",
+            Self::Completed => "push.completed",
+        }
+    }
+
+    /// The kind of a staging type, `None` for anything that is not a push event.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        KINDS.into_iter().find(|kind| kind.as_str() == text)
+    }
+
+    /// Approvals and decisions: "Needs you".
+    #[must_use]
+    pub fn needs_you(self) -> bool {
+        matches!(self, Self::Approval | Self::Decision)
+    }
+
+    /// Seconds a job of this kind may wait for its device: Needs you a day, continued half an
+    /// hour, everything else four hours.
+    #[must_use]
+    pub fn lifetime(self) -> i64 {
+        match self {
+            Self::Approval | Self::Decision => 24 * 3600,
+            Self::Resumed => 30 * 60,
+            Self::Stopped | Self::Limited | Self::Completed => 4 * 3600,
+        }
+    }
+}
+
+/// A push event of one saved run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub kind: Kind,
+    /// Deduplication key: one notification per key (`run:{id}:push:…`).
+    pub key: String,
+    /// The one person who gets it.
+    pub person: String,
+}
+
+/// The daily usage limit's pause reason starts with this (`daily_refusal` in webagent-access).
+const DAILY_LIMIT: &str = "Daily usage limit reached";
+
+fn text<'a>(run: &'a Value, field: &str) -> Option<&'a str> {
+    run[field].as_str().filter(|value| !value.is_empty())
+}
+
+/// The push event a saved `run` gives, or `None`. `owner` is the chat's owner (the account whose
+/// database holds the run). A run's own fields only: this costs no SQL.
+#[must_use]
+pub fn run_event(run: &Value, owner: &str) -> Option<Event> {
+    let id = text(run, "id")?;
+    let status = run["status"].as_str().unwrap_or("");
+    let epoch = run["lease_epoch"].as_u64().unwrap_or(0);
+    let requester = text(run, "requester_user_id").unwrap_or(owner);
+    let limit_wait = run["limit_wait"].as_u64();
+    let event = |kind: Kind, suffix: String, person: &str| {
+        Some(Event {
+            kind,
+            key: format!("run:{id}:push:{suffix}"),
+            person: person.to_owned(),
+        })
+    };
+    // Stopped by the person themselves, or a component pause that restores itself: nothing.
+    if run["stopped_by"] == "user" {
+        return None;
+    }
+    match status {
+        "waiting_approval" => {
+            let card = text(&run["pending"], "id")?;
+            // The rule that decides who may approve (the chat's `decider`).
+            let decider = run
+                .pointer("/pending/authorization/owner_user_id")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .unwrap_or(requester);
+            event(Kind::Approval, format!("approval:{card}"), decider)
+        }
+        "recovery" => event(Kind::Decision, format!("decision:{epoch}"), requester),
+        "failed" | "stopped" => event(Kind::Stopped, format!("{status}:{epoch}"), requester),
+        "paused" if !run["component_pause"].is_null() => None,
+        "paused" => match limit_wait {
+            Some(wait) if text(run, "error").is_some_and(|e| e.starts_with(DAILY_LIMIT)) => {
+                event(Kind::Limited, format!("limited:{wait}"), requester)
+            }
+            _ => event(Kind::Stopped, format!("paused:{epoch}"), requester),
+        },
+        "running" | "queued" => match (limit_wait, run["push_resumed"].as_u64()) {
+            (Some(wait), _) => event(Kind::Limited, format!("limited:{wait}"), requester),
+            (None, Some(resumed)) if status == "running" => {
+                event(Kind::Resumed, format!("resumed:{resumed}"), requester)
+            }
+            _ => None,
+        },
+        "completed" if run["module_silent"] == true || run["compaction_only"] == true => None,
+        "completed" => event(Kind::Completed, format!("completed:{epoch}"), requester),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn kind_key(run: &Value) -> Option<(Kind, String, String)> {
+        run_event(run, "owner").map(|event| (event.kind, event.key, event.person))
+    }
+
+    #[test]
+    fn every_status_gives_its_event_or_nothing() {
+        let run = |status: &str| json!({"id":"r","status":status,"lease_epoch":3});
+        assert_eq!(
+            kind_key(&run("failed")),
+            Some((Kind::Stopped, "run:r:push:failed:3".into(), "owner".into()))
+        );
+        assert_eq!(kind_key(&run("stopped")).unwrap().1, "run:r:push:stopped:3");
+        assert_eq!(kind_key(&run("paused")).unwrap().1, "run:r:push:paused:3");
+        assert_eq!(kind_key(&run("recovery")).unwrap().0, Kind::Decision);
+        assert_eq!(
+            kind_key(&run("completed")).unwrap().1,
+            "run:r:push:completed:3"
+        );
+        for silent in ["cancelled", "running", "queued", "waiting", ""] {
+            assert_eq!(kind_key(&run(silent)), None, "{silent}");
+        }
+        assert_eq!(kind_key(&json!({"status":"failed"})), None);
+    }
+
+    #[test]
+    fn silent_cases_stage_nothing() {
+        for run in [
+            json!({"id":"r","status":"failed","stopped_by":"user"}),
+            json!({"id":"r","status":"paused","component_pause":{"version":1}}),
+            json!({"id":"r","status":"completed","module_silent":true}),
+            json!({"id":"r","status":"completed","compaction_only":true}),
+            json!({"id":"r","status":"waiting_approval","pending":{}}),
+        ] {
+            assert_eq!(kind_key(&run), None, "{run}");
+        }
+    }
+
+    #[test]
+    fn an_approval_goes_to_the_decider_one_per_card() {
+        let approval = |card: &str, owner: Value| {
+            run_event(
+                &json!({"id":"r","status":"waiting_approval","requester_user_id":"req",
+                    "pending":{"id":card,"authorization":{"owner_user_id":owner}}}),
+                "chat-owner",
+            )
+            .unwrap()
+        };
+        let first = approval("c1", json!("cred-owner"));
+        assert_eq!(first.kind, Kind::Approval);
+        assert_eq!(first.key, "run:r:push:approval:c1");
+        assert_eq!(first.person, "cred-owner");
+        assert_eq!(approval("c1", Value::Null).person, "req");
+        assert_ne!(approval("c2", Value::Null).key, first.key);
+        let no_requester = run_event(
+            &json!({"id":"r","status":"waiting_approval","pending":{"id":"c"}}),
+            "chat-owner",
+        )
+        .unwrap();
+        assert_eq!(no_requester.person, "chat-owner");
+    }
+
+    #[test]
+    fn a_limit_wait_and_its_end_each_give_one_event() {
+        let daily = json!({"id":"r","status":"paused","limit_wait":2,
+            "error":"Daily usage limit reached: your account level allows 5 model turns a day."});
+        assert_eq!(kind_key(&daily).unwrap().1, "run:r:push:limited:2");
+        // A provider wait: the run stays queued with the marker.
+        let waiting = json!({"id":"r","status":"queued","limit_wait":1});
+        assert_eq!(kind_key(&waiting).unwrap().0, Kind::Limited);
+        // Another pause with an old marker is a stop.
+        let other = json!({"id":"r","status":"paused","limit_wait":2,"error":"Paused"});
+        assert_eq!(kind_key(&other).unwrap().0, Kind::Stopped);
+        let resumed = json!({"id":"r","status":"running","push_resumed":2});
+        assert_eq!(kind_key(&resumed).unwrap().1, "run:r:push:resumed:2");
+        assert_eq!(
+            kind_key(&json!({"id":"r","status":"queued","push_resumed":2})),
+            None
+        );
+    }
+
+    #[test]
+    fn kinds_round_trip_and_never_name_an_event_list_type() {
+        for kind in KINDS {
+            assert_eq!(Kind::parse(kind.as_str()), Some(kind));
+            assert!(kind.as_str().starts_with("push."));
+            assert!(!crate::staging::supported(kind.as_str()));
+        }
+        assert_eq!(Kind::parse("run.completed"), None);
+        assert!(Kind::Approval.needs_you() && !Kind::Completed.needs_you());
+        assert_eq!(Kind::Approval.lifetime(), 86_400);
+        assert_eq!(Kind::Resumed.lifetime(), 1800);
+    }
+}

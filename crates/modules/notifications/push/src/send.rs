@@ -7,7 +7,7 @@
 //! `reqwest` error: its text contains the push address.
 use crate::address::Subscription;
 use crate::keys::{self, ServerKey};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -35,7 +35,22 @@ pub struct Message<'a> {
     pub urgent: bool,
     /// Seconds the push service may keep it for an unreachable device.
     pub ttl: u64,
+    /// Places whose notifications the browser closes (handled approvals and questions).
+    pub closed: &'a [String],
 }
+
+/// The error of a post our own address check refused before connecting: dropped, never
+/// retried, and kept apart from a push service that could not be reached, which pauses it.
+#[derive(Debug)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("push address refused")
+    }
+}
+
+impl std::error::Error for Refused {}
 
 /// Most characters of a title.
 const MAX_TITLE: usize = 80;
@@ -62,7 +77,7 @@ pub fn payload(message: &Message<'_>) -> Value {
         },
         "v": 1,
         "event": message.event,
-        "closed": [],
+        "closed": message.closed,
     });
     if let Some(chat) = message.chat {
         payload["chat"] = json!(chat);
@@ -165,7 +180,7 @@ pub async fn post(
     .map_err(|_| anyhow!("push host lookup failed"))?
     .collect();
     if !crate::address::all_public(&addresses.iter().map(SocketAddr::ip).collect::<Vec<_>>()) {
-        bail!("push address refused");
+        return Err(Refused.into());
     }
     let client = reqwest::Client::builder()
         .no_proxy()
