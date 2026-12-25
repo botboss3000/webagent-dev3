@@ -468,7 +468,7 @@ fn pause_classification_and_public_projection_do_not_leak_content() {
         "unused",
     )
     .unwrap();
-    let mut compaction = crate::context_compaction::Config::configured().unwrap();
+    let mut compaction = crate::context_compaction::fixed_config();
     compaction.summary_reserve_bytes = 100;
     let history = vec![
         json!({"role":"user","content":"x".repeat(1000)}),
@@ -602,7 +602,7 @@ async fn recorder_end_to_end_live_reload_and_private_capture() {
         "unused",
     )
     .unwrap();
-    let mut compaction = crate::context_compaction::Config::configured().unwrap();
+    let mut compaction = crate::context_compaction::fixed_config();
     compaction.summary_reserve_bytes = 100;
     let request = Request {
         history: &history,

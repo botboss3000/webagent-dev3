@@ -1457,12 +1457,28 @@ async fn provider_smoke() -> Result<Vec<Value>> {
 }
 /// Exercise only public deterministic inputs offline; this CLI never opens application state or credentials.
 pub fn context_smoke() -> impl std::future::Future<Output = Result<Value>> + Send {
-    webagent_boundary::future(context_smoke_body())
+    context_smoke_with(context_compaction::Config::configured_path())
 }
-async fn context_smoke_body() -> Result<Value> {
+/// [`context_smoke`] over the compaction policy at `policy`. The policy must load by the app's own
+/// rules; its sizes are not used, so a permitted change to them cannot fail every build.
+pub fn context_smoke_with(
+    policy: PathBuf,
+) -> impl std::future::Future<Output = Result<Value>> + Send {
+    webagent_boundary::future(context_smoke_body(policy))
+}
+/// The policy with fixed sizes that hold the smoke's short sample, whatever the file sets.
+fn smoke_sizes(mut config: context_compaction::Config) -> context_compaction::Config {
+    config.trigger_tokens = 200_000;
+    config.ceiling_tokens = Some(250_000);
+    config.tail_tokens = 40_000;
+    config.summary_tokens = 8_000;
+    config.summary_reserve_bytes = 49_152;
+    config
+}
+async fn context_smoke_body(policy: PathBuf) -> Result<Value> {
     use webagent_context_contracts::protocol::{PrepareRequest, PreparedResult};
     let started = std::time::Instant::now();
-    let config = context_compaction::Config::configured()?;
+    let config = smoke_sizes(context_compaction::Config::read(&policy)?);
     let selection = crate::provider::ProviderSelection::parse(
         &json!({"provider":"deepseek","model":"smoke-model"}),
         "unused",
@@ -2431,6 +2447,16 @@ pub async fn prepare<'a>(
 mod tests {
     use super::*;
     use crate::provider;
+
+    /// Settings with fixed values: the shipped file is live, so a permitted change to it must
+    /// not decide how these tests end.
+    fn fixed_config() -> context_compaction::Config {
+        context_compaction::Config::read(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../context/fixtures/context-compaction.json"
+        )))
+        .unwrap()
+    }
     /// Provide the registered context descriptor for bounded component-contract fixtures.
     fn descriptor() -> Descriptor {
         catalog().unwrap().entries[CONTEXT].clone()
@@ -2533,7 +2559,7 @@ mod tests {
             withdrawn: Default::default(),
         };
         let process = service(&catalog, &declaration).unwrap();
-        let mut compaction = context_compaction::Config::configured().unwrap().0;
+        let mut compaction = fixed_config().0;
         compaction.trigger_tokens = 10000;
         compaction.tail_tokens = 1000;
         compaction.summary_reserve_bytes = 100;
@@ -2728,7 +2754,7 @@ mod tests {
             "unused",
         )
         .unwrap();
-        let mut config = context_compaction::Config::configured().unwrap();
+        let mut config = fixed_config();
         config.summary_reserve_bytes = 100;
         let history = [json!({"role":"user","content":"private history"})];
         let schemas = [json!({"name":"file_read"})];

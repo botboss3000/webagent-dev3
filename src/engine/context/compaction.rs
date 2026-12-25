@@ -8,9 +8,20 @@ use sha2::{Digest, Sha256};
 pub use webagent_engine::context::compaction::*;
 
 #[cfg(test)]
+/// Settings with fixed values for these tests. The shipped file is live, so a permitted change
+/// to it must not decide how they end.
+pub(crate) fn fixed_config() -> Config {
+    Config::read(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/crates/modules/context/fixtures/context-compaction.json"
+    )))
+    .unwrap()
+}
+
+#[cfg(test)]
 /// Keep legacy byte-budget characterization on the same shared planner as production policy.
 fn plan(input: &[Value], max_bytes: usize, reserve_bytes: usize) -> Result<Option<Plan>> {
-    let mut config = Config::configured()?;
+    let mut config = fixed_config();
     config.summary_reserve_bytes = reserve_bytes;
     plan_with_config(input, max_bytes, &config, false, false)
 }
@@ -40,7 +51,7 @@ mod tests {
 
     #[test]
     fn loader_acknowledgments_pass_unchanged_to_replay_and_summary() {
-        let config = Config::configured().unwrap();
+        let config = fixed_config();
         for name in ["load_skill"] {
             let output = json!({"status":"success","output":{"status":"loaded",
                 "scope":"run","context_source":"live_skill_catalog"}})
@@ -207,7 +218,7 @@ mod tests {
         assert!(plan(&input, 700, 250).is_err());
     }
     fn rolling_config() -> Config {
-        let mut c = Config::configured().unwrap();
+        let mut c = fixed_config();
         c.trigger_tokens = 150;
         c.tail_tokens = 40;
         c.summary_tokens = 20;
@@ -217,7 +228,7 @@ mod tests {
 
     #[test]
     fn system_budget_triggers_before_configured_history_threshold() {
-        let mut c = Config::configured().unwrap();
+        let mut c = fixed_config();
         c.summarizer = Summarizer::System;
         c.trigger_tokens = 150_000;
         c.tail_tokens = 40_000;
@@ -244,7 +255,7 @@ mod tests {
 
     #[test]
     fn system_budget_counts_json_escaping_and_manual_tool_boundaries() {
-        let mut c = Config::configured().unwrap();
+        let mut c = fixed_config();
         c.summary_reserve_bytes = 300;
         let input = vec![
             user("work"),
@@ -386,7 +397,7 @@ mod model_limit_regression {
     use super::*;
     #[test]
     fn summary_chunk_cap_does_not_replace_history_trigger() {
-        let mut c = Config::configured().unwrap();
+        let mut c = fixed_config();
         // Pin the cap this regression is about, independent of the live default.
         c.max_source_bytes = 262_144;
         c.system_input_budget = Some(3_688_000);

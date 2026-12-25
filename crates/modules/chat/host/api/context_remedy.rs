@@ -130,7 +130,8 @@ mod tests {
             .clone()
     }
 
-    /// The Standard model's row with a 60,000-token trigger, and the agent's 2,000-token tail.
+    /// The Standard model's row with a 60,000-token trigger. The agent sets its own tail, summary
+    /// and output sizes, so the app's live defaults do not decide whether a raise fits.
     async fn low_trigger(app: &App, agent: &str) {
         let store = app.store.for_agent(agent).await.unwrap();
         let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
@@ -139,7 +140,8 @@ mod tests {
             .await
             .unwrap();
         let mut metadata = store.unseal_agent(&raw).unwrap();
-        metadata["compaction_thresholds"] = json!({"tail_tokens":2000});
+        metadata["compaction_thresholds"] = json!({"tail_percent":15,"tail_floor_tokens":8_000,
+            "summary_tokens":8_000,"agent_output_tokens":64_000});
         sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
             .bind(store.seal_agent(&metadata).unwrap())
             .bind(agent)
@@ -195,7 +197,10 @@ mod tests {
             .clone();
         let draft = webagent_models::compaction::ModelDraft {
             roster: live.clone(),
-            compaction: Default::default(),
+            compaction: webagent_models::compaction::AgentCompaction {
+                output_tokens: Some(64_000),
+                ..Default::default()
+            },
             entries: Default::default(),
             pending_keys: Default::default(),
         };

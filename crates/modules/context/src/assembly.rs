@@ -72,7 +72,7 @@ mod tests {
         .unwrap()
     }
     fn test_config(reserve: usize) -> context_compaction::Config {
-        let mut c = context_compaction::Config::configured().unwrap();
+        let mut c = context_compaction::fixed_config();
         c.summary_reserve_bytes = reserve;
         c
     }
@@ -239,7 +239,7 @@ mod tests {
     }
     #[test]
     fn json_policy_triggers_below_request_ceiling() {
-        let mut config = context_compaction::Config::configured().unwrap();
+        let mut config = context_compaction::fixed_config();
         config.trigger_tokens = 150;
         config.tail_tokens = 40;
         config.summary_tokens = 20;

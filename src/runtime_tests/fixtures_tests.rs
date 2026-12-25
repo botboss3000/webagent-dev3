@@ -63,7 +63,7 @@ pub(crate) async fn fixture_uninitialized() -> (TempDir, App) {
     let compaction_config_path = root.path().join("context-compaction.json");
     std::fs::write(
         &compaction_config_path,
-        include_bytes!("context-compaction.json"),
+        include_bytes!("../../crates/modules/context/fixtures/context-compaction.json"),
     )
     .unwrap();
     let app = App {

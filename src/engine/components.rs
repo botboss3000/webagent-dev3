@@ -438,4 +438,48 @@ mod smoke_probe {
         let path = std::env::var_os("WEBAGENT_CONTEXT_SMOKE_OUT").expect("smoke output path");
         std::fs::write(path, format!("{}\n", super::context_smoke().await.unwrap())).unwrap();
     }
+
+    /// Any policy the app accepts passes, at the limits of its sizes too; one it refuses fails.
+    #[cfg(feature = "linked-context")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn context_smoke_accepts_every_valid_policy_and_no_other() {
+        let shipped = serde_json::to_value(crate::context_compaction::fixed_config()).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("policy.json");
+        let write = |changes: &[(&str, u64)]| {
+            let mut policy = shipped.clone();
+            for (key, value) in changes {
+                policy[*key] = serde_json::json!(value);
+            }
+            std::fs::write(&path, policy.to_string()).unwrap();
+        };
+        for changes in [
+            &[("summary_reserve_bytes", 81_920)][..],
+            // The lowest trigger the rules allow: above a one-token tail and summary.
+            &[
+                ("trigger_tokens", 3),
+                ("ceiling_tokens", 3),
+                ("tail_tokens", 1),
+                ("summary_tokens", 1),
+                ("characters_per_token", 1),
+            ],
+            &[
+                ("trigger_tokens", 10_000_000),
+                ("ceiling_tokens", 10_000_000),
+                ("summary_tokens", 5_000_000),
+            ],
+        ] {
+            write(changes);
+            crate::context_compaction::Config::read(&path).unwrap();
+            let smoke = super::context_smoke_with(path.clone()).await;
+            assert!(smoke.is_ok(), "{changes:?}: {smoke:?}");
+        }
+        // One byte past the allowed reserve, a file that is not JSON, and no file.
+        write(&[("summary_reserve_bytes", 81_921)]);
+        assert!(super::context_smoke_with(path.clone()).await.is_err());
+        std::fs::write(&path, "{").unwrap();
+        assert!(super::context_smoke_with(path.clone()).await.is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(super::context_smoke_with(path).await.is_err());
+    }
 }

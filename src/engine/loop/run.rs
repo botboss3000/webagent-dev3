@@ -173,7 +173,7 @@ mod interrupted_tool_tests {
         assert!(context_compaction::plan_manual(
             &context,
             262144,
-            &context_compaction::Config::configured().unwrap()
+            &context_compaction::fixed_config()
         )
         .is_ok());
     }
