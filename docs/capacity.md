@@ -279,7 +279,7 @@ worker on the API's own socket.
 Since stream D5 (2026-11-24) the API and the loop mount only the socket folders they use (not all of
 `runtime/`), the API runs without added capabilities and with a read-only checkout, and the
 diagnostics database lives in `/state/diagnostics/`; these hold only with the worker container on
-(with it off the API again mounts all of `runtime/`). After D5 the multi-loop tests passed again
+(with it off the API again mounts all of `runtime/`). The browser host answers only the worker itself: at each start it writes a new key beside its socket (`runtime/browser/host.key`), the worker sends it with every request, and the host refuses a request without it. A command, Git or an ability plugin shares the worker's account but its file fence does not include that folder, so it does not get the key (a workspace symlink that tried to reach it is refused separately, issue #733). The preview connector (`cloudflared`) has no file fence and is trusted here. After D5 the multi-loop tests passed again
 (`buildctl test-group multi_loop`, one run of 97 s on 2026-11-25; 20 of 20 on 2026-11-24).
 
 ### Worked example: a small cloud server (2 processor threads, 4 GB, no builds)

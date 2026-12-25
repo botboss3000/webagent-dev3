@@ -6,8 +6,8 @@
 //! Only the worker's UID may connect; the host's own UID may only ping, which is the
 //! container health check `--browser-host ping`. Everything the worker starts shares its UID,
 //! so each start also writes a new key beside the socket ([`write_key`]) that the worker
-//! sends with every request ([`request_line`]). The host does not insist on it yet: the next
-//! release does, so that a worker which does not send it is never shut out during a release.
+//! sends with every request ([`request_line`]). A request without this start's key is refused,
+//! so a command, Git or an ability plugin cannot use the host although it has the UID.
 use super::pool::{folder_bytes, folder_of, sweep_folders};
 use super::service::{read_artifact, Limits};
 use super::Settings;
@@ -65,8 +65,9 @@ fn key_file(socket: &Path) -> PathBuf {
 /// Writes this start's random key beside `socket`, replacing the last one in one step. Only
 /// the host may write in that folder, and its group (the worker's) may read. Commands, Git
 /// and ability plugins share the worker's UID and group but run inside a Landlock fence
-/// ([`crate::sandbox`]) that does not include the folder, so only the worker itself can read
-/// the key.
+/// ([`crate::sandbox`]) that does not include the folder, so a program the worker starts does
+/// not get the key (a workspace symlink that tried to reach it is refused separately, #733).
+/// The preview connector (`cloudflared`) has no such fence yet; no chat chooses its arguments.
 fn write_key(socket: &Path) -> std::io::Result<String> {
     let key = format!(
         "{}{}",
@@ -122,9 +123,9 @@ pub async fn serve(socket: &Path, settings: Settings, client: u32) -> i32 {
         .recursive(true)
         .create(&settings.root);
     let _ = std::fs::remove_file(socket);
-    if write_key(socket).is_err() {
+    let Ok(key) = write_key(socket) else {
         return 1;
-    }
+    };
     let Ok(listener) = UnixListener::bind(socket) else {
         return 1;
     };
@@ -133,18 +134,34 @@ pub async fn serve(socket: &Path, settings: Settings, client: u32) -> i32 {
         return 1;
     }
     let settings = Arc::new(settings);
+    let key: Arc<str> = key.into();
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             continue;
         };
-        let settings = Arc::clone(&settings);
+        let (settings, key) = (Arc::clone(&settings), Arc::clone(&key));
         tokio::spawn(async move {
-            let _ = connection(stream, &settings, client).await;
+            let _ = connection(stream, &settings, client, &key).await;
         });
     }
 }
 
-async fn connection(stream: UnixStream, settings: &Settings, client: u32) -> std::io::Result<()> {
+/// Whether `sent` is `key`, taking the same time wherever they differ.
+fn same_key(sent: &Value, key: &str) -> bool {
+    let sent = sent.as_str().unwrap_or_default().as_bytes();
+    let differs = sent
+        .iter()
+        .zip(key.as_bytes())
+        .fold(0, |all, (a, b)| all | (a ^ b));
+    sent.len() == key.len() && differs == 0
+}
+
+async fn connection(
+    stream: UnixStream,
+    settings: &Settings,
+    client: u32,
+    key: &str,
+) -> std::io::Result<()> {
     let peer = stream.peer_cred()?.uid();
     // SAFETY: getuid takes no arguments and cannot fail.
     let own = peer == unsafe { libc::getuid() };
@@ -159,8 +176,11 @@ async fn connection(stream: UnixStream, settings: &Settings, client: u32) -> std
         .read_until(b'\n', &mut line)
         .await?;
     let header: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
-    // The container's own health check may only ping.
-    if peer != client && header["op"] != "ping" {
+    // The container's own health check may only ping, and a ping needs no key. Everything else
+    // needs the worker's UID and this start's key.
+    if header["op"] != "ping" && (peer != client || !same_key(&header["key"], key)) {
+        static REFUSED: std::sync::Once = std::sync::Once::new();
+        REFUSED.call_once(|| eprintln!("browser host: refused a request without its key"));
         return Ok(());
     }
     if header["op"] == "session" {
@@ -319,27 +339,21 @@ mod tests {
         serde_json::from_slice(&reply).unwrap_or(Value::Null)
     }
 
-    #[tokio::test]
-    async fn folder_requests_answer_only_the_client() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("browser");
-        let sid = "11111111-1111-4111-8111-111111111111";
-        std::fs::create_dir_all(root.join(sid).join("artifacts")).unwrap();
-        std::fs::write(root.join(sid).join("artifacts/a.png"), vec![0; 7]).unwrap();
-        let settings = Settings {
-            root: root.clone(),
-            origin: "https://example.test".into(),
-            host: None,
-            sandbox: false,
-        };
-        let me = std::fs::metadata(dir.path())
-            .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
-            .unwrap();
-        let socket = dir.path().join("host.sock");
-        tokio::spawn({
-            let socket = socket.clone();
-            let settings = settings.clone();
-            async move { serve(&socket, settings, me).await }
+    /// Asks as the worker does, with the host's current key.
+    async fn ask_with_key(socket: &Path, request: Value) -> Value {
+        let line = String::from_utf8(request_line(socket, request)).unwrap();
+        ask(socket, line.trim_end()).await
+    }
+
+    async fn start(
+        socket: &Path,
+        settings: &Settings,
+        client: u32,
+    ) -> tokio::task::JoinHandle<i32> {
+        let _ = std::fs::remove_file(socket);
+        let host = tokio::spawn({
+            let (socket, settings) = (socket.to_owned(), settings.clone());
+            async move { serve(&socket, settings, client).await }
         });
         for _ in 0..100 {
             if socket.exists() {
@@ -347,47 +361,107 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        host
+    }
+
+    const SID: &str = "11111111-1111-4111-8111-111111111111";
+
+    /// A folder with one stored screenshot of 7 bytes, its settings and this process's UID.
+    fn fixture() -> (tempfile::TempDir, Settings, u32) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("browser");
+        std::fs::create_dir_all(root.join(SID).join("artifacts")).unwrap();
+        std::fs::write(root.join(SID).join("artifacts/a.png"), vec![0; 7]).unwrap();
+        let settings = Settings {
+            root,
+            origin: "https://example.test".into(),
+            host: None,
+            sandbox: false,
+        };
+        let me = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(dir.path()).unwrap());
+        (dir, settings, me)
+    }
+
+    #[tokio::test]
+    async fn folder_requests_answer_only_the_client() {
+        let (dir, settings, me) = fixture();
+        let folder = settings.root.join(SID);
+        let socket = dir.path().join("host.sock");
+        start(&socket, &settings, me).await;
         assert!(ping(&socket).await);
-        let usage = format!(r#"{{"op":"usage","sid":"{sid}"}}"#);
-        // During a release one side can be older: a request without the key, as an older
-        // worker sends it, and one with it are both answered.
-        assert_eq!(ask(&socket, &usage).await["bytes"], 7);
-        let line = request_line(&socket, json!({"op":"usage","sid":sid}));
-        let line = String::from_utf8(line).unwrap();
+        let usage = json!({"op":"usage","sid":SID});
+        assert_eq!(ask_with_key(&socket, usage.clone()).await["bytes"], 7);
+        let sweep = json!({"op":"sweep","keep":[SID],"running":[]});
+        assert_eq!(ask_with_key(&socket, sweep).await["usage"][SID], 7);
+        let outside = json!({"op":"purge","sid":"../x"});
+        assert_eq!(ask_with_key(&socket, outside).await["ok"], true);
+        assert!(folder.exists());
+        let purge = json!({"op":"purge","sid":SID});
+        assert_eq!(ask_with_key(&socket, purge).await["ok"], true);
+        assert!(!folder.exists());
+        // A host serving another client UID.
+        let other = dir.path().join("other/host.sock");
+        std::fs::create_dir(dir.path().join("other")).unwrap();
+        start(&other, &settings, me + 1).await;
+        // This process's own UID may still ping (the container health check) but not ask,
+        // even with the key.
+        assert!(ping(&other).await);
+        assert_eq!(ask_with_key(&other, usage).await, Value::Null);
+    }
+
+    #[tokio::test]
+    async fn the_workers_uid_alone_is_refused_every_operation() {
+        let (dir, settings, me) = fixture();
+        let socket = dir.path().join("host.sock");
+        start(&socket, &settings, me).await;
         let key = std::fs::read_to_string(key_file(&socket)).unwrap();
-        assert!(key.len() == 64 && line.contains(&key));
-        assert_eq!(ask(&socket, line.trim_end()).await["bytes"], 7);
         let mode = std::fs::metadata(key_file(&socket)).unwrap().permissions();
         assert_eq!(mode.mode() & 0o777, 0o640);
-        // The other way round: a host from before the key wrote none, and gets none.
-        let old = request_line(&dir.path().join("none/host.sock"), json!({"op":"ping"}));
-        assert_eq!(old, b"{\"op\":\"ping\"}\n");
-        let sweep = format!(r#"{{"op":"sweep","keep":["{sid}"],"running":[]}}"#);
-        assert_eq!(ask(&socket, &sweep).await["usage"][sid], 7);
-        assert_eq!(
-            ask(&socket, r#"{"op":"purge","sid":"../x"}"#).await["ok"],
-            true
-        );
-        assert!(root.join(sid).exists());
-        let purge = format!(r#"{{"op":"purge","sid":"{sid}"}}"#);
-        assert_eq!(ask(&socket, &purge).await["ok"], true);
-        assert!(!root.join(sid).exists());
-        // A host serving another client UID.
-        let stranger = tokio::spawn({
-            let socket = dir.path().join("other.sock");
-            async move { serve(&socket, settings, me + 1).await }
-        });
-        for _ in 0..100 {
-            if dir.path().join("other.sock").exists() {
-                break;
+        let wrong = "0".repeat(key.len());
+        for sent in [
+            Value::Null,
+            json!(""),
+            json!(wrong),
+            json!(key[1..]),
+            json!(format!("{key}0")),
+            json!([key]),
+        ] {
+            for op in ["session", "usage", "purge", "sweep", "artifact", "other"] {
+                let request = json!({"op":op,"sid":SID,"keep":[],"running":[],"key":sent});
+                assert_eq!(
+                    ask(&socket, &request.to_string()).await,
+                    Value::Null,
+                    "{request}"
+                );
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        let other = dir.path().join("other.sock");
-        // This process's own UID may still ping (the container health check) but not ask.
-        assert!(ping(&other).await);
-        let usage = format!(r#"{{"op":"usage","sid":"{sid}"}}"#);
-        assert_eq!(ask(&other, &usage).await, Value::Null);
-        stranger.abort();
+        assert!(settings.root.join(SID).join("artifacts/a.png").exists());
+        assert!(ping(&socket).await);
+        assert_eq!(
+            ask_with_key(&socket, json!({"op":"usage","sid":SID})).await["bytes"],
+            7
+        );
+    }
+
+    #[tokio::test]
+    async fn a_restarted_host_serves_a_running_worker_and_refuses_the_last_key() {
+        let (dir, settings, me) = fixture();
+        let socket = dir.path().join("host.sock");
+        let usage = json!({"op":"usage","sid":SID});
+        let first = start(&socket, &settings, me).await;
+        let old = String::from_utf8(request_line(&socket, usage.clone())).unwrap();
+        assert_eq!(ask(&socket, old.trim_end()).await["bytes"], 7);
+        first.abort();
+        let _ = first.await;
+        start(&socket, &settings, me).await;
+        assert_eq!(ask_with_key(&socket, usage).await["bytes"], 7);
+        assert_eq!(ask(&socket, old.trim_end()).await, Value::Null);
+    }
+
+    #[test]
+    fn a_host_from_before_the_key_gets_the_request_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = request_line(&dir.path().join("host.sock"), json!({"op":"ping"}));
+        assert_eq!(line, b"{\"op\":\"ping\"}\n");
     }
 }

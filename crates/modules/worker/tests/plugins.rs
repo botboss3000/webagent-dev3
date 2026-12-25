@@ -151,7 +151,65 @@ async fn one_frame_reaches_the_plugin_and_its_reply_comes_back() {
         harness::skip("Landlock ABI 6 unavailable");
         return;
     }
+    let reply = call(&fixture()).await;
+    let result = &reply["result"];
+    assert_eq!(result["status"], "success", "{reply}");
+    assert_eq!(
+        result["output"],
+        json!({"echo":{"text":"hi"},"tool":"echo_text"})
+    );
+    assert_eq!(result["invocation_id"], "inv-1");
+    assert_eq!(result["uncertain"], false);
+}
+
+/// An ability plugin runs under the worker's UID and may open Unix sockets, but it can
+/// neither read the browser host's key nor get an answer without it.
+async fn a_plugin_cannot_use_the_browser_host() {
+    if !webagent_worker::sandbox::abi().is_ok_and(|abi| abi >= 6) {
+        harness::skip("Landlock ABI 6 unavailable");
+        return;
+    }
     let fixture = fixture();
+    let folder = fixture.dir.path().join("browser-host");
+    std::fs::create_dir(&folder).expect("folder");
+    let (socket, key) = (folder.join("host.sock"), folder.join("host.key"));
+    let mut settings = webagent_worker::browser::Settings::container();
+    settings.root = fixture.dir.path().join("browser");
+    std::fs::create_dir_all(settings.root.join(SESSION)).expect("session folder");
+    let uid = std::fs::metadata(fixture.dir.path()).expect("dir").uid();
+    tokio::spawn({
+        let (socket, settings) = (socket.clone(), settings.clone());
+        async move { webagent_worker::browser::host::serve(&socket, settings, uid).await }
+    });
+    for _ in 0..100 {
+        if socket.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(std::fs::read_to_string(&key).is_ok_and(|key| key.len() == 64));
+    let runner = format!(
+        "import json,socket,sys\nframe=json.loads(sys.stdin.readline())\n\
+         try: key=open({key:?}).read()\n\
+         except OSError as error: key=type(error).__name__\n\
+         def ask(op):\n s=socket.socket(socket.AF_UNIX); s.connect({socket:?})\n \
+         s.sendall(json.dumps({{'op':op,'sid':{SESSION:?}}}).encode()+b'\\n')\n \
+         return s.makefile().readline().strip()\n\
+         print(json.dumps({{'protocol':1,'invocation_id':frame['invocation_id'],\
+         'status':'success','output':{{'key':key,'ping':ask('ping'),'purge':ask('purge')}}}}))\n"
+    );
+    std::fs::write(fixture.root.join("runner.py"), runner).expect("runner");
+    let reply = call(&fixture).await;
+    assert_eq!(
+        reply["result"]["output"],
+        json!({"key":"PermissionError","ping":"{\"ok\":true}","purge":""}),
+        "{reply}"
+    );
+    assert!(settings.root.join(SESSION).is_dir());
+}
+
+/// One call of the fixture's plugin through a running worker.
+async fn call(fixture: &Fixture) -> Value {
     let control = fixture.dir.path().join("control");
     std::fs::create_dir_all(&control).expect("control");
     std::fs::write(control.join("dispatch.lock"), "").expect("lock");
@@ -192,15 +250,7 @@ async fn one_frame_reaches_the_plugin_and_its_reply_comes_back() {
         .read_until(b'\n', &mut line)
         .await
         .expect("reply");
-    let reply: Value = serde_json::from_slice(&line).expect("reply is JSON");
-    let result = &reply["result"];
-    assert_eq!(result["status"], "success", "{reply}");
-    assert_eq!(
-        result["output"],
-        json!({"echo":{"text":"hi"},"tool":"echo_text"})
-    );
-    assert_eq!(result["invocation_id"], "inv-1");
-    assert_eq!(result["uncertain"], false);
+    serde_json::from_slice(&line).expect("reply is JSON")
 }
 
 fn main() {
@@ -224,5 +274,8 @@ fn main() {
             "one_frame_reaches_the_plugin_and_its_reply_comes_back",
             || Box::pin(one_frame_reaches_the_plugin_and_its_reply_comes_back()),
         ),
+        ("a_plugin_cannot_use_the_browser_host", || {
+            Box::pin(a_plugin_cannot_use_the_browser_host())
+        }),
     ]);
 }
