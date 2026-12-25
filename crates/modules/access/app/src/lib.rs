@@ -8,6 +8,7 @@ pub mod account_management;
 pub mod billing;
 pub mod guest_archive;
 pub mod guest_rules;
+pub mod message_counts;
 pub mod owner_dashboard;
 pub mod phase3_api;
 pub mod registration;

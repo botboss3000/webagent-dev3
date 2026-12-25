@@ -35,6 +35,7 @@ pub mod lane;
 pub mod local_time;
 pub mod models;
 pub mod native;
+pub mod offered;
 pub mod parked;
 pub mod policy;
 pub mod ports;

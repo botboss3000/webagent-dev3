@@ -1,6 +1,7 @@
 //! Engine-owned claimed-run execution, context reconstruction and first-poll/tool fences.
 use super::cache_estimate::Warmth;
 use super::failure::{response_start, role_dispatch_run, terminal, validate_system_summary_input};
+use super::offered::always_on;
 use super::ports::{
     AgentPolicy, ChatAuthority, ContextDiagnostics, CredentialBindings, FollowupQueue,
     InstallationAccess, MainGuidance, ModelDiagnostics, ModuleBindings, NativePolicy, PromptSlots,
@@ -28,12 +29,6 @@ use webagent_models::model_selection::ModelRole;
 
 /// Number of the run's latest model turn. Unlike `turns`, the turn budget that a resume
 /// resets, it never repeats, so it keys the run's durable model steps.
-/// Tools offered and authorized in every session without loading their ability
-/// (`core: true` in `<tool>.tool.json`); tool policy still applies.
-fn always_on(name: &str) -> bool {
-    webagent_abilities::tool_definitions::is_core(name)
-}
-
 /// Guidance IDs of skills whose `load_skill` result, text included, is still in `input`.
 fn skills_in_history(input: &Value) -> std::collections::HashSet<String> {
     let items = input.as_array().map(Vec::as_slice).unwrap_or_default();
@@ -4083,65 +4078,14 @@ impl<
                     &run["loaded_abilities"],
                     &presence,
                 );
-                let mut schemas =
-                    webagent_abilities::ToolGate::offered(all_schemas.clone(), &gates);
-                // Core tools are offered without loading their ability.
-                for schema in all_schemas {
-                    let name = schema["name"].as_str().unwrap_or("");
-                    if always_on(name) && !schemas.iter().any(|s| s["name"] == name) {
-                        schemas.push(schema);
-                    }
-                }
-                let schemas = schemas
-                    .into_iter()
-                    .map(|mut schema| {
-                        // Without delegation, start_session only forks: the agent never
-                        // sees an agent_id to pass. Messaging preflight still refuses it.
-                        if schema["name"] == "start_session"
-                            && !webagent_abilities::controls::delegation_allowed(
-                                &visibility["settings"]["agent_management"],
-                                run["agent_id"].as_str().unwrap_or("shared_default"),
-                            )
-                        {
-                            if let Some(properties) =
-                                schema["parameters"]["properties"].as_object_mut()
-                            {
-                                properties.remove("agent_id");
-                            }
-                        }
-                        // Offer only the providers this agent switched on; a refused choice
-                        // is not a choice.
-                        if schema["name"] == "web_search" {
-                            let providers = webagent_abilities::controls::web_search_providers(
-                                &visibility["settings"]["web_search"],
-                            );
-                            if let Some(properties) =
-                                schema["parameters"]["properties"].as_object_mut()
-                            {
-                                if providers.is_empty() {
-                                    properties.remove("provider");
-                                } else {
-                                    properties.insert(
-                                        "provider".into(),
-                                        serde_json::json!({"type":"string","enum":providers}),
-                                    );
-                                }
-                            }
-                        }
-                        schema
-                    })
-                    .filter(|schema| {
-                        let name = schema["name"].as_str().unwrap_or("");
-                        if always_on(name) {
-                            access.tool_decision(name, true, true).permission
-                                != access::Permission::Off
-                        } else {
-                            let gate = gates.get(name).cloned().unwrap_or_default();
-                            app.live_tool_decision_gated(&access, name, &visibility, &gate)
-                                .offered()
-                        }
-                    })
-                    .collect::<Vec<_>>();
+                let schemas = super::offered::offered_tools(
+                    &app,
+                    &access,
+                    run["agent_id"].as_str().unwrap_or("shared_default"),
+                    &visibility,
+                    all_schemas,
+                    &gates,
+                );
                 let mut entries =
                     app.abilities
                         .catalog_with_in(&visibility, &ability_state, &presence);
