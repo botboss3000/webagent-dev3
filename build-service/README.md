@@ -2021,7 +2021,7 @@ are then simply never read.
 
 ## Audit gate and progress notes
 
-A release waiting on the pre-build auditor's revise verdict is refused, without launching a second auditor, when its inputs digest is the one that verdict judged. `AuditStore.bind_inputs` in `build-service/audit.py` raises "No changes since the revise verdict; address its findings first". Only the latest revise digest is refused; a different digest reruns the pre-build auditor.
+A release waiting on the pre-build auditor's revise verdict is refused, without launching a second auditor, when its inputs digest is the one that verdict judged. `AuditStore.bind_inputs` in `build-service/audit.py` raises "No changes since the send-back. Fix what the findings name, or dispute a finding you can prove wrong: HOW. Then finish again." (while a dispute is checked: until when, and to wait; after a dispute without the dispute part). Recorded evidence is not a change. Only the latest revise fingerprint is refused; a different one reruns the pre-build auditor.
 
 `progress_note` in `build-service/host.py` returns the status label of a finished job (completed, failed, cancelled and so on) before any stored note, so a finished job never shows a stale in-progress line such as "Promoting source...".
 
@@ -2040,13 +2040,14 @@ ones while an auditor is assigned. They have no app chat, so `buildctl audit TAS
 - **Before finish:** `--request "TEXT"` (repeatable) records the user's own words, which become the
   criteria. When the user picked an option, include the question: an auditor cannot tell what a bare
   "Yes" or option label asked for. Without it the audit judges the task summary and tells the auditor it is not the user's words.
+- **After a send-back:** fix what the findings name, or contest one you can prove wrong: --dispute N "reason and proof" (repeatable, all in one call, once per send-back). The answer comes within 15 minutes. Contesting a finding that already stood asks the user.
 - **A question or a failing post-build verdict** is posted once on the task's blocker board. Ask the user, then
   send their answer: `--answer CARD --choice "..."` or `--text "..."`. Never answer for them.
 - **After release:** `--evidence CRITERION "what you checked and saw"` for each criterion (`all` for every
   missing one) starts the post-build auditor. The completed job's `next_step` names what is missing.
 - **After a release that nobody judged, or that passed with follow-ups**, the board says so once.
-- `--wait` (run it in the background) exits 0 complete, 1 revise or stopped, 2 undecided at the timeout,
-  3 a question for the user, 4 evidence is missing. A broker that is silent or restarting is asked again
+- `--wait` (run it in the background) exits 0 complete, 1 sent back or stopped, 2 undecided at the timeout,
+  3 a question for the user, 4 evidence is missing, 5 the audit no longer holds the release (finish again unchanged). A broker that is silent or restarting is asked again
   until the timeout and never gives 1. Without options the command prints state and findings.
 
 ### When the audit runs
@@ -2098,7 +2099,7 @@ What a verdict does to the queue:
 - **The off switch.** When `AUDIT_PAUSE_FAILURES` audits end without a verdict within an hour, or `AUDIT_PAUSE_WAITING`
   releases still wait past the deadline of their first auditor (`AuditStore.overdue`; slow is not overdue), pre-build audits stop holding releases for
   `AUDIT_PAUSE_SECONDS` (`AuditStore.check_pause`) and then start again by themselves. High-tier changes, questions
-  and recorded revise verdicts still hold. The Builds page's Steward card shows it (`audit_paused`).
+  and recorded revise verdicts still hold: a sent-back change is never released by a pause, disputed or not. The Builds page's Steward card shows it (`audit_paused`).
 
 ### Parked releases
 

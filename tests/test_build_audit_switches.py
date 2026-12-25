@@ -86,6 +86,10 @@ class SkipTests(unittest.TestCase):
             _audit_stages=lambda: stages, _audit_enqueue_register=never, _audit_enqueue_launch=never,
             _docs_store=never)
         fake._audit_skip_unassigned = lambda audit_id: host.Broker._audit_skip_unassigned(fake, audit_id)
+        fake.work = {}
+        fake._audit_operator_item = lambda audit_id: host.Broker._audit_operator_item(fake, audit_id)
+        fake._audit_gate = lambda *a, **k: host.Broker._audit_gate(fake, *a, **k)
+        fake._audit_hold_clock = lambda job, gate: host.Broker._audit_hold_clock(fake, job, gate)
         return fake
 
     def test_a_role_with_no_auditor_launches_none(self):

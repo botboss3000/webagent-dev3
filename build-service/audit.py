@@ -6,6 +6,7 @@ intent snapshots and card answers through the app. Nothing here calls a model.
 import difflib
 import hashlib
 import json
+import math
 import re
 import sqlite3
 import time
@@ -20,9 +21,10 @@ STATES = (
     "second_review", "complete",
 )
 MAX_FIX_ROUNDS = 3
-AUDITOR_ROLES = ("prebuild", "postbuild", "second")
+AUDITOR_ROLES = ("prebuild", "postbuild", "second", "dispute")
 AUDITOR_ABILITIES = {
     "prebuild": "prebuild_audit", "postbuild": "postbuild_audit", "second": "postbuild_audit",
+    "dispute": "prebuild_audit",
 }
 # Every tier gives an auditor the same time: the broker's park_after_minutes (default 15). The host
 # sets these before each launch (Broker._audit_enqueue_launch); this is the default until then.
@@ -100,7 +102,7 @@ HELD_GRACE_SECONDS = 120
 # Why a launch that was handed out, or could have been, gave no verdict: an ordinary no-verdict that counts for the pause.
 NOT_STARTED_REASON = "the auditor could not be started"
 # The mode the app switches an auditor's chat to. A role without one keeps the chat's mode.
-LAUNCH_MODES = {"prebuild": "prebuild"}
+LAUNCH_MODES = {"prebuild": "prebuild", "dispute": "dispute"}
 AUDIT_RERUNS = 2  # a stage may run again while its auditor gave no verdict at most this often
 # How the question of a stage without a verdict begins (record_timeout); only such a question may a repeat close.
 NO_VERDICT_QUESTIONS = ("The auditor could not run (", "The auditor did not reply in time")
@@ -129,6 +131,25 @@ TEXT_OFF = "closed: no build auditor is assigned any more"
 TEXT_STOPPED = "closed: the user stopped this change"
 TEXT_REBUILD = "Waiting for the user's answer; it builds again after it"
 TEXT_RELEASES_AGAIN = "closed: the task releases again and gets an audit of its own"
+# What a dispute check may decide about one contested finding.
+DISPUTE_RESULTS = ("stands", "withdrawn", "unproven", "user decides")
+# Statuses of a numbered finding that no longer hold its release.
+SETTLED_FINDINGS = ("withdrawn", "unproven", "allowed")
+GRAVE_HARMS = ("security", "data loss")
+DISPUTE_HOLD = "the build auditor is checking a disputed finding; deployment held"
+SENT_BACK = "pre-build audit asked for changes. "
+FOLLOW_UPS = "pre-build audit passed with follow-ups that do not hold the release:"
+D0 = "dispute needs findings: 1-16 items, each with number and reason (1-2000 characters), no number twice"
+V0 = ("Not recorded: results needs 1-16 items, each with number, result (stands, withdrawn, unproven or user decides) "
+      "and evidence (1-4000 characters); quote_from takes 1-400, quote 1-500 and question 1-200 characters.")
+V1 = "Not recorded: this chat checks a dispute. Record it with prebuild_audit_dispute_result."
+V2 = "Not recorded: this chat was not started for a dispute. Record it with prebuild_audit_verdict."
+V8 = "The task changed after this dispute started, so its result was not recorded; stop here."
+V9 = "Not recorded: the time for this dispute is over, and the finding stands; stop here."
+V10 = "Not recorded: this dispute already has its result; stop here."
+V12 = ("Not recorded: the quote for finding %d is too short to prove anything. Copy at least one whole line, or choose "
+       "another result.")
+QUOTE_MIN_CHARS = 8  # characters other than spaces and line ends a dispute's quote holds at least
 
 
 class AuditError(ValueError):
@@ -257,6 +278,66 @@ def _automatic(text):
     return _canonical({"choice": None, "text": text, "user_id": None, "automatic": True})
 
 
+def numbers_text(numbers):
+    """finding 3 / findings 3 and 4 / findings 3, 4 and 5"""
+    shown = [str(n) for n in numbers]
+    if len(shown) == 1:
+        return "finding " + shown[0]
+    return "findings " + ", ".join(shown[:-1]) + " and " + shown[-1]
+
+
+def dispute_how(task, local):
+    """How the builder contests a finding."""
+    if local:
+        return 'buildctl.py audit ' + task + ' --dispute N "reason and proof"'
+    return ('build_release action=dispute broker_id=' + task
+            + ' findings=[{"number":N,"reason":"reason and proof"}]')
+
+
+def finish_again(task, local, install=False, live_job=False):
+    """How the builder releases the task again."""
+    if install:
+        return "run the install again"
+    again = ("tools/broker-cycle.py reopen " + task + ", then finish" if local
+             else "build_release action=reopen, then action=finish")
+    # reopen accepts only a release that failed or was cancelled.
+    return ("once this release has ended, " if live_job else "") + again
+
+
+def dispute_claims(findings):
+    """The contested findings of one dispute call, reasons stripped: 1-16 of {number, reason}, no number twice."""
+    if not isinstance(findings, list) or not 1 <= len(findings) <= 16:
+        raise AuditError(D0)
+    claims, seen = [], set()
+    for item in findings:
+        if not isinstance(item, dict) or set(item) != {"number", "reason"}:
+            raise AuditError(D0)
+        number, reason = item["number"], item["reason"]
+        if isinstance(number, bool) or not isinstance(number, int) or number < 1 or number in seen:
+            raise AuditError(D0)
+        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 2000:
+            raise AuditError(D0)
+        seen.add(number)
+        claims.append({"number": number, "reason": reason.strip()})
+    return claims
+
+
+def _barred(text):
+    """Quoted text behind bars, so no line of it can read as a section of the message."""
+    return "- | " + "\n  | ".join(str(text).splitlines() or [""])
+
+
+def _stop(text):
+    """Text without its final full stop, so one can be added."""
+    return str(text or "").strip().rstrip(".")
+
+
+def _finding_question(template, parts):
+    """A finding question: the characters left of FINDING_QUESTION_CHARS are shared equally between the parts."""
+    room = (FINDING_QUESTION_CHARS - len(template.format(*[""] * len(parts)))) // len(parts)
+    return template.format(*[_clip(_stop(part), max(room, 2)) for part in parts])
+
+
 def _send_back_question(count, items):
     """The question of a send-back that reaches the user; items are (number, claim)."""
     shown = items[:5]
@@ -268,6 +349,32 @@ def _send_back_question(count, items):
         lead = "finding %d: " % number
         parts.append(lead + _clip(claim, room - len(lead) - 2).rstrip("."))
     return head + "; ".join(parts) + tail
+
+
+def _hunk_rows(lines, old_lines):
+    """The diff lines without line numbers. A hunk whose old text occurs more than once in the old file also says which
+    occurrence it is ("@@#2"), so the same edit moved to another identical block (repeated JSON entries, match arms) is
+    a different change, while a rebase that only shifts lines keeps the same rows."""
+    out, hunks = [], []
+    for line in lines:
+        if line.startswith("@@"):
+            hunks.append((len(out), int(line.split()[1].lstrip("-").split(",")[0])))
+            out.append("@@")
+        else:
+            out.append(line)
+    for n, (at, start) in enumerate(hunks):
+        end = hunks[n + 1][0] if n + 1 < len(hunks) else len(out)
+        block = [line[1:] for line in out[at + 1:end] if line[:1] in (" ", "-")]
+        if not block:
+            continue  # pure insertion into an empty file: nothing to tell apart
+        size = len(block)
+        first = block[0]  # cheap test before the slice: bind_inputs may run while requests wait
+        found = [i for i in range(len(old_lines) - size + 1) if old_lines[i] == first and old_lines[i:i + size] == block]
+        if len(found) > 1:
+            # unified_diff counts from 1 (0 for an empty side); the occurrence is the one starting at that line
+            index = max(start - 1, 0)
+            out[at] = "@@#%d" % (found.index(index) + 1 if index in found else 0)
+    return out
 
 
 def change_fingerprint(files):
@@ -284,8 +391,9 @@ def change_fingerprint(files):
         except UnicodeDecodeError:
             text = False
         if text:
-            lines = list(difflib.unified_diff(old.split("\n"), new.split("\n"), n=3, lineterm=""))[2:]
-            rows.append([path, kind, *bits, "text", ["@@" if line.startswith("@@") else line for line in lines]])
+            old_lines = old.split("\n")
+            lines = list(difflib.unified_diff(old_lines, new.split("\n"), n=3, lineterm=""))[2:]
+            rows.append([path, kind, *bits, "text", _hunk_rows(lines, old_lines)])
         else:
             rows.append([path, kind, *bits, "binary",
                          *(None if side is None else hashlib.sha256(side[1]).hexdigest() for side in (before, after))])
@@ -658,9 +766,12 @@ class AuditStore:
         row = self._audit(audit_id)
         if row["state"] != "awaiting_user":
             return None
+        if self.db.execute("SELECT 1 FROM cards WHERE audit_id=? AND status='open' AND batch='finding' LIMIT 1",
+                           (audit_id,)).fetchone() is not None:
+            return None  # a question about findings is the user's to answer; no auditor judges again
         latest = self.db.execute(
-            "SELECT stage FROM verdicts WHERE audit_id=? AND verdict='ask' ORDER BY created_at DESC LIMIT 1",
-            (audit_id,),
+            "SELECT stage FROM verdicts WHERE audit_id=? AND verdict='ask' AND stage IN ('pre','post','second') "
+            "ORDER BY created_at DESC LIMIT 1", (audit_id,),
         ).fetchone()
         if latest is None:
             return None
@@ -826,7 +937,7 @@ class AuditStore:
                             (inputs, _now(), audit_id))
         return self.snapshot(audit_id)
 
-    def bind_inputs(self, audit_id, inputs):
+    def bind_inputs(self, audit_id, inputs, local=False):
         """Tie the pre-build audit to the exact inputs a release job carries.
 
         Returns True when the pre-build auditor must run (again) on these inputs: the audit is
@@ -835,9 +946,9 @@ class AuditStore:
         revising, so the final revision is the one audited."""
         row = self._audit(audit_id)
         state, audited = row["state"], row["audited_inputs"]
-        if state == "revising" and inputs and self._revise_key(audit_id, inputs) == row["revise_inputs"]:
-            raise AuditError("No changes since the revise verdict; address its findings first: change the "
-                             "task, or record new evidence with build_work action=evidence, then finish again")
+        if state == "revising" and inputs and self._revise_key(audit_id, inputs) == (
+                row["revise_inputs"] or "").split("#", 1)[0]:
+            raise AuditError(self.unchanged_refusal(audit_id, local))
         if state == "revising":
             rerun = True
         elif state in ("building", "prebuild_passed"):
@@ -862,6 +973,7 @@ class AuditStore:
         if rerun:
             # An auditor still judging the earlier inputs may not decide these: its verdict is refused.
             self.finish_launches(audit_id, "prebuild", "superseded")
+            self.finish_launches(audit_id, "dispute", "superseded")
         return rerun
 
     def auditing(self, audit_id, inputs):
@@ -997,6 +1109,450 @@ class AuditStore:
             state = "prebuild_passed"
         self.db.execute("UPDATE audits SET state=?,updated_at=? WHERE id=?", (state, now, audit_id))
 
+    # ---- Disputes of a send-back ----------------------------------------------------------
+    def send_back(self, audit_id):
+        """The newest pre-build verdict when it is a send-back: its numbered findings with what the builder, the
+        dispute check and the user made of them, and its findings without a number that ask for something."""
+        last = self.db.execute("SELECT id,verdict,findings FROM verdicts WHERE audit_id=? AND stage='pre' "
+                               "ORDER BY created_at DESC,rowid DESC LIMIT 1", (audit_id,)).fetchone()
+        if last is None or last["verdict"] != "revise":
+            return None
+        items = json.loads(last["findings"])
+        findings, numbered = [], set()
+        for row in self.db.execute("SELECT * FROM audit_findings WHERE audit_id=? AND verdict_id=? ORDER BY number",
+                                   (audit_id, last["id"])):
+            item = items[row["position"]]
+            numbered.add(row["position"])
+            findings.append({
+                "number": row["number"], "status": row["status"], "criterion": item["criterion"],
+                "verdict": item["verdict"], "harm": item.get("harm"), "text": item.get("evidence") or "",
+                "change": _wanted(item), "required_change": item.get("required_change") or "", "claim": row["claim"],
+                "contested_at": row["contested_at"], "evidence": row["evidence"], "quote_from": row["quote_from"],
+                "quote": row["quote"]})
+        follow_ups = [item for position, item in enumerate(items)
+                      if position not in numbered and item["verdict"] not in ("met", "out of scope")]
+        return {"verdict_id": last["id"], "findings": findings, "follow_ups": follow_ups}
+
+    def open_launch(self, audit_id, role):
+        """The open (pending or launched) launch of that role, or None."""
+        row = self.db.execute("SELECT * FROM auditor_launches WHERE audit_id=? AND role=? AND kind='launch' AND status "
+                              "IN ('pending','launched') ORDER BY created_at DESC,rowid DESC LIMIT 1",
+                              (audit_id, role)).fetchone()
+        return self._launch_view(row) if row is not None else None
+
+    def dispute_row(self, launch_id):
+        """The dispute verdict this launch gave, or None."""
+        row = self.db.execute("SELECT * FROM verdicts WHERE launch_id=? AND stage='dispute' ORDER BY created_at DESC,"
+                              "rowid DESC LIMIT 1", (launch_id,)).fetchone()
+        if row is None:
+            return None
+        return {"id": row["id"], "verdict": row["verdict"], "timed_out": bool(row["timed_out"]),
+                "findings": json.loads(row["findings"]), "auditor": row["auditor"]}
+
+    def check_dispute(self, audit_id, claims):
+        """Refuse a dispute that may not be made now with what to do instead; else "first" for a dispute check, or
+        "again" when every contested finding already stood, which asks the user."""
+        row = self._audit(audit_id)
+        state = row["state"]
+        card = self.db.execute("SELECT id FROM cards WHERE audit_id=? AND status='open' ORDER BY created_at,rowid "
+                               "LIMIT 1", (audit_id,)).fetchone()
+        if card is not None or state in ("awaiting_user", "prebuild_hold"):
+            raise AuditError("Not disputed: a question about this release waits for the user ("
+                             + (card["id"] if card else "no card yet") + "). The answer decides.")
+        checking = self.open_launch(audit_id, "dispute")
+        if checking is not None:
+            raise AuditError("Not disputed: a dispute of this send-back is still being checked, until "
+                             + time.strftime("%H:%M", time.localtime(checking["deadline_at"]))
+                             + ". Wait for its answer.")
+        if state == "revising" and self.open_launch(audit_id, "prebuild") is not None:
+            raise AuditError("Not disputed: an auditor is judging the changed version now. Wait for its answer.")
+        sent = self.send_back(audit_id)
+        by = {item["number"]: item for item in (sent or {}).get("findings", [])}
+        if state == "revising" and any(item["contested_at"] for item in by.values()):
+            open_number = next((c["number"] for c in claims if by.get(c["number"], {}).get("status") == "open"), None)
+            if open_number is not None:
+                raise AuditError("Not disputed: this send-back was already disputed once. Fix finding "
+                                 + str(open_number) + ", then finish again.")
+        if state != "revising" or sent is None:
+            raise AuditError("Not disputed: nothing is sent back. The build audit is in state " + state + ".")
+        holding = ", ".join(str(n) for n, item in by.items() if item["status"] in BLOCKING_FINDINGS)
+        holding = holding or "none with a number"
+        known = {r[0] for r in self.db.execute("SELECT number FROM audit_findings WHERE audit_id=?", (audit_id,))}
+        for claim in claims:
+            number = claim["number"]
+            if number not in by:
+                raise AuditError(("Not disputed: finding %d is from an earlier send-back." if number in known else
+                                  "Not disputed: this audit has no finding %d.") % number
+                                 + " The findings that hold this release are " + holding + ".")
+            status = by[number]["status"]
+            if status in SETTLED_FINDINGS:
+                raise AuditError("Not disputed: finding %d is already settled (%s)." % (number, status))
+            if status == "fix first":
+                raise AuditError("Not disputed: the user chose Fix it first for finding %d. Fix it, then finish again."
+                                 % number)
+        return "again" if all(by[c["number"]]["status"] in ("stands", "disputed") for c in claims) else "first"
+
+    def open_dispute(self, audit_id, claims, agent_id, message, timeout_seconds, user_id=None):
+        """Contest the findings and queue one dispute check that must answer within timeout_seconds."""
+        row = self._audit(audit_id)
+        now = _now()
+        with self.db:
+            for claim in claims:
+                self.db.execute("UPDATE audit_findings SET status='disputed',claim=?,contested_at=? WHERE audit_id=? "
+                                "AND number=?", (claim["reason"], now, audit_id, claim["number"]))
+            launch_id = self._insert_launch(row, "dispute", "dispute", agent_id, message, "launch", user_id, now,
+                                            now + timeout_seconds)
+            self.db.execute("UPDATE audits SET updated_at=? WHERE id=?", (now, audit_id))
+        return self.launch_view(launch_id)
+
+    def _finding_criterion(self, audit_id, finding):
+        """The criterion a finding's question is filed under: its own, or the audit's first for one under other."""
+        if finding["criterion"] != OTHER_FAULT:
+            return finding["criterion"]
+        return self._version(audit_id)[0]["id"]
+
+    def ask_about_findings(self, audit_id, claims):
+        """Contested again after they stood: each finding becomes the user's question."""
+        row = self._audit(audit_id)
+        by = {item["number"]: item for item in self.send_back(audit_id)["findings"]}
+        now = _now()
+        with self.db:
+            for claim in claims:
+                finding, number = by[claim["number"]], claim["number"]
+                self.db.execute("UPDATE audit_findings SET status='user decides',claim=?,contested_at=? WHERE "
+                                "audit_id=? AND number=?", (claim["reason"], now, audit_id, number))
+                question = _finding_question(
+                    "The build auditor and the builder disagree about finding %d. The finding: {}. The check said it "
+                    "stands: {}. The builder says: {}. What should happen?" % number,
+                    [finding["text"], finding["evidence"] or "it gave no answer", claim["reason"]])
+                self._insert_card(row, self._finding_criterion(audit_id, finding), "pre", question, FINDING_CHOICES,
+                                  "finding", now, [number])
+            self._settle_send_back(audit_id, now)
+        return self.snapshot(audit_id)
+
+    def check_results(self, launch, results):
+        """A dispute check's results, stripped, or the refusal that says what is wrong."""
+        if not isinstance(results, list) or not 1 <= len(results) <= 16:
+            raise AuditError(V0)
+        checked = []
+        for item in results:
+            if not isinstance(item, dict) or not {"number", "result", "evidence"} <= set(item) or not set(item) <= {
+                    "number", "result", "evidence", "quote_from", "quote", "question"}:
+                raise AuditError(V0)
+            number = item["number"]
+            if isinstance(number, bool) or not isinstance(number, int) or item["result"] not in DISPUTE_RESULTS:
+                raise AuditError(V0)
+            clean = {"number": number, "result": item["result"]}
+            for key, most in (("evidence", 4000), ("quote_from", 400), ("quote", 500), ("question", 200)):
+                if key in item:
+                    if not isinstance(item[key], str) or not 1 <= len(item[key].strip()) <= most:
+                        raise AuditError(V0)
+                    clean[key] = item[key].strip()
+            checked.append(clean)
+        sent = self.send_back(launch["audit_id"]) or {"findings": []}
+        disputed = sorted(item["number"] for item in sent["findings"] if item["status"] == "disputed")
+        if sorted(item["number"] for item in checked) != disputed:
+            raise AuditError("Not recorded: give one result for each disputed finding and no other: "
+                             + (", ".join(map(str, disputed)) or "none") + ".")
+        for item in checked:
+            number, result = item["number"], item["result"]
+            needs = ["quote_from", "quote"] if result == "withdrawn" else []
+            if result == "user decides":
+                needs.append("question")
+            for field in needs:
+                if field not in item:
+                    raise AuditError("Not recorded: finding %d needs %s for the result %s." % (number, field, result))
+            if result != "user decides" and "question" in item:
+                raise AuditError("Not recorded: finding %d takes no question for the result %s." % (number, result))
+            if ("quote_from" in item) != ("quote" in item):
+                raise AuditError("Not recorded: finding %d needs %s for the result %s."
+                                 % (number, "quote" if "quote_from" in item else "quote_from", result))
+            if "quote" in item and len(re.sub(r"\s", "", item["quote"])) < QUOTE_MIN_CHARS:
+                raise AuditError(V12 % number)  # a trivial quote is found anywhere and proves nothing
+        return checked
+
+    def record_dispute(self, launch_id, results):
+        """Apply a dispute check's results: each finding gets its status, a question opens for each the user decides,
+        and the send-back settles. The pre-build verdict itself stays as it was."""
+        launch = self.launch_view(launch_id)
+        audit_id = launch["audit_id"]
+        checked = self.check_results(launch, results)
+        row = self._audit(audit_id)
+        by = {item["number"]: item for item in self.send_back(audit_id)["findings"]}
+        now = _now()
+        with self.db:
+            for item in checked:
+                number, finding = item["number"], by[item["number"]]
+                status, question = item["result"], None
+                if status == "unproven" and finding["harm"] in GRAVE_HARMS:
+                    status = "user decides"
+                    question = _finding_question(
+                        "Nobody could prove or rule out finding %d (%s): {}. The builder's answer: {}. What should "
+                        "happen?" % (number, finding["harm"]), [finding["text"], finding["claim"] or ""])
+                elif status == "user decides":
+                    question = _finding_question(
+                        "Finding %d of the build audit depends on you. {} The finding: {}. The builder's answer: {}."
+                        % number, [item["question"], finding["text"], finding["claim"] or ""])
+                self.db.execute("UPDATE audit_findings SET status=?,evidence=?,quote_from=?,quote=?,decided_at=? WHERE "
+                                "audit_id=? AND number=?", (status, item["evidence"], item.get("quote_from"),
+                                                            item.get("quote"), now, audit_id, number))
+                if question:
+                    self._insert_card(row, self._finding_criterion(audit_id, finding), "pre", question,
+                                      FINDING_CHOICES, "finding", now, [number])
+            self.db.execute("UPDATE auditor_launches SET status='finished',finished_at=? WHERE id=?", (now, launch_id))
+            self._settle_send_back(audit_id, now)
+            state = self.db.execute("SELECT state FROM audits WHERE id=?", (audit_id,)).fetchone()[0]
+            verdict = {"prebuild_passed": "pass", "awaiting_user": "ask"}.get(state, "revise")
+            verdict_id = "ver-" + uuid.uuid4().hex[:12]
+            self.db.execute("INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at,"
+                            "launch_id) VALUES(?,?,?,?,?,?,0,?,?)",
+                            (verdict_id, audit_id, "dispute", launch["agent_id"], verdict, _canonical(checked), now,
+                             launch_id))
+        return self.dispute_answer(launch_id)
+
+    def dispute_answer(self, launch_id):
+        """What a recorded dispute decided, in the shape the dispute check's tool returns."""
+        launch = self.launch_view(launch_id)
+        stored = self.dispute_row(launch_id)
+        statuses = {r["number"]: r["status"] for r in self.db.execute(
+            "SELECT number,status FROM audit_findings WHERE audit_id=?", (launch["audit_id"],))}
+        return {"verdict_id": stored["id"], "verdict": stored["verdict"],
+                "state": self._audit(launch["audit_id"])["state"],
+                "findings": [{"number": item["number"], "status": statuses.get(item["number"])}
+                             for item in stored["findings"]]}
+
+    def settle_dispute(self, launch_id, status, reason):
+        """A dispute check gave no answer (status timed_out) or could not run (failed): the contested findings
+        stand. Nothing happens for a check that already answered or was ended."""
+        row = self._row("auditor_launches", "id", launch_id)
+        if row is None or row["status"] in ("finished", "superseded") or self.dispute_row(launch_id) is not None:
+            return None
+        audit_id = row["audit_id"]
+        sent = self.send_back(audit_id) or {"verdict_id": "", "findings": []}
+        numbers = [item["number"] for item in sent["findings"] if item["status"] == "disputed"]
+        started = self.db.execute(
+            "SELECT 1 FROM auditor_launches WHERE audit_id=? AND role='dispute' AND deadline_at IS ? AND "
+            "acknowledged_at IS NOT NULL LIMIT 1", (audit_id, row["deadline_at"])).fetchone()
+        now = _now()
+        with self.db:
+            self.db.execute("UPDATE audit_findings SET status='stands',decided_at=? WHERE audit_id=? AND verdict_id=? "
+                            "AND status='disputed'", (now, audit_id, sent["verdict_id"]))
+            self.db.execute("UPDATE auditor_launches SET status=?,finished_at=? WHERE id=?", (status, now, launch_id))
+            self.db.execute("INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at,"
+                            "launch_id) VALUES(?,?,'dispute',?,'revise',?,1,?,?)",
+                            ("ver-" + uuid.uuid4().hex[:12], audit_id, row["agent_id"] if started else NO_FREE_AUDITOR,
+                             _canonical([{"number": n, "result": "stands", "evidence": reason} for n in numbers]), now,
+                             launch_id))
+            self._settle_send_back(audit_id, now)
+        return {"audit_id": audit_id, "stands": numbers}
+
+    def end_dispute(self, audit_id):
+        """The draft changed while its dispute was checked: the check ends and the contested findings stand."""
+        now = _now()
+        with self.db:
+            self.db.execute("UPDATE auditor_launches SET status='superseded',finished_at=? WHERE audit_id=? AND "
+                            "role='dispute' AND status IN ('pending','launched')", (now, audit_id))
+            self.db.execute("UPDATE audit_findings SET status='stands',decided_at=? WHERE audit_id=? AND "
+                            "status='disputed'", (now, audit_id))
+
+    def _finding_answer(self, audit_id, number):
+        """The choice and text of the user's newest answer about this finding, or (None, "")."""
+        for row in self.db.execute("SELECT findings,outcome FROM cards WHERE audit_id=? AND batch='finding' AND "
+                                   "status='answered' ORDER BY answered_at DESC,rowid DESC", (audit_id,)):
+            outcome = json.loads(row["outcome"]) if row["outcome"] else {}
+            if number in json.loads(row["findings"] or "[]") and not outcome.get("automatic"):
+                return outcome.get("choice"), str(outcome.get("text") or "").strip()
+        return None, ""
+
+    def _finding_lines(self, sent, cut):
+        """The send-back's findings that hold the release and its follow-ups, as lines; cut is None for the usual
+        limits, or the characters each evidence and change keeps."""
+        def evidence(text):
+            return str(text or "")[:600] if cut is None else _clip(text or "", cut)
+
+        def change(item, wanted):
+            return wanted if cut is None else _clip(item.get("required_change") or "", cut)
+
+        holding = [item for item in sent["findings"] if item["status"] in BLOCKING_FINDINGS]
+        if not sent["findings"]:
+            # A send-back from before the findings had numbers: all its findings hold it.
+            lines = ["- [" + str(item.get("criterion")) + "] " + str(item.get("verdict")) + ": "
+                     + evidence(item.get("evidence")) + (" Required change: " + change(item, _wanted(item))
+                                                         if item.get("required_change") else "")
+                     for item in sent["follow_ups"]]
+            return lines, []
+        lines = ["- finding %d [%s] %s: %s Required change: %s" % (
+            item["number"], item["criterion"], item["verdict"], evidence(item["text"]),
+            change(item, item["change"])) for item in holding]
+        follow = ["- [" + str(item.get("criterion")) + "] " + str(item.get("verdict")) + ": "
+                  + evidence(item.get("evidence")) + (" Required change: " + change(item, _wanted(item))
+                                                      if item.get("required_change") else "")
+                  for item in sent["follow_ups"]]
+        return lines, follow
+
+    def builder_text(self, audit_id, *, local=False, install=False, live_job=False, limit=None):
+        """What the builder should do next about this audit's send-back, or "" when it holds nothing.
+
+        limit None keeps the usual cuts; a limit shortens evidence and changes, then drops findings, until it fits.
+        The commands (HOW, AGAIN) and the last line are never cut."""
+        row = self._audit(audit_id)
+        state, task = row["state"], row["task_id"]
+        sent = self.send_back(audit_id)
+        if sent is None:
+            return ""
+        how = dispute_how(task, local)
+        latest = self.db.execute("SELECT stage,timed_out,findings FROM verdicts WHERE audit_id=? AND verdict<>'skipped' "
+                                 "ORDER BY created_at DESC,rowid DESC LIMIT 1", (audit_id,)).fetchone()
+        findings = sent["findings"]
+        settled = [item for item in findings if item["status"] in SETTLED_FINDINGS]
+        holding = [item for item in findings if item["status"] in BLOCKING_FINDINGS]
+        cuts = [None] if limit is None else [600, 200, 80, 30]
+
+        def fits(text):
+            return limit is None or len(text) <= limit
+
+        def again(job=live_job):
+            return finish_again(task, local, install, job)
+
+        def ev(item, cut):
+            text = item["evidence"] or ""
+            return _stop(text if cut is None else _clip(text, cut))
+
+        if state == "prebuild_passed" and settled:
+            text = ("The build audit no longer holds this release (" + "; ".join(
+                "finding %d: %s" % (item["number"], item["status"]) for item in settled) + "). ")
+            return text + ("The release goes on by itself." if live_job
+                           else "Change nothing and finish again: " + again(False) + ".")
+        if state not in ("revising", "awaiting_user"):
+            return ""
+        them = len(holding) > 1
+        if state == "revising" and any(item["status"] == "fix first" for item in findings):
+            first = [item["number"] for item in findings if item["status"] == "fix first"]
+            others = [item["number"] for item in holding if item["number"] not in first]
+            words = " ".join(self._finding_answer(audit_id, n)[1] for n in first[:1]).strip()
+            for cut in cuts:
+                text = ('The user chose "Fix it first" for ' + numbers_text(first) + "."
+                        + (" " + (words if cut is None else _clip(words, cut)) if words else "")
+                        + (" Also still to fix: " + numbers_text(others) + "." if others else "")
+                        + " Fix " + ("them" if them else "it") + ", then finish again: " + again() + ".")
+                if fits(text):
+                    return text
+            return text
+        if state == "revising" and latest is not None and latest["stage"] == "dispute" and latest["timed_out"]:
+            stood = [item["number"] for item in json.loads(latest["findings"])]
+            several = len(stood) > 1
+            return ("The dispute check gave no answer in time, so " + numbers_text(stood)
+                    + (" stand. Fix them" if several else " stands. Fix it") + ", then finish again: " + again()
+                    + ". Contesting " + ("them" if several else "it") + " again asks the user.")
+        if state == "revising" and latest is not None and latest["stage"] == "dispute":
+            contested = [item for item in findings if item["contested_at"]]
+            stands = [item for item in contested if item["status"] == "stands"]
+            untouched = [item["number"] for item in holding if not item["contested_at"]]
+            for cut in cuts:
+                text = "The build audit's dispute check is done."
+                text += "".join(" Finding %d stands: %s." % (item["number"], ev(item, cut)) for item in stands)
+                if untouched:
+                    text += " Not disputed, still to fix: " + numbers_text(untouched) + "."
+                text += " Fix " + ("them" if them else "it") + ", then finish again: " + again() + "."
+                if stands:
+                    text += " Contesting " + ("them" if len(stands) > 1 else "it") + " again asks the user."
+                for item in contested:
+                    if item["status"] == "allowed":
+                        text += "\nFinding %d allowed by the user." % item["number"]
+                    elif item["status"] in ("withdrawn", "unproven"):
+                        text += "\nFinding %d %s: %s" % (item["number"], item["status"], ev(item, cut))
+                if fits(text):
+                    return text
+            return text
+        asking = state == "awaiting_user"
+        if asking:
+            count = self._send_backs(audit_id)
+            tail = ("This change was sent back %d times, so the user is asked what to do. " % count
+                    if count >= SEND_BACKS_BEFORE_USER else "The user is asked what to do about this change. ")
+            tail += "Change nothing until the user answers."
+        else:
+            offer = bool(findings) and not any(item["contested_at"] for item in findings) and self.db.execute(
+                "SELECT 1 FROM cards WHERE audit_id=? AND status='open' LIMIT 1", (audit_id,)).fetchone() is None
+            tail = ("Fix what they name" + (", or dispute a finding you can prove wrong: " + how if offer else "")
+                    + ". Then finish again: " + again() + ".")
+        for cut in cuts:
+            lines, follow = self._finding_lines(sent, cut)
+            body = lines + (["Follow-ups that do not hold the release:"] + follow if follow else [])
+            text = "\n".join([SENT_BACK + "Findings:"] + body + [tail])
+            if fits(text):
+                return text
+        # Still too long: keep the findings that fit and say how to read the rest.
+        lines, follow = self._finding_lines(sent, 30)
+        body = lines + (["Follow-ups that do not hold the release:"] + follow if follow else [])
+        for kept in range(len(body) - 1, -1, -1):
+            more = "- and %d more; run: buildctl.py audit %s" % (len(body) - kept, task)
+            text = "\n".join([SENT_BACK + "Findings:"] + body[:kept] + [more, tail])
+            if len(text) <= limit:
+                return text
+        return text
+
+    def unchanged_refusal(self, audit_id, local=False):
+        """Why a finish that changed nothing since the send-back is refused, and what to do instead."""
+        row = self._audit(audit_id)
+        checking = self.open_launch(audit_id, "dispute")
+        if checking is not None:
+            return ("No changes since the send-back, and its dispute is still being checked, until "
+                    + time.strftime("%H:%M", time.localtime(checking["deadline_at"]))
+                    + ". Wait for its answer, or fix what the findings name and finish again.")
+        sent = self.send_back(audit_id) or {"findings": []}
+        if any(item["contested_at"] for item in sent["findings"]):
+            return "No changes since the send-back. Fix what the findings name, then finish again."
+        return ("No changes since the send-back. Fix what the findings name, or dispute a finding you can prove "
+                "wrong: " + dispute_how(row["task_id"], local) + ". Then finish again.")
+
+    def undelivered_notes(self):
+        """Send-backs, dispute results and the user's answers about findings not yet told to the builder, oldest
+        first."""
+        notes = [{"id": row["id"], "kind": "verdict", "audit_id": row["audit_id"], "stage": row["stage"],
+                  "verdict": row["verdict"], "session_id": row["session_id"], "at": row["created_at"]}
+                 for row in self.db.execute(
+                     "SELECT v.id,v.audit_id,v.stage,v.verdict,v.created_at,a.session_id FROM verdicts v JOIN audits a "
+                     "ON a.id=v.audit_id LEFT JOIN verdict_deliveries d ON d.verdict_id=v.id WHERE d.verdict_id IS NULL "
+                     "AND v.launch_id IS NOT NULL AND ((v.stage='pre' AND v.verdict='revise') OR v.stage='dispute')")]
+        for row in self.db.execute(
+                "SELECT c.id,c.audit_id,c.outcome,c.answered_at,a.session_id FROM cards c JOIN audits a ON a.id=c.audit_id "
+                "WHERE c.batch='finding' AND c.status='answered' AND NOT EXISTS (SELECT 1 FROM operator_notices n WHERE "
+                "n.key='card-note:' || c.id)"):
+            outcome = json.loads(row["outcome"]) if row["outcome"] else {}
+            if outcome.get("user_id") and not outcome.get("automatic"):
+                notes.append({"id": row["id"], "kind": "card", "audit_id": row["audit_id"], "stage": "pre",
+                              "verdict": outcome.get("choice"), "session_id": row["session_id"],
+                              "at": row["answered_at"]})
+        return sorted(notes, key=lambda note: (note["at"], note["id"]))
+
+    def note_delivered(self, note):
+        """Mark one builder note delivered."""
+        if note["kind"] == "card":
+            self.record_operator_notice("card-note:" + note["id"])
+        else:
+            with self.db:
+                self.db.execute("INSERT OR IGNORE INTO verdict_deliveries(verdict_id,delivered_at) VALUES(?,?)",
+                                (note["id"], _now()))
+
+    def add_wait(self, audit_id, seconds):
+        """Count time a release waited for this audit."""
+        with self.db:
+            self.db.execute("UPDATE audits SET wait_seconds=COALESCE(wait_seconds,0)+? WHERE id=?",
+                            (max(0.0, seconds), audit_id))
+
+    def settled_findings(self, audit_id, still_true=None):
+        """Findings of this audit no longer holding it, for an auditor's second look: (number, status, evidence,
+        quote_from, quote, the user's text). still_true(quote_from, quote) drops a withdrawal whose quote is gone."""
+        settled = []
+        for row in self.db.execute("SELECT * FROM audit_findings WHERE audit_id=? AND status IN ('withdrawn','unproven',"
+                                   "'allowed') ORDER BY number", (audit_id,)):
+            if row["status"] == "withdrawn" and still_true is not None and not still_true(row["quote_from"], row["quote"]):
+                continue
+            settled.append({"number": row["number"], "status": row["status"], "evidence": row["evidence"] or "",
+                            "quote_from": row["quote_from"], "quote": row["quote"],
+                            "answer": self._finding_answer(audit_id, row["number"])[1]})
+        return settled
+
     def repeated_verdict(self, launch_id, verdict, findings):
         """The stored result when this launch sends the same verdict and findings again, else None. Writes nothing."""
         row = self.db.execute("SELECT * FROM verdicts WHERE launch_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
@@ -1042,12 +1598,17 @@ class AuditStore:
         return closed
 
     def _revise_key(self, audit_id, inputs):
-        """The inputs digest plus the builder's evidence count, so new evidence after a revise counts as a change."""
-        count = self.db.execute("SELECT COUNT(*) FROM evidence WHERE audit_id=?", (audit_id,)).fetchone()[0]
-        return (inputs or "") + "#" + str(count)
+        """The inputs a send-back judged. Only a changed task counts as a change; evidence does not. Values stored
+        before 12-24 carry an evidence count after #, which comparisons cut off."""
+        return inputs or ""
 
     def revise_findings(self, audit_id):
-        """The latest pre-build revise verdict's unmet findings and required changes, as text for the builder."""
+        """The latest pre-build revise verdict's findings that hold the release, then its follow-ups, as text for the
+        builder; settled findings are left out."""
+        sent = self.send_back(audit_id)
+        if sent is not None and sent["findings"]:
+            lines, follow = self._finding_lines(sent, None)
+            return "\n".join((lines + (["Follow-ups that do not hold the release:"] + follow if follow else []))[:20])
         row = self.db.execute(
             "SELECT findings FROM verdicts WHERE audit_id=? AND stage='pre' AND verdict='revise' "
             "ORDER BY created_at DESC, rowid DESC LIMIT 1", (audit_id,),
@@ -1195,7 +1756,7 @@ class AuditStore:
         ).fetchone()
         if existing:
             return self.launch_view(existing["id"])
-        stage = {"prebuild": "pre", "postbuild": "post", "second": "second"}[role]
+        stage = {"prebuild": "pre", "postbuild": "post", "second": "second", "dispute": "dispute"}[role]
         timeout = AUDITOR_TIMEOUT_SECONDS[row["tier"]] if timeout_seconds is None else timeout_seconds
         now = _now()
         if kind != "launch":
@@ -1299,6 +1860,9 @@ class AuditStore:
                 self.enqueue_launch(row["audit_id"], row["role"], row["agent_id"], row["message"],
                                     user_id=row["user_id"], deadline_at=row["deadline_at"], not_before=start)
                 return self.launch_view(launch_id)
+        if row["role"] == "dispute":
+            self.settle_dispute(launch_id, "failed", "the dispute check could not run (" + _clip(reason, 300) + ")")
+            return self.launch_view(launch_id)
         self.record_timeout(row["audit_id"], row["stage"], row["agent_id"], reason=_clip(reason, 300))
         return self.launch_view(launch_id)
 
@@ -1446,7 +2010,7 @@ class AuditStore:
         for row in rows:
             latest = self.db.execute(
                 "SELECT stage,findings FROM verdicts WHERE audit_id=? AND verdict='ask' "
-                "ORDER BY created_at DESC LIMIT 1",
+                "AND stage IN ('pre','post','second') ORDER BY created_at DESC LIMIT 1",
                 (row["id"],),
             ).fetchone()
             if latest is None:
@@ -1466,6 +2030,11 @@ class AuditStore:
         ).fetchall()
         expired = []
         for row in rows:
+            if row["role"] == "dispute":
+                # A dispute check without an answer in time: the findings stand. Never the timeout policy.
+                result = self.settle_dispute(row["id"], "timed_out", "the dispute check gave no answer in time")
+                expired.append({"id": row["id"], "audit_id": row["audit_id"], "result": result})
+                continue
             try:
                 crashed = self.db.execute(
                     "SELECT 1 FROM auditor_launches WHERE audit_id=? AND role=? AND kind='launch' AND status='failed' "
@@ -1707,6 +2276,9 @@ class AuditStore:
                 "AND status IN ('pending','launched')",
                 (audit_id, {"pre": "prebuild", "post": "postbuild", "second": "second"}[stage]),
             )
+            if stage == "pre":
+                self.db.execute("UPDATE auditor_launches SET status='superseded',finished_at=? WHERE audit_id=? AND "
+                                "role='dispute' AND status IN ('pending','launched')", (now, audit_id))
             if asking:
                 self.db.execute("UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE audit_id=? AND "
                                 "status='open'", (_automatic(TEXT_OFF), now, audit_id))
@@ -1904,7 +2476,7 @@ class AuditStore:
         rows = self.db.execute("SELECT * FROM cards WHERE status='open' ORDER BY created_at,id")
         return [_card_view(row) for row in rows]
 
-    def deploy_gate(self, audit_id):
+    def deploy_gate(self, audit_id, *, local=False, install=False, limit=None):
         """Broker decision before deployment: allow, hold, revise in place or cancel the job."""
         self._audit(audit_id)
         if self.db.execute(
@@ -1935,13 +2507,14 @@ class AuditStore:
                 "decision": "hold", "deploy": False, "cancel_job": False,
                 "reason": "pre-build auditor is reviewing the latest inputs; deployment held",
             }
+        if state == "revising" and self.open_launch(audit_id, "dispute") is not None:
+            return {"decision": "hold", "deploy": False, "cancel_job": False, "reason": DISPUTE_HOLD}
         if state == "revising":
-            findings = self.revise_findings(audit_id)
-            reason = "pre-build audit asked for changes; let the compile finish and reuse it"
-            if findings:
-                reason += (". Findings:\n" + findings + "\nAddress them (change the task, or record evidence "
-                           "with build_work action=evidence), then finish again.")
-            return {"decision": "revise", "deploy": False, "cancel_job": False, "reason": reason}
+            reason = self.builder_text(audit_id, local=local, install=install, limit=limit)
+            # The app shows a job's whole reason only when it starts with these words.
+            if not reason.startswith(SENT_BACK.strip()):
+                reason = SENT_BACK + reason
+            return {"decision": "revise", "deploy": False, "cancel_job": False, "reason": reason.strip()}
         if state in ("awaiting_user", "prebuild_hold"):
             return {
                 "decision": "hold", "deploy": False, "cancel_job": False,
@@ -1990,6 +2563,17 @@ class AuditStore:
     def pass_note(self, audit_id):
         """What the user should know about a passed pre-build audit: nobody judged it, or its follow-ups; else ""."""
         latest = next((v for v in reversed(self.verdicts(audit_id)) if v["stage"] == "pre"), None)
+        if latest is not None and latest["verdict"] == "revise" and self._audit(audit_id)["state"] == "prebuild_passed":
+            sent = self.send_back(audit_id)
+            allowed = [item["number"] for item in sent["findings"] if item["status"] == "allowed"]
+            lines = ["released by the user's decision on " + numbers_text(allowed)] if allowed else []
+            later = ["- [" + str(item.get("criterion")) + "] " + _wanted(item) for item in sent["follow_ups"]
+                     if _unmet(item)] + ["- finding %d [%s] unproven: %s" % (item["number"], item["criterion"],
+                                                                         _clip(item["evidence"] or item["text"], 600))
+                                         for item in sent["findings"] if item["status"] == "unproven"]
+            if later:
+                lines += [FOLLOW_UPS] + later[:20]
+            return "\n".join(lines)
         if latest is None or latest["verdict"] != "pass":
             return ""
         if latest["timed_out"]:
@@ -2244,9 +2828,17 @@ class AuditStore:
         return pending
 
     def verdict_delivered(self, verdict_id):
-        """Mark one post-build or second-auditor verdict delivered to the builder; repeats are no-ops."""
+        """Mark one verdict, or the user's answer about a finding (a card-... id), delivered to the builder; repeats
+        are no-ops."""
+        if isinstance(verdict_id, str) and verdict_id.startswith("card-"):
+            card = self._row("cards", "id", verdict_id)
+            if card is None or card["batch"] != "finding":
+                raise AuditError("unknown post-build verdict")
+            # verdict_deliveries refers to verdicts, so an answer is remembered as a notice.
+            self.record_operator_notice("card-note:" + verdict_id)
+            return {"id": verdict_id, "delivered": True}
         row = self._row("verdicts", "id", verdict_id)
-        if row is None or row["stage"] not in ("post", "second"):
+        if row is None or row["stage"] not in ("pre", "post", "second", "dispute"):
             raise AuditError("unknown post-build verdict")
         with self.db:
             self.db.execute(
@@ -2315,8 +2907,8 @@ class AuditStore:
         """Auditor accuracy counters: passes, user overrides and bugs found after a pass."""
         def count(sql):
             return self.db.execute(sql).fetchone()[0]
-        verdicts = count("SELECT COUNT(*) FROM verdicts")
-        passes = count("SELECT COUNT(*) FROM verdicts WHERE verdict='pass'")
+        verdicts = count("SELECT COUNT(*) FROM verdicts WHERE stage<>'dispute'")
+        passes = count("SELECT COUNT(*) FROM verdicts WHERE verdict='pass' AND stage<>'dispute'")
         overrides = count("SELECT COUNT(*) FROM accuracy WHERE kind='user_override'")
         bugs = count("SELECT COUNT(*) FROM accuracy WHERE kind='bug_after_pass'")
         return {
@@ -2400,6 +2992,7 @@ class AuditStore:
             "intent_versions": self.intent_versions(audit_id), "amendments": self.amendments(audit_id),
             "tier_decisions": self.tier_log(audit_id), "accuracy": self.accuracy(audit_id),
             "second_verdict": self._latest_verdict(audit_id, "second"),
+            "dispute_verdict": self._latest_verdict(audit_id, "dispute"), "late_audit": row["late_audit"],
             "second_auditor_plan": self.second_auditor_plan(audit_id),
             "shadow_controls": self.shadow_controls(audit_id),
             "gaps": self.gaps(audit_id),
@@ -2440,7 +3033,7 @@ class AuditStore:
         evidence = rows("SELECT audit_id,criterion FROM evidence WHERE audit_id IN ({ids})")
         by_audit = {row["id"]: row for row in audits}
         launch_by = {(row["audit_id"], row["agent_id"], row["stage"]): row for row in launches}
-        stage_role = {"pre": "prebuild", "post": "postbuild", "second": "second"}
+        stage_role = {"pre": "prebuild", "post": "postbuild", "second": "second", "dispute": "dispute"}
 
         def counter(keys):
             return {key: 0 for key in keys}
@@ -2468,6 +3061,8 @@ class AuditStore:
                 entry["seconds"].append(max(0.0, verdict["created_at"] - launch["created_at"]))
             findings = json.loads(verdict["findings"] or "[]")
             per_audit[verdict["audit_id"]]["verdicts"].append(verdict["stage"] + ":" + verdict["verdict"])
+            if verdict["stage"] == "dispute":
+                continue  # its items are results about numbered findings, not criteria
             for finding in findings:
                 entry["findings"][finding.get("verdict", "unclear")] = entry["findings"].get(finding.get("verdict", "unclear"), 0) + 1
                 review = finding.get("tests")
@@ -2513,7 +3108,7 @@ class AuditStore:
         for aid in ids:
             # A criterion found not met that ended met: the builder fixed it.
             seen = {}
-            for verdict in (v for v in verdicts if v["audit_id"] == aid):
+            for verdict in (v for v in verdicts if v["audit_id"] == aid and v["stage"] != "dispute"):
                 for finding in json.loads(verdict["findings"] or "[]"):
                     before = seen.get(finding["criterion"])
                     if before in ("not met", "partly") and finding.get("verdict") == "met":
@@ -2579,11 +3174,67 @@ class AuditStore:
             "auditors": auditor_rows,
             "builders": sorted(builders.values(), key=lambda row: -row["audits"]),
             "audits": recent,
+            "pipeline": self._pipeline(audits, verdicts, launches, since, median),
         }
         # The digest names the data, not when it was read: the same records give the same digest.
         result["digest"] = hashlib.sha256(_canonical({k: v for k, v in result.items() if k != "generated_at"}).encode()).hexdigest()
         result["summary"] = self.latest_summary(window_days)
         return result
+
+    def _pipeline(self, audits, verdicts, launches, since, median):
+        """How send-backs, disputes and waiting went for the audits of one window."""
+        ids = [row["id"] for row in audits]
+        marks = ",".join("?" * len(ids)) or "''"
+        found = self.db.execute("SELECT f.verdict_id,f.contested_at,v.stage FROM audit_findings f JOIN verdicts v ON "
+                                "v.id=f.verdict_id WHERE f.audit_id IN (" + marks + ")", ids).fetchall() if ids else []
+        disputes = {"opened": len({row["verdict_id"] for row in found if row["contested_at"] is not None}),
+                    **{result: 0 for result in DISPUTE_RESULTS}, "no answer": 0}
+        for verdict in verdicts:
+            if verdict["stage"] == "dispute":
+                for item in json.loads(verdict["findings"] or "[]"):
+                    key = "no answer" if verdict["timed_out"] else item.get("result")
+                    if key in disputes:
+                        disputes[key] += 1
+
+        def spread(values):
+            values = sorted(values)
+            return {"count": len(values), "median": median(values), "p90": p90(values)}
+
+        waits = [row["wait_seconds"] for row in audits if row["wait_seconds"] is not None]
+        slot = [row["acknowledged_at"] - max(row["created_at"], row["not_before"] or 0) for row in launches
+                if row["role"] in ("prebuild", "dispute") and row["acknowledged_at"] is not None]
+        finish = []
+        for verdict in verdicts:
+            if verdict["stage"] == "pre" and verdict["launch_id"] and not verdict["timed_out"]:
+                launch = next((row for row in launches if row["id"] == verdict["launch_id"]), None)
+                if launch is None:
+                    continue
+                first = min(row["created_at"] for row in launches if row["audit_id"] == launch["audit_id"]
+                            and row["role"] == "prebuild" and row["deadline_at"] == launch["deadline_at"])
+                finish.append(verdict["created_at"] - first)
+        newest_pre = {}
+        for verdict in verdicts:
+            if verdict["stage"] == "pre":
+                newest_pre[verdict["audit_id"]] = verdict
+        released = [row for row in audits if row["job_id"] is not None]
+        late = {key: 0 for key in ("waiting", "running", "passed", "faults", "never")}
+        for row in audits:
+            if row["late_audit"] in late:
+                late[row["late_audit"]] += 1
+        return {
+            "send_backs": len({v["launch_id"] for v in verdicts if v["stage"] == "pre" and v["verdict"] == "revise"
+                               and v["launch_id"]}),
+            "blocking_findings": sum(1 for row in found if row["stage"] == "pre"),
+            "disputes": disputes,
+            "wait_seconds": {**spread(waits), "over_600": sum(1 for value in waits if value > 600)},
+            "slot_wait_seconds": spread(slot),
+            "finish_to_verdict_seconds": spread(finish),
+            "released": len(released),
+            "not_audited": sum(1 for row in released if newest_pre.get(row["id"]) is not None
+                               and newest_pre[row["id"]]["timed_out"]),
+            "pauses": self.db.execute("SELECT COUNT(*) FROM audit_pauses WHERE at>=?", (since,)).fetchone()[0],
+            "late": late,
+        }
 
     def record_summary(self, session_id, agent_id, window_days, metrics_digest):
         """Remember the chat that writes the model summary of one metrics snapshot."""
@@ -2762,7 +3413,7 @@ _AUDITOR_DETAILS = {
 
 def auditor_spec(role, model=None, family=None):
     """Describe the separate auditor agent for a role: identity, prompt and read-only tools."""
-    if role not in AUDITOR_ROLES:
+    if role not in _AUDITOR_DETAILS:  # a dispute check has no agent of its own: it runs on the pre-build auditor
         raise AuditError("unknown auditor role: " + str(role))
     details = _AUDITOR_DETAILS[role]
     return {
@@ -2949,7 +3600,8 @@ def review_guides(changed_paths, docs_root=None):
 
 
 def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note="",
-                    other_requests=(), request_source="finish", later_messages=(), earlier=None, guides=(), decisions=()):
+                    other_requests=(), request_source="finish", later_messages=(), earlier=None, guides=(), decisions=(),
+                    settled=()):
     """The opening message for an auditor session: the role's instructions (none for a role whose agent has a mode),
     intent, change and evidence, then the raw request."""
     spec = auditor_spec(role)
@@ -2992,7 +3644,7 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
                       "but say when the change does more or less than the decision. It never excuses lost data, a security "
                       "hole or a break of the user's request: report those as if it were not here."])
         # Each further line sits behind a bar, so a decision's text can never read as a section of this brief.
-        lines.extend("- | " + "\n  | ".join(text.splitlines()) for text in decisions)
+        lines.extend(_barred(text) for text in decisions)
     others = [m.get("text") if isinstance(m, dict) else m for m in other_requests or []]
     others = [text.strip()[:500] for text in others if isinstance(text, str) and text.strip()][:12]
     if others:
@@ -3009,6 +3661,18 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
             lines.extend(["It asked for:", earlier["findings"]])
         lines.append("Files changed since: " + (", ".join(
             p[3:] if p.startswith("v3/") else p for p in earlier["changed"][:60]) or "none (new evidence only)") + ".")
+    if settled:
+        # Findings of this audit a dispute or the user settled: {number, status, evidence, quote_from, quote, answer}.
+        lines.extend(["", "## Settled earlier"])
+        for item in settled:
+            if item["status"] == "withdrawn":
+                line = "- finding %d withdrawn: %s Settled by %s: %s" % (
+                    item["number"], item["evidence"], item["quote_from"], item["quote"])
+            elif item["status"] == "allowed":
+                line = "- finding %d allowed by the user: %s" % (item["number"], item["answer"] or "Proceed anyway")
+            else:
+                line = "- finding %d unproven, a follow-up: %s" % (item["number"], item["evidence"])
+            lines.append(_clip(line, 600))
     lines.append("")
     lines.append("## Changed paths")
     # Broker archives name files under a virtual v3/ prefix; auditors read checkout paths.
@@ -3054,6 +3718,56 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
         before += "\n\n## Diff summary\n" + shown + (
             "" if shown == note else "\n... trimmed: read the other changed files with prebuild_audit_task_view")
     return before + "\n" + tail + raw
+
+
+def dispute_message(audit, findings, record, decisions, changes):
+    """The message for a dispute check: the contested findings with both sides, the user's requests, the decisions
+    made before the send-back, and the change. Facts only: how to judge is the agent's dispute mode."""
+    def cut(text, limit):
+        text = str(text or "")
+        shown = _cut_bytes(text, limit - 6)
+        return text if len(text.encode()) <= limit else shown + " [cut]"
+
+    lines = ["Audit %s for task %s: %d disputed finding(s)." % (audit["id"], audit["task_id"], len(findings)),
+             "", "## Disputed findings"]
+    share = 36000 // max(1, len(findings))
+    for item in findings:
+        # Never the auditor's confidence: the check judges the evidence, not how sure the first auditor was.
+        lines.append("### Finding %d [%s] %s" % (item["number"], item["criterion"], item.get("harm") or "harm not named"))
+        lines.extend(["Evidence:", _barred(cut(item["text"], share * 2 // 5)),
+                      "Required change:", _barred(cut(item["required_change"], share // 5)),
+                      "The builder's answer:", _barred(cut(item["claim"], share * 2 // 5))])
+    requests = []
+    if record.get("request_source") == "summary":
+        requests.append("The builder recorded no user request. This is its own task summary, not the user's words.")
+    texts = [m.get("text") if isinstance(m, dict) else m for m in record.get("raw_messages") or []]
+    requests.extend(_barred(text.strip()) for text in texts if isinstance(text, str) and text.strip())
+    later = [m.get("text") if isinstance(m, dict) else m for m in record.get("later_messages") or []]
+    later = [text.strip() for text in later if isinstance(text, str) and text.strip()]
+    if later:
+        requests.append("Sent later:")
+        requests.extend(_barred(text) for text in later)
+    lines.extend(["", "## The user's requests", cut("\n".join(requests) or "- (none)", AUDIT_REQUEST_CHARS)])
+    lines.extend(["", "## Decisions made before the send-back",
+                  cut("\n".join(_barred(text) for text in decisions or []) or "- (none)", 6000)])
+    paths = [name[3:] if name.startswith("v3/") else name for name, _old, _new in changes]
+    lines.extend(["", "## Changed paths", cut("\n".join("- " + path for path in paths) or "- (none)", 2000),
+                  "", "## Diff"])
+    before = "\n".join(lines) + "\n"
+    diff = bounded_diff(changes)
+    room = AUDIT_MESSAGE_BYTES - 200 - len(before.encode())
+    shown = _cut_bytes(diff, max(0, room))
+    if shown != diff:
+        shown += "\n... trimmed: read the other changed files with prebuild_audit_task_view"
+    return before + shown
+
+
+def p90(values):
+    """The nearest-rank 90th percentile, rounded to one decimal; None when empty."""
+    values = sorted(values)
+    if not values:
+        return None
+    return round(values[math.ceil(0.9 * len(values)) - 1], 1)
 
 
 def _cut_bytes(text, limit):

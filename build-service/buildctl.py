@@ -749,8 +749,10 @@ def audit_exit(view):
     state = view.get("state")
     if view.get("cards"):
         return 3
-    if view.get("audit") is None or state == "complete":
+    if view.get("audit") is None or state == "complete" or view.get("late_audit"):
         return 0
+    if view.get("finish_again"):
+        return 5  # the audit no longer holds the release: finish again unchanged
     if state == "stopped" or (state == "revising" and not any(
             row.get("status") in ("pending", "launched") for row in view.get("launches") or [])):
         return 1
@@ -779,7 +781,7 @@ def audit_command(args, request=call, pause=time.sleep, clock=time.time):
         return 0
     end = clock() + args.timeout
     try:
-        _audit_record(args, request)
+        sent = _audit_record(args, request)
     except OSError as error:
         if not args.wait:
             raise
@@ -799,13 +801,15 @@ def audit_command(args, request=call, pause=time.sleep, clock=time.time):
         pause(10)
     if view is None:
         return 2
-    print(json.dumps(view, indent=1, sort_keys=True))
+    print(json.dumps({**view, **(sent or {})}, indent=1, sort_keys=True))
     code = audit_exit(view)
     return (2 if code is None else code) if args.wait else 0
 
 
 def _audit_record(args, request):
-    """Send what the audit command was given: requests, evidence, then the user's answer."""
+    """Send what the audit command was given: requests, evidence, a dispute, then the user's answer. Returns the
+    dispute's reply and the next step after an answer about a finding."""
+    sent = {}
     texts = {key: value for key, value in (("requests", args.request), ("decisions", getattr(args, "decision", None))) if value}
     if texts:
         request("v3_build_audit", {"action": "operator_requests", "task_id": args.task_id, **texts})
@@ -816,9 +820,17 @@ def _audit_record(args, request):
     for criterion, text in args.evidence or []:
         for name in read().get("missing_evidence") or [] if criterion == "all" else [criterion]:
             request("v3_build_work", {"action": "evidence", "task_id": args.task_id, "criterion": name, "evidence": text})
+    if getattr(args, "dispute", None):
+        if not all(number.isdigit() for number, _text in args.dispute):
+            raise RuntimeError("--dispute takes the finding's number, then the reason and proof")
+        sent["dispute"] = request("v3_build_audit", {"action": "operator_dispute", "task_id": args.task_id, "findings": [
+            {"number": int(number), "reason": text} for number, text in args.dispute]})
     if args.answer:
-        request("v3_build_audit", {"action": "answer_card", "card_id": args.answer,
-                                   "answer": {"choice": args.choice, "text": args.text}})
+        answered = request("v3_build_audit", {"action": "answer_card", "card_id": args.answer,
+                                              "answer": {"choice": args.choice, "text": args.text}})
+        if isinstance(answered, dict) and answered.get("next"):
+            sent["next"] = answered["next"]
+    return sent
 
 
 def board_or_direct(through_broker, direct):
@@ -1019,6 +1031,9 @@ def main():
                        "like a mistake without it (who decided, what, why, the accepted downside); repeat for more (replaces earlier ones)")
     audit.add_argument("--evidence", nargs=2, action="append", metavar=("CRITERION", "TEXT"),
                        help="after release: what you checked and saw for one criterion; \"all\" records it for each missing one")
+    audit.add_argument("--dispute", nargs=2, action="append", metavar=("NUMBER", "TEXT"),
+                       help="after a send-back: contest finding NUMBER with your reason and proof; repeat it to contest "
+                       "several in one call")
     audit.add_argument("--answer", metavar="CARD", help="send the user's own answer to an open auditor question")
     audit.add_argument("--choice", help="with --answer: one of the question's choices")
     audit.add_argument("--text", default="", help="with --answer: the user's free text")
@@ -1026,8 +1041,9 @@ def main():
                        "closes the question that opened, but never one the auditor asked")
     audit.add_argument("--install-gate", action="store_true", help="for the installer: start the audit of a broker "
                        "task's draft and print whether its install may go live")
-    audit.add_argument("--wait", action="store_true", help="wait for the audit: exit 0 complete, 1 revise or stopped, "
-                       "2 still undecided at the timeout, 3 a question for the user, 4 evidence is missing")
+    audit.add_argument("--wait", action="store_true", help="wait for the audit: exit 0 complete, 1 sent back or stopped, "
+                       "2 still undecided at the timeout, 3 a question for the user, 4 evidence is missing, 5 the audit "
+                       "no longer holds it: finish again unchanged")
     audit.add_argument("--timeout", type=int, default=3600, help="seconds --wait lasts")
     finish = commands.add_parser("finish")
     finish.add_argument("task_id")

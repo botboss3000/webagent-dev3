@@ -145,3 +145,38 @@ class DemoAuditTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DisputeJourneyTests(unittest.TestCase):
+    """R3a: a send-back, the builder's dispute, the check withdraws the finding, the builder finishes again unchanged
+    and the release goes live."""
+
+    def test_send_back_dispute_withdrawn_finish_again_released(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = audit.AuditStore(Path(root) / "audit.db")
+            try:
+                aid = store.create_audit("demo-task", "demo-session", None, ["src/a.rs"], "demo")["id"]
+                store.snapshot_intent(aid, [{"role": "user", "text": "Build the index"}], {})
+                store.freeze_intent(aid, [{"id": "c1", "text": "Build the index"}], "broker", "frozen")
+                store.start_build(aid, "chg1:draft")
+                pre = store.enqueue_launch(aid, "prebuild", "agent-pre", "judge")["id"]
+                store.record_verdict(aid, "pre", "agent-pre", "revise", [{
+                    "criterion": "c1", "verdict": "not met", "evidence": "the index is never built",
+                    "required_change": "build the index", "harm": "broken behaviour", "confidence": "proven"}],
+                    launch_id=pre)
+                store.finish_launches(aid, "prebuild", "finished")
+                self.assertEqual(store.deploy_gate(aid)["decision"], "revise")
+                claims = audit.dispute_claims([{"number": 1, "reason": "src/a.rs line 2 calls build_index()"}])
+                self.assertEqual(store.check_dispute(aid, claims), "first")
+                launch = store.open_dispute(aid, claims, "agent-pre", "message", 900)
+                self.assertEqual(store.deploy_gate(aid)["decision"], "hold")
+                answer = store.record_dispute(launch["id"], [{
+                    "number": 1, "result": "withdrawn", "evidence": "line 2 builds it", "quote_from": "src/a.rs",
+                    "quote": "build_index();"}])
+                self.assertEqual((answer["verdict"], answer["state"]), ("pass", "prebuild_passed"))
+                self.assertFalse(store.bind_inputs(aid, "chg1:draft"))  # finish again, unchanged
+                self.assertTrue(store.deploy_gate(aid)["deploy"])
+                store.mark_deployed(aid, "job-1")
+                self.assertEqual(store.snapshot(aid)["state"], "deployed")
+            finally:
+                store.close()

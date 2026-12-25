@@ -1,6 +1,7 @@
 """Phase 1: deterministic starting tier, audit state machine and card records."""
 import importlib.util
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -693,7 +694,7 @@ class PrebuildTests(unittest.TestCase):
             self.aid, "pre", "prebuild-auditor", "revise",
             [self.finding("not met", "Add a heading")],
         )
-        with self.assertRaisesRegex(audit.AuditError, "No changes since the revise verdict"):
+        with self.assertRaisesRegex(audit.AuditError, "No changes since the send-back"):
             self.store.bind_inputs(self.aid, "digest-a")
         self.assertTrue(self.store.bind_inputs(self.aid, "digest-b"))
 
@@ -1485,6 +1486,32 @@ class SendBackTests(unittest.TestCase):
         self.assertEqual(len({first, *others}), len(others) + 1)
         self.assertTrue(first.startswith("chg1:"))
 
+    def test_the_same_edit_in_another_identical_block_is_a_different_change(self):
+        # Repeated blocks, as in repeated JSON entries or match arms: the edit's text and context are the same in each.
+        block = ["{", '  "name": "x",', '  "on": false,', '  "size": 1,', "}"]
+        rows = ["head"] + block * 6 + ["tail"]  # blocks 2 to 5 have identical surroundings too
+        text = lambda r: "\n".join(r).encode()
+        fp = lambda before, after: audit.change_fingerprint([("v3/a.json", (0o644, text(before)), (0o644, text(after)))])
+        def turned_on(rows, which):
+            out, seen = list(rows), 0
+            for i, line in enumerate(out):
+                if line == '  "on": false,':
+                    seen += 1
+                    if seen == which:
+                        out[i] = '  "on": true,'
+            return out
+        second, third = fp(rows, turned_on(rows, 2)), fp(rows, turned_on(rows, 3))
+        self.assertNotEqual(second, third)
+        # A pure rebase that shifts the lines, but not which block it is, keeps the pass.
+        shifted = ["new %d" % n for n in range(7)] + rows
+        self.assertEqual(second, fp(shifted, turned_on(shifted, 2)))
+        # Lines added above the blocks that hold another identical block move the occurrence: a different change.
+        extra = block + rows
+        self.assertNotEqual(second, fp(extra, turned_on(extra, 2)))
+        # A block that occurs once is unchanged from before: no occurrence is added.
+        once = ["a %d" % n for n in range(20)]
+        self.assertEqual(audit._hunk_rows(["@@ -8,7 +8,7 @@", " a 7"], once), ["@@", " a 7"])
+
     def test_the_third_send_back_asks_the_user_whatever_the_finding(self):
         self.send_back(self.aid, "l1")
         self.send_back(self.aid, "l2", [finding("guide", "not met", "a"), finding("guide", "partly", "b")])
@@ -1593,3 +1620,410 @@ class SendBackTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DisputeTests(unittest.TestCase):
+    """R3a: a builder contests numbered findings of a send-back; a dispute check or the user decides them."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = audit.AuditStore(Path(self.temp.name) / "audit.db")
+        self.aid = self.store.create_audit("task-1", "chat-1", None, ["src/a.rs"], "task")["id"]
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Fix the guide"}], {})
+        self.store.freeze_intent(self.aid, [{"id": "c1", "text": "Fix the guide"}], "broker", "frozen")
+        self.store.start_build(self.aid, "chg1:a")
+        self.pre = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")["id"]
+        self.send_back()
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    @staticmethod
+    def item(harm, evidence, change, confidence="proven", criterion="c1"):
+        return {"criterion": criterion, "verdict": "not met", "evidence": evidence, "required_change": change,
+                "harm": harm, "confidence": confidence}
+
+    def send_back(self, launch=None, items=None):
+        result = self.store.record_verdict(self.aid, "pre", "agent-pre", "revise", items or [
+            self.item("broken behaviour", "the index is never built", "build the index"),
+            self.item("security", "the route skips the owner check", "check the owner"),
+            self.item("broken behaviour", "a slow path maybe", "cache it", confidence="suspected"),
+        ], launch_id=launch or self.pre)
+        self.store.finish_launches(self.aid, "prebuild", "finished")  # the host does it after recording
+        return result
+
+    def status(self, number):
+        return self.store.db.execute("SELECT status FROM audit_findings WHERE audit_id=? AND number=?",
+                                     (self.aid, number)).fetchone()[0]
+
+    def dispute(self, *numbers, timeout=900):
+        claims = audit.dispute_claims([{"number": n, "reason": "proof for %d" % n} for n in numbers])
+        kind = self.store.check_dispute(self.aid, claims)
+        if kind == "again":
+            return self.store.ask_about_findings(self.aid, claims)
+        return self.store.open_dispute(self.aid, claims, "agent-pre", "the dispute message", timeout)
+
+    def results(self, *items):
+        launch = self.store.open_launch(self.aid, "dispute")
+        return self.store.record_dispute(launch["id"], list(items))
+
+    @staticmethod
+    def result(number, result, **extra):
+        return {"number": number, "result": result, "evidence": "checked %d." % number, **extra}
+
+    def state(self):
+        return self.store.snapshot(self.aid)["state"]
+
+    def test_a_dispute_opens_one_check_and_holds_the_release(self):
+        launch = self.dispute(1)
+        self.assertEqual(self.status(1), "disputed")
+        self.assertEqual((launch["role"], launch["stage"], launch["mode"]), ("dispute", "dispute", "dispute"))
+        self.assertEqual(len(self.store.db.execute("SELECT id FROM auditor_launches WHERE role='dispute'").fetchall()), 1)
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual((gate["decision"], gate["reason"]), ("hold", audit.DISPUTE_HOLD))
+        self.assertEqual(self.state(), "revising")
+
+    def test_each_refusal_names_what_to_do(self):
+        with self.subTest("D0"):
+            for bad in ([], [{"number": 1}], [{"number": True, "reason": "x"}], [{"number": 1, "reason": " "}],
+                        [{"number": 1, "reason": "a"}, {"number": 1, "reason": "b"}], [{"number": 0, "reason": "x"}],
+                        [{"number": 1, "reason": "x" * 2001}], [{"number": n, "reason": "x"} for n in range(1, 18)]):
+                with self.assertRaisesRegex(audit.AuditError, "^" + re.escape(audit.D0) + "$"):
+                    audit.dispute_claims(bad)
+        with self.subTest("D8"):
+            with self.assertRaisesRegex(audit.AuditError, "^Not disputed: this audit has no finding 9. The findings "
+                                        "that hold this release are 1, 2.$"):
+                self.dispute(9)
+        with self.subTest("D4"):
+            launch = self.dispute(1)
+            hhmm = time.strftime("%H:%M", time.localtime(launch["deadline_at"]))
+            with self.assertRaisesRegex(audit.AuditError, "^Not disputed: a dispute of this send-back is still being "
+                                        "checked, until " + hhmm + ". Wait for its answer.$"):
+                self.dispute(2)
+        self.results(self.result(1, "stands"))
+        with self.subTest("D6"):
+            with self.assertRaisesRegex(audit.AuditError, "^Not disputed: this send-back was already disputed once. "
+                                        "Fix finding 2, then finish again.$"):
+                self.dispute(2)
+        with self.subTest("D5"):
+            self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge again")
+            with self.assertRaisesRegex(audit.AuditError, "^Not disputed: an auditor is judging the changed version "
+                                        "now. Wait for its answer.$"):
+                self.dispute(1)
+            self.store.finish_launches(self.aid, "prebuild", "superseded")
+        with self.subTest("D9"):
+            second = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")["id"]
+            self.store.finish_launches(self.aid, "prebuild", "finished")
+            self.send_back(second, [self.item("data loss", "rows are dropped", "keep the rows")])
+            with self.assertRaisesRegex(audit.AuditError, "^Not disputed: finding 1 is from an earlier send-back. The "
+                                        "findings that hold this release are 3.$"):
+                self.dispute(1)
+        with self.subTest("D11"):
+            self.store.db.execute("UPDATE audit_findings SET status='fix first' WHERE number=3")
+            with self.assertRaisesRegex(audit.AuditError, "^Not disputed: the user chose Fix it first for finding 3. "
+                                        "Fix it, then finish again.$"):
+                self.dispute(3)
+        with self.subTest("D10"):
+            self.store.db.execute("UPDATE audit_findings SET status='withdrawn' WHERE number=3")
+            with self.assertRaisesRegex(audit.AuditError, "^Not disputed: finding 3 is already settled \\(withdrawn\\).$"):
+                self.dispute(3)
+        with self.subTest("D7"):
+            self.store.db.execute("UPDATE audits SET state='building' WHERE id=?", (self.aid,))
+            with self.assertRaisesRegex(audit.AuditError, "^Not disputed: nothing is sent back. The build audit is in "
+                                        "state building.$"):
+                self.dispute(3)
+        with self.subTest("D3"):
+            self.store.db.execute("UPDATE audits SET state='awaiting_user' WHERE id=?", (self.aid,))
+            with self.assertRaisesRegex(audit.AuditError, "^Not disputed: a question about this release waits for the "
+                                        "user \\(no card yet\\). The answer decides.$"):
+                self.dispute(3)
+            card = self.store.open_card(self.aid, "c1", "pre", "Which?", ["A", "B"])
+            with self.assertRaisesRegex(audit.AuditError, "\\(" + card["id"] + "\\)"):
+                self.dispute(3)
+
+    def test_a_mixed_call_names_the_finding_never_contested(self):
+        self.dispute(1)
+        self.results(self.result(1, "stands"))
+        with self.assertRaisesRegex(audit.AuditError, "Fix finding 2, then"):
+            self.dispute(1, 2)
+        self.store.db.execute("UPDATE audit_findings SET status='withdrawn' WHERE number=2")
+        with self.assertRaisesRegex(audit.AuditError, "already settled \\(withdrawn\\)"):
+            self.dispute(2)
+
+    def test_all_withdrawn_passes_without_changing_the_verdict(self):
+        self.dispute(1, 2)
+        answer = self.results(self.result(1, "withdrawn", quote_from="src/a.rs", quote="build_index()"),
+                              self.result(2, "withdrawn", quote_from="request", quote="Fix the guide"))
+        self.assertEqual((answer["verdict"], answer["state"]), ("pass", "prebuild_passed"))
+        snap = self.store.snapshot(self.aid)
+        self.assertEqual((snap["prebuild_verdict"], snap["dispute_verdict"]), ("revise", "pass"))
+        self.assertTrue(self.store.deploy_gate(self.aid)["deploy"])
+        self.assertEqual(self.store.builder_text(self.aid), "The build audit no longer holds this release (finding 1: "
+                         "withdrawn; finding 2: withdrawn). Change nothing and finish again: build_release "
+                         "action=reopen, then action=finish.")
+
+    def test_an_undisputed_finding_still_holds(self):
+        self.dispute(1)
+        self.results(self.result(1, "withdrawn", quote_from="request", quote="Fix the guide"))
+        self.assertEqual(self.state(), "revising")
+        text = self.store.builder_text(self.aid, local=True)
+        self.assertEqual(text, "The build audit's dispute check is done. Not disputed, still to fix: finding 2. Fix it, "
+                         "then finish again: tools/broker-cycle.py reopen task-1, then finish.\n"
+                         "Finding 1 withdrawn: checked 1")
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "revise")
+        self.assertTrue(self.store.deploy_gate(self.aid)["reason"].startswith("pre-build audit asked for changes. "))
+
+    def test_unproven_security_asks_the_user(self):
+        self.dispute(2)
+        self.results(self.result(2, "unproven"))
+        self.assertEqual((self.status(2), self.state()), ("user decides", "awaiting_user"))
+        card = self.store.cards(self.aid, "open")[0]
+        self.assertTrue(card["question"].startswith("Nobody could prove or rule out finding 2 (security): "))
+        self.assertEqual(card["findings"], [2])
+        other = DisputeTests("test_unproven_security_asks_the_user")
+        other.setUp()
+        try:
+            other.dispute(1)
+            other.results(other.result(1, "unproven"))
+            self.assertEqual(other.status(1), "unproven")
+            self.assertEqual(other.store.cards(other.aid, "open"), [])
+        finally:
+            other.tearDown()
+
+    def test_user_decides_opens_one_card_per_finding(self):
+        self.dispute(1, 2)
+        self.results(self.result(1, "user decides", question="Is the index wanted? " + "x" * 170),
+                     self.result(2, "user decides", question="Is the owner check wanted?"))
+        # Opened in one step, they share a time: order them by finding.
+        cards = sorted(self.store.cards(self.aid, "open"), key=lambda card: card["findings"])
+        self.assertEqual([c["findings"] for c in cards], [[1], [2]])
+        for card in cards:
+            self.assertLessEqual(len(card["question"]), audit.FINDING_QUESTION_CHARS)
+            self.assertEqual(card["choices"], audit.FINDING_CHOICES)
+            self.assertEqual((card["batch"], card["stage"]), ("finding", "pre"))
+        self.assertTrue(cards[1]["question"].startswith("Finding 2 of the build audit depends on you. Is the owner "
+                                                        "check wanted? The finding: the route skips the owner check."))
+
+    def test_no_answer_means_the_finding_stands(self):
+        launch = self.dispute(1)
+        self.store.sweep_timeouts(now=launch["deadline_at"] + 1)
+        self.assertEqual((self.status(1), self.state()), ("stands", "revising"))
+        row = self.store.dispute_row(launch["id"])
+        self.assertEqual((row["verdict"], row["timed_out"], row["auditor"]), ("revise", True, audit.NO_FREE_AUDITOR))
+        self.assertEqual(self.store.builder_text(self.aid), "The dispute check gave no answer in time, so finding 1 "
+                         "stands. Fix it, then finish again: build_release action=reopen, then action=finish. "
+                         "Contesting it again asks the user.")
+        self.store.db.execute("UPDATE audits SET tier='high' WHERE id=?", (self.aid,))
+        self.store.db.execute("UPDATE audit_findings SET status='open',contested_at=NULL WHERE number=2")
+        second = self.store.open_dispute(self.aid, [{"number": 2, "reason": "proof"}], "agent-pre", "m", 900)
+        self.store.sweep_timeouts(now=second["deadline_at"] + 1)
+        self.assertEqual(self.store.cards(self.aid, "open"), [])
+        self.assertEqual(self.status(2), "stands")
+
+    def test_a_failed_check_retries_on_the_same_clock_then_stands(self):
+        first = self.dispute(1)
+        timeouts = []
+        self.store.record_timeout = lambda *a, **k: timeouts.append(a)
+        for attempt in range(audit.AUDITOR_RETRIES + 1):
+            launch = self.store.open_launch(self.aid, "dispute")
+            self.assertEqual(launch["deadline_at"], first["deadline_at"])
+            self.store.db.execute("UPDATE auditor_launches SET status='launched',acknowledged_at=1,not_before=NULL "
+                                  "WHERE id=?", (launch["id"],))
+            self.store.fail_launch(launch["id"], "the chat crashed")
+        self.assertIsNone(self.store.open_launch(self.aid, "dispute"))
+        self.assertEqual((self.status(1), self.state()), ("stands", "revising"))
+        self.assertEqual(timeouts, [])
+        row = self.store.db.execute("SELECT findings,auditor FROM verdicts WHERE stage='dispute'").fetchone()
+        self.assertIn("the dispute check could not run (the chat crashed)", row["findings"])
+        self.assertEqual(row["auditor"], "agent-pre")
+
+    def test_contesting_a_standing_finding_asks_the_user(self):
+        self.dispute(1)
+        self.results(self.result(1, "stands"))
+        self.dispute(1)
+        self.assertIsNone(self.store.open_launch(self.aid, "dispute"))
+        card = self.store.cards(self.aid, "open")[0]
+        self.assertTrue(card["question"].startswith("The build auditor and the builder disagree about finding 1. "))
+        self.assertIn("The check said it stands: checked 1.", card["question"])
+        self.assertEqual((self.status(1), self.state()), ("user decides", "awaiting_user"))
+
+    def answer(self, choice, text=""):
+        card = self.store.cards(self.aid, "open")[0]
+        return self.store.answer_card(card["id"], {"choice": choice, "text": text}, "user-1")
+
+    def asked_about(self, *numbers):
+        self.dispute(*numbers)
+        self.results(*[self.result(n, "user decides", question="Wanted?") for n in numbers])
+
+    def test_the_card_answers_after_a_dispute(self):
+        self.store.db.execute("UPDATE audit_findings SET status='withdrawn' WHERE number=2")
+        self.asked_about(1)
+        self.answer("Proceed anyway")
+        self.assertEqual((self.status(1), self.state()), ("allowed", "prebuild_passed"))
+        self.assertIn("(finding 1: allowed; finding 2: withdrawn)", self.store.builder_text(self.aid))
+        self.store.db.execute("UPDATE audit_findings SET status='user decides' WHERE number=1")
+        self.store._insert_card(self.store._audit(self.aid), "c1", "pre", "Q", audit.FINDING_CHOICES, "finding",
+                                time.time(), [1])
+        self.answer("Fix it first", "Please add the index.")
+        self.assertEqual(self.state(), "revising")
+        self.assertEqual(self.store.builder_text(self.aid), 'The user chose "Fix it first" for finding 1. Please add '
+                         'the index. Fix it, then finish again: build_release action=reopen, then action=finish.')
+        self.store.db.execute("UPDATE audit_findings SET status='user decides' WHERE number=1")
+        self.store._insert_card(self.store._audit(self.aid), "c1", "pre", "Q", audit.FINDING_CHOICES, "finding",
+                                time.time(), [1])
+        self.answer("Stop this change")
+        self.assertEqual(self.state(), "stopped")
+
+    def test_proceed_on_one_finding_never_releases_the_others(self):
+        self.asked_about(1, 2)
+        self.answer("Proceed anyway")
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "hold")
+        self.answer("Fix it first")
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "revise")
+        other = DisputeTests("test_proceed_on_one_finding_never_releases_the_others")
+        other.setUp()
+        try:
+            other.asked_about(1)
+            other.answer("Proceed anyway")
+            self.assertEqual((other.state(), other.store.deploy_gate(other.aid)["decision"]), ("revising", "revise"))
+            self.assertIn("Not disputed, still to fix: finding 2.", other.store.builder_text(other.aid))
+        finally:
+            other.tearDown()
+
+    def test_a_changed_finish_ends_the_dispute(self):
+        launch = self.dispute(1)
+        self.assertTrue(self.store.bind_inputs(self.aid, "chg1:b"))
+        self.assertEqual(self.store.launch_view(launch["id"])["status"], "superseded")
+
+    def test_an_unchanged_finish_names_the_dispute(self):
+        with self.assertRaisesRegex(audit.AuditError, "^No changes since the send-back. Fix what the findings name, or "
+                                    "dispute a finding you can prove wrong: buildctl.py audit task-1 --dispute N "
+                                    "\"reason and proof\". Then finish again.$"):
+            self.store.bind_inputs(self.aid, "chg1:a", local=True)
+        launch = self.dispute(1)
+        hhmm = time.strftime("%H:%M", time.localtime(launch["deadline_at"]))
+        with self.assertRaisesRegex(audit.AuditError, "^No changes since the send-back, and its dispute is still being "
+                                    "checked, until " + hhmm + ". Wait for its answer, or fix what the findings name "
+                                    "and finish again.$"):
+            self.store.bind_inputs(self.aid, "chg1:a")
+        self.results(self.result(1, "stands"))
+        with self.assertRaisesRegex(audit.AuditError, "^No changes since the send-back. Fix what the findings name, "
+                                    "then finish again.$"):
+            self.store.bind_inputs(self.aid, "chg1:a")
+
+    def test_evidence_does_not_buy_another_audit(self):
+        self.store.submit_evidence(self.aid, "c1", "check job 1 passed", ["python_test"])
+        with self.assertRaisesRegex(audit.AuditError, "^No changes since the send-back"):
+            self.store.bind_inputs(self.aid, "chg1:a")
+
+    def test_a_won_dispute_finishes_unchanged(self):
+        self.dispute(1, 2)
+        self.results(self.result(1, "withdrawn", quote_from="request", quote="Fix the guide"),
+                     self.result(2, "withdrawn", quote_from="request", quote="Fix the guide"))
+        self.assertFalse(self.store.bind_inputs(self.aid, "chg1:a"))
+        self.assertEqual(self.state(), "prebuild_passed")
+
+    def test_dispute_rows_never_open_ask_cards(self):
+        launch = self.dispute(1)
+        self.store.db.execute("INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at,"
+                              "launch_id) VALUES('ver-x',?,'dispute','a','ask','[]',0,?,?)",
+                              (self.aid, time.time() + 5, launch["id"]))
+        self.store.db.execute("UPDATE audits SET state='awaiting_user' WHERE id=?", (self.aid,))
+        self.store.finish_launches(self.aid, "dispute", "finished")
+        self.store.finish_launches(self.aid, "prebuild", "finished")
+        self.store._recover_asks()
+        self.assertIsNone(self.store._ask_role(self.aid))
+
+    def test_the_release_note_names_the_users_decision(self):
+        self.store.db.execute("UPDATE audit_findings SET status='withdrawn' WHERE number=2")
+        self.asked_about(1)
+        self.answer("Proceed anyway")
+        note = self.store.pass_note(self.aid)
+        self.assertTrue(note.startswith("released by the user's decision on finding 1\n" + audit.FOLLOW_UPS + "\n"))
+        self.assertIn("- [c1] cache it", note)
+
+    def test_texts_fit_their_limit_and_keep_the_commands(self):
+        second = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")["id"]
+        self.store.finish_launches(self.aid, "prebuild", "finished")
+        self.send_back(second, [self.item("broken behaviour", "e" * 3000, "c" * 1200) for _ in range(16)])
+        for local in (False, True):
+            text = self.store.builder_text(self.aid, local=local, limit=1000)
+            self.assertLessEqual(len(text), 1000)
+            self.assertIn(audit.dispute_how("task-1", local), text)
+            self.assertTrue(text.endswith("Then finish again: " + audit.finish_again("task-1", local) + "."))
+            self.assertIn("more; run: buildctl.py audit task-1", text)
+
+    def test_metrics_count_disputes(self):
+        self.dispute(1)
+        self.results(self.result(1, "withdrawn", quote_from="request", quote="Fix the guide"))
+        launch = self.store.open_dispute(self.aid, [{"number": 2, "reason": "proof"}], "agent-pre", "m", 900)
+        self.store.sweep_timeouts(now=launch["deadline_at"] + 1)
+        post = self.store.create_audit("task-2", "chat-2", None, ["src/b.rs"], "b")["id"]
+        self.store.snapshot_intent(post, [{"role": "user", "text": "b"}], {})
+        self.store.freeze_intent(post, [{"id": "c1", "text": "b"}], "broker", "frozen")
+        self.store.db.execute("INSERT INTO audit_findings(audit_id,number,verdict_id,position,status) VALUES(?,1,"
+                              "'ver-post','0','open')", (post,))
+        self.store.db.execute("INSERT INTO verdicts(id,audit_id,stage,auditor,verdict,findings,timed_out,created_at) "
+                              "VALUES('ver-post',?,'post','a','revise','[]',0,?)", (post, time.time()))
+        self.store.add_wait(self.aid, 700)
+        first = self.store.metrics(30)
+        pipeline = first["pipeline"]
+        self.assertEqual(pipeline["send_backs"], 1)
+        self.assertEqual(pipeline["blocking_findings"], 2)
+        self.assertEqual(pipeline["disputes"], {"opened": 1, "stands": 0, "withdrawn": 1, "unproven": 0,
+                                                "user decides": 0, "no answer": 1})
+        self.assertEqual(pipeline["wait_seconds"], {"count": 1, "median": 700.0, "p90": 700.0, "over_600": 1})
+        self.assertEqual(set(pipeline), {"send_backs", "blocking_findings", "disputes", "wait_seconds",
+                                         "slot_wait_seconds", "finish_to_verdict_seconds", "released", "not_audited",
+                                         "pauses", "late"})
+        self.assertEqual(self.store.metrics(30, now=first["generated_at"] + 1)["digest"], first["digest"])
+        self.assertEqual(audit.p90([5, 1, 3, 2, 4, 6, 7, 8, 9, 10]), 9)
+
+    def test_switching_audits_off_ends_a_dispute(self):
+        launch = self.dispute(1)
+        self.store.skip_stage(self.aid, "pre")
+        self.assertEqual(self.state(), "prebuild_passed")
+        self.assertEqual(self.store.launch_view(launch["id"])["status"], "superseded")
+
+    def test_only_an_other_finding_was_disputed(self):
+        for result, state in (("withdrawn", "prebuild_passed"), ("user decides", "awaiting_user")):
+            other = DisputeTests("test_only_an_other_finding_was_disputed")
+            other.setUp()
+            try:
+                second = other.store.enqueue_launch(other.aid, "prebuild", "agent-pre", "judge")["id"]
+                other.store.finish_launches(other.aid, "prebuild", "finished")
+                other.send_back(second, [other.item("broken behaviour", "a wrong name", "rename", criterion="other"),
+                                         finding("c1")])
+                other.dispute(3)
+                extra = {"quote_from": "request", "quote": "Fix the guide"} if result == "withdrawn" else {"question": "Rename?"}
+                other.results(other.result(3, result, **extra))
+                self.assertEqual(other.state(), state)
+                if result == "user decides":
+                    card = other.store.cards(other.aid, "open")[0]
+                    self.assertEqual((card["stage"], card["criterion"]), ("pre", "c1"))
+            finally:
+                other.tearDown()
+
+    def test_a_send_back_that_waits_for_the_user_says_so(self):
+        for n in range(2):
+            launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")["id"]
+            self.store.finish_launches(self.aid, "prebuild", "finished")
+            self.send_back(launch, [self.item("broken behaviour", "still broken %d" % n, "fix it")])
+        self.assertEqual(self.state(), "awaiting_user")
+        self.assertEqual(self.store.builder_text(self.aid), "pre-build audit asked for changes. Findings:\n"
+                         "- finding 4 [c1] not met: still broken 1 Required change: fix it (broken behaviour, proven)\n"
+                         "This change was sent back 3 times, so the user is asked what to do. Change nothing until "
+                         "the user answers.")
+
+    def test_a_text_sent_while_the_release_runs_says_when_to_reopen(self):
+        self.assertIn("Then finish again: once this release has ended, build_release action=reopen",
+                      self.store.builder_text(self.aid, live_job=True))
+        self.assertIn("Then finish again: build_release action=reopen",
+                      self.store.builder_text(self.aid, live_job=False))
+        self.assertIn("Then finish again: run the install again.",
+                      self.store.builder_text(self.aid, install=True, live_job=True))
+        self.dispute(1)
+        self.results(self.result(1, "stands"))
+        self.assertIn("finish again: once this release has ended, tools/broker-cycle.py reopen task-1",
+                      self.store.builder_text(self.aid, local=True, live_job=True))

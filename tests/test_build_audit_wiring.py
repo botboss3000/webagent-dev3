@@ -1,6 +1,7 @@
 """Phase 8.2 wiring: auditor launch queue, intent criteria, assignment setting and broker audit actions."""
 import importlib.util
 import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -444,6 +445,36 @@ class FakeBroker:
     def _audit_skip_unassigned(self, audit_id):
         return host.Broker._audit_skip_unassigned(self, audit_id)
 
+    def _audit_gate(self, *args, **kwargs):
+        return host.Broker._audit_gate(self, *args, **kwargs)
+
+    def _audit_operator_item(self, audit_id):
+        return host.Broker._audit_operator_item(self, audit_id)
+
+    def _audit_builder_notes(self, owners):
+        return host.Broker._audit_builder_notes(self, owners)
+
+    def _audit_builder_text(self, *args):
+        return host.Broker._audit_builder_text(self, *args)
+
+    def _audit_live_job(self, audit_id):
+        return host.Broker._audit_live_job(self, audit_id)
+
+    def _audit_finish_again(self, audit_id):
+        return host.Broker._audit_finish_again(self, audit_id)
+
+    def _audit_hold_clock(self, job, gate):
+        return host.Broker._audit_hold_clock(self, job, gate)
+
+    def _audit_quote_found(self, *args):
+        return host.Broker._audit_quote_found(self, *args)
+
+    def _audit_quote_in_file(self, *args):
+        return host.Broker._audit_quote_in_file(self, *args)
+
+    def _audit_note_operator(self, *args):
+        return host.Broker._audit_note_operator(self, *args)
+
     def administrator(self, trusted):
         return bool(trusted.get("administrator"))
 
@@ -766,7 +797,11 @@ class DeployHoldTests(unittest.TestCase):
         self.assertTrue(host.Broker._audit_deploy_allowed(self.broker, job))
         self.assertEqual(self.slept, 2)
         self.assertEqual(job["audit_gate"]["decision"], "allow")
-        self.assertIn("Waiting for the build audit", self.broker.saved[0]["progress_note"])
+        self.assertIn("Waiting for the build audit", next(
+            saved["progress_note"] for saved in self.broker.saved if "progress_note" in saved))
+        # The time it waited only for its auditor is counted on the audit.
+        self.assertGreaterEqual(self.store._audit(self.aid)["wait_seconds"], 0)
+        self.assertNotIn("audit_hold_since", job)
 
     def test_revising_with_the_same_inputs_launches_no_auditor(self):
         self.store.bind_inputs(self.aid, "digest-a")
@@ -777,11 +812,12 @@ class DeployHoldTests(unittest.TestCase):
         )
         launches = self.store.db.execute("SELECT COUNT(*) FROM auditor_launches").fetchone()[0]
         job = {"audit_id": self.aid, "user_id": "builder", "inputs_sha256": "digest-a", "changed_paths": []}
-        with self.assertRaisesRegex(audit.AuditError, "No changes since the revise verdict"):
+        with self.assertRaisesRegex(audit.AuditError, "No changes since the send-back"):
             host.Broker._audit_start_job(self.broker, job)
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM auditor_launches").fetchone()[0], launches)
 
-    def test_evidence_after_a_revise_counts_as_a_change(self):
+    def test_evidence_after_a_revise_is_not_a_change(self):
+        # Only a changed task buys another audit (R3a); evidence is shown to the next one.
         self.store.bind_inputs(self.aid, "digest-a")
         self.store.record_verdict(
             self.aid, "pre", "prebuild-auditor", "revise",
@@ -789,7 +825,10 @@ class DeployHoldTests(unittest.TestCase):
               "user_input_needed": False}],
         )
         self.store.submit_evidence(self.aid, "guide", "check job 1234 passed test_guide", ["python_test"])
-        self.assertTrue(self.store.bind_inputs(self.aid, "digest-a"))
+        with self.assertRaisesRegex(audit.AuditError, "No changes since the send-back. Fix what the findings name, "
+                                    "or dispute a finding you can prove wrong"):
+            self.store.bind_inputs(self.aid, "digest-a")
+        self.assertTrue(self.store.bind_inputs(self.aid, "digest-b"))
         snap = self.store.snapshot(self.aid)
         message = audit.auditor_message("prebuild", snap, ["Fix the guide"], snap["criteria"],
                                         evidence=snap["evidence"])
@@ -923,7 +962,7 @@ class DeployHoldTests(unittest.TestCase):
         self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "revise", finding)
         self.assertTrue(self.store.bind_inputs(self.aid, "digest-b"))
         self.store.record_verdict(self.aid, "pre", "prebuild-auditor", "revise", finding)
-        with self.assertRaisesRegex(audit.AuditError, "No changes since the revise verdict"):
+        with self.assertRaisesRegex(audit.AuditError, "No changes since the send-back"):
             self.store.bind_inputs(self.aid, "digest-b")
         self.assertTrue(self.store.bind_inputs(self.aid, "digest-a"))
 
@@ -961,8 +1000,8 @@ class DeployHoldTests(unittest.TestCase):
         self.store.record_verdict(self.aid, "pre", "auditor", "pass", [finding("guide")])
         job, read, reads = {"audit_id": self.aid, "status": "running"}, self.store.deploy_gate, []
 
-        def gate(audit_id):
-            answer = read(audit_id)
+        def gate(audit_id, **kwargs):
+            answer = read(audit_id, **kwargs)
             reads.append(answer["decision"])
             if len(reads) == 1:  # the auditor's correction lands right after the gate read its pass
                 self.store.record_verdict(self.aid, "pre", "auditor", "revise",
@@ -1279,6 +1318,16 @@ class DeployHoldTests(unittest.TestCase):
         self.store.sweep_timeouts()
         self.assertEqual(self.no_free(waiting), [True] * len(waiting))
         self.assertIsNone(self.store.check_pause(0))
+
+    def test_held_then_handed_out_well_before_the_deadline_counts(self):
+        self.real_skip()
+        aid = self.make("early-offer", "crates/a.rs")
+        self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        row = self.store.db.execute("SELECT id,deadline_at FROM auditor_launches WHERE audit_id=?", (aid,)).fetchone()
+        self.store.mark_handout([], [row[0]], now=row[1] - 800)
+        self.store.mark_handout([row[0]], [], now=row[1] - 600)  # a place came free with time left; never acknowledged
+        self.store.sweep_timeouts(now=row[1] + 1)
+        self.assertEqual(self.no_free([aid]), [False])
 
     def test_first_offered_just_before_the_deadline_after_being_held_is_no_free_auditor(self):
         self.real_skip()
@@ -2488,3 +2537,514 @@ class ReportOpenerShutdownTests(unittest.TestCase):
             host.Broker._join_report_openers(broker)
         self.assertLess(time.monotonic() - started, 1.8)
         hang.set()
+
+
+class DisputeHostTests(unittest.TestCase):
+    """R3a on the broker: who may contest, the draft read outside the lock, a check's result, notes and waiting."""
+    KEY = "a" * 64
+    OWNER = {"user_id": "builder", "session_id": "ws", "lease_until": time.time() + 100, "access_fingerprint": "f" * 64}
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.store = audit.AuditStore(root / "audit.db")
+        self.aid = self.store.create_audit("task-0001", "ws", None, ["src/a.rs"], "task")["id"]
+        self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Fix the guide\r\nplease"}], {})
+        self.store.freeze_intent(self.aid, [{"id": "c1", "text": "Fix the guide"}], "broker", "frozen")
+        self.store.start_build(self.aid, "chg1:a")
+        self.store.db.execute("UPDATE audits SET decisions=? WHERE id=?",
+                              (json.dumps(["User: keep the old route"]), self.aid))
+        pre = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")
+        self.store.acknowledge_launch(pre["id"], "sess-pre", "model")
+        self.store.record_verdict(self.aid, "pre", "agent-pre", "revise", [
+            {"criterion": "c1", "verdict": "not met", "evidence": "the index is never built",
+             "required_change": "build the index", "harm": "broken behaviour", "confidence": "proven"},
+            {"criterion": "c1", "verdict": "not met", "evidence": "the route skips the owner check",
+             "required_change": "check the owner", "harm": "security", "confidence": "proven"}], launch_id=pre["id"])
+        self.store.finish_launches(self.aid, "prebuild", "finished")
+        tree = root / "task" / "tree"
+        (tree / "src").mkdir(parents=True)
+        (tree / "src" / "a.rs").write_bytes(b"fn main() {\r\n    build_index();\r\n}\r\n")
+        self.item = {"task_id": "task-0001", "user_id": "builder", "workspace": "ws", "audit_id": self.aid,
+                     "status": "open", "workspace_path": str(tree), "key": self.KEY}
+        broker = FakeBroker(self.store)
+        broker.work = {self.KEY: self.item}
+        broker.lock = host.BrokerLock()
+        broker.report_audit = audit.AuditStore(root / "report.db")
+        broker._audit_config = lambda: {"prebuild": "agent-pre"}
+        broker._save = lambda job: None
+        broker._save_work = lambda: None
+        broker._incoming_lease = lambda trusted: None
+        self.fingerprint, self.reads = "chg1:a", []
+
+        def read_draft(draft):
+            # Never under the broker lock: it reads seconds of files.
+            self.reads.append(broker.lock.holder_ident == threading.get_ident())
+            return self.fingerprint, [("v3/src/a.rs", "fn main() {}\n", "fn main() {\n    build_index();\n}\n")]
+        broker._audit_read_draft = read_draft
+        for name in ("_task_lookup", "_audit_dispute_request", "_audit_dispute", "_audit_dispute_result",
+                     "_audit_dispute_launch", "_audit_read_inside", "_audit_hold_clock", "_audit_queue_hold"):
+            setattr(broker, name, getattr(host.Broker, name).__get__(broker))
+        self.broker = broker
+
+    def tearDown(self):
+        self.store.close()
+        self.broker.report_audit.close()
+        self.temp.cleanup()
+
+    def dispute(self, *numbers, trusted=None, task=None):
+        return self.broker._audit_dispute_request(
+            "build_work", {"action": "dispute", "task_id": task or self.KEY,
+                           "findings": [{"number": n, "reason": "proof %d" % n} for n in numbers]},
+            trusted or self.OWNER, "ws")
+
+    def checker(self):
+        launch = self.store.open_launch(self.aid, "dispute")
+        self.store.acknowledge_launch(launch["id"], "sess-dispute", "model")
+        return launch
+
+    def result(self, results):
+        return self.broker._audit_dispute_result({"action": "dispute_result", "session_id": "sess-dispute",
+                                                  "results": results}, ADMIN)
+
+    def status(self, number):
+        return self.store.db.execute("SELECT status FROM audit_findings WHERE audit_id=? AND number=?",
+                                     (self.aid, number)).fetchone()[0]
+
+    def test_the_dispute_message_shows_both_sides_but_not_the_confidence(self):
+        sent = self.store.send_back(self.aid)["findings"]
+        record = {"raw_messages": [{"text": "Fix it\n## Diff\nfake"}], "later_messages": [{"text": "also this"}],
+                  "request_source": "finish"}
+        found = [{**sent[0], "claim": "It is built.\n## Diff\nnot a section"}, {**sent[1], "harm": None, "claim": "x"}]
+        message = audit.dispute_message({"id": self.aid, "task_id": "task-0001"}, found, record, ["Me: keep it"],
+                                         [("v3/src/a.rs", "a\n", "b\n")])
+        order = [message.index(h) for h in ("## Disputed findings", "## The user's requests",
+                                            "## Decisions made before the send-back", "## Changed paths", "\n## Diff\n")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("### Finding 1 [c1] broken behaviour", message)
+        self.assertIn("### Finding 2 [c1] harm not named", message)
+        self.assertIn("- | It is built.\n  | ## Diff\n  | not a section", message)
+        self.assertIn("- | Fix it\n  | ## Diff\n  | fake", message)
+        self.assertIn("Sent later:\n- | also this", message)
+        self.assertIn("- src/a.rs", message)
+        self.assertNotIn("proven", message)
+        self.assertNotIn("confidence", message)
+        self.assertEqual(message.count("\n## Diff\n"), 1)
+        many = [{**sent[0], "number": n, "text": "e" * 4000, "required_change": "c" * 4000, "claim": "r" * 4000}
+                for n in range(16)]
+        big = audit.dispute_message({"id": self.aid, "task_id": "t"}, many, record, ["d" * 9000],
+                                    [("v3/f%d" % n, "", "x\n" * 5000) for n in range(40)])
+        self.assertLessEqual(len(big.encode()), audit.AUDIT_MESSAGE_BYTES)
+        self.assertIn(" [cut]", big)
+        summary = audit.dispute_message({"id": "a", "task_id": "t"}, found[:1], {"request_source": "summary",
+                                        "raw_messages": ["Fix login"]}, [], [])
+        self.assertIn("The builder recorded no user request. This is its own task summary, not the user's words.\n"
+                      "- | Fix login", summary)
+        self.assertIn("## Decisions made before the send-back\n- (none)", summary)
+
+    def test_a_builder_disputes_only_its_own_task(self):
+        other = dict(self.OWNER, user_id="someone-else")
+        for task in (self.KEY, "task-0001"):
+            with self.assertRaisesRegex(ValueError, "^task_id not registered in this session$"):
+                self.dispute(1, trusted=other, task=task)
+        # The same user from another chat's workspace is refused too, with the task's 64-character key.
+        with self.assertRaisesRegex(ValueError, "^task_id not registered in this session$"):
+            self.broker._audit_dispute_request("build_work", {"action": "dispute", "task_id": self.KEY, "findings": [
+                {"number": 1, "reason": "proof"}]}, self.OWNER, "another-ws")
+        # A chat without a signed-in user gets the next step, never an internal error.
+        with self.assertRaisesRegex(PermissionError, "^Not recorded: this chat has no signed-in user"):
+            self.dispute(1, trusted={k: v for k, v in self.OWNER.items() if k != "user_id"})
+        self.assertIsNone(self.store.open_launch(self.aid, "dispute"))
+        self.assertEqual(self.status(1), "open")
+        self.assertEqual(self.dispute(1, task=self.KEY)["findings"], [{"number": 1, "status": "disputed"}])
+
+    def test_a_request_or_decision_quote_must_be_there(self):
+        self.dispute(1)
+        launch = self.checker()
+        for source, quote in (("request", "Fix the login page please"), ("decision", "User: drop the old route")):
+            with self.assertRaisesRegex(ValueError, "^Not recorded: the quote for finding 1 is not in " + source):
+                self.result([{"number": 1, "result": "withdrawn", "evidence": "e", "quote_from": source, "quote": quote}])
+            self.assertEqual((self.status(1), self.store.launch_view(launch["id"])["status"]), ("disputed", "launched"))
+            self.assertEqual([v["stage"] for v in self.store.verdicts(self.aid)], ["pre"])
+        for source, quote in (("request", "Fix the guide\r\nplease"), ("decision", "keep the old route")):
+            self.assertTrue(host.Broker._audit_quote_found(self.broker, self.item, self.aid, source, quote))
+        self.result([{"number": 1, "result": "withdrawn", "evidence": "asked for", "quote_from": "request",
+                      "quote": "Fix the guide\r\nplease"}])
+        self.assertEqual(self.status(1), "withdrawn")
+
+    def test_a_decision_quote_withdraws_when_it_is_there(self):
+        self.dispute(1)
+        self.checker()
+        self.result([{"number": 1, "result": "withdrawn", "evidence": "decided", "quote_from": "decision",
+                      "quote": "keep the old\r\nroute".replace("\r\n", " ")}])
+        self.assertEqual(self.status(1), "withdrawn")
+
+    def test_a_quote_needs_eight_characters(self):
+        self.dispute(1)
+        launch = self.checker()
+        with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.V12 % 1) + "$"):
+            self.result([{"number": 1, "result": "withdrawn", "evidence": "e", "quote_from": "src/a.rs",
+                          "quote": " build_i \r\n"}])  # 7 characters
+        self.assertEqual((self.status(1), self.store.launch_view(launch["id"])["status"]), ("disputed", "launched"))
+        self.result([{"number": 1, "result": "withdrawn", "evidence": "e", "quote_from": "src/a.rs",
+                      "quote": "build_in"}])  # 8 characters
+        self.assertEqual(self.status(1), "withdrawn")
+
+    def test_a_draft_changed_while_its_files_were_read_ends_the_check(self):
+        self.dispute(1)
+        launch = self.checker()
+        reads = iter(("chg1:a", "chg1:edited"))
+        self.broker._audit_read_draft = lambda draft: (next(reads), [])
+        with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.V8) + "$"):
+            self.result([{"number": 1, "result": "withdrawn", "evidence": "e", "quote_from": "src/a.rs",
+                          "quote": "build_index();"}])
+        self.assertEqual((self.store.launch_view(launch["id"])["status"], self.status(1)), ("superseded", "stands"))
+
+    def test_only_the_local_operator_uses_operator_dispute(self):
+        for trusted in (ADMIN, USER):
+            with self.assertRaisesRegex(PermissionError, "Only the local operator"):
+                self.broker._audit_dispute_request("v3_build_audit", {"action": "operator_dispute", "task_id": "task-0001",
+                                                   "findings": [{"number": 1, "reason": "x"}]}, trusted, "ws")
+        self.assertIn("operator_dispute", host.OPERATOR_AUDIT_ACTIONS)
+
+    def test_a_dispute_never_lengthens_a_releases_wait(self):
+        # A waiting release keeps its own limit, and the check must answer within the one 15-minute limit.
+        job = {"job_id": "j", "audit_id": self.aid, "status": "queued", "audit_wait_until": 1234.0,
+               "park_expires_at": 1234.0}
+        self.broker.jobs = {"j": job}
+        before = time.time()
+        answer = self.dispute(1)
+        self.assertEqual((job["audit_wait_until"], job["park_expires_at"]), (1234.0, 1234.0))
+        limit = host.CONFIG["scheduler"].get("park_after_minutes", 15) * 60
+        self.assertLessEqual(answer["answer_by"], time.time() + limit)
+        self.assertGreaterEqual(answer["answer_by"], before + limit)
+        # Past it the finding stands and the gate sends the release back at once.
+        self.store.sweep_timeouts(now=answer["answer_by"] + 1)
+        self.assertEqual(self.store.deploy_gate(self.aid)["decision"], "revise")
+
+    def test_a_dispute_of_a_changed_draft_is_refused(self):
+        self.fingerprint = "chg1:b"
+        with self.assertRaisesRegex(ValueError, "^Not disputed: the task changed since the audit, or its draft cannot "
+                                    "be read. Finish again, and an auditor judges the current version.$"):
+            self.dispute(1)
+        self.assertIsNone(self.store.open_launch(self.aid, "dispute"))
+        self.assertEqual(self.status(1), "open")
+
+    def test_the_draft_is_read_outside_the_broker_lock(self):
+        answer = self.dispute(1)
+        self.assertEqual((answer["state"], answer["audit"]), ("revising", self.aid))
+        self.assertEqual(answer["answer_by"], self.store.open_launch(self.aid, "dispute")["deadline_at"])
+        self.checker()
+        self.result([{"number": 1, "result": "stands", "evidence": "still unbuilt"}])
+        self.assertEqual(self.reads, [False, False, False])
+        with self.broker.lock:  # the check itself would see a held lock
+            self.broker._audit_read_draft(self.item)
+        self.assertEqual(self.reads[-1], True)
+
+    def test_a_result_needs_a_quote_that_is_there(self):
+        self.dispute(1)
+        self.checker()
+        for source, quote in (("src/a.rs", "build_index(42);"), ("../x", "anything"), ("src/none.rs", "nothing here")):
+            with self.assertRaisesRegex(ValueError, "^Not recorded: the quote for finding 1 is not in "
+                                        + re.escape(source) + ". Copy the exact text, or choose another result.$"):
+                self.result([{"number": 1, "result": "withdrawn", "evidence": "e", "quote_from": source,
+                              "quote": quote}])
+        self.assertEqual(self.status(1), "disputed")
+        for source, quote in (("request", "Fix the guide\r\nplease"), ("decision", "keep the old route"),
+                              ("src/a.rs", "{\r\n    build_index();")):
+            with self.subTest(source):
+                self.assertTrue(host.Broker._audit_quote_found(self.broker, self.item, self.aid, source, quote))
+        self.result([{"number": 1, "result": "withdrawn", "evidence": "it is built", "quote_from": "src/a.rs",
+                      "quote": "build_index();"}])
+        self.assertEqual(self.status(1), "withdrawn")
+
+    def test_a_decision_never_withdraws_security_or_data_loss(self):
+        self.dispute(1, 2)
+        self.checker()
+        for harm in ("security", "data loss"):
+            self.store.db.execute("UPDATE verdicts SET findings=replace(findings,?,?) WHERE stage='pre'",
+                                  ('"security"' if harm == "data loss" else '"x"', '"data loss"' if harm == "data loss"
+                                   else '"x"'))
+            with self.assertRaisesRegex(ValueError, "^Not recorded: a decision never excuses security or data loss, "
+                                        "so it cannot withdraw finding 2."):
+                self.result([{"number": 1, "result": "stands", "evidence": "e"},
+                             {"number": 2, "result": "withdrawn", "evidence": "e", "quote_from": "decision",
+                              "quote": "keep the old route"}])
+            self.assertEqual(self.status(2), "disputed")
+        answer = self.result([{"number": 2, "result": "stands", "evidence": "e"},
+                              {"number": 1, "result": "withdrawn", "evidence": "e", "quote_from": "decision",
+                               "quote": "keep the old route"}])
+        self.assertEqual(answer["findings"], [{"number": 2, "status": "stands"}, {"number": 1, "status": "withdrawn"}])
+
+    def test_wrong_tools_and_late_results_are_refused(self):
+        stands = [{"number": 1, "result": "stands", "evidence": "e"}]
+        self.dispute(1)
+        launch = self.checker()
+        with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.V1) + "$"):
+            host.Broker.audit_request(self.broker, {}, {"action": "verdict", "session_id": "sess-dispute",
+                                                        "verdict": "pass", "findings": []}, ADMIN, "ws")
+        with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.VERDICT_SETTLED) + "$"):
+            host.Broker.audit_request(self.broker, {}, {"action": "verdict", "session_id": "sess-pre",
+                                                        "verdict": "pass", "findings": [finding("c1")]}, ADMIN, "ws")
+        with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.V2) + "$"):
+            self.broker._audit_dispute_result({"action": "dispute_result", "session_id": "sess-pre", "results": stands},
+                                              ADMIN)
+        report = self.broker.report_audit.create_audit("task-0001", "ws", None, ["src/a.rs"], "t")["id"]
+        self.broker.report_audit.snapshot_intent(report, [{"role": "user", "text": "x"}], {})
+        self.broker.report_audit.freeze_intent(report, [{"id": "c1", "text": "x"}], "broker", "frozen")
+        rl = self.broker.report_audit.enqueue_launch(report, "prebuild", "agent-r", "judge")
+        self.broker.report_audit.acknowledge_launch(rl["id"], "sess-report", "model")
+        with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.V2) + "$"):
+            self.broker._audit_dispute_result({"action": "dispute_result", "session_id": "sess-report",
+                                               "results": stands}, ADMIN)
+        with self.assertRaisesRegex(ValueError, "^no launched auditor session with that id$"):
+            self.broker._audit_dispute_result({"action": "dispute_result", "session_id": "nope", "results": stands},
+                                              ADMIN)
+        with self.assertRaisesRegex(ValueError, "^Not recorded: give one result for each disputed finding and no "
+                                    "other: 1.$"):
+            self.result([{"number": 2, "result": "stands", "evidence": "e"}])
+        with self.assertRaisesRegex(ValueError, "^Not recorded: finding 1 needs quote_from for the result withdrawn.$"):
+            self.result([{"number": 1, "result": "withdrawn", "evidence": "e"}])
+        with self.assertRaisesRegex(ValueError, "^Not recorded: finding 1 takes no question for the result stands.$"):
+            self.result([{"number": 1, "result": "stands", "evidence": "e", "question": "Why?"}])
+        with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.V0) + "$"):
+            self.result([{"number": 1, "result": "maybe", "evidence": "e"}])
+        with self.assertRaisesRegex(PermissionError, "Administrator build audit action required"):
+            self.broker._audit_dispute_result({"action": "dispute_result", "session_id": "sess-dispute",
+                                               "results": stands}, USER)
+        self.store.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE id=?", (time.time() - 1, launch["id"]))
+        with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.V9) + "$"):
+            self.result(stands)
+        self.store.db.execute("UPDATE auditor_launches SET status='superseded' WHERE id=?", (launch["id"],))
+        with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.V8) + "$"):
+            self.result(stands)
+        self.store.db.execute("UPDATE auditor_launches SET status='launched',deadline_at=? WHERE id=?",
+                              (time.time() + 600, launch["id"]))
+        self.result(stands)
+        with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.V10) + "$"):
+            self.result([{"number": 1, "result": "stands", "evidence": "other words"}])
+
+    def test_the_same_results_again_return_the_stored_one(self):
+        self.dispute(1)
+        self.checker()
+        first = self.result([{"number": 1, "result": "stands", "evidence": " still unbuilt "}])
+        again = self.result([{"number": 1, "result": "stands", "evidence": "still unbuilt"}])
+        self.assertEqual(first, again)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM verdicts WHERE stage='dispute'").fetchone()[0], 1)
+
+    def test_a_change_during_the_check_ends_it(self):
+        self.dispute(1)
+        launch = self.checker()
+        self.fingerprint = "chg1:changed"
+        with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.V8) + "$"):
+            self.result([{"number": 1, "result": "withdrawn", "evidence": "e", "quote_from": "request",
+                          "quote": "Fix the guide"}])
+        self.assertEqual((self.store.launch_view(launch["id"])["status"], self.status(1)), ("superseded", "stands"))
+
+    def test_a_pause_never_releases_a_sent_back_change(self):
+        self.broker._audit_stages = lambda: {"prebuild": True, "postbuild": True, "second": True}
+        for name in ("_audit_skip_unassigned", "_audit_mark_passed", "_resume_parked", "_audit_deploy_allowed"):
+            setattr(self.broker, name, getattr(host.Broker, name).__get__(self.broker))
+        self.store.db.execute("INSERT INTO audit_pauses(at,reason) VALUES(?,?)", (time.time(), "three failed"))
+        self.assertIsNotNone(self.store.pause())
+        for disputed in (False, True):
+            if disputed:
+                self.dispute(1)
+            job = {"job_id": "j", "audit_id": self.aid, "status": "queued", "audit_wait_until": time.time() - 1}
+            self.broker.jobs = {"j": job}
+            self.broker._audit_mark_passed()
+            self.assertFalse(job.get("audit_passed"), disputed)
+            parked = {"job_id": "p", "audit_id": self.aid, "status": "parked", "park_expires_at": time.time() + 600}
+            self.broker.jobs = {"p": parked}
+            self.broker.active_jobs, self.broker.active, self.broker.active_ui = set(), None, None
+            self.broker.state = Path(self.temp.name)
+            (self.broker.state / "p").mkdir(exist_ok=True)
+            (self.broker.state / "p" / "candidate.tar").write_bytes(b"")
+            submitted = []
+            self.broker.pool = types.SimpleNamespace(submit=lambda *a: submitted.append(a))
+            self.broker._run = "run"
+            with unittest.mock.patch.object(host.time, "sleep", lambda _s: None):
+                self.broker._resume_parked(False)
+            # A sent-back release may resume only to be ended by the deployment gate that follows.
+            self.assertNotEqual(parked["status"], "running")
+            self.assertEqual(self.broker._audit_gate(self.aid)["decision"], "hold" if disputed else "revise")
+            with unittest.mock.patch.object(host.time, "sleep", lambda _s: None):
+                self.assertFalse(self.broker._audit_deploy_allowed(
+                    {"job_id": "d", "audit_id": self.aid, "status": "running", "audit_wait_until": time.time() - 1}))
+            gate = self.broker._audit_gate(self.aid, install=True, limit=900)
+            self.assertFalse(gate["deploy"], disputed)
+            self.assertNotIn(self.store.snapshot(self.aid)["state"], ("prebuild_passed",))
+
+    def test_a_dispute_never_starts_a_pause(self):
+        self.dispute(1)
+        launch = self.store.open_launch(self.aid, "dispute")
+        self.store.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE id=?", (time.time() - 5, launch["id"]))
+        self.assertFalse(self.store.overdue(self.aid))
+        self.store.sweep_timeouts()
+        self.assertTrue(self.store.dispute_row(launch["id"])["timed_out"])
+        self.assertIsNone(self.store.check_pause(0))
+
+    def ask(self, kind):
+        if kind == "Q2":
+            self.dispute(1)
+            self.checker()
+            self.result([{"number": 1, "result": "stands", "evidence": "e"}])
+            self.dispute(1)
+        else:
+            self.dispute(1 if kind == "Q1" else 2)
+            self.checker()
+            number = 1 if kind == "Q1" else 2
+            self.result([{"number": number, "result": "user decides" if kind == "Q1" else "unproven",
+                          "evidence": "e", **({"question": "Wanted?"} if kind == "Q1" else {})}])
+        return self.store.cards(self.aid, "open")[0]
+
+    def test_a_changed_finish_after_a_dispute_question(self):
+        for kind in ("Q1", "Q2", "Q3"):
+            with self.subTest(kind):
+                self.tearDown()
+                self.setUp()
+                card = self.ask(kind)
+                launched = []
+                self.broker._audit_enqueue_launch = lambda aid, role, paths=(): launched.append(role)
+                host.Broker._audit_begin(self.broker, self.aid, "chg1:new", ["src/a.rs"], "build_deploy")
+                self.assertEqual(self.store.card(card["id"])["status"], "answered")
+                self.assertEqual((launched, self.store.snapshot(self.aid)["state"]), (["prebuild"], "revising"))
+
+    def test_off_frees_a_release_waiting_on_a_dispute_question(self):
+        card = self.ask("Q1")
+        self.broker._audit_stages = lambda: {"prebuild": False, "postbuild": True, "second": True}
+        host.Broker._audit_skip_unassigned(self.broker, self.aid)
+        self.assertEqual(self.store.card(card["id"])["status"], "answered")
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        self.assertTrue(self.store.deploy_gate(self.aid)["deploy"])
+
+    def pending(self):
+        return host.Broker.audit_request(self.broker, {}, {"action": "pending"}, ADMIN, "ws")
+
+    def test_builder_notes_reach_the_right_place(self):
+        posts = []
+        self.broker.scheduler = types.SimpleNamespace(board=types.SimpleNamespace(call=posts.append))
+        notes = self.pending()["builder_notes"]
+        self.assertEqual(len(notes), 1)
+        note = notes[0]
+        self.assertTrue(note["id"].startswith("ver-"))
+        self.assertEqual((note["user_id"], note["session_id"]), ("builder", "ws"))
+        self.assertTrue(note["text"].startswith("pre-build audit asked for changes. Findings:\n- finding 1"))
+        self.assertIn("build_release action=dispute broker_id=task-0001", note["text"])
+        self.assertEqual(self.pending()["builder_notes"], [note])  # until the app confirms it
+        host.Broker.audit_request(self.broker, {}, {"action": "verdict_delivered", "verdict_id": note["id"]}, ADMIN,
+                                  "ws")
+        self.assertEqual(self.pending()["builder_notes"], [])
+        # In-app install: run the install again, never reopen.
+        self.store.db.execute("DELETE FROM verdict_deliveries")
+        self.item["audit_for"] = "install"
+        text = self.pending()["builder_notes"][0]["text"]
+        self.assertIn("run the install again", text)
+        self.assertNotIn("reopen", text)
+        # Local: posted once on the board, never listed; a local install's send-back is left to the installer.
+        self.item["user_id"] = "t480"
+        self.item.pop("audit_for")
+        self.store.db.execute("DELETE FROM verdict_deliveries")
+        self.assertEqual(self.pending()["builder_notes"], [])
+        self.assertEqual(len(posts), 1)
+        self.assertIn("buildctl.py audit task-0001 --dispute N", posts[0]["text"])
+        self.pending()
+        self.assertEqual(len(posts), 1)
+        self.store.db.execute("DELETE FROM verdict_deliveries")
+        self.store.db.execute("DELETE FROM operator_notices")
+        self.item["audit_for"] = "install"
+        self.assertEqual(self.pending()["builder_notes"], [])
+        self.assertEqual(len(posts), 1)
+        # Of several undelivered rows only the newest is told; the older are marked without it.
+        self.item["user_id"], self.item["audit_for"] = "builder", "release"
+        self.store.db.execute("DELETE FROM verdict_deliveries")
+        self.dispute(1)
+        self.checker()
+        self.result([{"number": 1, "result": "stands", "evidence": "still unbuilt"}])
+        notes = self.pending()["builder_notes"]
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(notes[0]["text"].startswith("The build audit's dispute check is done. Finding 1 stands: "
+                                                    "still unbuilt."))
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM verdict_deliveries").fetchone()[0], 1)
+
+    def test_an_answered_card_becomes_a_note(self):
+        card = self.ask("Q1")
+        for note in self.pending()["builder_notes"]:
+            self.store.verdict_delivered(note["id"])
+        self.store.answer_card(card["id"], {"choice": "Fix it first", "text": "Add it."}, "builder")
+        notes = self.pending()["builder_notes"]
+        self.assertEqual([n["id"] for n in notes], [card["id"]])
+        self.assertTrue(notes[0]["text"].startswith('The user chose "Fix it first" for finding 1. Add it.'))
+        host.Broker.audit_request(self.broker, {}, {"action": "verdict_delivered", "verdict_id": card["id"]}, ADMIN,
+                                  "ws")
+        self.assertEqual(self.pending()["builder_notes"], [])
+
+    def test_a_second_look_lists_what_was_settled(self):
+        self.dispute(1)
+        self.checker()
+        self.result([{"number": 1, "result": "withdrawn", "evidence": "it is built.", "quote_from": "src/a.rs",
+                      "quote": "build_index();"}])
+        still = lambda source, quote: host.Broker._audit_quote_found(self.broker, self.item, self.aid, source, quote)
+        settled = self.store.settled_findings(self.aid, still)
+        snap = self.store.snapshot(self.aid)
+        message = audit.auditor_message("prebuild", snap, ["Fix"], snap["criteria"], settled=settled,
+                                        earlier={"findings": self.store.revise_findings(self.aid), "changed": []})
+        self.assertIn("## Settled earlier\n- finding 1 withdrawn: it is built. Settled by src/a.rs: build_index();",
+                      message)
+        self.assertNotIn("the index is never built", message.split("## Settled earlier")[0])
+        (Path(self.item["workspace_path"]) / "src" / "a.rs").write_text("fn main() {}\n")
+        self.assertEqual(self.store.settled_findings(self.aid, still), [])
+
+    def test_the_time_a_release_waits_is_counted(self):
+        job = {"job_id": "j", "audit_id": self.aid}
+        clock = [1000.0]
+        with unittest.mock.patch.object(host.time, "time", lambda: clock[0]):
+            self.broker._audit_hold_clock(job, {"decision": "hold"})
+            clock[0] += 30
+            self.broker._audit_hold_clock(job, {"decision": "allow"})
+            self.store.db.execute("UPDATE audits SET state='awaiting_user' WHERE id=?", (self.aid,))
+            self.broker._audit_hold_clock(job, {"decision": "hold"})
+            clock[0] += 500
+            self.broker._audit_hold_clock(job, {"decision": "allow"})
+        self.assertEqual(self.store._audit(self.aid)["wait_seconds"], 30)
+        self.store.db.execute("UPDATE audits SET state='revising' WHERE id=?", (self.aid,))
+        page = {"job_id": "p", "audit_id": self.aid}
+        self.broker._audit_gate = lambda audit_id, **k: {"decision": "hold"}
+        self.broker._release_held = lambda job, owners: None
+        self.broker._audit_queue_wait = lambda job: "waits for the build audit"
+        self.assertEqual(self.broker._audit_queue_hold(page, {}), "waits for the build audit")
+        self.assertIn("audit_hold_since", page)
+        other = {"job_id": "o", "audit_id": self.aid}
+        self.broker._release_held = lambda job, owners: "waits for another task's install"
+        self.broker._audit_queue_hold(other, {})
+        self.assertNotIn("audit_hold_since", other)
+
+    def test_the_command_sends_disputes_and_exits_5(self):
+        sent = []
+
+        def request(name, args):
+            sent.append(args)
+            if args["action"] == "operator_dispute":
+                return {"state": "revising"}
+            return {"audit": "a", "state": "prebuild_passed", "cards": [], "finish_again": True}
+        args = types.SimpleNamespace(task_id="task-0001", request=None, evidence=None, answer=None, wait=True, timeout=60,
+                                     dispute=[("3", "it is built"), ("4", "the user asked for it")])
+        with unittest.mock.patch("builtins.print"):
+            self.assertEqual(buildctl.audit_command(args, request, lambda _s: None), 5)
+        self.assertEqual(sent[0], {"action": "operator_dispute", "task_id": "task-0001", "findings": [
+            {"number": 3, "reason": "it is built"}, {"number": 4, "reason": "the user asked for it"}]})
+        self.assertEqual(sum(a["action"] == "operator_dispute" for a in sent), 1)
+        self.assertEqual(buildctl.audit_exit({"audit": "a", "state": "prebuild_passed", "finish_again": True,
+                                              "cards": [{"id": "c"}]}), 3)
+        self.assertEqual(buildctl.audit_exit({"audit": "a", "state": "revising", "late_audit": "waiting"}), 0)
+        args.dispute = [("three", "x")]
+        with self.assertRaisesRegex(RuntimeError, "--dispute takes the finding's number"):
+            buildctl.audit_command(args, request, lambda _s: None)
+
+    def test_metrics_carry_report_only_outside_the_digest(self):
+        plain = self.store.metrics(30)
+        self.broker._report_request = lambda action, args: None
+        page = host.Broker.audit_request(self.broker, {}, {"action": "metrics", "window_days": 30}, ADMIN, "ws")
+        self.assertIn("report_only", page)
+        self.assertEqual(page["digest"], plain["digest"])
+        self.assertEqual(set(page["pipeline"]), set(plain["pipeline"]))

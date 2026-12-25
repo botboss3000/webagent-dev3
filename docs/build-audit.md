@@ -1,7 +1,7 @@
 ---
 status: living
 covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, abilities/Administrator/postbuild_audit/**, abilities/Administrator/docs_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json, config/system/build-audit.settings.json
-summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder and the performance tracker; a stage with no auditor assigned (None) is skipped and recorded as skipped; the audit judges the requests the task list cites, later chat messages re-judge ask cards, ask cards carry the auditor's own question and choices, the audit judges a fingerprint of the task's own change, and the third send-back asks the user
+summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder and the performance tracker; a stage with no auditor assigned (None) is skipped and recorded as skipped; the audit judges the requests the task list cites, later chat messages re-judge ask cards, ask cards carry the auditor's own question and choices, the audit judges a fingerprint of the task's own change, the third send-back asks the user, and a builder may dispute numbered findings of a send-back
 ---
 
 # Build audit pipeline
@@ -25,11 +25,11 @@ Every verdict names a criterion in a frozen, versioned intent record.
 
 ## Revise verdicts, repeat audits and ask cards
 
-The audited inputs are the fingerprint of the task's own change (`change_fingerprint` in `build-service/audit.py`, worked out by `Broker._change_of` from `_change_files`): per changed file its path, kind, executable bit and changed blocks with three lines around them, without line numbers (file hashes when a side is not text). Other releases do not change it, and `docs/index.md` and inspection snapshots never count. Finishing a changed draft closes the questions about the old one ("closed: the change was finished again, and an auditor judges the new version"), and a pre-build auditor judges the new version.
+The audited inputs are the fingerprint of the task's own change (`change_fingerprint` in `build-service/audit.py`, worked out by `Broker._change_of` from `_change_files`): per changed file its path, kind, executable bit and changed blocks with three lines around them, without line numbers (file hashes when a side is not text). A changed block whose old text occurs more than once in the file also names which occurrence it is (`_hunk_rows`), so the same edit moved to another identical block (repeated JSON entries, match arms) is a new change, while a rebase that only shifts lines is not. Other releases do not change it, and `docs/index.md` and inspection snapshots never count. Finishing a changed draft closes the questions about the old one ("closed: the change was finished again, and an auditor judges the new version"), and a pre-build auditor judges the new version.
 
-When a pre-build auditor answers revise, the broker stores the inputs digest that verdict judged together with the number of evidence entries the builder had recorded, in the audit's revise inputs column (`AuditStore._revise_key`, written by `AuditStore.record_verdict`). A release that then arrives with that same digest and no new evidence while the audit is still revising is refused by `AuditStore.bind_inputs` with "No changes since the revise verdict; address its findings first: change the task, or record new evidence with build_work action=evidence, then finish again", so no auditor is launched for it. A release with a different digest, or the same digest after the builder recorded new evidence, reruns the pre-build auditor, and its opening message carries that evidence; if that rerun also answers revise, the newer key replaces the stored one.
+When a pre-build auditor answers revise, the broker stores the fingerprint that verdict judged in the audit's revise inputs column (`AuditStore._revise_key`, written by `AuditStore.record_verdict`). Only a changed task counts as a change: recording evidence does not (values stored before 12-24 carry an evidence count after `#`, which is cut off when comparing). A release that arrives with that same fingerprint while the audit is still revising is refused by `AuditStore.bind_inputs` with the text T6 (`AuditStore.unchanged_refusal`): "No changes since the send-back. Fix what the findings name, or dispute a finding you can prove wrong: HOW. Then finish again." While a dispute is checked it says until when and to wait; after a dispute it leaves out the dispute. No auditor is launched for it. A changed task reruns the pre-build auditor, whose opening message carries the recorded evidence; if that rerun also answers revise, the newer fingerprint replaces the stored one.
 
-The revise gate's reason (`AuditStore.deploy_gate`, copied onto the failed job by `_audit_deploy_allowed`) lists the latest revise verdict's unmet findings and required changes (`AuditStore.revise_findings`), so the builder's failure notice says what to fix.
+The revise gate's reason (`AuditStore.deploy_gate`, copied onto the failed job by `_audit_deploy_allowed`) is the builder's text (`AuditStore.builder_text`, see "Disputes"): the numbered findings that hold the release, then the follow-ups that do not, then how to dispute a finding and how to finish again. It always starts with "pre-build audit asked for changes", so the app shows it whole.
 
 When an auditor's run fails or is cancelled, the app reports it within seconds (`report_failed_auditor` in `audit_watch.rs`, broker action `launch_failed`) and files an issue. The broker starts that auditor again after 1 and then 5 minutes (`AUDITOR_RETRY_DELAYS`). All runs share the 15 minutes that started at the finish. After two retries, when the next one would start too late, or when the auditor could not start at all, the time-limit policy applies: the release goes on marked "not audited" with the reason, except a high-tier one, which asks the user. `buildctl audit TASK --rerun` starts it once more, at most 2 times per stage of a release and never after a verdict. A builder in the app does the same with "Run the auditor again" on the chat's Broker card, which shows it while the chat holds the open question about the missing verdict and the audit still waits (`audit_rerun.rs`, `POST /api/v3/sessions/{sid}/build-tasks/{task_id}/audit-rerun`, broker action `rerun`). The broker accepts only the signed-in builder's own task in that chat; a refusal is shown in its own words, and a new run closes the question in the chat. A run that completes without a verdict is left to the normal time limit.
 
@@ -41,7 +41,7 @@ A release sent back keeps its queue place. The broker ends a queued release as s
 
 A repeat audit is short: its brief (`auditor_message`, "Second look") lists what was asked for and the files changed since the judged version (`audit_judged` on the task); the `prebuild` mode tells the auditor to raise nothing new about unchanged parts unless it is proven harm. An auditor's first `pass` is sent back once with a request to check its evidence (`_audit_confirm_pass`), and until the release goes live the newest auditor may take its pass back.
 
-**Off switch.** When 3 pre-build audits whose auditor was started end without a verdict within an hour, or 3 releases still wait past their first auditor's deadline (`AuditStore.check_pause`, `overdue`), pre-build audits stop holding releases for an hour and then start again by themselves. Releases go out marked "not audited" meanwhile. High-tier changes, open questions and recorded revise verdicts still hold. The Builds page's Steward card shows "Build auditors paused".
+**Off switch.** When 3 pre-build audits end without a verdict within an hour (auditors that could not be started count too; only launches the limit of 3 kept back do not, see above), or 3 releases still wait past their first auditor's deadline (`AuditStore.check_pause`, `overdue`), pre-build audits stop holding releases for an hour and then start again by themselves. Releases go out marked "not audited" meanwhile. High-tier changes, open questions and recorded revise verdicts still hold. The Builds page's Steward card shows "Build auditors paused".
 
 **Broker installs** are judged before they go live: `lifecycle.py trial` asks `buildctl audit TASK --install-gate` (`_audit_install_gate`) before anything stops. An undecided audit makes the install wait outside the install queue, a revise or stop verdict refuses it, and only a broker that is down lets it go on unjudged, with a line on the board.
 
@@ -99,6 +99,21 @@ Each audit stage (`prebuild`, `postbuild`, `second`, `docs`; `AUDIT_STAGES` in `
 
 An unassigned stage launches no auditor and leaves no verdict row, job mark or worker message: `AuditStore.skip_stage` only sets `prebuild_verdict`/`postbuild_verdict` to `skipped` so the deploy gate moves on. Pre-build is passed over in `_audit_deploy_allowed` (the release deploys without waiting); post-build and second in `_audit_advance`, docs in `_docs_release_launch`. The builder is asked for verification evidence (`_audit_evidence_next`) only while a post-build auditor is assigned, and the `build_work` guidance carries no audit text. Verdicts reach the builder chat (`deliver_verdict` in `crates/modules/administration/host/api/audit_watch.rs`) only when they need action (revise, ask, stop); a pass or skipped verdict starts no worker run. A pass is posted for the user instead (`post_audit_pass` in `crates/store-host/src/session.rs`): one `notice` row with content `{kind: "audit", text}` (`pass_text`), which model chat pages exclude like every notice and the chat page draws as a "From the build auditor" card (`audit_notice` in `web/chat/messages/row-kinds.js`, `notice-rows.js`). The same transaction sets the session flag to `complete` (source system, note "Build audit passed") only when the current flag is none, complete, unverified, incomplete or unflagged; needs input, waiting, failed, error and stopped stay. The post-build auditor's skill tells it a pass summary is written for the user. Tests: `tests/test_build_audit_switches.py`, `tests/test_build_audit_wiring.py`, `audit_watch.rs` `only_a_verdict_that_needs_action_reaches_the_builder` and `a_pass_reads_as_a_finished_review_for_the_user`, `src/storage/moved_tests/session.rs` `an_audit_pass_posts_one_notice_and_completes_only_a_settled_flag`, `web/chat/messages/row-kinds.test.mjs`, `web/admin/pages/builds/builds.browser.test.mjs`.
 
+## Disputes
+
+A builder whose release the pre-build auditor sent back may contest one or more of its numbered findings, with a reason and proof, once per send-back. A local session runs `buildctl.py audit TASK --dispute N "reason and proof"` (repeatable, all in one call; action `operator_dispute`). An in-app builder will use `build_release action=dispute` (Planned (R3b)); the broker accepts `build_work action=dispute` only for the caller's own task in its own chat (`_audit_dispute_request`). Nothing beyond the build tool's own permission is needed.
+
+- **Refusals** (`AuditStore.check_dispute`, D0-D12) say what to do instead: a question waits for the user, a dispute is still being checked (until when), an auditor judges a changed version, the send-back was already disputed, nothing is sent back, the finding does not exist, is from an earlier send-back, is settled or the user chose "Fix it first", or the draft changed since the audit or cannot be read.
+- **The check.** The first dispute opens one launch with role and mode `dispute` (`open_dispute`) on the pre-build auditor's agent. Its message (`dispute_message`) holds facts only: each contested finding with its evidence, required change and the builder's answer, never the first auditor's confidence; the user's requests; the decisions made before the send-back; the changed paths and the diff. All quoted text sits behind bars. How to judge is the agent's `dispute` mode (Planned (R3b)). It records its answer with `prebuild_audit_dispute_result` (Planned (R3b)), broker action `dispute_result`.
+- **The four results.** `stands` keeps the finding. `withdrawn` needs a quote from `request`, `decision` or one file of the draft, which the broker checks (`_audit_quote_found`; only line ends are normalised; at least 8 characters that are not spaces or line ends, `QUOTE_MIN_CHARS`), and the draft's fingerprint is read again after the quoted files, so a draft changed meanwhile ends the check; a decision never withdraws a `security` or `data loss` finding. `unproven` makes it a follow-up, except for `security` and `data loss`, which go to the user. `user decides` asks the user its question. The broker then settles the send-back (`_settle_send_back`): a question waits for the user, a finding that still blocks sends the release back, else it passes. The auditor's own verdict stays `revise`.
+- **15 minutes.** The check must answer within `park_after_minutes`. A check that gives no answer in time, cannot start or fails after its retries leaves the findings standing (`settle_dispute`); a dispute never uses the time-limit policy, never asks a "could not run" question and never moves or lengthens a waiting release.
+- **Contested again.** Contesting a finding that already stood opens a question for the user (`ask_about_findings`), with the three choices "Proceed anyway", "Fix it first" and "Stop this change".
+- **A changed draft** ends a running check (`end_dispute`, `bind_inputs`): the findings stand and an auditor judges the new version. **Off** (no pre-build auditor) ends it and frees the release. **A pause** never releases a sent-back change, disputed or not.
+- **Settled earlier.** The next pre-build auditor's message lists the findings of this audit that were withdrawn (while their quote is still there), allowed by the user or unproven, so it does not raise them again.
+- **Telling the builder.** Each send-back, dispute result and answer about a finding becomes one builder text (`builder_text`, T1-T5): an in-app builder gets it in its chat (`builder_notes`, Planned (R3b) for the chat message and labels), a local task on its blocker board. `--wait` exits 5 when the audit no longer holds the release: finish again unchanged.
+
+The Performance page's dispute numbers are Planned (R4).
+
 ## Local operator releases
 
 Releases by local operators (Claude Code, Codex, OpenCode, owner `t480`) are audited like in-app ones.
@@ -108,7 +123,9 @@ source `summary`), questions and failing post-build verdicts are posted once on 
 (`_audit_note_operator`), `--answer` sends the user's answer, `--evidence` starts the post-build
 auditor and `--wait` returns when someone must act. The app is never offered an operator's cards,
 verdicts or later messages. A broker-only release is never held: its
-pre-build audit ran before the install went live. Steps and exit codes: `build-service/README.md` "Audits of local operator releases".
+pre-build audit ran before the install went live. After a send-back, `--dispute N "reason and proof"` contests
+findings (see "Disputes"), and `--wait` exits 5 when the audit no longer holds the release: change nothing and finish
+again. Steps and exit codes: `build-service/README.md` "Audits of local operator releases".
 
 Tests: `tests/test_build_audit_wiring.py` (`OperatorAuditTests`).
 
@@ -207,9 +224,8 @@ inputs goes back to the pre-build auditor (see "Parked releases").
 
 For the post-build and second auditors each criterion gets at most three fix rounds; after a
 fourth `not met` the broker opens one audit card for that criterion. The pre-build stage asks
-the user at the third send-back instead (see "Revise verdicts, repeat audits and ask cards"). A builder may rebut once with evidence: on low tier
-the auditor decides, on normal the auditor decides and a repeated disagreement reaches a
-card, and on high tier the user decides. There is no tie-breaker model.
+the user at the third send-back instead (see "Revise verdicts, repeat audits and ask cards"). A builder may
+dispute numbered findings of a pre-build send-back once (see "Disputes").
 
 Auditor timeouts: low and normal tier releases go on, recorded as an unclear criterion and
 marked "not audited"; the high tier holds for the user.
@@ -606,6 +622,12 @@ a user message (`verdict_note`); it names the verdict and, for
 `verdict_delivered`, which marks the verdict delivered (repeats are no-ops). A delivery
 that fails stays pending and is retried on the next poll.
 
+`pending` also returns `builder_notes` (`_audit_builder_notes`): for each in-app audit, the newest undelivered
+pre-build send-back or dispute result (id `ver-…`) or user answer about a finding (id `card-…`), with the builder text
+to post. Older ones are marked delivered without being sent. The app confirms each with `verdict_delivered`; for a
+`card-…` id the broker remembers it as a notice, since `verdict_deliveries` refers to verdicts. A local task's notes go
+to its blocker board instead.
+
 Tests: `tests/test_build_audit_wiring.py` (`pending` verdicts and `verdict_delivered`),
 `audit_watch.rs` (`a_post_build_verdict_note_names_the_verdict_and_next_step`).
 
@@ -677,7 +699,12 @@ and ends with at most three changes to make. The chat is keyed by the metrics di
 unchanged numbers reuse it. The broker records it (`summary_record`, table
 `tracker_summaries`) and the page shows its latest reply.
 
-Tests: `tests/test_build_audit.py` (`TrackerTests`), `performance.rs` unit tests.
+The snapshot also holds `pipeline` inside the digest: send-backs, blocking findings, disputes by result
+(and "no answer"), `wait_seconds` (time a release waited only for its auditor; it may include a short wait for another
+release), slot waits, finish-to-verdict seconds, releases, releases not audited, pauses and late audits. The
+`metrics` action adds `report_only`, the report-only auditor's totals, outside the digest.
+
+Tests: `tests/test_build_audit.py` (`TrackerTests`, `DisputeTests`), `performance.rs` unit tests.
 
 ## End-to-end demo audit
 
@@ -752,8 +779,8 @@ Tests: `tests/test_build_audit_wiring.py` (`ReportOnlyTests`).
 
 ## Where the code is
 
-- `build-service/audit.py`: the audit store, verdict recording, deploy gate and shadow controls; `DocsLaunchStore`, `docs_covering`, `docs_review_message`
-- `build-service/host.py`: `_audit_begin`, `_audit_queue_wait`, `_audit_operator_view`, `_docs_release_launch`, `docs_daily_request`
+- `build-service/audit.py`: the audit store, verdict recording, deploy gate and shadow controls; `DocsLaunchStore`, `docs_covering`, `docs_review_message`; disputes: `dispute_claims`, `check_dispute`, `open_dispute`, `ask_about_findings`, `check_results`, `record_dispute`, `settle_dispute`, `end_dispute`, `builder_text`, `undelivered_notes`, `dispute_message`
+- `build-service/host.py`: `_audit_begin`, `_audit_queue_wait`, `_audit_operator_view`, `_docs_release_launch`, `docs_daily_request`; disputes: `_audit_dispute_request`, `_audit_dispute`, `_audit_dispute_result`, `_audit_quote_found`, `_audit_builder_notes`, `_audit_hold_clock`, `_audit_gate`
 - `build-service/lifecycle.py`: `install_nightly_tests` (the daily docs timer)
 - `build-service/buildctl.py`: the `docs-daily` command; `audit_command`, `audit_exit`
 - `crates/modules/administration/host/api/audit_watch.rs`: `start_docs_launch`, `open_auditor_chat`, `enter_mode`, `settle_closed_card`
