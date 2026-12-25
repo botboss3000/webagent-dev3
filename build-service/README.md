@@ -2318,7 +2318,36 @@ uncommitted install changes the same lines, the tree joins the queue behind it a
 (`watch_rollbacks` -> `start_waiting`); nothing is drained meanwhile, so a held install never holds
 the release queue, and `host cancel` drops it. It starts by itself once the holder commits or is
 abandoned; a holder that is not open (committed bytes the tree predates) refuses instead, since only
-a rebase clears that. Then the trial starts as root, then runs the stages as the service account with
+a rebase clears that. At the front, a same-lines conflict gives the turn to the next install
+(`yield_turn`, board note to that task) instead of holding it.
+
+**Front check (12-23).** When the trial finds the install at the front of the line (or the line
+empty), the tree joins the line at the front, so nothing else installs during its turn, and
+`front_turn` runs the broker tests on exactly the install bytes: the tree's broker files, or the
+stacked copy that merged other open tasks' uncommitted installs (a clean three-way merge only; the
+merged files are named in the result and in a failure's board note). The test modules are those
+under `tests/` that name a changed broker module (`front_test_names`); they run in the pinned test
+image (`scheduler.ui_test_image`), no network, read-only, as the app user, from the tree's own
+`tests/`. A failure the installed release has too is known, not the install's. A passing result is
+kept in `install_root/front-checks/<tree>.json` by code digest and reused for the same bytes. While
+the check runs, the entry's `checking_since` pauses the 15-minute front timeout (`front_check_mark`
+moves `front_since` on by the check's length); the check has its own upper limit,
+`install_safety.front_check_timeout_seconds` (1200 s), after which it is stopped and fails, and a
+`checking_since` older than that no longer protects the front (a broker restart mid-check). If the
+install bytes change during the check (a holder committed or was reverted, so the stack differs) the
+check repeats on the new bytes, keeping the place, at most three times. A failure, a hung check or
+bytes that keep changing take the tree out of the line (`leave_install_queue`), post a board note
+to the task naming the failing tests and one to the next task that its turn started, and refuse the
+install with nothing changed. The check runs before the helper's `maintenance hold`, so other
+sessions' checks and releases keep starting meanwhile; the helper's trial timeout allows for it.
+`lifecycle.py install` refuses a stacked install unless that receipt passed on exactly the merged
+copy it is about to install (`front_checked`): merged bytes have no approver's digest of their own,
+so the passed check on them, with the helper's `check_installed` tying each file to the approved files
+and the running release, is what lets them go live.
+Preflight's `release_plan.warning` flags a task that changes both broker code and app files: its
+install holds every other release and check until the full app build is done, so release the broker
+part in its own task first (warning only).
+Then the trial starts as root, then runs the stages as the service account with
 the new broker's own `release.py` (the task tree's broker files, or the stacked copy below), against
 the live release (the newest completed release's `candidate.tar`):
 - `stage_assets`: freeze that release with the new `release.stage_assets`, then set serve modes
@@ -2428,7 +2457,9 @@ other jobs. Its receipt survives a broker restart; once decided it is requeued w
 
 **Install queue file.** `coordination/install-queue.json` is owned by the state root's owner (0600)
 even when `lifecycle.py` writes it as root, so the broker reads it; abandoning a task takes its
-entry out at once (`leave_install_queue`) and the next entry's turn starts.
+entry out at once (`leave_install_queue`) and the next entry's turn starts. An entry may carry
+`checking_since` while its front check runs; the tree name is the task's own and stays the same
+across a rebase, so the task keeps its entry.
 
 **Read-only release copies in tests.** `tests/test_release_frozen_copy.py` runs `stamp_web_assets`,
 `unstamp_web_tree`, `ui_test_mount` and `stage_assets` against a real frozen copy (files 0444, folders

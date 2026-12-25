@@ -152,7 +152,7 @@ def install_conflict(tree,installed,checkout,install_root,state_root):
   if sessions.get(holder.get("tree")):holder["session"]=sessions[holder["tree"]]
  return {"stale":[report["holders"][n] for n in stale],"replaced":report.get("replaced",[])}
 INSTALL_QUEUE="coordination/install-queue.json"
-def install_turn(state_root,tree,tasks,now,front_seconds,blocked=False,peek=False):
+def install_turn(state_root,tree,tasks,now,front_seconds,blocked=False,peek=False,check_seconds=None):
  """The broker install queue (#312): ready installs go first come, first served.
 
  A task joins when its install is refused (blocked) or when another task waits ahead of it. Only the front task
@@ -160,7 +160,10 @@ def install_turn(state_root,tree,tasks,now,front_seconds,blocked=False,peek=Fals
  drops to the back. Entries of tasks no longer open or releasing leave the line. Returns the queue entry ahead
  of this tree (with its position and line length) when this install must wait, else None; a None reply with
  blocked=False also takes this tree out of the line, since it is about to install. peek=True answers without
- changing the line (the install trial asks before anything drains)."""
+ changing the line (the install trial asks before anything drains). While the front's front check runs (checking_since,
+ front_check_mark) its turn does not end, up to check_seconds (install_safety.front_check_timeout_seconds), so a
+ check cut by a broker restart cannot hold the line."""
+ check_seconds=install_safety()["front_check_timeout_seconds"] if check_seconds is None else check_seconds
  path=Path(state_root)/INSTALL_QUEUE
  try:line=json.loads(path.read_text()) if path.is_file() else []
  except (OSError,ValueError):line=[]
@@ -169,7 +172,7 @@ def install_turn(state_root,tree,tasks,now,front_seconds,blocked=False,peek=Fals
   if all(e.get("tree")!=tree for e in line):line.append({"tree":tree,"task_id":(tasks or {}).get(tree,(None,))[0],"queued_at":now})
  for _ in range(len(line)):
   front=line[0];front.setdefault("front_since",now)
-  if front.get("tree")==tree or now-float(front["front_since"])<front_seconds:break
+  if front.get("tree")==tree or now-float(front["front_since"])<front_seconds or front_checking(front,now,check_seconds):break
   front.pop("front_since",None);line.append(line.pop(0))
  ahead=None
  if line and line[0].get("tree")!=tree:
@@ -181,6 +184,33 @@ def install_turn(state_root,tree,tasks,now,front_seconds,blocked=False,peek=Fals
  if peek:return ahead
  write_install_queue(path,line)
  return ahead
+def front_checking(entry,now,check_seconds):
+ """Whether a queue entry's front check is running and still inside its upper limit."""
+ try:return now-float(entry["checking_since"])<check_seconds
+ except (KeyError,TypeError,ValueError):return False
+def front_check_mark(state_root,tree,now,checking):
+ """Start (checking=True) or end a tree's front check in the install queue. Ending it moves front_since on by the check's
+ length, so the front timeout counts only time outside the check. Returns False when the tree is not in the line."""
+ path=Path(state_root)/INSTALL_QUEUE
+ try:line=json.loads(path.read_text()) if path.is_file() else []
+ except (OSError,ValueError):return False
+ entry=next((e for e in line if isinstance(e,dict) and e.get("tree")==tree),None)
+ if entry is None:return False
+ if checking:entry["checking_since"]=now
+ elif "checking_since" in entry:
+  try:paused=max(0.0,now-float(entry.pop("checking_since")))
+  except (TypeError,ValueError):paused=0.0
+  entry["front_since"]=float(entry.get("front_since",now))+paused
+ write_install_queue(path,line);return True
+def yield_turn(state_root,tree,now):
+ """The front tree gives its turn to the next one and goes to the back (a same-lines conflict at the front); returns
+ the new front entry, or None when no other tree waits."""
+ path=Path(state_root)/INSTALL_QUEUE
+ try:line=json.loads(path.read_text()) if path.is_file() else []
+ except (OSError,ValueError):return None
+ if len(line)<2 or line[0].get("tree")!=tree:return None
+ mine=line.pop(0);mine.pop("front_since",None);mine.pop("checking_since",None);line.append(mine);line[0]["front_since"]=now
+ write_install_queue(path,line);return line[0]
 def write_install_queue(path,line):
  """Replace the install queue file, owned like its folder (the state root's owner), so the broker reads it and drops an
  abandoned task's entry (leave_install_queue) although root (lifecycle.py) writes it too."""
@@ -339,7 +369,8 @@ def install_nightly_tests(value,service_dir,owner,unit_root="/etc/systemd/system
 # Broker install safety (build-service/README.md "Install trial, stacking and automatic rollback"): a trial run of the
 # new broker before the swap, stacking over another open task's uncommitted install, and the automatic revert rules.
 SAFETY_DEFAULTS={"trial_ui_fixture":"web/shell/signed-out.browser.test.mjs","trial_timeout_seconds":600,
- "rollback_window_seconds":7200,"rollback_min_tasks":2,"unreleased_limit_seconds":3600,"decision_hold_seconds":300}
+ "rollback_window_seconds":7200,"rollback_min_tasks":2,"unreleased_limit_seconds":3600,"decision_hold_seconds":300,
+ "front_check_timeout_seconds":1200}
 # Reviewed defaults that changed (key: (old, new)). Installers freeze the defaults into the live config, so a live value
 # still equal to the old default was not chosen by an operator: it reads as the new one, and the next install writes the
 # new one (12-21: 3 h became 60 min, since an unreleased install no longer holds other releases after its grace).
@@ -633,6 +664,199 @@ def ensure_trial(value,code,tree_dir,settings,config_path):
              +"). Nothing changed for other sessions. Fix it, apply and request the install again.")
   raise RuntimeError("Install trial failed, nothing installed; the running broker is unchanged: "+result["error"])
  return result
+# The front check (install queue step 1, 12-23): the broker tests run on exactly the bytes an install would put live.
+# The line run_front_tests adds when the test container ended with another exit code than unittest's own.
+FRONT_EXIT="front check container exit code: "
+EXIT_NAMES={5:"no tests ran",137:"killed",125:"docker error",126:"command not runnable",127:"command not found",143:"stopped"}
+def front_unfinished(output,limit):
+ """Why a front check did not finish: its container's exit code, else the time limit."""
+ found=re.findall(re.escape(FRONT_EXIT)+r"(-?\d+)",output or "")
+ if not found:return "the front check passed its upper limit (%d s) and was stopped"%limit
+ code=int(found[-1])
+ return ("the front check's test container ended with exit code %d%s before the tests finished; request the install again"
+         %(code," ("+EXIT_NAMES[code]+")" if code in EXIT_NAMES else ""))
+FRONT_FAILURE=re.compile(r"^(?:FAIL|ERROR): (\S+) \(([^)]+)\)",re.M)
+def front_test_names(tests,changed):
+ """Only the broker test modules (tests/test_*.py) that name a changed broker module, e.g. "lifecycle.py" or "import lifecycle";
+ a changed test file runs itself."""
+ stems={n[:-3] for n in changed if n.endswith(".py")}
+ names=[]
+ for path in sorted(Path(tests).glob("test_*.py")):
+  text=path.read_text(errors="replace")
+  if path.stem in stems or any(re.search(r"\b"+re.escape(s)+r"\.py\b|\bimport\s+"+re.escape(s)+r"\b",text) for s in stems):names.append(path.stem)
+ return names
+def front_failures(output):
+ """Failed test ids (module.Class.test) from `unittest -v` output; a module that failed to import is named as such."""
+ return sorted({(m[2] if not m[2].startswith("unittest.") else m[1]+" (import failed)") for m in FRONT_FAILURE.finditer(output)})
+# The most test output a front check keeps in root's memory: the tail, where unittest prints its failures and totals.
+FRONT_OUTPUT_BYTES=4<<20
+def bounded_run(command,timeout,limit=FRONT_OUTPUT_BYTES):
+ """subprocess.run(command, stdout and stderr together, text) that keeps only the last limit bytes of output, so a
+ test flood never grows root's memory (review 12-24). Raises subprocess.TimeoutExpired (its .stderr the tail so far)."""
+ import threading
+ process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+ tail=bytearray()
+ def read():
+  for chunk in iter(lambda:process.stdout.read(65536),b""):
+   tail.extend(chunk)
+   if len(tail)>limit:del tail[:len(tail)-limit]
+ reader=threading.Thread(target=read,daemon=True);reader.start()
+ try:process.wait(timeout=timeout)
+ except subprocess.TimeoutExpired:
+  process.kill();process.wait();reader.join(5)
+  raise subprocess.TimeoutExpired(command,timeout,stderr=bytes(tail))
+ reader.join(5)
+ return subprocess.CompletedProcess(command,process.returncode,bytes(tail).decode(errors="replace"),"")
+def run_front_tests(value,tree_dir,code,names,timeout,scratch):
+ """Run the named broker test modules on the tree's tests with code as its build-service, in the pinned test image:
+ no network, read-only, the app user (as the broker's python checks run). Returns (output, finished). A run past
+ timeout is stopped (its container removed) and reported unfinished."""
+ import shutil
+ image=(value.get("scheduler") or {}).get("ui_test_image")
+ if not isinstance(image,str) or not re.fullmatch(r"sha256:[a-f0-9]{64}",image):raise RuntimeError("front check: no pinned test image (scheduler.ui_test_image)")
+ scratch=Path(scratch);remove_tree(scratch);scratch.mkdir(parents=True,mode=0o755)
+ # The tree's whole v3 folder, as python_test_check builds it: tests read repo files (Dockerfile, deploy.sh,
+ # build.rs, docs) beside tests/ (review 12-23 M2-1). Its own build-service is replaced by the install bytes; data/
+ # (private inspection snapshots) is left out, as python_test_check leaves it out.
+ source=Path(tree_dir)/"v3"
+ skip=lambda folder,names:[n for n in names if n=="__pycache__" or (Path(folder)==source and n in ("build-service","target","data"))]
+ copied=time.time();shutil.copytree(source,scratch/"v3",symlinks=True,ignore=skip)
+ shutil.copytree(code,scratch/"v3/build-service",symlinks=True,ignore=shutil.ignore_patterns("__pycache__"))
+ for path in [scratch,*scratch.rglob("*")]:
+  if not path.is_symlink():path.chmod(0o755 if path.is_dir() else 0o644)
+ # How long the scratch took to build, kept in the receipt (front_check) to watch it against the limit.
+ value.setdefault("_front_copy_seconds",[]).append(round(time.time()-copied,1))
+ name="webagent-front-check-"+Path(tree_dir).name[:16]
+ # Front checks never overlap (the host helper runs installs and their trials one at a time under its install.lock,
+ # host_helper.py supervise), so any front-check container still here is a leftover
+ # of a trial killed from outside (helper timeout or stop): remove it, whichever tree it was for (review 12-23).
+ listed=subprocess.run(["docker","ps","-a","--filter","name=^/webagent-front-check-","--format","{{.Names}}"],capture_output=True,text=True)
+ for old in sorted({n for n in (listed.stdout or "").split() if re.fullmatch(r"webagent-front-check-[0-9a-f]{1,16}",n)}|{name}):
+  subprocess.run(["docker","rm","-f",old],capture_output=True)
+ command=["docker","run","--rm","--name",name,"--network","none","--init","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges",
+          "--user",str(value["app_uid"])+":"+str(value["app_gid"]),"--memory","1g","--pids-limit","256","--cpus","2",
+          "--tmpfs","/tmp:rw,size=512m,mode=1777","--env","HOME=/tmp","--env","PYTHONDONTWRITEBYTECODE=1",
+          "--mount","type=bind,src="+str(scratch)+",dst=/candidate,readonly","--workdir","/candidate/v3/tests",
+          "--entrypoint","python3",image,"-B","-m","unittest","-v",*names]
+ try:
+  out=bounded_run(command,timeout)
+  # unittest exits 0 or 1; anything else (137 killed, 125 docker error) is not a finished run (review 12-23).
+  text=(out.stdout or "")+(out.stderr or "")
+  if out.returncode not in (0,1):text+="\n"+FRONT_EXIT+str(out.returncode)+"\n"
+  return text,out.returncode in (0,1)
+ except subprocess.TimeoutExpired as error:
+  subprocess.run(["docker","rm","-f",name],capture_output=True)
+  return str(error.stderr or "")[-2000:] if not isinstance(error.stderr,bytes) else error.stderr.decode(errors="replace")[-2000:],False
+ finally:remove_tree(scratch)
+def front_check(value,code,tree_dir,settings,merged=(),runner=None):
+ """The broker tests on exactly these install bytes (code: the tree's own broker files, or the stacked copy carrying
+ merged holders' files), before anything holds or drains. Failures the installed release has too are known, not this
+ change's. A passing result is kept by code digest (install_root/front-checks/<tree>.json) and reused for the same
+ bytes. Returns the result; its "passed" says whether the install may go on."""
+ code,tree_dir=Path(code),Path(tree_dir);runner=runner or run_front_tests
+ path=Path(value["install_root"])/"front-checks"/(tree_dir.name+".json")
+ base=tree_base(tree_dir);changed=sorted(p.name for p in code.iterdir() if p.is_file() and base.get(p.name)!=p.read_bytes())
+ tests=[n for n in changed if n.endswith(".py")]
+ names=front_test_names(tree_dir/"v3/tests",tests) if tests else []
+ # The receipt covers the code and the test files that judge it: a later test edit never reuses an old pass.
+ suite=hashlib.sha256()
+ for name in names:suite.update(name.encode()+b"\0"+(tree_dir/"v3/tests"/(name+".py")).read_bytes()+b"\0")
+ digest=code_digest(code)+":"+suite.hexdigest()[:32]
+ try:old=json.loads(path.read_text()) if path.is_file() else {}
+ except (OSError,ValueError):old={}
+ if old.get("passed") and old.get("code_sha256")==digest:
+  # Same bytes, but say how they are stacked now: install-check-warning reads "merged" to find the code (review 12-24).
+  if old.get("merged")!=sorted(merged)[:40]:old["merged"]=sorted(merged)[:40];secure_dirs(path.parent);atomic(path,old)
+  return {**old,"reused":True}
+ result={"tree":tree_dir.name,"code_sha256":digest,"changed":changed[:40],"merged":sorted(merged)[:40],"tests":names,"at":time.time()}
+ if not names:
+  result.update(passed=True,skipped="no broker test reaches a changed module")
+ else:
+  # Root builds and chmods the scratch, so it lives under the root-owned install_root, never in a folder another
+  # account could swap for a link mid-copy (review 12-23 F2-3).
+  scratch=Path(value["install_root"])/"front-check-scratch"/tree_dir.name;secure_dirs(scratch.parent);started=time.time()
+  limit=settings["front_check_timeout_seconds"]
+  output,finished=runner(value,tree_dir,code,names,limit,scratch)
+  failed=front_failures(output);known=[]
+  # Only a test module the task left as it was at its base can hold a known failure: a new or edited test fails on
+  # the installed release too (the feature is not there yet), and that must refuse, not pass (review 12-23).
+  same=tree_tests_unchanged(tree_dir,{f.split(".")[0] for f in failed})
+  left=limit-(time.time()-started)
+  if finished and failed and same and left>=1:
+   # The same tests on the installed broker's files, inside what is left of the one limit: a failure it has too is
+   # not this install's.
+   live,done=runner(value,tree_dir,Path(value["service_dir"]),sorted(same),int(left),scratch)
+   known=sorted(f for f in set(failed)&set(front_failures(live)) if f.split(".")[0] in same) if done else []
+  new=[f for f in failed if f not in known]
+  ran=re.findall(r"^Ran (\d+) tests?",output,re.M)
+  result.update(copy_seconds=value.pop("_front_copy_seconds",[]),seconds=round(time.time()-started,1),failed=new[:40],known=known[:40],ran=int(ran[-1]) if ran else 0,
+                passed=finished and bool(ran) and not new,
+                error=None if finished else front_unfinished(output,settings["front_check_timeout_seconds"]))
+  if finished and not ran and not new:result["error"]="the broker tests did not run: "+output[-600:]
+ secure_dirs(path.parent);atomic(path,result)
+ return result
+def tree_tests_unchanged(tree_dir,modules):
+ """The test modules among these that the task's tree holds exactly as at its base (baseline.tar)."""
+ import tarfile
+ names={"v3/tests/"+m+".py":m for m in modules if re.fullmatch(r"\w+",m)}
+ if not names:return set()
+ with tarfile.open(Path(tree_dir)/"baseline.tar") as archive:
+  base={m.name:archive.extractfile(m).read() for m in archive.getmembers() if m.isfile() and m.name.startswith("v3/tests/")}
+ # A shared helper under tests/ (not a test_ module) that the task changed or added can break an unchanged test
+ # module: then no failure is known (review 12-23).
+ tests=Path(tree_dir)/"v3/tests";shared={"v3/tests/"+str(p.relative_to(tests)) for p in tests.rglob("*.py") if not p.name.startswith("test_") and "__pycache__" not in p.parts}
+ shared|={n for n in base if n.endswith(".py") and not n.rsplit("/",1)[1].startswith("test_")}
+ if any(not (Path(tree_dir)/n).is_file() or base.get(n)!=(Path(tree_dir)/n).read_bytes() for n in shared):return set()
+ return {m for n,m in names.items() if n in base and (Path(tree_dir)/n).is_file() and (Path(tree_dir)/n).read_bytes()==base[n]}
+def front_turn(value,tree_dir,code,stale,states,settings,stack_again,now=time.time):
+ """The front of the install queue checks its install bytes while keeping its place (front_check_mark pauses the
+ front timeout). If the bytes change during the check (another install committed or went live, so the stack differs)
+ the check repeats on the new bytes, at most three times. A failure gives the turn to the next tree and leaves board
+ notes. Returns (code, result)."""
+ state=value["state_root"];tree=Path(tree_dir).name;task=(states.get(tree) or (None,))[0]
+ merged=lambda s:sorted({h["file"] for h in s or ()})
+ for _ in range(3):
+  front_check_mark(state,tree,now(),True)
+  try:result=front_check(value,code,tree_dir,settings,merged(stale))
+  finally:front_check_mark(state,tree,now(),False)
+  if not result["passed"]:break
+  again,stale_again=stack_again()
+  if code_digest(again)==result["code_sha256"].split(":")[0]:return code,result
+  code,stale=again,stale_again
+ else:result={**result,"passed":False,"error":"the install bytes kept changing during the front check (three tries)"}
+ why=result.get("error") or "new failures: "+", ".join(result.get("failed") or [])
+ leave_install_queue(state,tree)
+ steward_spool(state,"install_refused",{"tree":tree,"reason":"front check failed","error":why[:300]})
+ board_note(value,task,"Automatic: your broker install was refused at the front of the install queue: the broker tests on its install bytes"
+            +(" (with "+", ".join(result.get("merged") or [])+" merged from other uncommitted installs)" if result.get("merged") else "")
+            +" failed: "+why[:600]+". Nothing changed for other sessions; the next install's turn started. Fix it, apply and request the install again.")
+ front=next_front(state)
+ if front:board_note(value,front.get("task_id"),"Automatic: your broker install's turn at the front of the install queue started (task %s's front check failed)."%task)
+ raise RuntimeError("Install front check failed, nothing installed; the running broker is unchanged: "+why[:900])
+def front_checked(value,tree_dir,merged):
+ """Refuse a stacked install unless the root-owned front-check receipt passed on exactly these merged bytes."""
+ path=Path(value["install_root"])/"front-checks"/(Path(tree_dir).name+".json")
+ try:receipt=json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else {}
+ except (OSError,ValueError):receipt={}
+ if not receipt.get("passed"):
+  raise RuntimeError("Stacked install refused: a stacked install needs a front-check pass (tree "+Path(tree_dir).name[:12]
+                     +" has none, e.g. its request waited from before the front check went live); nothing installed, request the install again: its trial runs the check")
+ if str(receipt.get("code_sha256","")).split(":")[0]!=code_digest(merged):
+  raise RuntimeError("Stacked install refused: the merged bytes differ from the front-checked bytes (another install changed them); nothing installed, request the install again")
+ return receipt
+def give_up_turn(value,tree,why=None):
+ """A refused install leaves the install queue so it does not hold the front for the next session; the new front
+ gets a board note (review 12-23 M2-2). Does nothing for a tree not in the line."""
+ if not tree or not leave_install_queue(value["state_root"],tree):return
+ front=next_front(value["state_root"])
+ if front:
+  # Fixed wording: the refused install's error text belongs to its own session, not to the next one (N12-3).
+  task=(task_states(value["state_root"]).get(tree) or (None,))[0]
+  board_note(value,front.get("task_id"),"Automatic: task %s's install request failed; your broker install is now at the front of the install queue."%task)
+def next_front(state_root):
+ try:line=json.loads((Path(state_root)/INSTALL_QUEUE).read_text())
+ except (OSError,ValueError):return None
+ return line[0] if line and isinstance(line[0],dict) else None
 def tree_base(tree):
  """A task tree's broker files at its base (baseline.tar), by name."""
  import tarfile
@@ -676,30 +900,49 @@ def trial(args):
   text="your broker install was not started: "+str(gate.get("reason"))
   board_note(value,task,"Automatic: "+text)
   raise RuntimeError(text[:1400])
- if not args.allow_stale_tree:
-  conflict=install_conflict(tree_dir,installed,Path(value["checkout_root"]),value["install_root"],value["state_root"])
-  if conflict["stale"]:
-   try:code=stack(value,tree_dir,installed,conflict["stale"])
-   except StackConflict as error:
-    # Only open holders clear by themselves (their release commits or they are abandoned); anything else needs a rebase.
-    if not all(h.get("status") in ("open","releasing") for h in error.holders):
-     conflict_refused(value,args.install_tree,error.holders);raise
-    ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True)
-    return {"waiting":"behind "+", ".join("task %s (session %s)"%(h["task_id"],h.get("session") or "unknown") for h in error.holders)
-            +": it changes the same lines and has not committed; this install starts by itself once it commits or is abandoned",
-            "holders":error.holders,"queue":ahead}
- ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,peek=True)
+ settings=install_safety(value.get("scheduler"));limit=settings["front_check_timeout_seconds"];stale=[]
+ def stacked():
+  """The install bytes now: the tree's broker files, merged with open holders' uncommitted installs (stacking)."""
+  own=tree_dir/"v3/build-service"
+  if args.allow_stale_tree:return own,[]
+  # Read the running release again: a holder's install revert during the front check changes it.
+  live=Path(cfg.load(args.config)["service_dir"])
+  found=install_conflict(tree_dir,live,Path(value["checkout_root"]),value["install_root"],value["state_root"])["stale"]
+  return (stack(value,tree_dir,live,found) if found else own),found
+ try:code,stale=stacked()
+ except StackConflict as error:
+  # Only open holders clear by themselves (their release commits or they are abandoned); anything else needs a rebase.
+  if not all(h.get("status") in ("open","releasing") for h in error.holders):
+   conflict_refused(value,args.install_tree,error.holders);raise
+  ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True,check_seconds=limit)
+  # At the front a same-lines conflict gives the turn to the next install instead of holding it (12-23).
+  front=None if ahead else yield_turn(value["state_root"],args.install_tree,time.time())
+  if front:
+   board_note(value,front.get("task_id"),"Automatic: your broker install's turn at the front of the install queue started (task %s changes the same lines as an uncommitted install)."%task)
+   ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,peek=True,check_seconds=limit)
+  return {"waiting":"behind "+", ".join("task %s (session %s)"%(h["task_id"],h.get("session") or "unknown") for h in error.holders)
+          +": it changes the same lines and has not committed; this install starts by itself once it commits or is abandoned",
+          "holders":error.holders,"queue":ahead}
+ ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,peek=True,check_seconds=limit)
  if ahead:
-  install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True)
+  install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True,check_seconds=limit)
   return {"waiting":queue_refusal(ahead),"queue":ahead}
- # Before draining: the config this install would write must suit both releases (installdry, 12-21).
- try:dry=config_dry_run(args.config,code)
- except RuntimeError as error:
-  task=(task_states(value["state_root"]).get(tree_dir.name) or (None,))[0]
-  steward_spool(value["state_root"],"install_trial_failed",{"tree":tree_dir.name,"task":task,"error":str(error)[-300:]})
-  board_note(value,task,"Automatic: your broker install was refused before going live: "+str(error)[-700:]+". Nothing changed for other sessions.")
-  raise
- return {**ensure_trial(value,code,tree_dir,install_safety(value.get("scheduler")),args.config),"config_dry_run":dry,"audit":str(gate.get("reason"))[:300]}
+ # This install's turn: it joins the line at the front, so nothing else installs while the broker tests run on its
+ # exact install bytes (front_turn). This runs before the host helper holds or drains anything.
+ install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True,check_seconds=limit)
+ # Any refusal or error from here on gives the front to the next install at once instead of holding it (M2-2).
+ try:
+  code,front=front_turn(value,tree_dir,code,stale,states,settings,stacked)
+  # Before draining: the config this install would write must suit both releases (installdry, 12-21).
+  try:dry=config_dry_run(args.config,code)
+  except RuntimeError as error:
+   task=(task_states(value["state_root"]).get(tree_dir.name) or (None,))[0]
+   steward_spool(value["state_root"],"install_trial_failed",{"tree":tree_dir.name,"task":task,"error":str(error)[-300:]})
+   board_note(value,task,"Automatic: your broker install was refused before going live: "+str(error)[-700:]+". Nothing changed for other sessions.")
+   raise
+  return {**ensure_trial(value,code,tree_dir,settings,args.config),"config_dry_run":dry,"front_check":front,"audit":str(gate.get("reason"))[:300]}
+ except BaseException as error:
+  give_up_turn(value,args.install_tree,error);raise
 ROLLBACK_REQUEST="coordination/broker-rollback.json"
 # The host helper's answer to the last request (Helper.auto_revert), readable by the broker: one request per running release.
 ROLLBACK_DONE="broker-rollback.done.json"
@@ -835,6 +1078,7 @@ def install(args):
   # Jobs queued behind the drain have not started, and a running check is requeued after the restart.
   if holds_install(job,time.time(),install_safety(value.get("scheduler"))["decision_hold_seconds"]):
    steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"build queue not idle","job":job.get("job_id"),"status":job.get("status")})
+   give_up_turn(value,args.install_tree,"the build queue was not idle")
    raise RuntimeError("Build queue must be idle before installation")
  if args.install_tree and (len(args.install_tree)!=64 or any(c not in "0123456789abcdef" for c in args.install_tree)):raise ValueError("Exact reviewed tree hash required")
  reviewed=Path(value["state_root"])/"coordination/trees"/args.install_tree/"v3/build-service" if args.install_tree else source
@@ -844,7 +1088,9 @@ def install(args):
   # The release this install goes over: the lineage chain follows it (install_chain), past reverted installs.
   running_before=installed.name or None
   if installed.is_dir():
-   front_seconds=60*int(((cfg.load(args.config).get("scheduler")or{}).get("park_after_minutes"))or 15)
+   live=cfg.load(args.config).get("scheduler")or{};front_seconds=60*int(live.get("park_after_minutes")or 15)
+   # The live front-check limit, as the trial uses, not the built-in default (review 12-24).
+   check_seconds=install_safety(live)["front_check_timeout_seconds"]
    states=task_states(value["state_root"])
    conflict=install_conflict(reviewed.parent.parent,installed,checkout,value["install_root"],value["state_root"]);replaced=conflict["replaced"]
    if conflict["stale"] and not args.allow_stale_tree:
@@ -852,11 +1098,15 @@ def install(args):
     try:merged=stack(value,tree_dir,installed,conflict["stale"])
     except StackConflict as error:
      conflict_refused(value,args.install_tree,error.holders)
-     install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True);raise
+     install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True,check_seconds=check_seconds);raise
+    # Merged bytes have no approver's digest of their own: they install only with a passed front check on exactly
+    # these bytes (the helper's check_installed ties the rest to the approved files and the running release).
+    try:front_checked(value,tree_dir,merged)
+    except RuntimeError as error:give_up_turn(value,args.install_tree,error);raise
     reviewed=merged;replaced=replaced+[dict(h,merged=True) for h in conflict["stale"]]
     stacked=stacked_trees(conflict["stale"],read_lineage(value["install_root"]))
     steward_spool(value["state_root"],"install_merged",{"tree":args.install_tree,"holders":conflict["stale"]})
-   ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds)
+   ahead=install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,check_seconds=check_seconds)
    if ahead:
     steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"install queue","holder_task":ahead.get("task_id")})
     raise RuntimeError(queue_refusal(ahead))

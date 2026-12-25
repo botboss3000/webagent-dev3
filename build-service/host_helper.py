@@ -1207,7 +1207,10 @@ class Helper:
         safety = (self.build_config().get("scheduler") or {}).get("install_safety") or {}
         command = ["python3", "-B", str(lifecycle), "trial", "--config", self.profile["build_config"], "--install-tree", args["tree_hash"]]
         result = self.runner(command + (["--allow-stale-tree"] if args.get("allow_stale_tree") else []), capture_output=True, text=True,
-                             timeout=int(safety.get("trial_timeout_seconds", 600)) + 900)
+                             timeout=int(safety.get("trial_timeout_seconds", 600)) + 900
+                             # The front check (broker tests on the install bytes) runs inside the trial; it may run
+                             # twice (the installed release's run of failed tests) and repeat when the bytes change.
+                             + 4 * int(safety.get("front_check_timeout_seconds", 1200)))
         if result.returncode == TRIAL_WAIT:
             try:
                 why = json.loads(result.stdout.strip().splitlines()[-1])["waiting"]

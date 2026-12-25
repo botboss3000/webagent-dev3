@@ -5363,6 +5363,14 @@ UI_VERIFY_RETRY_SECONDS = 5
 RELEASE_OPERATIONS = frozenset(("deploy", "build_deploy", "ui_deploy", "plugin_deploy",
                                 "host_service_deploy"))
 # Broker-made check jobs that hold nothing: no job waits behind them, and a broker restart ends them for good.
+# Top-level broker files an app release reads (deploy.sh runs deploy.py): they never count as broker-only (in_host_scope).
+# The Rust build reads no build-service file (executor.AHEAD_UNREAD). The api image bakes v3/build-service
+# (Dockerfile:147; Dockerfile:22 copies it for build-time tests) but runtime shadows it with the installed service_dir
+# (the workspace executor's read-only bind mount, host.py:3970); no other runtime reader; host-only releases leave that
+# copy stale but unused. deploy.py also loads config.py and install.py beside it; those two stay host-only through the
+# scope list, which in_host_scope checks first (a listed module's bytes are compared with the installed broker in
+# host_source_only), for the same reason.
+BROKER_APP_INPUTS = frozenset(("deploy.py", "config.py", "install.py"))
 AHEAD_TASKS = frozenset(("merge_precheck", "early_release"))
 
 
@@ -16281,7 +16289,7 @@ class Broker:
                 else:
                     raise ValueError("performance snapshot special file forbidden")
 
-    def _release_plan(self,changed,current_changed,candidate,base_blob,trusted):
+    def _release_plan(self,changed,current_changed,candidate,base_blob,trusted,mixed_check=True):
         """Select the release lane once for finish and preflight; reads only, no reservation."""
         # Broker files that already match the installed broker need no app build: the
         # task's other files pick the lane, so a broker+UI task publishes as ui_deploy.
@@ -16347,6 +16355,19 @@ class Broker:
                      +" while the old broker keeps running. "
                      +("Install this task tree while idle (lifecycle.py install --install-tree <task tree hash>), then finish again; the other files then release in their own lane."
                        if trusted.get("local_caller")else"Request host_admin broker_install with this task_id and the tree_hash that status and preflight return; once it is installed, finish again and the other files release in their own lane."))
+        # 12-23: a task mixing broker code and app files held every release and check for ~23 min (gap wait, then a full
+        # app build under the install hold). Warn only; the release still works.
+        # The lane is the release plan's own choice for the task's other files (docs and tests aside): warn only when that
+        # part needs an app build. Before the broker part is installed this call's own lane counts the broker files too,
+        # so plan the other files alone.
+        app_part=[p for p in current_changed if not self.in_host_scope(p) and not p.startswith("v3/tests/")
+                  and not (p.startswith("v3/docs/") and p.endswith(".md"))]
+        mixed=None
+        if mixed_check and broker_code and app_part:
+            lane=self._release_plan([p for p in changed if p in app_part],app_part,candidate,base_blob,trusted,mixed_check=False)["operation"]
+            if lane=="build_deploy":
+                mixed=("This task changes both the broker and the app: its broker install holds every other release and check until "
+                       "the full app build is done. Release the broker part in its own task first.")
         if not host_only and broker_paths and all(self.in_host_scope(p) for p in current_changed):
             # A build_deploy would rebuild unchanged app images and still not install the broker.
             refusal=("Broker-only change is not installed: build_deploy would rebuild app images and leave the old broker running. "
@@ -16358,7 +16379,8 @@ class Broker:
             refusal=("Possible credentials in changed files: "+", ".join(f"{p.removeprefix('v3/')} line {line} ({kind})"for p,(line,kind)in leaked[:20])
                      +". Remove them; for a test fixture keep the value but avoid a credential-shaped literal (for example Rust concat!). Key prefixes (sk-, ghp_, AKIA) count only at the start of a word.")
         return {"operation":operation,"changed_paths":sorted(all_changed),"ui_only":ui_only,"plugin_only":plugin_only,"index_only":False,"host_only":host_only,
-                "refusal":refusal,"broker_install_required":bool(broker_paths)and not host_only and not host_split,"shared_ui_paths":shared_ui}
+                "refusal":refusal,"broker_install_required":bool(broker_paths)and not host_only and not host_split,"shared_ui_paths":shared_ui,
+                **({"warning":mixed}if mixed else{})}
 
     def _require_expected_plan(self,args,plan):
         """Refuse a finish whose broker-computed paths or lane differ from the caller's stated plan."""
@@ -16389,10 +16411,19 @@ class Broker:
                  "v3/docs/boot-supervisor.md","v3/docs/engine-modularization.md","v3/docs/index.md",release.LIVE_MANIFEST}
         return review_modules,allowed
 
-    # Whether the broker-only lane may publish this path: a listed broker file, or a top-level Python test module (never in app images).
+    # Whether the broker-only lane may publish this path: a listed broker file, a top-level Python test module (never in
+    # app images), or (12-23, blocker 17) any top-level broker file the installed broker release carries and no app
+    # build or deployment reads (BROKER_APP_INPUTS). The bytes are compared with the installed file in host_source_only;
+    # a file never installed (local_models_relay.py, sidekick_bootstrap.py) keeps the full build.
     def in_host_scope(self,path):
         name=path.removeprefix("v3/tests/")
-        return path in self.host_source_scope()[1] or (name!=path and "/" not in name and name.startswith("test_") and name.endswith(".py"))
+        if path in self.host_source_scope()[1] or (name!=path and "/" not in name and name.startswith("test_") and name.endswith(".py")):
+            return True
+        broker=path.removeprefix("v3/build-service/")
+        if broker==path or "/" in broker or broker in BROKER_APP_INPUTS or broker.endswith(".md"):
+            return False
+        installed=Path(CONFIG["service_dir"])/("bootstrap.py" if broker=="install.py" else broker)
+        return installed.is_file() and not installed.is_symlink()
 
     def _install_mismatch(self,changed,blob):
         """Which changed broker file the running broker does not carry, so a re-merge after broker_install is named (#230)."""
@@ -16422,7 +16453,9 @@ class Broker:
         if not self.administrator(trusted) or not changed or not all(in_scope(p) for p in changed):return False
         try:files=release.entries(blob,context_digest)
         except (ValueError,tarfile.TarError):return False
-        selected=sorted(n for n in review_modules if "v3/build-service/"+n in changed)+["host.py"]+[name for name in ("ownership.py","boot_host.py")if "v3/build-service/"+name in changed]
+        # Every changed broker file (listed or admitted by in_host_scope's installed-file rule) must equal the installed bytes.
+        selected=sorted({p.removeprefix("v3/build-service/") for p in changed if p.startswith("v3/build-service/")
+                         and "/" not in p.removeprefix("v3/build-service/") and not p.endswith(".md")}|{"host.py"})
         for name in selected:
             path=Path(CONFIG["service_dir"])/("bootstrap.py"if name=="install.py"else name)
             # A module never installed yet is not "already installed": take the full path.
@@ -20654,7 +20687,8 @@ class Broker:
                                 **({"base_behind": base_behind} if base_behind else {}),
                                 "release_plan": {"inputs_sha256": context_digest(task)[0], "operation": plan["operation"], "changed_paths": plan["changed_paths"],
                                     **({"guard_tests": guards} if (guards := scheduler_module.guard_tests(plan["changed_paths"])) else {}),
-                                    "refusal": refusal, "broker_install_required": plan.get("broker_install_required", False)},
+                                    "refusal": refusal, "broker_install_required": plan.get("broker_install_required", False),
+                                    **({"warning": plan["warning"]} if plan.get("warning") else {})},
                                 **({"rebased": item["rebased"]} if item.get("rebased") else {}),
                                 **({"waiting_overlaps": waiting[:20]} if waiting else {})}
                     if not job or job["status"] != "needs_decision":
@@ -21488,6 +21522,9 @@ class Broker:
                 value["progress_note"] = progress_note(job)
                 if job.get("status") == "queued":
                     value["queue"] = self._queue_block(job)
+                    # Why it has not started (an install hold, a gap wait, ...): the monitor's queue line shows it.
+                    if job.get("waiting_reason"):
+                        value["waiting_reason"] = str(job["waiting_reason"])[:300]
                     # Who this job waits behind: task, owning session (session= in its summary) and phase.
                     items = {item.get("task_id"): item for item in self.work.values()}
                     def session(task_id):
@@ -21500,7 +21537,9 @@ class Broker:
                                                "status": other.get("status"), "phase": other.get("phase")}
                                               for other in sorted(self.jobs.values(), key=lambda j: (j.get("status") != "running", self._start_order(j, first)))
                                               if other is not job and other.get("status") in {"queued", "running"}
-                                              and other.get("check_task") not in AHEAD_TASKS
+                                              # A sidekick compile ahead never holds a start (README "Compile ahead"); 12-23 it was named as
+                                              # the job a held check waited behind.
+                                              and other.get("check_task") not in AHEAD_TASKS | {"compile_ahead"}
                                               and not (scheduler_module.merge_member(job) and scheduler_module.merge_member(other))
                                               and (other.get("status") == "running" or self._start_order(other, first) < mine)][:8]
                     # An uncertain release starts nothing but holds every queued job until it is reconciled.

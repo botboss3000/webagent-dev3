@@ -249,6 +249,12 @@ class LeaseHoldersTests(unittest.TestCase):
         ("sidekick.py","cmd_run","kill"),("sidekick.py","cmd_run","rm"),("sidekick.py","cmd_run","start"),("sidekick.py","kill_containers","rm"),
         ("sidekick.py","run_installers","kill"),("sidekick.py","run_installers","rm"),("sidekick.py","run_installers","start"),
         ("host_helper.py","boot_extract","rm"),
+        # The install front check's own uniquely named container (webagent-front-check-<tree>), removed before its
+        # run and on timeout inside the install trial, plus any leftover webagent-front-check-<hex> container of a
+        # trial killed from outside; never an app container. Assumes front checks never run at once (the host
+        # helper runs installs and their trials one at a time under its install.lock, host_helper.py supervise), since each
+        # run removes every front-check container it finds.
+        ("lifecycle.py","run_front_tests","rm"),
         # Rollback inside reconfigure.apply's effects_lease (tests/test_reconfiguration.py EffectsLeaseTests).
         ("reconfigure.py","apply","rm"),
         # Not under the lease, reviewed: Host Admin container_restart (an approved host request).

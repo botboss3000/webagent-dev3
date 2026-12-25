@@ -1671,6 +1671,20 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertNotEqual(owner["owner_kind"],"app")
         self.assertFalse(module.broker_child(os.getpid()))
 
+    def test_a_queued_job_names_why_it_waits_and_never_a_compile_ahead(self):
+        """12-23: a held check was shown "queued behind" the sidekick's compile ahead, which never holds a start;
+        its real reason (an install hold) is now in its progress."""
+        mine=self.begin("ahead-mine");now=time.time()
+        self.broker.jobs["ahead-job"]={"job_id":"ahead-job","task_id":None,"status":"running","phase":"compile_ahead","created_at":now-60,
+            "operation":"check","check_task":"compile_ahead"}
+        self.broker.jobs["mine-job"]={"job_id":"mine-job","task_id":"ahead-mine","status":"queued","created_at":now,"ownership_id":mine["key"],
+            "operation":"check","user_id":"codex-local","workspace":self.workspace,"waiting_reason":"held by the broker install of task x "+"y"*400}
+        mine["job_id"]="mine-job"
+        progress=self.call("v3_build_progress",{"job_id":"mine-job"})
+        self.assertNotIn("ahead-job",[row["job_id"]for row in progress["queued_behind"]])
+        self.assertTrue(progress["waiting_reason"].startswith("held by the broker install of task x"))
+        self.assertEqual(len(progress["waiting_reason"]),300)
+
     def test_wait_cycle_through_an_uncertain_release_and_its_sessions_fix_task(self):
         """This morning's deadlock: mine is queued behind an uncertain release while the same session's fix
         task waits for a claim mine holds. Progress names the holder and reports the cycle once."""

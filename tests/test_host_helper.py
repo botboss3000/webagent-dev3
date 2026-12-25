@@ -1024,6 +1024,56 @@ class SupervisorTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "merge-base digests.*request the install again"):
             self.helper.check_installed(record, "/releases/old")
 
+    def test_the_front_checked_stack_is_what_the_helper_accepts(self):
+        """12-23 joint test (install-front-check + install-manifest-verify): the broker's own stacking (merge_holders)
+        makes the merged bytes, the front check passes on exactly them (front_checked), and the helper's own merge
+        (check_installed) accepts the same bytes once live. Tampered output fails both."""
+        import io, json, tarfile
+        spec_l = importlib.util.spec_from_file_location("joint_lifecycle", Path(__file__).resolve().parents[1] / "build-service" / "lifecycle.py")
+        lifecycle = importlib.util.module_from_spec(spec_l)
+        spec_l.loader.exec_module(lifecycle)
+        tree = self.helper.tree_root(self.TREE)
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w") as archive:
+            body = b"a\nb\nc\nd\ne\n"
+            info = tarfile.TarInfo("v3/build-service/host.py"); info.size = len(body)
+            archive.addfile(info, io.BytesIO(body))
+        (tree / "baseline.tar").write_bytes(buffer.getvalue())
+        (tree / "v3/build-service/host.py").write_bytes(b"A\nb\nc\nd\ne\n")  # this task: line 1
+        (tree / "v3/tests").mkdir(parents=True, exist_ok=True)
+        (tree / "v3/tests/test_host_joint.py").write_text('load("build-service/host.py")\n')
+        old, new = Path(self.temp.name) / "published/old", Path(self.temp.name) / "published/new"
+        old.mkdir(parents=True)
+        (old / "host.py").write_bytes(b"a\nb\nc\nd\nE\n")  # holder: line 5, uncommitted and running
+        (old / "installed.json").write_text(json.dumps({"host_sha256": "x", "modules": {}}))
+        # The broker side: stack the holder into the tree's files, then front-check exactly those bytes.
+        value = {"install_root": str(Path(self.temp.name) / "install"), "state_root": str(Path(self.temp.name) / "jobs")}
+        merged = Path(value["install_root"]) / "merged" / tree.name
+        with mock.patch.object(lifecycle, "secure_dirs", lambda path: Path(path).mkdir(parents=True, exist_ok=True)):
+            self.assertEqual(lifecycle.merge_holders(tree, old, [{"file": "host.py"}], merged), [])
+            ran = []
+            runner = lambda v, t, code, names, timeout, scratch: (ran.append((Path(code), names)), ("Ran 1 test\nOK\n", True))[1]
+            result = lifecycle.front_check(value, merged, tree, lifecycle.install_safety({}), ["host.py"], runner=runner)
+        self.assertTrue(result["passed"])
+        self.assertEqual(ran, [(merged, ["test_host_joint"])])
+        self.assertEqual((merged / "host.py").read_bytes(), b"A\nb\nc\nd\nE\n")
+        lifecycle.front_checked(value, tree, merged)
+        # The helper side: those merged bytes go live; its own merge agrees.
+        new.mkdir(parents=True)
+        shutil.copy(merged / "host.py", new / "host.py")
+        (new / "installed.json").write_text(json.dumps({"host_sha256": "x", "modules": {}}))
+        request, _ = self.install()
+        record = self.helper.load(request["id"])
+        self.config.write_text(self.config.read_text().replace("/releases/old", "/releases/new"))
+        self.helper.check_installed(record, "/releases/old")
+        # Bytes other than the front-checked merge are refused by both.
+        (merged / "host.py").write_bytes(b"A\nb\nX\nd\nE\n")
+        with self.assertRaisesRegex(RuntimeError, "differ from the front-checked bytes"):
+            lifecycle.front_checked(value, tree, merged)
+        (new / "host.py").write_bytes(b"A\nb\nX\nd\nE\n")
+        with self.assertRaisesRegex(RuntimeError, r"differ from the approved bytes \(host.py\)"):
+            self.helper.check_installed(record, "/releases/old")
+
     def test_a_missing_or_linked_tree_is_refused_by_name(self):
         root = self.helper.tree_root(self.TREE) / "v3/build-service"
         os.symlink("/etc/passwd", root / "passwd.py")

@@ -7,6 +7,7 @@ import socket
 import subprocess
 import importlib.util
 import io
+import re
 import json
 from pathlib import Path
 import tarfile
@@ -298,6 +299,29 @@ class BuildTests(unittest.TestCase):
         Path(task["workspace_path"], "README.md").write_text("planned edit")
         digest = self.call("v3_build_work", {"action":"status", "task_id":"plan-task"})["own"][0]["workspace_inputs_sha256"]
         return digest
+
+    def test_preflight_warns_when_a_task_mixes_broker_code_and_app_files(self):
+        """12-23: a broker install from a mixed task held every release and check until its full app build was done."""
+        self.runner.blob = context(extra={"v3/README.md":"released", "v3/build-service/host.py":"x = 1\n", "v3/src/main.rs":"fn main() {}\n",
+                                          "v3/web/app.js":"export const x = 1;\n"})
+        task = self.call("v3_build_work", {"action":"begin", "task_id":"mixed-task", "summary":"mixed", "mode":"isolated"})
+        Path(task["workspace_path"], "build-service/host.py").write_text("x = 2\n")
+        Path(task["workspace_path"], "src/main.rs").write_text("fn main() { }\n")
+        plan = self.call("v3_build_work", {"action":"preflight", "task_id":"mixed-task"})["release_plan"]
+        self.assertIn("changes both the broker and the app", plan["warning"])
+        self.assertIn("Release the broker part in its own task first", plan["warning"])
+        Path(task["workspace_path"], "src/main.rs").write_text("fn main() {}\n")
+        self.assertNotIn("warning", self.call("v3_build_work", {"action":"preflight", "task_id":"mixed-task"})["release_plan"])
+        # Docs and test helpers beside broker code are an ordinary broker task.
+        Path(task["workspace_path"], "docs").mkdir(exist_ok=True)
+        Path(task["workspace_path"], "docs/x.md").write_text("note\n")
+        Path(task["workspace_path"], "tests").mkdir(exist_ok=True)
+        Path(task["workspace_path"], "tests/support.py").write_text("HELPER = 1\n")
+        self.assertNotIn("warning", self.call("v3_build_work", {"action":"preflight", "task_id":"mixed-task"})["release_plan"])
+        # Quick asset work (a hot web file) beside broker code needs no app build: no warning.
+        Path(task["workspace_path"], "web/app.js").write_text("export const x = 2;\n")
+        plan = self.call("v3_build_work", {"action":"preflight", "task_id":"mixed-task"})["release_plan"]
+        self.assertNotIn("warning", plan)
 
     def test_begin_returns_the_digest_status_reports(self):
         self.runner.blob = context(extra={"v3/README.md":"released"})
@@ -596,6 +620,77 @@ class BuildTests(unittest.TestCase):
         self.broker.jobs["long"]["operation"] = "build_deploy"
         self.assertFalse(self.broker._drain_fast_lane_open())
         self.broker.jobs.pop("long")
+
+    def test_every_broker_file_the_app_build_reads_is_an_app_input(self):
+        """12-23: a broker file an app build or deploy reads must be in BROKER_APP_INPUTS, or its change would publish
+        host-only without the app build (in_host_scope)."""
+        root = Path(__file__).resolve().parents[1]
+        sources = [root / "Dockerfile", root / "deploy.sh", root / "build.rs"]
+        found = set()
+        for path in sources:
+            if path.is_file():
+                found |= set(re.findall(r"build-service/([A-Za-z0-9_.-]+\.(?:py|sh|json|Dockerfile))", path.read_text()))
+        # Files deploy.py itself opens beside it are read by every app deploy too.
+        deploy = root / "build-service/deploy.py"
+        found |= set(re.findall(r'with_name\("([A-Za-z0-9_.-]+)"\)', deploy.read_text()))
+        # Folder-wide copies of build-service carry every broker file. Only these two folder copies are known and allowed:
+        # Dockerfile:22 (tested_builder, build-time tests) and Dockerfile:147 (api image, shadowed at runtime by the
+        # installed service_dir bind mount in the workspace executor). Any other folder-wide copy fails here.
+        known = {"COPY v3/build-service ./build-service", "COPY v3/build-service /opt/v3/build-service"}
+        wide = [line.strip() for path in sources if path.is_file() for line in path.read_text().splitlines()
+                if re.search(r"(?:^|[\s/])build-service/?(?:\s|$)", line) and line.strip().upper().startswith(("COPY", "ADD"))]
+        self.assertEqual(sorted(set(wide) - known), [])
+        self.assertEqual(sorted(known - set(wide)), [])  # each known copy is still there, so its reason still holds
+        # A copy of the whole v3 folder carries build-service too. The one known, Dockerfile:163, is the workspace source
+        # template (seed snapshots of the source, not a running broker), so it is allowed here by name; any other fails.
+        whole = {"COPY --exclude=docs v3 /opt/v3/source-template"}
+        copies = [line.strip() for path in sources if path.is_file() for line in path.read_text().splitlines()
+                  if re.match(r"(?:COPY|ADD)\b.*\sv3/?\s", line.strip(), re.I)]
+        self.assertEqual(sorted(set(copies) - whole), [])
+        self.assertEqual(sorted(whole - set(copies)), [])
+        self.assertIn("deploy.py", found)  # deploy.sh's own call: the scan sees real readers
+        self.assertIn("config.py", found)
+        self.assertEqual(sorted(found - host.BROKER_APP_INPUTS), [])
+
+    def test_an_installed_unlisted_broker_module_releases_host_only(self):
+        """12-23 blocker 17: audit.py was missing from the scope list, so its installed change rebuilt the app. A top-level
+        broker file counts as broker-only when the installed broker carries exactly its bytes and no app release reads it."""
+        admin = {**self.trusted, "administrator": True}
+        blob = context(extra={"v3/build-service/newmod.py":"x = 1\n", "v3/build-service/host.py":"h\n",
+                              "v3/build-service/deploy.py":"d\n"})
+        changed = ["v3/build-service/newmod.py"]
+        real_fstat = host.os.fstat
+        def as_root(fd):
+            info = real_fstat(fd)
+            return host.os.stat_result((info.st_mode & ~0o022, info.st_ino, info.st_dev, 1, 0, 0, info.st_size, 0, 0, 0))
+        with tempfile.TemporaryDirectory() as installed, patch.dict(host.CONFIG, {"service_dir": installed}), \
+                patch.object(host.os, "fstat", as_root):
+            Path(installed, "host.py").write_text("h\n")
+            self.assertFalse(self.broker.in_host_scope("v3/build-service/newmod.py"))  # not installed: full build
+            Path(installed, "newmod.py").write_text("x = 1\n")
+            self.assertTrue(self.broker.in_host_scope("v3/build-service/newmod.py"))
+            self.assertTrue(self.broker.host_source_only(changed, blob, admin))
+            # Other bytes than the installed ones: not host-only.
+            Path(installed, "newmod.py").write_text("x = 0\n")
+            self.assertFalse(self.broker.host_source_only(changed, blob, admin))
+            # A broker file an app release reads stays an app input even when installed.
+            Path(installed, "deploy.py").write_text("d\n")
+            self.assertFalse(self.broker.in_host_scope("v3/build-service/deploy.py"))
+            self.assertFalse(self.broker.host_source_only(["v3/build-service/deploy.py"], blob, admin))
+            # The mixed-task warning: silent for an installed module beside docs, true beside an app build.
+            Path(installed, "newmod.py").write_text("x = 1\n")
+            self.runner.blob = context(extra={"v3/build-service/newmod.py":"x = 0\n", "v3/build-service/host.py":"h\n",
+                                              "v3/src/main.rs":"fn main() {}\n"})
+            task = self.call("v3_build_work", {"action":"begin", "task_id":"newmod-task", "summary":"newmod", "mode":"isolated"})
+            Path(task["workspace_path"], "build-service/newmod.py").write_text("x = 1\n")
+            Path(task["workspace_path"], "docs").mkdir(exist_ok=True)
+            Path(task["workspace_path"], "docs/x.md").write_text("note\n")
+            plan = self.call("v3_build_work", {"action":"preflight", "task_id":"newmod-task"}, trusted=admin)["release_plan"]
+            self.assertNotIn("warning", plan)
+            self.assertEqual(plan["operation"], "host_service_deploy")
+            Path(task["workspace_path"], "src/main.rs").write_text("fn main() { }\n")
+            plan = self.call("v3_build_work", {"action":"preflight", "task_id":"newmod-task"}, trusted=admin)["release_plan"]
+            self.assertIn("changes both the broker and the app", plan["warning"])
 
     def test_uninstalled_broker_only_change_is_refused_before_any_job(self):
         digest = self.broker_fixture({"build-service/README.md":"broker edit"})
