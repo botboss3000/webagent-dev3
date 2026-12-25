@@ -50,6 +50,7 @@ context, capability and assets services in the loop container) do not use `traci
 | `webagent_push` | warn | Push notifications: every push service answer outside 200-299 and unreachable push services (device id, service and status only, never an address), unsupported push services (host name once), a new-device mail held back by a sending cap, and a new notification key | keep |
 | `webagent_abilities`, `webagent_extensions`, `webagent_files`, `webagent_manager`, `webagent_models`, `webagent_system`, `webagent_system_host`, `webagent_webapp`, `webagent_host_core` | warn | Each module's own deferred or failed work | keep |
 | `feedback` | info | One line per feedback attempt (user id, kind, outcome) | keep |
+| `webagent_store_host::deleted_cleanup` | info | About once a day and at each loop start, one line per account with the numbers of long-deleted chats' leftovers; a line when leftovers are erased or brought back (`docs/storage-limits.md`). The rest of `webagent_store_host` is not listed (errors only) | keep |
 | `webagent_storage` | error (not listed) | Database transactions held open too long (below) | keep |
 
 The `warn` level is quiet while the app is healthy: those lines describe failures and deferrals.

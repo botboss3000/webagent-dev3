@@ -19,6 +19,7 @@
     "webagent_models": "warn",
     "webagent_notifications": "warn",
     "webagent_push": "warn",
+    "webagent_store_host::deleted_cleanup": "info",
     "webagent_system": "warn",
     "webagent_system_host": "warn",
     "webagent_v3": "info",
