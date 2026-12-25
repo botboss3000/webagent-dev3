@@ -96,6 +96,47 @@ sessions; and everything that is not a session's chat, files or folders (Main No
 agents, own skills, settings, credentials, saved UI elements, guest archives: only the owner
 deletes those, or their year runs out).
 
+## Long-deleted chats
+
+Deleting a chat erases its content at once. Three records stay: the deletion marker
+(`session:ID`), the receipt of the delete request (`receipt:session:delete:ID:...`) and the
+chat's own copy of the Main Notes (`session_main_notes:ID`; the Main Notes themselves are stored
+elsewhere and are never part of this). They cannot restore the chat. The marker keeps a late write
+from recreating it, and the receipt lets a repeated delete request succeed; once they are gone such a
+request answers "not found".
+
+The clean-up (`crates/store-host/src/deleted_cleanup.rs`) runs in the loop's background pass, per
+account, by `deleted_sessions` in `config/storage/storage-settings.json`, which it reads each time.
+It reads the file as it is, never the last good version other settings fall back to, so a missing or
+broken file, or an invalid value, means off. Once a day, and at each loop start, the pass visits every
+account, idle ones too.
+
+- `count` logs one line per account about once a day (and at each loop start), also when there is nothing: how much is due, in numbers only: "Leftovers of
+  long-deleted chats counted". It changes no chat record.
+- `erase` erases what is due. **It ships off** until it is decided (issue #641).
+
+Due is only a chat deleted at least `retention_days` ago (30) that its owner deleted. These stay,
+each counted under its reason:
+
+- a marker that lists actions with an unknown outcome;
+- a chat that another chat, not deleted, names as its parent;
+- a sub-agent chat that went with its parent, and a chat deleted with its agent, by a test or guest
+  expiry or by a storage clean-up (the panel's and the saved one use the same label), or without a
+  receipt.
+
+Every other record of such a chat stays too; those of the kinds a deletion clears
+(`SESSION_OWNED_PREFIXES`, `SESSION_OWNED_RECEIPTS`) are counted as `other_records`. The action
+ledger, usage records and guest archives are not touched.
+
+Erasing takes the account's lock for one chat at a time; each chat is one transaction that decides
+again from the records themselves. `erase_per_pass` and `erase_per_day` limit it, and switching it off
+stops it before the next chat. Each erase keeps a sealed copy in the same account database
+(`deleted_chat_copies`) for `copy_days` (14); `bring_back: true` puts the copies back and pauses
+erasing. The copies run out only while `erase` is on.
+
+Before `erase` is switched on: with the marker gone, nothing but the missing record itself stops a late
+write from recreating the chat (`require_active_session` accepts a chat without a record).
+
 ## How session sizes are computed
 
 Per session: `SUM(LENGTH(..))` over `interactions`, `chat`, `events` grouped by session, plus

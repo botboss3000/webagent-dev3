@@ -1003,6 +1003,46 @@ fn wipe_ships_on_and_settings_are_validated() {
 }
 
 #[test]
+/// The clean-up of long-deleted chats erases only when its switch is there and true: an absent
+/// section or key is off, an invalid value is an error the clean-up takes as off, and a save
+/// refuses it.
+fn deleted_cleanup_is_off_unless_switched_on() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../config/storage/storage-settings.json"
+    ))
+    .unwrap();
+    let shipped = settings::parse(&bytes).unwrap();
+    settings::validate(&shipped).unwrap();
+    settings::deleted_cleanup(&shipped).unwrap();
+    for absent in [json!({}), json!({"deleted_sessions": {}})] {
+        let cleanup = settings::deleted_cleanup(&absent).unwrap();
+        assert!(!cleanup.erase && !cleanup.count && !cleanup.bring_back);
+        assert_eq!((cleanup.retention_days, cleanup.copy_days), (30, 14));
+        assert_eq!((cleanup.erase_per_day, cleanup.erase_per_pass), (200, 10));
+    }
+    let off = settings::DeletedCleanup::default();
+    assert!(!off.erase && !off.count && !off.bring_back);
+    for (key, bad) in [
+        ("erase", json!("true")),
+        ("erase", json!(1)),
+        ("count", json!(null)),
+        ("bring_back", json!("no")),
+        ("retention_days", json!(0)),
+        ("erase_per_day", json!(0)),
+        ("erase_per_pass", json!(101)),
+        ("copy_days", json!(0)),
+        ("eraze", json!(true)),
+    ] {
+        let value = json!({"deleted_sessions": {key: bad}});
+        assert!(settings::validate(&value).is_err(), "{value}");
+        if key != "eraze" {
+            assert!(settings::deleted_cleanup(&value).is_err(), "{value}");
+        }
+    }
+}
+
+#[test]
 /// DICTIONARY-BOUND: the shipped (live) budget is valid, absence means 64 MiB, a save refuses an
 /// out-of-range value or an unknown key in the section.
 fn dictionary_budget_defaults_to_64_mib_and_is_validated() {

@@ -6,6 +6,7 @@
 //! rebuilds from the trimmed rows. `retention_marks` records how far each
 //! session is trimmed, so a pass only reads new rows.
 use super::*;
+use crate::deleted_cleanup::DeletedCleanupStoreExt;
 use crate::session::ChatSessionStoreExt;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -80,6 +81,10 @@ impl HistoryRetentionStoreExt for Store {
             .map(|policy| (policy.trim_idle_days, policy.compress_idle_days))
             .unwrap_or((7, 7));
         let now = webagent_host_core::now() as i64;
+        // First, and apart from the steps below: neither side's failure holds up the other.
+        if let Err(error) = self.clean_deleted_chats_when_due(now).await {
+            tracing::warn!(%error, "Clean-up of long-deleted chats deferred");
+        }
         // A test account's chats are deleted once idle past its retention (live config).
         if self
             .accounts_repository()

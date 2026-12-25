@@ -58,6 +58,7 @@ pub mod attachments;
 pub mod background_tasks;
 pub mod context_assets;
 pub mod conversation_history;
+pub mod deleted_cleanup;
 pub mod engine;
 pub mod followup_queue;
 pub mod history_retention;

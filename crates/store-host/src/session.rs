@@ -22,7 +22,7 @@ pub use webagent_chat::session::{
 /// Which sessions a permanent deletion accepts.
 
 /// Per-session documents keyed `{prefix}:{sid}` that go with their session.
-const SESSION_OWNED_PREFIXES: [&str; 16] = [
+pub(crate) const SESSION_OWNED_PREFIXES: [&str; 16] = [
     "session_mode",
     "auto_plus",
     "session_checkpoint",
@@ -43,7 +43,7 @@ const SESSION_OWNED_PREFIXES: [&str; 16] = [
 ];
 
 /// Receipt namespaces keyed `{prefix}:{sid}:...` that go with their session.
-const SESSION_OWNED_RECEIPTS: [&str; 12] = [
+pub(crate) const SESSION_OWNED_RECEIPTS: [&str; 12] = [
     "receipt:message",
     "receipt:queue",
     "receipt:agent_message",
@@ -165,7 +165,6 @@ pub trait ChatSessionStoreExt {
     async fn reusable_draft_session(&self, agent_id: &str) -> Result<Option<Value>>;
     async fn reusable_draft_session_decrypting(&self, agent_id: &str) -> Result<Option<Value>>;
     async fn spawn_child_sessions(&self, sid: &str) -> Result<Vec<Value>>;
-    async fn purge_deleted_sessions(&self, retention_days: u64, limit: usize) -> Result<usize>;
     /// Permanently erase this account's hidden Chat designer sessions created at least 24 hours
     /// before `now`; returns when the next one is due, or `None` when none is left.
     async fn expire_hidden_sessions(&self, now: i64) -> Result<Option<i64>>;
@@ -519,37 +518,6 @@ impl ChatSessionStoreExt for Store {
             }
         }
         Ok(children)
-    }
-
-    /// Purge what is left of sessions deleted at least `retention_days` ago (their tombstone,
-    /// delete receipts, Main Notes and any per-session record the erase left), at most
-    /// `limit` sessions per call. Deleted sessions can never be opened or restored ("Delete
-    /// permanently"); archived and active ones are never touched. Nothing
-    /// calls it at present: it never ran on a real account before 2026-12-24 (#599), so
-    /// starting it needs a decision about the records it would remove. Returns how many sessions were purged.
-    async fn purge_deleted_sessions(&self, retention_days: u64, limit: usize) -> Result<usize> {
-        let Some(facts) = self.session_facts().await else {
-            return Ok(0);
-        };
-        let cutoff = (webagent_host_core::now() as i64).saturating_sub(
-            i64::try_from(retention_days.saturating_mul(86_400)).unwrap_or(i64::MAX),
-        );
-        let due: Vec<String> = facts
-            .into_iter()
-            .filter(|s| {
-                s.status.as_deref() == Some("deleted")
-                    && s.deleted_since.is_some_and(|since| since <= cutoff)
-            })
-            .map(|s| s.id)
-            .take(limit)
-            .collect();
-        let mut purged = 0;
-        for sid in due {
-            if self.purge_deleted_session(&sid).await? {
-                purged += 1;
-            }
-        }
-        Ok(purged)
     }
 
     async fn erase_unused_hidden_sessions(&self) -> Result<usize> {

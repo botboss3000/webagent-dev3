@@ -12,8 +12,14 @@
     "connect_wait_ms": 5000
   },
   "deleted_sessions": {
-    "_instructions": "retention_days: how long the records a permanently deleted chat leaves behind (its deletion marker, delete receipts and Main Notes) are kept before they are purged (at least 1). A deleted chat can never be opened or restored; the wait only keeps a repeated delete request answering as before. The purge is off at present: it never ran on a real account before 2026-12-24 (issue #599), and starting it would remove the records kept until then, so this value has no effect.",
-    "retention_days": 30
+    "_instructions": "What a permanently deleted chat leaves behind: its deletion marker, the receipt of the delete request and the chat's own copy of the Main Notes. A deleted chat can never be opened or restored; the wait keeps a repeated delete request answering as before. The loop's clean-up reads this file on every pass (docs/storage-limits.md, 'Long-deleted chats'). retention_days: days they stay at least (1 or more). count: true logs about once a day per account how much is due, in numbers only, and changes nothing. erase: true erases what is due; false, absent or invalid, or a file that cannot be read, means nothing is erased. Off until the counted numbers were seen and it is decided (issue #641). erase_per_day, erase_per_pass: most chats per account (1 to 10000, 1 to 100). copy_days: days a copy of the erased records stays in the account's own database (1 to 90); copies run out only while erase is on. bring_back: true puts those copies back and pauses erasing.",
+    "retention_days": 30,
+    "count": true,
+    "erase": false,
+    "bring_back": false,
+    "erase_per_day": 200,
+    "erase_per_pass": 10,
+    "copy_days": 14
   },
   "kept_copies": {
     "_instructions": "The cache of decoded records that carry a write counter (run records with their history, chat session records, session modes and ability states). A record is used again only while its counter, read fresh by every reader, is unchanged, so a bigger cache never serves an older record; it only saves decoding. One budget per process (API and each loop), shared by every account. budget_bytes: serialized JSON bytes kept (64 KiB to 64 MiB, default 4194304 = 4 MiB); a decoded record takes about 3.5x (history) to 11x (small-field records) its JSON bytes in memory (measured 12-02), so watch the container's memory before raising it. record_limit_bytes: the largest single record kept (64 KiB to budget_bytes, default 1048576 = 1 MiB); a long chat's run record is several hundred kB. Worst case: budget_bytes of JSON in every process that holds this cache, that is the API and each loop process, so budget_bytes x (1 + scheduler.loops) in all, and 3.5x to 11x that in real memory. Compare with the container limits (docs/capacity.md section 2.1): API 2 GiB, all loop processes together 8 GiB. Today's 4 MiB with 2 loops is at most 12 MiB of JSON (42-132 MiB of memory); the 64 MiB maximum with 4 loops would be 64 MiB of JSON in the API (224-704 MiB of memory) and 256 MiB across the loops (0.9-2.8 GiB). The hits, misses, evictions and the limits in force are in the Capacity answer under storage_in_force (kept_copies). Read at process start; a reviewed source edit on development.",

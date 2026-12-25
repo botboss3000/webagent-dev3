@@ -325,13 +325,21 @@ impl<
     }
     // Retire compacted reasoning outside the run loop. Each user-store job commits
     // atomically and remains queued after a failed attempt or process restart.
+    // Once a day it visits every account: the periodic scan skips idle ones, whose old rows
+    // and long-deleted chats are due by time alone.
     async fn reasoning_cleanup_worker(app: Self) {
+        const EVERY_ACCOUNT: Duration = Duration::from_secs(86_400);
+        let mut visited: Option<std::time::Instant> = None;
         loop {
             if app.stop.is_cancelled() {
                 break;
             }
-            match app.user_ids(false).await {
+            let every = visited.is_none_or(|at| at.elapsed() >= EVERY_ACCOUNT);
+            match app.user_ids(every).await {
                 Ok(users) => {
+                    if every {
+                        visited = Some(std::time::Instant::now());
+                    }
                     for user in users {
                         if app.stop.is_cancelled() {
                             break;

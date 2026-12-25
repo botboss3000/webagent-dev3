@@ -112,6 +112,9 @@ mod context_assets_moved_tests;
 #[path = "moved_tests/conversation_history.rs"]
 mod conversation_history_moved_tests;
 #[cfg(test)]
+#[path = "moved_tests/deleted_cleanup_tests.rs"]
+mod deleted_cleanup_tests;
+#[cfg(test)]
 #[path = "moved_tests/followup_queue.rs"]
 mod followup_queue_moved_tests;
 #[cfg(test)]

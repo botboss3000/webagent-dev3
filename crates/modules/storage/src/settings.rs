@@ -89,7 +89,19 @@ const KNOWN_KEYS: [(&str, &[&str]); 7] = [
             "connect_wait_ms",
         ],
     ),
-    ("deleted_sessions", &["_instructions", "retention_days"]),
+    (
+        "deleted_sessions",
+        &[
+            "_instructions",
+            "retention_days",
+            "count",
+            "erase",
+            "bring_back",
+            "erase_per_day",
+            "erase_per_pass",
+            "copy_days",
+        ],
+    ),
     (
         "process",
         &["_instructions", "max_blocking_threads", "allocator"],
@@ -115,6 +127,8 @@ pub fn validate(value: &Value) -> Result<()> {
     allocator(value)?;
     wipe(value)?;
     auto_release(value)?;
+    // On save only: the clean-up itself treats an invalid value as everything off.
+    deleted_cleanup(value)?;
     let object = value
         .as_object()
         .ok_or_else(|| anyhow!("storage-settings.json must be an object"))?;
@@ -431,6 +445,74 @@ pub fn deleted_session_retention_days(settings: &Value) -> Result<u64> {
 
 /// Retention of deleted sessions' remaining records unless the settings say otherwise.
 pub const DEFAULT_DELETED_SESSION_RETENTION_DAYS: u64 = 30;
+
+/// The clean-up of what permanently deleted chats leave behind (`deleted_sessions`). The
+/// default is everything off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeletedCleanup {
+    /// Log once a day how much there is, in numbers only.
+    pub count: bool,
+    /// Erase for good what is past its time.
+    pub erase: bool,
+    /// Put the kept copies back; nothing is erased meanwhile.
+    pub bring_back: bool,
+    pub retention_days: u64,
+    /// Most chats cleaned per account and day, and in one pass.
+    pub erase_per_day: u64,
+    pub erase_per_pass: u64,
+    /// Days a copy of the erased records stays in the account's database.
+    pub copy_days: u64,
+}
+
+/// Reads [`DeletedCleanup`]. An absent switch is off.
+pub fn deleted_cleanup(settings: &Value) -> Result<DeletedCleanup> {
+    let section = &settings["deleted_sessions"];
+    let switch = |key: &str| match section.get(key) {
+        None => Ok(false),
+        Some(value) => value.as_bool().ok_or_else(|| {
+            anyhow!("storage-settings.json deleted_sessions.{key} must be true or false")
+        }),
+    };
+    let number = |key: &str, absent: u64, high: u64| {
+        match section.get(key) {
+        None => Ok(absent),
+        Some(value) => value
+            .as_u64()
+            .filter(|n| (1..=high).contains(n))
+            .ok_or_else(|| {
+                anyhow!("storage-settings.json deleted_sessions.{key} must be a whole number from 1 to {high}")
+            }),
+    }
+    };
+    Ok(DeletedCleanup {
+        count: switch("count")?,
+        erase: switch("erase")?,
+        bring_back: switch("bring_back")?,
+        retention_days: deleted_session_retention_days(settings)?,
+        erase_per_day: number("erase_per_day", 200, 10_000)?,
+        erase_per_pass: number("erase_per_pass", 10, 100)?,
+        copy_days: number("copy_days", 14, 90)?,
+    })
+}
+
+/// [`deleted_cleanup`] of the settings file as it is right now. Unlike [`read_settings`] it
+/// never falls back to the last good version: a broken file must not keep erasing on.
+pub fn current_deleted_cleanup(root: &Path) -> Result<DeletedCleanup> {
+    // Only the first root: a release's older copy must not stand in for a removed file.
+    let file = if live::writable() {
+        let Some(root) = live::roots().into_iter().next() else {
+            return Ok(DeletedCleanup::default());
+        };
+        root.join(LIVE_SETTINGS)
+    } else {
+        settings_path(root)
+    };
+    match std::fs::read(file) {
+        Ok(bytes) => deleted_cleanup(&parse(&bytes)?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(DeletedCleanup::default()),
+        Err(error) => Err(error.into()),
+    }
+}
 
 /// Validate the optional administrator encryption switch; absence keeps encryption enabled.
 pub fn admin_encryption_enabled(settings: &Value) -> Result<bool> {
