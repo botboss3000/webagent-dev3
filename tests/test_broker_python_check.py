@@ -1,5 +1,6 @@
 """check=python_test runs named broker tests in a locked container and fails only on failures it introduced."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,10 +39,12 @@ class PythonCheckTests(unittest.TestCase):
             self.argv.append(argv); value = outputs.pop(0)
             if isinstance(value, Exception): raise value
             return value
+        # The task tree holds test_x (python_test_check checks named files in its snapshot); live holds `published`.
         with patch.object(self.broker.runner, "command", command, create=True), \
                 patch.object(host.release, "snapshot", return_value=b"tree"), \
                 patch.object(host.release, "extract", lambda root, blob, validate: root.mkdir(parents=True)), \
-                patch.object(host.release, "entries", return_value={p: (0o644, b"") for p in published}), \
+                patch.object(host.release, "entries", lambda blob, validate: {p: (0o644, b"") for p in
+                             (("v3/tests/test_x.py",) if blob == b"tree" else published)}), \
                 patch.object(self.broker, "_current_release_blob", return_value=b"live"), \
                 patch.dict(host.CONFIG["scheduler"], {"ui_test_image": "sha256:" + "e" * 64}), \
                 patch.object(host, "STATE", Path(self.temp.name)):
@@ -83,6 +86,7 @@ class PythonCheckTests(unittest.TestCase):
                     {"user_id": "u", "lease_until": time.time() + 60, "access_fingerprint": "f" * 64}, "w")
         with self.assertRaisesRegex(ValueError, "do not exist"):
             with patch.object(host.release, "snapshot", return_value=b"tree"), \
+                    patch.object(host.release, "entries", return_value={"v3/tests/test_x.py": (0o644, b"")}), \
                     patch.dict(host.CONFIG["scheduler"], {"ui_test_image": "sha256:" + "e" * 64}):
                 self.broker.python_test_check(self.job, self.root, ["test_missing"], 60)
 
@@ -103,6 +107,72 @@ class ReleaseGateTests(unittest.TestCase):
             self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/build-service/host.py", "v3/tests/test_other.py"]),
                              ["test_fix", "test_uses"])
             self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/docs/x.md"]), [])
+
+    def test_a_test_that_scans_every_module_runs_for_any_broker_change(self):
+        # 12-23 check 0c2a19e4: test_boot_supervisor globs build-service/*.py for docker calls, names no module, and
+        # was left out of a lifecycle.py gate that it fails.
+        with tempfile.TemporaryDirectory() as temp:
+            tests = Path(temp, "v3/tests"); tests.mkdir(parents=True)
+            (tests / "test_scan.py").write_text('for f in (ROOT/"build-service").glob("*.py"):\n    f.read_text()\n')
+            (tests / "test_fix.py").write_text("host = load('host.py')\n")
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/build-service/lifecycle.py"]), ["test_scan"])
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/build-service/host.py"]), ["test_fix", "test_scan"])
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/docs/x.md"]), [])
+            (tests / "test_list.py").write_text('for f in sorted((ROOT / "build-service").iterdir()):\n    f.read_text()\n')
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/build-service/lifecycle.py"]), ["test_list", "test_scan"])
+            for scan in ('os.listdir(ROOT / "build-service")', 'os.walk("build-service")', 'glob.glob("build-service/**")'):
+                self.assertIn("*", host.test_file_refs(scan))
+            self.assertNotIn("*", host.test_file_refs('tmp.glob("*.py")'))        # a listing that is not the broker folder
+
+    def test_computed_loads_and_non_python_broker_files_reach_their_tests(self):
+        # 12-23 Night R: load("resources") builds the file name, so no "resources.py" literal; README.md,
+        # scheduler-defaults.json or a Dockerfile alone selected nothing.
+        with tempfile.TemporaryDirectory() as temp:
+            tests = Path(temp, "v3/tests"); tests.mkdir(parents=True)
+            (tests / "test_dyn.py").write_text('def load(name):\n    return SERVICE / (name + ".py")\nresources = load("resources")\n')
+            (tests / "test_doc.py").write_text('text = (ROOT / "build-service/README.md").read_text()\n')
+            (tests / "test_cfg.py").write_text("import config\n")
+            (tests / "test_path.py").write_text('fixture = root / "README.md"\nfixture.read_text()\n')
+            (tests / "test_parts.py").write_text('(ROOT / "build-service" / "README.md").read_text()\n')
+            (tests / "test_folder.py").write_text('SERVICE = ROOT / "build-service"\n(SERVICE / "README.md").read_text()\n')
+            (tests / "test_name.py").write_text('Path(host.__file__).with_name("README.md").read_text()\n')
+            (tests / "test_var.py").write_text('GUIDE = SERVICE / "build-service/README.md"\n\ndef test():\n    GUIDE.read_text()\n')
+            (tests / "test_other.py").write_text("import json\n")
+            (tests / "test_sib.py").write_text('retention = scheduler.sibling("retention")\n')
+            (tests / "test_pct.py").write_text('def load(name):\n    return "%s.py" % name\nload("retention")\n')
+            gate = lambda *paths: host.broker_gate_tests(Path(temp), ["v3/build-service/" + p for p in paths])
+            self.assertEqual(gate("resources.py"), ["test_dyn"])
+            self.assertEqual(gate("retention.py"), ["test_pct", "test_sib"])
+            self.assertEqual(gate("README.md"), ["test_doc", "test_folder", "test_name", "test_parts", "test_var"])
+            self.assertEqual(gate("scheduler-defaults.json"), ["test_cfg"])
+            self.assertEqual(gate("compiler.Dockerfile"), [])
+
+    # Tests that name build-service but need no broker gate, each with why. Keep it short.
+    GATE_EXCEPTIONS = {}
+
+    def test_every_test_touching_the_broker_is_selected_by_some_broker_file(self):
+        # 12-23 #467: the gate's text rule must reach every test that imports, reads or loads from build-service, for
+        # at least one broker file (each *.py, README.md, scheduler-defaults.json, *Dockerfile).
+        v3 = Path(__file__).resolve().parents[1]; service = v3 / "build-service"
+        names = [p.name for p in service.iterdir() if p.is_file() and (p.suffix == ".py" or p.name.endswith("Dockerfile")
+                 or p.name in ("README.md", "scheduler-defaults.json"))]
+        selected = set()
+        for name in names:
+            selected |= set(host.broker_gate_tests(v3.parent, ["v3/build-service/" + name]))
+        # A full-line comment is no use (test_build_audit_modes says why it names no broker file).
+        code = lambda p: re.sub(r"(?m)^\s*#.*$", "", p.read_text(errors="replace"))
+        touching = {p.stem for p in (v3 / "tests").glob("test_*.py") if "build-service" in code(p)}
+        self.assertEqual(sorted(touching - selected - set(self.GATE_EXCEPTIONS)), [])
+        # The misses #467 was filed for, file by file (each was reached by some other broker file, so the union above
+        # alone passed on the old rule).
+        for name, tests in (("lifecycle.py", ["test_boot_supervisor"]),
+                            ("scheduler-defaults.json", ["test_docs_launches", "test_scheduler_memory_limits"]),
+                            ("README.md", ["test_broker_python_check"]),
+                            ("compiler.Dockerfile", ["test_compiler_mold", "test_scheduler_image_reuse"]),
+                            ("ui-test.Dockerfile", ["test_begin_staging"])):
+            with self.subTest(name):
+                chosen = host.broker_gate_tests(v3.parent, ["v3/build-service/" + name])
+                self.assertEqual([t for t in tests if t not in chosen], [])
 
     def test_deleted_broker_tests_and_shared_helpers_start_the_gate(self):
         """12-23: a deleted broker test file or a changed/deleted shared test helper ran no broker gate."""

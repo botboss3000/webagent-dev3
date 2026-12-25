@@ -2522,7 +2522,17 @@ def test_file_refs(text):
               for part in line.split(",")if part.strip()}
     # A file that builds file names in code (name+".py") names its modules only in calls such as load("host") (#675).
     built=set(re.findall(r"\w\(\s*[\"'](\w+)[\"']\s*\)",text))if re.search(r"(?:\+\s*[\"']|\}|%s)\.py[\"']",text)else set()
-    return imported|built|set(re.findall(r"^\s*from\s+(\w+)",text,re.M))|set(re.findall(r"[\"'/](\w+)\.py[\"']",text))
+    # The broker's own loader, scheduler.sibling("executor"), builds the file name itself (#467).
+    built|=set(re.findall(r"\bsibling\(\s*[\"'](\w+)[\"']",text))
+    # A test that reads every module's source by a listing names none of them; "*" makes any broker change reach it (12-23:
+    # test_boot_supervisor scans build-service/*.py for docker calls and was left out of a lifecycle.py gate). Any
+    # listing (iterdir, listdir, scandir, walk, glob, rglob, iglob) on a line naming "build-service", or a name assigned
+    # a path with it (SERVICE = ROOT / "build-service"), counts (#467).
+    folders={"build-service"}|set(re.findall(r"^\s*(\w+)\s*=.*build-service",text,re.M))
+    every={"*"}if any(re.search(r"\b(?:iterdir|listdir|scandir|walk|r?glob|iglob)\s*\(",line)
+                      and any(f in line if f=="build-service"else re.search(r"\b%s\b"%re.escape(f),line)for f in folders)
+                      for line in text.splitlines())else set()
+    return imported|built|every|set(re.findall(r"^\s*from\s+(\w+)",text,re.M))|set(re.findall(r"[\"'/](\w+)\.py[\"']",text))
 
 def broker_test_files(root,changed,base=None):
     """Changed tests/*.py files that start the broker gate (12-22: a release changing only broker tests ran no
@@ -2680,18 +2690,41 @@ def skipped_test_ids(text):
         found.add(match[1])
     return sorted(found)
 
+def reads_file(text,name):
+    """Whether a test uses a non-Python broker file. README.md counts only when the broker's own README is read: a line
+    reading (read_text, read_bytes, open) "build-service/README.md", README.md beside a name assigned the folder, a
+    with_name("README.md"), or a name assigned that path on another line. A README edit is doc-only and frequent, and
+    tests name README.md as fixtures and cite its sections in docstrings (12-23: none of the 18 citing tests read it)."""
+    if name!="README.md":return name in text
+    paths=set(re.findall(r"^\s*(\w+)\s*=.*build-service.*README\.md",text,re.M))
+    # A name assigned the folder itself (SERVICE = ROOT / "build-service"), not anything that mentions it.
+    folders=set(re.findall(r"^\s*(\w+)\s*=[^\n]*[\"']build-service/?[\"']\s*\)?\s*(?:#.*)?$",text,re.M))
+    def broker_readme(line):
+        return (re.search(r"build-service.*README\.md",line)or re.search(r"with_name\(\s*[\"']README\.md[\"']",line)
+                or"README.md"in line and any(re.search(r"\b%s\b"%f,line)for f in folders)
+                or any(re.search(r"\b%s\b"%p,line)for p in paths))
+    return any(re.search(r"\b(?:read_text|read_bytes|open)\s*\(",line)and broker_readme(line)for line in text.splitlines())
+
 # Top-level broker test files that import a changed broker module, directly or through another test module.
 def broker_gate_tests(root,changed):
     reach={p.rsplit("/",1)[1][:-3]for p in changed if re.fullmatch(r"v3/build-service/\w+\.py",p)}
     # A changed broker test file runs itself and every test file that imports it.
     reach|=set(broker_test_files(root,changed))
-    if not reach:return[]
-    refs={}
+    # A changed broker file that is not Python (README.md, scheduler-defaults.json, compiler.Dockerfile) reaches the
+    # tests naming it; scheduler-defaults.json is read through config.py and lifecycle.py (install safety, digest), so
+    # it reaches their users too (#467).
+    other=[p.rsplit("/",1)[1]for p in changed if re.fullmatch(r"v3/build-service/[^/]+",p)and not p.endswith(".py")]
+    if"scheduler-defaults.json"in other:reach|={"config","lifecycle"}
+    if not reach and not other:return[]
+    refs={};readers=set()  # readers run themselves only: their importers do not read the changed file
     for path in sorted((Path(root)/"v3/tests").glob("test_*.py")):
-        refs[path.stem]=test_file_refs(path.read_text(errors="replace"))
-    while more:={name for name,used in refs.items()if name not in reach and used&reach}:
+        text=path.read_text(errors="replace");refs[path.stem]=test_file_refs(text)
+        if any(reads_file(text,name)for name in other):readers.add(path.stem)
+    if not reach and not readers:return[]
+    # "*": the test lists the whole broker folder, so any broker module change reaches it.
+    while more:={name for name,used in refs.items()if name not in reach and(used&reach or"*"in used and reach)}:
         reach|=more
-    return sorted(name for name in refs if name in reach)
+    return sorted(name for name in refs if name in reach or name in readers)
 
 # Collapse runs of control bytes or escaped bytes (a printed tar blob) so one test cannot fill the job log.
 def readable_log(text):
@@ -5223,6 +5256,31 @@ def stage_places(job):
               if t.get("where") == "sidekick" and t.get("recipe") not in BESIDE_RECIPES}
     local = {STAGE_OF.get(e.get("phase")) for e in job.get("execution_history") or [] if e.get("recipe") not in BESIDE_RECIPES}
     return {stage: "sidekick → server" if stage in local else "sidekick" for stage in remote if stage}
+
+
+def swap_safe_snapshot(root, allowlist, attempts=5, pause=0.2):
+    """release.snapshot of a draft tree that a re-merge may swap mid-read (#452: two renames). The folder's inode is
+    read before and after: a read during which it changed or was missing is read again (5 reads, about 1 s in all),
+    since such a read can be mixed or empty without raising. Any error with the folder unchanged is real and raised at once."""
+    def inode():
+        try:
+            return os.stat(root).st_ino
+        except FileNotFoundError:
+            return None
+    for attempt in range(attempts):
+        before, blob, error = inode(), None, None
+        if before is not None:
+            try:
+                blob = release.snapshot(root, allowlist, context_digest)
+            except Exception as caught:  # noqa: BLE001 - judged by whether the folder moved
+                error = caught
+        if before is not None and inode() == before:
+            if error is not None:
+                raise error
+            return blob
+        if attempt == attempts - 1:
+            raise error or FileNotFoundError("the task folder was missing or replaced during every read: " + str(root))
+        time.sleep(pause)
 
 
 def job_class(job):
@@ -10677,9 +10735,11 @@ class Broker:
                     return getattr(error, "log", None) or str(error), False
             finally:
                 shutil.rmtree(mount.parent, ignore_errors=True)
-        candidate = release.snapshot(root, CONTEXT, context_digest)
+        candidate = swap_safe_snapshot(root, CONTEXT)
         files = {"v3/tests/" + t.split(".")[0] + ".py" for t in targets}
-        missing = sorted(f for f in files if not (root / f).is_file())
+        # The snapshot first: the folder itself is briefly missing while a re-merge swaps it (#452).
+        present = release.entries(candidate, context_digest)
+        missing = sorted(f for f in files if f not in present and not (root / f).is_file())
         if missing: raise ValueError("python_tests name files that do not exist: " + ", ".join(missing))
         def failures(text):
             return sorted(set(unittest_failures(text)) | ({hung_test(text)} - {None}))
@@ -12320,14 +12380,28 @@ class Broker:
                 executor.sidekick_release(settings, job, "cancelled")
             if hasattr(self.runner, "job_context"):
                 self.runner.job_context.job = self.runner.job_context.event = None
-        with self.lock:
-            running = self.__dict__.get("_precheck_running")
-            if running and running["event"] is event:
-                self._precheck_running = None
-            if "status" not in job:
-                return  # never recorded: the sidekick could not take it, or the set moved first
-            self._precheck_finish(job, member_ids, key, outcome, error, merged, base_digest, build_id)
-        self._reconcile_ended(job)
+        try:
+            with self.lock:
+                running = self.__dict__.get("_precheck_running")
+                if running and running["event"] is event:
+                    self._precheck_running = None
+                if "status" not in job:
+                    return  # never recorded: the sidekick could not take it, or the set moved first
+                try:
+                    self._precheck_finish(job, member_ids, key, outcome, error, merged, base_digest, build_id)
+                except Exception as caught:  # noqa: BLE001 - #425: the precheck must still end, never stay running
+                    # It can raise after its verdict was stored (or while applying one): say so rather than "no effect".
+                    stored = ((self.__dict__.get("_precheck_verdicts") or {}).get(key) or {}).get("job_id") == job["job_id"]
+                    job.update(status="failed", phase="finished", finished_at=time.time(),
+                               reason="the precheck's verdict could not be fully recorded (%s); %s"
+                               % (type(caught).__name__, "its verdict may be partly applied" if stored
+                                  else "nobody's release changes"))
+                    self.job_cancellations.pop(job["job_id"], None)
+                    self._save(job)
+                    broker_log("merge precheck %s verdict not recorded: %s: %s" % (job["job_id"][:8], type(caught).__name__,
+                                                                                   scrub(str(caught), self.runner.secrets)[:300]))
+        finally:
+            self._reconcile_ended(job)  # no-op for a job never recorded
 
     def _reconcile_ended(self, job):
         """After a side job ended (merge precheck, compile ahead, early release work), whatever its outcome: retire
@@ -13739,6 +13813,15 @@ class Broker:
                             self._move_queued_checks(other, tree, item, "the draft changed while the release of task "
                                                      + item["task_id"] + " was merged into it")
                     continue
+                # #452: a draft already on this source (rebased first) merges to itself; swapping its folder anyway only
+                # opened a gap in which a running check's read failed with "No such file". Keep the folder, move the base.
+                # Its files are unchanged, so its checks count by their own digest: nothing is carried (a carry here
+                # could record an edit made after the compare as checked).
+                if self._remerge_unchanged(base, draft, merged, live, checkout):
+                    with self.lock:
+                        if self._remerge_still_open(other, tree, fingerprint):
+                            other["base_inputs_sha256"] = context_digest(live)[0]
+                    continue
                 # Built beside the tree, unlocked; only the re-check and the two renames take the broker lock.
                 staged, previous = self._stage_draft_base(tree, merged, live, checkout), None
                 # #451/#474: the merged draft's digest, computed here so the lock never reads the task tree. A wrong
@@ -13770,7 +13853,7 @@ class Broker:
                     for folder in (staged, previous):
                         if folder is not None:
                             shutil.rmtree(folder, ignore_errors=True)
-                self._carry_checks(other, item, released, changed, draft)
+                self._carry_checks(other, item, released, changed, draft, merged_digest)
             except Exception as error:
                 broker_log("draft re-merge failed: " + type(error).__name__)
         if holds:
@@ -13938,6 +14021,14 @@ class Broker:
         blob = release.snapshot(tree, TASK_CONTEXT, context_digest)
         _record_step("tree_snapshot.read_again", started, read, written)
         return blob
+
+    def _remerge_unchanged(self, base, draft, merged, live, checkout=None):
+        """Whether a re-merge would leave the draft as it is: the merged files equal the draft's and the new baseline
+        equals the current one (inspection snapshots aside), so swapping the folder would change nothing (#452)."""
+        plain = lambda blob: {k: v for k, v in release.entries(blob, context_digest).items() if not release.inspection_path(k)}
+        if plain(merged) != plain(draft):
+            return False
+        return plain(release.rebased_base(live, checkout, context_digest)) == plain(base)
 
     @staticmethod
     def _drop_old_base(previous):
@@ -14167,10 +14258,13 @@ class Broker:
             item["rebase_pending"] = pending
             raise
 
-    def _carry_checks(self, other, item, released, changed, draft):
-        """Scoped re-check after a clean re-merge: keep the draft's earlier check when the landed and draft crates are independent."""
+    def _carry_checks(self, other, item, released, changed, draft, new=None):
+        """Scoped re-check after a clean re-merge: keep the draft's earlier check when the landed and draft crates are independent.
+        new is the merged draft's digest, computed before the lock: the digest the swapped tree has, where a later read
+        could include an apply landing after the swap (#452)."""
         old = context_digest(draft)[0]
-        new = context_digest(release.snapshot(Path(other["workspace_path"]).parent, TASK_CONTEXT, context_digest))[0]
+        if new is None:
+            new = context_digest(release.snapshot(Path(other["workspace_path"]).parent, TASK_CONTEXT, context_digest))[0]
         try:
             affected = scheduler_module.ownership.remerge_affected(
                 scheduler_module.ownership.Components(other["workspace_path"]), released, changed)
@@ -16987,15 +17081,15 @@ class Broker:
             # test group keeps the one that covers every repetition.
             if task!="test_group":job["lease_until"]=min(job["lease_until"],time.time()+(900 if task=="ui_test"else timeout)+120)
             if event.is_set():raise PermissionError("Check cancelled before execution")
-            if root is not None and context_digest(release.snapshot(root,TASK_CONTEXT,context_digest))[0]!=before:
-                raise ValueError("Task changed before check execution"+self._changed_since(blob,release.snapshot(root,TASK_CONTEXT,context_digest)))
+            if root is not None and context_digest(swap_safe_snapshot(root,TASK_CONTEXT))[0]!=before:
+                raise ValueError("Task changed before check execution"+self._changed_since(blob,swap_safe_snapshot(root,TASK_CONTEXT)))
             if hasattr(self.runner,"job_context"):self.runner.job_context.job=job;self.runner.job_context.event=event
             if task=="test_group":log=self.runner.executor.test_group(job,blob,lambda p,b:release.extract(p,b,context_digest))
             elif task=="ui_test":
                 # Same fixture run as a release's early UI tests, never followed by publication;
                 # its own fixture timeout (at most 900 s) applies, which the lease above covers.
                 # Inspection snapshots stay out of the fixture copy.
-                candidate=release.snapshot(root,CONTEXT,context_digest)
+                candidate=swap_safe_snapshot(root,CONTEXT)
                 if job.get("check_source")=="published":
                     published=self._current_release_blob()
                     candidate,overlaid=self._overlay_test_files(published,candidate,job.get("changed_paths",()))

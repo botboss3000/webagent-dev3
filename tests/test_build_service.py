@@ -163,6 +163,73 @@ class DraftRemergeTests(unittest.TestCase):
         base=self.broker.scheduler_entries((Path(open_draft["workspace_path"]).parent/"baseline.tar").read_bytes())
         self.assertEqual(base["v3/docs/r.md"][1],b"a\nb\nc\nd\nE\n")
         self.assertFalse(any("same lines"in t for t in self.notes(open_draft)))
+    def test_a_draft_already_on_this_source_keeps_its_folder(self):
+        """#452: release-slots, already rebased, had its folder swapped anyway after a release; a check reading it in
+        the gap failed with "No such file". A re-merge that changes nothing now leaves the folder in place."""
+        open_draft=self.begin("unchanged-open");released=self.begin("unchanged-released")
+        self.write(open_draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        job=self.land(released,"docs/r.md")                              # a real merge: the folder is swapped once
+        tree=Path(open_draft["workspace_path"]).parent
+        before=(tree.stat().st_ino,(tree/"v3/docs/r.md").stat().st_ino,(tree/"baseline.tar").read_bytes())
+        self.broker._remerge_open_drafts(job,released,self.runner.blob)   # the same release again: nothing to merge
+        self.assertEqual(before,(tree.stat().st_ino,(tree/"v3/docs/r.md").stat().st_ino,(tree/"baseline.tar").read_bytes()))
+        self.assertEqual(self.doc(open_draft),"A\nb\nc\nd\nE\n")
+        self.assertFalse((tree.parent/(tree.name+".premerge")).exists())
+    def test_a_read_during_a_real_folder_swap_is_read_again(self):
+        """#452 / Night R PES-2: a swap mid-read raises nothing (a mixed read); the folder's inode shows it, so the read is
+        done again and returns the swapped tree. A real error with the folder unchanged is raised at once."""
+        host=fixtures.host;draft=self.begin("swap-read-open");self.write(draft,"docs/r.md","old\n")
+        tree=Path(draft["workspace_path"]).parent;staged=tree.parent/(tree.name+".remerge")
+        host.shutil.copytree(tree,staged)
+        for path in staged.rglob("*"):                                   # every file differs, so a mixed read shows
+            if path.is_file() and not path.name.endswith(".tar"):path.write_bytes(path.read_bytes()+b"\n")
+        (staged/"v3/docs/r.md").write_text("new\n")
+        original=Path.read_bytes;swapped=[]
+        def read_bytes(path):
+            data=original(path)
+            if not swapped:swapped.append(host.Broker._install_draft_base(tree,staged))  # the re-merge's two renames
+            return data
+        with patch.object(Path,"read_bytes",read_bytes):
+            blob=host.swap_safe_snapshot(tree,host.TASK_CONTEXT,pause=0)
+        self.assertEqual(1,len(swapped))
+        self.assertEqual(b"new\n",host.release.entries(blob,host.context_digest)["v3/docs/r.md"][1])
+        self.assertEqual(host.release.snapshot(tree,host.TASK_CONTEXT,host.context_digest),blob)
+        calls=[]
+        def broken(*args,**kwargs):
+            calls.append(1);raise ValueError("source workspace special file forbidden")
+        with patch.object(host.release,"snapshot",side_effect=broken),self.assertRaises(ValueError):
+            host.swap_safe_snapshot(tree,host.TASK_CONTEXT,pause=0)
+        self.assertEqual(1,len(calls))                                   # not retried: the folder did not move
+    def test_an_edit_racing_an_unchanged_remerge_is_never_carried(self):
+        """Night R PES-1: an apply between the unlocked compare and the lock must not be recorded as checked."""
+        open_draft=self.begin("race-unchanged-open");released=self.begin("race-unchanged-released")
+        self.write(open_draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        job=self.land(released,"docs/r.md");item=self.stored(open_draft)
+        carried=dict(item.get("checks_carried")or{})
+        host=fixtures.host;original=host.Broker._remerge_unchanged
+        def racing(broker,*args,**kwargs):
+            result=original(broker,*args,**kwargs);self.write(open_draft,"docs/r.md","A\nB\nc\nd\nE\n");return result
+        with patch.object(host.Broker,"_remerge_unchanged",racing):
+            self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        self.assertEqual(carried,item.get("checks_carried")or{})         # nothing new carried
+        self.assertNotEqual((item.get("checks_carried")or{}).get("inputs_sha256"),self.digest(open_draft))
+    def test_an_edit_right_after_the_swap_is_not_carried_as_checked(self):
+        """Night R PES-4: the carried digest is the swapped tree's, not a later read that may include a new apply."""
+        open_draft=self.begin("post-swap-open");released=self.begin("post-swap-released")
+        self.write(open_draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md"]
+        host=fixtures.host;original=host.Broker._install_draft_base;digests={}
+        def swap(tree,staged):
+            previous=original(tree,staged)
+            digests["swapped"]=host.context_digest(host.release.snapshot(tree,host.TASK_CONTEXT,host.context_digest))[0]
+            (tree/"v3/docs/r.md").write_text("edited after the swap\n")
+            return previous
+        with patch.object(host.Broker,"_install_draft_base",staticmethod(swap)):
+            self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        carried=self.stored(open_draft).get("checks_carried")or{}
+        self.assertTrue(carried)
+        self.assertEqual(digests["swapped"],carried["inputs_sha256"])
+        self.assertNotEqual(self.digest(open_draft),carried["inputs_sha256"])
     def test_same_line_conflict_keeps_the_draft_and_posts_one_notice(self):
         open_draft=self.begin("conflict-open");released=self.begin("conflict-released")
         self.write(open_draft,"docs/r.md","a\nOPEN\nc\nd\ne\n");self.write(released,"docs/r.md","a\nLIVE\nc\nd\ne\n")

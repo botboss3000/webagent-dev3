@@ -147,7 +147,18 @@ the live checkout or containers by hand. All commands below run **on the server*
    2fb78177 released `boot_host.py` untested) runs the same check before it switches or publishes (`broker_gate_tests`:
    every top-level `tests/test_*.py` that imports or names a changed `build-service/*.py`
    module, directly or through another test module (`test_file_refs`; in a file that builds file names in code, as
-   `name+".py"`, the one quoted word of a call such as `load("ownership")` names a module, #675); a changed broker
+   `name+".py"`, the one quoted word of a call such as `load("ownership")` names a module, #675; so does
+   `sibling("executor")` anywhere; a test that lists the broker folder (`glob`, `rglob`, `iterdir`, `listdir`,
+   `scandir`, `walk` on a line naming `build-service` or a name assigned it) runs for any broker module change, #467);
+   a changed broker file that is not Python reaches the tests that name it (`reads_file`): `scheduler-defaults.json`
+   also reaches the users of `config.py` and `lifecycle.py`, which read it, and `README.md` only the tests that read
+   the broker's own README (`read_text`/`read_bytes`/`open` on a line naming `build-service/README.md`, a name
+   assigned that path or the folder, or `with_name("README.md")`), not tests citing its sections; a guard test
+   (`test_every_test_touching_the_broker_is_selected_by_some_broker_file`, no exceptions) fails when a test that
+   names `build-service` is reached by no broker file. Known escapes: a module loaded through a name held in a
+   variable with no quoted word in a call, a listing whose folder name is built across lines, and a test that reads a
+   broker file through an app helper; such a test needs the module named once, or an entry in the guard's
+   `GATE_EXCEPTIONS` with the reason; a changed broker
    test file, one that imports or loads a
    `build-service/*.py` module, also starts the gate on its own, with itself and its importers, 12-22, also inside a
    merged build; so does a deleted broker test file (judged by its checkout copy) and a changed or deleted shared

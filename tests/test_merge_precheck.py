@@ -315,6 +315,39 @@ class PrecheckTests(unittest.TestCase):
         self.assertEqual(([name], "failed"), (removed, resources.rows[name]["state"]))
         self.assertTrue(resources.can_admit(1))
 
+    def test_a_failing_verdict_step_still_ends_the_check_and_cleans_up(self):
+        # #425: _precheck_finish raising left the precheck running forever.
+        self.stub()
+        a, c = self.releases("v3/crates/a/src/lib.rs", "v3/crates/c/src/lib.rs")
+        self.building()
+        seen, held = [], []
+        with patch.object(host.Broker, "_precheck_finish",
+                          side_effect=lambda *args: held.append(self.broker.lock._lock._is_owned()) or (_ for _ in ()).throw(RuntimeError("verdict store broken"))), \
+             patch.object(self.broker.resources, "reconcile_stopped", lambda job: seen.append(job["status"]) or []):
+            self.tick()
+        (job,) = self.checks()
+        self.assertEqual(("failed", "finished"), (job["status"], job["phase"]))
+        self.assertIn("RuntimeError", job["reason"])
+        self.assertEqual(["failed"], seen)
+        self.assertNotIn(job["job_id"], self.broker.job_cancellations)
+        self.assertEqual([True], held)                                  # the failure branch runs under the broker lock
+        # Nobody waits on a precheck (README: a start never waits for it); with no verdict the set starts unchecked.
+        self.assertEqual(("queued", "queued"), (a["status"], c["status"]))
+        self.assertEqual(([a["job_id"], c["job_id"]], None),
+                         ([m["job_id"] for m in self.broker._precheck_choose([a, c], self.broker._current_release_blob())[0]],
+                          self.broker._precheck_choose([a, c], self.broker._current_release_blob())[1]))
+
+    def test_a_never_recorded_check_touches_no_phase_records(self):
+        # PES-6: the finally also runs on the early return; for a job never recorded it does nothing.
+        sidekick = self.stub()
+        sidekick.busy = True
+        self.releases("v3/crates/a/src/lib.rs", "v3/crates/c/src/lib.rs")
+        self.building()
+        seen = []
+        with patch.object(self.broker.resources, "reconcile_stopped", lambda job: seen.append(job) or []):
+            self.tick()
+        self.assertEqual(([], []), (seen, self.checks()))
+
     def test_a_start_never_waits_and_cancels_the_running_check(self):
         self.stub()
         jobs, group, blob = qm.QueueMergeTests.formed(self, ("v3/crates/a/src/lib.rs", "a1"), ("v3/crates/c/src/lib.rs", "c1"))
