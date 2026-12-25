@@ -822,11 +822,13 @@ def run_trial(code,value,settings,stages,scratch):
 def trial_receipt(install_root,tree):return Path(install_root)/"trials"/(Path(tree).name+".json")
 def board_note(value,task,text):
  """Best effort: one board note on task from the broker (the board trusts root as the broker)."""
- import socket
+ import socket,struct
  if not task:return
  try:
   with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
    connection.settimeout(5);connection.connect(str(Path(value["runtime_root"]).parent/"board"/"board.sock"))
+   # Only root is the board (#438: another account can swap the folder its socket lies in).
+   if struct.unpack("3i",connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))[1]!=0:return
    connection.sendall(json.dumps({"action":"post","author":"broker","verified":True,"to_task":task,"text":text[:1000]}).encode()+b"\n")
    connection.makefile("rb").readline(65536)
  except (OSError,ValueError,KeyError):pass

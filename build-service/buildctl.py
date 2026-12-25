@@ -14,6 +14,7 @@ import json
 import signal
 import socket
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -894,6 +895,10 @@ def host_call(message, path=None):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(60)
         connection.connect(path)
+        # The path alone proves nothing: another account can swap the folder the socket lies in (#438).
+        _, uid, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid != 0:
+            raise RuntimeError(f"{path} is not served by root, so it is not the host helper; nothing was sent")
         connection.sendall(json.dumps(message).encode() + b"\n")
         with connection.makefile("rb") as stream:
             reply = json.loads(stream.readline(2 * 1024 * 1024))

@@ -5,7 +5,7 @@ probes are accepted. Config: protected build-service.json fixes all target names
 the live file config/engine/engine-components.json owns disabled/revision. Host state owns manual
 and uncertain pauses. Healthy idle has no scan timer.
 """
-import ctypes,hashlib,http.client,json,os,selectors,socket,struct,subprocess,threading,time
+import ctypes,hashlib,http.client,json,os,selectors,socket,stat,struct,subprocess,threading,time
 from pathlib import Path
 from urllib.parse import quote
 import config,engine_components,uuid,fcntl,contextlib,signal
@@ -27,6 +27,30 @@ def atomic(path,value):
     with open(temporary,"w",encoding="utf-8") as stream:
         os.chmod(temporary,0o600);json.dump(value,stream);stream.flush();os.fsync(stream.fileno())
     os.replace(temporary,path)
+
+def published(root,name,limit=32*1024*1024):
+    """The bytes of one regular file in a publication, read once through handles that never follow a link: the caller
+    checks and keeps exactly these bytes (#479: a second read by path could return another file, copied by root)."""
+    flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC;folder=os.open(root,flags|os.O_DIRECTORY)
+    try:
+        for part in name.parts[:-1]:
+            child=os.open(part,flags|os.O_DIRECTORY,dir_fd=folder);os.close(folder);folder=child
+        file=os.open(name.name,flags|os.O_NONBLOCK,dir_fd=folder)
+        if not stat.S_ISREG(os.fstat(file).st_mode):os.close(file);raise ValueError("Boot artifact identity")
+        with os.fdopen(file,"rb") as stream:body=stream.read(limit+1)
+    except OSError as error:raise ValueError("Boot artifact identity: "+str(error.strerror)) from None
+    finally:os.close(folder)
+    if len(body)>limit:raise ValueError("Boot artifact identity")
+    return body
+
+def keep(target,body):
+    """Store checked bytes as an executable: private and complete on the disk before they get the name."""
+    temporary=target.with_name("."+target.name+"."+uuid.uuid4().hex)
+    try:
+        with os.fdopen(os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600),"wb") as stream:
+            stream.write(body);stream.flush();os.fchmod(stream.fileno(),0o555);os.fsync(stream.fileno())
+        os.replace(temporary,target)
+    finally:temporary.unlink(missing_ok=True)
 
 class Docker:
     """Fixed-target Docker Unix transport; never evaluates commands from component replies."""
@@ -137,8 +161,7 @@ class Engine:
         path=root/"plugins/engine/boot-supervisor/component.json"
         descriptor=engine_components.descriptor(path);member=members[0]
         binary=path.parent/descriptor["executable"]
-        if binary.is_symlink() or not binary.is_file() or binary.stat().st_size>32*1024*1024:raise ValueError("Boot artifact identity")
-        digest=hashlib.sha256(binary.read_bytes()).hexdigest()
+        body=published(root,binary.relative_to(root));digest=hashlib.sha256(body).hexdigest()
         if member["descriptor_sha256"]!=hashlib.sha256(path.read_bytes()).hexdigest() or member["artifact_sha256"]!=digest or descriptor.get("artifact_sha256")!=digest:
             raise ValueError("Boot publication changed")
         self.revision=revision;self.control_revision=control_revision
@@ -152,8 +175,8 @@ class Engine:
             # Root installs verified bytes in a protected traversable directory;
             # the child then drops every group/UID and receives no ambient environment.
             target=self.home/("artifact-"+digest)
-            if not target.exists():target.write_bytes(binary.read_bytes());target.chmod(0o555)
-            if hashlib.sha256(target.read_bytes()).hexdigest()!=digest:raise ValueError("Cached boot artifact changed")
+            if target.is_symlink() or not target.is_file() or target.stat().st_mode&0o777!=0o555 or hashlib.sha256(target.read_bytes()).hexdigest()!=digest:
+                keep(target,body)
             launcher=self.home/"launcher"
             receipt=bounded_json(self.home/"launcher.json")
             if launcher.is_symlink() or launcher.stat().st_uid!=0 or launcher.stat().st_mode&0o022 or hashlib.sha256(launcher.read_bytes()).hexdigest()!=receipt["sha256"]:

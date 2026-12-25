@@ -237,18 +237,150 @@ class SwapTests(FilesBase):
                             leftover.unlink()
                     notes.write_text("mine\n")
                     expected = hashlib.sha256(b"mine\n").hexdigest()
-                    owner = os.geteuid() + (1 if someone_elses else 0)  # in place when the file is not ours
+                    owner = os.geteuid() + (1 if someone_elses else 0)
                     with mock.patch.object(files_module.os, "geteuid", lambda: owner), \
+                            mock.patch.object(files_module.os, "fchown", lambda *a: None), \
                             self.swap_file_after_compare(notes, self.outside / "secret.txt"):
                         reply = self.run_op("write", elevated, path=str(notes), content="changed\n",
                                             encoding="utf-8", expected_sha256=expected)
                     self.outside_unchanged()
                     self.assertEqual("success", reply["status"], reply)
-                    if someone_elses:  # rewritten through the descriptor it compared
-                        self.assertEqual("changed\n", Path(str(notes) + ".moved").read_text())
-                    else:  # the new file took the name; the link was replaced, not followed
-                        self.assertFalse(notes.is_symlink())
-                        self.assertEqual("changed\n", notes.read_text())
+                    # The new file took the name; the link was replaced, not followed.
+                    self.assertFalse(notes.is_symlink())
+                    self.assertEqual("changed\n", notes.read_text())
+
+    def save_theirs(self, notes, chown=None, **patches):
+        """The elevated save of another account's file, in this process: this account is shown as root."""
+        from unittest import mock
+        self.assertNotEqual(0, os.geteuid(), "run these tests as an ordinary account")
+        with mock.patch.object(files_module.os, "geteuid", lambda: 0), \
+                mock.patch.multiple(files_module.os, fchown=chown or (lambda *a: None), **patches):
+            return self.run_op("write", True, path=str(notes), content="new text\n", encoding="utf-8", expected_sha256=MINE)
+
+    def test_a_save_that_stops_partway_leaves_another_accounts_file_whole(self):
+        # #495: the file was rewritten in place, so a full disk or a restart left it shortened.
+        notes = self.work / "notes.txt"
+        def full(*_args, **_kwargs):
+            raise OSError(28, "No space left on device")
+        for step in ("fsync", "fchmod", "replace"):
+            with self.subTest(step=step):
+                reply = self.save_theirs(notes, **{step: full})
+                self.assertIn("No space left on device); nothing was changed", reply["output"])
+                self.assertEqual("mine\n", notes.read_text())
+                self.assertEqual([], [p.name for p in self.work.iterdir() if p.name.startswith(".webagent-files-")])
+
+    def test_the_new_text_is_on_the_disk_before_it_takes_the_name(self):
+        notes, order, fsync, replace = self.work / "notes.txt", [], os.fsync, os.replace
+        def synced(fd):
+            order.append(("synced", os.fstat(fd).st_size))
+            return fsync(fd)
+        def named(*args, **kwargs):
+            order.append(("named", notes.read_text()))
+            return replace(*args, **kwargs)
+        reply = self.save_theirs(notes, fsync=synced, replace=named)
+        self.assertEqual("success", reply["status"], reply)
+        self.assertEqual([("synced", 9), ("named", "mine\n")], order)
+        self.assertEqual("new text\n", notes.read_text())
+
+    def test_a_save_of_another_accounts_file_keeps_owner_group_mode_and_attributes(self):
+        notes, owners = self.work / "notes.txt", []
+        notes.chmod(0o664)
+        try:
+            os.setxattr(notes, "user.fixture", b"kept")
+        except OSError:
+            self.skipTest("this file system keeps no user attributes")
+        reply = self.save_theirs(notes, chown=lambda fd, uid, gid: owners.append((uid, gid)))
+        self.assertEqual("success", reply["status"], reply)
+        info = os.stat(notes)
+        self.assertEqual([(info.st_uid, info.st_gid)], owners)
+        self.assertEqual(0o664, info.st_mode & 0o7777)
+        self.assertEqual(b"kept", os.getxattr(notes, "user.fixture"))
+
+    @staticmethod
+    def access_list(owner, group, everyone, limit=None, user=None):
+        """The kernel's form of an access list (version 2; tag, rights, id), with one named user when given."""
+        import struct
+        rows = [(1, owner, 0xffffffff)] + ([(2, user[1], user[0])] if user else []) + [(4, group, 0xffffffff)]
+        rows += ([(16, limit, 0xffffffff)] if user else []) + [(32, everyone, 0xffffffff)]
+        return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *row) for row in rows)
+
+    def test_a_save_keeps_the_access_list_and_takes_none_from_the_folder(self):
+        # Seen in review: a dropped list turned its limit into write access for the whole group.
+        notes, name = self.work / "notes.txt", "system.posix_acl_access"
+        for owner in ("own", "theirs"):
+            with self.subTest(owner=owner):
+                def save():
+                    if owner == "theirs":
+                        return self.save_theirs(notes)
+                    return self.run_op("write", True, path=str(notes), content="new text\n", encoding="utf-8", expected_sha256=MINE)
+                notes.write_text("mine\n")
+                try:
+                    os.setxattr(notes, name, self.access_list(6, 4, 0, limit=6, user=(4242, 6)))
+                except OSError:
+                    self.skipTest("this file system keeps no access lists")
+                before = os.getxattr(notes, name), os.stat(notes).st_mode
+                reply = save()
+                self.assertEqual("success", reply["status"], reply)
+                self.assertEqual(before, (os.getxattr(notes, name), os.stat(notes).st_mode))
+                notes.unlink()
+                notes.write_text("mine\n")
+                notes.chmod(0o640)
+                os.setxattr(self.work, "system.posix_acl_default", self.access_list(7, 7, 0, limit=7, user=(4242, 7)))
+                reply = save()
+                os.removexattr(self.work, "system.posix_acl_default")
+                self.assertEqual("success", reply["status"], reply)
+                self.assertNotIn(name, os.listxattr(notes))
+                self.assertEqual(0o640, os.stat(notes).st_mode & 0o7777)
+
+    def test_attributes_never_stop_a_save_of_ones_own_file(self):
+        from unittest import mock
+        notes, name = self.work / "notes.txt", "system.posix_acl_access"
+        write = lambda: self.files.write("admin", str(notes), "new text\n", "utf-8", MINE)
+        def unsupported(*_args):
+            raise OSError(95, "Operation not supported")
+        with mock.patch.object(files_module.os, "listxattr", unsupported), \
+                mock.patch.object(files_module.os, "removexattr", unsupported):
+            self.assertEqual("ok", write()["status"])
+        self.assertEqual("new text\n", notes.read_text())
+        notes.write_text("mine\n")
+        try:
+            os.setxattr(notes, "user.fixture", b"kept")
+            os.setxattr(notes, name, self.access_list(4, 4, 4, limit=4, user=(4242, 4)))
+        except OSError:
+            self.skipTest("this file system keeps no attributes")
+        real = os.listxattr  # a read-only file whose access list comes first
+        with mock.patch.object(files_module.os, "listxattr", lambda fd: sorted(real(fd))):
+            self.assertEqual("ok", write()["status"])
+        self.assertEqual({name, "user.fixture"}, set(os.listxattr(notes)))
+        self.assertEqual(0o444, os.stat(notes).st_mode & 0o7777)
+
+    def test_roots_own_file_with_more_names_is_refused_too(self):
+        from unittest import mock
+        notes, real = self.work / "notes.txt", os.fstat
+        os.link(notes, self.work / "second.txt")
+        as_roots = lambda fd: os.stat_result([*real(fd)[:4], 0, *real(fd)[5:]])
+        with mock.patch.object(files_module.os, "fstat", as_roots):
+            self.assertIn("more than one name", self.save_theirs(notes)["output"])
+
+    def test_another_accounts_file_with_more_names_is_refused_whole(self):
+        notes, second = self.work / "notes.txt", self.work / "second.txt"
+        os.link(notes, second)
+        reply = self.save_theirs(notes)
+        self.assertIn("more than one name", reply["output"])
+        self.assertEqual(("mine\n", 2), (second.read_text(), os.stat(notes).st_nlink))
+
+    def test_the_operator_is_asked_for_sudo_and_root_is_told_why_it_cannot(self):
+        notes = self.work / "notes.txt"
+        def denied(*_args):
+            raise PermissionError(1, "Operation not permitted")
+        # The operator account may not give a file away, so the save goes on through sudo.
+        from unittest import mock
+        other = os.geteuid() + 1
+        with mock.patch.object(files_module.os, "geteuid", lambda: other), \
+                mock.patch.object(files_module.os, "fchown", denied), self.assertRaises(PermissionError):
+            self.files.write("admin", str(notes), "new text\n", "utf-8", MINE)
+        self.assertIn("does not allow a second file", self.save_theirs(notes, chown=denied)["output"])
+        self.assertEqual("mine\n", notes.read_text())
 
     # Each case starts from fresh folders, with the outside file holding the same bytes as the
     # compared one and names that do not exist outside, so a followed link would change it.
@@ -402,7 +534,7 @@ class SwapTests(FilesBase):
         from unittest import mock
         notes = self.work / "notes.txt"
         notes.chmod(0o444)
-        owner = os.geteuid() + 1  # someone else's file: rewritten in place, which needs write access
+        owner = os.geteuid() + 1  # someone else's file
         with mock.patch.object(files_module.os, "geteuid", lambda: owner):
             stale = self.call("write", path=str(notes), content="x", encoding="utf-8", expected_sha256="0" * 64)
         self.assertIn("File changed", json.dumps(stale), stale)

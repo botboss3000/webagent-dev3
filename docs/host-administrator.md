@@ -62,6 +62,15 @@ Administrator abilities at all (security spec section 4).
 Each socket authenticates its peer by `SO_PEERCRED` uid and grants per-uid operations
 (BUILD-6). App containers reach the host only through these sockets (HOST-11).
 
+The folders lie below `runtime/`, which the app's account owns, so another account can rename or replace them. At
+every start the helper, the file service and the board service (#438; the first two after the next
+`supervisor_update`) therefore make sure their folder is root's, closed to other writers and not a link. A folder
+with the wrong owner or mode and nothing but an old socket in it is taken over where it is, so running containers
+keep it. Anything else at that name is renamed to `NAME.set-aside-…` and a new folder is made; containers then reach
+the service again once they are created anew (the next release does that). If no socket can be made, for example
+because a folder higher up is a link, the service says so in its log and tries again every 30 s. `sudo buildctl
+host`, `buildctl host` and the board's clients send nothing when the answer does not come from root.
+
 ## 2. Who is who
 
 - **In-app agent**: a model run in the v3 app. Host control comes from the Administrator

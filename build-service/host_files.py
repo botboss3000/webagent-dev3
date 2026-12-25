@@ -54,6 +54,7 @@ DEFAULTS = {"state": "/var/lib/webagent-host", "app_uid": 1100,
 TERMINAL_BUFFER = 262144
 TERMINAL_WAIT = 20
 CHECKOUT_VIRTUAL = "/live-checkout"
+ACCESS_LIST = "system.posix_acl_access"
 MAX_FILE = 1024 * 1024
 MAX_ENTRIES = 2000
 MAX_REQUEST = 4 * 1024 * 1024
@@ -470,10 +471,13 @@ class Files:
             os.close(folder)
 
     def write_in(self, admin, folder, real, data, expected):
-        """Save `data` as `real`'s name inside the open `folder`. The file is compared and, when it
-        belongs to someone else, rewritten through the one descriptor that was compared; a new or own
-        file is written to a temporary file that then takes the name, never following a link."""
-        name = os.path.basename(real)
+        """Save `data` as `real`'s name inside the open `folder`. The new text is written to a
+        temporary file and is on the disk before that file takes the name, never following a link, so
+        a save that stops partway leaves the old file whole (#495). The file keeps its owner, group,
+        mode and access list; giving a new file to another owner needs root, so there the operator
+        account is denied and the save goes on through sudo. Another account's file with more names
+        (hard links) is refused: taking one name would part it from the others."""
+        name, attributes = os.path.basename(real), {}
         try:
             old = os.stat(name, dir_fd=folder, follow_symlinks=False)
         except FileNotFoundError:
@@ -485,33 +489,47 @@ class Files:
         else:
             if not stat.S_ISREG(old.st_mode):
                 raise Refused("Only regular files can be saved")
-            in_place = old.st_uid != os.geteuid()  # someone else's file this account may write: keep its owner
-            flags = (os.O_RDWR if in_place else os.O_RDONLY) | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-            try:
-                fd = os.open(name, flags, dir_fd=folder)
-            except PermissionError:
-                # Not writable here: say a stale save is stale before anyone is asked for sudo. The
-                # read-only handle only ever refuses; nothing is written through it.
-                self.refuse_if_changed(folder, name, old, expected)
-                raise
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 os.close(fd)
                 raise Refused("File changed; reload before saving")
-            with os.fdopen(fd, "r+b" if in_place else "rb") as stream:
+            with os.fdopen(fd, "rb") as stream:
                 now = os.fstat(stream.fileno())
                 if not stat.S_ISREG(now.st_mode) or (now.st_dev, now.st_ino) != (old.st_dev, old.st_ino):
                     raise Refused("File changed; reload before saving")
                 if sha256(stream.read(MAX_FILE + 1)) != expected:
                     raise Refused("File changed; reload before saving")
                 mode = stat.S_IMODE(now.st_mode)
-                if in_place:
-                    stream.seek(0)
-                    stream.write(data)
-                    stream.truncate()
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                    self.log(admin, "write", real, bytes=len(data))
-                    return {"path": real, "size": len(data), "status": "ok", "sha256": sha256(data)}
+                if now.st_nlink > 1 and (now.st_uid != os.geteuid() or os.geteuid() == 0):
+                    raise Refused("This file belongs to another account and has more than one name (hard "
+                                  "links), so it cannot be saved safely here; nothing was changed")
+                # Capabilities and signatures given to the old text are not kept (writing in place cleared them too).
+                try:
+                    names = os.listxattr(stream.fileno())
+                except OSError as error:  # a file system without them has none to keep
+                    if error.errno != errno.EOPNOTSUPP:
+                        raise
+                    names = []
+                attributes = {key: os.getxattr(stream.fileno(), key) for key in names
+                              if key == ACCESS_LIST or key.startswith("user.")}
+        try:
+            self.replace(folder, name, data, old, mode, attributes)
+        except PermissionError:
+            if os.geteuid() != 0:
+                raise  # asks for sudo
+            raise Refused("This folder does not allow a second file beside this one, which a safe save needs; "
+                          "nothing was changed") from None
+        except FileExistsError:
+            raise
+        except OSError as error:
+            raise Refused("Saving failed (" + str(error.strerror or error) + "); nothing was changed") from None
+        self.log(admin, "write", real, bytes=len(data))
+        return {"path": real, "size": len(data), "status": "ok", "sha256": sha256(data)}
+
+    @staticmethod
+    def replace(folder, name, data, old, mode, attributes):
+        """Write `data` to a new file on the disk, then give it `name` in one step. `old` is what has
+        the name now (None: nothing); its owner, group and `attributes` (access list included) are kept."""
         temporary = ".webagent-files-" + uuid.uuid4().hex
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
                      dir_fd=folder)
@@ -519,12 +537,23 @@ class Files:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(data)
                 stream.flush()
-                if old is not None:  # keep the replaced file's group, where this account may set it
+                if old is not None and old.st_uid != os.geteuid():  # before the mode: this clears set-id bits
+                    os.fchown(stream.fileno(), old.st_uid, old.st_gid)
+                elif old is not None:  # keep the replaced file's group, where this account may set it
                     try:
                         os.fchown(stream.fileno(), -1, old.st_gid)
                     except PermissionError:
                         pass
-                os.fchmod(stream.fileno(), mode)
+                if old is not None and ACCESS_LIST not in attributes:
+                    try:  # the folder's default list would let in accounts the old file did not
+                        os.removexattr(stream.fileno(), ACCESS_LIST)
+                    except OSError as error:
+                        if error.errno not in (errno.ENODATA, errno.EOPNOTSUPP):
+                            raise
+                # The access list after the others: it may take away the right to set them.
+                for key in sorted(attributes, key=lambda key: key == ACCESS_LIST):
+                    os.setxattr(stream.fileno(), key, attributes[key])
+                os.fchmod(stream.fileno(), mode)  # last: with an access list its group bits are the list's limit
                 os.fsync(stream.fileno())
             if old is None:  # never replaces a file created meanwhile
                 os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
@@ -535,24 +564,6 @@ class Files:
                 os.unlink(temporary, dir_fd=folder)
             except FileNotFoundError:
                 pass
-        self.log(admin, "write", real, bytes=len(data))
-        return {"path": real, "size": len(data), "status": "ok", "sha256": sha256(data)}
-
-    @staticmethod
-    def refuse_if_changed(folder, name, old, expected):
-        try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
-        except OSError:
-            return
-        try:
-            now = os.fstat(fd)
-            if not stat.S_ISREG(now.st_mode) or (now.st_dev, now.st_ino) != (old.st_dev, old.st_ino):
-                raise Refused("File changed; reload before saving")
-            with os.fdopen(os.dup(fd), "rb") as stream:
-                if sha256(stream.read(MAX_FILE + 1)) != expected:
-                    raise Refused("File changed; reload before saving")
-        finally:
-            os.close(fd)
 
     def create(self, admin, raw, kind):
         if kind not in ("file", "dir"):
@@ -784,15 +795,99 @@ def client(files, connection):
         connection.sendall(json.dumps(reply, sort_keys=True).encode() + b"\n")
 
 
-def serve(files, path):
+# The same text stands in host_helper.py, host_files.py and board_host.py: each is installed as one file of its own
+# (tests/test_service_sockets.py compares them).
+def socket_folder(folder, name):
+    """A handle on the folder that holds a root service's socket `name`, safe to use although other accounts can change
+    the folder above it (#438). It is reached one name at a time, never through a link, and every step after this goes
+    through the handle. Trusted means: this account owns it, nobody else may write in it, everyone may pass through it.
+    One that is not trusted is put right, never a reason to stay down: with nothing in it but an old socket it is taken
+    over where it is, so containers that mount it keep it; anything else at that name is set aside, never opened up or
+    deleted, and a new folder is made."""
+    folder = Path(folder)
+    if not folder.is_absolute() or len(folder.parts) < 2 or ".." in folder.parts:
+        raise ValueError("an absolute folder is needed for the socket: " + str(folder))
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+    def step(parent, part):
+        try:
+            return os.open(part, flags, dir_fd=parent)
+        except FileNotFoundError:
+            os.mkdir(part, 0o755, dir_fd=parent)
+            made = os.open(part, flags, dir_fd=parent)
+            if not os.listdir(made):  # the one just made: undo what the service's umask took away
+                os.fchmod(made, 0o755)
+            return made
+
+    parent = os.open("/", flags)
+    try:
+        for part in folder.parts[1:-1]:
+            child = step(parent, part)
+            os.close(parent)
+            parent = child
+        for _ in range(3):
+            try:
+                child = step(parent, folder.name)
+            except OSError as error:
+                if error.errno not in (errno.ELOOP, errno.ENOTDIR):
+                    raise
+                child = None  # a link or a file has the folder's name
+            if child is not None:
+                info = os.fstat(child)
+                if info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) & 0o023 == 0o001:
+                    return child
+                if set(os.listdir(child)) <= {name}:
+                    os.fchown(child, os.geteuid(), os.getegid())
+                    os.fchmod(child, 0o755)
+                    print(f"WARNING: {folder} belonged to uid {info.st_uid} with mode {stat.S_IMODE(info.st_mode):o}; "
+                          "this service took it over", file=sys.stderr, flush=True)
+                    return child
+                os.close(child)
+            aside = folder.name + ".set-aside-" + os.urandom(4).hex()
+            os.rename(folder.name, aside, src_dir_fd=parent, dst_dir_fd=parent)
+            print(f"WARNING: {folder} was not this service's own folder; it is now {aside} beside it and a new folder "
+                  "was made. Containers that mount it reach this service again once they are created anew",
+                  file=sys.stderr, flush=True)
+        raise PermissionError(errno.EPERM, "another account keeps changing " + str(folder))
+    finally:
+        os.close(parent)
+
+
+def listen_at(path, wait=time.sleep):
+    """The listening socket at `path`. Anyone may connect: each server checks its caller's uid. When it cannot be made
+    the reason goes to the service log and it is tried again, so the service neither stops nor stays silently deaf."""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(path.parent, 0o755)
-    path.unlink(missing_ok=True)
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.bind(str(path))
-    os.chmod(path, 0o666)  # every peer is checked by uid in handle()
-    listener.listen(16)
+    while True:
+        try:
+            folder = socket_folder(path.parent, path.name)
+            try:
+                try:
+                    os.unlink(path.name, dir_fd=folder)
+                except FileNotFoundError:
+                    pass
+                except IsADirectoryError:
+                    os.rename(path.name, path.name + ".set-aside-" + os.urandom(4).hex(), src_dir_fd=folder, dst_dir_fd=folder)
+                listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                try:
+                    # Through the handle: a folder swapped in at the path meanwhile is never touched.
+                    inside = f"/proc/self/fd/{folder}/{path.name}"
+                    listener.bind(inside)
+                    os.chmod(inside, 0o666)
+                    listener.listen(16)
+                except BaseException:
+                    listener.close()
+                    raise
+                return listener
+            finally:
+                os.close(folder)
+        except OSError as error:
+            print(f"WARNING: no socket at {path}, so nobody can reach this service: {error}. Trying again in 30 s",
+                  file=sys.stderr, flush=True)
+            wait(30)
+
+
+def serve(files, path):
+    listener = listen_at(path)
     while True:
         connection, _ = listener.accept()
         threading.Thread(target=client, args=(files, connection), daemon=True).start()

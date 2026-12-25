@@ -34,6 +34,8 @@ and inotify publication/control/job events. It performs no host/public network p
 Only the fixed development API/loop/gate targets are controlled; existing production
 supervision remains outside this conversion. Desired/manual/uncertain state is saved
 before effects. A changed container identity/start generation aborts the effect.
+The planner's artifact is read once, without following a link; those checked bytes are what its root-owned copy
+holds, and a damaged copy is written again from them (#479).
 Three recoveries per hour trigger a manual guard; sustained healthy recovery clears
 attempts after one 120-second deadline. Docker transport faults use a 30-second retry.
 Automatic recovery and manual Start/Stop/Restart are fenced only by the effects lease below
