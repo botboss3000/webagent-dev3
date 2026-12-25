@@ -272,6 +272,71 @@ pub fn check_action(args: &Value, sites: &[String], blocked: &[String]) -> Resul
     Ok(())
 }
 
+/// What `browser_extension_status` says on an agent: the status word for `devices`, the
+/// agent's `sites` and, only when `whole` (the person's own agents and the app's), the devices
+/// themselves. On another owner's agent the person's devices stay hers (PERSONAL-REACH).
+pub fn extension_status(devices: &[Value], sites: &[String], whole: bool) -> Value {
+    let online = devices
+        .iter()
+        .any(|d| d["online"] == true && d["outdated"] != true);
+    let outdated = !online && devices.iter().any(|d| d["online"] == true);
+    let status = match (devices.is_empty(), online, outdated) {
+        (true, _, _) => "not_linked",
+        (false, true, _) => "online",
+        (false, false, true) => "outdated",
+        (false, false, false) => "offline",
+    };
+    let mut output = serde_json::json!({"status":status,"sites":sites});
+    if whole {
+        output["devices"] = serde_json::json!(devices);
+    }
+    output
+}
+
+/// Refusal of `tabs` and `close` on another owner's agent.
+pub const OTHER_OWNER_TABS: &str = "Listing and closing the browser's agent tabs works only on the person's own agents and the app's; open a site's page with another action instead";
+
+/// One `browser_extension_action` on another owner's agent (PERSONAL-REACH). The extension's
+/// agent tabs are shared by all the person's agents and it cannot tell which agent opened a
+/// tab, so a page action here reaches only a tab this chat's own `open` returned. `opened`
+/// holds those, newest last, as `{tab, device, boot}`, already narrowed to the browser runs
+/// still live (a browser restart numbers tabs again). Gives the arguments to send, with `tab`
+/// filled in, and the `{device, boot}` the call is pinned to (none for `open`), or the refusal.
+pub fn confine_to_opened(
+    args: &Value,
+    opened: &[Value],
+) -> std::result::Result<(Value, Option<Value>), &'static str> {
+    match args["action"].as_str().unwrap_or("") {
+        "open" => Ok((args.clone(), None)),
+        "tabs" | "close" => Err(OTHER_OWNER_TABS),
+        _ => {
+            let entry = match args["tab"].as_i64() {
+                Some(tab) => opened
+                    .iter()
+                    .rev()
+                    .find(|o| o["tab"].as_i64() == Some(tab))
+                    .ok_or("That tab was not opened in this chat; use open first")?,
+                None => opened
+                    .last()
+                    .ok_or("No tab is open in this chat yet; use open first")?,
+            };
+            let mut args = args.clone();
+            args["tab"] = entry["tab"].clone();
+            Ok((
+                args,
+                Some(json!({"device":entry["device"],"boot":entry["boot"]})),
+            ))
+        }
+    }
+}
+
+/// Whether a device whose poll sent `device` and `boot` may take a call pinned to `pin`.
+pub fn pin_admits(pin: &Value, device: &str, boot: Option<&str>) -> bool {
+    pin.is_null()
+        || (pin["device"].as_str() == Some(device)
+            && boot.is_some_and(|boot| pin["boot"].as_str() == Some(boot)))
+}
+
 /// The extension's `major.minor.patch` version, as it sends it with every poll.
 pub fn extension_version(text: &str) -> Option<(u32, u32, u32)> {
     let mut parts = text.trim().split('.').map(|part| {
@@ -702,5 +767,59 @@ mod tests {
     fn codes_and_secrets_are_distinct_and_long() {
         assert_ne!(link_code(), link_code());
         assert_eq!(device_secret().len(), 68);
+    }
+
+    #[test]
+    fn status_on_another_owners_agent_shows_no_devices() {
+        let devices = vec![json!({"online":true,"name":"Her laptop","last_seen":5})];
+        let sites = vec!["crm.test".to_owned()];
+        let own = extension_status(&devices, &sites, true);
+        assert_eq!(
+            (own["status"].as_str(), own["devices"][0]["name"].as_str()),
+            (Some("online"), Some("Her laptop"))
+        );
+        let other = extension_status(&devices, &sites, false);
+        assert_eq!(other["status"], "online");
+        assert!(other.get("devices").is_none());
+        assert!(!other.to_string().contains("Her laptop"));
+        assert_eq!(extension_status(&[], &sites, false)["status"], "not_linked");
+    }
+
+    #[test]
+    fn another_owners_agent_reaches_only_tabs_its_chat_opened() {
+        for action in ["tabs", "close"] {
+            assert_eq!(
+                confine_to_opened(&json!({"action":action}), &[]),
+                Err(OTHER_OWNER_TABS)
+            );
+        }
+        let open = json!({"action":"open","url":"https://crm.test"});
+        assert_eq!(confine_to_opened(&open, &[]), Ok((open.clone(), None)));
+        // A lost or empty record refuses; never the extension's current tab.
+        assert!(confine_to_opened(&json!({"action":"read"}), &[]).is_err());
+        let opened = [
+            json!({"tab":3,"device":"laptop","boot":"b1"}),
+            json!({"tab":7,"device":"desktop","boot":"b2"}),
+        ];
+        let (args, pin) = confine_to_opened(&json!({"action":"read"}), &opened).unwrap();
+        assert_eq!(args["tab"], 7);
+        assert_eq!(pin, Some(json!({"device":"desktop","boot":"b2"})));
+        // A tab her own agents opened is refused.
+        assert!(confine_to_opened(&json!({"action":"click","ref":1,"tab":9}), &opened).is_err());
+        let (args, pin) =
+            confine_to_opened(&json!({"action":"click","ref":1,"tab":3}), &opened).unwrap();
+        assert_eq!(args["tab"], 3);
+        assert_eq!(pin, Some(json!({"device":"laptop","boot":"b1"})));
+    }
+
+    #[test]
+    fn a_pinned_call_goes_only_to_the_browser_run_that_opened_its_tab() {
+        let pin = json!({"device":"laptop","boot":"b1"});
+        assert!(pin_admits(&pin, "laptop", Some("b1")));
+        // Her other browser, the same browser after a restart, or an extension sending no run id.
+        assert!(!pin_admits(&pin, "desktop", Some("b1")));
+        assert!(!pin_admits(&pin, "laptop", Some("b2")));
+        assert!(!pin_admits(&pin, "laptop", None));
+        assert!(pin_admits(&Value::Null, "desktop", None));
     }
 }

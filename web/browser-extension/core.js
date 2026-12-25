@@ -55,10 +55,21 @@ export function start(pageDriver) {
 
 // ---- Linking ----------------------------------------------------------------------------
 
+// A random id for this run of the browser. Session storage empties when the browser restarts,
+// and tab numbers start again then: the server ties the tabs a chat opened to this run.
+async function bootId() {
+  let id = await session.get('boot');
+  if (!id) {
+    id = crypto.randomUUID();
+    await session.set('boot', id);
+  }
+  return id;
+}
+
 async function api(link, path, body) {
   return fetch(link.origin + API + path, {
     method: 'POST',
-    headers: {...HEADERS, authorization: 'Bearer ' + link.secret},
+    headers: {...HEADERS, authorization: 'Bearer ' + link.secret, 'x-webagent-extension-boot': await bootId()},
     body: JSON.stringify(body || {}),
   });
 }

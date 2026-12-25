@@ -39,6 +39,9 @@ const LIVE_ASKS: usize = 20;
 const VERSION_HEADER: &str = "x-webagent-extension";
 /// The header the extension sends its own address in: the only page that may frame `/panel`.
 const ORIGIN_HEADER: &str = "x-webagent-extension-origin";
+/// A random id per run of the browser (the extension's session storage): tab numbers start
+/// again after a restart, so tabs a chat opened are tied to the run that opened them.
+const BOOT_HEADER: &str = "x-webagent-extension-boot";
 /// Unexpired link codes one user may hold; issuing another drops their oldest.
 const LIVE_CODES: usize = 3;
 /// How often a waiting side re-reads the call document.
@@ -270,6 +273,11 @@ pub(crate) async fn next(
         .and_then(|v| v.to_str().ok())
         .and_then(rules::extension_origin)
         .map(str::to_owned);
+    let boot: Option<String> = headers
+        .get(BOOT_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty())
+        .map(|v| v.chars().take(64).collect());
     let minimum = rules::limits::Limits::live().min_extension_version;
     let supported = rules::extension_supported(version.as_deref(), minimum);
     loop {
@@ -279,6 +287,7 @@ pub(crate) async fn next(
                 record["last_seen"] = json!(now());
                 record["version"] = json!(version);
                 record["origin"] = json!(origin);
+                record["boot"] = json!(boot);
                 app.store.put(&device_key, &record).await?;
             }
             // An outdated extension is seen (so the agent can say "update it") but gets no work.
@@ -299,12 +308,15 @@ pub(crate) async fn next(
                     app.store.delete(&key).await?;
                     continue;
                 }
-                if !rules::open(&call, now()) {
+                if !rules::open(&call, now())
+                    || !rules::pin_admits(&call["pin"], &device.id, boot.as_deref())
+                {
                     continue;
                 }
                 call["state"] = json!("offered");
                 call["offered"] = json!(now());
                 call["device"] = json!(device.id);
+                call["boot"] = json!(boot);
                 app.store.put(&key, &call).await?;
                 return Ok(Json(json!({"call":offer(&call)})));
             }
@@ -1946,24 +1958,16 @@ pub(crate) async fn execute(
         .any(|d| d["online"] == true && d["outdated"] != true);
     let outdated = !online && devices.iter().any(|d| d["online"] == true);
     // PERSONAL-REACH: on another owner's agent the person's devices and the tabs her other
-    // agents opened stay hers: status gives only its word, sites and next step, and the
-    // shared tab list and close are not offered (the extension cannot tell yet which agent
-    // opened a tab).
+    // agents opened stay hers: status gives only its word, sites and next step, the shared
+    // tab list and close are not offered, and page actions reach only tabs this chat opened
+    // (the extension cannot tell which agent opened a tab).
     let whole = tools::native::personal_reach(&host, call.sid)
         .await?
         .0
         .all();
     if name == "browser_extension_status" {
-        let status = match (devices.is_empty(), online, outdated) {
-            (true, _, _) => "not_linked",
-            (false, true, _) => "online",
-            (false, false, true) => "outdated",
-            (false, false, false) => "offline",
-        };
-        let mut output = json!({"status":status,"sites":sites});
-        if whole {
-            output["devices"] = json!(devices);
-        }
+        let mut output = rules::extension_status(&devices, &sites, whole);
+        let status = output["status"].as_str().unwrap_or("offline").to_owned();
         if !refused.is_empty() {
             output["refused_sites"] = json!(refused);
             output["refused_reason"] = json!("The extension never acts on this app's own address, loopback, private-network or Tailscale hosts, or IP addresses, even when an operator lists them.");
@@ -1980,11 +1984,39 @@ pub(crate) async fn execute(
         }
         return Ok(json!({"status":"success","output":output}));
     }
-    if !whole && matches!(args["action"].as_str(), Some("tabs" | "close")) {
-        return Ok(
-            json!({"status":"denied","no_effect":true,"output":"Listing and closing the browser's agent tabs works only on the person's own agents and the app's; open a site's page with another action instead"}),
-        );
-    }
+    // On another owner's agent a page action reaches only tabs this chat opened.
+    let opened_key = format!("{OPENED}{}", call.sid);
+    let confined;
+    let mut pin = Value::Null;
+    let args = if whole {
+        args
+    } else {
+        // Only tabs of browser runs still linked with the same run id count.
+        let live: Vec<(String, String)> = app
+            .store
+            .list(&format!("{DEVICES}{user}:"))
+            .await?
+            .iter()
+            .filter_map(|d| Some((d["id"].as_str()?.to_owned(), d["boot"].as_str()?.to_owned())))
+            .collect();
+        let opened: Vec<Value> = opened_tabs(app, &user, &opened_key)
+            .await?
+            .into_iter()
+            .filter(|o| {
+                live.iter().any(|(device, boot)| {
+                    o["device"].as_str() == Some(device) && o["boot"].as_str() == Some(boot)
+                })
+            })
+            .collect();
+        match rules::confine_to_opened(args, &opened) {
+            Ok((args, kept)) => {
+                confined = args;
+                pin = kept.unwrap_or(Value::Null);
+                &confined
+            }
+            Err(why) => return Ok(json!({"status":"denied","no_effect":true,"output":why})),
+        }
+    };
     if sites.is_empty() {
         return Ok(
             json!({"status":"denied","output":"No sites are allowed for this agent yet; an operator adds them in the Browser Extension ability settings"}),
@@ -2041,7 +2073,7 @@ pub(crate) async fn execute(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites,
                     "blocked_hosts":blocked,"consent":consent,"look":agent_look(app, &agent).await,
-                    "state":"pending","created":now()}),
+                    "pin":pin,"state":"pending","created":now()}),
             )
             .await?;
     }
@@ -2063,8 +2095,18 @@ pub(crate) async fn execute(
             // Page text, titles and addresses come from outside: labelled like Browser
             // Control's results.
             Some("replied") => {
+                if !whole && args["action"] == "open" {
+                    if let (Some(tab), Some(device), Some(boot)) = (
+                        doc["output"]["tab"].as_i64(),
+                        doc["device"].as_str(),
+                        doc["boot"].as_str(),
+                    ) {
+                        let entry = json!({"tab":tab,"device":device,"boot":boot});
+                        remember_opened(app, &user, &opened_key, entry).await?;
+                    }
+                }
                 return Ok(json!({"status":"success","output":doc["output"],
-                    "source_kind":"untrusted_browser_observation"}))
+                    "source_kind":"untrusted_browser_observation"}));
             }
             Some("failed") => {
                 let error = doc["error"].as_str().unwrap_or("no detail");
@@ -2089,6 +2131,32 @@ pub(crate) async fn execute(
             _ => {}
         }
     }
+}
+
+/// Per chat on another owner's agent: the extension tabs its `open` calls returned.
+const OPENED: &str = "browser_opened_tabs:";
+
+/// The tabs this chat opened, newest last: `{tab, device, boot}`.
+async fn opened_tabs(app: &App, user: &str, key: &str) -> Result<Vec<Value>> {
+    let store = app.store.for_user(user).await?;
+    Ok(store
+        .get(key)
+        .await?
+        .and_then(|doc| doc["tabs"].as_array().cloned())
+        .unwrap_or_default())
+}
+
+/// Add `entry` to the tabs this chat opened, keeping the newest 20. Under the app gate, so
+/// two opens at once both stay recorded.
+async fn remember_opened(app: &App, user: &str, key: &str, entry: Value) -> Result<()> {
+    let _guard = app.gate.lock().await;
+    let mut tabs = opened_tabs(app, user, key).await?;
+    tabs.retain(|t| *t != entry);
+    tabs.push(entry);
+    let skip = tabs.len().saturating_sub(20);
+    let store = app.store.for_user(user).await?;
+    store.put(key, &json!({"tabs":&tabs[skip..]})).await?;
+    Ok(())
 }
 
 /// Remove an action no device has taken yet; a taken one stays for its result.

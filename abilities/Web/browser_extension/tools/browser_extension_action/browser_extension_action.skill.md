@@ -11,4 +11,4 @@
 - Everyone but the agent's owner, operators the owner appointed included, agrees to each listed site once before you may use it in their browser. Without that, the action is denied and names the site: tell the user to allow it under Manage account → Linked browsers, then try again. Only the agent's owner needs no agreement. A site the user removed there is refused again from the next action.
 - A click whose target sits inside a frame from another site than the tab's own (an embedded widget, ad or payment frame) is refused; use another control on the page or tell the user to click it themselves.
 - A failed result saying the extension is out of date means it refuses all actions until the user downloads it again from the install page and reloads it.
-- On an agent of another owner than the person in the chat, `tabs` and `close` are not offered; open a site's page with another action instead.
+- On an agent of another owner than the person in the chat, `tabs` and `close` are not offered, and the other actions reach only tabs this chat opened: use open first; without `tab` they act on the newest of those. After the person restarts their browser, open again.

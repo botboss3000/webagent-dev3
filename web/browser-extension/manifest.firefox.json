@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WebAgent Browser Extension",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Lets your WebAgent agent work in its own Firefox tabs on the sites your organization allows, while you watch and can take over. Desktop and Android.",
   "browser_specific_settings": {
     "gecko": {
