@@ -904,7 +904,7 @@ footer.foot nav a:hover{background:rgba(255,255,255,.08)}
 
 /* musician */
 .s-music{--sbg:#1d1a42;--sink:#fff0b3}
-.s-music .staff g{stroke:#ffd84d}.s-music .staff [fill]{fill:#ffd84d}
+.s-music .staff g{stroke:#ffd84d}.s-music .staff [fill]:not([fill=none]){fill:#ffd84d}
 .s-music .idt .mk{background:#ffd84d;color:#1d1a42}
 .s-music .chat{background:#221e4a;border-color:#ffd84d;box-shadow:10px 12px 0 #0b0a22}
 .s-music .ch-h{border-bottom-color:rgba(255,240,179,.25)}
