@@ -74,7 +74,7 @@ if(plug){
   C.forEach(c=>{c.b.setAttribute('aria-pressed',c.on);c.b.addEventListener('click',()=>{c.on=!c.on;c.b.setAttribute('aria-pressed',c.on);c.sv+=c.on?220:-160;count();hub.classList.remove('hop');void hub.offsetWidth;hub.classList.add('hop');if(reduced()){c.c=c.on?1:0;draw(0)}})});
   plug.addEventListener('pointermove',e=>{const r=plug.getBoundingClientRect();if(e.clientY-r.top>60)C.forEach(c=>{const a=c.b.getBoundingClientRect(),d=Math.abs(e.clientX-(a.left+a.width/2));if(d<34)c.sv+=(e.movementY||0)*9})},{passive:true});
   count();
-  loop(plug,(dt,t)=>{if(!reduced())C.forEach(c=>{c.cv+=(((c.on?1:0)-c.c)*90-c.cv*11)*dt;c.c+=c.cv*dt;c.sv+=(-c.s*120-c.sv*5)*dt;c.s=clamp(c.s+c.sv*dt,-30,34)});draw(reduced()?0:t)});
+  loop(plug,(dt,t)=>{if(!reduced())C.forEach(c=>{c.cv+=(((c.on?1:0)-c.c)*90-c.cv*11)*dt;c.c+=c.cv*dt;c.sv+=(-c.s*120-c.sv*5)*dt;c.s=clamp(c.s+c.sv*dt,-30,34)});else C.forEach(c=>{c.c=c.on?1:0;c.s=c.cv=c.sv=0});draw(reduced()?0:t)});
 }
 
 /* ---------- setup: who gets which tools ---------- */
@@ -92,14 +92,16 @@ if(ring){
       d.sx=x;d.sy=y;if(d.l>.05){const l=g.createRadialGradient(x,y,0,x,y,r*3);l.addColorStop(0,css(c,.3*d.l));l.addColorStop(1,css(c,0));g.fillStyle=l;g.fillRect(x-r*3,y-r*3,r*6,r*6)}
       g.beginPath();g.arc(x,y,r,0,TAU);g.fillStyle=css(d.l>.5?c:dark?[90,102,140]:[176,186,212]);g.fill()});
   }
-  const set=k=>{role=k;bs.forEach((b,i)=>b.setAttribute('aria-pressed',i===k));out.textContent=LAB[k];if(reduced()){lit=[0,1,2].map(z=>z<=k?1:0);D.forEach(d=>{d.l=d.z<=k?1:0});draw(0)}};
+  /* where everything ends up: for a page that holds still, also when it stops moving halfway (lighter.js) */
+  const settle=()=>{lit=[0,1,2].map(z=>z<=role?1:0);D.forEach(d=>{d.l=d.z<=role?1:0;d.x=d.y=d.vx=d.vy=0})};
+  const set=k=>{role=k;bs.forEach((b,i)=>b.setAttribute('aria-pressed',i===k));out.textContent=LAB[k];if(reduced()){settle();draw(0)}};
   bs.forEach((b,i)=>b.addEventListener('click',()=>set(i)));
   cv.addEventListener('click',e=>{const r=cv.getBoundingClientRect(),d=Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2)/(Math.min(r.width,r.height)/2);set(d<.46?0:d<.76?1:2)});
   cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect();px=e.clientX-r.left;py=e.clientY-r.top},{passive:true});
   cv.addEventListener('pointerleave',()=>{px=null});
   night.addEventListener?.('change',()=>{dark=night.matches;draw(0)});
   set(0);
-  loop(ring,(dt,t)=>{o.size();if(!reduced()){lit=lit.map((l,z)=>l+((z<=role?1:0)-l)*(1-Math.exp(-dt*(9-z*2))));D.forEach(d=>{d.l+=((d.z<=role?1:0)-d.l)*(1-Math.exp(-dt*(4+d.i%4)));let fx=0,fy=0;if(px!==null&&d.sx){const dx=d.sx-px,dy=d.sy-py,q=Math.hypot(dx,dy)||1;if(q<54){fx=dx/q*(54-q)*26;fy=dy/q*(54-q)*26}}d.vx+=(fx-d.x*60-d.vx*7)*dt;d.vy+=(fy-d.y*60-d.vy*7)*dt;d.x+=d.vx*dt;d.y+=d.vy*dt})}draw(reduced()?0:t)});
+  loop(ring,(dt,t)=>{o.size();if(!reduced()){lit=lit.map((l,z)=>l+((z<=role?1:0)-l)*(1-Math.exp(-dt*(9-z*2))));D.forEach(d=>{d.l+=((d.z<=role?1:0)-d.l)*(1-Math.exp(-dt*(4+d.i%4)));let fx=0,fy=0;if(px!==null&&d.sx){const dx=d.sx-px,dy=d.sy-py,q=Math.hypot(dx,dy)||1;if(q<54){fx=dx/q*(54-q)*26;fy=dy/q*(54-q)*26}}d.vx+=(fx-d.x*60-d.vx*7)*dt;d.vy+=(fy-d.y*60-d.vy*7)*dt;d.x+=d.vx*dt;d.y+=d.vy*dt})}else settle();draw(reduced()?0:t)});
 }
 
 /* ---------- setup: colour and shape ---------- */
@@ -120,7 +122,7 @@ if(pad){
   pad.addEventListener('pointermove',e=>{if(down)put(e)});
   ['pointerup','pointercancel'].forEach(n=>pad.addEventListener(n,()=>{down=false}));
   pad.addEventListener('keydown',e=>{const d={ArrowLeft:[-.08,0],ArrowRight:[.08,0],ArrowUp:[0,-.15],ArrowDown:[0,.15]}[e.key];if(!d)return;e.preventDefault();used=true;tx=clamp(tx+d[0],.04,.96);ty=clamp(ty+d[1],.07,.93);if(reduced()){x=tx;y=ty;draw()}});
-  loop(pad,(dt,t)=>{if(!reduced()){if(!used){tx=.5+.42*Math.sin(t*.42);ty=.5+.36*Math.sin(t*.71)}vx+=((tx-x)*90-vx*13)*dt;vy+=((ty-y)*90-vy*13)*dt;x+=vx*dt;y+=vy*dt}draw()});
+  loop(pad,(dt,t)=>{if(!reduced()){if(!used){tx=.5+.42*Math.sin(t*.42);ty=.5+.36*Math.sin(t*.71)}vx+=((tx-x)*90-vx*13)*dt;vy+=((ty-y)*90-vy*13)*dt;x+=vx*dt;y+=vy*dt}else{x=tx;y=ty;vx=vy=0}draw()});
   draw();
 }
 

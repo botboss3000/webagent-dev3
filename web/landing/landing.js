@@ -759,7 +759,7 @@ function tick(t){
 }
 function kick(){if(rmq.matches||frozen)return;clearTimeout(settleT);if(!run){run=true;last=performance.now();requestAnimationFrame(tick)}}
 addEventListener('scroll',kick,{passive:true});
-addEventListener('landing-motion',()=>{if(!run&&!rmq.matches&&cur!==null&&newAct())draw(cur)});
+addEventListener('landing-motion',()=>{if(!run&&!frozen&&!rmq.matches&&cur!==null&&newAct())draw(cur)});
 const ro=new ResizeObserver(layout);ro.observe(stage);ro.observe($('.nav'));
 rmq.addEventListener('change',layout);
 layout();
@@ -1331,7 +1331,7 @@ function leap(y){
   const end=leapEnd=()=>{
     if(over)return;over=true;if(leapEnd===end)leapEnd=null;cancelAnimationFrame(id);
     rootEl.classList.add('cut');undo.forEach(f=>f());an.forEach(a=>a.cancel());frozen=false;
-    cur=target();still=null;draw(cur);scrollMin();lastTint='';railDraw();void stage.offsetWidth;rootEl.classList.remove('cut');settle();
+    newAct();cur=target();still=null;draw(cur);scrollMin();lastTint='';railDraw();void stage.offsetWidth;rootEl.classList.remove('cut');settle();
   };
   Promise.all(an.map(a=>a.finished)).then(end,end);setTimeout(end,1300);
 }
@@ -1365,6 +1365,8 @@ function views(){
 let stepTo=null,stepT=0;
 const stepDone=()=>{clearTimeout(stepT);stepTo=null};
 function step(dir){
+  /* a jump still under way ends first: while it runs, the sections do not measure where they really are */
+  if(leapEnd)leapEnd();
   const L=views(),from=stepTo??scrollY;let i=0;
   L.forEach((v,j)=>{if(v.y<=from+8)i=j});
   /* a chat the visitor minimized by hand already shows the next stop */
@@ -1373,7 +1375,6 @@ function step(dir){
   stepTo=to.y;clearTimeout(stepT);stepT=setTimeout(stepDone,1400);
   const at=L[i],r=wheel.getBoundingClientRect(),inside=to.k!=null&&at.k!=null&&r.top<=1&&r.bottom>=innerHeight-1;
   if(!inside){leap(to.y);return}
-  if(leapEnd)leapEnd();
   /* the same demo stays on screen while its chat opens or minimizes, so there is nothing to scroll past */
   jump(to.y,to.k!==at.k);
 }

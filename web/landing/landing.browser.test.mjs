@@ -74,6 +74,29 @@ test('Down and Up move one whole view at a time through the page', { timeout: 15
   await page.close();
 });
 
+test('A second press during a jump goes on to the view after it', { timeout: 60000 }, async () => {
+  const page = await open(1440, 900);
+  const rest = (view) => page.waitForFunction((name) => {
+    const same = window.lastY === scrollY && window.viewNow() === name;
+    window.lastY = scrollY;
+    window.stillFor = same ? (window.stillFor || 0) + 1 : 0;
+    return window.stillFor > 5 && !document.getAnimations().some((animation) => animation.effect?.target?.matches?.('body > section'));
+  }, view, { timeout: 8000, polling: 60 }).catch(async () => assert.equal(await page.evaluate(() => window.viewNow()), view));
+  await page.evaluate(() => {
+    const safety = document.querySelector('#safety');
+    scrollTo({ top: safety.getBoundingClientRect().top + scrollY - document.querySelector('.nav').offsetHeight, behavior: 'instant' });
+  });
+  await rest('safety');
+  for (const [key, view] of [['ArrowDown', 'faq'], ['ArrowUp', 'safety'], ['ArrowDown', 'faq'], ['ArrowUp', 'safety']]) {
+    await page.keyboard.press(key);
+    await page.waitForFunction(() => document.getAnimations().some((animation) => animation.effect?.target?.matches?.('body > section') && animation.currentTime > 200));
+    await page.keyboard.press(key);
+    await rest(view);
+  }
+  assert.deepEqual(page.failed, []);
+  await page.close();
+});
+
 test('A demo stands square on with its chat open and with it minimized', { timeout: 60000 }, async () => {
   const page = await open(1440, 900);
   for (const view of VIEWS.slice(1, 5)) {
