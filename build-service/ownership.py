@@ -1037,7 +1037,8 @@ RULE_TITLES={"wait_other":"Waiting on something other than the build slot","queu
     "check_dropped":"Check dropped by a broker restart","drain_left":"Broker left paused after an install",
     "uncertain_hold":"Uncertain release holds the queue",
     "helper_outdated":"Host helper older than the broker","install_uncommitted":"Broker install live and uncommitted",
-    "audit_paused":"Build auditors paused"}
+    "audit_paused":"Build auditors paused",
+    "late_audit_fault":"Late audit found a fault in a live release"}
 # Detail fields that name one approval card, tried in order; without one, a decision clears all of that session's cards.
 APPROVAL_IDS=("approval_id","card_id","request_id","action_id","call_id","id")
 # Events that show a session acted again, ending its wait for an answer or its provider-error stop.

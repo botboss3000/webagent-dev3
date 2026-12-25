@@ -357,11 +357,12 @@ class PostBuildTests(unittest.TestCase):
 
     def test_auditor_spec_is_separate_and_read_only(self):
         spec = audit.auditor_spec("postbuild", model="frontier-model", family="family-a")
-        self.assertEqual(spec["ability"], "postbuild_audit")
-        self.assertEqual(spec["tools"], ["postbuild_audit_verdict"])
+        # A late audit runs on the Build Auditor in its postbuild mode: no instructions in the message.
+        self.assertEqual(spec["ability"], "prebuild_audit")
+        self.assertEqual(spec["tools"], ["prebuild_audit_verdict"])
+        self.assertEqual(spec["instructions"], "")
         self.assertEqual(spec["write_tools"], [])
         self.assertTrue(spec["read_only"])
-        self.assertIn("never edit source", spec["instructions"])
         self.assertEqual(spec["model"], "frontier-model")
         with self.assertRaisesRegex(audit.AuditError, "unknown auditor role"):
             audit.auditor_spec("nope")
@@ -369,16 +370,16 @@ class PostBuildTests(unittest.TestCase):
     def test_register_auditor_checks_role_ability_model_and_replaces(self):
         with self.assertRaisesRegex(audit.AuditError, "unknown auditor role"):
             self.store.register_auditor(self.aid, "third", "agent-1", "postbuild_audit", "model-x")
-        with self.assertRaisesRegex(audit.AuditError, "must use the postbuild_audit ability"):
-            self.store.register_auditor(self.aid, "postbuild", "agent-1", "prebuild_audit", "model-x")
+        with self.assertRaisesRegex(audit.AuditError, "must use the prebuild_audit ability"):
+            self.store.register_auditor(self.aid, "postbuild", "agent-1", "postbuild_audit", "model-x")
         with self.assertRaisesRegex(audit.AuditError, "model is required"):
-            self.store.register_auditor(self.aid, "postbuild", "agent-1", "postbuild_audit", "  ")
+            self.store.register_auditor(self.aid, "postbuild", "agent-1", "prebuild_audit", "  ")
         first = self.store.register_auditor(
-            self.aid, "postbuild", "agent-1", "postbuild_audit", "model-x", "family-a"
+            self.aid, "postbuild", "agent-1", "prebuild_audit", "model-x", "family-a"
         )
         self.assertEqual((first["agent_id"], first["family"]), ("agent-1", "family-a"))
         second = self.store.register_auditor(
-            self.aid, "postbuild", "agent-2", "postbuild_audit", "model-y"
+            self.aid, "postbuild", "agent-2", "prebuild_audit", "model-y"
         )
         self.assertEqual(second["agent_id"], "agent-2")
         self.assertEqual([row["agent_id"] for row in self.store.auditors(self.aid)], ["agent-2"])
@@ -387,7 +388,7 @@ class PostBuildTests(unittest.TestCase):
         self.deployed()
         with self.assertRaisesRegex(audit.AuditError, "register the postbuild auditor"):
             self.store.start_postbuild(self.aid)
-        self.store.register_auditor(self.aid, "postbuild", "agent-1", "postbuild_audit", "model-x")
+        self.store.register_auditor(self.aid, "postbuild", "agent-1", "prebuild_audit", "model-x")
         with self.assertRaisesRegex(audit.AuditError, "missing for criteria: guide"):
             self.store.start_postbuild(self.aid)
         saved = self.store.submit_evidence(
@@ -669,8 +670,8 @@ class PrebuildTests(unittest.TestCase):
         self.assertTrue(pre["read_only"])
         self.assertEqual(pre["instructions"], "")
         post = audit.auditor_spec("postbuild")
-        self.assertEqual(post["ability"], "postbuild_audit")
-        self.assertEqual(post["tools"], ["postbuild_audit_verdict"])
+        self.assertEqual(post["ability"], "prebuild_audit")
+        self.assertEqual(post["tools"], ["prebuild_audit_verdict"])
         with self.assertRaisesRegex(audit.AuditError, "unknown auditor role"):
             audit.auditor_spec("third")
 
@@ -1077,7 +1078,7 @@ class SecondAuditorTests(unittest.TestCase):
     def test_plan_prefers_another_model_family(self):
         aid = self.high_audit("task-1")
         self.store.register_auditor(
-            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+            aid, "postbuild", "agent-1", "prebuild_audit", "model-a", "family-a"
         )
         plan = self.store.plan_second_auditor(aid, [
             {"model": "model-a2", "family": "family-a"},
@@ -1091,7 +1092,7 @@ class SecondAuditorTests(unittest.TestCase):
     def test_single_family_falls_back_with_a_warning(self):
         aid = self.high_audit("task-1")
         self.store.register_auditor(
-            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+            aid, "postbuild", "agent-1", "prebuild_audit", "model-a", "family-a"
         )
         plan = self.store.plan_second_auditor(aid, [
             {"model": "model-a", "family": "family-a"},
@@ -1119,7 +1120,7 @@ class SecondAuditorTests(unittest.TestCase):
         self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
         self.store.mark_deployed(aid, "job-1")
         self.store.register_auditor(
-            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+            aid, "postbuild", "agent-1", "prebuild_audit", "model-a", "family-a"
         )
         self.store.submit_evidence(aid, "gate", "Verified", [{"check": "staging"}])
         with self.assertRaisesRegex(audit.AuditError, "register the second auditor for the high tier"):
@@ -1147,7 +1148,7 @@ class SecondAuditorTests(unittest.TestCase):
         self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
         self.store.mark_deployed(aid, "job-1")
         self.store.register_auditor(
-            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+            aid, "postbuild", "agent-1", "prebuild_audit", "model-a", "family-a"
         )
         self.store.submit_evidence(aid, "gate", "Verified", [{"check": "staging"}])
         self.store.register_auditor(
@@ -1175,7 +1176,7 @@ class SecondAuditorTests(unittest.TestCase):
         self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
         self.store.mark_deployed(aid, "job-1")
         self.store.register_auditor(
-            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+            aid, "postbuild", "agent-1", "prebuild_audit", "model-a", "family-a"
         )
         self.store.submit_evidence(aid, "gate", "Verified", [{"check": "staging"}])
         self.store.register_auditor(
@@ -1201,7 +1202,7 @@ class SecondAuditorTests(unittest.TestCase):
         self.store.record_verdict(aid, "pre", "prebuild-auditor", "pass", [finding("gate")])
         self.store.mark_deployed(aid, "job-1")
         self.store.register_auditor(
-            aid, "postbuild", "agent-1", "postbuild_audit", "model-a", "family-a"
+            aid, "postbuild", "agent-1", "prebuild_audit", "model-a", "family-a"
         )
         self.store.submit_evidence(aid, "gate", "Verified", None)
         self.store.start_postbuild(aid)

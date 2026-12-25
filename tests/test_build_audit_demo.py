@@ -94,7 +94,7 @@ class DemoAuditTests(unittest.TestCase):
         postbuild = audit.auditor_spec("postbuild", "frontier-b", "family-b")
         self.assertTrue(postbuild["read_only"])
         self.store.register_auditor(
-            aid, "postbuild", "agent-postbuild", "postbuild_audit", "frontier-b", "family-b"
+            aid, "postbuild", "agent-postbuild", "prebuild_audit", "frontier-b", "family-b"
         )
         self.store.submit_evidence(
             aid, "typo-fixed", "Checked the edited sentence in docs/build-audit.md.",

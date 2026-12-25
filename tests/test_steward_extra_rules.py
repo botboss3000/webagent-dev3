@@ -35,6 +35,7 @@ class StewardExtraRulesTests(unittest.TestCase):
             _helper_incidents=lambda now: finding("helper_outdated", "abc"),
             _install_incidents=lambda now: finding("install_uncommitted", "task-1:100"),
             _audit_incidents=lambda now: {},
+            _late_audit_incidents=lambda now: {},
             _maintenance=lambda: {}, _install_hold=lambda: None, steward_auto=lambda: None, steward_agent=lambda: "")
 
     def open_rules(self):

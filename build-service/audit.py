@@ -23,7 +23,7 @@ STATES = (
 MAX_FIX_ROUNDS = 3
 AUDITOR_ROLES = ("prebuild", "postbuild", "second", "dispute")
 AUDITOR_ABILITIES = {
-    "prebuild": "prebuild_audit", "postbuild": "postbuild_audit", "second": "postbuild_audit",
+    "prebuild": "prebuild_audit", "postbuild": "prebuild_audit", "second": "postbuild_audit",
     "dispute": "prebuild_audit",
 }
 # Every tier gives an auditor the same time: the broker's park_after_minutes (default 15). The host
@@ -61,17 +61,6 @@ PERMISSION_PATTERNS = (
     re.compile(r"\brequire_auth\b"), re.compile(r"\bPermission::"),
     re.compile(r"\b(?:allowed_)?roles?\b"),
 )
-POSTBUILD_AUDITOR_INSTRUCTIONS = (
-    "You are the post-build auditor for WebAgent v3. You read and judge only: never edit source, "
-    "tests, prompts, task lists or files, and never run write commands. The broker gives you the "
-    "frozen intent criteria, the builder's evidence and the deployed change. Judge every criterion "
-    "independently; the raw user request wins over the builder's summary. When the builder's "
-    "evidence is weak, run your own read-only checks. Call postbuild_audit_verdict with the "
-    "criteria, your verdict (pass, revise, ask or stop) and findings. Each finding names one "
-    "criterion id and gives its verdict (met, partly, not met, unclear or out of scope), evidence, "
-    "required_change and user_input_needed. Never talk to the builder and never relay card "
-    "wording; the broker routes audit cards to the user."
-)
 SECOND_AUDITOR_INSTRUCTIONS = (
     "You are the second auditor for WebAgent v3, used only on high-tier builds. You read and "
     "judge only: never edit source, tests, prompts, task lists or files, and never run write "
@@ -102,8 +91,22 @@ HELD_GRACE_SECONDS = 120
 # Why a launch that was handed out, or could have been, gave no verdict: an ordinary no-verdict that counts for the pause.
 NOT_STARTED_REASON = "the auditor could not be started"
 # The mode the app switches an auditor's chat to. A role without one keeps the chat's mode.
-LAUNCH_MODES = {"prebuild": "prebuild", "dispute": "dispute"}
+LAUNCH_MODES = {"prebuild": "prebuild", "dispute": "dispute", "postbuild": "postbuild"}
 AUDIT_RERUNS = 2  # a stage may run again while its auditor gave no verdict at most this often
+LATE_TRY_SECONDS = 3600        # before the first try of a late audit and between two tries
+LATE_AUDIT_SECONDS = 24 * 3600  # this long after the release a late audit is given up
+LATE_BRIEF_PENDING = "(the late audit's brief is being written)"
+LATE_REFUSAL = "Not recorded: a late audit answers only pass or revise; nobody is waiting for it."
+LATE_SECTION = (
+    "## This release is already live\n"
+    "Release {job} went live without a pre-build verdict ({why}). You are its only audit. The files of this task are "
+    "the released ones; prebuild_audit_task_view shows each diff and each finished file.\n"
+    "Your verdict holds, changes and takes back nothing. Every fault with a harm and the confidence proven becomes one "
+    "entry in the issue tracker, written from your evidence and required_change, so write both for a reader who has "
+    "not seen this change.\n"
+    "Answer revise when you found at least one such fault, else pass. Never answer ask or stop: nobody is waiting for "
+    "you. A request you could not check gets the verdict unclear, and its evidence says what you could not check; never "
+    "call it met.")
 # How the question of a stage without a verdict begins (record_timeout); only such a question may a repeat close.
 NO_VERDICT_QUESTIONS = ("The auditor could not run (", "The auditor did not reply in time")
 # What a required change is about. Only a finding that names real harm (or, from an older auditor, names nothing) sends
@@ -609,6 +612,7 @@ class AuditStore:
         now = _now()
         with self.db:
             self.db.execute("UPDATE audits SET state='complete',postbuild_verdict=COALESCE(postbuild_verdict,'skipped'),"
+                            "late_audit=CASE WHEN late_audit IN ('waiting','running') THEN 'never' ELSE late_audit END,"
                             "updated_at=? WHERE id=?", (now, audit_id))
             self.db.execute("UPDATE auditor_launches SET status='superseded',finished_at=? WHERE audit_id=? "
                             "AND status IN ('pending','launched')", (now, audit_id))
@@ -709,6 +713,7 @@ class AuditStore:
             "other_requests": json.loads(row["other_requests"]) if row["other_requests"] else [],
             "request_source": row["request_source"] or "finish",
             "later_messages": json.loads(row["later_messages"]) if row["later_messages"] else [],
+            "decisions": json.loads(row["decisions"]) if row["decisions"] else [],
         }
 
     def add_later_messages(self, audit_id, messages):
@@ -752,7 +757,7 @@ class AuditStore:
         """Audits past intent freezing and not finished, with the builder chat whose later messages they take."""
         rows = self.db.execute(
             "SELECT id,session_id FROM audits WHERE state NOT IN ('intent_draft','complete','stopped') "
-            "AND session_id IS NOT NULL ORDER BY created_at LIMIT 50"
+            "AND session_id IS NOT NULL AND late_audit IS NULL ORDER BY created_at LIMIT 50"
         ).fetchall()
         return [{"audit_id": row["id"], "session_id": row["session_id"]} for row in rows]
 
@@ -982,17 +987,123 @@ class AuditStore:
             "SELECT 1 FROM auditor_launches WHERE audit_id=? AND role='prebuild' AND kind='launch' "
             "AND status IN ('pending','launched') LIMIT 1", (audit_id,)).fetchone() is not None
 
-    def mark_deployed(self, audit_id, job_id=None):
-        """Move a pre-build-passed audit to deployed, where post-build auditing applies."""
+    def mark_deployed(self, audit_id, job_id=None, late=None):
+        """Move a pre-build-passed audit to deployed, where post-build auditing applies. With late ({agent_id,
+        message}) the release went live without a pre-build verdict: its late audit waits an hour for its first try
+        (docs/build-audit.md "Late audit"); an empty message (the draft could not be read) means it is never audited."""
         row = self._audit(audit_id)
         if row["state"] != "prebuild_passed":
             raise AuditError("only a passed pre-build audit may enter deployment")
+        now = _now()
         with self.db:
-            self.db.execute(
-                "UPDATE audits SET state='deployed',job_id=COALESCE(?,job_id),updated_at=? WHERE id=?",
-                (job_id, _now(), audit_id),
-            )
+            if late is None:
+                self.db.execute("UPDATE audits SET state='deployed',job_id=COALESCE(?,job_id),updated_at=? WHERE id=?",
+                                (job_id, now, audit_id))
+            elif not (late.get("message") or "").strip():
+                self.db.execute("UPDATE audits SET state='complete',late_audit='never',job_id=COALESCE(?,job_id),"
+                                "updated_at=? WHERE id=?", (job_id, now, audit_id))
+            else:
+                self.db.execute("UPDATE audits SET state='postbuilding',late_audit='waiting',job_id=COALESCE(?,job_id),"
+                                "updated_at=? WHERE id=?", (job_id, now, audit_id))
+                self._insert_launch(row, "postbuild", "post", late["agent_id"], late["message"], "launch", None, now,
+                                    now + LATE_AUDIT_SECONDS, now + LATE_TRY_SECONDS)
         return self.snapshot(audit_id)
+
+    def late_brief(self, audit_id, message):
+        """Store the brief of a waiting late audit; an empty one (unreadable draft) means it is never audited."""
+        with self.db:
+            if (message or "").strip():
+                self.db.execute("UPDATE auditor_launches SET message=? WHERE audit_id=? AND role='postbuild' AND "
+                                "status='pending' AND message=?", (message.strip(), audit_id, LATE_BRIEF_PENDING))
+            elif self.db.execute("UPDATE auditor_launches SET status='expired',finished_at=? WHERE audit_id=? AND "
+                                 "role='postbuild' AND status='pending' AND message=?",
+                                 (_now(), audit_id, LATE_BRIEF_PENDING)).rowcount:
+                # Only while the placeholder is there: a slow failure never undoes a brief another thread wrote.
+                self.db.execute("UPDATE audits SET state='complete',late_audit='never',updated_at=? WHERE id=? AND "
+                                "late_audit='waiting'", (_now(), audit_id))
+
+    def unaudited(self, audit_id):
+        """Whether this audit's release goes live without a pre-build verdict: its newest one timed out. No verdict
+        at all (an install let through while the broker could not be reached) is not."""
+        row = self.db.execute("SELECT timed_out FROM verdicts WHERE audit_id=? AND stage='pre' ORDER BY created_at DESC,"
+                              "rowid DESC LIMIT 1", (audit_id,)).fetchone()
+        return row is not None and bool(row["timed_out"])
+
+    def _late_end(self, audit_id):
+        """When this audit's late audit is given up: a day after its first try was queued at the release."""
+        return self.db.execute("SELECT MIN(created_at) FROM auditor_launches WHERE audit_id=? AND role='postbuild'",
+                               (audit_id,)).fetchone()[0] + LATE_AUDIT_SECONDS
+
+    def _late_next(self, row, status, now):
+        """End one try of a late audit: the next waits LATE_TRY_SECONDS in a new launch row (the app keys the chat by
+        launch id), unless the day is over. No verdict, card or pause count."""
+        end = self._late_end(row["audit_id"])
+        audit = self._audit(row["audit_id"])
+        with self.db:
+            self.db.execute("UPDATE auditor_launches SET status=?,finished_at=? WHERE id=?", (status, now, row["id"]))
+            if now + LATE_TRY_SECONDS >= end:
+                self.db.execute("UPDATE audits SET state='complete',late_audit='never',updated_at=? WHERE id=?",
+                                (now, row["audit_id"]))
+            else:
+                self._insert_launch(audit, "postbuild", "post", row["agent_id"], row["message"], "launch", row["user_id"],
+                                    now, end, now + LATE_TRY_SECONDS)
+                self.db.execute("UPDATE audits SET late_audit='waiting',updated_at=? WHERE id=?", (now, row["audit_id"]))
+
+    def _late(self, row):
+        """Whether a launch row is a try of a late audit."""
+        return row["role"] == "postbuild" and self._audit(row["audit_id"])["late_audit"] is not None
+
+    def end_late(self, audit_id):
+        """Give up a late audit that waits or runs (its draft is gone)."""
+        if self._audit(audit_id)["late_audit"] not in ("waiting", "running"):
+            return
+        now = _now()
+        with self.db:
+            self.db.execute("UPDATE audits SET state='complete',late_audit='never',updated_at=? WHERE id=?", (now, audit_id))
+            self.db.execute("UPDATE auditor_launches SET status='superseded',finished_at=? WHERE audit_id=? AND "
+                            "role='postbuild' AND status IN ('pending','launched')", (now, audit_id))
+
+    def late_due_now(self, now):
+        """Audits work again: every waiting late audit may start now. Its end stays."""
+        with self.db:
+            self.db.execute("UPDATE auditor_launches SET not_before=? WHERE role='postbuild' AND status='pending' AND "
+                            "not_before>? AND audit_id IN (SELECT id FROM audits WHERE late_audit='waiting')", (now, now))
+
+    def late_running(self):
+        """Whether a late audit's chat runs now."""
+        return self.db.execute(
+            "SELECT 1 FROM auditor_launches l JOIN audits a ON a.id=l.audit_id WHERE l.role='postbuild' AND "
+            "l.status='launched' AND a.late_audit='running' LIMIT 1").fetchone() is not None
+
+    def retarget_launch(self, launch_id, agent_id):
+        """Give a pending launch to another agent (the assigned auditor changed)."""
+        with self.db:
+            self.db.execute("UPDATE auditor_launches SET agent_id=? WHERE id=? AND status='pending'", (agent_id, launch_id))
+        return self.launch_view(launch_id)
+
+    def late_marks(self, since):
+        """[{job_id, late_audit}] of late audits changed since `since`, for the release's job record."""
+        rows = self.db.execute("SELECT job_id,late_audit FROM audits WHERE late_audit IS NOT NULL AND job_id IS NOT NULL "
+                               "AND updated_at>=?", (since,))
+        return [{"job_id": row["job_id"], "late_audit": row["late_audit"]} for row in rows]
+
+    def late_faults(self, since):
+        """Late audits whose newest post-build verdict since `since` found proven faults, with each fault's entry."""
+        found = []
+        for row in self.db.execute(
+                "SELECT a.id,a.task_id,a.job_id,MAX(v.created_at) AS at FROM audits a JOIN verdicts v ON v.audit_id=a.id "
+                "AND v.stage='post' WHERE a.late_audit='faults' GROUP BY a.id HAVING MAX(v.created_at)>=? ORDER BY at",
+                (since,)).fetchall():
+            faults = []
+            for item in self.db.execute(
+                    "SELECT f.number,f.position,f.issue_entry,v.findings FROM audit_findings f JOIN verdicts v ON "
+                    "v.id=f.verdict_id WHERE f.audit_id=? AND v.stage='post' ORDER BY f.number", (row["id"],)):
+                finding = json.loads(item["findings"])[item["position"]]
+                faults.append({"number": item["number"], "harm": finding.get("harm"), "entry": item["issue_entry"],
+                               "text": finding.get("required_change") or ""})
+            found.append({"audit_id": row["id"], "task_id": row["task_id"], "job_id": row["job_id"], "at": row["at"],
+                          "faults": faults})
+        return found
 
     def register_auditor(self, audit_id, role, agent_id, ability, model, family=None):
         """Bind a separate auditor agent to one audit role with its ability and model."""
@@ -1840,6 +1951,10 @@ class AuditStore:
         if row["status"] not in ("pending", "launched") or row["kind"] != "launch":
             return self._launch_view(row)
         now = _now()
+        if self._late(row):
+            # A late try that crashed or could not start: the next waits an hour, no short retries.
+            self._late_next(row, "failed", now)
+            return self._launch_view(self._row("auditor_launches", "id", launch_id))
         with self.db:
             self.db.execute("UPDATE auditor_launches SET status='failed',finished_at=? WHERE id=?", (now, launch_id))
         # Runs of one finish share its deadline, so failed runs of an earlier finish do not use up these retries.
@@ -1954,6 +2069,7 @@ class AuditStore:
             )
         now = _now()
         status = "launched" if row["kind"] == "launch" else "done"
+        audit = self._audit(row["audit_id"])
         with self.db:
             self.db.execute(
                 "UPDATE auditor_launches SET status=?,session_id=?,model=?,family=?,"
@@ -1961,13 +2077,20 @@ class AuditStore:
                 (status, session_id, model.strip(), family.strip() if family else None,
                  now, now if status == "done" else None, launch_id),
             )
+            if row["role"] == "postbuild" and audit["late_audit"] == "waiting":
+                # A started late try has the auditors' ordinary time.
+                self.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE id=?",
+                                (now + AUDITOR_TIMEOUT_SECONDS[audit["tier"]], launch_id))
+                self.db.execute("UPDATE audits SET late_audit='running',updated_at=? WHERE id=?", (now, row["audit_id"]))
         return self.launch_view(launch_id)
 
     def newest_launch(self, launch):
         """Whether no later auditor of the same role was opened for this audit."""
+        # A late audit's next try only waits: a slow auditor's verdict still counts meanwhile.
+        waiting = " AND status<>'pending'" if launch["role"] == "postbuild" else ""
         return self.db.execute(
-            "SELECT id FROM auditor_launches WHERE audit_id=? AND role=? AND kind='launch' ORDER BY created_at DESC,rowid DESC "
-            "LIMIT 1", (launch["audit_id"], launch["role"])).fetchone()["id"] == launch["id"]
+            "SELECT id FROM auditor_launches WHERE audit_id=? AND role=? AND kind='launch'" + waiting + " ORDER BY "
+            "created_at DESC,rowid DESC LIMIT 1", (launch["audit_id"], launch["role"])).fetchone()["id"] == launch["id"]
 
     def finish_launches(self, audit_id, role, status="finished"):
         """Close the open launch of an auditor role once its verdict arrived or the stage is over."""
@@ -2034,6 +2157,18 @@ class AuditStore:
                 # A dispute check without an answer in time: the findings stand. Never the timeout policy.
                 result = self.settle_dispute(row["id"], "timed_out", "the dispute check gave no answer in time")
                 expired.append({"id": row["id"], "audit_id": row["audit_id"], "result": result})
+                continue
+            if self._late(row):
+                if row["status"] == "launched":
+                    self._late_next(row, "timed_out", now)
+                else:  # still waiting when the day is over
+                    with self.db:
+                        self.db.execute("UPDATE auditor_launches SET status='expired',finished_at=? WHERE id=?",
+                                        (now, row["id"]))
+                        self.db.execute("UPDATE audits SET state='complete',late_audit='never',updated_at=? WHERE id=?",
+                                        (now, row["audit_id"]))
+                expired.append({"id": row["id"], "audit_id": row["audit_id"],
+                                "late_audit": self._audit(row["audit_id"])["late_audit"]})
                 continue
             try:
                 crashed = self.db.execute(
@@ -2144,6 +2279,9 @@ class AuditStore:
         if not isinstance(auditor, str) or not auditor.strip():
             raise AuditError("a verdict needs an auditor")
         row = self._audit(audit_id)
+        late = stage == "post" and row["late_audit"] in ("waiting", "running")
+        if late and verdict in ("ask", "stop"):
+            raise AuditError(LATE_REFUSAL)
         criteria = self._version(audit_id)
         checked = _validate_findings(findings, criteria)
         round_counts = json.loads(row["rounds"])
@@ -2163,7 +2301,11 @@ class AuditStore:
             verdict = _effective(stage, verdict, checked)  # no proven harm: the findings are follow-ups
         opened_cards = []
         state = row["state"]
-        if verdict == "pass":
+        if late:
+            if state != "postbuilding":
+                raise AuditError("post-build verdict is not valid in state " + state)
+            state = "complete"  # nothing waits for a late audit: no card, send-back or fix round
+        elif verdict == "pass":
             if stage == "pre":
                 state = "prebuild_passed"
             elif stage == "post" and row["tier"] == "high":
@@ -2210,7 +2352,18 @@ class AuditStore:
                  _canonical(checked), int(bool(timed_out)), now, launch_id),
             )
             numbered, finding_cards = [], []
-            if stage == "pre" and verdict == "revise" and not timed_out:
+            if late:
+                # Each proven fault gets the audit's next number and becomes one tracker entry (pending_feedback).
+                number = self.db.execute("SELECT COALESCE(MAX(number),0) FROM audit_findings WHERE audit_id=?",
+                                         (audit_id,)).fetchone()[0]
+                faults = 0
+                for position, item in enumerate(checked):
+                    if _unmet(item) and not _harmless(item) and item.get("confidence") == "proven":
+                        number, faults = number + 1, faults + 1
+                        self.db.execute("INSERT INTO audit_findings(audit_id,number,verdict_id,position,status) "
+                                        "VALUES(?,?,?,?,'open')", (audit_id, number, verdict_id, position))
+                self.db.execute("UPDATE audits SET late_audit=? WHERE id=?", ("faults" if faults else "passed", audit_id))
+            elif stage == "pre" and verdict == "revise" and not timed_out:
                 # Each harmful wanted change gets the audit's next number; numbers are never reused.
                 number = self.db.execute("SELECT COALESCE(MAX(number),0) FROM audit_findings WHERE audit_id=?",
                                          (audit_id,)).fetchone()[0]
@@ -2574,6 +2727,8 @@ class AuditStore:
             if later:
                 lines += [FOLLOW_UPS] + later[:20]
             return "\n".join(lines)
+        if latest is not None and latest["verdict"] == "ask" and latest["timed_out"]:
+            return "not audited: the auditor gave no verdict and the user let the release go"
         if latest is None or latest["verdict"] != "pass":
             return ""
         if latest["timed_out"]:
@@ -2768,6 +2923,12 @@ class AuditStore:
                 "feedback_id": row["id"], "occurrence_id": row["occurrence_id"],
                 "labels": [FEEDBACK_LABEL], "issue_request": request,
             })
+        for row in self.db.execute(
+                "SELECT f.audit_id,f.number,f.position,v.findings,a.task_id,a.job_id FROM audit_findings f JOIN verdicts v "
+                "ON v.id=f.verdict_id JOIN audits a ON a.id=f.audit_id WHERE a.late_audit='faults' AND v.stage='post' AND "
+                "f.issue_entry IS NULL ORDER BY v.created_at,f.number").fetchall():
+            pending.append({"feedback_id": None, "occurrence_id": row["audit_id"] + "#" + str(row["number"]),
+                            "labels": [FEEDBACK_LABEL], "issue_request": _late_issue(row)})
         return pending
 
     def _feedback_text(self, feedback_id, cause, area):
@@ -2787,12 +2948,22 @@ class AuditStore:
 
     def feedback_filed(self, occurrence_id, issue_entry):
         """The app filed one pending occurrence as Issue entry `issue_entry`: link the record
-        on its first filing and mark the occurrence delivered."""
+        on its first filing and mark the occurrence delivered. A late audit's fault (AUDIT#NUMBER) keeps its entry."""
+        if not isinstance(issue_entry, int) or isinstance(issue_entry, bool) or issue_entry < 1:
+            raise AuditError("issue_entry must be a positive tracker entry number")
+        late = re.match(r"^(aud-[0-9a-f]+)#([1-9][0-9]*)$", occurrence_id) if isinstance(occurrence_id, str) else None
+        if late:
+            key = (late.group(1), int(late.group(2)))
+            if self.db.execute("SELECT 1 FROM audit_findings WHERE audit_id=? AND number=?", key).fetchone() is None:
+                raise AuditError("unknown audit feedback occurrence")
+            with self.db:
+                self.db.execute("UPDATE audit_findings SET issue_entry=? WHERE audit_id=? AND number=? AND "
+                                "issue_entry IS NULL", (issue_entry,) + key)
+            stored = self.db.execute("SELECT issue_entry FROM audit_findings WHERE audit_id=? AND number=?", key).fetchone()
+            return {"id": occurrence_id, "issue_entry": stored[0]}
         row = self._row("feedback_occurrences", "id", occurrence_id)
         if row is None:
             raise AuditError("unknown audit feedback occurrence")
-        if not isinstance(issue_entry, int) or isinstance(issue_entry, bool) or issue_entry < 1:
-            raise AuditError("issue_entry must be a positive tracker entry number")
         if not self.feedback_item(row["feedback_id"])["issue_entry"]:
             self.link_feedback(row["feedback_id"], issue_entry)
         with self.db:
@@ -2809,7 +2980,7 @@ class AuditStore:
             "SELECT v.id, v.audit_id, v.stage, v.verdict, v.findings, a.session_id, a.state "
             "FROM verdicts v JOIN audits a ON a.id=v.audit_id "
             "LEFT JOIN verdict_deliveries d ON d.verdict_id=v.id "
-            "WHERE v.stage IN ('post','second') AND d.verdict_id IS NULL "
+            "WHERE v.stage IN ('post','second') AND d.verdict_id IS NULL AND a.late_audit IS NULL "
             "AND a.session_id IS NOT NULL AND a.session_id<>'' ORDER BY v.created_at,v.id"
         ).fetchall()
         pending = []
@@ -3057,8 +3228,9 @@ class AuditStore:
             })
             entry["verdicts"][verdict["verdict"]] += 1
             entry["timeouts"] += int(bool(verdict["timed_out"]))
-            if launch and launch["created_at"]:
-                entry["seconds"].append(max(0.0, verdict["created_at"] - launch["created_at"]))
+            start = launch and ((launch["acknowledged_at"] if verdict["stage"] == "post" else None) or launch["created_at"])
+            if start:
+                entry["seconds"].append(max(0.0, verdict["created_at"] - start))
             findings = json.loads(verdict["findings"] or "[]")
             per_audit[verdict["audit_id"]]["verdicts"].append(verdict["stage"] + ":" + verdict["verdict"])
             if verdict["stage"] == "dispute":
@@ -3399,8 +3571,9 @@ _AUDITOR_DETAILS = {
     "postbuild": {
         "name": "Post-build Auditor",
         "description": "Separate auditor agent that judges the deployed change against the frozen intent record.",
-        "instructions": POSTBUILD_AUDITOR_INSTRUCTIONS,
-        "tools": ["postbuild_audit_verdict"],
+        # A late audit: the Build Auditor's postbuild mode says how to judge (docs/build-audit.md "Late audit").
+        "instructions": "",
+        "tools": ["prebuild_audit_verdict"],
     },
     "second": {
         "name": "Second Auditor",
@@ -3601,7 +3774,7 @@ def review_guides(changed_paths, docs_root=None):
 
 def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note="",
                     other_requests=(), request_source="finish", later_messages=(), earlier=None, guides=(), decisions=(),
-                    settled=()):
+                    settled=(), late=None):
     """The opening message for an auditor session: the role's instructions (none for a role whose agent has a mode),
     intent, change and evidence, then the raw request."""
     spec = auditor_spec(role)
@@ -3613,6 +3786,8 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
                  + " for task " + record["task_id"] + ".")
     lines.append("Starting tier: " + record["tier"] + " ("
                  + "; ".join(record.get("tier_reasons") or []) + ").")
+    if late:
+        lines.extend(["", LATE_SECTION.format(job=str(late["job_id"])[:8], why=late["why"])])
     lines.append("")
     lines.append("## Frozen intent record v" + str(record.get("intent_version") or 1))
     for item in criteria or []:
@@ -3698,7 +3873,7 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     # The diff follows paths, criteria, evidence and tasks; bounded_diff already gave each file its share.
     before, lines = "\n".join(lines), []
     note = note.strip()[:2 * AUDIT_DIFF_BYTES] if isinstance(note, str) else ""
-    lines.extend(["", "Record your verdict with " + spec["tools"][0] + "." if role == "prebuild" else
+    lines.extend(["", "Record your verdict with " + spec["tools"][0] + "." if role in ("prebuild", "postbuild") else
                   "Write your verdict by calling the " + spec["tools"][0]
                   + " tool with the criteria, verdict and findings. Call it in a step of its own, after the results of "
                   "your reads have come back, and cite only what those results show. A first pass is answered with a "
@@ -3770,6 +3945,27 @@ def p90(values):
     return round(values[math.ceil(0.9 * len(values)) - 1], 1)
 
 
+def _late_issue(row):
+    """The tracker request for one proven fault of a late audit, each field inside the tracker's byte limits."""
+    item = json.loads(row["findings"])[row["position"]]
+    key = row["audit_id"] + "#" + str(row["number"])
+    job, task, change = str(row["job_id"] or ""), str(row["task_id"]), item.get("required_change") or ""
+    harm = item.get("harm") or "unknown"
+    tail = ("\nAudit " + key + ", release job " + job + ". If this is not a fault, close the entry as not a fault and name "
+            "the code line or request that proves it.")
+    request = {
+        "action": "submit", "kind": "bug", "feature": _cut_bytes(item.get("area") or "General", 120),
+        "title": _cut_bytes("Late audit of " + task + ": " + " ".join(change.split()), 200),
+        "symptom": _cut_bytes("Release " + job[:8] + " of task " + task + " went live without an audit. A later audit "
+                              "found proven harm (" + harm + ").\nWhat must change: " + change, 8000),
+        "evidence": _cut_bytes(item.get("evidence") or "", 8000 - len(tail.encode())) + tail,
+        "error_signature": "late-audit:" + key,
+    }
+    if harm in ("security", "data loss"):
+        request["priority"] = "high"
+    return request
+
+
 def _cut_bytes(text, limit):
     """Text cut to at most limit UTF-8 bytes, never inside a character."""
     return text if len(text.encode()) <= limit else text.encode()[:max(0, limit)].decode("utf-8", "ignore")
@@ -3805,7 +4001,7 @@ def bounded_diff(files, budget=AUDIT_DIFF_BYTES, *, path=None):
                     out.append("\n")
                 out.append("... trimmed: " + str(len(lines) - count) + " more diff lines of " + shown
                            + "; read its whole diff with prebuild_audit_task_view path \"" + shown
-                           + "\" (post-build: read the deployed file)\n")
+                           + "\"\n")
                 break
             out.append(line)
             size += len(line)

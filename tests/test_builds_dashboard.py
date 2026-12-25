@@ -82,6 +82,15 @@ class BlockTests(unittest.TestCase):
         self.assertNotIn("log", row)
         self.assertEqual((row["job_id"], row["session_name"]), ("j", "Chat"))
 
+    def test_late_audit_is_in_the_row_the_index_and_the_mark(self):
+        view = {"job_id": "j", "status": "completed", "late_audit": "faults"}
+        self.assertEqual(host.dashboard_index_row(view)["late_audit"], "faults")
+        self.assertNotIn("late_audit", host.dashboard_index_row({"job_id": "j"}))
+        job = {"job_id": "j", "status": "completed"}
+        self.assertNotEqual(host.dashboard_mark(job), host.dashboard_mark({**job, "late_audit": "waiting"}))
+        self.assertNotEqual(host.dashboard_mark({**job, "late_audit": "waiting"}),
+                            host.dashboard_mark({**job, "late_audit": "running"}))
+
     def test_resources_leave_phase_rows_out_but_count_them(self):
         value = host.dashboard_resources({"host": {"available": 1}, "reserve": 2, "phases": {"a": {}, "b": {}}, "profiles": {"x": 1}})
         self.assertEqual(value, {"host": {"available": 1}, "reserve": 2, "phase_count": 2})

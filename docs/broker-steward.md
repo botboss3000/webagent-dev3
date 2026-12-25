@@ -175,7 +175,7 @@ the chat (`start_steward_launch` in `crates/modules/administration/host/api/audi
   could not clear itself. `STEWARD_RUN_AFTER` in `build-service/ownership.py` lists the rules that may start one and how long
   the incident must have been open, counted from when this occurrence opened and again from the broker's own act; how long its
   oldest job has queued does not count. `needs_input`, `approval_waiting`,
-  `provider_error`, `uncertain_hold`, `helper_outdated`, `install_uncommitted` and `audit_paused` never start one.
+  `provider_error`, `uncertain_hold`, `helper_outdated`, `install_uncommitted`, `audit_paused` and `late_audit_fault` never start one.
 - **Limits.** `steward.max_runs` at once (default 1; 0 turns runs off), one run per occurrence of an incident, and
   `STEWARD_RUNS_PER_DAY` (6) in any 24 hours.
 - **Agent.** The `steward` role in the live setting `config/system/build-audit.json`, chosen under Auditors on the Builds page and

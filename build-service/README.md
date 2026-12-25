@@ -2021,7 +2021,7 @@ are then simply never read.
 
 ## Audit gate and progress notes
 
-A release waiting on the pre-build auditor's revise verdict is refused, without launching a second auditor, when its inputs digest is the one that verdict judged. `AuditStore.bind_inputs` in `build-service/audit.py` raises "No changes since the send-back. Fix what the findings name, or dispute a finding you can prove wrong: HOW. Then finish again." (while a dispute is checked: until when, and to wait; after a dispute without the dispute part). Recorded evidence is not a change. Only the latest revise fingerprint is refused; a different one reruns the pre-build auditor.
+A release waiting on the pre-build auditor's revise verdict is refused, without launching a second auditor, when its inputs digest is the one that verdict judged. `AuditStore.bind_inputs` in `build-service/audit.py` raises "No changes since the send-back. Fix what the findings name, or dispute a finding you can prove wrong: HOW. Then finish again." (while a dispute is checked: until when, and to wait; after a dispute without the dispute part). Recorded evidence is not a change. Only the latest revise fingerprint is refused; a different one reruns the pre-build auditor. A release that goes live without a pre-build verdict is audited afterwards and never held; its job's `late_audit` says `waiting`, `running`, `passed`, `faults` or `never` (`docs/build-audit.md` "Late audit").
 
 `progress_note` in `build-service/host.py` returns the status label of a finished job (completed, failed, cancelled and so on) before any stored note, so a finished job never shows a stale in-progress line such as "Promoting source...".
 
@@ -2045,7 +2045,7 @@ ones while an auditor is assigned. They have no app chat, so `buildctl audit TAS
   send their answer: `--answer CARD --choice "..."` or `--text "..."`. Never answer for them.
 - **After release:** `--evidence CRITERION "what you checked and saw"` for each criterion (`all` for every
   missing one) starts the post-build auditor. The completed job's `next_step` names what is missing.
-- **After a release that nobody judged, or that passed with follow-ups**, the board says so once.
+- **After a release that nobody judged, or that passed with follow-ups**, the board says so once. A late audit of a release nobody judged posts nothing on the board; a proven fault becomes an issue-tracker entry and a Steward problem.
 - `--wait` (run it in the background) exits 0 complete, 1 sent back or stopped, 2 undecided at the timeout,
   3 a question for the user, 4 evidence is missing, 5 the audit no longer holds the release (finish again unchanged). A broker that is silent or restarting is asked again
   until the timeout and never gives 1. Without options the command prints state and findings.
@@ -2624,7 +2624,8 @@ keeps that release's job folder and task tree (its report lists them under
 A closed task whose release was cancelled can be reopened, so the artifact pruner keeps its draft (the task tree, not
 the job folder) for `scheduler.cancelled_draft_keep_seconds` (default 691200, 8 days from the cancel; 2 hours to 30
 days). That is a day longer than the stale-task archive (#398) waits, so the archive still finds the draft. When a draft
-is gone, `reopen` says so and leaves the task closed (#561).
+is gone, `reopen` says so and leaves the task closed (#561). A completed release whose late audit waits or runs
+(`late_audit` on its job) keeps its draft too, at most 26 hours after it finished (`docs/build-audit.md` "Late audit").
 
 A release that promoted its source but whose closeout never finished (the job ended before
 the closeout ran, or it stopped part-way) cannot be retried by `abandon`. Once that task is

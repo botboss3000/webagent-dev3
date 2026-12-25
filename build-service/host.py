@@ -4895,7 +4895,8 @@ _TREE_AHEAD = threading.local()
 _TREE_AHEAD_SLOTS = threading.BoundedSemaphore(4)
 # The checkout as this thread's preflight read it before the lock, for its advisory reports (Broker._preflight_checkout).
 _PREFLIGHT_LOCAL = threading.local()
-REPORT_OPENERS_STOP_SECONDS = 15  # all report-only audit threads together, at broker shutdown
+LATE_BRIEF_STALE_SECONDS = 600  # a late audit's brief not written after this long is written again once
+REPORT_OPENERS_STOP_SECONDS = 15  # all audit threads (_audit_thread) together, at broker shutdown
 _AUDIT_VIEW = threading.local()  # this thread's auditor view as worked out before the lock (Broker._audit_view_ahead)
 _AUDIT_VIEW_SLOTS = threading.BoundedSemaphore(2)  # auditors opening files at once; the next one waits, without the lock
 AUDIT_VIEWS_KEPT = 16  # results, each one file's diff (at most AUDIT_FULL_DIFF_BYTES characters) or one file list
@@ -5786,7 +5787,7 @@ def dashboard_mark(job):
     history = job.get("phase_history") or []
     return (job.get("status"), job.get("phase"), job.get("reason"), job.get("waiting_reason"), len(history),
             job.get("finished_at"), bool(job.get("cancel_request")), job.get("effects_started"), job.get("queue_key"),
-            bool(job.get("bump_request")))
+            bool(job.get("bump_request")), job.get("late_audit"))
 
 
 # README "Broker failures": what the app's issue intake files. Release failures on the broker's own side only:
@@ -5841,6 +5842,8 @@ def dashboard_index_row(view):
     row = {key: view.get(key) for key in ("job_id", "task_id", "operation", "status", "created_at", "started_at",
                                           "finished_at", "summary", "session_name", "session_id")}
     row["reason"] = reason[:200]
+    if view.get("late_audit"):
+        row["late_audit"] = view["late_audit"]
     return row
 
 
@@ -6424,7 +6427,8 @@ class Broker:
                 # the list and the silent excepts hid it, so these three never showed. Each runs on its own: a failing
                 # one is logged by name and the others still show.
                 for name,attr in (("uncertain_hold","_uncertain_incidents"),("helper_outdated","_helper_incidents"),
-                                  ("install_uncommitted","_install_incidents"),("audit_paused","_audit_incidents")):
+                                  ("install_uncommitted","_install_incidents"),("audit_paused","_audit_incidents"),
+                                  ("late_audit_fault","_late_audit_incidents")):
                     try:found.extend(getattr(self,attr)(now).values())
                     except Exception as error:  # noqa: BLE001 - advisory; the other rules stand
                         broker_log("steward detector %s failed: %s"%(name,type(error).__name__))
@@ -9877,7 +9881,7 @@ class Broker:
                     # A row without a log excerpt skips the log scrub (the slow part of _view for a finished job).
                     view = self._view(job if job["status"] in DASHBOARD_LIVE else {**scheduler_module.ownership.light(job), "log": ""}, administrator=True)
                     # Keep compiler/cache artifacts on the per-job detail endpoint.
-                    view = {key: value for key, value in view.items() if key in {"job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "isolated", "synchronization", "cancellation", "queue_preflight", "reason", "log", "log_bytes", "log_truncated"}}
+                    view = {key: value for key, value in view.items() if key in {"job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "isolated", "synchronization", "cancellation", "queue_preflight", "reason", "log", "log_bytes", "log_truncated", "late_audit"}}
                     # The log excerpt only for live jobs; a finished job's full report has it (…/result).
                     if job["status"] in DASHBOARD_LIVE:
                         view["log"] = view["log"][-2048:]
@@ -11255,7 +11259,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "rust_test_rerun", "rust_test_base", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "python_gate_files", "python_gate_choice", "python_gate_proof", "early_work", "early_release", "finished_at", "rebuild_closeout", "merge", "merge_members", "merge_round", "host_helper", "late_audit") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -17338,11 +17342,15 @@ class Broker:
         thread on a copy and never fails or delays the finish; the job does not know about it."""
         agent = self._report_agent()
         if agent:
-            opener = threading.Thread(target=self._report_open, name="report-audit", daemon=True,
-                                      args=(agent, dict(item), job.get("audit_inputs"), list(paths), dict(args)))
-            # It reads the draft and writes the report store: shutdown lets it finish before the state goes away.
-            self._report_openers = [t for t in self.__dict__.get("_report_openers", []) if t.is_alive()] + [opener]
-            opener.start()
+            self._audit_thread("report-audit", self._report_open,
+                               agent, dict(item), job.get("audit_inputs"), list(paths), dict(args))
+
+    def _audit_thread(self, name, target, *args):
+        """Start an audit thread that reads the draft and writes the audit store; shutdown lets it finish before the
+        state goes away (_join_report_openers)."""
+        opener = threading.Thread(target=target, name=name, daemon=True, args=args)
+        self._report_openers = [t for t in self.__dict__.get("_report_openers", []) if t.is_alive()] + [opener]
+        opener.start()
 
     def _report_open(self, agent, item, inputs, paths, args):
         """Open one report-only audit and queue its auditor."""
@@ -17767,6 +17775,24 @@ class Broker:
                           "%H:%M", time.localtime(pause["until"])) + ": " + pause["reason"] + ". Releases go out marked not "
                           "audited meanwhile; access, payment and deletion changes still wait for you."}}
 
+    def _late_audit_incidents(self, now):
+        """A Steward problem for each late audit of the last 7 days that found proven faults; it starts no run."""
+        found = {}
+        for row in self.audit.late_faults(now - 7 * 86400):
+            faults = row["faults"]
+            listed = "; ".join(audit_sibling()._clip(f["text"], 120) + (" (issue #%d)" % f["entry"] if f["entry"] else "")
+                               for f in faults)
+            key = "late_audit_fault:" + row["audit_id"]
+            found[key] = {
+                "rule": "late_audit_fault", "key": key, "since": row["at"], "task": row["task_id"], "session_name": None,
+                "session_id": None, "timer": None, "waiting_on_user": True,
+                "detail": {"audit_id": row["audit_id"], "job_id": row["job_id"],
+                           "faults": [{k: f[k] for k in ("number", "harm", "entry")} for f in faults]},
+                "summary": "Release %s of task %s went live without an audit. The late audit found %s: %s. Nothing was "
+                           "held or taken back." % (str(row["job_id"] or "")[:8], row["task_id"], "1 proven fault" if len(
+                               faults) == 1 else "%d proven faults" % len(faults), listed)}
+        return found
+
     def _audit_confirm_pass(self, launch, findings):
         """Refuse an auditor's first pass, once per launch, and ask it to check its evidence: an auditor that sends
         the verdict in the same step as its reads has seen none of them (12-23, steward-run-launch: a pass citing
@@ -18114,10 +18140,75 @@ class Broker:
             note = self.audit.pass_note(job["audit_id"])
             if note:
                 self._audit_note_operator(job["audit_id"], "passed:" + job["job_id"], "Released. Build audit: " + note)
-            self.audit.mark_deployed(job["audit_id"], job["job_id"])
-            self._audit_advance(job["audit_id"])
+            late = self._late_audit_wanted(job)
+            self.audit.mark_deployed(job["audit_id"], job["job_id"], late=late)
+            if late is None:
+                self._audit_advance(job["audit_id"])
+            else:
+                # The brief reads the draft and its diff, seconds of files: never under the broker lock (12-24, a diff
+                # read froze the broker for 22 s). Until it is written the late audit is not handed out.
+                self._audit_thread("late-audit-brief", self._late_audit_brief, dict(job))
         except Exception as error:
             broker_log("audit deploy record failed: " + type(error).__name__)
+
+    def _late_audit_wanted(self, job):
+        """{agent_id, message} for mark_deployed when this release goes live without a pre-build verdict, the message a
+        placeholder until _late_audit_brief writes it; None when it gets no late audit."""
+        if not self._audit_stages().get("prebuild") or not self.audit.unaudited(job["audit_id"]):
+            return None
+        return {"agent_id": (self._audit_config() or {}).get("prebuild") or "", "message": audit_sibling().LATE_BRIEF_PENDING}
+
+    def _late_audit_brief(self, job):
+        """Write the waiting late audit's brief outside the broker lock, then store it under the lock; an unreadable
+        draft means it is never audited."""
+        audit_id = job["audit_id"]
+        running = self.__dict__.setdefault("_late_brief_running", set())
+        running.add(audit_id)  # _late_audit_handout starts no second brief while this one runs
+        try:
+            with self.lock:  # every read of the shared audit store happens here; only files are read without the lock
+                item = dict(next((i for i in self.work.values() if i.get("audit_id") == audit_id), None) or {})
+                facts = {"snap": self.audit.snapshot(audit_id), "record": self.audit.intent_record(audit_id),
+                         "why": self.audit.pass_note(audit_id).removeprefix("not audited: "), "settled": [
+                             dict(f, known=self._audit_quote_found(item, audit_id, f["quote_from"], f["quote"])
+                                  if f["quote_from"] in ("request", "decision") else None)
+                             for f in self.audit.settled_findings(audit_id)]}
+            message = self._late_audit_launch(job, facts, item)["message"]
+        except Exception as error:  # noqa: BLE001 - never audited, said so on the page
+            broker_log("late audit brief failed: " + type(error).__name__)
+            message = ""
+        try:
+            with self.lock:
+                self.audit.late_brief(audit_id, message)
+        finally:
+            running.discard(audit_id)
+
+    def _late_audit_launch(self, job, facts, item):
+        """The late audit's brief (docs/build-audit.md "Late audit"): {message}, empty when the draft cannot be read.
+        Reads files: call it without the broker lock."""
+        audit_id, snap, record = job["audit_id"], facts["snap"], facts["record"]
+        try:
+            paths = job.get("changed_paths") or []  # never tier_files: on the high tier only the sensitive ones
+            _AUDIT_VIEW.failed = None
+            note = self._audit_diff(audit_id, item=item)
+            if _AUDIT_VIEW.failed:
+                raise OSError("draft unreadable: " + str(_AUDIT_VIEW.failed))
+            message = audit_sibling().auditor_message(
+                "postbuild", snap, record.get("raw_messages") or [], snap.get("criteria") or [],
+                changed_paths=list(paths), evidence=snap.get("evidence"), note=note,
+                other_requests=record.get("other_requests") or [],
+                request_source=record.get("request_source") or "finish",
+                later_messages=record.get("later_messages") or [], earlier=None, guides=self._audit_guides(paths),
+                decisions=record.get("decisions") or [],
+                # A withdrawal counts while its quote is still there: request and decision were checked under the lock.
+                settled=[{k: v for k, v in f.items() if k != "known"} for f in facts["settled"]
+                         if f["status"] != "withdrawn" or (f["known"] if f["known"] is not None else
+                                                           bool(item.get("workspace_path")) and self._audit_quote_in_file(
+                                                               item, f["quote_from"], f["quote"]))],
+                late={"job_id": job["job_id"], "why": facts["why"]})
+        except Exception as error:  # noqa: BLE001 - never audited, said so on the page
+            broker_log("late audit brief not written: " + type(error).__name__)
+            message = ""
+        return {"message": message}
 
     def _audit_enqueue_register(self, audit_id, role, config=None):
         config = config if config is not None else self._audit_config() or {}
@@ -18253,6 +18344,8 @@ class Broker:
             snap = self.audit.snapshot(audit_id)
         except Exception:
             return
+        if snap.get("late_audit"):
+            return  # a late audit runs by itself (_late_audit_handout); no stage to skip
         state, tier = snap["state"], snap["tier"]
         config = self._audit_config() or {}
         stages = self._audit_stages()
@@ -18628,6 +18721,54 @@ class Broker:
             raise ValueError("no auditor is assigned to that stage, so it cannot run again")
         self._audit_enqueue_launch(snap["id"], self.audit.reopen_unanswered(snap["id"]))
 
+    def _late_audit_handout(self, launches):
+        """Keep at most one due late audit in the list, with the current pre-build auditor, and only while its draft
+        is there; a late audit whose draft is gone is never audited."""
+        kept, out = False, []
+        agent = (self._audit_config() or {}).get("prebuild")
+        running = self.audit.late_running()
+        for launch in launches:
+            if launch["role"] != "postbuild" or launch["kind"] != "launch":
+                out.append(launch)
+                continue
+            item = next((i for i in self.work.values() if i.get("audit_id") == launch["audit_id"]), None)
+            if not item or not item.get("workspace_path") or not (
+                    Path(item["workspace_path"]).parent / "baseline.tar").is_file():
+                self.audit.end_late(launch["audit_id"])
+                continue
+            if launch["message"] == audit_sibling().LATE_BRIEF_PENDING:
+                # Its brief is still being written. One left over by a restart or a lost thread is written again
+                # once, then the late audit ends as never audited.
+                retried = self.__dict__.setdefault("_late_brief_retried", {})
+                if launch["audit_id"] in self.__dict__.get("_late_brief_running", ()):
+                    continue  # a brief is being written now
+                if time.time() - launch["created_at"] > LATE_BRIEF_STALE_SECONDS:
+                    if launch["id"] in retried:
+                        if time.time() - retried[launch["id"]] > LATE_BRIEF_STALE_SECONDS:
+                            self.audit.end_late(launch["audit_id"])
+                    else:
+                        retried[launch["id"]] = time.time()
+                        job = next((j for j in self.jobs.values() if j.get("audit_id") == launch["audit_id"]
+                                    and j.get("status") == "completed"), None)
+                        self._audit_thread("late-audit-brief", self._late_audit_brief,
+                                           dict(job or {"audit_id": launch["audit_id"], "job_id": ""}))
+                continue
+            if not agent or running or kept:
+                continue  # stays pending
+            if launch["agent_id"] != agent:
+                launch = self.audit.retarget_launch(launch["id"], agent)
+            kept = True
+            out.append(launch)
+        return out
+
+    def _late_audit_sync(self):
+        """Copy each late audit's state onto its release job, for the Builds page; the only writer of job late_audit."""
+        for mark in self.audit.late_marks(time.time() - 172800):
+            job = self.jobs.get(mark["job_id"])
+            if job is not None and job.get("late_audit") != mark["late_audit"]:
+                job["late_audit"] = mark["late_audit"]
+                self._save(job)
+
     def _audit_run_unanswered(self):
         """Once an auditor has answered again, run the high-tier audits again that only wait because theirs gave no
         verdict: one per poll and only into a free place, so a long line never uses up an audit's repeats."""
@@ -18655,13 +18796,15 @@ class Broker:
                 self._audit_run_unanswered()
                 # At most BLOCKING_AUDITORS blocking auditors run at once; register lookups ignore the limit.
                 # Only pre-build and dispute auditors take a place (BLOCKING_ROLES); the others are never held back.
+                # The one late audit runs beside them and takes none of their places.
                 blocking = audit_sibling().BLOCKING_ROLES
                 room = max(0, audit_sibling().BLOCKING_AUDITORS - self.audit.blocking_running_count())
-                due = self.audit.pending_launches()
+                due = self._late_audit_handout(self.audit.pending_launches())
                 held = [row["id"] for row in due if row["kind"] == "launch" and row["role"] in blocking]
                 starting, held = held[:room], held[room:]
                 launches = [row for row in due if row["id"] not in held]
                 self.audit.mark_handout([row["id"] for row in launches if row["kind"] == "launch"], held)
+                self._late_audit_sync()
                 cards = self.audit.open_cards()
                 feedback = self.audit.pending_feedback()
                 verdicts = self.audit.pending_verdicts()
@@ -18950,6 +19093,7 @@ class Broker:
             self.audit.finish_launches(launch["audit_id"], launch["role"], "finished")
             if launch["stage"] == "pre":
                 self._audit_answered = True  # auditors work again: _audit_run_unanswered may rerun unanswered audits
+                self.audit.late_due_now(time.time())  # and waiting late audits may start now
                 item = next((i for i in self.work.values() if i.get("audit_id") == launch["audit_id"]), {})
                 if "audit_sent" in item:
                     item["audit_judged"] = item.pop("audit_sent")
@@ -22356,13 +22500,13 @@ class Broker:
                     self._save(job)
 
     def _join_report_openers(self):
-        """Let report-only audit threads finish before the state goes away: all together within one limit, so a stop
+        """Let audit threads (_audit_thread: report-only audits, late audit briefs) finish before the state goes away: all together within one limit, so a stop
         stays well inside systemd's 90 s (TimeoutStopSec)."""
         deadline = time.monotonic() + REPORT_OPENERS_STOP_SECONDS
         for opener in self.__dict__.get("_report_openers", []):
             opener.join(timeout=max(0.0, deadline - time.monotonic()))
             if opener.is_alive():  # it may still write after the state goes away: say so
-                broker_log("report-only audit thread still running at shutdown: " + opener.name)
+                broker_log("audit thread still running at shutdown: " + opener.name)
 
     def shutdown(self):
         self.__dict__.setdefault("_install_watch_stop", threading.Event()).set()

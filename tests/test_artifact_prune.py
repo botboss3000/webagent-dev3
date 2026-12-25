@@ -64,6 +64,22 @@ class CancelledDraftTests(unittest.TestCase):
             with unittest.mock.patch.object(prune,"CONFIG",path):self.assertEqual(prune.cancelled_draft_keep(),9000)
             path.write_text("{}")
             with unittest.mock.patch.object(prune,"CONFIG",path):self.assertEqual(prune.cancelled_draft_keep(),691200)
+class LateAuditDraftTests(unittest.TestCase):
+    """docs/build-audit.md "Late audit": a completed release's draft stays while its late audit waits or runs."""
+    def plan(self,now,late):
+        with tempfile.TemporaryDirectory()as root:
+            root=Path(root);jid="0845a771-30b4-4e94-9149-ec723040144f";key="a"*64
+            for path in (root/"coordination/trees"/key,root/"checks"/key):path.mkdir(parents=True);os.utime(path,(0,0))
+            jobs={jid:{"job_id":jid,"status":"completed","finished_at":0,"late_audit":late}}
+            items={key:{"task_id":"late","status":"closed","job_id":jid,"finished_at":0}}
+            return {str(p.relative_to(root)) for p in prune.plan(root,items,jobs,[],now)}
+    def test_the_draft_waits_for_its_late_audit_at_most_a_day_and_a_little(self):
+        draft,checks="coordination/trees/"+"a"*64,"checks/"+"a"*64
+        for late in ("waiting","running"):
+            self.assertEqual(self.plan(3*3600,late),{checks},late)
+            self.assertEqual(self.plan(27*3600,late),{checks,draft},late)
+        for late in ("passed","never",None):
+            self.assertEqual(self.plan(3*3600,late),{checks,draft},late)
 class MergeFolderTests(unittest.TestCase):
     """#414: an ended task's .remerge/.premerge folders, only with --merge-folders, only when nothing in them is lost."""
     KEY="a"*64

@@ -157,8 +157,7 @@ class AuditorMessageTests(unittest.TestCase):
         self.assertIn("docs/guide.md", message)
         self.assertIn("Read the rendered page", message)
         self.assertIn("1 file changed", message)
-        self.assertIn("Write your verdict by calling the postbuild_audit_verdict tool with the criteria, verdict and findings.",
-                      message)
+        self.assertIn("Record your verdict with prebuild_audit_verdict.", message)
         self.assertLess(message.index("## Frozen intent record"), message.index("## Raw user request"))
         self.assertLessEqual(len(message), audit.AUDIT_MESSAGE_BYTES)
 
@@ -173,8 +172,7 @@ class AuditorMessageTests(unittest.TestCase):
             self.assertNotIn(words, message)
 
     def test_the_other_roles_keep_their_instructions(self):
-        for role, text in (("postbuild", audit.POSTBUILD_AUDITOR_INSTRUCTIONS),
-                           ("second", audit.SECOND_AUDITOR_INSTRUCTIONS)):
+        for role, text in (("second", audit.SECOND_AUDITOR_INSTRUCTIONS),):
             message = audit.auditor_message(role, self.SNAP, [{"role": "user", "text": "Fix it"}],
                                             [{"id": "c1", "text": "It is fixed"}])
             self.assertTrue(message.startswith(text), role)
@@ -297,7 +295,7 @@ class LaunchQueueTests(unittest.TestCase):
         self.assertEqual(self.store.launch_for_session("sess-pre")["id"], first["id"])
         done = self.store.acknowledge_launch(second["id"], None, "model-b", "claude")
         self.assertEqual((done["status"], done["finished_at"] is not None), ("done", True))
-        self.assertEqual(self.store.auditor(aid, "postbuild")["ability"], "postbuild_audit")
+        self.assertEqual(self.store.auditor(aid, "postbuild")["ability"], "prebuild_audit")
         self.assertEqual([item["id"] for item in self.store.pending_launches()], [])
         self.store.finish_launches(aid, "prebuild")
         self.assertEqual(self.store.launch_view(first["id"])["status"], "finished")
@@ -313,14 +311,14 @@ class LaunchQueueTests(unittest.TestCase):
 
     def test_second_auditor_ack_on_high_tier_plans_a_model_from_another_family(self):
         aid = self.make_audit(("src/auth_gate.rs",), "task-high")
-        self.store.register_auditor(aid, "postbuild", "agent-post", "postbuild_audit", "model-a", "family-a")
+        self.store.register_auditor(aid, "postbuild", "agent-post", "prebuild_audit", "model-a", "family-a")
         launch = self.store.enqueue_launch(aid, "second", "agent-second", "", kind="register")
         self.store.acknowledge_launch(launch["id"], None, "model-b", "family-b")
         plan = self.store.second_auditor_plan(aid)
         self.assertEqual((plan["model"], plan["family"], plan["same_family"]), ("model-b", "family-b", False))
         self.assertIsNone(plan["warning"])
         fallback = self.store.create_audit("task-high-2", "s2", None, ["src/auth_gate.rs"], "high")
-        self.store.register_auditor(fallback["id"], "postbuild", "agent-post", "postbuild_audit", "model-a", "family-a")
+        self.store.register_auditor(fallback["id"], "postbuild", "agent-post", "prebuild_audit", "model-a", "family-a")
         launch = self.store.enqueue_launch(fallback["id"], "second", "agent-second", "", kind="register")
         self.store.acknowledge_launch(launch["id"], None, "model-a2", "family-a")
         plan = self.store.second_auditor_plan(fallback["id"])
@@ -480,6 +478,36 @@ class FakeBroker:
 
     def _audit_advance(self, audit_id):
         self.advanced.append(audit_id)
+
+    def _audit_config(self):
+        return {}
+
+    def _save(self, job):
+        pass
+
+    def _late_audit_handout(self, *args):
+        return host.Broker._late_audit_handout(self, *args)
+
+    def _late_audit_sync(self):
+        return host.Broker._late_audit_sync(self)
+
+    def _late_audit_launch(self, *args):
+        return host.Broker._late_audit_launch(self, *args)
+
+    def _late_audit_wanted(self, job):
+        return host.Broker._late_audit_wanted(self, job)
+
+    def _late_audit_brief(self, job):
+        return host.Broker._late_audit_brief(self, job)
+
+    def _audit_thread(self, *args):
+        return host.Broker._audit_thread(self, *args)
+
+    def _audit_diff(self, *args, **kwargs):
+        return host.Broker._audit_diff(self, *args, **kwargs)
+
+    def _audit_changes(self, item):
+        return host.Broker._audit_changes(self, item)
 
     def _audit_stages(self):
         return {stage: True for stage in audit.AUDIT_STAGES}
@@ -3048,3 +3076,464 @@ class DisputeHostTests(unittest.TestCase):
         self.assertIn("report_only", page)
         self.assertEqual(page["digest"], plain["digest"])
         self.assertEqual(set(page["pipeline"]), set(plain["pipeline"]))
+
+
+def late_fault(criterion, harm, confidence="proven", text="Fix the check", evidence="checked"):
+    return {"criterion": criterion, "verdict": "not met", "evidence": evidence, "required_change": text,
+            "user_input_needed": False, "harm": harm, "confidence": confidence}
+
+
+class LateAuditTests(HostAuditRequestTests):
+    """docs/build-audit.md "Late audit": a release that went live without a pre-build verdict is audited afterwards."""
+
+    def setUp(self):
+        super().setUp()
+        self.broker._audit_config = lambda: {"prebuild": "agent-pre"}
+        self.broker._audit_changes = lambda item: [(name, "old\n", "new " + name + "\n") for name in item.get("paths", [])]
+        self.broker.lock = host.BrokerLock()
+        self.count = 0
+        self.briefs = []
+
+        self.started = []
+
+        def thread(target, args, daemon, name=None):  # a started brief runs once the releasing code has left the lock
+            def run():
+                self.briefs.append(self.broker.lock.holder_ident == threading.get_ident())
+                target(*args)
+            return types.SimpleNamespace(start=lambda: self.started.append(run), name=name, is_alive=lambda: True)
+        patcher = unittest.mock.patch.object(host.threading, "Thread", thread)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def release(self, paths=("docs/a.md",), high_ask=False, real=False, decisions=None, user="admin", draft=True):
+        """One released job whose pre-build auditor timed out (or answered, with real)."""
+        self.count += 1
+        task = "task-L%d" % self.count
+        aid = self.store.create_audit(task, "session-" + task, None, list(paths), "t")["id"]
+        self.store.snapshot_intent(aid, [{"role": "user", "text": "Write the guide " + task}],
+                                   {"sections": [{"id": "guide", "title": "Write the guide"}]})
+        self.store.freeze_intent(aid, [{"id": "guide", "text": "Write the guide"}], "broker", "frozen")
+        if decisions:
+            with self.store.db:
+                self.store.db.execute("UPDATE audits SET decisions=? WHERE id=?", (json.dumps(decisions), aid))
+        folder = Path(self.temp.name) / task
+        folder.mkdir()
+        if draft:
+            (folder / "baseline.tar").write_bytes(b"")
+        self.broker.work[task] = {"task_id": task, "audit_id": aid, "workspace_path": str(folder / "v3"),
+                                  "user_id": user, "paths": ["v3/" + p for p in paths]}
+        if real:
+            self.store.record_verdict(aid, "pre", "agent-pre", "pass", [finding("guide")])
+        else:
+            self.store.record_timeout(aid, "pre", "agent-pre")
+        if high_ask:
+            card = self.store.cards(aid, "open")[0]
+            self.store.answer_card(card["id"], {"choice": "Proceed on best guess"}, "admin")
+        job = {"job_id": "job-%d-0000" % self.count, "audit_id": aid, "changed_paths": list(paths),
+               "status": "completed", "task_id": task}
+        self.broker.jobs[job["job_id"]] = job
+        with self.broker.lock:  # the broker releases under its lock; the brief is written after it
+            host.Broker._audit_released(self.broker, job)
+        while self.started:
+            self.started.pop(0)()
+        return aid, job
+
+    def late(self, aid):
+        return self.store.db.execute("SELECT state,late_audit,rounds FROM audits WHERE id=?", (aid,)).fetchone()
+
+    def launches(self, aid, *statuses):
+        rows = self.store.db.execute("SELECT * FROM auditor_launches WHERE audit_id=? AND role='postbuild' ORDER BY "
+                                     "created_at,rowid", (aid,)).fetchall()
+        return [row for row in rows if not statuses or row["status"] in statuses]
+
+    def back(self, aid, seconds):
+        """Move this audit's late clock `seconds` into the past."""
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET created_at=created_at-?,not_before=not_before-?,"
+                                  "deadline_at=deadline_at-? WHERE audit_id=? AND role='postbuild'",
+                                  (seconds, seconds, seconds, aid))
+
+    def due(self, aid):
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET not_before=? WHERE audit_id=? AND role='postbuild' AND "
+                                  "status='pending'", (time.time() - 1, aid))
+
+    def start(self, aid, session):
+        launch = self.launches(aid, "pending")[-1]
+        return self.call({"action": "ack", "launch_id": launch["id"], "session_id": session, "model": "m",
+                          "family": "f", "agent_id": "agent-pre"})["launch"]
+
+    def verdict(self, session, verdict, findings):
+        launch = self.store.launch_for_session(session)
+        self.broker.__dict__.setdefault("_audit_pass_asked", {})[launch["id"]] = time.time() - host.AUDIT_CONFIRM_SECONDS
+        return self.call({"action": "verdict", "session_id": session, "verdict": verdict, "findings": findings})
+
+    def test_only_a_release_without_a_verdict_gets_a_late_audit(self):
+        real, _ = self.release(real=True)
+        timed, _ = self.release()
+        high, _ = self.release(paths=("crates/modules/access/src/x.rs",), high_ask=True)
+        stages = self.broker._audit_stages
+        self.broker._audit_stages = lambda: {**stages(), "prebuild": False}
+        off, _ = self.release()
+        self.broker._audit_stages = stages
+        for aid in (real, off):
+            self.assertIsNone(self.late(aid)["late_audit"], aid)
+            self.assertEqual(self.launches(aid), [])
+        for aid in (timed, high):
+            self.assertEqual(tuple(self.late(aid))[:2], ("postbuilding", "waiting"))
+            [launch] = self.launches(aid)
+            self.assertEqual(launch["status"], "pending")
+            self.assertAlmostEqual(launch["not_before"] - launch["created_at"], audit.LATE_TRY_SECONDS)
+
+    def test_the_brief_carries_the_requests_decisions_and_all_changed_files(self):
+        paths = ("docs/a.md", "crates/modules/access/src/x.rs")
+        aid, job = self.release(paths=paths, high_ask=True, decisions=["Keep the old route"])
+        [launch] = self.launches(aid)
+        self.assertEqual(self.store.launch_view(launch["id"])["mode"], "postbuild")
+        message = launch["message"]
+        for text in ("Write the guide task-L1", "Keep the old route", *paths, "This release is already live",
+                     "Record your verdict with prebuild_audit_verdict.", job["job_id"][:8]):
+            self.assertIn(text, message)
+        self.assertNotIn("Second look", message)
+        self.assertNotIn("You are the", message)
+
+    def test_a_failed_or_slow_try_waits_an_hour_and_starts_a_new_chat(self):
+        aid, _ = self.release()
+        self.due(aid)
+        first = self.start(aid, "sess-1")
+        self.assertEqual(self.late(aid)["late_audit"], "running")
+        self.call({"action": "launch_failed", "launch_id": first["id"], "reason": "crashed"})
+        [second] = self.launches(aid, "pending")
+        self.assertNotEqual(second["id"], first["id"])
+        self.assertAlmostEqual(second["not_before"] - time.time(), audit.LATE_TRY_SECONDS, delta=5)
+        self.assertEqual(self.late(aid)["late_audit"], "waiting")
+        self.due(aid)
+        started = self.start(aid, "sess-2")
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE id=?", (time.time() - 1, started["id"]))
+        self.call({"action": "pending"})
+        [third] = self.launches(aid, "pending")
+        self.assertNotIn(third["id"], (first["id"], second["id"]))
+        self.assertEqual(self.store.launch_view(started["id"])["status"], "timed_out")
+        self.assertEqual(self.late(aid)["late_audit"], "waiting")
+        self.assertEqual([v["stage"] for v in self.store.verdicts(aid)], ["pre"])
+        self.assertEqual(self.store.cards(aid, "open"), [])
+
+    def test_a_launch_that_cannot_start_counts_as_a_try(self):
+        aid, job = self.release()
+        [first] = self.launches(aid)
+        self.call({"action": "launch_failed", "launch_id": first["id"], "reason": "no such agent"})
+        [second] = self.launches(aid, "pending")
+        self.assertAlmostEqual(second["not_before"] - time.time(), audit.LATE_TRY_SECONDS, delta=5)
+        self.assertEqual(self.broker.jobs[job["job_id"]]["status"], "completed")
+
+    def test_after_a_day_it_is_never_audited(self):
+        aid, _ = self.release()
+        self.back(aid, audit.LATE_AUDIT_SECONDS + 1)
+        self.call({"action": "pending"})
+        self.assertEqual(tuple(self.late(aid))[:2], ("complete", "never"))
+        self.assertEqual(self.launches(aid, "pending", "launched"), [])
+
+    def test_a_real_verdict_elsewhere_starts_it_at_once(self):
+        aid, _ = self.release()
+        before = self.launches(aid)[0]["not_before"]
+        for real, session in ((False, "sess-a"), (True, "sess-b")):
+            other = self.store.create_audit("other-" + session, "s", None, ["docs/b.md"], "t")["id"]
+            self.store.snapshot_intent(other, [{"role": "user", "text": "Fix b"}], {"sections": []})
+            self.store.freeze_intent(other, [{"id": "guide", "text": "Fix b"}], "broker", "frozen")
+            launch = self.store.enqueue_launch(other, "prebuild", "agent-pre", "Check")
+            self.call({"action": "ack", "launch_id": launch["id"], "session_id": session, "model": "m"})
+            if real:
+                self.store.start_build(other)
+                self.verdict(session, "pass", [finding("guide")])
+                self.assertLessEqual(self.launches(aid)[0]["not_before"], time.time())
+            else:  # a timed-out stage is no sign that audits work
+                self.store.sweep_timeouts(time.time() + 3600)
+                self.assertEqual(self.launches(aid)[0]["not_before"], before)
+
+    def test_only_one_runs_at_a_time_and_only_with_the_current_auditor(self):
+        one, _ = self.release()
+        two, _ = self.release()
+        self.due(one)
+        self.due(two)
+        self.broker._audit_config = lambda: {}
+        self.assertEqual([r for r in self.call({"action": "pending"})["launches"] if r["role"] == "postbuild"], [])
+        self.broker._audit_config = lambda: {"prebuild": "agent-new"}
+        handed = [r for r in self.call({"action": "pending"})["launches"] if r["role"] == "postbuild"]
+        self.assertEqual([(r["audit_id"], r["agent_id"]) for r in handed], [(one, "agent-new")])
+        self.start(one, "sess-1")
+        self.assertEqual([r for r in self.call({"action": "pending"})["launches"] if r["role"] == "postbuild"], [])
+
+    def test_every_verdict_ends_it_without_card_or_send_back(self):
+        for verdict, findings, word in (("pass", [finding("guide")], "passed"),
+                                        ("pass", [finding("guide", "unclear")], "passed"),
+                                        ("revise", [late_fault("guide", "broken behaviour")], "faults")):
+            aid, _ = self.release()
+            self.due(aid)
+            self.start(aid, "sess-" + aid)
+            rounds = self.late(aid)["rounds"]
+            self.verdict("sess-" + aid, verdict, findings)
+            self.assertEqual(tuple(self.late(aid)), ("complete", word, rounds))
+            self.assertEqual(self.store.cards(aid, "open"), [])
+        self.assertEqual(self.call({"action": "pending"})["verdicts"], [])
+
+    def test_ask_and_stop_are_refused(self):
+        aid, _ = self.release()
+        self.due(aid)
+        self.start(aid, "sess-1")
+        for verdict in ("ask", "stop"):
+            with self.assertRaisesRegex(ValueError, "^" + re.escape(audit.LATE_REFUSAL) + "$"):
+                self.verdict("sess-1", verdict, [finding("guide", "unclear")])
+        self.assertEqual([v["stage"] for v in self.store.verdicts(aid)], ["pre"])
+        self.assertEqual(self.late(aid)["late_audit"], "running")
+        self.verdict("sess-1", "pass", [finding("guide")])
+        self.assertEqual(self.late(aid)["late_audit"], "passed")
+
+    def test_a_slow_verdict_still_counts_while_the_next_try_waits(self):
+        aid, _ = self.release()
+        self.due(aid)
+        first = self.start(aid, "sess-1")
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE id=?", (time.time() - 1, first["id"]))
+        self.call({"action": "pending"})
+        [waiting] = self.launches(aid, "pending")
+        self.verdict("sess-1", "pass", [finding("guide")])
+        self.assertEqual(self.late(aid)["late_audit"], "passed")
+        self.assertNotEqual(self.store.launch_view(waiting["id"])["status"], "pending")
+
+    def test_each_proven_fault_is_filed_once(self):
+        aid, job = self.release()
+        self.due(aid)
+        self.start(aid, "sess-1")
+        self.verdict("sess-1", "revise", [late_fault("guide", "security", text="Check the owner"),
+                                          late_fault("guide", "broken behaviour", text="Fix the count"),
+                                          late_fault("guide", "data loss", "suspected"),
+                                          late_fault("guide", "none")])
+        self.assertEqual(self.late(aid)["late_audit"], "faults")
+        items = [i for i in self.call({"action": "pending"})["feedback"] if i["feedback_id"] is None]
+        self.assertEqual([i["occurrence_id"] for i in items], [aid + "#1", aid + "#2"])
+        first = items[0]["issue_request"]
+        self.assertEqual((first["priority"], first["kind"], first["error_signature"]), ("high", "bug", "late-audit:" + aid + "#1"))
+        self.assertNotIn("priority", items[1]["issue_request"])
+        self.assertIn("Release " + job["job_id"][:8], first["symptom"])
+        filed = self.call({"action": "feedback_filed", "occurrence_id": aid + "#1", "issue_entry": 41})
+        self.assertEqual(filed["feedback"], {"id": aid + "#1", "issue_entry": 41})
+        again = self.call({"action": "feedback_filed", "occurrence_id": aid + "#1", "issue_entry": 99})
+        self.assertEqual(again["feedback"]["issue_entry"], 41)
+        self.assertEqual([i["occurrence_id"] for i in self.call({"action": "pending"})["feedback"]
+                          if i["feedback_id"] is None], [aid + "#2"])
+        with self.assertRaisesRegex(ValueError, "unknown audit feedback occurrence"):
+            self.call({"action": "feedback_filed", "occurrence_id": aid + "#9", "issue_entry": 3})
+
+    def test_long_texts_stay_inside_the_trackers_limits(self):
+        aid, _ = self.release()
+        self.due(aid)
+        self.start(aid, "sess-1")
+        long = "é" * 9000
+        self.verdict("sess-1", "revise", [late_fault("guide", "broken behaviour", text=long, evidence=long)])
+        [item] = [i for i in self.store.pending_feedback() if i["feedback_id"] is None]
+        request = item["issue_request"]
+        for key, limit in (("feature", 120), ("title", 200), ("symptom", 8000), ("evidence", 8000)):
+            self.assertLessEqual(len(request[key].encode()), limit, key)
+        self.assertTrue(request["evidence"].endswith("name the code line or request that proves it."))
+
+    def test_a_new_release_of_the_task_closes_it(self):
+        waiting, _ = self.release()
+        self.store.supersede(waiting)
+        self.assertEqual(self.late(waiting)["late_audit"], "never")
+        done, _ = self.release()
+        self.due(done)
+        self.start(done, "sess-1")
+        self.verdict("sess-1", "pass", [finding("guide")])
+        self.store.supersede(done)
+        self.assertEqual(self.late(done)["late_audit"], "passed")
+
+    def test_the_brief_is_written_outside_the_lock_and_waits_until_then(self):
+        aid, _ = self.release()
+        self.assertEqual(self.briefs, [False])
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET message=? WHERE audit_id=?", (audit.LATE_BRIEF_PENDING, aid))
+        self.due(aid)
+        self.assertEqual([r for r in self.call({"action": "pending"})["launches"] if r["role"] == "postbuild"], [])
+        self.store.late_brief(aid, "")
+        self.assertEqual(tuple(self.late(aid))[:2], ("complete", "never"))
+
+    def test_a_try_ending_within_an_hour_of_the_end_is_the_last(self):
+        for end in ("failed", "timed out"):
+            aid, _ = self.release()
+            self.back(aid, audit.LATE_AUDIT_SECONDS - audit.LATE_TRY_SECONDS + 60)
+            self.due(aid)
+            started = self.start(aid, "sess-" + aid)
+            if end == "failed":
+                self.call({"action": "launch_failed", "launch_id": started["id"], "reason": "crashed"})
+            else:
+                with self.store.db:
+                    self.store.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE id=?",
+                                          (time.time() - 1, started["id"]))
+                self.call({"action": "pending"})
+            self.assertEqual(tuple(self.late(aid))[:2], ("complete", "never"), end)
+            self.assertEqual(len(self.launches(aid)), 1, end)
+
+    def test_a_brief_that_fails_ends_it_as_never(self):
+        broken = self.store.settled_findings
+        self.store.settled_findings = lambda *a: (_ for _ in ()).throw(RuntimeError("db"))
+        try:
+            aid, _ = self.release()
+        finally:
+            self.store.settled_findings = broken
+        self.assertEqual(tuple(self.late(aid))[:2], ("complete", "never"))
+
+    def test_the_brief_reads_the_store_only_under_the_lock(self):
+        held = []
+        for name in ("settled_findings", "pass_note", "intent_record", "snapshot"):
+            real = getattr(self.store, name)
+            def spy(*a, _real=real, **k):
+                if inside:
+                    held.append(self.broker.lock.holder_ident == threading.get_ident())
+                return _real(*a, **k)
+            setattr(self.store, name, spy)
+        inside = []
+
+        def brief(job):
+            inside.append(True)
+            host.Broker._late_audit_brief(self.broker, job)
+        self.broker._late_audit_brief = brief
+        self.briefs.clear()
+        self.release()
+        self.assertEqual(self.briefs, [False])
+        self.assertTrue(held and all(held), held)
+        # Shutdown waits for it (_join_report_openers).
+        self.assertEqual([t.name for t in self.broker._report_openers], ["late-audit-brief"])
+
+    def test_a_left_over_placeholder_is_written_again_once_then_never(self):
+        aid, _ = self.release()
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET message=? WHERE audit_id=?", (audit.LATE_BRIEF_PENDING, aid))
+        self.due(aid)
+        self.back(aid, host.LATE_BRIEF_STALE_SECONDS + 1)
+        self.due(aid)
+        self.broker._late_audit_brief = lambda job: None  # the second thread is lost as well
+        self.broker._report_openers = []
+        self.call({"action": "pending"})
+        self.assertEqual([t.name for t in self.broker._report_openers], ["late-audit-brief"])  # shutdown waits for it
+        while self.started:
+            self.started.pop(0)()
+        self.assertEqual(self.late(aid)["late_audit"], "waiting")
+        self.call({"action": "pending"})  # the next poll, seconds later: the retry still has its time
+        self.assertEqual(self.late(aid)["late_audit"], "waiting")
+        retried = self.broker._late_brief_retried
+        for launch in retried:
+            retried[launch] -= host.LATE_BRIEF_STALE_SECONDS + 1
+        self.call({"action": "pending"})
+        self.assertEqual(tuple(self.late(aid))[:2], ("complete", "never"))
+
+    def test_no_retry_while_the_first_brief_still_runs(self):
+        aid, _ = self.release()
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET message=? WHERE audit_id=?", (audit.LATE_BRIEF_PENDING, aid))
+        self.back(aid, host.LATE_BRIEF_STALE_SECONDS + 1)
+        self.due(aid)
+        self.broker._late_brief_running = {aid}
+        self.call({"action": "pending"})
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.broker.__dict__.get("_late_brief_retried", {}), {})
+
+    def test_a_slow_failure_never_undoes_a_written_brief(self):
+        aid, _ = self.release()
+        message = self.launches(aid)[0]["message"]
+        self.assertNotEqual(message, audit.LATE_BRIEF_PENDING)
+        self.store.late_brief(aid, "")  # a second, failing thread ends late
+        self.assertEqual(self.late(aid)["late_audit"], "waiting")
+        self.assertEqual(self.launches(aid, "pending")[0]["message"], message)
+
+    def test_a_placeholder_still_there_after_a_day_ends_as_never(self):
+        aid, _ = self.release()
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET message=? WHERE audit_id=?", (audit.LATE_BRIEF_PENDING, aid))
+        self.back(aid, audit.LATE_AUDIT_SECONDS + 1)
+        self.call({"action": "pending"})
+        self.assertEqual(tuple(self.late(aid))[:2], ("complete", "never"))
+        self.assertEqual(self.launches(aid, "pending", "launched"), [])
+
+    def test_a_placeholder_of_a_task_without_its_draft_ends_at_once(self):
+        aid, _ = self.release(draft=False)
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET message=? WHERE audit_id=?", (audit.LATE_BRIEF_PENDING, aid))
+        self.due(aid)
+        self.call({"action": "pending"})
+        self.assertEqual(tuple(self.late(aid))[:2], ("complete", "never"))
+
+    def test_a_missing_draft_ends_it(self):
+        aid, _ = self.release(draft=False)
+        self.due(aid)
+        page = self.call({"action": "pending"})
+        self.assertEqual([r for r in page["launches"] if r["role"] == "postbuild"], [])
+        self.assertEqual(tuple(self.late(aid))[:2], ("complete", "never"))
+
+    def test_administrators_see_the_fault_and_no_run_starts(self):
+        aid, job = self.release()
+        self.due(aid)
+        self.start(aid, "sess-1")
+        self.verdict("sess-1", "revise", [late_fault("guide", "security", text="Check the owner")])
+        self.store.feedback_filed(aid + "#1", 57)
+        events = host.scheduler_module.ownership.EventLog(Path(self.temp.name) / "events.sqlite")
+        found = host.Broker._late_audit_incidents(self.broker, time.time())
+        events.sync_incidents(list(found.values()), time.time())
+        [problem] = events.incidents()["incidents"]
+        self.assertEqual(problem["rule"], "late_audit_fault")
+        self.assertIn("task-L1", problem["summary"])
+        self.assertIn("1 proven fault: Check the owner (issue #57)", problem["summary"])
+        self.assertIsNone(events.queue_run("steward", 3))
+        self.assertEqual(host.Broker._late_audit_incidents(self.broker, time.time() + 7 * 86400 + 1), {})
+
+    def test_the_gate_says_not_audited_when_the_user_let_it_go(self):
+        aid, _ = self.release(paths=("crates/modules/access/src/x.rs",), high_ask=True)
+        self.assertTrue(self.store.pass_note(aid).startswith("not audited:"))
+
+    def test_late_audits_never_take_a_blocking_place(self):
+        aid, _ = self.release()
+        self.due(aid)
+        blocking = []
+        for n in range(3):
+            other = self.store.create_audit("block-%d" % n, "s", None, ["docs/b.md"], "t")["id"]
+            self.store.snapshot_intent(other, [{"role": "user", "text": "Fix b"}], {"sections": []})
+            self.store.freeze_intent(other, [{"id": "guide", "text": "Fix b"}], "broker", "frozen")
+            blocking.append(self.store.enqueue_launch(other, "prebuild", "agent-pre", "Check")["id"])
+        handed = [r["id"] for r in self.call({"action": "pending"})["launches"]]
+        self.assertEqual(len(handed), 4)
+        self.start(aid, "sess-late")
+        for launch, session in zip(blocking, ("b1", "b2", "b3")):
+            self.call({"action": "ack", "launch_id": launch, "session_id": session, "model": "m"})
+        more = []
+        for n in range(3):
+            other = self.store.create_audit("more-%d" % n, "s", None, ["docs/b.md"], "t")["id"]
+            self.store.snapshot_intent(other, [{"role": "user", "text": "Fix b"}], {"sections": []})
+            self.store.freeze_intent(other, [{"id": "guide", "text": "Fix b"}], "broker", "frozen")
+            more.append(self.store.enqueue_launch(other, "prebuild", "agent-pre", "Check")["id"])
+        for launch in blocking:  # the three blocking auditors finish
+            self.store.finish_launches(self.store.launch_view(launch)["audit_id"], "prebuild")
+        self.assertEqual(sorted(r["id"] for r in self.call({"action": "pending"})["launches"]), sorted(more))
+        self.assertLess(self.store.open_launch_count(), audit.BLOCKING_AUDITORS + 1)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM auditor_launches WHERE role='postbuild' AND "
+                                               "status IN ('pending','launched')").fetchone()[0], 1)
+        for launch in more:
+            self.store.finish_launches(self.store.launch_view(launch)["audit_id"], "prebuild")
+        for _ in range(2):
+            self.release()
+        self.assertEqual(self.store.open_launch_count(), 0)  # waiting late audits stop no automatic rerun
+
+    def test_every_kind_of_release_gets_its_late_audit(self):
+        cases = [self.release(paths=("docs/app.md",)), self.release(paths=("docs/local.md",), user="t480"),
+                 self.release(paths=("docs/member.md",))]
+        for (aid, job), path in zip(cases, ("docs/app.md", "docs/local.md", "docs/member.md")):
+            row = self.store.db.execute("SELECT job_id,late_audit FROM audits WHERE id=?", (aid,)).fetchone()
+            self.assertEqual(tuple(row), (job["job_id"], "waiting"))
+            message = self.launches(aid)[0]["message"]
+            self.assertIn(path, message)
+            self.assertEqual([p for p in ("docs/app.md", "docs/local.md", "docs/member.md") if p in message], [path])
+        page = self.call({"action": "pending"})
+        self.assertEqual((page["verdicts"], page["builder_notes"]), ([], []))
+        late = {aid for aid, _ in cases}
+        self.assertEqual([row for row in self.store.open_audit_chats() if row["audit_id"] in late], [])
+        # The pending poll above copied each late audit's state onto its release job.
+        self.assertEqual({self.broker.jobs[job["job_id"]].get("late_audit") for _, job in cases}, {"waiting"})
