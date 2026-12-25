@@ -1,5 +1,6 @@
 //! Agent-owned capability levels narrow use without appointing administrators.
 //! Compatibility projects explicit grants for existing adapters; new plugins fail closed.
+use crate::outside_access::OutsideAccess;
 use crate::storage::{RecordCodec, Repository};
 use crate::{self as access, Permission, Relationship};
 use anyhow::{anyhow, bail, Result};
@@ -40,6 +41,9 @@ pub struct CapabilityLevel {
     /// level above.
     #[serde(default)]
     pub runtime: crate::runtime::RuntimeLimits,
+    /// The ways in this level has open for outside agents; not saved while all are off.
+    #[serde(default, skip_serializing_if = "OutsideAccess::is_off")]
+    pub outside_access: OutsideAccess,
     /// Set by `CapabilityLevels::effective`: this level's rungs (it, then the levels
     /// below it) and saved tool permissions, followed by each level above it.
     #[serde(skip)]
@@ -70,6 +74,7 @@ impl CapabilityLevel {
             monthly_turns: Some(0),
             runs_at_once: Some(0),
             runtime: crate::runtime::RuntimeLimits::default(),
+            outside_access: OutsideAccess::default(),
             chain: vec![(vec!["refused".into()], off(Permission::Off))],
             ability_chain: vec![(vec!["refused".into()], off(Permission::Off))],
         }
@@ -329,6 +334,7 @@ impl Default for CapabilityLevels {
                         monthly_turns: None,
                         runs_at_once: None,
                         runtime: Default::default(),
+                        outside_access: OutsideAccess::default(),
                         chain: Vec::new(),
                         ability_chain: Vec::new(),
                     },
@@ -683,6 +689,15 @@ impl CapabilityLevels {
         }
         kept
     }
+    /// Switches outside access off on every level that `before` (the saved ladder) does not
+    /// have: a new level copied from another one never starts with a way in.
+    pub fn close_new_levels(&mut self, before: &Self) {
+        for (id, level) in &mut self.levels {
+            if !before.levels.contains_key(id) {
+                level.outside_access = OutsideAccess::default();
+            }
+        }
+    }
     /// Saves keep the ladder in order: a save is refused when it adds an out-of-order case
     /// that `before` (the saved ladder) did not have. Cases saved before this rule stay
     /// until an Operator fixes them, which can be done one level at a time.
@@ -837,6 +852,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         let before = levels.clone();
         levels.levels.insert(level.id.clone(), level.clone());
+        levels.close_new_levels(&before);
         // Levels below follow this one, so turning something off here is not refused.
         levels.follow_upper(&before, &level.id);
         levels.check_order(&before)?;

@@ -298,6 +298,7 @@ async fn ladder(
             .await
             .map_err(anyhow::Error::from)?;
     }
+    body.ladder.close_new_levels(&before);
     body.ladder.revision = body
         .expected_revision
         .checked_add(1)
@@ -1152,6 +1153,7 @@ mod reassignment_tests {
         let mut custom = levels.levels["member"].clone();
         custom.id = "custom".into();
         custom.name = "Custom".into();
+        custom.outside_access.a2a = true;
         levels.levels.insert("custom".into(), custom);
         levels.order.insert(1, "custom".into());
         let Json(saved) = ladder(
@@ -1167,6 +1169,8 @@ mod reassignment_tests {
         )
         .await
         .unwrap();
+        // A new level never starts open to outside agents.
+        assert!(saved["capability_levels"]["levels"]["custom"]["outside_access"].is_null());
         let mut users = Vec::new();
         for name in ["explicit", "blocked", "removed"] {
             let account = app

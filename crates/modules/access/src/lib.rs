@@ -991,6 +991,7 @@ pub mod authority;
 pub mod billing;
 pub mod capabilities;
 pub mod credential_authorization;
+pub mod outside_access;
 pub mod personal_reach;
 pub mod policy_file;
 pub mod repository;

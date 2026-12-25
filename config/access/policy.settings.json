@@ -1277,6 +1277,7 @@
     "/login_protection/account/*": "Other login-protection timings; not offered in v1.",
     "/login_protection/address/*": "Other login-protection timings; not offered in v1.",
     "/request_limits/**": "Request rate limits; tuned in policy.json, not offered in v1.",
+    "/outside_agents/**": "Access for outside agents over A2A and MCP; being built (docs/outside-agents.md) and offered here once it works.",
     "/pages/**": "Which account levels may open each app page; a security setting changed only on its access page or by a reviewed source edit.",
     "/revision": "Internal revision counter.",
     "/run_limits/max_active_runs_per_agent": "Retired: runs at once are set per agent and capability level.",

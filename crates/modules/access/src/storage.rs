@@ -677,6 +677,49 @@ mod integration_tests {
         assert!(repo.capability_levels("other_agent").await.is_err());
     }
 
+    /// Outside access is saved per level and leaves the other levels alone; a level without it
+    /// is stored as before the field existed, and a new level never starts with it.
+    #[tokio::test]
+    async fn outside_access_is_saved_per_level_and_never_starts_on() {
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        let levels = repo.capability_levels("shared_default").await.unwrap();
+        let bytes = serde_json::to_string(&levels).unwrap();
+        assert!(!bytes.contains("outside_access"));
+        let old: crate::capabilities::CapabilityLevels = serde_json::from_str(&bytes).unwrap();
+        assert_eq!(serde_json::to_string(&old).unwrap(), bytes);
+        assert!(crate::capabilities::CapabilityLevel::refused()
+            .outside_access
+            .is_off());
+
+        let mut visitor = levels.levels["visitor"].clone();
+        visitor.outside_access.mcp_agent = true;
+        repo.save_capability_level("shared_default", visitor.clone(), 0)
+            .await
+            .unwrap();
+        let mut copied = visitor;
+        copied.id = "copied".into();
+        copied.name = "Copied".into();
+        copied.revision = 1;
+        repo.save_capability_level("shared_default", copied, 1)
+            .await
+            .unwrap();
+        let saved = repo.capability_levels("shared_default").await.unwrap();
+        for (id, open) in [
+            ("operator", false),
+            ("member", false),
+            ("copied", false),
+            ("visitor", true),
+        ] {
+            let ways = saved.effective(id).unwrap().outside_access;
+            assert_eq!(
+                (ways.mcp_agent, ways.a2a, ways.mcp_tools),
+                (open, false, false),
+                "{id}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn sqlite_capability_policy_and_agent_receipt_commit_or_rollback_together() {
         let f = Fixture::new().await;
