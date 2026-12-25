@@ -100,7 +100,7 @@ pub(crate) async fn read(State(app): State<App>, Query(query): Query<Window>) ->
 
 /// The agent that writes the summary: an auditor the broker names, else the report-only one, which only the setting names.
 fn summary_agent(agents: &Value, setting: &Value) -> Option<String> {
-    ["second", "postbuild", "prebuild"]
+    ["prebuild"]
         .iter()
         .map(|role| &agents[*role])
         .chain([&setting["report"]])
@@ -227,6 +227,9 @@ mod tests {
             Some("agent-p")
         );
         assert_eq!(summary_agent(&none, &Value::Null), None);
+        // The retired post-build roles no longer write it.
+        let retired = json!({"second": "agent-s", "postbuild": "agent-q"});
+        assert_eq!(summary_agent(&retired, &Value::Null), None);
     }
 
     #[test]

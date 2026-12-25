@@ -41,6 +41,8 @@ const EXPECT={
  // Two releases went live without an audit (late_audit): a line under Changes, and a warning on the chip only.
  'done-ability':['recent','success','live and committed',/Ability, settings and docs release[\s\S]*A late audit found proven faults; each one is an entry in the issue tracker\./],
  'done-broker':['recent','success','live and committed',/Broker update by/],
+ // A continued task: its older release went live unaudited, its newer one was audited. The card speaks of the newer one only.
+ 'continued-task':['recent','success','live and committed',/^(?![\s\S]*never audited)[\s\S]*Changes: /],
  'done-stable':['recent','success','live and committed',/Stable rebuild of the app[\s\S]*Changes: [^\n]*\n+This release was never audited\./],
  'stopped-task':['recent','idle','release cancelled',/Release was cancelled/],
  'moon-task':['recent','idle','finished',/Unknown kind of build \(moon deploy\)[\s\S]*cannot say whether anything went live/]};
@@ -49,7 +51,8 @@ const receipts=[check('c-old','checked-task','ui_test','completed',{created_at:n
  check('c-bad','half-checked','python_test','failed',{created_at:now-4000,finished_at:now-3500,reason:'test_queue_order failed'}),
  done('d-app','done-app','build_deploy'),done('d-page','done-page','ui_deploy'),done('d-ability','done-ability','plugin_deploy',{late_audit:'faults'}),done('d-broker','done-broker','host_service_deploy'),
  ...[['held-files','Current synchronized completed release required'],['named-commit','boom','d3019eeb2abc'],['closing-failed','Checkout differs from the released files; release left uncommitted']].map(([label,reason,commit])=>done('d-'+label,label,'build_deploy',{rebuild_closeout:{status:'failed',reason,...(commit&&{commit})}})),
- done('d-stable','done-stable','build_deploy',{release_mode:'stable',late_audit:'never'}),done('d-moon','moon-task','moon_deploy',{rebuild_closeout:null}),job('d-stop','stopped-task','build_deploy','cancelled')];
+ done('d-stable','done-stable','build_deploy',{release_mode:'stable',late_audit:'never'}),
+ done('d-cont-old','continued-task','build_deploy',{late_audit:'never',created_at:now-5000,started_at:now-4900,finished_at:now-4600}),done('d-cont-new','continued-task','build_deploy'),done('d-moon','moon-task','moon_deploy',{rebuild_closeout:null}),job('d-stop','stopped-task','build_deploy','cancelled')];
 const jobs=[...receipts.slice(2).map(({phase_timings,changed_paths,rebuild_closeout,...row})=>row),
  check('c-new','checked-task','combined','completed',{check_parts_result:[{part:'fmt',status:'passed',seconds:3},{part:'ui_test',status:'passed',seconds:80}]}),check('c-fmt','half-checked','fmt','completed'),
  job('r-bad','failed-release','ui_deploy','failed',{reason:'UI tests failed twice: a.mjs'}),check('c-hold',HOLDER,'python_test','completed'),check('c-inst','installed-task','python_test','completed',{finished_at:now-1200}),

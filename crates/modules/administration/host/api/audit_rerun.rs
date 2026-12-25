@@ -15,7 +15,7 @@ const NO_VERDICT: &[&str] = &[
 ];
 
 /// The states of an audit whose auditor runs (`reopen_unanswered` in the same file).
-const RUNS: &[&str] = &["building", "postbuilding", "second_review"];
+const RUNS: &[&str] = &["building"];
 
 /// How long a card read waits for the broker before it leaves the button out.
 const READ_WAIT: Duration = Duration::from_secs(3);

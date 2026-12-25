@@ -27,9 +27,7 @@ pub(crate) async fn execute(
             .await?;
             if result["status"] == "success" {
                 match name {
-                    "prebuild_audit_verdict"
-                    | "postbuild_audit_verdict"
-                    | "prebuild_audit_dispute_result" => {
+                    "prebuild_audit_verdict" | "prebuild_audit_dispute_result" => {
                         #[cfg(feature = "administrator")]
                         return forward_verdict(app, sid, name, result, cancel).await;
                     }

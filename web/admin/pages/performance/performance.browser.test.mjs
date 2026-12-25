@@ -142,6 +142,10 @@ try{
       return {inside:t.getBoundingClientRect().right<=box.getBoundingClientRect().right+1,noScroll:box.scrollWidth<=box.clientWidth+1,widths};});
     assert.ok(fit.inside&&fit.noScroll,'the waiting table fits 491 px');
     assert.ok(fit.widths[0]>Math.max(...fit.widths.slice(1)),'the waiting name is the widest column: '+fit.widths.join(','));
+    // The late-audit row fits the same column.
+    const lateFits=await page.locator('.pt-section',{has:page.locator('.pt-title',{hasText:'Blocking audits'})}).locator('table').nth(1)
+      .evaluate(t=>{const box=t.closest('.dt-wrap');return box.scrollWidth<=box.clientWidth+1;});
+    assert.ok(lateFits,'the late-audit table fits 491 px');
     await context.close();
   }
   // Blocking says nothing extra; Off has its own line; without the setting the page still shows, with no line.

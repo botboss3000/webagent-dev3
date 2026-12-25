@@ -1011,7 +1011,8 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     if (task && checks.length) body.append(line('bc-text', 'Checks: ' + checks.map(({name, job}) => name + ' ' + (job.status === 'completed' ? 'passed ✓' : (LABELS[job.status] || job.status).toLowerCase()) + (job.finished_at ? ' ' + clock(job.finished_at) : '')).join(', ') + '.'));
     if (inside) body.append(insidePart(inside));
     const paths = receipt?.changed_paths || main.changed_paths || (task?.scopes || []).filter(scope => scope.startsWith('path:')), files = fileGroups(paths);
-    const late = lateAudit(group.jobs.find(job => job.late_audit) || main);
+    // The late audit of the release this card shows (the newest release job), never of an older one.
+    const late = lateAudit(group.jobs.find(job => !isCheck(job)));
     if (!inside) body.append(line('bc-text', files.length ? 'Changes: ' + filesLine(files) + '.' : task ? 'Changes: no file claimed yet.' : !live && known && receipts.get(main.job_id) === null ? 'Reading which files it changed…' : 'Its files are not listed here.'));
     if (late) body.append(line('bc-text', late.text));
 

@@ -18,10 +18,10 @@ const agents=[
 ];
 const granted={
  'aud-a':['prebuild_audit'],
- 'aud-b':['postbuild_audit'],
+ 'aud-b':[],
  'aud-c':[],
  'aud-d':[],
- 'aud-e':['postbuild_audit']
+ 'aud-e':[]
 };
 // An old file without `auditor`: the report-only auditor runs, and retired roles still name agents.
 const oldConfig=()=>({_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',postbuild:'aud-b',second:'aud-c',docs:'',report:'aud-a'});
@@ -67,7 +67,6 @@ const server=http.createServer(async(req,res)=>{
   const id=decodeURIComponent(abilityMatch[1]);const list=granted[id]||[];
   reply({agent_id:id,abilities:[
    {id:'prebuild_audit',available:list.includes('prebuild_audit')},
-   {id:'postbuild_audit',available:list.includes('postbuild_audit')},
    {id:'base',available:true}
   ]});return;
  }
@@ -228,7 +227,7 @@ try{
    if(mobile)await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click());
    else await page.mouse.click(savePoint.x,savePoint.y);
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
-   assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',postbuild:'',second:'',docs:'',steward:'',report:'',auditor:'aud-a'}},csrf:'fixture-csrf'}]);
+   assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',docs:'',steward:'',report:'',auditor:'aud-a'}},csrf:'fixture-csrf'}]);
    head=await heading();
    assert.match(head.text,/1\/3 enabled · build audits: Blocking/);
    assert.equal(head.unsaved,false);
@@ -238,7 +237,7 @@ try{
    await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click();
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
    assert.equal(puts.length,2);
-   assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',postbuild:'',second:'',docs:'',steward:'',report:'',auditor:'aud-a'}});
+   assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',docs:'',steward:'',report:'',auditor:'aud-a'}});
    head=await heading();
    assert.match(head.text,/0\/3 enabled · build audits: Off/);
    assert.equal(head.unsaved,false);

@@ -111,6 +111,8 @@ class DocsStyleAndCoverageTests(unittest.TestCase):
         text = (self.ROOT / "docs" / "build-audit.md").read_text()
         covers = self._front_matter(text).get("covers", "").strip()
         self.assertIn("abilities/Administrator/docs_audit/**", covers)
+        # The post-build ability package was removed (R7); the doc no longer covers it.
+        self.assertNotIn("postbuild_audit", covers)
 
     def test_skill_states_style_rule_both_examples_and_pointer_format(self):
         skill = (PACKAGE / "skills" / "docs_audit.skill.md").read_text()
@@ -120,6 +122,7 @@ class DocsStyleAndCoverageTests(unittest.TestCase):
         self.assertIsNone(re.search(r"\bline\s+\d+\s*\)", skill))
         self.assertIn("necessary", skill)
         self.assertIn("plain", skill)
+        self.assertNotIn("postbuild_audit", skill)
 
 
 if __name__ == "__main__":

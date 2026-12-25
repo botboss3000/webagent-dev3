@@ -137,13 +137,6 @@ async fn tick(
             tracing::warn!(%error, "Build audit feedback filing deferred");
         }
     }
-    for verdict in page["verdicts"].as_array().cloned().unwrap_or_default() {
-        if let Err(error) = deliver_verdict(&caller, &verdict).await {
-            // The verdict stays undelivered on the broker; the next poll retries it (the
-            // message is receipt-idempotent, so a retry never posts it twice).
-            tracing::warn!(%error, "Build audit verdict delivery deferred");
-        }
-    }
     // Send-backs, dispute results and answered finding questions for in-app builders (R3a).
     for note in page["builder_notes"]
         .as_array()
@@ -537,106 +530,6 @@ async fn start_docs_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
     .await
     .map_err(|error| anyhow::anyhow!(error.1))?;
     Ok(())
-}
-
-/// Whether a verdict asks the builder to act; a pass or a skipped stage needs no note.
-fn verdict_needs_builder(verdict: &Value) -> bool {
-    !matches!(verdict["verdict"].as_str(), Some("pass" | "skipped"))
-}
-
-/// Posts one post-build or second-auditor verdict that needs action into its builder chat as
-/// a notice from the audit, then tells the broker it was delivered. A pass wakes nobody: it
-/// is shown to the user as a notice the builder never reads and marks the chat complete.
-async fn deliver_verdict(app: &App, verdict: &Value) -> anyhow::Result<()> {
-    let id = verdict["id"].as_str().unwrap_or_default();
-    if !verdict_needs_builder(verdict) {
-        if !component_id(id) {
-            anyhow::bail!("Build audit verdict is missing its id");
-        }
-        let sid = verdict["session_id"].as_str().unwrap_or_default();
-        let owner = verdict["user_id"].as_str().unwrap_or_default();
-        if verdict["verdict"] == "pass" && session_id(sid) && !owner.is_empty() {
-            app.store
-                .for_user(owner)
-                .await?
-                .post_audit_pass(sid, &format!("audit-pass-{id}"), &pass_text(verdict))
-                .await?;
-        }
-        webagent_administration_host::dashboard::audit(
-            &Host(app),
-            json!({"action": "verdict_delivered", "verdict_id": id}),
-        )
-        .await
-        .map_err(|error| anyhow::anyhow!(error.1))?;
-        return Ok(());
-    }
-    let sid = verdict["session_id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let owner = verdict["user_id"].as_str().unwrap_or_default();
-    if !component_id(id) || !session_id(&sid) || owner.is_empty() {
-        anyhow::bail!("Build audit verdict is missing its session or owner");
-    }
-    let mut builder = app.clone();
-    builder.store = app.store.for_user(owner).await?;
-    let _ = crate::api::message_admission::send_message(
-        builder,
-        sid,
-        json!({"text": verdict_note(verdict), "client_message_id": format!("audit-verdict-{id}")}),
-    )
-    .await
-    .map_err(|error| anyhow::anyhow!(error.1))?;
-    webagent_administration_host::dashboard::audit(
-        &Host(app),
-        json!({"action": "verdict_delivered", "verdict_id": id}),
-    )
-    .await
-    .map_err(|error| anyhow::anyhow!(error.1))?;
-    Ok(())
-}
-
-/// The user-facing text of a passed review: which review passed and the auditor's summary.
-fn pass_text(verdict: &Value) -> String {
-    let review = if verdict["stage"] == "second" {
-        "Second-auditor review"
-    } else {
-        "Post-build review"
-    };
-    let audit_id = verdict["audit_id"].as_str().unwrap_or_default();
-    let mut text = format!("Build audit {audit_id}: {review} passed. No changes needed.");
-    if let Some(summary) = verdict["summary"].as_str().filter(|s| !s.trim().is_empty()) {
-        text.push(' ');
-        text.push_str(summary.trim());
-    }
-    text
-}
-
-/// The notice a builder reads when a post-build or second-auditor verdict arrives: the
-/// verdict, its unmet findings and, unless it passed, what to do next.
-fn verdict_note(verdict: &Value) -> String {
-    let review = if verdict["stage"] == "second" {
-        "Second-auditor review"
-    } else {
-        "Post-build review"
-    };
-    let result = verdict["verdict"].as_str().unwrap_or("unknown");
-    let audit_id = verdict["audit_id"].as_str().unwrap_or_default();
-    let next = match result {
-        "revise" => "Fix the findings below in a new broker task, check it and release it.",
-        "ask" => "An audit card asks the user; wait for their answer before changing anything.",
-        "stop" => "Stop work on this change and tell the user why the auditor stopped it.",
-        _ => "Read the audit snapshot for what to do next.",
-    };
-    let mut note = format!(
-        "{} Build audit {audit_id}: {review} verdict: {result}. {next}",
-        webagent_chat::AUDITOR_NOTE
-    );
-    if let Some(summary) = verdict["summary"].as_str().filter(|s| !s.trim().is_empty()) {
-        note.push_str(&format!(" Findings: {}", summary.trim()));
-    }
-    note.push(']');
-    note
 }
 
 /// The longest broker text sent into a builder chat, in characters; `send_message` refuses a
@@ -1474,8 +1367,7 @@ mod owner_tests {
 mod tests {
     use super::{
         auditor_message, auditor_session, card_spec, component_id, later_messages_request,
-        launch_rows, model_family, model_outage, pass_text, session_id, verdict_needs_builder,
-        verdict_note,
+        launch_rows, model_family, model_outage, session_id,
     };
     use serde_json::{json, Value};
 
@@ -1576,41 +1468,6 @@ mod tests {
     }
 
     #[test]
-    fn a_post_build_verdict_note_names_the_verdict_and_next_step() {
-        let pass = verdict_note(&json!({"audit_id": "aud-1", "stage": "post", "verdict": "pass"}));
-        assert!(pass.starts_with("[From the build auditor, not the user."));
-        assert!(pass.contains("aud-1") && pass.contains("Post-build review verdict: pass"));
-        assert!(!pass.contains("Findings"));
-        let revise = verdict_note(&json!({"audit_id": "aud-2", "stage": "second",
-            "verdict": "revise", "summary": "C1 not met: add a test"}));
-        assert!(revise.contains("Second-auditor review verdict: revise"));
-        assert!(revise.contains("Fix the findings") && revise.contains("C1 not met: add a test"));
-    }
-
-    #[test]
-    fn a_pass_reads_as_a_finished_review_for_the_user() {
-        let text =
-            pass_text(&json!({"audit_id": "aud-1", "stage": "post", "summary": " All met "}));
-        assert_eq!(
-            text,
-            "Build audit aud-1: Post-build review passed. No changes needed. All met"
-        );
-    }
-
-    #[test]
-    fn only_a_verdict_that_needs_action_reaches_the_builder() {
-        for quiet in ["pass", "skipped"] {
-            assert!(
-                !verdict_needs_builder(&json!({"verdict": quiet})),
-                "{quiet}"
-            );
-        }
-        for act in ["revise", "ask", "stop"] {
-            assert!(verdict_needs_builder(&json!({"verdict": act})), "{act}");
-        }
-    }
-
-    #[test]
     fn an_auditor_message_is_marked_once_and_cut_to_fit_a_message() {
         assert_eq!(
             auditor_message("aud-1", "  Fix finding 3.  ").as_deref(),
@@ -1634,18 +1491,6 @@ mod tests {
         ];
         let messages = later_messages_request("aud-1", &rows)["messages"].clone();
         assert_eq!(messages, json!([{"role":"user","text":"Fix the docs"}]));
-    }
-
-    #[test]
-    fn later_messages_leave_out_post_build_verdict_notes() {
-        // R7 removes verdict_note together with this test.
-        let note =
-            verdict_note(&json!({"audit_id": "aud-1", "stage": "post", "verdict": "revise"}));
-        let rows = vec![json!({"role":"user","content":note})];
-        assert_eq!(
-            later_messages_request("aud-1", &rows)["messages"],
-            json!([])
-        );
     }
 
     #[test]

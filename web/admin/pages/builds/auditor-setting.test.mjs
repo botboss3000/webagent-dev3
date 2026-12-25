@@ -18,7 +18,8 @@ test('a saved setting reads as one agent and one choice', () => {
 
 test('each choice writes the whole setting and keeps the agent', () => {
   const old = {_instructions: 'keep', prebuild: '', postbuild: 'old-post', second: 'old-second', docs: 'd', steward: 's', report: 'x'};
-  const base = {_instructions: 'keep', postbuild: '', second: '', docs: 'd', steward: 's', auditor: 'a'};
+  // The retired post-build roles of an old file are not written back.
+  const base = {_instructions: 'keep', docs: 'd', steward: 's', auditor: 'a'};
   const write = mode => writeAuditor(old, {auditor: 'a', mode, docs: 'd', steward: 's'});
   assert.deepEqual(write('off'), {...base, prebuild: '', report: ''});
   assert.deepEqual(write('report'), {...base, prebuild: '', report: 'a'});
@@ -28,7 +29,7 @@ test('each choice writes the whole setting and keeps the agent', () => {
     {...base, prebuild: '', report: '', auditor: ''});
   // No _instructions in, none out.
   const bare = writeAuditor({}, {auditor: 'a', mode: 'report'});
-  assert.deepEqual(bare, {prebuild: '', postbuild: '', second: '', docs: '', steward: '', report: 'a', auditor: 'a'});
+  assert.deepEqual(bare, {prebuild: '', docs: '', steward: '', report: 'a', auditor: 'a'});
   assert.ok(!('_instructions' in bare));
 });
 

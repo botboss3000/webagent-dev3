@@ -225,7 +225,7 @@ export async function mountPerformance(host) {
         ['Proven faults', () => count('faults')],
         ['Never audited', () => count('never')],
       ], [late], ''));
-      flowBox.lastElementChild.classList.add('dt-stack');
+      flowBox.lastElementChild.classList.add('dt-stack', 'pt-waits', 'pt-late');
     }
 
     const sorts = section('Problems', 'Each not-met finding by its root cause: fixable with better guidance or tools, a model limitation, or the auditor being wrong.');

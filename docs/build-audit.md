@@ -1,6 +1,6 @@
 ---
 status: living
-covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, abilities/Administrator/postbuild_audit/**, abilities/Administrator/docs_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json, config/system/build-audit.settings.json
+covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, abilities/Administrator/docs_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json, config/system/build-audit.settings.json
 summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder, send-backs and dispute results delivered to the builder chat, and the performance tracker; a stage with no auditor assigned (None) is skipped and recorded as skipped; the audit judges the requests the task list cites, later chat messages re-judge ask cards, ask cards carry the auditor's own question and choices, the audit judges a fingerprint of the task's own change, the third send-back asks the user, and a builder may dispute numbered findings of a send-back
 ---
 
@@ -15,7 +15,7 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Broker audit state machine, audit-card records, deterministic starting tier | Current |
-| 2 | `postbuild_audit` ability: retired, the broker no longer uses it; removed with audit-cleanup-app | Retired |
+| 2 | `postbuild_audit` ability | Removed (R7) |
 | 3 | Intent record snapshot, freeze and amendment versions | Current |
 | 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Current |
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current |
@@ -304,6 +304,8 @@ Tests: `tests/test_build_audit.py`.
 
 ## Phase 2 implementation
 
+**Removed (R7, 12-24).** The `postbuild_audit` package and its `postbuild_audit_verdict` tool were deleted; old post-build verdicts stay readable. History:
+
 The post-build auditor is a separate agent bound with the `postbuild_audit` ability
 in the Administrator group (`abilities/Administrator/postbuild_audit/`, manifest
 `owner_tier: ["administrator"]`). The package is an isolated protocol 1 Python
@@ -325,8 +327,8 @@ package has no application or broker access and is granted no write tools.
 - `start_postbuild` was removed in R7.
 - `snapshot()` includes the registered auditors and builder evidence.
 
-Tests: `tests/test_build_audit.py` (`PostBuildTests`,
-`PostbuildAbilityPackageTests`).
+Tests: `tests/test_build_audit.py` (`PostBuildTests`; `PostbuildAbilityPackageTests` went
+with the package in R7).
 
 ## Phase 3 implementation
 
@@ -550,7 +552,7 @@ holds deployment until the pre-build verdict is `pass`, lets `revise` reuse the 
 compile and cancels the job on `stop`. After deployment the post-build auditor is
 launched; the high tier adds the second auditor with a different model family when
 available. Auditor sessions run read/run only. Successful `prebuild_audit_verdict` and
-`postbuild_audit_verdict` tool results are forwarded to the broker by
+`prebuild_audit_dispute_result` tool results are forwarded to the broker by
 `src/ability_plugins.rs`, which records the verdict, finishes the launch and records
 the shadow controls. Launches time out by tier policy: `low` and `normal`
 go on unaudited, `high` holds for the user.
@@ -609,7 +611,7 @@ Tests: `web/chat/panels/audit-card.browser.test.mjs`.
 ### 8.4 Feedback filing — Current
 
 Each verdict finding may carry `cause` (one of `FEEDBACK_CAUSES`) and `area` (1-120
-characters); both verdict tools (`prebuild_audit_verdict`, `postbuild_audit_verdict`) and
+characters); the verdict tool (`prebuild_audit_verdict`) and
 the broker check them. After recording a verdict the broker groups every finding with a
 cause that is not `met` (`record_verdict_feedback`). `pending` returns the feedback still
 to file (`pending_feedback`): one `submit` per unlinked record, from its first
@@ -734,7 +736,8 @@ the snapshot's `digest` is the same for the same records:
   While build audits are Off or on Report only, one line under the heading says nothing is being held now (the
   setting from `GET /api/v3/admin/configuration/build_audit`, `readAuditor`; without an answer there is no line).
 - The Builds page shows a release's `late_audit` as one line under its "Changes:" line
-  (`lateAudit` in `web/admin/pages/builds/release-state.js`); "never audited" and "faults found
+  (`lateAudit` in `web/admin/pages/builds/release-state.js`), read from the task's newest release job only, so a
+  continued task never shows its older release's result; "never audited" and "faults found
   after release" also turn its Recent chip to the warning tone and join its spoken name.
 - A missing `report_only` or `pipeline`, or a missing field in `pipeline`, reads "Not
   measured", never 0.
@@ -835,7 +838,6 @@ Tests: `tests/test_build_audit_wiring.py` (`ReportOnlyTests`).
 - `crates/modules/administration/host/api/audit_watch.rs`: `start_docs_launch`, `open_auditor_chat`, `enter_mode`, `settle_closed_card`, `deliver_builder_note`
 - `abilities/Administrator/prebuild_audit/runner.py`: `respond`, `dispute_results`
 - `src/ability_plugins.rs`: `forward_verdict`, `dispute_request`
-- `abilities/Administrator/postbuild_audit/runner.py`: `respond`
 - `abilities/Administrator/docs_audit/runner.py`: `respond`, `check`
 - `crates/modules/configuration/src/build_audit.rs`: `ROLES`, `DOCS_AUDITOR_MODEL`, `validate`
 - `config/system/build-audit.json`: the auditor assignments, including the `docs` role

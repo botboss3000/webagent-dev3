@@ -295,7 +295,7 @@ No new status.
 | `context_assets` | lists and unloads what the app's own model has loaded; an outside run loads nothing |
 | `set_app_view` | needs the person's page open on this chat within 120 seconds (its tool skill: "No browser means the request remains unapplied") |
 | `remember_automation_state` | "Only works in a run an automation started" (its tool skill) |
-| `prebuild_audit_task_view`, `prebuild_audit_verdict`, `postbuild_audit_verdict`, `docs_audit_verdict` | work only in the audit run the app itself started |
+| `prebuild_audit_task_view`, `prebuild_audit_verdict`, `prebuild_audit_dispute_result`, `docs_audit_verdict` | work only in the audit run the app itself started |
 
   Everything else follows the level's ordinary permission, also `load_skill`, `list_skills`, `read_own_prompt`, `prompt_slot_read`, `task_list_read`, `task_list_write` and `set_execution_mode`
   (entering Auto needs the person's approval by its own rule). `read_session`, `search_sessions`, `list_sessions`, `main_notes_read` and `action_ledger_read` let the outside agent read the person's **other** chats and notes; the consent page says so.
@@ -337,7 +337,7 @@ Items for `docs/security-spec.md`: a new ID "a direct call never uses the app's 
 
 ## 14. Every administrator and other writing tool, in Auto mode
 
-Counted again today from the 307 definitions: 50 administrator tools (27 write, not critical; 4 critical; 19 read), 57 other writing tools not marked critical, 75 other critical tools.
+Counted again today from the 307 definitions: 50 administrator tools (27 write, not critical; 4 critical; 19 read), 57 other writing tools not marked critical, 75 other critical tools. Since that count (12-24), `prebuild_audit_dispute_result` was added (R3b) and `postbuild_audit_verdict` was removed with its ability (R7); the numbers above are not recounted, but table 14.1 lists the tools as they are now.
 The column shows Auto mode with the level's Tool guard **on** (C1). With the guard **off**, as for the Operator level of the default agent today, the critical tools marked "asks" run unasked as well.
 Administrator tools exist only for an administrator on an administrator-owned agent. "On now" = the shared default agent. In Ask mode a tool also asks where its column "Operator / Member / Visitor" says so.
 
@@ -357,7 +357,7 @@ Writing tools that run without asking in Auto: guard on 84 (27 administrator + 5
 | git_tool | git_control | write | asks / off / off | **RUNS UNASKED** | no (ability off) |
 | host_admin | host_admin | write | runs / off / off | **RUNS UNASKED** | yes |
 | performance_work | native_tools | write | asks / off / off | **RUNS UNASKED** | ? |
-| postbuild_audit_verdict | postbuild_audit | write | runs / runs / runs | **RUNS UNASKED** | no (ability off) |
+| prebuild_audit_dispute_result | prebuild_audit | write | runs / runs / runs | **RUNS UNASKED** | no (ability off) |
 | prebuild_audit_verdict | prebuild_audit | write | runs / runs / runs | **RUNS UNASKED** | no (ability off) |
 | prompt_slot_write | codebase_admin | write | asks / asks / asks | **RUNS UNASKED** | no (tool off) |
 | python | codebase_admin | write | asks / asks / asks | **RUNS UNASKED** | no (tool off) |

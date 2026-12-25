@@ -59,7 +59,7 @@ Every docs page that describes behaviour ends with this section:
 ## Where the code is
 
 - `build-service/audit.py`: `AuditStore.record_verdict`, `deploy_gate`
-- `abilities/Administrator/postbuild_audit/runner.py`: `respond`
+- `abilities/Administrator/prebuild_audit/runner.py`: `respond`
 ```
 
 One bullet per file. Name the file path exactly as it is in the repository, then the

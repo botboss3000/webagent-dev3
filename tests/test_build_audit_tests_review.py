@@ -23,7 +23,7 @@ def finding(**extra):
 
 
 class TestsReviewTests(unittest.TestCase):
-    RUNNERS = (("prebuild_audit", "prebuild_audit_verdict"), ("postbuild_audit", "postbuild_audit_verdict"))
+    RUNNERS = (("prebuild_audit", "prebuild_audit_verdict"),)
 
     def test_a_finding_without_a_tests_review_is_refused(self):
         for ability, tool in self.RUNNERS:

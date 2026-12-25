@@ -3,12 +3,13 @@ use anyhow::{bail, ensure, Result};
 use serde_json::Value;
 
 /// The auditor roles; each holds an agent id or an empty string when unassigned.
-pub const ROLES: [&str; 4] = ["prebuild", "postbuild", "second", "docs"];
+pub const ROLES: [&str; 2] = ["prebuild", "docs"];
 
 /// Roles that hold no release, each optional; empty or absent starts none: the agent the app starts for Broker Steward
 /// runs, the report-only auditor, whose verdicts are recorded and never acted on, and `auditor`, the agent the Builds
-/// page remembers for the Build Auditor. Nothing runs from `auditor`.
-pub const OPTIONAL_ROLES: [&str; 3] = ["steward", "report", "auditor"];
+/// page remembers for the Build Auditor. Nothing runs from `auditor`. `postbuild` and `second` are retired
+/// stages: ignored, not refused, because a Builds page that is still open keeps saving them as "".
+pub const OPTIONAL_ROLES: [&str; 5] = ["steward", "report", "auditor", "postbuild", "second"];
 
 /// The model a newly created docs auditor agent starts on, and its reasoning effort.
 pub const DOCS_AUDITOR_MODEL: (&str, &str) = ("Haiku 5.5", "low");
@@ -102,6 +103,15 @@ mod tests {
             }))
             .unwrap();
         }
+    }
+
+    #[test]
+    fn the_retired_post_build_roles_are_accepted_missing_empty_or_filled() {
+        validate(&json!({"prebuild": "", "docs": ""})).unwrap();
+        validate(&json!({"prebuild": "", "docs": "", "postbuild": "", "second": ""})).unwrap();
+        validate(&json!({"prebuild": "", "docs": "", "postbuild": "a-1", "second": "b-2"}))
+            .unwrap();
+        assert!(validate(&json!({"prebuild": "", "docs": "", "second": "../etc"})).is_err());
     }
 
     #[test]
