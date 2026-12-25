@@ -12,8 +12,10 @@ Host- and broker-side material for operators and for tasks that explicitly call 
 Check development storage after each terminal build, including UI releases.
 Use df -h /, docker system df, and sudo /usr/local/sbin/v3-artifact-prune
 for a dry run. The v3-only webagent-dev-artifact-prune.service runs about
-every ten minutes from its timer (lock overlap, an unhealthy runtime or a
-mid-run receipt change defers it). Its apply mode retains open tasks,
+every ten minutes from its timer (lock overlap, an unhealthy runtime, an unreadable job
+record or a build in a release step defers it). Before each deletion it plans again from the current
+records, rereading only the changed ones, and it starts no deletion after 200 s, so it ends with its
+report before the unit's 300 s limit; the rest waits for the next run. Its apply mode retains open tasks,
 uncertain/interrupted work, failed releases for 8 days
 (`scheduler.cancelled_draft_keep_seconds`) and until their task has ended, the pinned recovery task, active compilers,
 mounted releases, runtime data and stopped rollback containers. It deletes

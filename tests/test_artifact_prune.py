@@ -7,7 +7,7 @@ class BuildBusyTests(unittest.TestCase):
     def busy(self,**job):
         with tempfile.TemporaryDirectory()as root:
             (Path(root)/"0845a771-30b4-4e94-9149-ec723040144f.json").write_text(json.dumps(job))
-            return prune.build_busy(Path(root))
+            return prune.build_busy(prune.JobRecords(Path(root)).refresh())
     def step(self,name):return {"id":"a"*32,"phase":name,"recipe":"r","started_at":1.0}
     def test_active_steps_are_records_and_compile_or_test_steps_may_overlap(self):
         # The 2026-11-27 crash: active_phases holds dicts; set() of them raised TypeError.
@@ -21,6 +21,62 @@ class BuildBusyTests(unittest.TestCase):
         # An entry it cannot read counts as unsafe.
         self.assertEqual(self.busy(status="running",phase="building_api",active_phases=["compile_test"]),"build in a release or rollback phase")
         self.assertIsNone(self.busy(status="completed",phase="finished",active_phases=[self.step("early_rollback_save")]))
+class JobRecordsTests(unittest.TestCase):
+    def setUp(self):
+        folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup);self.root=Path(folder.name)
+    def write(self,name,**job):
+        """Replaced in one step, as the broker writes its records."""
+        path=self.root/(name+".json");path.with_suffix(".new").write_text(json.dumps(job));os.replace(path.with_suffix(".new"),path)
+    def test_only_changed_new_or_removed_records_are_read_again(self):
+        records=prune.JobRecords(self.root);read=[];real=prune.load
+        self.write("a",status="failed",log="long");self.write("b",status="completed")
+        with unittest.mock.patch.object(prune,"load",lambda p:read.append(p.stem) or real(p)):
+            self.assertEqual(records.refresh(),{"a":{"status":"failed"},"b":{"status":"completed"}});read.clear()
+            records.refresh();self.assertEqual(read,[])
+            self.write("a",status="queued");self.write("c",status="running");(self.root/"b.json").unlink()
+            self.assertEqual(records.refresh(),{"a":{"status":"queued"},"c":{"status":"running"}});self.assertEqual(sorted(read),["a","c"])
+    def test_an_unreadable_record_raises_every_time_and_never_falls_back_to_its_old_content(self):
+        records=prune.JobRecords(self.root);self.write("a",status="failed");records.refresh()
+        for text in ("{","[]"):
+            (self.root/"a.json").write_text(text)
+            for _ in range(2):
+                with self.assertRaises(ValueError):records.refresh()
+class RunTests(unittest.TestCase):
+    """main() with --apply on real folders: what is deleted follows the records as they are at that moment."""
+    def setUp(self):
+        folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup);self.root=Path(folder.name)
+        (self.root/"coordination").mkdir();(self.root/"coordination/items.json").write_text("{}")
+        self.ids=["%08d-30b4-4e94-9149-ec723040144f"%n for n in range(3)]
+        for jid in self.ids:self.record(jid,"failed");(self.root/jid).mkdir();os.utime(self.root/jid,(0,0))
+    def record(self,jid,status,**extra):
+        (self.root/(jid+".json")).write_text(json.dumps({"job_id":jid,"status":status,"finished_at":0,**extra}))
+    def run_main(self,sizing=None,**constants):
+        healthy=json.dumps([{"State":{"Health":{"Status":"healthy"}},"Mounts":[]}]*3)
+        def check_output(cmd,**kw):
+            if cmd[0]=="docker":return healthy
+            if sizing:sizing(Path(cmd[-1]))
+            return "4\t"+cmd[-1]+"\n"
+        with unittest.mock.patch.multiple(prune,ROOT=self.root,CONFIG=self.root/"none",**constants),\
+             unittest.mock.patch.object(prune.subprocess,"check_output",check_output),\
+             unittest.mock.patch("sys.argv",["v3-artifact-prune","--apply"]),unittest.mock.patch("builtins.print") as out:
+            prune.main()
+        return [jid for jid in self.ids if (self.root/jid).exists()],"\n".join(str(c.args[0]) for c in out.call_args_list)
+    def test_all_expired_folders_go_in_one_run(self):
+        self.assertEqual(self.run_main()[0],[])
+    def test_a_release_retried_during_the_run_keeps_its_folder_and_the_rest_go(self):
+        self.assertEqual(self.run_main(lambda p:self.record(self.ids[1],"queued"))[0],[self.ids[1]])
+    def test_a_release_step_or_an_unreadable_record_stops_the_run(self):
+        for write in (lambda p:self.record("other","running",phase="recreating"),lambda p:(self.root/"other.json").write_text("{")):
+            left,out=self.run_main(write);self.assertEqual(left,self.ids);self.assertIn("cleanup stopped",out)
+            (self.root/"other.json").unlink()
+    def test_the_time_limit_ends_the_run_with_its_report(self):
+        left,out=self.run_main(RUN_SECONDS=0)
+        self.assertEqual(left,self.ids);self.assertIn("time limit: 3 of 3 left for the next run",out);self.assertIn('"count": 0',out)
+    def test_a_folder_too_slow_to_size_is_still_deleted(self):
+        def slow(path):raise prune.subprocess.TimeoutExpired("du",30)
+        self.assertEqual(self.run_main(slow)[0],[])
+        report=json.loads(next((self.root/"operator-pruning").glob("2*.json")).read_text())
+        self.assertEqual([a["bytes"] for a in report["artifacts"]],[None]*3)
 class CloseoutHoldTests(unittest.TestCase):
     def plan(self,now,task=None,job=None):
         """A completed isolated release finished at t=0 whose files are older than the age grace."""

@@ -32,10 +32,29 @@ def closeout_holds(items, jobs, now, grace):
     return held
 def load(path):
     return json.loads(path.read_text())
-def fingerprint(root, jobs):
-    # Only terminal job records: running jobs rewrite theirs on every phase change.
-    paths = [root/(k+".json") for k,j in sorted(jobs.items()) if j.get("status") in DONE]
-    return [(str(p), hashlib.sha256(p.read_bytes()).hexdigest()) for p in paths]
+# A run starts no new deletion after this many seconds: the service unit stops it at 300 s, without a report.
+RUN_SECONDS = 200
+SIZE_SECONDS = 30
+JOB_FIELDS = ("job_id","status","phase","active_phases","isolated","finished_at","created_at","write_claim_release",
+    "operator_adopted_at","ownership_id","late_audit")
+class JobRecords:
+    """The decision fields of every job record. refresh() rereads only files whose identity, size or times changed: the
+    records are 2.2 GB, and reading them all twice before each deletion used up the run's time (12-25)."""
+    def __init__(self, root):
+        self.root,self.jobs,self._seen=root,{},{}
+    def refresh(self):
+        """The current records by job id; raises OSError or ValueError when one cannot be read."""
+        seen={}
+        for path in self.root.glob("*.json"):
+            # Taken before the read, so a write during it is noticed at the next refresh.
+            info=path.stat();mark=(info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns);seen[path.stem]=mark
+            if self._seen.get(path.stem)==mark:continue
+            self._seen.pop(path.stem,None)
+            record=load(path)
+            if not isinstance(record,dict):raise ValueError("job record is not an object: "+path.name)
+            self.jobs[path.stem]={k:record[k] for k in JOB_FIELDS if k in record};self._seen[path.stem]=mark
+        for gone in self.jobs.keys()-seen.keys():del self.jobs[gone];self._seen.pop(gone,None)
+        return self.jobs
 # Steps a running job lists in active_phases ({"id","phase",...} records, not phase strings) that only compile,
 # test or package; any other step (rollback save, container swap, promotion) holds pruning back.
 SAFE_STEPS = {"dependency","compile_test","compile_release","compile_linked","test","linked_smoke","live_smoke",
@@ -46,11 +65,9 @@ def active_steps(job):
     TypeError whenever a build ran in a safe phase (35 times in 24 h); an unreadable entry counts as unsafe."""
     steps=job.get("active_phases")
     return {a.get("phase") if isinstance(a,dict) else "unreadable" for a in (steps if isinstance(steps,list) else [])}
-def build_busy(root):
+def build_busy(jobs):
     """Reason to hold back, or None: a running job outside the compile/test phases, or awaiting a decision."""
-    for p in root.glob("*.json"):
-        try:j=load(p)
-        except (OSError,ValueError):return "unreadable job record "+p.name
+    for j in jobs.values():
         if j.get("status")=="needs_decision":return "decision-waiting build"
         if j.get("status")=="running" and (j.get("phase") not in SAFE_PHASES or active_steps(j)-SAFE_STEPS):
             return "build in a release or rollback phase"
@@ -91,9 +108,9 @@ def git_reachable():
     global _REACHABLE
     if _REACHABLE is None:
         try:out=subprocess.run(["git","-c","safe.directory=*","-C",str(CHECKOUT),"rev-list","--objects","--all"],
-                                capture_output=True,text=True,timeout=300,check=True).stdout
+                                capture_output=True,text=True,timeout=120,check=True).stdout
         except (OSError,subprocess.SubprocessError):
-            # Cached for the rest of the run (up to 300 s each, under the prune lock): every folder is then kept.
+            # Cached for the rest of the run (up to 120 s each, under the prune lock): every folder is then kept.
             _REACHABLE=frozenset();return _REACHABLE
         _REACHABLE={line.split(" ",1)[0] for line in out.splitlines() if line}
     return _REACHABLE
@@ -194,7 +211,12 @@ def steward_spool(state_root,kind,detail):
     except Exception:pass
     finally:
         for fd in fds:os.close(fd)
+def size_of(path):
+    """Bytes on disk, or None when sizing takes too long: the size is only for the report."""
+    try:return int(subprocess.check_output(["du","-sk",str(path)],text=True,timeout=SIZE_SECONDS).split()[0])*1024
+    except subprocess.TimeoutExpired:return None
 def main():
+    started=time.monotonic()
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--apply",action="store_true")
     # #414: also the ended tasks' .remerge/.premerge folders; off unless given (the user adds it to the service unit).
     ap.add_argument("--merge-folders",action="store_true");args=ap.parse_args()
@@ -203,10 +225,11 @@ def main():
     with (ROOT/".v3-prune.lock").open("a") as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:print("deferred: another prune holds the lock");return
-        busy=build_busy(ROOT)
+        records=JobRecords(ROOT)
+        try:jobs=records.refresh();busy=build_busy(jobs)
+        except (OSError,ValueError) as error:busy="unreadable job record: "+str(error)
         if busy:print("deferred: "+busy);status(ROOT,busy);return
         items=load(ROOT/"coordination/items.json")
-        jobs={p.stem:load(p) for p in ROOT.glob("*.json")};before=fingerprint(ROOT,jobs)
         containers=json.loads(subprocess.check_output(["docker","inspect","webagent-dev-v3","webagent-dev-v3-loop","webagent-dev-v3-browser"],text=True))
         if any(c["State"].get("Health",{}).get("Status")!="healthy" for c in containers):
             print("deferred: v3 runtime not healthy");status(ROOT,"v3 runtime not healthy");return
@@ -217,21 +240,23 @@ def main():
         grace=closeout_grace();keep=cancelled_draft_keep();kept=[]
         candidates=plan(ROOT,items,jobs,mounts,time.time(),grace,args.merge_folders,kept,keep)
         total=0;removed=[]
-        for path in candidates:
-            size=int(subprocess.check_output(["du","-sk",str(path)],text=True).split()[0])*1024
+        for done,path in enumerate(candidates):
+            if args.apply and time.monotonic()-started>=RUN_SECONDS:
+                print("time limit: %d of %d left for the next run"%(len(candidates)-done,len(candidates)));break
+            size=size_of(path)
             if args.apply:
-                if before!=fingerprint(ROOT,jobs) or build_busy(ROOT):print("deferred: job records or build phase changed; cleanup stopped");break
-                # Task records change during builds, so re-plan instead of fingerprinting items.json.
+                try:jobs=records.refresh();busy=build_busy(jobs)
+                except (OSError,ValueError) as error:busy="unreadable job record: "+str(error)
+                if busy:print("deferred: "+busy+"; cleanup stopped");break
+                # Job and task records change during builds, so plan again from the current ones before each deletion.
                 fresh=load(ROOT/"coordination/items.json")
                 if path.name.endswith(MERGE_SUFFIXES):
                     # Re-check this folder only (not every merge folder again): still an ended task's, still safe.
                     key=path.name.rsplit(".",1)[0]
                     if path not in [p for p in plan(ROOT,{key:fresh[key]} if key in fresh else {},jobs,mounts,time.time(),grace,True,None,keep)]:continue
                 elif path not in plan(ROOT,fresh,jobs,mounts,time.time(),grace,draft_keep=keep):continue
-                # The fingerprint covers completed and cancelled records only; a failed one may have been retried since.
-                if jobs.get(path.name,{}).get("status")=="failed" and load(ROOT/(path.name+".json")).get("status")!="failed":continue
                 shutil.rmtree(path)
-            total+=size;removed.append({"path":str(path),"bytes":size})
+            total+=size or 0;removed.append({"path":str(path),"bytes":size})
         report={"applied":args.apply,"count":len(removed),"GiB":round(total/1024**3,3),"artifacts":removed,"preserved_job":PIN,
                 **({"kept_merge_folders":kept} if args.merge_folders else {}),
                 "held_for_closeout":[{"job_id":k,"task_id":v} for k,v in closeout_holds(items,jobs,time.time(),grace).items()]}
