@@ -222,6 +222,48 @@ async fn an_equal_projection_is_not_written_again() {
     );
 }
 
+/// #503 step 1: a list kept in a record of its own counts as the session's: the same list is not
+/// written again and an older one is refused. The next change is saved in the session record,
+/// as before, and the record goes, so it can never be read as the current list.
+#[tokio::test]
+async fn a_list_in_its_own_record_moves_back_with_the_next_change() {
+    use webagent_engine::context::projection::{mark, record_key, FIELD, MARK};
+    let (_root, store, _) = fixture().await;
+    let list = json!({"revision":2,"origins":{"c1":{"run_id":"p"}}});
+    let mut session = store.get("session:s").await.unwrap().unwrap();
+    session[MARK] = mark(&list);
+    // Only a save with a newer history revision may set the mark from outside a run save.
+    session["history_revision"] = json!(1);
+    store.put("session:s", &session).await.unwrap();
+    let record = json!({"session_id":"s",FIELD:list,MARK:mark(&list)});
+    store.put(&record_key("s"), &record).await.unwrap();
+    let first = document_counter(&store.pool, "session:s").await.unwrap();
+
+    let mut run = queued_run("p");
+    for unchanged in [list.clone(), json!({"revision":1,"origins":{}})] {
+        run[FIELD] = unchanged;
+        store
+            .save_run(&mut run, "run_status", &json!({}))
+            .await
+            .unwrap();
+        let now = document_counter(&store.pool, "session:s").await.unwrap();
+        assert_eq!(now, first, "no session write");
+        let kept = store.get(&record_key("s")).await.unwrap();
+        assert_eq!(kept.as_ref(), Some(&record));
+    }
+
+    let newer = json!({"revision":2,"origins":{"c1":{"run_id":"p"},"c2":{"run_id":"p"}}});
+    run[FIELD] = newer.clone();
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    let session = store.get("session:s").await.unwrap().unwrap();
+    assert_eq!(session[FIELD], newer);
+    assert!(session.get(MARK).is_none());
+    assert!(store.get(&record_key("s")).await.unwrap().is_none());
+}
+
 /// T5: with the second session check gone, an archived session and a removed participant
 /// are still refused by the save, and an active participating session saves.
 #[tokio::test]

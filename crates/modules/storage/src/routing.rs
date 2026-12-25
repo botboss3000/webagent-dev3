@@ -83,6 +83,7 @@ pub fn plane_for(key: &str) -> Plane {
         // A chat's Auto-plus counts and moves (docs/auto-plus.md), beside its mode.
         || key.starts_with("auto_plus:")
         || key.starts_with("session_checkpoint:")
+        || key.starts_with("session_projection:")
         || key.starts_with("session_stopped:")
         || key.starts_with("session_chat_controls:")
         || key.starts_with("session_naming:")

@@ -1518,13 +1518,19 @@ impl<
                     // counter stays put and kept copies stay current; a newer one is written
                     // and an older one is refused, as before.
                     if let Some(state) = projection {
-                        if state["revision"].as_u64().unwrap_or(0)
-                            >= session["tool_result_projection"]["revision"]
-                                .as_u64()
-                                .unwrap_or(0)
-                            && session["tool_result_projection"] != *state
-                        {
-                            session["tool_result_projection"] = state.clone();
+                        use webagent_context::projection::{record_key, replaces, FIELD, MARK};
+                        if replaces(state, &session) {
+                            session[FIELD] = state.clone();
+                            // #503 step 1: a list kept in a record of its own is read, but still
+                            // saved here; that record would be an old copy, so it goes.
+                            if let Some(fields) = session.as_object_mut() {
+                                if fields.remove(MARK).is_some() {
+                                    sqlx::query("DELETE FROM docs WHERE key=?")
+                                        .bind(record_key(sid))
+                                        .execute(&mut *tx)
+                                        .await?;
+                                }
+                            }
                             changed = true;
                         }
                     }

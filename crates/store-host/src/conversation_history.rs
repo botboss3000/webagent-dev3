@@ -701,12 +701,13 @@ impl ConversationHistoryStoreExt for Store {
             self.write_document(&mut tx, &format!("model_cache:{sid}"), &cache)
                 .await?;
             // The chat's Auto-plus record goes too: no counts from undone work, and the chat
-            // is back on Auto (docs/auto-plus.md).
+            // is back on Auto (docs/auto-plus.md). So does the tool-result list's own record.
             for key in [
                 "keep_alive",
                 "keep_alive_request",
                 "keep_alive_visit",
                 "auto_plus",
+                "session_projection",
             ] {
                 sqlx::query("DELETE FROM docs WHERE key=?")
                     .bind(format!("{key}:{sid}"))
@@ -715,6 +716,7 @@ impl ConversationHistoryStoreExt for Store {
             }
             session["tool_context_state"] = Value::Null;
             session["tool_result_projection"] = Value::Null;
+            session["tool_result_projection_mark"] = Value::Null;
             session["history_revision"] = json!(session["history_revision"]
                 .as_u64()
                 .unwrap_or(0)

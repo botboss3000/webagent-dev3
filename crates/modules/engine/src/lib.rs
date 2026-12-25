@@ -29,6 +29,7 @@ pub mod supervisor;
 pub mod wake;
 pub mod workflow;
 pub mod context {
+    pub use webagent_context::projection;
     pub mod abilities;
     pub mod accounting;
     pub mod assembly;

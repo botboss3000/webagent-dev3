@@ -581,6 +581,37 @@ mod session {
         assert!(ids(&[sent]).is_empty());
     }
 
+    /// #503: an ordinary save of a stale snapshot neither brings an old tool-result list back
+    /// nor loses the mark that names the list's own record; an undo's save drops both.
+    #[tokio::test]
+    async fn saves_keep_where_the_tool_result_list_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(dir.path()).await;
+        let mark = json!({"revision":4,"digest":"d"});
+        put(
+            &pool,
+            "session:s",
+            &json!({"id":"s","status":"active","tool_result_projection_mark":mark}),
+        )
+        .await;
+        let mut tx = pool.begin().await.unwrap();
+        let stale = json!({"id":"s","status":"active","title":"Renamed",
+            "tool_result_projection":{"revision":3}});
+        let merged = prepare_session_document(&TaggedCodec, &mut tx, "session:s", &stale, 50)
+            .await
+            .unwrap();
+        assert_eq!(merged["title"], "Renamed");
+        assert_eq!(merged["tool_result_projection_mark"], mark);
+        assert!(merged.get("tool_result_projection").is_none());
+        let undone = json!({"id":"s","status":"active","history_revision":1,
+            "tool_result_projection":null,"tool_result_projection_mark":null});
+        let merged = prepare_session_document(&TaggedCodec, &mut tx, "session:s", &undone, 50)
+            .await
+            .unwrap();
+        assert!(merged["tool_result_projection"].is_null());
+        assert!(merged["tool_result_projection_mark"].is_null());
+    }
+
     #[test]
     fn an_outside_agents_name_is_short_plain_text() {
         let label = |name: &str| {

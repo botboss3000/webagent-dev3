@@ -1166,12 +1166,8 @@ pub async fn dedup_prepare(
         .unwrap_or("shared_default")
         .to_owned();
     if !run["tool_result_projection"].is_object() {
-        let session = journal.document(&format!("session:{sid}")).await?;
-        run["tool_result_projection"] = session
-            .as_ref()
-            .and_then(|s| s.get("tool_result_projection"))
-            .filter(|v| v.is_object())
-            .cloned()
+        run["tool_result_projection"] = crate::projection::read(journal, &sid)
+            .await?
             .unwrap_or_else(|| json!({}));
     }
     // RUN-SAVE A5: one copy of the projection; the stored one stays in `run` (nothing below

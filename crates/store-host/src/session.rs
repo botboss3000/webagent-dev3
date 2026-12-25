@@ -22,10 +22,12 @@ pub use webagent_chat::session::{
 /// Which sessions a permanent deletion accepts.
 
 /// Per-session documents keyed `{prefix}:{sid}` that go with their session.
-const SESSION_OWNED_PREFIXES: [&str; 17] = [
+const SESSION_OWNED_PREFIXES: [&str; 18] = [
     "session_mode",
     "auto_plus",
     "session_checkpoint",
+    // The chat's tool-result list (`webagent_context::projection`).
+    "session_projection",
     "core_spawn_origin",
     "session_ability_state",
     "session_usage",

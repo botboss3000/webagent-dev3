@@ -696,7 +696,8 @@ mod tests {
         assert!(sections.is_empty() && updates.is_empty());
     }
     /// #641: deleting a chat for good takes its own copy of the Main Notes and its sub-agents'
-    /// copies; the notes, another chat's copy and an archived chat's copy stay.
+    /// copies; the notes, another chat's copy and an archived chat's copy stay. The same for
+    /// the chat's tool-result list, kept in a record of its own (#503).
     #[tokio::test]
     async fn a_permanent_deletion_takes_only_the_chats_own_notes_copies() {
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -736,6 +737,10 @@ mod tests {
                 .unwrap()
                 .contains("Review the blocker"));
             copies.push(copy);
+            store
+                .put(&format!("session_projection:{sid}"), &json!({"of":sid}))
+                .await
+                .unwrap();
         }
         let notes = store.main_chat_state().await.unwrap();
         let revision = |sid: String| {
@@ -766,6 +771,11 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(copy.as_ref(), Some(&copies[0]), "{request}");
+            let list = store
+                .get(&format!("session_projection:{parent}"))
+                .await
+                .unwrap();
+            assert!(list.is_some(), "{request}");
         }
         let at = revision(parent.clone()).await;
         assert!(crate::delete_session_api(
@@ -778,12 +788,16 @@ mod tests {
         for sid in [parent.as_str(), child.as_str()] {
             let marker = store.get(&format!("session:{sid}")).await.unwrap().unwrap();
             assert_eq!(marker["status"], "deleted", "{sid}");
-            assert!(store
-                .get(&format!("session_main_notes:{sid}"))
-                .await
-                .unwrap()
-                .is_none());
+            for own in ["session_main_notes", "session_projection"] {
+                let left = store.get(&format!("{own}:{sid}")).await.unwrap();
+                assert!(left.is_none(), "{own}:{sid}");
+            }
         }
+        let list = store
+            .get(&format!("session_projection:{other}"))
+            .await
+            .unwrap();
+        assert_eq!(list, Some(json!({"of":other})));
         let kept = store
             .get(&format!("session_main_notes:{other}"))
             .await

@@ -394,6 +394,7 @@ fn namespaces_route_to_their_authority_and_views_are_agent_bound() {
         ("attachment_quota", Plane::User),
         ("core_vault:x", Plane::User),
         ("followup_queue:s1", Plane::User),
+        ("session_projection:s1", Plane::User),
         ("model_selection:catalog:v1", Plane::Models),
         ("storage:split_migrated", Plane::Application),
         ("agent_directory", Plane::Application),

@@ -412,6 +412,13 @@ returns stored original output; it never moves primaries or rewrites placeholder
 Ordinary preview/envelope limits remain separate; no provider cache-hit, billed
 cost or latency improvement is claimed by these correctness tests.
 
+The list of outputs and assignments behind this is kept between runs in the chat's session
+record (`tool_result_projection`), or in a record of its own, `session_projection:{sid}`, that
+the session record names by revision and digest. Both are read; run saves write the session
+record. Undo removes the list, a fork starts without one, and permanent deletion removes both.
+In progress (issue #503): saving it in the record of its own. From then on, the release that
+first reads that record is the oldest one to go back to: an undo by older code would leave it.
+
 ### Controls and required live prompt
 
 Identity's **Suppress identical tool results** defaults enabled. Each tool's

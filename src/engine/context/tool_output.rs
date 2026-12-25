@@ -254,6 +254,60 @@ mod dedup_tests {
         }
     }
 
+    /// #503: a new run takes the chat's list from the record of its own exactly as it does from
+    /// the session record, and one the session's mark does not name is not used.
+    #[tokio::test]
+    async fn a_new_run_reads_the_list_from_its_own_record() {
+        use webagent_engine::context::projection::{mark, record_key, FIELD, MARK};
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let rid = crate::runtime_tests::queued(&app, &sid).await;
+        let mut run = app.run(&rid).await.unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        dedup_prepare(&app, &mut run, 8192, &cancel).await.unwrap();
+        let body = json!({"status":"success","content":"public fixture ".repeat(1200)});
+        journal(&app, &mut run, "first", "a.rs", &body).await;
+        journal(&app, &mut run, "second", "a.rs", &body).await;
+        let expected = dedup_prepare(&app, &mut run, 8192, &cancel).await.unwrap();
+        let key = format!("session:{sid}");
+        let mut session = app.store.get(&key).await.unwrap().unwrap();
+        let list = session.as_object_mut().unwrap().remove(FIELD).unwrap();
+        assert!(list["origins"]["second"].is_object());
+        session[MARK] = mark(&list);
+        // Written directly: an ordinary save never moves the list.
+        sqlx::query("UPDATE docs SET value=? WHERE key=?")
+            .bind(app.store.encode_user_record(&session).unwrap())
+            .bind(&key)
+            .execute(&app.store.pool)
+            .await
+            .unwrap();
+        let mut record = json!({"session_id":sid,FIELD:list,MARK:mark(&list)});
+        app.store.put(&record_key(&sid), &record).await.unwrap();
+        let next = |run: &Value| {
+            let mut next = run.clone();
+            next.as_object_mut().unwrap().remove(FIELD);
+            next
+        };
+        let mut reader = next(&run);
+        let (seen, changed) = app
+            .engine()
+            .dedup_compute_bounded(&mut reader, 8192, 1_000_000, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(seen, expected);
+        assert_eq!(reader[FIELD], list);
+        assert!(!changed);
+
+        record[MARK]["digest"] = json!("another list");
+        app.store.put(&record_key(&sid), &record).await.unwrap();
+        let mut reader = next(&run);
+        app.engine()
+            .dedup_compute_bounded(&mut reader, 8192, 1_000_000, &cancel)
+            .await
+            .unwrap();
+        assert_ne!(reader[FIELD]["revision"], list["revision"]);
+    }
+
     #[tokio::test]
     async fn duplicate_projection_preserves_journal_prefix_restart_and_compaction_primary() {
         let (_root, app) = crate::runtime_tests::fixture().await;

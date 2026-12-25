@@ -297,11 +297,26 @@ pub async fn prepare_session_document<C: RecordCodec>(
                 "checkpoint_input",
                 "checkpoint_through",
                 "tool_context_state",
-                "tool_result_projection",
             ] {
                 if let Some(value) = previous.get(field) {
                     object.insert(field.into(), value.clone());
                 }
+            }
+        }
+        // The tool-result list and the mark naming its own record change only in a run save and
+        // an undo, which moves the history revision: any other save keeps the stored ones, so a
+        // stale snapshot can neither bring an old list back nor lose the mark (#503).
+        if object
+            .get("history_revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            <= previous["history_revision"].as_u64().unwrap_or(0)
+        {
+            for field in ["tool_result_projection", "tool_result_projection_mark"] {
+                match previous.get(field) {
+                    Some(value) => object.insert(field.into(), value.clone()),
+                    None => object.remove(field),
+                };
             }
         }
         // Once the history moved to `session_checkpoint:{sid}`, a snapshot without

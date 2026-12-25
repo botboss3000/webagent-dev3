@@ -356,6 +356,56 @@ mod tests {
         assert_eq!(session["checkpoint_through"], 0);
         assert_eq!(store.context("s").await.unwrap().len(), 2);
     }
+    /// #503: an undo removes the tool-result list's own record with the mark that names it, a
+    /// snapshot from before the undo brings neither back, and a fork starts without a list.
+    #[tokio::test]
+    async fn undo_and_fork_leave_the_tool_result_list_behind() {
+        use webagent_engine::context::projection::{has_record, mark, record_key, FIELD, MARK};
+        let (_root, store) = fixture().await;
+        let list = json!({"revision":7,"origins":{"undone":{"run_id":"r2"}}});
+        let mut session = store.get("session:s").await.unwrap().unwrap();
+        session[MARK] = mark(&list);
+        session["history_revision"] = json!(1);
+        store.put("session:s", &session).await.unwrap();
+        let record = json!({"session_id":"s",FIELD:list,MARK:mark(&list)});
+        store.put(&record_key("s"), &record).await.unwrap();
+        let before = store.get("session:s").await.unwrap().unwrap();
+        assert!(has_record(&before));
+
+        let selected = request(&store, "assistant:r2", "fork-list").await;
+        let child = json!({"id":"child","title":"Fork","agent_id":"shared_default","checkpoint_input":[],"checkpoint_through":0});
+        saved(
+            store
+                .conversation_history(
+                    "s",
+                    &selected,
+                    Some((child, json!({"execution_mode":"ask","revision":0}), 100)),
+                )
+                .await
+                .unwrap(),
+        );
+        let child = store.get("session:child").await.unwrap().unwrap();
+        assert!(!has_record(&child) && !child[FIELD].is_object());
+        assert!(store.get(&record_key("child")).await.unwrap().is_none());
+        assert_eq!(store.get(&record_key("s")).await.unwrap(), Some(record));
+
+        let selected = request(&store, "user:r2", "undo-list").await;
+        saved(
+            store
+                .conversation_history("s", &selected, None)
+                .await
+                .unwrap(),
+        );
+        for stale in [false, true] {
+            if stale {
+                store.put("session:s", &before).await.unwrap();
+            }
+            let session = store.get("session:s").await.unwrap().unwrap();
+            assert_eq!(session["history_revision"], 2);
+            assert!(!has_record(&session) && !session[FIELD].is_object());
+            assert!(store.get(&record_key("s")).await.unwrap().is_none());
+        }
+    }
     /// Give session `s` a summary through r1, a mode, a model choice, a cache record, a
     /// keep-alive copy and two task list revisions (r1's and r2's), for the lineage tests.
     async fn lineage(store: &Store) -> i64 {

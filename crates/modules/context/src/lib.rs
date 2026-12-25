@@ -7,6 +7,7 @@ pub mod compaction;
 pub mod input;
 pub mod ledger;
 pub mod ports;
+pub mod projection;
 pub mod retention;
 pub use webagent_configuration::digest;
 pub(crate) fn send_future<F: std::future::Future + Send>(
