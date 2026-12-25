@@ -243,6 +243,24 @@ pub fn limit_sentence(limit: i64, now: i64) -> String {
     )
 }
 
+/// The refusal when an agent's guests together reached today's visitor limit.
+pub fn visitors_limit_sentence(now: i64) -> String {
+    let hours = ((86_400 - now.rem_euclid(86_400)) + 3_599) / 3_600;
+    format!(
+        "Visitors of this agent have sent as many issue reports as they may today; you can send one after 00:00 UTC (in {hours} hours)."
+    )
+}
+
+/// The card's line on what is sent and under what name: an account's name, or for a guest
+/// (`guest`) no name at all, only a visitor number.
+pub fn sent_as_sentence(guest: bool) -> &'static str {
+    if guest {
+        "Sent as a visitor, with no name or email, only a visitor number, with a link to this chat, and kept. You can\u{2019}t take it back."
+    } else {
+        "Sent under your account name, with a link to this chat, and kept. You can\u{2019}t take it back."
+    }
+}
+
 /// The start of `now`'s UTC day.
 pub fn day_start(now: i64) -> i64 {
     now - now.rem_euclid(86_400)

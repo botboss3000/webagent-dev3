@@ -582,7 +582,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     const showMore=()=>{more.hidden=box.scrollTop+box.clientHeight>=box.scrollHeight-2;};
     box.addEventListener('scroll',showMore,{passive:true});
     if(typeof ResizeObserver==='function')new ResizeObserver(showMore).observe(box);
-    body.append(head,box,more,say('Sent under your account name, with a link to this chat, and kept. You can\u2019t take it back.'));
+    body.append(head,box,more,say(detail.sent_as||'Sent under your account name, with a link to this chat, and kept. You can\u2019t take it back.'));
     if(detail.access)body.append(say(detail.access));
     const status=say('');status.setAttribute('role','status');status.setAttribute('aria-live','polite');body.append(status);
     let node=null;

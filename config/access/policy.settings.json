@@ -544,6 +544,52 @@
       "notes": "Counted from the run's first step after it starts or is continued (docs/recovery-policy.md, run limits)."
     },
     {
+      "id": "access.request_limits.guest_issue_reports_per_day",
+      "description": "Most issue reports one visitor (guest) may send per UTC day, from the consent card or Report an issue.",
+      "type": "integer",
+      "pointer": "/request_limits/guest_issue_reports_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "3 issue reports a day per visitor",
+        "stop visitors from flooding the issue tracker"
+      ],
+      "areas": [
+        "guests",
+        "limits",
+        "security"
+      ],
+      "unit": "reports",
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator",
+      "notes": "Never above the 20 a signed-in person may send (docs/issue-reporting.md)."
+    },
+    {
+      "id": "access.request_limits.guest_issue_reports_per_agent_per_day",
+      "description": "Most issue reports all visitors (guests) of one agent may send together per UTC day.",
+      "type": "integer",
+      "pointer": "/request_limits/guest_issue_reports_per_agent_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "30 visitor issue reports a day per agent",
+        "limit throwaway guests filing issues"
+      ],
+      "areas": [
+        "guests",
+        "limits",
+        "security"
+      ],
+      "unit": "reports",
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator",
+      "notes": "Counts every guest of the agent, so new guests can't get around the per-visitor limit."
+    },
+    {
       "id": "access.request_limits.guests_per_address_per_day",
       "description": "Most new guests one client address group may create per day, over all agents and the app.",
       "type": "integer",

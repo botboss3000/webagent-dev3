@@ -371,10 +371,7 @@ fn lower_levels_follow_an_upper_level_off_and_back_on() {
         .tool_permissions
         .insert("python".into(), Permission::Ask);
     let kept = next.follow_upper(&levels, "operator");
-    assert_eq!(
-        kept,
-        vec![("member".to_string(), "python".to_string())]
-    );
+    assert_eq!(kept, vec![("member".to_string(), "python".to_string())]);
     levels = next;
     assert_eq!(own(&levels, "member", "python"), Some(Permission::Off));
     assert_eq!(own(&levels, "visitor", "python"), Some(Permission::Off));
@@ -399,7 +396,10 @@ fn lower_levels_follow_an_upper_level_off_and_back_on() {
         .insert("notes".into(), Exposure::OnRequest);
     let kept = next.follow_upper(&off, "member");
     assert_eq!(kept, vec![("visitor".to_string(), "notes".to_string())]);
-    assert_eq!(next.levels["visitor"].skill_exposure["notes"], Exposure::Off);
+    assert_eq!(
+        next.levels["visitor"].skill_exposure["notes"],
+        Exposure::Off
+    );
     // Raising a lower level above the one over it is still refused.
     let mut raised = next.clone();
     raised
@@ -751,5 +751,57 @@ fn ability_override_saves_carry_lower_levels_down_but_never_back_on() {
             .unwrap()
             .ability_availability("fixture_operator"),
         Exposure::Off
+    );
+}
+
+#[test]
+/// Issue Reporting follows the saved level choice alone (docs/issue-reporting.md): off at every
+/// level until saved, on for exactly the levels saved on, and an upper level saved off holds the
+/// levels below it off.
+fn issue_reporting_follows_each_saved_level() {
+    let on = |levels: &CapabilityLevels, id: &str| {
+        levels
+            .effective(id)
+            .unwrap()
+            .ability_enabled("issue_reporting")
+    };
+    let mut levels = CapabilityLevels::default();
+    for id in ["operator", "member", "visitor"] {
+        assert!(!on(&levels, id), "{id} starts off");
+    }
+    for id in ["operator", "member", "visitor"] {
+        levels
+            .levels
+            .get_mut(id)
+            .unwrap()
+            .ability_exposure
+            .insert("issue_reporting".into(), Exposure::Loaded);
+    }
+    for id in ["operator", "member", "visitor"] {
+        assert!(on(&levels, id), "{id} saved on");
+    }
+    levels
+        .levels
+        .get_mut("visitor")
+        .unwrap()
+        .ability_exposure
+        .insert("issue_reporting".into(), Exposure::Off);
+    assert!(on(&levels, "member") && !on(&levels, "visitor"));
+    levels
+        .levels
+        .get_mut("member")
+        .unwrap()
+        .ability_exposure
+        .insert("issue_reporting".into(), Exposure::Off);
+    levels
+        .levels
+        .get_mut("visitor")
+        .unwrap()
+        .ability_exposure
+        .insert("issue_reporting".into(), Exposure::Loaded);
+    assert!(on(&levels, "operator"));
+    assert!(
+        !on(&levels, "member") && !on(&levels, "visitor"),
+        "member off holds visitor off"
     );
 }

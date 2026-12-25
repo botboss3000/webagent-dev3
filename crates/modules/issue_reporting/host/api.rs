@@ -105,21 +105,68 @@ pub(crate) fn router() -> Router<App> {
         .route("/{id}", get(entry))
 }
 
-/// Whether `actor` may answer report cards in chat `sid`: their live access in it reads, and they
-/// are not a guest.
-async fn answer_allowed(app: &App, actor: &str, sid: &str) -> bool {
-    let Ok(Some(session)) = app.store.get(&format!("session:{sid}")).await else {
-        return false;
-    };
-    let agent = session["agent_id"].as_str().unwrap_or("shared_default");
-    crate::shared_chat::live_access(&app.store, actor, sid, agent)
+/// Who answers report cards or presses Report an issue in a chat: its agent and whether the
+/// person is a guest (a visitor, signed in with no account of their own).
+struct Reporter {
+    agent: String,
+    guest: bool,
+    /// Whether the person's capability level has Issue Reporting now (the saved level, read
+    /// live with their access).
+    filing_on: bool,
+}
+
+/// `actor`'s standing in chat `sid`, or `None` when their live access in it doesn't read (no
+/// such chat, or no access). The tool's dispatch and the button's control check the level where
+/// a report starts; a guest's Send checks it again (`filing_on`), so a level turned off after a
+/// card was queued files nothing.
+async fn reporter(app: &App, actor: &str, sid: &str) -> Option<Reporter> {
+    let session = app.store.get(&format!("session:{sid}")).await.ok()??;
+    let agent = session["agent_id"]
+        .as_str()
+        .unwrap_or("shared_default")
+        .to_owned();
+    let access = crate::shared_chat::live_access(&app.store, actor, sid, &agent)
         .await
-        .is_ok_and(|access| access.principal.role != webagent_access::Role::Guest)
+        .ok()?;
+    Some(Reporter {
+        guest: access.principal.role == webagent_access::Role::Guest,
+        filing_on: access.capability_level.ability_enabled("issue_reporting"),
+        agent,
+    })
+}
+
+/// Refuses one more report from a guest past their own daily limit or the daily limit all
+/// guests of the agent share (`request_limits` in the access policy, docs/issue-reporting.md).
+async fn within_visitor_limits(
+    app: &App,
+    tracker: &issues::Issues,
+    actor: &str,
+    agent: &str,
+    now: i64,
+) -> Result<(), ApiError> {
+    use issues::consent;
+    let limits = crate::request_limits::limits(app);
+    let today = consent::day_start(now);
+    let own = i64::from(limits.guest_issue_reports_per_day).min(consent::DAILY_WRITES);
+    if tracker.writes_since(actor, today).await? >= own {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            consent::limit_sentence(own, now),
+        ));
+    }
+    let shared = i64::from(limits.guest_issue_reports_per_agent_per_day);
+    if tracker.visitor_filings_since(agent, today).await? >= shared {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            consent::visitors_limit_sentence(now),
+        ));
+    }
+    Ok(())
 }
 
 /// Files one run as a bug from the chat's "Report an issue" button (docs/issue-reporting.md): its
 /// ids, status and public error text, never message text. The same error adds to its entry.
-/// Answers `{entry, created}`; a second press on the same run answers `already_sent`. With `note`
+/// Answers `{created}` (and `entry` for an administrator); a second press on the same run answers `already_sent`. With `note`
 /// it adds those words to the report this person already filed for the run, and answers `{noted}`.
 pub(crate) async fn report_run(
     app: &App,
@@ -130,12 +177,13 @@ pub(crate) async fn report_run(
 ) -> Result<Value, ApiError> {
     use issues::consent;
     let actor = crate::shared_chat::actor(app).to_owned();
-    if !answer_allowed(app, &actor, sid).await {
+    // The route already checked the person's level holds Report an issue (a guest included).
+    let Some(reporter) = reporter(app, &actor, sid).await else {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
-            "Guests can't report issues.".into(),
+            "You can't report issues in this chat.".into(),
         ));
-    }
+    };
     let run = app
         .run_fields(rid)
         .await
@@ -144,14 +192,17 @@ pub(crate) async fn report_run(
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
     let now = webagent_host_core::now() as i64;
     let tracker = webagent_issue_reporting::Issues::open(&app.store.root).await?;
-    let limit = if crate::phase3_api::administrator(app, identity)
+    let administrator = crate::phase3_api::administrator(app, identity)
         .await
-        .is_ok()
-    {
+        .is_ok();
+    let limit = if administrator {
         consent::DAILY_WRITES_ADMINISTRATOR
     } else {
         consent::DAILY_WRITES
     };
+    if reporter.guest {
+        within_visitor_limits(app, &tracker, &actor, &reporter.agent, now).await?;
+    }
     if tracker
         .writes_since(&actor, consent::day_start(now))
         .await?
@@ -215,20 +266,20 @@ pub(crate) async fn report_run(
         error_signature: Some(error.map_or_else(|| format!("reported run {rid}"), Into::into)),
         ..Default::default()
     };
-    let filed = tracker
-        .submit_sent(
-            &args,
-            sid,
-            &actor,
-            &serde_json::json!({"run_id": rid, "consent_item": item, "written_at": now}),
-        )
-        .await?;
-    // Other entries the tracker matched are for administrators.
+    let mut meta = serde_json::json!({"run_id": rid, "consent_item": item, "written_at": now});
+    if reporter.guest {
+        meta["visitor_agent"] = serde_json::json!(reporter.agent);
+    }
+    let filed = tracker.submit_sent(&args, sid, &actor, &meta).await?;
+    // Other entries the tracker matched are for administrators: a report that joined an
+    // existing entry would otherwise tell anyone else that entry's number.
     let filed = filed.unwrap_or(Value::Null);
-    Ok(
-        serde_json::json!({"entry": filed["entry"], "created": filed["created"] == true,
-        "already_sent": filed["already_sent"] == true}),
-    )
+    let mut answer = serde_json::json!({"created": filed["created"] == true,
+        "already_sent": filed["already_sent"] == true});
+    if administrator {
+        answer["entry"] = filed["entry"].clone();
+    }
+    Ok(answer)
 }
 
 /// The answer on a "Send this issue report?" card (docs/issue-reporting.md), for a chat whose
@@ -246,15 +297,15 @@ pub(crate) async fn consent_answer(
 ) -> Result<Value, ApiError> {
     use issues::consent;
     let actor = crate::shared_chat::actor(app).to_owned();
-    // Guests never get a card (issue_write refuses them), and this route is open to the chat
-    // widget, so a guest is refused before anything is read or written, for every answer; a role
-    // that can't be read is refused too. The lookup is issue_write's: live access in this chat.
-    if !answer_allowed(app, &actor, sid).await {
+    // This route is open to the chat widget: a caller whose live access in this chat can't be
+    // read is refused before anything is read or written. A guest answers their own cards like
+    // anyone else; their Send also meets the visitor limits below.
+    let Some(reporter) = reporter(app, &actor, sid).await else {
         return Err(ApiError(
             axum::http::StatusCode::FORBIDDEN,
-            "Guests can't answer issue reports.".into(),
+            "You can't answer issue reports in this chat.".into(),
         ));
-    }
+    };
     let key = consent::key(sid);
     let now = webagent_host_core::now() as i64;
     let tracker = webagent_issue_reporting::Issues::open(&app.store.root).await?;
@@ -322,6 +373,16 @@ pub(crate) async fn consent_answer(
             } else {
                 consent::DAILY_WRITES
             };
+            if reporter.guest {
+                if !reporter.filing_on {
+                    return Err(ApiError(
+                        axum::http::StatusCode::FORBIDDEN,
+                        "Issue reports are off for visitors of this agent; nothing was sent."
+                            .into(),
+                    ));
+                }
+                within_visitor_limits(app, &tracker, &actor, &reporter.agent, now).await?;
+            }
             if tracker
                 .writes_since(&actor, consent::day_start(now))
                 .await?
@@ -351,8 +412,11 @@ pub(crate) async fn consent_answer(
             let mut args: webagent_issue_reporting::WriteArgs =
                 serde_json::from_value(item["fields"].clone()).map_err(anyhow::Error::from)?;
             issues::strip_invisible(&mut args); // already stripped when queued; kept for any older item
-            let meta = serde_json::json!({"written_at": item["at"], "run_id": item["run_id"],
+            let mut meta = serde_json::json!({"written_at": item["at"], "run_id": item["run_id"],
                 "consent_item": item["id"]});
+            if reporter.guest {
+                meta["visitor_agent"] = serde_json::json!(reporter.agent);
+            }
             let chat = item["session_id"].as_str().unwrap_or(sid).to_owned();
             match tracker.submit_sent(&args, &chat, &actor, &meta).await {
                 Ok(_) => {
@@ -384,6 +448,8 @@ mod tests {
     use serde_json::{json, Value};
     use tower::ServiceExt;
     use webagent_access_host_storage::AccessRepositoryStore;
+    use webagent_access_host_storage::AccountsInit;
+    use webagent_access_host_storage::CapabilityStore;
     use webagent_accounts_host::AccountsStore;
     use webagent_chat_host_storage::SharedChatStore;
     use webagent_issue_reporting::{consent, Issues, WriteArgs};
@@ -469,42 +535,172 @@ mod tests {
         table["entries"].as_array().cloned().unwrap_or_default()
     }
 
-    #[tokio::test]
-    async fn a_guest_is_refused_every_answer_before_anything_changes() {
-        let (_root, app) = crate::runtime_tests::fixture().await;
+    /// A guest's own chat with the main agent, with `cards` reports waiting for them.
+    async fn guest_chat(app: &crate::App, sid: &str, cards: &[&str]) -> (String, crate::App) {
         let guest = app.store.create_guest_account().await.unwrap()["user_id"]
             .as_str()
             .unwrap()
             .to_owned();
+        // Admitted as the widget's guest route does it: open registration and a caller membership.
+        app.store.set_registration_policy("open").unwrap();
+        app.store
+            .set_agent_membership(
+                &guest,
+                "shared_default",
+                crate::access::Relationship::Caller,
+                0,
+            )
+            .await
+            .unwrap();
         let own = app.store.for_user(&guest).await.unwrap();
-        let sid = "consent-guest";
         own.put(
             &format!("session:{sid}"),
             &json!({"id":sid,"agent_id":"shared_default","title":"Guest"}),
         )
         .await
         .unwrap();
-        // Even a card waiting for the guest (issue_write never queues one) can't be answered.
+        visitors_may_report(app, true).await;
         let mut scoped = app.clone();
-        scoped.store = own.clone();
-        queue(&scoped, sid, "g1", &guest).await;
-        let before = own.get(&consent::key(sid)).await.unwrap();
-        // Straight to the handler as the guest, so the refusal is this handler's own and not an
-        // earlier sign-in or chat check.
-        for answer in ["send", "dont_send", "quiet"] {
-            let refused = super::consent_answer(
-                &scoped,
-                &json!({"_user_id": guest}),
-                sid,
-                "g1",
-                &json!({"answer": answer}),
-            )
-            .await
-            .expect_err(answer);
-            assert_eq!(refused.0, StatusCode::FORBIDDEN, "{answer}");
+        scoped.store = own;
+        for card in cards {
+            queue(&scoped, sid, card, &guest).await;
         }
-        assert_eq!(own.get(&consent::key(sid)).await.unwrap(), before);
+        (guest, scoped)
+    }
+
+    /// Saves Issue Reporting on (or off) for the main agent's Member and Visitor levels, as the
+    /// Abilities page does.
+    async fn visitors_may_report(app: &crate::App, on: bool) {
+        let exposure = if on {
+            crate::access::capabilities::Exposure::Loaded
+        } else {
+            crate::access::capabilities::Exposure::Off
+        };
+        for id in ["member", "visitor"] {
+            let levels = app.store.capability_levels("shared_default").await.unwrap();
+            let mut level = levels.levels[id].clone();
+            level
+                .ability_exposure
+                .insert("issue_reporting".into(), exposure);
+            app.store
+                .save_capability_level("shared_default", level, levels.revision)
+                .await
+                .unwrap();
+        }
+    }
+
+    /// The level is checked again at a guest's Send: turned off after the card was queued, the
+    /// report is not filed and the card keeps waiting; turned back on, it is sent.
+    #[tokio::test]
+    async fn a_guests_send_follows_the_level_saved_now() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = "consent-guest-off";
+        let (guest, scoped) = guest_chat(&app, sid, &["g1"]).await;
+        visitors_may_report(&app, false).await;
+        let refused = answer(&scoped, &guest, sid, "g1", "send")
+            .await
+            .expect_err("off");
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
         assert!(entries(&app).await.is_empty());
+        visitors_may_report(&app, true).await;
+        assert_eq!(
+            answer(&scoped, &guest, sid, "g1", "send").await.unwrap()["sent"],
+            true
+        );
+        assert_eq!(entries(&app).await.len(), 1);
+    }
+
+    async fn answer(
+        app: &crate::App,
+        user: &str,
+        sid: &str,
+        id: &str,
+        answer: &str,
+    ) -> Result<Value, crate::ApiError> {
+        super::consent_answer(
+            app,
+            &json!({"_user_id": user}),
+            sid,
+            id,
+            &json!({"answer": answer}),
+        )
+        .await
+    }
+
+    /// A guest answers their own cards: Don't send files nothing, Send files under the guest's
+    /// id with the agent as `visitor_agent`, and the fourth Send of the day meets the visitor
+    /// limit (`request_limits.guest_issue_reports_per_day`, 3) with the card still waiting.
+    #[tokio::test]
+    async fn a_guest_sends_their_own_reports_up_to_the_visitor_limit() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = "consent-guest";
+        let (guest, scoped) = guest_chat(&app, sid, &["g0", "g1", "g2", "g3", "g4"]).await;
+        assert_eq!(
+            answer(&scoped, &guest, sid, "g0", "dont_send")
+                .await
+                .unwrap()["sent"],
+            false
+        );
+        assert!(entries(&app).await.is_empty());
+        for id in ["g1", "g2", "g3"] {
+            assert_eq!(
+                answer(&scoped, &guest, sid, id, "send").await.unwrap()["sent"],
+                true
+            );
+        }
+        let refused = answer(&scoped, &guest, sid, "g4", "send")
+            .await
+            .expect_err("over");
+        assert_eq!(refused.0, StatusCode::TOO_MANY_REQUESTS);
+        let waiting = scoped.store.get(&consent::key(sid)).await.unwrap();
+        assert_eq!(
+            consent::for_requester(waiting.as_ref(), &guest, webagent_host_core::now() as i64)
+                .len(),
+            1
+        );
+        let tracker = Issues::open(&app.store.root).await.unwrap();
+        assert_eq!(
+            tracker
+                .visitor_filings_since("shared_default", 0)
+                .await
+                .unwrap(),
+            3
+        );
+        assert_eq!(tracker.writes_since(&guest, 0).await.unwrap(), 3);
+    }
+
+    /// All guests of one agent share a daily limit
+    /// (`request_limits.guest_issue_reports_per_agent_per_day`, 30): past it a new guest's Send
+    /// is refused and files nothing.
+    #[tokio::test]
+    async fn an_agents_guests_share_one_daily_limit() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let tracker = Issues::open(&app.store.root).await.unwrap();
+        for n in 0..30 {
+            let args: WriteArgs = serde_json::from_value(json!({"action":"submit","kind":"bug",
+                "feature":"Chat","title":format!("Earlier visitor {n}"),"symptom":"x","evidence":"y"}))
+            .unwrap();
+            let meta =
+                json!({"consent_item": format!("{n:032}"), "visitor_agent": "shared_default"});
+            tracker
+                .submit_sent(&args, "", &format!("old-guest-{n}"), &meta)
+                .await
+                .unwrap();
+        }
+        let sid = "consent-guest-late";
+        let (guest, scoped) = guest_chat(&app, sid, &["late"]).await;
+        let refused = answer(&scoped, &guest, sid, "late", "send")
+            .await
+            .expect_err("full");
+        assert_eq!(refused.0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(tracker.writes_since(&guest, 0).await.unwrap(), 0);
+    }
+
+    /// The card says plainly that a guest's report carries no name.
+    #[test]
+    fn the_card_says_under_what_name_a_report_is_sent() {
+        assert!(consent::sent_as_sentence(true).contains("no name or email"));
+        assert!(consent::sent_as_sentence(false).starts_with("Sent under your account name"));
     }
 
     /// The answer route and the snapshot's `issue_reports`, through HTTP: the person asked sees

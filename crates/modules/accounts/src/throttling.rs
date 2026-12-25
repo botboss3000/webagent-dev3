@@ -223,6 +223,11 @@ pub struct RequestLimits {
     /// The owner's guest archive space, in percent of their storage limit: past it an expired
     /// guest chat is deleted without a copy (`crate::guest_archive::space`).
     pub guest_archive_percent: u32,
+    /// Issue reports one guest (a visitor) may send per UTC day (docs/issue-reporting.md).
+    pub guest_issue_reports_per_day: u32,
+    /// Issue reports all guests of one agent may send together per UTC day, so throwaway
+    /// guests can't flood the shared tracker.
+    pub guest_issue_reports_per_agent_per_day: u32,
 }
 impl Default for RequestLimits {
     fn default() -> Self {
@@ -241,6 +246,8 @@ impl Default for RequestLimits {
             guest_expiry_dry_run: false,
             guest_archive_days: 365,
             guest_archive_percent: 10,
+            guest_issue_reports_per_day: 3,
+            guest_issue_reports_per_agent_per_day: 30,
         }
     }
 }
@@ -294,6 +301,14 @@ impl RequestLimits {
             (
                 "default_guest_retention_days",
                 limits.default_guest_retention_days,
+            ),
+            (
+                "guest_issue_reports_per_day",
+                limits.guest_issue_reports_per_day,
+            ),
+            (
+                "guest_issue_reports_per_agent_per_day",
+                limits.guest_issue_reports_per_agent_per_day,
             ),
         ] {
             if !(1..=100_000).contains(&value) {

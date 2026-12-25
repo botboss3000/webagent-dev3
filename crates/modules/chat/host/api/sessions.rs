@@ -802,8 +802,19 @@ pub(crate) async fn snapshot_query(
         let privacy = _session["conversation_privacy"]
             .as_str()
             .unwrap_or("private");
+        // A guest's report carries no name: the card says so (a role that can't be read says
+        // the account line, as before).
+        let guest = crate::shared_chat::live_access(
+            &app.store,
+            crate::shared_chat::actor(&app),
+            &id,
+            agent_id,
+        )
+        .await
+        .is_ok_and(|access| access.principal.role == webagent_access::Role::Guest);
         body["issue_reports"] = json!({"items": [first], "count": waiting.len(),
-            "access": webagent_issue_reporting::consent::access_sentence(privacy, owner)});
+            "access": webagent_issue_reporting::consent::access_sentence(privacy, owner),
+            "sent_as": webagent_issue_reporting::consent::sent_as_sentence(guest)});
     }
     // Only a tail reader is told where the history starts; every other answer is unchanged.
     if tail {

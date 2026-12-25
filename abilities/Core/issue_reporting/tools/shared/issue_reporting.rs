@@ -45,14 +45,12 @@ async fn root_chat(host: &dyn NativeHost, sid: &str) -> String {
 }
 
 /// The denial for a caller who may not use tool `name` at all, or `None`: only an administrator
-/// reads or manages the tracker, and a guest can't write to it either.
-fn denied(name: &str, administrator: bool, guest: bool) -> Option<Value> {
-    if let Some(reason) = issues::check_administrator(administrator || name == issues::TOOL_WRITE) {
-        return Some(json!({"status":"denied","no_effect":true,"output":reason}));
-    }
-    (name == issues::TOOL_WRITE && guest).then(
-        || json!({"status":"denied","no_effect":true,"output":"Guests can't send issue reports."}),
-    )
+/// reads or manages the tracker. Anyone the agent's level gives Issue Reporting may write, a
+/// guest included (dispatch checks that level live at each call); outside an administrator's
+/// own turn a write is only a new report waiting for the person's Send.
+fn denied(name: &str, administrator: bool) -> Option<Value> {
+    issues::check_administrator(administrator || name == issues::TOOL_WRITE)
+        .map(|reason| json!({"status":"denied","no_effect":true,"output":reason}))
 }
 
 /// Why a write outside an administrator's own turn is refused, or `None` for a new report,
@@ -146,11 +144,7 @@ async fn execute_body(
     // administrator's own turn files and sees the answer; anyone else's report waits for Send.
     let principal = host.session_access(call.sid, &agent).await?.principal;
     let administrator = principal.administrator();
-    if let Some(denied) = denied(
-        name,
-        administrator,
-        principal.role == webagent_access::Role::Guest,
-    ) {
+    if let Some(denied) = denied(name, administrator) {
         return Ok(denied);
     }
     // An administrator's own turn files at once; anyone else's report waits for their Send,
@@ -336,21 +330,17 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_may_not_write_and_only_an_administrator_reads_or_manages() {
+    fn anyone_may_write_and_only_an_administrator_reads_or_manages() {
         use super::issues::{TOOL_MANAGE, TOOL_READ, TOOL_WRITE};
-        let guest = super::denied(TOOL_WRITE, false, true).expect("a guest is denied");
-        assert_eq!(guest["status"], "denied");
-        assert_eq!(guest["output"], "Guests can't send issue reports.");
         assert!(
-            super::denied(TOOL_WRITE, false, false).is_none(),
-            "a member may write"
+            super::denied(TOOL_WRITE, false).is_none(),
+            "a member or a guest may write"
         );
         for tool in [TOOL_READ, TOOL_MANAGE] {
-            assert_eq!(
-                super::denied(tool, false, false).unwrap()["status"],
-                "denied"
-            );
-            assert!(super::denied(tool, true, false).is_none());
+            let refused = super::denied(tool, false).expect("not an administrator");
+            assert_eq!(refused["status"], "denied");
+            assert_eq!(refused["no_effect"], true);
+            assert!(super::denied(tool, true).is_none());
         }
     }
 

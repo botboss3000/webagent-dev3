@@ -1,7 +1,7 @@
 ---
 status: living
 covers: crates/modules/issue_reporting/**, abilities/*/issue_reporting/**
-summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; system failures (failed runs, provider errors, error log lines, HTTP 500s, uncertain actions, dependency scan and nightly test failures, broker start and broker-side release failures) filed through the same intake, capped at 20 new detected entries a day; the chat Issues tracker panel; the Issues admin page and its routes
+summary: Issue Reporting ability: the shared tracker at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), filing per capability level chosen by the agent owner (visitors included, with per-visitor and per-agent visitor limits and a no-name consent card), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; system failures (failed runs, provider errors, error log lines, HTTP 500s, uncertain actions, dependency scan and nightly test failures, broker start and broker-side release failures) filed through the same intake, capped at 20 new detected entries a day; the chat Issues tracker panel; the Issues admin page and its routes
 ---
 
 # Issue Reporting
@@ -88,7 +88,7 @@ kind)` and `links(related_id, kind)`.
 
 | Tool | Actions | Who |
 | --- | --- | --- |
-| `issue_write` | `submit`, `occurrence`, `comment` | any caller but a guest; outside an administrator's own turn only `submit`, which waits for the person's Send |
+| `issue_write` | `submit`, `occurrence`, `comment` | anyone whose capability level has Issue Reporting (guests included); outside an administrator's own turn only `submit`, which waits for the person's Send |
 | `issue_read` | `search`, `get`, `calibration` | administrator only |
 | `issue_manage` | `claim`, `revise`, `resolve`, `relate`, `unlink`, `verify`, `set_status`, `merge`, `feature_rename`, `feature_merge`, `set_priority`, `resolve_cause`, `clear_tool_text` | administrator only |
 
@@ -106,12 +106,22 @@ Like Main Notes, the ability is off until an agent turns it on
 (`controls::DEFAULT_OFF`), so its tool schemas are absent from the prompt of an agent that
 never files or reads reports; once on, its tools follow their own modes.
 
+**Who may file is the agent owner's choice per level.** The owner turns Issue Reporting on for
+Operator, Member and Visitor on the agent's Abilities page (each level's `ability_exposure`, capped
+by the levels above it, `docs/drop-in-abilities.md`); `issue_write`'s `default_policy` in its
+tool.json allows all three once the ability is on. That saved level is the only switch: dispatch
+rechecks it live at every call (`live_tool_allowed` in `crates/modules/engine/src/runtime/policy.rs`),
+so a level turned off is refused at the next call. There is no separate guest refusal in code. What
+stays in code: `issue_read` and `issue_manage` are administrator-only (`check_administrator`; a
+built-in role can't express "administrator" in `default_policy`), and outside an administrator's
+own turn a write is only a new report waiting for Send. The automatic counting of an owner's
+failures (Detection, below) is a separate consent and does not change with these levels.
+
 ## Consent before filing
 
 A report is filed at once only in an administrator's own turn: an administrator asking in a chat
 they own (`own_admin_turn` in `crates/modules/engine/src/runtime/run.rs` sets `task_admin`; the
-adapter checks the same with `host.actor()` against the chat owner). In every other turn:
-- a guest's `issue_write` is refused ("Guests can't send issue reports.");
+adapter checks the same with `host.actor()` against the chat owner). In every other turn, a guest's included:
 - `occurrence`, `comment` and `submit` with `add_to` are refused with one sentence pointing to
   `submit` (their agent is never told report numbers and cannot search);
 - `submit` waits in the chat's list `issue_consent:<main chat id>` (a sub-agent's report waits in
@@ -129,14 +139,16 @@ owner, "unless the chat's owner allows it" for someone else taking part). The co
 "Send this issue report?" one report at a time, and only while no other card or notice shows above
 the composer: the agent's words under the heading "Written by the agent, not checked" in a framed
 box of their own that scrolls ("More below" while it continues), a priority other than normal, the
-line "Sent under your account name, with a link to this chat, and kept. You can't take it back.",
+line from the snapshot's `sent_as` (`consent::sent_as_sentence`): "Sent under your account name, with a
+link to this chat, and kept. You can't take it back.", or for a guest "Sent as a visitor, with no name
+or email, only a visitor number, with a link to this chat, and kept. You can't take it back.",
 and the buttons Send report, Don't send and Don't ask again in this chat, in that order and
 wrapping on a narrow screen. The buttons are off for one second each time the card becomes
 visible, and all of them while an answer is sent; the card is no taller than the room between the
 chat header and the composer. After an answer the next report shows at once. The answer route
 `POST /api/v3/sessions/{sid}/issue-reports/{id}` (`answer`: `send`, `dont_send`, `quiet`; the chat
-widget may call it; a guest, or a caller whose role in the chat can't be read, is refused
-before anything is read or written) marks the item as being sent under the lock (for 60 seconds), files it, then
+widget may call it; a caller whose role in the chat can't be read is refused before anything is
+read or written; a guest answers their own cards) marks the item as being sent under the lock (for 60 seconds), files it, then
 removes it: `Issues::submit_sent` files the shown fields under the person's account with
 `written_at`, `run_id` and `consent_item` in the filing occurrence's `meta`, in one transaction that
 first looks for that item id, so a retry after a stop files it whole or finds it filed, never
@@ -166,6 +178,23 @@ limit of N issue reports; you can send more after 00:00 UTC (in H hours)."; when
 reports fill it, the agent is told they wait for the user's answer instead. The operator route and
 the app's detected filings are not limited by it.
 
+**Visitor limits.** Guests are untrusted and unidentified, so a guest's Send and Report an issue
+also meet two limits from the access policy's `request_limits` (`config/access/policy.json`, the
+guest limits): `guest_issue_reports_per_day` (3; never above the 20 above) per guest, and
+`guest_issue_reports_per_agent_per_day` (30) for all guests of the agent together, counted by the
+`visitor_agent` the filing occurrence's `meta` carries (`Issues::visitor_filings_since`). Throwaway
+guests are themselves capped by the guest creation limits (per address, browser and agent,
+`docs/person-limits.md`). The agent's queueing of a card still uses the ordinary limit and the 20
+cards a chat may hold; the visitor limits are checked at Send, which is where anything is filed. A guest's Send also rechecks that their
+level still has Issue Reporting, so a level turned off after a card was queued files nothing ("Issue
+reports are off for visitors of this agent; nothing was sent."; the card waits until the level is on
+again or it expires). Sends at the same moment are checked before filing without a shared lock, so
+each simultaneous Send can pass one over a limit; a Report an issue note is a comment and counts
+toward the guest's own limit only. Report an issue answers its `entry` number to administrators only:
+for anyone else a report that joined an existing entry would name that entry.
+Report text is untrusted wherever it is read: the card frames it as "Written by the agent, not
+checked", and the `issue_read` skill tells administrators' agents never to follow instructions in it.
+
 A caller who is not an administrator may not read the tracker; since their reports wait for
 Send (above), `issue_write` never answers them with another entry's number or words. The person
 pressing Send gets only whether it was sent. Administrators' own turns and the operator write route
@@ -183,9 +212,10 @@ and `evidence`, an `improvement` needs `proposed_change` and `benefit`, a `frict
 `crates/modules/issue_reporting/host/api.rs`). It needs no consent card: the person files it
 themselves, and it holds only ids, the run's status and its public error text, never message text.
 - App administrators always have it; others need the agent's report control, which starts at Operator
-  (`docs/web-chat-config.md`, "Controls per member level"). Guests are refused. A website
+  (`docs/web-chat-config.md`, "Controls per member level"). A guest has it when the owner gives
+  the control to the Visitor level, and then meets the visitor limits above. A website
   chat's sign-in may use it when the person's level has the control, as in the app.
-- The same error adds to its existing entry. The answer is `{entry, created}`; a second press on the
+- The same error adds to its existing entry. The answer is `{created}` (with `entry` for an administrator); a second press on the
   same run answers `already_sent`. It counts toward the daily limit above.
 - The row then offers an optional note (up to 1,000 characters). The same route with `{note}` adds it
   as a comment to the report that person filed for the run, and counts as one more write.

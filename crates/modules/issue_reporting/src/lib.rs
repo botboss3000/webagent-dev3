@@ -1269,6 +1269,20 @@ impl Issues {
         .await?)
     }
 
+    /// Reports guests of `agent` filed since `since`: filings whose occurrence `meta` names the
+    /// agent as `visitor_agent` (the consent card's Send and the Report an issue button set it
+    /// for a guest), so one agent's throwaway guests share one daily limit.
+    pub async fn visitor_filings_since(&self, agent: &str, since: i64) -> Result<i64> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM occurrences WHERE created_at>=?2
+                AND json_extract(meta,'$.visitor_agent')=?1",
+        )
+        .bind(agent)
+        .bind(since)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     async fn submit_with(
         &self,
         args: &WriteArgs,
@@ -3219,6 +3233,34 @@ mod tests {
 
     fn only_entry(value: &Value) -> i64 {
         value["entry"].as_i64().unwrap()
+    }
+
+    #[tokio::test]
+    /// Guests' filings count per agent across guests, and only their own agent's; members'
+    /// filings and older ones don't count.
+    async fn visitor_filings_count_per_agent() {
+        let (_root, issues) = tracker().await;
+        let guest = |n: u32, agent: &str| json!({"written_at": 1_000, "consent_item": format!("{n:032}"), "visitor_agent": agent});
+        for (n, agent) in [(1, "a"), (2, "a"), (3, "b")] {
+            let args = submission("bug", &format!("Guest report {n}"), "Chat");
+            issues
+                .submit_sent(&args, "s1", &format!("guest-{n}"), &guest(n, agent))
+                .await
+                .unwrap();
+        }
+        let member = json!({"written_at": 1_000, "consent_item": "m".repeat(32)});
+        let args = submission("bug", "Member report", "Chat");
+        issues
+            .submit_sent(&args, "s1", "mia", &member)
+            .await
+            .unwrap();
+        assert_eq!(issues.visitor_filings_since("a", 0).await.unwrap(), 2);
+        assert_eq!(issues.visitor_filings_since("b", 0).await.unwrap(), 1);
+        assert_eq!(issues.visitor_filings_since("c", 0).await.unwrap(), 0);
+        assert_eq!(
+            issues.visitor_filings_since("a", i64::MAX).await.unwrap(),
+            0
+        );
     }
 
     #[tokio::test]
