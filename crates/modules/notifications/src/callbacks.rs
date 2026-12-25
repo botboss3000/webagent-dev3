@@ -258,7 +258,9 @@ mod tests {
         ))
         .expect("shipped callbacks.json parses");
         assert_eq!(shipped.schema_version, 1);
-        assert!(!shipped.enabled);
+        // The file is edited live, so its switch may be on; only the built-in default must be off.
+        let default = Settings::parse(br#"{"schema_version":1}"#).expect("defaults parse");
+        assert!(!default.enabled);
         assert!(Settings::parse(br#"{"schema_version":1,"surprise":true}"#).is_err());
         assert!(Settings::parse(br#"{"schema_version":2}"#).is_err());
     }
