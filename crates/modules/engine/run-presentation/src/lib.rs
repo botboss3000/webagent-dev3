@@ -57,7 +57,7 @@ pub fn uncertain_calls(run: &Value) -> Value {
 }
 // `error` is the chat user's wording; the full cause reaches operators through the notice.
 pub fn public_run(run: &Value) -> Value {
-    json!({"id":run["id"],"session_id":run["session_id"],"status":run["status"],
+    let mut view = json!({"id":run["id"],"session_id":run["session_id"],"status":run["status"],
         "error":run["error"].as_str().map(webagent_engine::runtime::failure::public_error),
         "component_pause":if run["status"]=="paused"&&run["component_pause"]["version"]==1&&run["component_pause"]["component"].as_str().is_some_and(webagent_engine::components::working_component) {json!({"version":1,"component":run["component_pause"]["component"],"reason":"component_unavailable"})}else{Value::Null},
         "pending":run["pending"],"uncertain":run["uncertain"],"turns":run["turns"],
@@ -74,7 +74,15 @@ pub fn public_run(run: &Value) -> Value {
         "chat_model_revision":run["chat_model_revision"].as_u64(),
         "created_at":run["created_at"].as_i64(),
         "suggestions":public_suggestions(run),
-        "context_summary":public_context_summary(run)})
+        "context_summary":public_context_summary(run)});
+    // Who asked, never the connection. The name is what the outside agent calls itself.
+    if webagent_engine::runtime::outside::started(run) {
+        view["outside"] = json!({
+            "client_name":webagent_engine::runtime::outside::client_name(run),
+            "client_host":run["outside"]["client_host"].as_str(),
+        });
+    }
+    view
 }
 /// A finished run's next-prompt suggestions, from its view or, for a full run record, its saved
 /// status: at most [`MAX_SUGGESTIONS`] short strings.
@@ -127,6 +135,17 @@ mod tests {
         assert_eq!(public["uncertain_calls"].as_array().map(Vec::len), Some(1));
         assert_eq!(public["uncertain_calls"][0]["call_id"], "c");
         assert_eq!(public_run(&json!({"phase":"tools"}))["phase"], "tools");
+    }
+
+    #[test]
+    fn a_run_of_an_outside_agent_names_it_without_its_connection() {
+        let run = json!({"outside":{"kind":"call","connection_id":"PRIVATE","line_id":"PRIVATE",
+            "client_name":"Claude","client_host":"claude.ai"}});
+        assert_eq!(
+            public_run(&run)["outside"],
+            json!({"client_name":"Claude","client_host":"claude.ai"})
+        );
+        assert!(public_run(&json!({})).get("outside").is_none());
     }
 
     #[test]

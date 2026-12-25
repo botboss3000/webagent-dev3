@@ -36,6 +36,7 @@ pub mod local_time;
 pub mod models;
 pub mod native;
 pub mod offered;
+pub mod outside;
 pub mod parked;
 pub mod policy;
 pub mod ports;
@@ -428,7 +429,16 @@ impl<
     }
     /// [`Self::run_model_authorized`], with an error when the grant could not be read
     /// ([`access_unreadable`]), which is neither a grant nor a refusal (#605).
+    ///
+    /// A run an outside agent started is asked about first, live; one that is a direct call has
+    /// no model and needs no more than that.
     pub async fn run_model_grant(&self, run: &Value) -> Result<bool> {
+        if outside::started(run) && !self.outside_grant(run, None).await? {
+            return Ok(false);
+        }
+        if outside::call(run) {
+            return Ok(true);
+        }
         let mut result = self.run_candidate(run).await;
         if Self::read_again(&result) {
             result = self.run_candidate(run).await;
@@ -468,10 +478,55 @@ impl<
         run: &Value,
         access: &webagent_access::authority::LiveAccess,
     ) -> Result<bool> {
+        if outside::started(run) && !self.outside_grant(run, Some(access)).await? {
+            return Ok(false);
+        }
+        if outside::call(run) {
+            return Ok(true);
+        }
         let session = run["session_id"].as_str().unwrap_or("");
         match self.models_with(access, session).run_candidate(run).await {
             Err(error) if access_unreadable(&error) => Err(error),
             result => Ok(Self::model_authorization(run, result)),
+        }
+    }
+    /// Whether the outside agent that started `run` may still have it done, asked live. `access`
+    /// is this step's read, used only for the person and agent it was made for. An error means
+    /// the answer could not be read; any other failure is a refusal.
+    async fn outside_grant(
+        &self,
+        run: &Value,
+        access: Option<&webagent_access::authority::LiveAccess>,
+    ) -> Result<bool> {
+        let records = self.store.records();
+        let user = run["requester_user_id"]
+            .as_str()
+            .unwrap_or(self.store.current_user_id());
+        let agent = run["agent_id"].as_str().unwrap_or("shared_default");
+        let answer = async {
+            let read;
+            let access = match access.filter(|a| a.principal.user_id == user && a.agent_id == agent)
+            {
+                Some(access) => access,
+                None => {
+                    let session = run["session_id"].as_str().unwrap_or("");
+                    read = self.chat.live_access(records, user, session, agent).await?;
+                    &read
+                }
+            };
+            anyhow::Ok(access.admitted() && self.chat.outside_allowed(records, run, access).await?)
+        };
+        match answer.await {
+            Err(error) if access_unreadable(&error) => Err(error),
+            Err(error) => {
+                tracing::warn!(
+                    run_id = run["id"].as_str().unwrap_or("unknown"),
+                    %error,
+                    "Outside agent check failed"
+                );
+                Ok(false)
+            }
+            allowed => allowed,
         }
     }
     fn model_authorization(

@@ -133,6 +133,17 @@ pub trait ChatAuthority<S>: Clone + Send + Sync + 'static {
         sid: &'a str,
     ) -> impl Future<Output = Result<String>> + Send + 'a;
     fn messaging_owns(name: &str) -> bool;
+    /// Whether the outside agent that started `run` (`run.outside`) may still have it done:
+    /// its switches, its connection and its chat, read live. `access` is the person's own live
+    /// access. An owner that does not answer allows nothing.
+    fn outside_allowed<'a>(
+        &'a self,
+        _store: &'a S,
+        _run: &'a Value,
+        _access: &'a webagent_access::authority::LiveAccess,
+    ) -> impl Future<Output = Result<bool>> + Send + 'a {
+        std::future::ready(Ok(false))
+    }
 
     fn participation_allows_run<'a>(
         &'a self,

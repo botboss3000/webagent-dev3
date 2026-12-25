@@ -102,6 +102,7 @@ fn counting(run: &Value, access: &LiveAccess, context: Option<&CallContext>) -> 
         return false;
     };
     run["compaction_only"] != true
+        && !super::outside::call(run)
         && run["auto_plus"]["audit"] != true
         && context.mode["execution_mode"] == "auto"
         && run["selection_plan"]["custom_entry_id"].is_null()

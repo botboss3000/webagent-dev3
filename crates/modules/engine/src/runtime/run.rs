@@ -2264,6 +2264,10 @@ impl<
         name: &str,
         visibility: &Value,
     ) -> Result<()> {
+        // A direct call of an outside agent has no request of the user's to file.
+        if super::outside::call(run) {
+            return Ok(());
+        }
         // Task Progress turned off on the Abilities page turns the gate off with it.
         let mode = match &visibility["settings"]["task_progress"]["task_gate"] {
             _ if !ability_on(visibility, "task_progress", true) => "off",
@@ -2510,6 +2514,10 @@ impl<
             .expect("run counters are numbers") as usize;
         let calls = run["calls"].as_array().expect("run calls are an array");
         if idx >= calls.len() {
+            if super::outside::call(&run) {
+                app.finish_outside(run).await?;
+                return Ok(std::ops::ControlFlow::Break(()));
+            }
             run["phase"] = json!("model");
             // LONG-RUN S3: the next step's read can reuse this copy (A4 rule).
             let counter = app.save_counted(&mut run).await?;
@@ -2899,6 +2907,10 @@ impl<
                 && run["pending"]["guard_hold"].is_null()
                 && run["pending"]["decision"] != "approve"
         }) {
+            // An outside agent's call is never put to a model (`outside::guard_record`).
+            if super::outside::started(&run) {
+                run["pending"]["guard"] = super::outside::guard_record(&run, mode);
+            }
             // The model is asked with the loop's lock let go; then this step starts again with
             // the answer on the pending call.
             if run["pending"]["guard"].is_null() {
@@ -2924,7 +2936,10 @@ impl<
             let record = run["pending"]["guard"].take();
             super::critical_guard::apply_guard(&mut run["pending"], Some(record), mode);
             // Broker coordination between one user's own chats skips the guard's hold.
-            if run["pending"]["guard_hold"] == true && name == "message_session" {
+            if run["pending"]["guard_hold"] == true
+                && name == "message_session"
+                && !super::outside::started(&run)
+            {
                 let blocking = Self::blocking_sessions(app, &run).await;
                 if crate::tools::critical_guard::coordination_message(
                     &run["pending"]["messaging_binding"],
@@ -3349,9 +3364,13 @@ impl<
                     super::recovery::note_build_job(app.store.records(), &run, &value["output"])
                         .await;
                     let external = run["pending"].clone();
-                    if let Some(task_id) =
+                    // A direct call waits for its own result: its run follows the job.
+                    let task = if super::outside::call(&run) {
+                        None
+                    } else {
                         app.background_detach_record(&run, &args, external).await?
-                    {
+                    };
+                    if let Some(task_id) = task {
                         let call_id = run["pending"]["call_id"].as_str().unwrap_or("").to_owned();
                         tools::retry_guard::mark_running(
                             &mut run,
@@ -3391,7 +3410,7 @@ impl<
                             .await?;
                         return Ok(std::ops::ControlFlow::Continue(None));
                     }
-                    // No task capacity: wait on the job as before.
+                    // No task capacity, or a direct call: wait on the job.
                     run["status"] = json!("waiting_external");
                     run["error"] = Value::Null;
                     app.save(&mut run).await?;
@@ -3581,8 +3600,15 @@ impl<
             if run["generation"] != generation || status(&run) != "running" {
                 return Ok(());
             }
-            if run["parked"] == true && run["pending"].is_null() && run["batch"].is_null() {
-                return app.finish_parked(run).await;
+            match super::outside::next(&run) {
+                super::outside::Next::Ordinary => {
+                    if run["parked"] == true && run["pending"].is_null() && run["batch"].is_null() {
+                        return app.finish_parked(run).await;
+                    }
+                }
+                super::outside::Next::Execute => {}
+                super::outside::Next::Finish => return app.finish_outside(run).await,
+                super::outside::Next::Refuse => return app.refuse_outside(run).await,
             }
             // A summary call cut off by a restart or retry resumes as an ordinary model step.
             if run["phase"] == "compacting" {
@@ -3796,6 +3822,13 @@ impl<
                 app.save(&mut run).await?;
             }
             hold.mark(super::step_counters::Part::Policy);
+            if super::outside::call(&run) {
+                // Second barrier before the model part (`outside::next` is the first).
+                if run["phase"] != "tools" {
+                    return app.refuse_outside(run).await;
+                }
+                app.journal_outside(&mut run).await?;
+            }
             if run["phase"] == "model" {
                 let optimization_before = digest(&json!([
                     run["optimization_checked"],

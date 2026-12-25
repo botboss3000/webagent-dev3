@@ -470,6 +470,7 @@ impl<
             let loaded = &run["loaded_abilities"];
             if run["batch"][idx]["state"] != "new"
                 || run["guard_answers"][&key].is_object()
+                || super::outside::started(&run)
                 || app
                     .live_tool_decision(access, judged, &visibility, &ability_state, loaded)
                     .for_execution_mode(&execution_mode)
@@ -567,9 +568,14 @@ impl<
                 if let Some(mode) = guard_mode(&name, &args) {
                     let key = GuardCall::key(&model_call["call_id"], &name, &args);
                     // Asked for above; a missing answer never lets the call through.
-                    let record = run["guard_answers"]
-                        .as_object_mut()
-                        .and_then(|a| a.remove(&key));
+                    // An outside agent's call is never put to a model (`outside::guard_record`).
+                    let record = if super::outside::started(&run) {
+                        Some(super::outside::guard_record(&run, mode))
+                    } else {
+                        run["guard_answers"]
+                            .as_object_mut()
+                            .and_then(|a| a.remove(&key))
+                    };
                     apply_guard(&mut pending, record, mode);
                 }
             }
@@ -605,7 +611,11 @@ impl<
                 pending = view["pending"].clone();
             }
             // Broker coordination between one user's own chats skips the guard's hold.
-            if result.is_none() && pending["guard_hold"] == true && name == "message_session" {
+            if result.is_none()
+                && pending["guard_hold"] == true
+                && name == "message_session"
+                && !super::outside::started(&run)
+            {
                 let blocking = Self::blocking_sessions(app, &run).await;
                 if tools::critical_guard::coordination_message(
                     &pending["messaging_binding"],

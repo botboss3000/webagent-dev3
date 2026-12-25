@@ -191,6 +191,12 @@ impl<
                     json!({"status":"denied","output":"Agent is inactive or participation changed"}),
                 );
             }
+            // A direct call of an outside agent answers with its result, never a start notice.
+            let mode = if crate::runtime::outside::call(&run) {
+                "foreground"
+            } else {
+                mode
+            };
             if crate::runtime::background::owns(&name) {
                 return crate::send_future(
                     app.background_control(&sid, &run_id, &name, &args, cancel),

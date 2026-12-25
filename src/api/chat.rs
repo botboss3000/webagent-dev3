@@ -653,6 +653,9 @@ pub(crate) async fn command(
             }
         }
         "resume" => {
+            if webagent_engine::runtime::outside::call(&run) {
+                return Err(conflict("Ask the outside agent to send this call again."));
+            }
             if app.shutoff().await? {
                 return Err(conflict("Clear global shutoff first"));
             }

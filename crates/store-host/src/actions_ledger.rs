@@ -170,6 +170,13 @@ pub async fn prepare_with(
         .await?;
     candidate["request_link"] = link.into();
     candidate["requests"] = requests.into();
+    if webagent_engine::runtime::outside::started(run) {
+        candidate["request_link"] = "outside".into();
+        candidate["outside"] = serde_json::json!({
+            "connection_id":run["outside"]["connection_id"],
+            "client_name":webagent_engine::runtime::outside::client_name(run),
+            "way":run["outside"]["way"]});
+    }
     if guard.is_object() {
         candidate["guard"] = serde_json::json!({"verdict":guard["verdict"],
             "confidence":guard["confidence"],"message":guard["message"],"model":guard["model"],
@@ -428,6 +435,9 @@ pub fn panel_row(action: &Value) -> Value {
         "guard",
     ] {
         row[key] = action[key].clone();
+    }
+    if let Some(name) = action["outside"]["client_name"].as_str() {
+        row["outside"] = serde_json::json!({"client_name":name});
     }
     row
 }

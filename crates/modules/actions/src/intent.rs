@@ -173,12 +173,13 @@ pub fn candidate(c: Candidate<'_>) -> Value {
 }
 
 /// Whether a run is executable work rather than a fresh human message: a scheduled prompt,
-/// module binding or agent message cannot authorize another matching consequential action.
+/// module binding, agent message or outside agent cannot authorize another matching consequential action.
 #[must_use]
 pub fn automated_run(run: &Value) -> bool {
     run["module_binding"].is_object()
         || run["received_agent_message"] == true
         || run["origin_agent_message"].is_object()
+        || !run["outside"].is_null()
 }
 
 /// Whether message metadata marks an agent-to-agent message.

@@ -85,6 +85,10 @@ pub fn run_notice(run: &Value) -> Result<Option<RunNotice>> {
         .ok_or_else(|| anyhow!("Run has no session"))?;
     let rid = run["id"].as_str().ok_or_else(|| anyhow!("Run has no id"))?;
     let status = run["status"].as_str().unwrap_or("");
+    // A direct call of an outside agent tells the person only that it waits for them.
+    if run["outside"]["kind"] == "call" && status != "waiting_approval" {
+        return Ok(None);
+    }
     let (kind, suffix) = match status {
         "completed" => ("run.completed", "terminal".to_owned()),
         "failed" => ("run.failed", "terminal".to_owned()),
@@ -159,6 +163,14 @@ mod tests {
         );
         assert!(notice("running").is_none());
         assert!(notice("queued").is_none());
+        for (kind, expected) in [("call", false), ("ask", true), ("child", true)] {
+            let run = json!({"id":"r","session_id":"s","status":"completed",
+                "outside":{"kind":kind}});
+            assert_eq!(run_notice(&run).unwrap().is_some(), expected, "{kind}");
+        }
+        let waiting = json!({"id":"r","session_id":"s","status":"waiting_approval",
+            "outside":{"kind":"call"}});
+        assert!(run_notice(&waiting).unwrap().is_some());
         let missing_session = run_notice(&json!({"id":"r","status":"completed"})).unwrap_err();
         assert_eq!(missing_session.to_string(), "Run has no session");
         let missing_id = run_notice(&json!({"session_id":"s","status":"running"})).unwrap_err();

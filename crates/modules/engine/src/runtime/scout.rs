@@ -88,6 +88,10 @@ impl<
                 return;
             }
         };
+        if super::outside::call(&run) {
+            rules::unchanged(content, focus, "A direct call uses no model of this app.");
+            return;
+        }
         // SCOUT-MODELS: the agent's models, read once per call: which models would pick now (part
         // of the memory key, so an administrator's change of either misses) and whether a decision
         // model is assigned (else the text model stands in).

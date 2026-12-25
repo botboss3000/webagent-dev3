@@ -947,6 +947,7 @@ impl<
         webagent_boundary::future(async move {
             // LONG-CHATS stage 0: the whole save, every exit included.
             let _timed = RunTimer::start(RunTime::Save);
+            crate::runtime::outside::settle(run);
             let rid = run["id"]
                 .as_str()
                 .ok_or_else(|| anyhow!("Run has no id"))?
@@ -1895,15 +1896,19 @@ impl<
             };
             drop(claim_write);
             self.index_run(&mut tx, &claimed).await?;
-            crate::send_future(self.notifications.stage_notification(
-                &mut tx,
-                &format!("started:{rid}"),
-                "run.started",
-                claimed["session_id"].as_str().unwrap(),
-                Some(&rid),
-                Some("running"),
-            ))
-            .await?;
+            // A direct call of an outside agent tells nobody it started: many come in a row,
+            // and the outbox is shared by the whole app.
+            if !crate::runtime::outside::call(&claimed) {
+                crate::send_future(self.notifications.stage_notification(
+                    &mut tx,
+                    &format!("started:{rid}"),
+                    "run.started",
+                    claimed["session_id"].as_str().unwrap(),
+                    Some(&rid),
+                    Some("running"),
+                ))
+                .await?;
+            }
             sqlx::query(
                 "UPDATE run_index SET lease_epoch=?,lease_owner=?,lease_expires_at=? WHERE id=?",
             )

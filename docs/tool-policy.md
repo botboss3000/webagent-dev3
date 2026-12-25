@@ -293,6 +293,7 @@ full arguments, the result, and the user requests it answers (`requests`, `reque
 - `none`: no request to link; the Actions panel flags the record.
 - `automated`: the run was started by an automation or another agent, not a user message.
 - `guard`: the critical tool guard (section 8) matched the call to this request.
+- `outside`: an outside agent asked for it; the record's `outside` names it and its connection.
 
 Each request's text is cut to `ledger.request_text_max_chars` (default 1000) in
 `config/access/policy.json`. Ledger records (`action:{id}`) are kept when their session is
@@ -315,6 +316,10 @@ asked for this action and which of their messages did
   (details that must match, at most 300 characters), `show` and `hide` (parameters always
   shown in full, or never shown). Only a critical tool may have one, and it cannot loosen
   the rule.
+- **Runs of an outside agent** (`run.outside`, docs/outside-agents.md; nothing can start one
+  yet): no model is asked and the call never passes, because words an outside agent sent are not
+  the person's own request. Enforcing, it waits for the person in every mode; recording, it is
+  recorded and the execution mode decides (`outside::guard_record`).
 - **Models:** the agent's Decision model (a System One decision model such as TypeSafe
   Jev; the request goes to `{base_url}/v1/systemone` from its provider file), then that
   model's aliases in order, which may be decision or text models. An agent with no

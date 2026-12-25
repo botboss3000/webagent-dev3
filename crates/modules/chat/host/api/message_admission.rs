@@ -20,11 +20,12 @@ use webagent_chat::controls::{Action, Viewer};
 
 /// Fields only the server sets: a panel answer (`/components/{cid}/answer`) and a
 /// compaction-only run (`/compact` on an idle chat).
-const SERVER_FIELDS: [&str; 4] = [
+const SERVER_FIELDS: [&str; 5] = [
     "component_id",
     "component_answer",
     "component_revision",
     "compaction_only",
+    "outside",
 ];
 
 pub(crate) async fn send(

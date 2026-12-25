@@ -265,6 +265,11 @@ async fn pin_model_plan(app: &App, plan: &mut SelectionPlan) -> Result<()> {
         .await
 }
 async fn run_model_authorized(app: &App, run: &Value) -> bool {
+    // The live check of an outside agent's run is the engine's (`run_model_grant`); without it
+    // the answer is no.
+    if !run["outside"].is_null() {
+        return false;
+    }
     match run_candidate(app, run).await {
         Ok(_) => true,
         Err(error) => {

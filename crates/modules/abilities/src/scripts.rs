@@ -368,6 +368,22 @@ mod tests {
         assert!(!step_kind_allowed("script_run", true));
     }
 
+    /// The Tool guard never sees a script's steps, so no critical tool may be one.
+    #[test]
+    fn no_critical_tool_can_be_a_step() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../abilities");
+        let (all, _) = crate::tool_definitions::load_all(&root);
+        let critical: Vec<_> = all.values().filter(|tool| tool.critical).collect();
+        assert!(!critical.is_empty());
+        for tool in critical {
+            assert!(
+                !step_kind_allowed(&tool.name, tool.is_read()),
+                "{}",
+                tool.name
+            );
+        }
+    }
+
     #[test]
     fn description_limit_counts_characters_like_the_schema() {
         let mut s = script(json!([{"tool":"get_time"}]), json!([]));

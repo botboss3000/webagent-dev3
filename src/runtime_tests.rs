@@ -35,6 +35,7 @@ mod context_tests;
 mod gate_window_tests;
 mod live_access_statements_tests;
 mod models_tests;
+mod outside_runs_tests;
 mod publication_tests;
 mod routes_tests;
 mod runs_tests;
