@@ -1065,7 +1065,9 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
             }
             continue;
         }
-        if d.last_error.as_deref() == Some(NOT_ALLOWED) {
+        // Just let through again after its agent's access or settings stopped it.
+        let unblocked = d.last_error.as_deref() == Some(NOT_ALLOWED);
+        if unblocked {
             state.definitions.get_mut(&d.id).unwrap().last_error = None;
         }
         let mut effective = d.clone();
@@ -1090,7 +1092,9 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
                 .any(|o| o.automation_id == d.id && o.status == "queued");
             // The host identifies startup/resume; healthy loop delays still coalesce a due tick.
             let mut blocked_once = false;
-            if !cron || r.context["startup"] != true && !busy {
+            // A recurring time missed while blocked is skipped, as after downtime: the schedule
+            // continues at its next time. A missed one-shot still fires once.
+            if !cron || r.context["startup"] != true && !busy && !unblocked {
                 let key = format!("{}:{}:{}", d.id, d.revision, due);
                 match queue(state, &effective, now, key, Value::Null, vec![]) {
                     Ok(()) => state.definitions.get_mut(&d.id).unwrap().last_error = None,
@@ -2128,6 +2132,42 @@ mod gated_deadline_tests {
             .filter(|o| o["automation_id"] == "job")
             .count();
         assert_eq!(queued, 1, "{open}");
+    }
+
+    /// A recurring definition blocked past its time skips that time once allowed again and
+    /// continues at its next scheduled time; one still allowed fires as before.
+    #[test]
+    fn a_blocked_recurring_definition_skips_the_missed_time() {
+        const NOW: u64 = 1_793_491_200_000;
+        let created = dispatch(
+            json!({"protocol":1,"operation":"schedule_task","args":{"request_id":"cron","prompt":"p","trigger":{"kind":"cron","expression":"0 * * * *","timezone":"UTC"},"destination":{"kind":"silent"}},"state":{},"now_ms":NOW,"context":{"user_id":"u","agent_id":"a","interactive_user":true}}),
+        );
+        let due = created["state"]["definitions"]["cron"]["next_ms"]
+            .as_u64()
+            .unwrap();
+        let blocked = tick(created["state"].clone(), due + 1_000, false);
+        assert_eq!(
+            blocked["state"]["definitions"]["cron"]["last_error"],
+            NOT_ALLOWED
+        );
+        let open = tick(blocked["state"].clone(), due + 600_000, true);
+        let cron = &open["state"]["definitions"]["cron"];
+        assert!(cron["last_error"].is_null(), "{open}");
+        assert!(cron["next_ms"].as_u64().unwrap() > due + 600_000, "{open}");
+        assert!(
+            open["state"]["occurrences"]
+                .as_object()
+                .is_none_or(|o| o.values().all(|o| o["automation_id"] != "cron")),
+            "{open}"
+        );
+        // Never blocked: the same due time fires.
+        let fired = tick(created["state"].clone(), due + 1_000, true);
+        assert!(
+            fired["state"]["occurrences"]
+                .as_object()
+                .is_some_and(|o| o.values().any(|o| o["automation_id"] == "cron")),
+            "{fired}"
+        );
     }
 }
 

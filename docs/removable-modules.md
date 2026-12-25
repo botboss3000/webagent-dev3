@@ -79,8 +79,10 @@ counts only those definitions, so a blocked one cannot keep the account re-ticki
 automation-gated-deadline). A definition its agent's access or settings stop shows
 `agent_not_allowed` as its last error on the Automations page until it can run again. Its
 schedule is kept: once unblocked it runs on the next tick, within the 60 s fallback or at once
-on a wake. A missed one-shot then fires once; a recurring one fires once for the missed time
-and continues from its next scheduled time (not the startup rule above, which skips it).
+on a wake. A missed one-shot then fires once; a recurring one skips the time it missed while
+blocked and continues at its next scheduled time, as after downtime (the first tick that lets it
+through sees `agent_not_allowed` still set and does not queue the past time; a time that falls due
+between the unblocking and that tick, at most 60 s, is skipped too).
 
 The loop ticks an account's automation again at its next deadline, one second after a change,
 and at most every 60 s otherwise (`webagent_extensions::health::delay`). A deadline the tick
