@@ -242,7 +242,7 @@ async function requestedSession(newest = false) {
  *
  * `transport` is for a host without the browser's sign-in cookie (the embed widget): its
  * `request`, `createStream`, `me` and `resolveAsset` replace the cookie ones, `onLogin` answers
- * a typed /login, and `connect: false` waits for host.attachChat(row) instead of opening a
+ * a typed /login, `keepCopy: false` leaves no copy of the chat in the browser, and `connect: false` waits for host.attachChat(row) instead of opening a
  * session at once.
  */
 export async function mountChat(host, mount = 'desktop', agent = '', transport = null, opening = null, agentMeta = null, skipOpenSession = false) {

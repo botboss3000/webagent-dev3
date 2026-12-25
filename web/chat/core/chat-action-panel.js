@@ -146,6 +146,12 @@ export function mountChatActionPanel({root,guard,request,note}) {
   }catch{}
   globalThis.visualViewport?.addEventListener?.('resize',fitRoom);fitRoom();
 
+  // On a phone the composer hides while a field here is typed in. A press on a button keeps that field
+  // focused: the composer coming back mid-press would move the button away from under the finger.
+  host.addEventListener?.('mousedown',event=>{
+    if(event.target.closest?.('button')&&document.activeElement?.matches?.('input,textarea,select')&&host.contains(document.activeElement))event.preventDefault();
+  });
+
   // Bind the common renderers to this panel's interaction guard.
   const action=(label,kind,run)=>createChatActionButton({label,kind,run},{guard});
   const card=options=>createChatAction({...options,guard});
@@ -161,6 +167,11 @@ export function mountChatActionPanel({root,guard,request,note}) {
   // A private credential form owned by this conversation. It is rebuilt from session state, so it follows
   // the session across devices and session switches; the value goes only to the nonce-bound vault endpoint.
   const credentialSlot=document.createElement('div');host.append(credentialSlot);let credentialKey='',credentialSaved=false;
+  // What the page around this chat says before a person gives it a secret or access (root.secretWarning, web/handover/).
+  function secretWarning(){
+    if(!root.secretWarning)return [];
+    const text=document.createElement('p');text.className='chat-action-warning';text.textContent=root.secretWarning;return [text];
+  }
   function clearCredential(){credentialSlot.replaceChildren();credentialKey='';credentialSaved=false;}
   function showCredential(detail,session){
     if(!detail){if(!credentialSaved)clearCredential();return;}
@@ -185,6 +196,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     info.setAttribute('aria-controls',note.id);info.setAttribute('aria-expanded','false');
     info.onclick=()=>{note.hidden=!note.hidden;info.setAttribute('aria-expanded',String(!note.hidden));};
     where.append(document.createTextNode(' '),info);
+    body.append(...secretWarning());
     const input=document.createElement('input');input.type='password';input.autocomplete='off';input.required=true;input.maxLength=8192;input.dataset.secret='true';input.setAttribute('aria-label',title);
     const status=document.createElement('p');status.className='chat-action-message';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     body.append(where,note,input,status);
@@ -289,7 +301,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     // The rarely changed choices wait behind one disclosure, so the card opens on what the agent asked.
     const more=document.createElement('details');more.className='chat-action-more';
     const moreHead=document.createElement('summary');moreHead.textContent='More options';more.append(moreHead,extras,options);
-    body.append(reason,reach,access,more,status);
+    body.append(...secretWarning(),reason,reach,access,more,status);
     sync();
     const grant=async()=>{
       const scopeKind=body.querySelector('input[name=reach]:checked')?.value||'account';

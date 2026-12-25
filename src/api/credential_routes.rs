@@ -565,6 +565,8 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/handover/inspect"),
     public("/api/v3/handover/open"),
     public("/api/v3/handover/visit"),
+    public("/api/v3/handover/waiting"),
+    public("/handover"),
     public("/oauth/register"),
     public("/oauth/token"),
     public("/oauth/revoke"),

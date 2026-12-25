@@ -389,6 +389,15 @@ impl Held {
         }
     }
 
+    /// Of these controls only the ones in `keys`: for a page that serves no others.
+    #[must_use]
+    pub fn only(mut self, keys: &[&str]) -> Self {
+        self.keys.retain(|key| keys.contains(&key.as_str()));
+        self.administrator = false;
+        self.all = false;
+        self
+    }
+
     pub fn has(&self, key: &str) -> bool {
         self.all || self.keys.contains(key)
     }
@@ -837,6 +846,20 @@ mod tests {
         assert!(broken
             .held(&Viewer::level("operator"))
             .allows(Action::Attach));
+    }
+
+    #[test]
+    fn a_page_with_few_controls_holds_no_others() {
+        let found = chat(json!({}), json!({}));
+        let administrator = Viewer {
+            administrator: true,
+            ..Viewer::level("operator")
+        };
+        let held = found.held(&administrator).only(&["chat.send", "nope"]);
+        assert!(held.has("chat.send"));
+        // Neither a control the page left out nor one the level never held.
+        assert!(!held.has("mine.copy") && !held.has("nope"));
+        assert!(!held.allows(Action::Mode) && !held.allows(Action::Context));
     }
 
     #[test]

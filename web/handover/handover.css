@@ -1,0 +1,95 @@
+/* The page behind an outside agent's link: one card, then the visitor's chat. The same at every
+   width; only the chat's own layout differs (chat-shell.json). */
+
+body {
+  height: 100dvh;
+  margin: 0;
+  background: var(--bg-0);
+  color: var(--fg-1);
+  font: 400 15px/1.5 var(--font-sans);
+}
+
+.handover-card {
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--space-4);
+  width: min(100%, 420px);
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.handover-card h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.handover-card p {
+  margin: 0;
+}
+
+.handover-need {
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+}
+
+.handover-quiet {
+  color: var(--fg-3);
+}
+
+.handover-error {
+  color: var(--danger);
+}
+
+.handover-error:empty {
+  display: none;
+}
+
+.handover-card .btn {
+  min-height: 44px;
+  font-size: 15px;
+}
+
+.handover-chat {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* An author's display beats the browser's rule for hidden elements. */
+.handover-card[hidden],
+.handover-chat[hidden] {
+  display: none;
+}
+
+.handover-bar {
+  flex: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--bg-1);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.handover-bar[data-waiting] {
+  border-bottom-color: var(--accent);
+}
+
+.handover-chat #chat-panel {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+.handover-chat #chat-panel > .chat-surface {
+  flex: 1;
+  min-height: 0;
+}

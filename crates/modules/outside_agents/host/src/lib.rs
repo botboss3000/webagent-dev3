@@ -4,6 +4,7 @@
 mod clients;
 mod consent;
 mod handover;
+mod handover_page;
 mod https;
 mod links;
 mod routes;

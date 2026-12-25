@@ -3742,6 +3742,8 @@ dependencies = [
  "webagent-accounts",
  "webagent-accounts-host",
  "webagent-app-state",
+ "webagent-chat",
+ "webagent-chat-host-storage",
  "webagent-host-core",
  "webagent-notifications-host-storage",
  "webagent-outside-agents",

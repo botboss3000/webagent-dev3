@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- The page behind an outside agent's link, served at /handover (docs/outside-agents/handover.md
+     6.2). The page is the same for everyone; handover.js asks the server what the link is for. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Your assistant needs you</title>
+<link rel="icon" href="/web/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/web/shell/tokens.css">
+<link rel="stylesheet" href="/web/components/scrollbars/scrollbars.css">
+<link rel="stylesheet" href="/web/components/button/button.css">
+<link rel="stylesheet" href="/web/components/press/press.css">
+<link rel="stylesheet" href="/web/components/confirm-dialog/confirm-dialog.css">
+<link rel="stylesheet" href="/web/components/control-box/control-box.css">
+<link rel="stylesheet" href="/web/chat/chat.css">
+<link rel="stylesheet" href="/web/chat/header/header.css">
+<link rel="stylesheet" href="/web/chat/composer-above.css">
+<link rel="stylesheet" href="/web/chat/composer/composer.css">
+<link rel="stylesheet" href="/web/chat/controls/input/input.css">
+<link rel="stylesheet" href="/web/chat/core/confirm-panel.css">
+<link rel="stylesheet" href="/web/handover/handover.css">
+<script src="/web/vendor/lucide/lucide.min.js"></script>
+<script src="/web/components/icon/lucide-new-only.js"></script>
+<script src="/web/vendor/marked.min.js"></script>
+<script src="/web/vendor/purify.min.js"></script>
+<script src="/web/components/scrollbars/scrollbars.js" defer></script>
+<script type="module" src="/web/handover/handover.js"></script>
+</head>
+<body>
+<main class="handover-card" aria-live="polite"><p class="handover-quiet">Loading…</p></main>
+<div class="handover-chat" hidden>
+  <p class="handover-bar" role="status"></p>
+  <div id="chat-panel"></div>
+</div>
+</body>
+</html>

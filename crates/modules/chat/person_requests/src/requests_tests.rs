@@ -419,3 +419,36 @@ async fn a_request_of_an_ordinary_run_is_not_stored() {
     answer(&store, "own").await;
     assert!(notices(&store).await[0]["request_row"].is_null());
 }
+
+#[tokio::test]
+async fn a_chat_names_the_newest_request_that_still_waits() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "admin").await;
+    let outside = json!({"connection_id":"c","way":"mcp_agent"});
+    let mut tx = store.pool.begin().await.unwrap();
+    for (id, session_id) in [("old", "s"), ("new", "s"), ("elsewhere", "other")] {
+        let request = NewRequest {
+            id,
+            session_id,
+            run_id: id,
+            call_id: "a",
+            kind: "credential",
+            outside: &outside,
+            expires_at: None,
+            tool: "request_credential",
+            need: id,
+        };
+        assert!(open_in(&mut tx, &store, &request).await.unwrap());
+    }
+    tx.commit().await.unwrap();
+    for id in ["new", "old"] {
+        let waiting = waiting_in(&store, "s").await.unwrap().unwrap();
+        assert_eq!(waiting.need, id);
+        let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        assert!(settle_in(&mut tx, &store, id, State::Completed, &json!({}))
+            .await
+            .unwrap());
+        tx.commit().await.unwrap();
+    }
+    assert!(waiting_in(&store, "s").await.unwrap().is_none());
+}

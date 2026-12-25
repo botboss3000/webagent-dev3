@@ -141,7 +141,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     request,
     createStream: transport.createStream,
     note: (message) => console.warn('chat:', message),
-    cacheUser: () => me.user_id || me.user || '',
+    cacheUser: () => (transport.keepCopy === false ? '' : me.user_id || me.user || ''),
     surface,
   });
   let runs = new Map();

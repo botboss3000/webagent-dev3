@@ -8,11 +8,11 @@ use webagent_access_host_storage::{
     AccessPolicyStore, AccessRepositoryStore, AccountsInit, CapabilityStore,
 };
 use webagent_accounts_host::AccountsStore;
-use webagent_outside_agents::{Approved, Basis, ClientFacts, Way};
+use webagent_outside_agents::{Approved, Basis, ClientFacts, EndReason, Way};
 use webagent_outside_agents_host::{
-    exchange, issue_code, link_for, schema, Exchange, Handed, Renew,
+    end, exchange, issue_code, link_for, schema, Exchange, Handed, Renew,
 };
-use webagent_person_requests::requests::{open_in, NewRequest};
+use webagent_person_requests::requests::{open_in, settle_in, NewRequest, State as Answered};
 
 const AGENT: &str = "shared_default";
 const VERIFIER: &str = "a-secret-only-the-outside-app-knows-0123456789";
@@ -184,13 +184,24 @@ impl Desk {
         (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
     }
 
-    async fn page(&self) -> String {
+    /// What the page keeps after "Open".
+    async fn opened(&self) -> Value {
         let link = self.link().await;
         let origin = Some("https://dev.test");
         let (status, body) = self.handover("visit", &link, origin).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["session_id"], self.own.as_str());
-        body["credential"].as_str().unwrap().to_owned()
+        body
+    }
+
+    async fn page(&self) -> String {
+        let opened = self.opened().await;
+        opened["credential"].as_str().unwrap().to_owned()
+    }
+
+    async fn waiting(&self, credential: &str) -> (StatusCode, Value) {
+        let path = "/api/v3/handover/waiting";
+        self.call(credential, "GET", path, &Value::Null).await
     }
 }
 
@@ -308,4 +319,70 @@ async fn a_visitors_approval_is_never_remembered() {
     let (status, said) = desk.call(&credential, "POST", path, &sent).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
     assert_eq!(said["error"], "This approval cannot be remembered");
+}
+
+#[tokio::test]
+async fn the_page_is_never_stored_and_sends_no_address_on() {
+    let desk = Desk::new().await;
+    // A test has no released page files; the headers stand on every answer.
+    let request = Request::builder()
+        .uri("/handover")
+        .body(Body::empty())
+        .unwrap();
+    let response = desk.routes.clone().oneshot(request).await.unwrap();
+    let headers = response.headers();
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+}
+
+#[tokio::test]
+async fn an_opened_page_gets_the_chats_look_with_only_its_own_controls() {
+    let desk = Desk::new().await;
+    let opened = desk.opened().await;
+    assert_eq!(opened["user_id"], desk.visitor.store.current_user_id());
+    assert_eq!(opened["agent_id"], AGENT);
+    assert!(opened["agent"]["name"].is_string(), "{}", opened["agent"]);
+    for layout in ["mobile", "desktop"] {
+        let files = &opened["web_chat"][layout];
+        assert!(files["chat-footer.json"].is_object(), "{layout}");
+        let held = files["chat-shell.json"]["held"].as_array().unwrap();
+        assert!(held.contains(&json!("chat.send")), "{layout}: {held:?}");
+        for refused in ["chat.mode", "chat.models", "mine.undo", "chat.main-notes"] {
+            assert!(!held.contains(&json!(refused)), "{layout}: {refused}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_page_says_what_waits_until_it_is_answered_or_over() {
+    let desk = Desk::new().await;
+    for stranger in ["", "wahp_nonsense"] {
+        let (status, _) = desk.waiting(stranger).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{stranger:?}");
+    }
+    let credential = desk.page().await;
+    let (status, said) = desk.waiting(&credential).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let asked = json!({"kind":"credential","need":"Enter the credential KEY"});
+    assert_eq!(said["waiting"], asked);
+    let owner = &desk.visitor.store;
+    let mut tx = owner.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    assert!(
+        settle_in(&mut tx, owner, "request", Answered::Completed, &json!({}))
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let (status, said) = desk.waiting(&credential).await;
+    assert_eq!((status, &said["waiting"]), (StatusCode::OK, &Value::Null));
+    let connection: String = sqlx::query_scalar("SELECT id FROM outside_connections")
+        .fetch_one(&desk.app.store.app_pool)
+        .await
+        .unwrap();
+    let at = i64::try_from(now()).unwrap();
+    assert!(end(&desk.app.store, &connection, EndReason::Person, at)
+        .await
+        .unwrap());
+    let (status, _) = desk.waiting(&credential).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

@@ -806,7 +806,8 @@ pub(super) fn router(app: App) -> Router {
             let policy=cache_policy(static_code,stamped,response.headers().contains_key("etag"),response.status());
             response.headers_mut().insert("cache-control",HeaderValue::from_static(policy));
             response.headers_mut().insert("x-content-type-options",HeaderValue::from_static("nosniff"));
-            response.headers_mut().insert("referrer-policy",HeaderValue::from_static("same-origin"));
+            // A page may ask for the stricter one (`/handover`).
+            if !response.headers().contains_key("referrer-policy") {response.headers_mut().insert("referrer-policy",HeaderValue::from_static("same-origin"));}
             if !response.headers().contains_key("content-security-policy") {response.headers_mut().insert("content-security-policy",HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"));}
             // Browsers keep HTTPS for this host for a year; they ignore the header on plain
             // HTTP and on IP addresses, so a direct-address check is unaffected.

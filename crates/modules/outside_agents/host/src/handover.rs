@@ -5,7 +5,7 @@ use anyhow::Result;
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -29,13 +29,18 @@ struct Sent {
     token: String,
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     i64::try_from(webagent_host_core::now()).unwrap_or(i64::MAX)
 }
 
 /// The routes that need no sign-in: the link is the proof.
 pub(crate) fn router() -> Router<App> {
     Router::new()
+        .route("/handover", get(crate::handover_page::page))
+        .route(
+            "/api/v3/handover/waiting",
+            get(crate::handover_page::waiting),
+        )
         .route("/api/v3/handover/inspect", post(inspect_link))
         .route("/api/v3/handover/visit", post(visit_link))
         .route("/api/v3/handover/open", post(open_link))
@@ -132,15 +137,10 @@ async fn visited(
     token: &str,
     now: i64,
 ) -> Result<Result<Value, LinkRefusal>> {
-    Ok(visit(store, token, now).await?.map(|page| {
-        json!({
-            "credential": page.credential,
-            "expires_at": page.expires_at,
-            "session_id": page.link.session_id,
-            "agent_id": page.link.agent_id,
-            "request_id": page.link.request_id,
-        })
-    }))
+    Ok(match visit(store, token, now).await? {
+        Ok(page) => Ok(crate::handover_page::opened(store, &page).await?),
+        Err(refusal) => Err(refusal),
+    })
 }
 
 async fn opened(store: &StorageStore, token: &str, now: i64) -> Result<Result<Value, LinkRefusal>> {
@@ -191,12 +191,20 @@ async fn agent_name(store: &StorageStore, agent: &str) -> Result<Option<String>>
         .await?)
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::AUTHORIZATION)?
         .to_str()
         .ok()?
         .strip_prefix("Bearer ")
+}
+
+/// The answer once a page's time, chat or connection has ended.
+pub(crate) fn over() -> ApiError {
+    ApiError(
+        StatusCode::UNAUTHORIZED,
+        "This page has ended. Ask your assistant for a new link.".into(),
+    )
 }
 
 /// Whether the request says it comes from an opened handover page.
@@ -218,12 +226,6 @@ pub async fn page_bearer(
             "Invalid request origin".into(),
         ));
     }
-    let over = || {
-        ApiError(
-            StatusCode::UNAUTHORIZED,
-            "This page has ended. Ask your assistant for a new link.".into(),
-        )
-    };
     // Owned, because a borrowed request may not be held over the waits below.
     let credential = bearer(request.headers()).unwrap_or_default().to_owned();
     let path = request.uri().path().to_owned();

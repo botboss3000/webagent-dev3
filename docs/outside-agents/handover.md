@@ -256,7 +256,8 @@ The saved run and `run_index` keep `waiting_approval`, so no second run can star
 |---|---|---|---|
 | `GET /handover` | anyone | | the page. `cache-control: no-store`, `referrer-policy: no-referrer`; the app's content policy already forbids framing |
 | `POST /api/v3/handover/inspect` | anyone | `{token}` | visitor link: `{who:"visitor", state, agent_name, outside_name, outside_host, outside_checked, kind, need, expires_at}`; account link: `{who:"account", state}` and nothing else |
-| `POST /api/v3/handover/visit` | anyone holding a visitor link | `{token}` | `{credential, expires_at, session_id, agent_id, request_id}`; spends the link. H4 adds what the chat needs to be drawn |
+| `POST /api/v3/handover/visit` | anyone holding a visitor link | `{token}` | `{credential, expires_at, user_id, session_id, agent_id, request_id, agent, web_chat}`; spends the link. `agent` is its name and picture; `web_chat` holds the chat's look for phone and desktop with only the controls whose addresses this page may use |
+| `GET /api/v3/handover/waiting` | an opened page, with its credential | | `{waiting: null}` or `{waiting: {kind, need}}`: the newest request that still waits in this chat. 401 once the page has ended |
 | `POST /api/v3/handover/open` | anyone holding an account link | `{token}` | `{session_id}`; spends the link. No credential, no cookie, no chat content |
 
 Refusals, always `{error, code}`:
@@ -281,7 +282,7 @@ Refusals, always `{error, code}`:
 
 ### 6.2 The page
 
-New: `web/handover/handover.html`, `.js`, `.css`. First script line: read `location.hash`, then `history.replaceState` without it (pattern
+Files: `web/handover/handover.html`, `.js`, `.css`. First script line: read `location.hash`, then `history.replaceState` without it (pattern
 `web/shell/sign-in/email-link.js:1-9`). The page depends on no hover and no width-specific logic: one card, at most 420 px wide, buttons at least 44 px high.
 
 Visitor: card "NAME (unverified name) needs you", the agent's name, the need, "Open", and "Only open this if you asked your assistant to do something."
@@ -291,7 +292,8 @@ Reason: the holder of a visitor connection can send its link to a stranger, and 
 After "Open" the credential goes to `sessionStorage` and the page mounts the ordinary chat: `mountChat(host, 'mobile' | 'desktop', agent, transport)`
 (`web/chat/chat.js`) with the transport shape of the website widget (`web/embed/embed-app.js:215-228`: `request`, `createStream` over `createFetchStream`, `resolveAsset`,
 `connect:false`), then `host.attachChat(row)`. The approval, credential, form and Git panels are the existing ones and appear by themselves.
-A reload in the same tab continues; closing the tab ends access. Under the chat a bar shows "Waiting for you: NEED", then "Done. Go back to NAME."
+The chat's files are loaded only after "Open". The transport sets `keepCopy: false`, so the chat is not kept in this browser's own storage.
+A reload in the same tab continues; closing the tab ends access. Above the chat a bar shows "Waiting for you: NEED", then "Nothing is waiting for you now. You can go back to NAME."
 
 Person with an account: the card says "An assistant you connected needs you. Open the chat to see what it needs." (no name: nobody has signed in yet) with "Open the chat". After the press the page goes to `/app?session_id=…`. The app already
 keeps that address for someone who is signed out and opens the chat after sign-in (`web/chat/chat.js`, `attach`; `web/shell/open-chat.js`), so no return address and no new `/app` parameter are

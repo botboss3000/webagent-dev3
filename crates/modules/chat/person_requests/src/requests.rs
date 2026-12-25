@@ -645,6 +645,26 @@ pub async fn look_up(store: &StoreCore, id: &str) -> Result<Option<Stored>> {
     }
 }
 
+/// The newest request that still waits in chat `session_id`.
+pub async fn waiting_in(store: &StoreCore, session_id: &str) -> Result<Option<Waiting>> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM person_requests WHERE session_id=? AND state='waiting' \
+         ORDER BY created_at DESC,rowid DESC",
+    )
+    .bind(session_id)
+    .fetch_all(&store.pool)
+    .await?;
+    for id in ids {
+        // Looking it up first settles what the run or the clock has already decided.
+        if let Some(found) = look_up(store, &id).await? {
+            if found.state == State::Waiting {
+                return Ok(Some(found.request));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Settle what the stored run or the clock has already decided about the waiting requests of
 /// run `run_id`: an approval an older release decided, a panel nobody answered in time.
 async fn reconcile(store: &StoreCore, run_id: &str) -> Result<()> {
