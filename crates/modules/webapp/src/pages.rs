@@ -261,7 +261,7 @@ fn search_descriptions(page: &str) -> (Option<String>, Option<String>) {
 }
 
 pub fn robots(origin: &str) -> String {
-    format!("User-agent: *\nDisallow: /api/\nDisallow: /embed/\nDisallow: /health/\nDisallow: /setup.html\n\nSitemap: {origin}/sitemap.xml\n")
+    format!("User-agent: *\nDisallow: /api/\nDisallow: /embed/\nDisallow: /health/\nDisallow: /a/\nDisallow: /oauth/\nDisallow: /setup.html\n\nSitemap: {origin}/sitemap.xml\n")
 }
 
 pub fn sitemap(origin: &str) -> String {
@@ -627,6 +627,7 @@ mod tests {
         assert!(
             robots("https://example.test").contains("Sitemap: https://example.test/sitemap.xml")
         );
+        assert!(robots("https://example.test").contains("\nDisallow: /oauth/\n"));
         assert!(sitemap("https://example.test").contains("<loc>https://example.test/</loc>"));
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("web")).unwrap();

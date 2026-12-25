@@ -187,6 +187,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         Some("/api/v3"),
         false,
     ),
+    (
+        "crates/modules/outside_agents/host/src/routes.rs",
+        "pub fn public_router()",
+        Some(""),
+        false,
+    ),
 ];
 
 /// The source without its `#[cfg(test)] mod … { … }` blocks (test servers register routes too).

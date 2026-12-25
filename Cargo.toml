@@ -105,6 +105,7 @@ webagent-actions-host-storage = { path = "crates/modules/actions/host-storage" }
 webagent-files-host-storage = { path = "crates/modules/files/host-storage" }
 webagent-notifications-host-storage = { path = "crates/modules/notifications/host-storage" }
 webagent-push = { path = "crates/modules/notifications/push" }
+webagent-outside-agents-host = { path = "crates/modules/outside_agents/host" }
 webagent-worker = { path = "crates/modules/worker", optional = true }
 webagent-host-core = { path = "crates/host-core" }
 webagent-gate = { path = "crates/gate" }

@@ -538,6 +538,12 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/"),
     public("/health/live"),
     public("/health/ready"),
+    // Outside agents' apps introduce themselves and prove a code or token they hold.
+    public("/.well-known/oauth-protected-resource/{*path}"),
+    public("/.well-known/oauth-authorization-server"),
+    public("/oauth/register"),
+    public("/oauth/token"),
+    public("/oauth/revoke"),
     public("/robots.txt"),
     public("/sitemap.xml"),
     public("/wiki"),

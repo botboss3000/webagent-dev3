@@ -7,7 +7,7 @@ use crate::*;
 use webagent_app_access::request_limits::*;
 #[cfg(test)]
 mod tests {
-    use super::{stream_slot, user_lane, STREAMS_PER_USER};
+    use super::{counted_by_address, stream_slot, user_lane, STREAMS_PER_USER};
     #[test]
     fn open_streams_are_capped_per_user_and_freed_on_drop() {
         let held: Vec<_> = (0..STREAMS_PER_USER)
@@ -17,6 +17,21 @@ mod tests {
         assert!(stream_slot("stream-cap-other").is_some());
         drop(held);
         assert!(stream_slot("stream-cap-user").is_some());
+    }
+    #[test]
+    fn the_sign_in_of_outside_agents_counts_like_the_api() {
+        for path in [
+            "/api/v3/sessions",
+            "/oauth/token",
+            "/oauth/register",
+            "/.well-known/oauth-authorization-server",
+        ] {
+            assert!(counted_by_address(path), "{path}");
+        }
+        // Hosted assistants call agents from shared addresses, so `/a/` is counted elsewhere.
+        for path in ["/app", "/web/shell/main.js", "/a/helper/mcp"] {
+            assert!(!counted_by_address(path), "{path}");
+        }
     }
     use axum::http::Method;
     #[test]

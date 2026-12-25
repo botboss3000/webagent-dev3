@@ -730,6 +730,8 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/auth/login",post(login))
         // Browser notifications: the stop route, without a sign-in (webagent-push).
         .merge(webagent_push::public_router())
+        // Sign-in of outside agents' apps (docs/outside-agents.md).
+        .merge(webagent_outside_agents_host::public_router())
         .route("/api/v3/harness-bridge/next",post(crate::harness_bridge::next))
         .route("/api/v3/harness-bridge/reply",post(crate::harness_bridge::reply))
         .route("/api/v3/harness-bridge/ack",post(crate::harness_bridge::ack))

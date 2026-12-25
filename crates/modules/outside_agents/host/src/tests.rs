@@ -12,24 +12,24 @@ use webagent_outside_agents::{
 };
 use webagent_store_host::{store::StoreExt, Store};
 
-const AGENT: &str = "shared_default";
-const RESOURCE: &str = "https://app.example/a/shared_default/mcp";
-const VERIFIER: &str = "a-secret-only-the-outside-app-knows-0123456789";
+pub(crate) const AGENT: &str = "shared_default";
+pub(crate) const RESOURCE: &str = "https://app.example/a/shared_default/mcp";
+pub(crate) const VERIFIER: &str = "a-secret-only-the-outside-app-knows-0123456789";
 const BACK: &str = "https://client.example/back";
 const CLIENT: &str = "https://client.example/client.json";
-const T0: i64 = 1_800_000_000;
+pub(crate) const T0: i64 = 1_800_000_000;
 const DAY: i64 = 24 * 60 * 60;
 
-struct Fixture {
+pub(crate) struct Fixture {
     root: tempfile::TempDir,
-    store: Store,
+    pub(crate) store: Store,
     /// An ordinary member of the agent.
     user: String,
 }
 
 impl Fixture {
     /// The app-wide switch on, and "ask over MCP" open for the Member level.
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).await.unwrap();
         store
@@ -60,7 +60,7 @@ impl Fixture {
         fixture
     }
 
-    fn app_switch(&self, enabled: bool, connections: u32) {
+    pub(crate) fn app_switch(&self, enabled: bool, connections: u32) {
         let mut policy = self.store.read_access_policy().unwrap();
         policy["outside_agents"] = json!({"enabled":enabled,"connections_per_person":connections});
         self.store.write_access_policy(&policy).unwrap();
@@ -113,7 +113,7 @@ impl Fixture {
         self.store.account_by_id(&self.user).await.unwrap().unwrap()
     }
 
-    async fn approved(&self) -> Approved {
+    pub(crate) async fn approved(&self) -> Approved {
         let live = self.store.live_access(&self.user, AGENT).await.unwrap();
         assert_eq!(live.capability_level.id, "member");
         Approved {

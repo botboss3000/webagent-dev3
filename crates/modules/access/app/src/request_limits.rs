@@ -1,6 +1,7 @@
 //! Request limits from the access policy's `request_limits` section. Signed-in work is
 //! limited per user and messaging calls per token, so it needs no client address; every
-//! `/api/` request is also limited per address when a trusted front names the client.
+//! `/api/` request, and every sign-in request of an outside agent's app, is also limited per
+//! address when a trusted front names the client.
 use crate::*;
 use axum::extract::ConnectInfo;
 use std::sync::Mutex as SyncMutex;
@@ -175,9 +176,17 @@ pub fn client_from(
         .filter(|ip| !ip.is_unspecified())
 }
 
-/// Every `/api/` request from an address a trusted front names, and its pairing attempts.
+/// Whether requests to `path` count against their address: the API, and the sign-in of outside
+/// agents' apps, which also works without an account.
+pub fn counted_by_address(path: &str) -> bool {
+    ["/api/", "/oauth/", "/.well-known/"]
+        .iter()
+        .any(|start| path.starts_with(start))
+}
+
+/// Every counted request from an address a trusted front names, and its pairing attempts.
 pub async fn per_address(State(app): State<App>, request: Request, next: Next) -> Response {
-    if request.uri().path().starts_with("/api/") {
+    if counted_by_address(request.uri().path()) {
         if let Some(client) = proven_client(&app, &request) {
             let group = webagent_accounts::client_group(client);
             let (limits, _) = current(&app);
