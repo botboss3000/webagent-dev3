@@ -183,6 +183,9 @@ const SPECIMENS = {
         ${Array.from({ length: 8 }, (_, i) => `<div>Row ${i + 1}</div>`).join('')}
       </div>
       <div class="card" style="height: 96px; width: 160px; overflow-y: auto">Fits: the gutter is kept.</div>
+      <div class="card" data-wa-fade style="height: 96px; width: 160px; overflow-y: auto">
+        ${Array.from({ length: 8 }, (_, i) => `<div>Faded row ${i + 1}</div>`).join('')}
+      </div>
     </div>`,
   // A strip wider than its card: scroll it, wheel it, pull it past either end.
   carousel: (body) => {
@@ -225,6 +228,13 @@ const SPECIMENS = {
     row.append(createActionButton({ label: 'Compact now', onPress: () => {} }).element,
       createActionButton({ label: 'Archive', iconHtml: icon('archive', 18), tone: 'danger', confirm: 'Archive?', onPress: () => {} }).element);
     body.append(row);
+  }),
+  // The form itself, out of reach: a real sign-in would leave this administrator's own.
+  'account-sign-in': (body) => live(body, '../../components/account-sign-in/account-sign-in.js', ({ createAccountSignIn }) => {
+    const form = createAccountSignIn({ register: true }).element;
+    form.inert = true;
+    form.style.maxWidth = '360px';
+    body.append(form);
   }),
   'confirm-dialog': (body) => live(body, '../../components/confirm-dialog/confirm-dialog.js', ({ confirmDialog, promptDialog }) => {
     const text = 'Nothing happens either way.';

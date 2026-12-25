@@ -1012,49 +1012,16 @@ body.page-full-bleed .content-body {
   color: var(--fg-3);
 }
 
-/* The sign-in form sits directly in the account section, aligned with the panel's labels. */
-.account-sign-in {
+/* The sign-in form (components/account-sign-in) sits directly in the account section, aligned with the
+   panel's labels; smaller inner padding lets its two buttons fit the sidebar's width. */
+.account-panel .account-sign-in {
   padding-inline: var(--nav-pad-x);
 }
 
-.account-sign-in .cfr-row {
-  padding-inline: 0;
-}
-
-/* Create account and Sign in share a row, at the right as in every shared form; an error takes its own row above. */
-.account-sign-in .cfr-form-bar {
-  flex-wrap: wrap;
-  align-items: stretch;
-  padding: 6px 0 8px;
-}
-
-.account-sign-in .cfr-form-state {
-  flex: 1 0 100%;
-}
-
-.account-sign-in .cfr-form-state:empty {
-  display: none;
-}
-
-/* Smaller inner padding lets the sign-in and create-account buttons fit the sidebar's width. */
-.account-sign-in .cfr-form-bar .ac-btn-primary,
-.account-sign-in .account-sign-in-toggle,
-.account-sign-in .account-sign-in-passkey {
-  max-width: 100%;
+.account-panel .account-sign-in .cfr-form-bar .ac-btn-primary,
+.account-panel .account-sign-in .account-sign-in-toggle,
+.account-panel .account-sign-in .account-sign-in-passkey {
   padding-inline: 8px;
-}
-
-/* The passkey sign-in's answer, or why this browser was signed out. */
-.account-sign-in-status {
-  margin: var(--space-1) 0 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--fg-2);
-  overflow-wrap: anywhere;
-}
-
-.account-sign-in-status:empty {
-  display: none;
 }
 
 .account-theme {

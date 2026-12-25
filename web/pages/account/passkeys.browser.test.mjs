@@ -1,5 +1,5 @@
-// Manage account's Passkeys section while passkeys are not offered (docs/roadmap/passkey-sign-in.md):
-// hidden for an account without one; an account that has one can rename or remove it, not add another.
+// Manage account, Password and Authentication, while passkeys are not offered
+// (docs/roadmap/passkey-sign-in.md): no passkeys part for an account without one; an account that has one can rename or remove it, not add another.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -25,18 +25,19 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 test.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
 
 for (const width of [390, 1280]) {
-  test(`Passkeys section at ${width}px: no way to add one, existing ones stay manageable`, { timeout: 30000 }, async () => {
+  test(`Passkeys part at ${width}px: no way to add one, existing ones stay manageable`, { timeout: 30000 }, async () => {
     const page = await browser.newPage({ viewport: { width, height: 800 } });
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     const mount = (passkeys) => page.evaluate(async (list) => {
       const { mountPasskeys } = await import('/web/pages/account/passkeys.js');
       const host = document.getElementById('host');
       host.replaceChildren(); host.hidden = false;
-      mountPasskeys(host, async (route) => (route === '/auth/passkeys' ? { passkeys: list } : { passkeys: list.length, totp: false }), () => {});
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      const request = async (route) => (route === '/auth/passkeys' ? { passkeys: list } : { passkeys: list.length, totp: false });
+      const draw = mountPasskeys(host, { request }, { gone: () => false, reload: () => draw(), show() {}, adopt: (data) => data });
+      await draw();
       return { hidden: host.hidden, buttons: [...host.querySelectorAll('button')].map((button) => button.textContent) };
     }, passkeys);
-    assert.deepEqual(await mount([]), { hidden: true, buttons: [] }, 'no passkey: no section');
+    assert.deepEqual(await mount([]), { hidden: true, buttons: [] }, 'no passkey: nothing shown');
     assert.deepEqual(await mount([{ id: 'one', label: 'Laptop', created_at: 1 }]), { hidden: false, buttons: ['Rename', 'Remove'] });
     await page.close();
   });
