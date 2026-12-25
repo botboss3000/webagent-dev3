@@ -402,3 +402,23 @@ fn a_participants_daily_limited_run_in_anothers_chat_does_not_continue_by_itself
         "owner"
     ));
 }
+
+#[test]
+fn one_handler_per_group_at_a_time() {
+    let busy: Busy = Arc::default();
+    let limited = job("push.limited");
+    let first = Slot::take(&busy, &limited).unwrap();
+    // A second limit job of the same device waits while the first group is handled.
+    assert!(Slot::take(&busy, &job("push.limited")).is_none());
+    // Other kinds, and the same kind on another device, go ahead.
+    let resumed = Slot::take(&busy, &job("push.resumed")).unwrap();
+    let mut other = job("push.limited");
+    other.device_id = "d2".into();
+    let elsewhere = Slot::take(&busy, &other).unwrap();
+    let ungrouped = Slot::take(&busy, &job("push.approval")).unwrap();
+    let ungrouped_again = Slot::take(&busy, &job("push.approval")).unwrap();
+    drop((resumed, elsewhere, ungrouped, ungrouped_again));
+    // When the group's handler ends, its next job is handled.
+    drop(first);
+    assert!(Slot::take(&busy, &limited).is_some());
+}

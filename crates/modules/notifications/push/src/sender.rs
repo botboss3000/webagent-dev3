@@ -13,6 +13,7 @@ use crate::keys::{self, ServerKey};
 use crate::send::{self, Message, Refused};
 use anyhow::Result;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -89,9 +90,51 @@ impl Health {
     }
 }
 
+/// The groups (device and kind of a grouped continued or limit job) being handled now.
+type Busy = Arc<Mutex<HashSet<(String, String)>>>;
+
+/// One handler per group at a time: two handlers of one group would each take the other's
+/// job into their group and neither could claim its own.
+struct Slot {
+    busy: Busy,
+    group: Option<(String, String)>,
+}
+
+impl Slot {
+    /// A slot for `job`, or none while its group is being handled.
+    fn take(busy: &Busy, job: &Job) -> Option<Self> {
+        let grouped = matches!(job.event_kind(), Some(Kind::Limited | Kind::Resumed));
+        let group = grouped.then(|| (job.device_id.clone(), job.kind.clone()));
+        if let Some(group) = &group {
+            let mut held = busy
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !held.insert(group.clone()) {
+                return None;
+            }
+        }
+        Some(Self {
+            busy: busy.clone(),
+            group,
+        })
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if let Some(group) = self.group.take() {
+            self.busy
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&group);
+        }
+    }
+}
+
 async fn serve(app: App, service: &'static str) {
     let mut woken = jobs::woken();
     let health = Arc::new(Mutex::new(Health::default()));
+    let busy: Busy = Arc::default();
     let mut running = JoinSet::new();
     loop {
         if app.stop.is_cancelled() {
@@ -108,8 +151,16 @@ async fn serve(app: App, service: &'static str) {
                 }
                 match jobs::take(&app.store.core.app_pool, service, now()).await {
                     Ok(Some(job)) => {
+                        // A grouped job whose group is being handled stays leased: that
+                        // handler takes it, or it comes up again when the lease ends.
+                        let Some(slot) = Slot::take(&busy, &job) else {
+                            continue;
+                        };
                         let (app, health) = (app.clone(), health.clone());
-                        running.spawn(async move { handle(&app, job, &health).await });
+                        running.spawn(async move {
+                            handle(&app, job, &health).await;
+                            drop(slot);
+                        });
                     }
                     Ok(None) => break,
                     Err(_) => {
@@ -835,12 +886,13 @@ pub(crate) async fn handled_places(
     let mut closed = Vec::new();
     for sent in jobs::recent_needs(&storage.core.app_pool, device, now).await? {
         let still = match (sent.owner_user.as_deref(), sent.run_id.as_deref()) {
-            // A failed read says nothing: the place is neither open nor closed this time.
+            // A failed read says nothing: the place stays shown (open), never closed by it.
             (Some(owner), Some(run_id)) => match storage.for_user(owner).await {
                 Ok(owner_storage) => {
                     let Ok(run) =
                         StoreCore::run_fields(&owner_storage, &format!("run:{run_id}")).await
                     else {
+                        open.push(sent.place);
                         continue;
                     };
                     run.and_then(|run| run_event(&run, owner))
@@ -849,7 +901,10 @@ pub(crate) async fn handled_places(
                                 == sent.event_id
                         })
                 }
-                Err(_) => continue,
+                Err(_) => {
+                    open.push(sent.place);
+                    continue;
+                }
             },
             _ => false,
         };

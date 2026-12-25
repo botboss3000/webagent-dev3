@@ -195,8 +195,10 @@ over the access read is `sender::may_see`; each refusal has its own test (`sende
 
 A database or account that cannot be reached is not a refusal: the job is looked at again in
 30 seconds. Only a refusal of access itself (`webagent_app_chat_access::is_refusal`) drops a job;
-a grouped job whose chat cannot be read stays waiting, and a failed read never counts a needs-you
-place as closed.
+a grouped job whose chat cannot be read stays waiting, and a needs-you place whose run cannot be
+read counts as still open, so neither the sender nor the page closes its notification. One
+sender handles one group (device and kind of a continued or limit job) at a time; a job of a
+group being handled stays leased and is taken into that group.
 
 **A completed run** (`decide::completed`), in this order: a helper chat (sub-agent or one that
 reports to another) is dropped; so is a run started only by "a helper waits for your approval"
