@@ -117,7 +117,7 @@ for (const view of [{ name: 'phone, light', viewport: { width: 390, height: 844 
     });
     assert.equal(await popup.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.textContent, point), 'Connect');
     await popup.mouse.click(point.x, point.y);
-    await popup.getByText('Connected. You can close this window.').waitFor();
+    await popup.getByText('Finishing the connection in the website’s chat…').waitFor();
     assert.deepEqual(authorized, [{ body: { challenge_id: 'ch-1' }, csrf: 'csrf-1' }]);
     const got = await opener.evaluate(() => window.got);
     assert.deepEqual(got, [

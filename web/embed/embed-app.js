@@ -478,7 +478,7 @@ const signIn = guard(async () => {
         ? publicRequest('/embed/redeem', { challenge_id: challenge.challenge_id, code_verifier: verifier, redeem_code: code })
         : Promise.reject(Error('Connect was not finished.'))),
       connected: async (value) => { finish(); opened.close(); await connected(value); },
-      ended: (error) => { finish(); note('Sign-in ended. Type /login to try again. ' + (error.message || '')); },
+      ended: (error) => { finish(); opened.close(); note('Sign-in ended. Type /login to try again. ' + (error.message || '')); },
       isClosed: () => opened.closed,
       isExpired: () => Date.now() / 1000 >= challenge.expires_at,
     });

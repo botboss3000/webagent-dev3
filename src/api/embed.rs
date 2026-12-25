@@ -1079,6 +1079,9 @@ async fn join_site_guest(
     }
     Ok(())
 }
+/// Wrong redemptions (verifier or one-time code) after which a Connect attempt ends.
+const WRONG_REDEEMS_END: u64 = 3;
+
 pub(super) async fn redeem(
     State(app): State<App>,
     peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
@@ -1098,11 +1101,22 @@ pub(super) async fn redeem(
     let code = required(&body, "redeem_code", 72)?;
     let _guard = app.gate.lock().await;
     let key = format!("embed:challenge:{id}");
-    let doc = app.store.get(&key).await?.ok_or_else(denied)?;
-    if doc["expires"].as_u64().unwrap_or(0) <= now()
-        || doc["proof"] != URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+    let mut doc = app.store.get(&key).await?.ok_or_else(denied)?;
+    if doc["expires"].as_u64().unwrap_or(0) <= now() {
+        return Err(denied());
+    }
+    if doc["proof"] != URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
         || doc["redeem_digest"] != URL_SAFE_NO_PAD.encode(Sha256::digest(code.as_bytes()))
     {
+        // A wrong verifier or code ends the attempt after a few tries: a retried or mistyped
+        // request still gets another chance, guessing does not.
+        let wrong = doc["wrong_redeems"].as_u64().unwrap_or(0) + 1;
+        if wrong >= WRONG_REDEEMS_END {
+            app.store.delete(&key).await?;
+        } else {
+            doc["wrong_redeems"] = json!(wrong);
+            app.store.put(&key, &doc).await?;
+        }
         return Err(denied());
     }
     let user = doc["user_id"].as_str().ok_or_else(denied)?;
@@ -1631,6 +1645,94 @@ mod tests {
             assert!(!origin_valid(value), "{value}");
         }
     }
+    /// The Connect popup is `/app` opened by the widget frame inside another site's page, and the
+    /// handoff needs `window.opener`. Any Cross-Origin-Opener-Policy but `unsafe-none` on `/app`
+    /// puts the popup in a new browsing context group and cuts the opener, so Connect breaks.
+    #[tokio::test]
+    async fn the_connect_popup_page_keeps_its_opener() {
+        use tower::ServiceExt;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        for uri in ["/app?embed_auth=connect", "/app"] {
+            let request = axum::http::Request::builder()
+                .uri(uri)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let response = crate::router(app.clone()).oneshot(request).await.unwrap();
+            let policy = response
+                .headers()
+                .get("cross-origin-opener-policy")
+                .map(|value| value.to_str().unwrap_or("").trim().to_ascii_lowercase());
+            assert!(
+                policy.as_deref().is_none_or(|policy| policy == "unsafe-none"),
+                "{uri} sends Cross-Origin-Opener-Policy {policy:?}, which cuts the Connect popup's opener"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wrong_redemptions_end_the_connect_attempt() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let member = widget_member(&app, "widget-wrong-codes").await;
+        let generation =
+            app.store.account_by_id(&member).await.unwrap().unwrap()["generation"].clone();
+        let source_key = format!("auth:{}", digest(&json!(uuid())));
+        let source = json!({"user_id":member,"generation":generation,"expires":now()+3600});
+        app.store.put(&source_key, &source).await.unwrap();
+        let identity = json!({"_user_id":member,"generation":generation,"_auth_key":source_key,"expires":now()+3600});
+        let config = json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}});
+        config_put(
+            State(app.clone()),
+            Extension(json!({"_user_id":"admin"})),
+            Path("shared_default".into()),
+            Json(config),
+        )
+        .await
+        .unwrap();
+        let verifier = "fixture-verifier-abcdefghijklmnopqrstuvwxyz-0123456789";
+        let proof = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let challenge = challenge(
+            State(app.clone()),
+            Path("shared_default".into()),
+            None,
+            widget_page(),
+            Json(json!({"origin":"https://example.com","code_challenge":proof})),
+        )
+        .await
+        .unwrap()
+        .0;
+        let id = challenge["challenge_id"].as_str().unwrap();
+        let approved = authorize(
+            State(app.clone()),
+            Extension(identity),
+            Json(json!({"challenge_id":id})),
+        )
+        .await
+        .unwrap()
+        .0;
+        let code = approved["redeem_code"].as_str().unwrap().to_owned();
+        let wrong = "w".repeat(72);
+        let redeem_with = |redeem_code: String| {
+            let app = app.clone();
+            let body =
+                json!({"challenge_id":id,"code_verifier":verifier,"redeem_code":redeem_code});
+            async move { redeem(State(app), None, widget_page(), Json(body)).await }
+        };
+        for _ in 0..WRONG_REDEEMS_END {
+            assert_eq!(
+                redeem_with(wrong.clone()).await.unwrap_err().0,
+                StatusCode::FORBIDDEN
+            );
+        }
+        // The right code no longer works: the attempt ended.
+        assert!(redeem_with(code).await.is_err());
+        assert!(app
+            .store
+            .get(&format!("embed:challenge:{id}"))
+            .await
+            .unwrap()
+            .is_none());
+    }
+
     #[tokio::test]
     async fn pkce_credentials_scope_replay_and_live_revocation() {
         use axum::body::Body;
@@ -1725,6 +1827,7 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        // One wrong code (a mistyped or retried request) leaves the attempt open.
         let credential = redeem(
             State(app.clone()),
             None,

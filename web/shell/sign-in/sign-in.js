@@ -217,7 +217,9 @@ async function authorizeEmbed(me) {
         // The code goes only to the widget frame that opened this popup; that frame closes it
         // once the credential is redeemed.
         opener.postMessage({ namespace: HANDOFF, type: 'authorized', challenge_id: challenge, redeem_code: code }, location.origin);
-        status.textContent = 'Connected. You can close this window.';
+        // Not "Connected" yet: the chat on the website still redeems the code, and closes this
+        // window when it is done; if that fails, the chat says so and closes it too.
+        status.textContent = 'Finishing the connection in the website’s chat…';
       } catch (error) {
         status.textContent = error.message;
         connect.disabled = false;
