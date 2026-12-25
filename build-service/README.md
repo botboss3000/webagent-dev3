@@ -2245,6 +2245,9 @@ install replaces them, and the new record lists them under `replaced` (file, tre
 task, status). Uncommitted bytes of a task that is still open are merged in (the
 install stacks on them, see "Install trial, stacking and automatic rollback"); only a
 holder that changed the same lines refuses the install.
+A reinstall of the same tree supersedes its own earlier bytes file by file, and only when no tree
+merged into that earlier install is still open or releasing; such a tree is named as the holder
+instead (`carried_holder`, Night S, 12-23).
 Committed bytes block too when the tree is older: when both the installed bytes and the
 tree's base bytes of a file are in the checkout's history and the base is the older
 commit, the file is stale, even if the installing task has since closed (12-19: a tree
@@ -2448,6 +2451,20 @@ change (published file to candidate) to the installed bytes changes nothing (`_s
 `git merge-file`), so it publishes only code the broker already runs. `build_work preflight`
 names the install a task would stack on as `install_conflict.stacks_on`.
 
+**Merge base must be live (rule A3, Night S, 12-23).** Before it merges, `lifecycle.base_refusals` checks each
+stacked file's merge base (the tree's `baseline.tar` member). The base counts only when, for some release P in
+the running release's ancestry (the running release, then the `previous` chain in `install-lineage.json`),
+`git merge-file` with ours = the base's file, base = P's file and theirs = the running file gives the running
+file back unchanged: the base's own changes are live already. A base without the file matches only a release
+without it; a release folder that is gone is skipped. Otherwise the install refuses before anything holds or
+drains (`StackBase`, spooled as `install_refused`, the tree leaves the install queue): "the task's base for F
+matches no installed broker release, so a merge could undo a change; apply again to rebase, or install after
+task ID (session NAME) commits". It never waits. This refuses a base holding lines no release had (a crafted
+base, or a fix committed but never installed), which a clean merge would otherwise drop. Every merge root runs
+is `/usr/bin/git merge-file -p ours base theirs` in a fresh root-only folder with only `GIT_ENV`
+(`PATH=/usr/bin:/bin`, `HOME=/nonexistent`, no system or global git config, `LC_ALL=C`), so the host helper's
+own check repeats it byte for byte (release B1, `Helper.base_live` and `Helper.merge_file`).
+
 **Front of the queue.** While a task's install is the running broker and uncommitted, that task's
 `host_service_deploy` and those of every other uncommitted install in the running broker's chain sort
 ahead of every other queued job, so the installs commit (the broker's ordinary closeout commits a
@@ -2532,6 +2549,78 @@ entry out at once (`leave_install_queue`) and the next entry's turn starts. An e
 `checking_since` while its front check runs; the tree name is the task's own and stays the same
 across a rebase, so the task keeps its entry.
 
+**Root never follows a link the broker account controls (Night S, 12-23).** The task trees, the state root and
+the checkout belong to the service account, so `lifecycle.py` as root reaches them only through folder handles
+opened from `/` without following a link (`open_folder`, `open_entry`): the install queue file is written under
+a fresh name in its folder and renamed (`write_in`, never a fixed `.tmp` or a chown by path); the state root
+(0700) and the runtime folder (0751) get their owner and mode through a handle (`set_folder_owner`); the install
+trial's scratch folder is made and removed by a child process running as the service account (`trial_folder`);
+`setfacl` runs with `-P` after each folder on its way is checked; the stale-tree guard's `git log` runs as
+`/usr/bin/git` with `GIT_ENV` from `/`, as the checkout's owner when root starts it; and the front check copies
+the task tree into its scratch folder through handles (`copy_folder`): a link, fifo, socket, device, a file with
+a second link or of another owner refuses, naming its path (16 MiB a file, 4 GiB and 200,000 entries in all).
+`lifecycle.py effects --config C` lists every path an install writes outside its release folder and whether a
+restore puts it back (`install_effects`); `lifecycle.py leave-queue --config C --install-tree H` takes a refused
+tree out of the install queue and prints `{"left": true|false}` (the host helper calls it under its install lock).
+
+**Staged install (Night S, 12-23).** `lifecycle.py trial|install --install-tree H --staged DIR` installs a copy
+only root can write instead of the task tree: DIR must be exactly `<install_root>/staged/<id>`, every folder from
+`/` through `DIR/H/v3/build-service` owned by root and not writable by group or others, every entry in it and
+`DIR/H/baseline.tar` root's, no link (`staged_tree`, checked first: a refusal comes before the tree joins the
+queue, anything is spooled, held, drained or stopped). From then on the conflict check, stacking (a stacked copy
+stays root's), the trial, both config imports, the release digest, the lineage and the installer read only the
+copy. The installer is the running release's when its `install()` takes `staged`, else the copy's own (approved
+bytes only root can write), else the install refuses; `install.py` accepts only
+`<install_root>/staged/<id>/<tree>/v3/build-service` or `<install_root>/merged/<tree>`, every folder on the way
+root's. Trial and front-check receipts record the copy's digest (`staged_sha256`) and a pass is reused only for
+that copy. The front check's test files and other v3 files still come from the task tree: they only feed tests
+run as the app account. `lifecycle.py` carries the line `STAGED_INSTALL = 1` so the host helper knows it can. The
+host helper makes that copy for every approved `broker_install` once its staged-install release is live
+(release B1, live after the next `supervisor_update`); until then it runs
+installs on the task tree as before.
+
+**Rescue by hand when the broker is down (Night S, 12-23).** There is no rescue command. First let the host helper settle any broker_install it marked (`/var/lib/webagent-host/installing.json`, once the helper that writes it is live): its recovery would otherwise restore the saved release over the rescue; remove the mark by hand only after checking the broker runs the release you want. An operator with sudo
+installs one tree H whose approved request record they trust (`/var/lib/webagent-host/requests/ID.json`), from a
+copy only root can write:
+
+1. `I=/var/lib/webagent/development/build-service; S=$I/staged/rescue-$(date +%s); T=/home/ar/webagent-dev3/build-jobs/coordination/trees/H`,
+   then `sudo install -d -o root -g root -m 0755 "$I/staged" "$S" "$S/H"`.
+2. `sudo tar -C "$T" --exclude=__pycache__ --exclude='*.pyc' -cf - v3/build-service | sudo tar -C "$S/H" --no-same-owner --no-same-permissions -xf -`,
+   `sudo chmod -R go-w "$S"`, and `sudo find "$S" -type l` must print nothing.
+3. The copy must hold exactly the approved files (bytecode aside), and the small baseline (the base's top-level
+   `build-service` files and its `v3/tests` files) must hold the approved merge base (`base_files`):
+
+   ```bash
+   sudo python3 -I - /var/lib/webagent-host/requests/ID.json "$S/H" "$T/baseline.tar" <<'EOF'
+   import hashlib, io, json, pathlib, sys, tarfile
+   record, copy, P = json.load(open(sys.argv[1])), pathlib.Path(sys.argv[2]), "v3/build-service/"
+   want = {k: v for k, v in record["files"].items() if "__pycache__" not in k.split("/") and not k.endswith(".pyc")}
+   code = copy / "v3/build-service"
+   got = {str(p.relative_to(code)): hashlib.sha256(p.read_bytes()).hexdigest() for p in code.rglob("*") if p.is_file()}
+   if got != want: sys.exit("the copy differs from the approved files")
+   base = {}
+   with tarfile.open(sys.argv[3]) as src, tarfile.open(copy / "baseline.tar", "w") as out:
+       for m in src.getmembers():
+           top = m.name.startswith(P) and "/" not in m.name[len(P):]
+           if m.isfile() and (top or m.name.startswith("v3/tests/")):
+               body = src.extractfile(m).read()
+               out.addfile(m, io.BytesIO(body))
+               if top: base[m.name[len(P):]] = hashlib.sha256(body).hexdigest()
+   if base != record["base_files"]: sys.exit("the merge base differs from the approved one")
+   print("copy and base match the approved request")
+   EOF
+   ```
+
+4. Check the record is the approved `broker_install` of tree H (`"action"`, `"state"` and `"args"` in the same
+   file), then `sudo find "$S" -type l` once more: it must print nothing.
+5. With the service stopped (`sudo systemctl stop webagent-build-development.service`), run the installed
+   release's `lifecycle.py` (`service_dir` in `/etc/webagent/development/build-service.json`, never the tree's own):
+   `sudo WEBAGENT_BUILD_CONFIG=/etc/webagent/development/build-service.json python3 -B SERVICE_DIR/lifecycle.py install --config /etc/webagent/development/build-service.json --install-tree H --staged "$S"`.
+   When that release predates `--staged`, run the copy's own `"$S/H/v3/build-service/lifecycle.py"` the same way.
+6. `sudo systemctl start webagent-build-development.service`; once it answers, `buildctl.py maintenance resume
+   --task-id TASK` and check that `maintenance.json` shows `"drained": false`.
+7. `sudo rm -r -- "$S"`.
+
 **Read-only release copies in tests.** `tests/test_release_frozen_copy.py` runs `stamp_web_assets`,
 `unstamp_web_tree`, `ui_test_mount` and `stage_assets` against a real frozen copy (files 0444, folders
 0555; skipped as root, where modes prove nothing). It found that re-staging a job over its own
@@ -2548,8 +2637,9 @@ so a machine needs only SSH access:
 2. `inputs --task TASK` for the digest; `apply TASK --patch FILE --expected DIGEST --request-id ID` (a unified diff).
 3. `check TASK --check check|test|fmt|clippy [--test-filter NAME] [--feature-profile live] --expected DIGEST --request-id ID`.
 4. `preflight TASK`. A broker-only task first runs `install-broker TASK` while idle: it drains, stops the
-   service, runs `lifecycle.py install --install-tree` from the task tree (the stale-tree guard applies) and
-   always starts the service again.
+   service, runs the installed release's `lifecycle.py install --install-tree` on the task tree (the stale-tree
+   guard applies; never the tree's own `lifecycle.py`, since root must not run code the broker account can still
+   change, 12-23) and always starts the service again.
 5. `finish TASK --expected DIGEST`, then `monitor --task TASK` in the background (see "Agent guide" for its
    exit codes); `watch JOB --step` is the older follower and `progress JOB --table` prints the tables once.
    `workcopy TASK DIR` and `patch TASK DIR` make the patch for step 2 on the server.

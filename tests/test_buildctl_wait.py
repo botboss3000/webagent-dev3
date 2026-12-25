@@ -270,6 +270,9 @@ class OperatorCycleTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "stale"):client.install_broker("task-1", False, self.broker(), self.runner(fail=("install",)))
             commands = [argv[3] if argv[:3] == ["sudo", "-n", "systemctl"] else "install" for name, argv in self.calls if name == "run" and "is-active" not in argv]
             self.assertEqual(commands, ["stop", "install", "start"])
+            # Root runs the installed release's lifecycle.py, never the task tree's own (12-23).
+            install = [argv for name, argv in self.calls if name == "run" and "install" in argv][0]
+            self.assertEqual(install[4], str(Path(client.CONFIG["service_dir"]) / "lifecycle.py"))
             self.calls.clear()
             from types import SimpleNamespace
             installed = lambda argv, **kwargs: SimpleNamespace(returncode=0, stdout='{"installed": true, "version": "abc"}\n' if "install" in argv else "active\n", stderr="")

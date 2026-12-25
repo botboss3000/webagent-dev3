@@ -1,5 +1,5 @@
 """Operator installation and lifecycle; no agent-controlled paths or commands."""
-import argparse,hashlib,importlib.util,json,os,pwd,shutil,subprocess,uuid,time,fcntl,re
+import argparse,errno,hashlib,importlib.util,json,os,pwd,shutil,subprocess,uuid,time,fcntl,re
 from pathlib import Path
 def module(name,path):
  spec=importlib.util.spec_from_file_location(name,path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
@@ -48,10 +48,70 @@ def steward_spool(state_root,kind,detail):
  except Exception:pass
  finally:
   for fd in fds:os.close(fd)
+# Root path work (12-23, Night S): a folder is reached from / without following a link and a file is written through
+# the folder's handle under a fresh name, so a link the broker account plants in its own folders never redirects root.
+def open_folder(path,root_owned=False):
+ """A handle on an absolute folder reached from / without following a link. root_owned also requires each folder on
+ the way, the last included, to be owned by root and not writable by group or others. The caller closes it."""
+ path=Path(path)
+ if not path.is_absolute() or ".." in path.parts:raise PermissionError("Not an absolute folder path: %s"%path)
+ fd=os.open("/",os.O_RDONLY|os.O_DIRECTORY|os.O_CLOEXEC)
+ try:
+  for part in (*path.parts[1:],None):
+   info=os.fstat(fd)
+   if root_owned and (info.st_uid!=0 or info.st_mode&0o022):raise PermissionError("Folder not root-only on the way to %s"%path)
+   if part is None:return fd
+   try:child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=fd)
+   except OSError as error:
+    if error.errno in (errno.ELOOP,errno.ENOTDIR):raise PermissionError("A link or file stands for a folder on the way to %s"%path) from error
+    raise
+   os.close(fd);fd=child
+ except BaseException:
+  os.close(fd);raise
+def write_in(folder,name,data,mode,uid=None,gid=None):
+ """Write bytes as name in an open folder: a fresh temporary file (never a planted link), owner and mode set on its
+ handle, then a rename over name, which replaces a link there instead of following it."""
+ tmp=".%s.%s.tmp"%(name,os.urandom(6).hex())
+ fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=folder)
+ try:
+  view=memoryview(data)
+  while view:view=view[os.write(fd,view):]
+  if uid is not None:os.fchown(fd,uid,gid)
+  os.fchmod(fd,mode);os.fsync(fd)
+ except BaseException:
+  os.close(fd);os.unlink(tmp,dir_fd=folder);raise
+ os.close(fd)
+ try:os.rename(tmp,name,src_dir_fd=folder,dst_dir_fd=folder)
+ except BaseException:
+  os.unlink(tmp,dir_fd=folder);raise
+ os.fsync(folder)
+def set_folder_owner(path,uid,gid,mode):
+ """Owner and mode of a folder set on its handle, reached from / without following a link (12-23, Night S, X4): a link
+ swapped in for the folder or one on its way never makes root hand another file to the service account."""
+ fd=open_folder(path)
+ try:os.fchown(fd,uid,gid);os.fchmod(fd,mode)
+ finally:os.close(fd)
+# git as root runs it or starts it as the service account (12-23, Night S): /usr/bin/git with only these variables,
+# so no inherited setting or config file changes a result; merges run in a fresh root-only folder, so the host
+# helper can repeat them byte for byte (merge_file).
+GIT_ENV={"PATH":"/usr/bin:/bin","HOME":"/nonexistent","GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null","LC_ALL":"C"}
 def committed_blobs(checkout,name):
  """Git blob ids build-service/<name> has had in the checkout's history up to HEAD, newest first; empty when git fails."""
- out=subprocess.run(["git","-c","safe.directory="+str(checkout),"-C",str(checkout),"log","--format=","--raw","--no-abbrev",
-                     "HEAD","--","build-service/"+name],capture_output=True,text=True)
+ # 12-23, Night S (X2): the checkout's own .git/config ran a program as root (log.showSignature with gpg.program). Now a
+ # fixed git and environment, no signatures, no pager and no safe.directory (git refuses a .git owned by anyone else);
+ # as root git runs as the checkout's owner without groups, and never as root. A failure returns [], which counts more
+ # files as uncommitted: more refusals, never fewer.
+ try:
+  owner={}
+  if os.geteuid()==0:
+   fd=open_folder(checkout)
+   try:info=os.fstat(fd)
+   finally:os.close(fd)
+   if info.st_uid==0:return []
+   owner=dict(user=info.st_uid,group=info.st_gid,extra_groups=[])
+  out=subprocess.run(["/usr/bin/git","--no-pager","-C",str(checkout),"log","--no-show-signature","--format=","--raw","--no-abbrev",
+                      "HEAD","--","build-service/"+name],capture_output=True,text=True,env=dict(GIT_ENV),cwd="/",stdin=subprocess.DEVNULL,**owner)
+ except (OSError,ValueError,subprocess.SubprocessError):return []
  if out.returncode:return []
  # Each raw line is ":mode mode old new status"; keep the new blob before the old one so the list stays newest first.
  return list(dict.fromkeys(f for line in out.stdout.splitlines() for f in line.split()[3:1:-1]))
@@ -99,6 +159,15 @@ def task_states(state_root):
   try:return int(now-float(v["heartbeat"]))
   except (KeyError,TypeError,ValueError):return None
  return {k:(v.get("task_id"),status(v),idle(v)) for k,v in items.items() if isinstance(v,dict)} if isinstance(items,dict) else {}
+def carried_holder(entry,tree,name,lineage,tasks):
+ """The first tree merged into a tree's own earlier install (entry) whose task is still open or releasing and whose own
+ install changed file name, or has left the lineage (unknown, so counted); else None. Its change to that file lives only
+ in the running bytes; a file it never changed is the reinstalling tree's own to replace."""
+ for t in entry.get("merged_trees") or ():
+  if t==tree or ((tasks or {}).get(t) or (None,None))[1] not in ("open","releasing"):continue
+  mine=[e for e in lineage if e.get("tree")==t]
+  if not mine or any(name in (e.get("files") or {}) for e in mine):return t
+ return None
 def stale_tree(tree,installed,history=lambda name:set(),lineage=(),tasks=None,report=None):
  """Broker files a tree would revert: it differs from the installed release and did not start from it.
 
@@ -126,9 +195,14 @@ def stale_tree(tree,installed,history=lambda name:set(),lineage=(),tasks=None,re
    entry=next((e for e in reversed(list(lineage))if e.get("files",{}).get(name,{}).get("installed_blob")==blob),None)
    lines={l.strip() for l in candidate.read_bytes().decode("utf-8","replace").splitlines()}
    if entry is not None and all(l in lines for l in entry["files"][name]["added"]):continue
-   # The same task reinstalling its own tree supersedes its earlier uncommitted install.
-   if entry is not None and entry.get("tree")==tree.name:continue
+   # The same task reinstalling its own tree supersedes its earlier uncommitted install, unless that install carried a
+   # change to this file of another task still open or releasing (12-23, Night S, S3-4: a second install of the same
+   # tree dropped it): that task then holds the file like any holder, so its change is merged in, not dropped.
+   own=entry is not None and entry.get("tree")==tree.name
+   carried=carried_holder(entry,tree.name,name,list(lineage),tasks) if own else None
+   if own and not carried:continue
    owner=(tasks or {}).get(entry.get("tree")) if entry else None;holder_tree=entry.get("tree") if entry else None
+   if carried:owner,holder_tree=tasks[carried],carried
    # A stacked install also carries the bytes of every tree merged into it: they stay alive while one of those tasks is.
    if owner and owner[1] in ("closed","abandoned"):
     alive=next((t for t in entry.get("merged_trees") or () if ((tasks or {}).get(t) or (None,None))[1] in ("open","releasing")),None)
@@ -214,10 +288,14 @@ def yield_turn(state_root,tree,now):
 def write_install_queue(path,line):
  """Replace the install queue file, owned like its folder (the state root's owner), so the broker reads it and drops an
  abandoned task's entry (leave_install_queue) although root (lifecycle.py) writes it too."""
- path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(line))
- if os.geteuid()==0:
-  info=path.parent.stat();os.chown(tmp,info.st_uid,info.st_gid)
- os.chmod(tmp,0o600);os.replace(tmp,path)
+ path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+ # 12-23, Night S (X1): a link left at the old fixed install-queue.tmp made root overwrite another file and give it to
+ # the broker account. Now a fresh file goes through the folder's handle, reached from / without following a link.
+ folder=open_folder(path.parent)
+ try:
+  info=os.fstat(folder)
+  write_in(folder,path.name,json.dumps(line).encode(),0o600,*((info.st_uid,info.st_gid) if os.geteuid()==0 else ()))
+ finally:os.close(folder)
 def leave_install_queue(state_root,tree):
  """Take a tree out of the install queue (its task was abandoned); the next entry's turn starts now."""
  path=Path(state_root)/INSTALL_QUEUE
@@ -286,6 +364,13 @@ def holds_install(job,now=None,hold_seconds=None):
  if status=="running":return job.get("operation")!="check"
  return status=="queued" and bool(job.get("effects_started"))
 BOOT_PIN="50-reviewed-broker-release.conf"
+# System folders install writes outside the release folder; install_effects (`lifecycle.py effects`) names its paths
+# from the same values (12-23, Night S).
+UNIT_ROOT="/etc/systemd/system";LIB_ROOT="/var/lib/webagent"
+# Root-owned tool copies: (folder, release file, unit to restart, installed name). Release keys run the operator shell
+# (sudoers pins its path); webagent-dev-supply-chain-scan.timer runs the scan as ar (report-only).
+TOOLS=(("/usr/local/lib/webagent-ops","operator_shell.py",None,"operator_shell.py"),("/usr/local/sbin","artifact_prune.py",None,"v3-artifact-prune"),
+       ("/usr/local/sbin","supply_chain_scan.py",None,"v3-supply-chain-scan"))
 def boot_pin(value,unit_root="/etc/systemd/system"):
  """Plan repointing the boot host's release drop-in at value's release: (unit, drop-in, old, new, boot host), or None when absent.
 
@@ -394,37 +479,211 @@ def superseded_written(value):
  if not isinstance(safety,dict):return value
  newer={k:new for k,(old,new) in SUPERSEDED_SAFETY_DEFAULTS.items() if safety.get(k)==old}
  return {**value,"scheduler":{**scheduler,"install_safety":{**safety,**newer}}} if newer else value
-def merge_holders(tree,installed,stale,dest):
- """Copy a tree's broker files to dest and three-way merge each holder's installed bytes into the copy; return the holders that did not merge cleanly."""
- import tarfile,shutil,tempfile
- tree,installed,dest=Path(tree),Path(installed),Path(dest)
- with tarfile.open(tree/"baseline.tar") as archive:
-  base={m.name[len("v3/build-service/"):]:archive.extractfile(m).read() for m in archive.getmembers()
-        if m.isfile() and m.name.startswith("v3/build-service/") and "/" not in m.name[len("v3/build-service/"):]}
- if dest.exists():shutil.rmtree(dest)
- shutil.copytree(tree/"v3/build-service",dest,symlinks=True)
- failed=[]
+# The staged copy (12-23, Night S; build-service/README.md): the root helper copies a task's approved broker files once
+# into install_root/staged/<request id>/<tree>/: v3/build-service (no bytecode, owner root, files 0644, folders 0755) and
+# a baseline.tar of its base's v3/build-service and v3/tests members, then runs trial and install with --staged. From
+# then on both read only that copy. The helper looks for this line to know this lifecycle.py can.
+STAGED_INSTALL = 1
+STAGED_ID=re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+# Folders root reads or copies (12-23, Night S): each entry is opened through its folder's handle with O_NOFOLLOW, so a
+# link the broker account swaps in is refused, never followed. ROOT_UID is the owner a root-only copy has (tests set
+# their own uid); COPY_LIMITS bounds a copy or a read: bytes per file, bytes in all, entries.
+ROOT_UID=0
+COPY_LIMITS=(16<<20,4<<30,200000)
+def read_fd(fd,limit,path):
+ """All bytes of an open regular file; refuses past limit (it may grow while it is read)."""
+ chunks=[];total=0
+ while data:=os.read(fd,1<<20):
+  total+=len(data);chunks.append(data)
+  if total>limit:raise PermissionError("%s is over %d bytes"%(path,limit))
+ return b"".join(chunks)
+def open_entry(parent,name,path,owners=None,root_only=False,folder=None):
+ """(fd, stat) of name in an open folder, never following a link: only a folder or a regular file with one link (folder
+ True or False asks for one of them), owned by a uid in owners (None: any) and, root_only, not writable by group or
+ others. Anything else refuses, naming path."""
+ import stat
+ try:kind=os.stat(name,dir_fd=parent,follow_symlinks=False)
+ except OSError as error:raise PermissionError("%s cannot be read (%s)"%(path,error.strerror)) from None
+ is_dir=stat.S_ISDIR(kind.st_mode)
+ if not (is_dir or stat.S_ISREG(kind.st_mode)) or folder not in (None,is_dir):
+  raise PermissionError("%s is a link or not a %s"%(path,{True:"folder",False:"file"}.get(folder,"file or folder")))
+ try:fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|(os.O_DIRECTORY if is_dir else os.O_NONBLOCK),dir_fd=parent)
+ except OSError as error:raise PermissionError("%s changed while read (%s)"%(path,error.strerror)) from None
+ info=os.fstat(fd)
+ why=("it changed while read" if (info.st_dev,info.st_ino,stat.S_IFMT(info.st_mode))!=(kind.st_dev,kind.st_ino,stat.S_IFMT(kind.st_mode))
+      else "it has more than one link" if not is_dir and info.st_nlink!=1
+      else "it is owned by uid %d"%info.st_uid if owners is not None and info.st_uid not in owners
+      else "it is writable by group or others" if root_only and info.st_mode&0o022 else None)
+ if why:os.close(fd);raise PermissionError("%s is refused: %s"%(path,why))
+ return fd,info
+def copy_folder(source,dest,owners=None,skip=lambda depth,name:name=="__pycache__",seen=None):
+ """Copy a folder as root without following a link (12-23, Night S X6): every entry through open_entry, owned by a uid
+ in owners (None: the source folder's own owner), within COPY_LIMITS (seen carries the counts across calls); skip(depth,
+ name) leaves an entry out. dest is created (0755) in an existing folder; files are written 0644."""
+ import stat
+ limit,most,cap=COPY_LIMITS;seen=[0,0] if seen is None else seen;source,dest=Path(source),Path(dest)
+ def copy(src,dst,path,depth):
+  for name in sorted(os.listdir(src)):
+   if skip(depth,name):continue
+   seen[0]+=1
+   if seen[0]>cap:raise PermissionError("more than %d entries under %s"%(cap,source))
+   fd,info=open_entry(src,name,path/name,owners)
+   try:
+    if stat.S_ISDIR(info.st_mode):
+     os.mkdir(name,0o700,dir_fd=dst);sub=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=dst)
+     try:os.fchmod(sub,0o755);copy(fd,sub,path/name,depth+1)
+     finally:os.close(sub)
+     continue
+    body=read_fd(fd,limit,path/name);seen[1]+=len(body)
+    if seen[1]>most:raise PermissionError("more than %d bytes under %s"%(most,source))
+    out=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=dst)
+    try:
+     view=memoryview(body)
+     while view:view=view[os.write(out,view):]
+     os.fchmod(out,0o644)
+    finally:os.close(out)
+   finally:os.close(fd)
+ try:
+  top=open_folder(source)
+  try:
+   owners={os.fstat(top).st_uid} if owners is None else set(owners)
+   parent=open_folder(dest.parent)
+   try:os.mkdir(dest.name,0o700,dir_fd=parent);out=os.open(dest.name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=parent)
+   finally:os.close(parent)
+   try:os.fchmod(out,0o755);copy(top,out,source,0)
+   finally:os.close(out)
+  finally:os.close(top)
+ except PermissionError as error:raise PermissionError("Copy refused: %s"%error) from None
+def staged_tree(value,tree,staged):
+ """Check the --staged copy before anything joins the queue, holds, drains or stops: DIR is exactly
+ install_root/staged/<id>, and every folder from / through DIR/<tree>/v3/build-service and every entry in it (and
+ DIR/<tree>/baseline.tar) is ROOT_UID's, not writable by group or others and not a link. Returns (DIR/<tree>, the copy's
+ digest: sha256 over each build-service file's relative path, size and bytes in name order, bytecode left out)."""
+ import stat
+ where,place=Path(str(staged)),Path(value["install_root"])/"staged"
+ if not re.fullmatch(r"[0-9a-f]{64}",str(tree)) or where.parent!=place or not STAGED_ID.fullmatch(where.name):
+  raise PermissionError("Staged copy refused: %s is not %s/<id> for tree %s"%(where,place,str(tree)[:12]))
+ digest=hashlib.sha256();seen=[0,0];limit,most,cap=COPY_LIMITS;fds=[]
+ def walk(folder,path,parts):
+  for name in sorted(os.listdir(folder)):
+   seen[0]+=1
+   if seen[0]>cap:raise PermissionError("more than %d entries under %s"%(cap,path))
+   fd,info=open_entry(folder,name,path/name,{ROOT_UID},True)
+   try:
+    if stat.S_ISDIR(info.st_mode):walk(fd,path/name,parts+(name,));continue
+    body=read_fd(fd,limit,path/name);seen[1]+=len(body)
+    if seen[1]>most:raise PermissionError("more than %d bytes under %s"%(most,path))
+    # Bytecode is never approved bytes: checked like the rest, left out of the digest.
+    if "__pycache__" not in parts:digest.update("/".join(parts+(name,)).encode()+b"\0%d\0"%len(body)+body)
+   finally:os.close(fd)
+ try:
+  fds.append(open_folder(where,root_owned=True));path=where
+  for name in (tree,"v3","build-service"):path=path/name;fds.append(open_entry(fds[-1],name,path,{ROOT_UID},True,True)[0])
+  os.close(open_entry(fds[1],"baseline.tar",where/tree/"baseline.tar",{ROOT_UID},True,False)[0])
+  walk(fds[-1],path,())
+ except OSError as error:
+  raise PermissionError("Staged copy refused: "+(str(error) if isinstance(error,PermissionError) else "%s: %s"%(where,error))) from None
+ finally:
+  for fd in fds:os.close(fd)
+ return where/tree,digest.hexdigest()
+def is_staged(value,tree_dir):
+ """Whether tree_dir is a staged copy (install_root/staged/<id>/<tree>), whose install bytes stay root's."""
+ return Path(tree_dir).parent.parent==Path(value["install_root"])/"staged"
+def merge_file(ours,base,theirs,folder):
+ """`git merge-file -p ours base theirs` on three byte strings, written as files of those names in a fresh folder inside
+ folder (git's working folder too). Returns the merged bytes, or None on a conflict or a git error."""
+ import tempfile
+ with tempfile.TemporaryDirectory(prefix=".merge-",dir=folder) as scratch:
+  for name,body in (("ours",ours),("base",base),("theirs",theirs)):Path(scratch,name).write_bytes(body)
+  out=subprocess.run(["/usr/bin/git","merge-file","-p","ours","base","theirs"],cwd=scratch,env=dict(GIT_ENV),capture_output=True,timeout=60)
+ return out.stdout if out.returncode==0 else None
+def release_file(folder,name):
+ """name's bytes in a broker release folder (install.py is bootstrap.py there), reached from / without following a link;
+ None when that release has no such file. A missing folder raises FileNotFoundError."""
+ top=open_folder(folder);name="bootstrap.py" if name=="install.py" else name
+ try:
+  try:os.stat(name,dir_fd=top,follow_symlinks=False)
+  except FileNotFoundError:return None
+  fd,_=open_entry(top,name,Path(folder)/name,folder=False)
+  try:return read_fd(fd,COPY_LIMITS[0],Path(folder)/name)
+  finally:os.close(fd)
+ finally:os.close(top)
+def ancestry(install_root,running):
+ """The running release, then each release an install went over (install-lineage.json "previous"), newest first. A name
+ must match the same rule as host_helper.py's ancestry (12-23, Night R), so both walk the same releases."""
+ entries=read_lineage(install_root);chain=[running]
+ while len(chain)<=len(entries):
+  previous=next((e.get("previous") for e in reversed(entries) if isinstance(e,dict) and e.get("release")==chain[-1]),None)
+  if not isinstance(previous,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",previous) or previous in chain:break
+  chain.append(previous)
+ return chain
+def base_refusals(value,tree_dir,installed,stale):
+ """A3 (12-23, Night S): the holders whose file F has a merge base (the tree's baseline.tar) with changes no installed
+ release has. The base counts when, for some release P in the running release's ancestry, merge_file(ours = the base's
+ F, base = P's F, theirs = the running F) gives the running F back unchanged: the base's own changes are live already.
+ Otherwise a merge on it could undo a live change: a crafted base, or a committed fix never installed. ours == base is
+ never exempt (that is exactly the crafted-base drop). A member missing from the base counts as missing, not empty:
+ only a release without F matches it."""
+ base=tree_base(tree_dir);installed=Path(installed);releases=Path(value["install_root"])/"releases"
+ folder=Path(value["install_root"])/"merged";chain=ancestry(value["install_root"],installed.name);refused=[]
  for h in stale:
-  name=h["file"];theirs=installed/("bootstrap.py" if name=="install.py" else name)
-  with tempfile.TemporaryDirectory() as scratch:
-   paths=[Path(scratch,n) for n in ("ours","base","theirs")]
-   for p,body in zip(paths,((dest/name).read_bytes(),base.get(name,b""),theirs.read_bytes())):p.write_bytes(body)
-   out=subprocess.run(["git","merge-file","-p",*map(str,paths)],capture_output=True)
-  if out.returncode!=0:failed.append(h);continue
-  (dest/name).write_bytes(out.stdout)
+  name=h["file"];ours=base.get(name);live=False
+  # An unreadable or linked running release proves nothing either: the holder refuses as StackBase, with the rebase text.
+  try:theirs=release_file(installed,name)
+  except (FileNotFoundError,PermissionError):theirs=None
+  for release in chain if theirs is not None else ():
+   # A release folder that is gone, or that is not plain files (a link), proves nothing: skipped, as the host helper's
+   # base_live skips it (12-23, Night R).
+   try:older=release_file(installed if release==installed.name else releases/release,name)
+   except (FileNotFoundError,PermissionError):continue
+   if (older is None)==(ours is None) and (ours is None or merge_file(ours,older,theirs,folder)==theirs):live=True;break
+  if not live:refused.append(h)
+ return refused
+def merge_holders(tree,installed,stale,dest):
+ """Copy a tree's broker files to dest and three-way merge each holder's installed bytes into the copy; return the
+ holders that did not merge cleanly. The copy never follows a link (copy_folder: the tree folder owner's files, no
+ bytecode) and each merge is merge_file in a fresh folder beside dest, as the host helper repeats it (12-23, Night S)."""
+ tree,installed,dest=Path(tree),Path(installed),Path(dest)
+ base=tree_base(tree)
+ if dest.exists():shutil.rmtree(dest)
+ dest.parent.mkdir(parents=True,exist_ok=True);copy_folder(tree/"v3/build-service",dest)
+ failed=[];folder=open_folder(dest)
+ try:
+  for h in stale:
+   name=h["file"];theirs=release_file(installed,name)
+   if theirs is None:raise FileNotFoundError("The running broker release has no "+name)
+   out=merge_file((dest/name).read_bytes(),base.get(name,b""),theirs,dest.parent)
+   if out is None:failed.append(h);continue
+   write_in(folder,name,out,0o644)
+ finally:os.close(folder)
  return failed
 def stack(value,tree_dir,installed,stale):
- """Stacking: merge every holder's installed bytes into a copy of the tree's broker files (install_root/merged/<tree>,
- owned like task trees) instead of refusing; a holder that changes the same lines refuses (StackConflict)."""
+ """Stacking: merge every holder's installed bytes into a copy of the tree's broker files (install_root/merged/<tree>)
+ instead of refusing; a holder that changes the same lines refuses (StackConflict), and so does a merge base with
+ changes no installed release has (StackBase). The copy of a task tree is owned like task trees; the copy of a staged
+ copy stays root's (12-23, Night S)."""
  secure_dirs(Path(value["install_root"])/"merged");os.chmod(Path(value["install_root"])/"merged",0o755)
  merged=Path(value["install_root"])/"merged"/Path(tree_dir).name
+ unlive=base_refusals(value,tree_dir,installed,stale)
+ if unlive:
+  steward_spool(value["state_root"],"install_refused",{"tree":Path(tree_dir).name,"reason":"merge base matches no installed release","holders":unlive})
+  raise StackBase("Stacked install refused, nothing installed: "+"; ".join(
+   "the task's base for %s matches no installed broker release, so a merge could undo a change; apply again to rebase, or install after %s commits"
+   %(h["file"],"task %s (session %s)"%(h["task_id"],h.get("session") or "unknown") if h.get("task_id") else "tree "+str(h.get("tree"))[:12]) for h in unlive))
  failed=merge_holders(tree_dir,installed,stale,merged)
  if failed:
   raise StackConflict(stale_refusal(Path(installed).name,failed),failed)
- # The installer and the trial read task code as the service account's files; give the merged copy the same owner.
- svc=pwd.getpwnam(value["service_account"]);os.chown(merged,svc.pw_uid,svc.pw_gid);os.chmod(merged,0o755)
- for p in merged.iterdir():
-  if p.is_file() and not p.is_symlink():os.chown(p,svc.pw_uid,svc.pw_gid)
+ # A staged install reads root's files only (install.py staged), and the service account can read them (0644/0755).
+ if is_staged(value,tree_dir):return merged
+ # The installer reads a task tree's broker files only as the service account's, so the copy gets that owner: its files
+ # first, the folder last, so no entry can be swapped for a link while root still changes owners in it (review L4).
+ import stat
+ svc=pwd.getpwnam(value["service_account"]);fd=open_folder(merged)
+ try:
+  for name in os.listdir(fd):
+   if stat.S_ISREG(os.stat(name,dir_fd=fd,follow_symlinks=False).st_mode):os.chown(name,svc.pw_uid,svc.pw_gid,dir_fd=fd,follow_symlinks=False)
+  os.fchown(fd,svc.pw_uid,svc.pw_gid);os.fchmod(fd,0o755)
+ finally:os.close(fd)
  return merged
 def conflict_refused(value,tree,holders):
  """Record a same-lines conflict that ends the install. One that only waits is no refusal: the event would end the
@@ -433,6 +692,8 @@ def conflict_refused(value,tree,holders):
 class StackConflict(RuntimeError):
  """A holder changed the same lines as the installing tree; .holders names each one."""
  def __init__(self,text,holders):super().__init__(text);self.holders=holders
+class StackBase(RuntimeError):
+ """A3: a merge base with changes no installed release has; the install refuses (it never waits) and the task rebases."""
 # The install trial's exit status for "wait, then try again" (sysexits EX_TEMPFAIL): the host helper keeps the request.
 TRIAL_WAIT=75
 def stacked_trees(stale,lineage):
@@ -633,11 +894,8 @@ def ensure_trial(value,code,tree_dir,settings,config_path):
  stages=trial_stages(changed);result={"tree":tree_dir.name,"code_sha256":digest,"stages":stages,"changed":changed[:40],"at":time.time()}
  if stages:
   account=pwd.getpwnam(value["service_account"]);trials=Path(value["state_root"])/"coordination/install-trials";scratch=trials/tree_dir.name
-  # Root makes these folders; the stages run as the service account, so it must own both (12-19: a root-owned
-  # install-trials folder refused the first real trial with Errno 13).
   if trials.is_symlink():raise PermissionError("Install trial folder symlink")
-  trials.mkdir(parents=True,mode=0o700,exist_ok=True);os.chown(trials,account.pw_uid,account.pw_gid)
-  remove_tree(scratch);scratch.mkdir(mode=0o700);os.chown(scratch,account.pw_uid,account.pw_gid)
+  trial_folder(account,scratch,True)
   # -B and PYTHONDONTWRITEBYTECODE: the stages import the task tree's own modules and must not leave
   # __pycache__ bytecode in it (12-20: buildctl close then refused the tree as differing from the checkout).
   command=["/usr/bin/python3","-I","-B",str(Path(__file__).resolve()),"trial-run","--config",str(config_path),"--code",str(code),
@@ -654,7 +912,7 @@ def ensure_trial(value,code,tree_dir,settings,config_path):
                  (lines[-1][:600]+(" | "+"\n".join(lines[:-1])[-900:] if len(lines)>1 else "") if lines else "trial exited %d"%out.returncode))
   except (subprocess.TimeoutExpired,ValueError,IndexError) as error:
    result.update(passed=False,error=type(error).__name__+": "+str(error)[-300:])
-  finally:remove_tree(scratch)
+  finally:trial_folder(account,scratch,False)
  else:result.update(passed=True,seconds={},skipped="no broker code changed")
  secure_dirs(path.parent);atomic(path,result)
  if not result["passed"]:
@@ -664,6 +922,28 @@ def ensure_trial(value,code,tree_dir,settings,config_path):
              +"). Nothing changed for other sessions. Fix it, apply and request the install again.")
   raise RuntimeError("Install trial failed, nothing installed; the running broker is unchanged: "+result["error"])
  return result
+# The service account's half of trial_folder: lifecycle.py's own trial_folder, loaded from this file, run as that account.
+TRIAL_FOLDER=("import importlib.util,os,sys,types\n"
+ "spec=importlib.util.spec_from_file_location('lifecycle_trial_folder',sys.argv[1]);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)\n"
+ "m.trial_folder(types.SimpleNamespace(pw_uid=os.getuid(),pw_gid=os.getgid()),sys.argv[2],sys.argv[3]=='make')\n")
+def trial_folder(account,scratch,make):
+ """The install trial's scratch folder made fresh (make) or removed (best effort, as remove_tree). The stages run as
+ the service account (account), so it must own both folders (12-19: a root-owned install-trials folder refused the first
+ real trial with Errno 13). 12-23, Night S (X3): as root, a child running as that account does the work, so root never
+ makes, chowns, chmods or removes by path in that account's folders, where a planted link would redirect root."""
+ scratch=Path(scratch);trials=scratch.parent
+ if os.geteuid()==0:
+  if account.pw_uid==0:raise PermissionError("The install trial runs as the service account, never as root")
+  try:
+   out=subprocess.run([__import__("sys").executable,"-I","-B","-c",TRIAL_FOLDER,str(Path(__file__).resolve()),str(scratch),"make" if make else "remove"],
+                      user=account.pw_uid,group=account.pw_gid,extra_groups=[],capture_output=True,text=True,cwd="/",env={"PATH":"/usr/bin:/bin"},timeout=600)
+   failed=out.returncode and ((out.stderr or out.stdout).strip()[-300:] or "exit %d"%out.returncode)
+  except (OSError,subprocess.SubprocessError) as error:failed=type(error).__name__+": "+str(error)[-200:]
+  if failed and make:raise PermissionError("Install trial folder: the service account could not make it: "+failed)
+  return
+ if make:trials.mkdir(parents=True,mode=0o700,exist_ok=True);os.chown(trials,account.pw_uid,account.pw_gid)
+ remove_tree(scratch)
+ if make:scratch.mkdir(mode=0o700);os.chown(scratch,account.pw_uid,account.pw_gid)
 # The front check (install queue step 1, 12-23): the broker tests run on exactly the bytes an install would put live.
 # The line run_front_tests adds when the test container ended with another exit code than unittest's own.
 FRONT_EXIT="front check container exit code: "
@@ -711,19 +991,19 @@ def run_front_tests(value,tree_dir,code,names,timeout,scratch):
  """Run the named broker test modules on the tree's tests with code as its build-service, in the pinned test image:
  no network, read-only, the app user (as the broker's python checks run). Returns (output, finished). A run past
  timeout is stopped (its container removed) and reported unfinished."""
- import shutil
  image=(value.get("scheduler") or {}).get("ui_test_image")
  if not isinstance(image,str) or not re.fullmatch(r"sha256:[a-f0-9]{64}",image):raise RuntimeError("front check: no pinned test image (scheduler.ui_test_image)")
- scratch=Path(scratch);remove_tree(scratch);scratch.mkdir(parents=True,mode=0o755)
+ scratch=Path(scratch);remove_tree(scratch);scratch.mkdir(parents=True,mode=0o755);scratch.chmod(0o755)
  # The tree's whole v3 folder, as python_test_check builds it: tests read repo files (Dockerfile, deploy.sh,
  # build.rs, docs) beside tests/ (review 12-23 M2-1). Its own build-service is replaced by the install bytes; data/
  # (private inspection snapshots) is left out, as python_test_check leaves it out.
  source=Path(tree_dir)/"v3"
- skip=lambda folder,names:[n for n in names if n=="__pycache__" or (Path(folder)==source and n in ("build-service","target","data"))]
- copied=time.time();shutil.copytree(source,scratch/"v3",symlinks=True,ignore=skip)
- shutil.copytree(code,scratch/"v3/build-service",symlinks=True,ignore=shutil.ignore_patterns("__pycache__"))
- for path in [scratch,*scratch.rglob("*")]:
-  if not path.is_symlink():path.chmod(0o755 if path.is_dir() else 0o644)
+ skip=lambda depth,name:name=="__pycache__" or (depth==0 and name in ("build-service","target","data"))
+ # Root copies through folder handles and never follows a link (12-23, Night S X6): the tree's files only as the service
+ # account's, the install bytes as root's or its; a link or anything else refuses, naming its path. Files 0644, folders 0755.
+ uid=value.get("service_uid",os.getuid());seen=[0,0]
+ copied=time.time();copy_folder(source,scratch/"v3",{uid},skip,seen)
+ copy_folder(code,scratch/"v3/build-service",{ROOT_UID,uid},seen=seen)
  # How long the scratch took to build, kept in the receipt (front_check) to watch it against the limit.
  value.setdefault("_front_copy_seconds",[]).append(round(time.time()-copied,1))
  name="webagent-front-check-"+Path(tree_dir).name[:16]
@@ -748,27 +1028,31 @@ def run_front_tests(value,tree_dir,code,names,timeout,scratch):
   subprocess.run(["docker","rm","-f",name],capture_output=True)
   return str(error.stderr or "")[-2000:] if not isinstance(error.stderr,bytes) else error.stderr.decode(errors="replace")[-2000:],False
  finally:remove_tree(scratch)
-def front_check(value,code,tree_dir,settings,merged=(),runner=None):
+def front_check(value,code,tree_dir,settings,merged=(),runner=None,staged=None,source=None):
  """The broker tests on exactly these install bytes (code: the tree's own broker files, or the stacked copy carrying
  merged holders' files), before anything holds or drains. Failures the installed release has too are known, not this
  change's. A passing result is kept by code digest (install_root/front-checks/<tree>.json) and reused for the same
- bytes. Returns the result; its "passed" says whether the install may go on."""
- code,tree_dir=Path(code),Path(tree_dir);runner=runner or run_front_tests
+ bytes. Returns the result; its "passed" says whether the install may go on. With a staged copy (12-23, Night S),
+ tree_dir is the copy, source the task tree whose tests and other v3 files the check reads (they only feed tests run
+ as the app account), and staged the copy's digest: the receipt records it, and only a pass with it is reused."""
+ code,tree_dir=Path(code),Path(tree_dir);runner=runner or run_front_tests;source=Path(source or tree_dir)
  path=Path(value["install_root"])/"front-checks"/(tree_dir.name+".json")
+ if staged and not (source/"v3/tests").is_dir():raise RuntimeError("front check: the task tree has no tests folder ("+str(source)+")")
  base=tree_base(tree_dir);changed=sorted(p.name for p in code.iterdir() if p.is_file() and base.get(p.name)!=p.read_bytes())
  tests=[n for n in changed if n.endswith(".py")]
- names=front_test_names(tree_dir/"v3/tests",tests) if tests else []
+ names=front_test_names(source/"v3/tests",tests) if tests else []
  # The receipt covers the code and the test files that judge it: a later test edit never reuses an old pass.
  suite=hashlib.sha256()
- for name in names:suite.update(name.encode()+b"\0"+(tree_dir/"v3/tests"/(name+".py")).read_bytes()+b"\0")
+ for name in names:suite.update(name.encode()+b"\0"+(source/"v3/tests"/(name+".py")).read_bytes()+b"\0")
  digest=code_digest(code)+":"+suite.hexdigest()[:32]
  try:old=json.loads(path.read_text()) if path.is_file() else {}
  except (OSError,ValueError):old={}
- if old.get("passed") and old.get("code_sha256")==digest:
+ if old.get("passed") and old.get("code_sha256")==digest and (staged is None or old.get("staged_sha256")==staged):
   # Same bytes, but say how they are stacked now: install-check-warning reads "merged" to find the code (review 12-24).
   if old.get("merged")!=sorted(merged)[:40]:old["merged"]=sorted(merged)[:40];secure_dirs(path.parent);atomic(path,old)
   return {**old,"reused":True}
- result={"tree":tree_dir.name,"code_sha256":digest,"changed":changed[:40],"merged":sorted(merged)[:40],"tests":names,"at":time.time()}
+ result={"tree":tree_dir.name,"code_sha256":digest,"changed":changed[:40],"merged":sorted(merged)[:40],"tests":names,"at":time.time(),
+         **({"staged_sha256":staged} if staged else {})}
  if not names:
   result.update(passed=True,skipped="no broker test reaches a changed module")
  else:
@@ -776,16 +1060,16 @@ def front_check(value,code,tree_dir,settings,merged=(),runner=None):
   # account could swap for a link mid-copy (review 12-23 F2-3).
   scratch=Path(value["install_root"])/"front-check-scratch"/tree_dir.name;secure_dirs(scratch.parent);started=time.time()
   limit=settings["front_check_timeout_seconds"]
-  output,finished=runner(value,tree_dir,code,names,limit,scratch)
+  output,finished=runner(value,source,code,names,limit,scratch)
   failed=front_failures(output);known=[]
   # Only a test module the task left as it was at its base can hold a known failure: a new or edited test fails on
   # the installed release too (the feature is not there yet), and that must refuse, not pass (review 12-23).
-  same=tree_tests_unchanged(tree_dir,{f.split(".")[0] for f in failed})
+  same=tree_tests_unchanged(tree_dir,{f.split(".")[0] for f in failed},source)
   left=limit-(time.time()-started)
   if finished and failed and same and left>=1:
    # The same tests on the installed broker's files, inside what is left of the one limit: a failure it has too is
    # not this install's.
-   live,done=runner(value,tree_dir,Path(value["service_dir"]),sorted(same),int(left),scratch)
+   live,done=runner(value,source,Path(value["service_dir"]),sorted(same),int(left),scratch)
    known=sorted(f for f in set(failed)&set(front_failures(live)) if f.split(".")[0] in same) if done else []
   new=[f for f in failed if f not in known]
   ran=re.findall(r"^Ran (\d+) tests?",output,re.M)
@@ -795,8 +1079,9 @@ def front_check(value,code,tree_dir,settings,merged=(),runner=None):
   if finished and not ran and not new:result["error"]="the broker tests did not run: "+output[-600:]
  secure_dirs(path.parent);atomic(path,result)
  return result
-def tree_tests_unchanged(tree_dir,modules):
- """The test modules among these that the task's tree holds exactly as at its base (baseline.tar)."""
+def tree_tests_unchanged(tree_dir,modules,current=None):
+ """The test modules among these that the task's tree holds exactly as at its base (baseline.tar). current: the task
+ tree holding the test files when tree_dir is a staged copy, whose baseline.tar still has the base's v3/tests members."""
  import tarfile
  names={"v3/tests/"+m+".py":m for m in modules if re.fullmatch(r"\w+",m)}
  if not names:return set()
@@ -804,11 +1089,12 @@ def tree_tests_unchanged(tree_dir,modules):
   base={m.name:archive.extractfile(m).read() for m in archive.getmembers() if m.isfile() and m.name.startswith("v3/tests/")}
  # A shared helper under tests/ (not a test_ module) that the task changed or added can break an unchanged test
  # module: then no failure is known (review 12-23).
- tests=Path(tree_dir)/"v3/tests";shared={"v3/tests/"+str(p.relative_to(tests)) for p in tests.rglob("*.py") if not p.name.startswith("test_") and "__pycache__" not in p.parts}
+ now=Path(current or tree_dir)
+ tests=now/"v3/tests";shared={"v3/tests/"+str(p.relative_to(tests)) for p in tests.rglob("*.py") if not p.name.startswith("test_") and "__pycache__" not in p.parts}
  shared|={n for n in base if n.endswith(".py") and not n.rsplit("/",1)[1].startswith("test_")}
- if any(not (Path(tree_dir)/n).is_file() or base.get(n)!=(Path(tree_dir)/n).read_bytes() for n in shared):return set()
- return {m for n,m in names.items() if n in base and (Path(tree_dir)/n).is_file() and (Path(tree_dir)/n).read_bytes()==base[n]}
-def front_turn(value,tree_dir,code,stale,states,settings,stack_again,now=time.time):
+ if any(not (now/n).is_file() or base.get(n)!=(now/n).read_bytes() for n in shared):return set()
+ return {m for n,m in names.items() if n in base and (now/n).is_file() and (now/n).read_bytes()==base[n]}
+def front_turn(value,tree_dir,code,stale,states,settings,stack_again,now=time.time,staged=None,source=None):
  """The front of the install queue checks its install bytes while keeping its place (front_check_mark pauses the
  front timeout). If the bytes change during the check (another install committed or went live, so the stack differs)
  the check repeats on the new bytes, at most three times. A failure gives the turn to the next tree and leaves board
@@ -817,7 +1103,7 @@ def front_turn(value,tree_dir,code,stale,states,settings,stack_again,now=time.ti
  merged=lambda s:sorted({h["file"] for h in s or ()})
  for _ in range(3):
   front_check_mark(state,tree,now(),True)
-  try:result=front_check(value,code,tree_dir,settings,merged(stale))
+  try:result=front_check(value,code,tree_dir,settings,merged(stale),staged=staged,source=source)
   finally:front_check_mark(state,tree,now(),False)
   if not result["passed"]:break
   again,stale_again=stack_again()
@@ -834,7 +1120,8 @@ def front_turn(value,tree_dir,code,stale,states,settings,stack_again,now=time.ti
  if front:board_note(value,front.get("task_id"),"Automatic: your broker install's turn at the front of the install queue started (task %s's front check failed)."%task)
  raise RuntimeError("Install front check failed, nothing installed; the running broker is unchanged: "+why[:900])
 def front_checked(value,tree_dir,merged):
- """Refuse a stacked install unless the root-owned front-check receipt passed on exactly these merged bytes."""
+ """Refuse a stacked install unless the root-owned front-check receipt passed on exactly these merged bytes; for a
+ staged copy, a pass made from that same copy (staged_sha256, 12-23 Night S)."""
  path=Path(value["install_root"])/"front-checks"/(Path(tree_dir).name+".json")
  try:receipt=json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else {}
  except (OSError,ValueError):receipt={}
@@ -843,26 +1130,58 @@ def front_checked(value,tree_dir,merged):
                      +" has none, e.g. its request waited from before the front check went live); nothing installed, request the install again: its trial runs the check")
  if str(receipt.get("code_sha256","")).split(":")[0]!=code_digest(merged):
   raise RuntimeError("Stacked install refused: the merged bytes differ from the front-checked bytes (another install changed them); nothing installed, request the install again")
+ if is_staged(value,tree_dir) and receipt.get("staged_sha256")!=staged_tree(value,Path(tree_dir).name,Path(tree_dir).parent)[1]:
+  raise RuntimeError("Stacked install refused: the front-check pass was not made on this staged copy; nothing installed, request the install again")
  return receipt
 def give_up_turn(value,tree,why=None):
  """A refused install leaves the install queue so it does not hold the front for the next session; the new front
- gets a board note (review 12-23 M2-2). Does nothing for a tree not in the line."""
- if not tree or not leave_install_queue(value["state_root"],tree):return
+ gets a board note (review 12-23 M2-2). Does nothing for a tree not in the line. Returns whether the tree left it."""
+ if not tree or not leave_install_queue(value["state_root"],tree):return False
  front=next_front(value["state_root"])
  if front:
   # Fixed wording: the refused install's error text belongs to its own session, not to the next one (N12-3).
   task=(task_states(value["state_root"]).get(tree) or (None,))[0]
   board_note(value,front.get("task_id"),"Automatic: task %s's install request failed; your broker install is now at the front of the install queue."%task)
+ return True
 def next_front(state_root):
  try:line=json.loads((Path(state_root)/INSTALL_QUEUE).read_text())
  except (OSError,ValueError):return None
  return line[0] if line and isinstance(line[0],dict) else None
+# The largest baseline.tar root reads (the host helper reads at most 1 GiB too).
+BASELINE_LIMIT=1<<30
 def tree_base(tree):
  """A task tree's broker files at its base (baseline.tar), by name."""
  import tarfile
- with tarfile.open(Path(tree)/"baseline.tar") as archive:
+ # Root opens it without following a link: a plain single-link file of at most BASELINE_LIMIT, read through that open
+ # file, so memory holds only the members it reads (review 12-25; in the unstaged stack path it sits in the broker
+ # account's task tree).
+ top=open_folder(tree)
+ try:fd,info=open_entry(top,"baseline.tar",Path(tree)/"baseline.tar",folder=False)
+ finally:os.close(top)
+ if info.st_size>BASELINE_LIMIT:os.close(fd);raise PermissionError("%s is over %d bytes"%(Path(tree)/"baseline.tar",BASELINE_LIMIT))
+ with os.fdopen(fd,"rb") as file,tarfile.open(fileobj=file,mode="r:") as archive:
   return {m.name[len("v3/build-service/"):]:archive.extractfile(m).read() for m in archive.getmembers()
           if m.isfile() and m.name.startswith("v3/build-service/") and "/" not in m.name[len("v3/build-service/"):]}
+def staged_trial(value,tree_dir,staged,run):
+ """run() is ensure_trial. For a staged copy (12-23, Night S) a trial receipt counts only when that copy made it
+ (staged_sha256): any other is dropped first, so the trial runs again on the copy, never reusing a pass on task-tree
+ bytes that could change while they were tried; a fresh pass is stamped with the copy's digest."""
+ if not staged:return run()
+ path=trial_receipt(value["install_root"],tree_dir)
+ try:old=json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else {}
+ except (OSError,ValueError):old={}
+ if old.get("staged_sha256")!=staged:path.unlink(missing_ok=True)
+ result=run()
+ if not result.get("reused"):secure_dirs(path.parent);atomic(path,{**result,"staged_sha256":staged})
+ return {**result,"staged_sha256":staged}
+def staged_installer(source,copy):
+ """The installer for a staged install: the running one (source) when it can install a staged copy, else the staged
+ copy's own install.py, which holds approved bytes read from the root-only copy (12-23, Night S); neither refuses."""
+ import inspect
+ for name,folder in (("reviewed_service_installer",source),("staged_service_installer",copy)):
+  installer=module(name,installation_entry(folder))
+  if "staged" in inspect.signature(installer.install).parameters:return installer
+ raise RuntimeError("Neither the running installer nor the staged copy's can install a staged copy; nothing installed")
 def audit_gate(value,config_path,task):
  """The running broker's pre-build audit gate for a task's install, asked through its CLI as the operator. Only a broker
  that is down (audit --install-gate says unreachable) lets it go on unjudged, or no install could repair that broker: a
@@ -891,6 +1210,12 @@ def trial(args):
  if os.geteuid()!=0:raise PermissionError("The install trial starts as root")
  if not args.install_tree or not re.fullmatch(r"[0-9a-f]{64}",args.install_tree):raise ValueError("Exact reviewed tree hash required")
  value=cfg.load(args.config);tree_dir=Path(value["state_root"])/"coordination/trees"/args.install_tree
+ # --staged DIR (12-23, Night S): the root helper's copy of the approved bytes. The conflict check, stacking, the trial
+ # and the config import read only that copy; the front check's tests and other v3 files still come from the task tree
+ # (source), as they only feed tests run as the app account. A copy that is not root-only refuses here, before this
+ # tree joins the queue or anything holds or drains.
+ source=tree_dir;staged=getattr(args,"staged",None)
+ if staged:tree_dir,staged=staged_tree(value,args.install_tree,staged)
  installed=Path(value["service_dir"]);code=tree_dir/"v3/build-service"
  states=task_states(value["state_root"]);front_seconds=60*int(((value.get("scheduler")or{}).get("park_after_minutes"))or 15)
  # The audit comes first: an install that waits for it has no place in the install queue, so others go ahead.
@@ -910,6 +1235,9 @@ def trial(args):
   found=install_conflict(tree_dir,live,Path(value["checkout_root"]),value["install_root"],value["state_root"])["stale"]
   return (stack(value,tree_dir,live,found) if found else own),found
  try:code,stale=stacked()
+ except StackBase as error:
+  # A merge base no installed release had never clears by waiting: refuse, and leave the line if this tree is in it.
+  give_up_turn(value,args.install_tree,error);raise
  except StackConflict as error:
   # Only open holders clear by themselves (their release commits or they are abandoned); anything else needs a rebase.
   if not all(h.get("status") in ("open","releasing") for h in error.holders):
@@ -932,7 +1260,7 @@ def trial(args):
  install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True,check_seconds=limit)
  # Any refusal or error from here on gives the front to the next install at once instead of holding it (M2-2).
  try:
-  code,front=front_turn(value,tree_dir,code,stale,states,settings,stacked)
+  code,front=front_turn(value,tree_dir,code,stale,states,settings,stacked,staged=staged,source=source)
   # Before draining: the config this install would write must suit both releases (installdry, 12-21).
   try:dry=config_dry_run(args.config,code)
   except RuntimeError as error:
@@ -940,7 +1268,7 @@ def trial(args):
    steward_spool(value["state_root"],"install_trial_failed",{"tree":tree_dir.name,"task":task,"error":str(error)[-300:]})
    board_note(value,task,"Automatic: your broker install was refused before going live: "+str(error)[-700:]+". Nothing changed for other sessions.")
    raise
-  return {**ensure_trial(value,code,tree_dir,settings,args.config),"config_dry_run":dry,"front_check":front,"audit":str(gate.get("reason"))[:300]}
+  return {**staged_trial(value,tree_dir,staged,lambda:ensure_trial(value,code,tree_dir,settings,args.config)),"config_dry_run":dry,"front_check":front,"audit":str(gate.get("reason"))[:300]}
  except BaseException as error:
   give_up_turn(value,args.install_tree,error);raise
 ROLLBACK_REQUEST="coordination/broker-rollback.json"
@@ -1069,6 +1397,13 @@ def install(args):
    backup.write_bytes(Path(args.config).read_bytes());backup.chmod(0o600)
    print(json.dumps({"config_keys_dropped":dropped,"backup":str(backup)}),flush=True)
   checkout=Path(value["checkout_root"]);install_root=Path(value["install_root"])
+ # --staged DIR (12-23, Night S): install the root helper's copy of the approved bytes. The conflict check, stacking,
+ # both config imports, the release digest, the lineage and the installer read only that copy; one that is not
+ # root-only refuses before the install starts: nothing requested, queued, held, drained or stopped.
+ staged=getattr(args,"staged",None)
+ if staged:
+  if not args.install_tree:raise ValueError("--staged needs --install-tree")
+  staged_dir,staged=staged_tree(value,args.install_tree,staged)
  unit_name="webagent-build-"+value["instance"]+".service"
  steward_spool(value["state_root"],"install_requested",{"tree":args.install_tree})
  if subprocess.run(["systemctl","is-active","--quiet",unit_name]).returncode==0:raise RuntimeError("Drain and stop the service before installing reviewed code")
@@ -1082,6 +1417,7 @@ def install(args):
    raise RuntimeError("Build queue must be idle before installation")
  if args.install_tree and (len(args.install_tree)!=64 or any(c not in "0123456789abcdef" for c in args.install_tree)):raise ValueError("Exact reviewed tree hash required")
  reviewed=Path(value["state_root"])/"coordination/trees"/args.install_tree/"v3/build-service" if args.install_tree else source
+ if staged:reviewed=staged_dir/"v3/build-service"
  replaced=[];tree_dir=reviewed.parent.parent;merged=None;stacked=[];running_before=None
  if args.install_tree and args.config and Path(args.config).exists():
   installed=Path(json.loads(Path(args.config).read_text()).get("service_dir",""))
@@ -1099,6 +1435,7 @@ def install(args):
     except StackConflict as error:
      conflict_refused(value,args.install_tree,error.holders)
      install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True,check_seconds=check_seconds);raise
+    except StackBase as error:give_up_turn(value,args.install_tree,error);raise
     # Merged bytes have no approver's digest of their own: they install only with a passed front check on exactly
     # these bytes (the helper's check_installed ties the rest to the approved files and the running release).
     try:front_checked(value,tree_dir,merged)
@@ -1111,7 +1448,7 @@ def install(args):
     steward_spool(value["state_root"],"install_refused",{"tree":args.install_tree,"reason":"install queue","holder_task":ahead.get("task_id")})
     raise RuntimeError(queue_refusal(ahead))
    # Trial before the swap: reuses the host helper's passing receipt for these exact bytes, else runs it now.
-   ensure_trial(value,reviewed,tree_dir,install_safety(value.get("scheduler")),args.config)
+   staged_trial(value,tree_dir,staged,lambda:ensure_trial(value,reviewed,tree_dir,install_safety(value.get("scheduler")),args.config))
    # Again here, before the config is written: the live file may have changed since the trial.
    config_dry_run(args.config,reviewed)
  digest=hashlib.sha256()
@@ -1127,7 +1464,7 @@ def install(args):
  try:
   value=superseded_written(carry_live_keys(value,reviewed_config,args.config));validate_beside(reviewed_config,value,cfg)
  except Exception as error:raise RuntimeError("The new release rejects the live broker config (remove or rename the setting first): "+str(error)[:300]) from None
- boot=boot_pin(value);boot_home=Path(value["install_root"]).parent/"boot-supervisor"
+ boot=boot_pin(value,UNIT_ROOT);boot_home=Path(value["install_root"]).parent/"boot-supervisor"
  if boot:secure_dirs(boot_home)
  config_path=Path(args.config or "/etc/webagent/"+args.instance+"/build-service.json")
  secure_dirs(config_path.parent);secure_dirs(Path(value["service_dir"]).parent)
@@ -1136,25 +1473,28 @@ def install(args):
  if account.pw_uid!=pwd.getpwnam(value["source_owner"]).pw_uid:
   import shutil
   if not shutil.which("setfacl"):raise RuntimeError("Install the Linux acl package before using a separate service account")
-  subprocess.run(["setfacl","-m","u:"+account.pw_name+":rwx",str(checkout)],check=True)
+  # 12-23, Night S (R6): setfacl -P never follows a link (a link argument is skipped, a link met in the walk is not
+  # entered), and each top folder is first reached from / without following one. Left open: a folder on the way
+  # swapped for a link between that check and setfacl's own path walk.
+  os.close(open_folder(checkout));subprocess.run(["setfacl","-P","-m","u:"+account.pw_name+":rwx",str(checkout)],check=True)
   for relative in ("src","ui","web","tools","build-service","abilities","plugins/gates","tests","docs","config"):
    path=checkout/relative
    if path.is_symlink():raise PermissionError("Source ACL path is a symlink")
    if not path.exists():continue
-   subprocess.run(["setfacl","-R","-m","u:"+account.pw_name+":rwX",str(path)],check=True)
+   os.close(open_folder(path));subprocess.run(["setfacl","-R","-P","-m","u:"+account.pw_name+":rwX",str(path)],check=True)
    for directory in [path,*[p for p in path.rglob("*") if p.is_dir() and not p.is_symlink()]]:
-    if directory.is_dir():subprocess.run(["setfacl","-m","d:u:"+account.pw_name+":rwX,d:u:"+value["source_owner"]+":rwX",str(directory)],check=True)
+    if directory.is_dir():subprocess.run(["setfacl","-P","-m","d:u:"+account.pw_name+":rwX,d:u:"+value["source_owner"]+":rwX",str(directory)],check=True)
   for relative in ("Cargo.toml","Cargo.lock","build.rs","Dockerfile",".gitignore","README.md","deploy.sh","sandbox.py","live-files.json","rustfmt.toml"):
    file=checkout/relative
    if file.is_symlink():raise PermissionError("Source ACL file is a symlink")
-   if file.is_file():subprocess.run(["setfacl","-m","u:"+account.pw_name+":rw",str(file)],check=True)
+   if file.is_file():subprocess.run(["setfacl","-P","-m","u:"+account.pw_name+":rw",str(file)],check=True)
  for key in ("state_root","workspace_root"):
   p=Path(value[key]);p.mkdir(parents=True,exist_ok=True)
-  if key=="state_root":os.chown(p,account.pw_uid,account.pw_gid);os.chmod(p,0o700)
+  if key=="state_root":set_folder_owner(p,account.pw_uid,account.pw_gid,0o700)
  runtime=Path(value["runtime_root"]);runtime.parent.mkdir(parents=True,exist_ok=True)
  if not runtime.exists():runtime.mkdir(mode=0o751)
  if runtime.is_symlink():raise PermissionError("Runtime symlink")
- os.chown(runtime,0,account.pw_gid);os.chmod(runtime,0o751)
+ set_folder_owner(runtime,0,account.pw_gid,0o751)
  previous=config_path.read_bytes() if config_path.exists() else None
  if previous:
   history=config_path.parent/"history";secure_dirs(history)
@@ -1163,8 +1503,9 @@ def install(args):
   atomic(config_path.with_name("build-service.previous.json"),json.loads(previous))
  atomic(config_path,value);os.environ["WEBAGENT_BUILD_CONFIG"]=str(config_path);os.environ["WEBAGENT_BUILD_MODULE_ROOT"]=str(source)
  try:
-  installer=module("reviewed_service_installer",installation_entry(source))
-  if merged is None:installer.install(args.install_tree)
+  installer=staged_installer(source,staged_dir/"v3/build-service") if staged else module("reviewed_service_installer",installation_entry(source))
+  if staged:installer.install(args.install_tree,staged=str(reviewed))
+  elif merged is None:installer.install(args.install_tree)
   elif "merged" in __import__("inspect").signature(installer.install).parameters:installer.install(args.install_tree,merged=str(merged))
   else:raise RuntimeError("The running installer cannot install a merged copy; install a tree that carries the holder's change")
  except BaseException:
@@ -1177,26 +1518,54 @@ def install(args):
   except (OSError,ValueError,__import__("tarfile").TarError):pass
  unit_name="webagent-build-"+value["instance"]+".service"
  text="[Unit]\nDescription=WebAgent build service "+value["instance"]+"\nAfter=docker.service\nRequires=docker.service\n\n[Service]\nType=simple\nEnvironment=WEBAGENT_BUILD_CONFIG="+str(config_path)+"\nExecStart=/usr/bin/python3 -I "+value["service_dir"]+"/bootstrap.py --foreground\nRestart=on-failure\nTimeoutStopSec=90\nUMask=0077\n\n[Install]\nWantedBy=multi-user.target\n"
- unit=Path("/etc/systemd/system")/unit_name
+ unit=Path(UNIT_ROOT)/unit_name
  if unit.is_symlink():raise PermissionError("Unit symlink")
  unit.write_text(text);unit.chmod(0o644);subprocess.run(["systemctl","daemon-reload"],check=True)
- # Release keys run a root-owned copy of the operator shell (sudoers pins its path); keep it current.
- # The root host helper is not copied here: its supervisor_update action replaces it after approval.
- for folder,name,unit,installed in (("/usr/local/lib/webagent-ops","operator_shell.py",None,"operator_shell.py"),
-                                    ("/usr/local/sbin","artifact_prune.py",None,"v3-artifact-prune"),
-                                    # Run as ar by webagent-dev-supply-chain-scan.timer (report-only).
-                                    ("/usr/local/sbin","supply_chain_scan.py",None,"v3-supply-chain-scan")):
+ # Keep the root-owned tool copies current (TOOLS). The root host helper is not copied here: its supervisor_update
+ # action replaces it after approval.
+ for folder,name,unit,installed in TOOLS:
   folder=Path(folder)
   if not folder.is_dir() or folder.is_symlink():continue
   body=(Path(value["service_dir"])/name).read_bytes();target=folder/installed
   if target.exists() and target.read_bytes()==body:continue
   copy=folder/(installed+".new");copy.write_bytes(body);copy.chmod(0o755 if folder.name=="sbin" else 0o644);os.replace(copy,target)
   if unit:subprocess.run(["systemctl","try-restart",unit],check=False)
- boot_host=repoint_boot(boot,boot_home/(BOOT_PIN+".previous")) if boot else {"drop_in":"absent","changed":False,"note":"no "+BOOT_PIN+" drop-in; boot host left unchanged"}
- board=install_board(value,value["service_dir"])
- nightly=install_nightly_tests(value,value["service_dir"],value.get("source_owner")or owner)
+ boot_host=repoint_boot(boot,boot_home/(BOOT_PIN+".previous"),subprocess.run) if boot else {"drop_in":"absent","changed":False,"note":"no "+BOOT_PIN+" drop-in; boot host left unchanged"}
+ board=install_board(value,value["service_dir"],UNIT_ROOT,subprocess.run,LIB_ROOT)
+ nightly=install_nightly_tests(value,value["service_dir"],value.get("source_owner")or owner,UNIT_ROOT,subprocess.run)
  print(json.dumps({"installed":True,"version":release,"config":str(config_path),"unit":unit_name,"boot_host":boot_host,"board":board,"nightly_tests":nightly}))
  steward_spool(value["state_root"],"install_done",{"tree":args.install_tree,"version":release})
+def install_effects(value,config_path):
+ """Every path install writes outside the new release folder (`lifecycle.py effects`, 12-23, Night S, A7), each with
+ "restored": whether the host helper's restore puts it back (it saves those before the stop) or the install keeps it.
+ A * stands for names chosen at install time. tests/test_install_root_paths.py runs install under fake roots and checks
+ that this lists every path it writes."""
+ instance=value["instance"];config=Path(config_path);units=Path(UNIT_ROOT);install_root=Path(value["install_root"])
+ state=Path(value["state_root"]);board="webagent-board-"+instance+".service"
+ nightly="webagent-"+("dev"if instance=="development"else instance);timers=(nightly+"-opt-in-tests.timer",nightly+"-docs-review.timer")
+ restored=[(config,"broker config"),(config.with_name("build-service.previous.json"),"the config before this install"),
+  (units/("webagent-build-"+instance+".service"),"broker unit"),
+  (units/("webagent-boot-"+instance+".service.d")/BOOT_PIN,"boot host release pin, when present"),
+  (install_root.parent/"boot-supervisor"/(BOOT_PIN+".previous"),"the boot pin before this install"),
+  (Path(LIB_ROOT)/instance/"board-service/board_host.py","board service code"),(units/board,"board unit"),
+  (units/"multi-user.target.wants"/board,"board unit enablement"),
+  *[(units/(t[:-len(".timer")]+kind),"nightly unit") for t in timers for kind in (".service",".timer")],
+  *[(units/"timers.target.wants"/t,"nightly timer enablement") for t in timers],
+  *[(Path(folder)/installed,"root-owned tool copy") for folder,_,_,installed in TOOLS],
+  (install_root/LINEAGE,"install lineage")]
+ # history/*.json and before-drop-* only grow and also hold resource-policy receipts: kept, so a snapshot does not copy
+ # hundreds of files and a revert never deletes later receipts (12-23, Night R, B2-1).
+ kept=[(config.parent/"history/*.json","each config this install replaced, named by its sha256"),
+  (config.with_name(config.name+".before-drop-*"),"dated copy when the install drops retired keys"),
+  (state/INSTALL_QUEUE,"install queue"),(state/"coordination/events-spool/*.json","steward events"),
+  (install_root/"merged","stacked copies folder (0755)"),(install_root/"merged/*","a tree's stacked copy"),
+  (install_root/"trials/*.json","trial receipt"),(state/"coordination/install-trials/*","trial scratch, made and removed by the service account"),
+  (state,"state folder: owner the service account, 0700"),(Path(value["workspace_root"]),"workspace folder, made when missing"),
+  (Path(value["runtime_root"]),"runtime folder: owner root, the service account's group, 0751"),
+  (Path(LIB_ROOT)/instance/"board-service","board service folder (0755)"),
+  (Path(value["checkout_root"]),"ACLs for the service account on the checkout and its source folders, when it is not the source owner"),
+  (Path("/etc/passwd"),"the service account, added when missing (useradd)")]
+ return [{"path":str(p),"restored":True,"what":w} for p,w in restored]+[{"path":str(p),"restored":False,"what":w} for p,w in kept]
 def resource_policy(config_path,candidate_path,task_id,dry_run=False):
  """Atomically change only protected CPU/memory policy; reload broker/helper without a restart."""
  if os.geteuid()!=0:raise PermissionError("Memory policy installation requires root")
@@ -1243,13 +1612,14 @@ def resource_policy(config_path,candidate_path,task_id,dry_run=False):
   return {"status":"completed","receipt_id":receipt_id,"policy_sha256":desired,"restart_required":False}
 
 def main():
- parser=argparse.ArgumentParser();parser.add_argument("action",choices=("install","trial","trial-run","validate","status","start","stop","drain","resume","reconfigure","resource-policy"))
+ parser=argparse.ArgumentParser();parser.add_argument("action",choices=("install","trial","trial-run","validate","status","start","stop","drain","resume","reconfigure","resource-policy","leave-queue","effects"))
  parser.add_argument("--config",default=os.environ.get("WEBAGENT_BUILD_CONFIG"));parser.add_argument("--instance",default="development")
  parser.add_argument("--checkout-root");parser.add_argument("--service-account",default="webagent-build")
  parser.add_argument("--api-container");parser.add_argument("--loop-container")
  parser.add_argument("--bind-address",default="127.0.0.1");parser.add_argument("--port",type=int,default=8081);parser.add_argument("--public-origin",default="http://127.0.0.1:8081")
  parser.add_argument("--install-tree");parser.add_argument("--task-id");parser.add_argument("--candidate-config");parser.add_argument("--dry-run",action="store_true")
  parser.add_argument("--code");parser.add_argument("--stages",default="");parser.add_argument("--scratch")
+ parser.add_argument("--staged",help="trial/install: the root helper's root-only copy of the approved tree, install_root/staged/<id>")
  parser.add_argument("--allow-stale-tree",action="store_true",help="install even if the tree lacks changes in the installed release");args=parser.parse_args()
  if args.action=="install":install(args);return
  if args.action=="trial":
@@ -1270,6 +1640,15 @@ def main():
   print(json.dumps(operation.apply(args.config,args.candidate_config,args.task_id,args.dry_run)));return
  if not args.config:parser.error("--config is required")
  config=cfg.load(args.config);os.environ["WEBAGENT_BUILD_CONFIG"]=args.config
+ # 12-23, Night S (A7): what an install writes outside its release folder, for the host helper's snapshot and restore.
+ if args.action=="effects":print(json.dumps({"effects":install_effects(config,args.config)}));return
+ if args.action=="leave-queue":
+  # 12-23, Night S (A6): the host helper calls this after any refusal that follows a passed trial, so a refused install
+  # never holds the front of the install queue; the next front gets its board note (give_up_turn). Like trial and
+  # install, the queue's other root writers, it runs under the helper's install.lock, which the helper holds: taking
+  # it here would wait on the helper itself.
+  if not args.install_tree or not re.fullmatch(r"[0-9a-f]{64}",args.install_tree):raise ValueError("Exact reviewed tree hash required")
+  print(json.dumps({"left":give_up_turn(config,args.install_tree)}));return
  if args.action=="validate":
   # Strict: the check for a hand edit of the settings file before a restart refuses any unknown key (a typo), while
   # the broker's own start tolerates a newer release's keys (config.load).

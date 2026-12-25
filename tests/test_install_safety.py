@@ -179,6 +179,7 @@ class QueueAndSessionTests(unittest.TestCase):
                     patch.object(lifecycle, "audit_gate", return_value={"decision": "allow", "reason": ""}), \
                     patch.object(lifecycle, "install_conflict", return_value={"stale": [holder], "replaced": []}), \
                     patch.object(lifecycle, "merge_holders", return_value=[holder]), patch.object(lifecycle, "secure_dirs"), \
+                    patch.object(lifecycle, "base_refusals", return_value=[]), \
                     patch.object(lifecycle.os, "chmod"), patch.object(lifecycle, "install_turn", return_value=[]), \
                     patch.object(lifecycle, "steward_spool", lambda root, kind, detail: events.append((kind, detail["tree"]))):
                 if waits:

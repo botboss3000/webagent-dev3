@@ -62,6 +62,7 @@ INSTALLED_MODULES=("config.py","workspace.py","workspace_support.py","workspace_
 class Privileges:
     def uid(self): return os.geteuid()
     def owner(self, info): return info.st_uid
+    def mode(self, info): return info.st_mode
     def chown(self, fd, uid, gid): os.fchown(fd, uid, gid)
 
 
@@ -74,20 +75,34 @@ def root_only():
         raise PermissionError("protected broker installation requires root")
 
 
-def directory(path):
+def directory(path, protected=False):
+    """A handle on an absolute folder reached from / without following a link. protected (a staged copy, 12-23): every
+    folder from / through path must also be root's and not writable by group or others."""
     path = Path(path)
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError("absolute fixed directory required")
     fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
+        where = Path("/")
         for component in path.parts[1:]:
+            if protected:
+                root_folder(fd, where)
             child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
             os.close(fd)
             fd = child
+            where = where / component
+        if protected:
+            root_folder(fd, where)
         return fd
     except BaseException:
         os.close(fd)
         raise
+
+
+def root_folder(fd, where):
+    info = os.fstat(fd)
+    if PRIVILEGES.owner(info) != 0 or PRIVILEGES.mode(info) & 0o022:
+        raise PermissionError("staged copy refused: %s is not root's or is writable by group or others" % where)
 
 
 def protected_directory(parent, name, mode=0o755, gid=0):
@@ -164,23 +179,34 @@ def publish(parent, name, body, mode=0o600):
             pass
 
 
-def install(tree=None, merged=None):
-    """Install the broker from a task tree, or from merged: lifecycle's copy of that tree with another task's uncommitted install merged in."""
+def install(tree=None, merged=None, staged=None):
+    """Install the broker from a task tree, or from merged: lifecycle's copy of that tree with another task's uncommitted install merged in.
+
+    staged (12-23): the root helper's root-only copy of the approved tree, install_root/staged/<id>/<tree>/v3/build-service,
+    or lifecycle's merged copy of it, install_root/merged/<tree>. Every folder from / to it must be root's and not
+    writable by group or others, and every file it reads root's."""
     root_only()
     if tree is not None and not re.fullmatch(r"[a-f0-9]{64}",tree):
         raise ValueError("Exact isolated task tree hash required")
     if merged is not None and (tree is None or Path(merged).name != tree):
         raise ValueError("A merged copy must name its task tree")
-    source_path = (Path(merged) if merged is not None else JOBS/"coordination/trees"/tree/"v3/build-service"
-                   if tree is not None else SOURCE)
-    source = directory(source_path)
+    if staged is not None:
+        place, root = Path(staged), SERVICE.parent.parent
+        if (tree is None or merged is not None or not place.is_absolute() or ".." in place.parts
+                or not ((place.name == tree and place.parent == root/"merged")
+                        or (place.parts[-3:] == (tree, "v3", "build-service") and place.parent.parent.parent.parent == root/"staged"))):
+            raise ValueError("A staged copy must be install_root/staged/<id>/<tree>/v3/build-service or install_root/merged/<tree>")
+    source_path = (Path(staged) if staged is not None else Path(merged) if merged is not None
+                   else JOBS/"coordination/trees"/tree/"v3/build-service" if tree is not None else SOURCE)
+    source = directory(source_path, protected=staged is not None)
     parent = directory(SERVICE.parent)
     service = None
+    owner = 0 if staged is not None else CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]
     try:
-        host = read_regular(source, "host.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
-        bootstrap = read_regular(source, "install.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
-        release = read_regular(source, "release.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
-        performance = read_regular(source, "performance.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
+        host = read_regular(source, "host.py", MAX_MODULE_FILE, owner=owner)
+        bootstrap = read_regular(source, "install.py", MAX_MODULE_FILE, owner=owner)
+        release = read_regular(source, "release.py", MAX_MODULE_FILE, owner=owner)
+        performance = read_regular(source, "performance.py", MAX_MODULE_FILE, owner=owner)
         service = protected_directory(parent,SERVICE.name)
         # Compile without importing or executing source. The installed service
         # subsequently runs its protected copy, never this writable checkout.
@@ -194,20 +220,20 @@ def install(tree=None, merged=None):
         publish(service, "performance.py", performance, 0o644)
         extra={}
         for name in INSTALLED_MODULES:
-            body=read_regular(source,name,MAX_MODULE_FILE,owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))
+            body=read_regular(source,name,MAX_MODULE_FILE,owner=owner)
             if name.endswith(".py"):compile(body,name,"exec")
             elif name.endswith(".json"):json.loads(body)
             elif name in {"ui-test.Dockerfile","compiler.Dockerfile"}:body.decode("utf-8","strict")
             else:raise ValueError("Unknown protected installation input")
             publish(service,name,body,0o644)
             extra[name]=hashlib.sha256(body).hexdigest()
-            if read_regular(source,name,MAX_MODULE_FILE,owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))!=body:raise ValueError("Installation raced source edit")
+            if read_regular(source,name,MAX_MODULE_FILE,owner=owner)!=body:raise ValueError("Installation raced source edit")
         manifest = {"modules":extra,"performance_sha256": hashlib.sha256(performance).hexdigest(), "host_sha256": hashlib.sha256(host).hexdigest(), "bootstrap_sha256": hashlib.sha256(bootstrap).hexdigest(), "release_sha256": hashlib.sha256(release).hexdigest()}
         publish(service, "installed.json", json.dumps(manifest, sort_keys=True).encode())
-        if read_regular(source, "performance.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != performance or read_regular(source, "host.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != host or read_regular(source, "install.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != bootstrap or read_regular(source, "release.py", MAX_MODULE_FILE, owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"])) != release:
+        if read_regular(source, "performance.py", MAX_MODULE_FILE, owner=owner) != performance or read_regular(source, "host.py", MAX_MODULE_FILE, owner=owner) != host or read_regular(source, "install.py", MAX_MODULE_FILE, owner=owner) != bootstrap or read_regular(source, "release.py", MAX_MODULE_FILE, owner=owner) != release:
             raise ValueError("installation raced a source edit; repeat after writers pause")
         for name,expected in extra.items():
-            if hashlib.sha256(read_regular(source,name,MAX_MODULE_FILE,owner=(CONFIG["service_uid"] if tree is not None else CONFIG["source_uid"]))).hexdigest()!=expected:raise ValueError("Installation raced a module edit")
+            if hashlib.sha256(read_regular(source,name,MAX_MODULE_FILE,owner=owner)).hexdigest()!=expected:raise ValueError("Installation raced a module edit")
         return manifest
     finally:
         os.close(source)

@@ -101,8 +101,16 @@ lifecycle reconfiguration during an idle task-owned drain.
 
 ## Build and start through the supported installation workflow
 
-1. Review the protected JSON and run the checkout's lifecycle installer as root:
-   `WEBAGENT_BUILD_CONFIG=/etc/webagent/development/build-service.json python3 -B build-service/lifecycle.py install --config /etc/webagent/development/build-service.json --checkout-root /home/ar/webagent-dev3 --service-account ar`.
+1. Review the protected JSON. Root must not run files the broker account can still change, so take the
+   lifecycle installer from the checkout's reviewed commit into a new root-only folder, check that it holds no
+   link, and run it from there as root:
+   ```
+   sudo install -d -o root -g root -m 0700 /root/webagent-lifecycle
+   git -C /home/ar/webagent-dev3/code archive --format=tar HEAD build-service | sudo tar -C /root/webagent-lifecycle --no-same-owner -xf -
+   sudo find /root/webagent-lifecycle -type l        # must print nothing; stop if it does
+   sudo WEBAGENT_BUILD_CONFIG=/etc/webagent/development/build-service.json python3 -B /root/webagent-lifecycle/build-service/lifecycle.py install --config /etc/webagent/development/build-service.json --checkout-root /home/ar/webagent-dev3 --service-account ar
+   ```
+   (`git archive` writes the commit's files, not the working copy's.)
    The installer computes service_dir from exact installed source; the profile's
    releases/bootstrap value is deliberately not an old machine's package hash.
    It generates the protected broker service and validates identities/paths.

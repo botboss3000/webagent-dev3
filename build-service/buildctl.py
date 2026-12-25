@@ -332,8 +332,10 @@ def install_broker(task_id, allow_stale=False, request=call, run=subprocess.run,
     request("build_service_maintenance", {"action": "drain", "task_id": task_id})
     run(["sudo", "-n", "systemctl", "stop", SERVICE], check=True)
     try:
-        # lifecycle.py refuses a tree cut before the installed release unless --allow-stale-tree.
-        out = run(["sudo", "-n", "python3", "-B", str(tree / "build-service/lifecycle.py"), "install", "--config", os.environ["WEBAGENT_BUILD_CONFIG"],
+        # lifecycle.py refuses a tree cut before the installed release unless --allow-stale-tree. It is the installed
+        # release's lifecycle.py, never the task tree's own (12-23, Night S): root must not run code the broker account
+        # can still change. It installs the tree's files with the installed installer, as the host helper does.
+        out = run(["sudo", "-n", "python3", "-B", str(Path(CONFIG["service_dir"]) / "lifecycle.py"), "install", "--config", os.environ["WEBAGENT_BUILD_CONFIG"],
                    "--install-tree", tree.parent.name, *(["--allow-stale-tree"] if allow_stale else [])],
                   capture_output=True, text=True)
     finally:

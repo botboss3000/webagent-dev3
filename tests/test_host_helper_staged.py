@@ -199,6 +199,22 @@ class StagedInstallTests(unittest.TestCase):
         self.assertEqual(self.runs(), [])
         self.assertEqual([c for c in self.commands if "maintenance" in c], [])
 
+    def test_the_real_lifecycle_and_installer_are_accepted_by_stage(self):
+        """Release A's own lifecycle.py and install.py (this tree's real files, not fixture strings) carry the staged
+        install: the committed helper's staged_ready accepts them, and stage() installs a tree holding them, both over a
+        running release that is A itself (after supervisor_update) and over one below it."""
+        real = Path(__file__).resolve().parents[1] / "build-service"
+        lifecycle, installer = (real / "lifecycle.py").read_bytes(), (real / "install.py").read_bytes()
+        self.assertTrue(helper_module.staged_ready(lifecycle, installer))
+        (self.code() / "lifecycle.py").write_bytes(lifecycle)
+        (self.code() / "install.py").write_bytes(installer)
+        self.release("old", lifecycle.decode(), installer.decode())
+        request, install = self.install()
+        folder, run = self.helper.stage(request)
+        copy = Path(folder) / self.TREE / "v3/build-service"
+        self.assertEqual(((copy / "lifecycle.py").read_bytes(), (copy / "install.py").read_bytes()), (lifecycle, installer))
+        self.assertTrue(str(run).endswith("lifecycle.py"))
+
     def test_a_release_is_ready_only_with_the_marker_and_an_installer_that_takes_staged(self):
         folder = self.release("r", "")
         for lifecycle, installer, ready in (
