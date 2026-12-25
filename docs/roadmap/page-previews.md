@@ -104,5 +104,6 @@ Never type a password at the preview address: it has no sign-in.
 
 - **For a while:** set `enabled` to `false` and keep `address`. Everything there is refused at once, opened previews
   included.
-- **For good:** delete the public hostname in Cloudflare first, and only then empty `address`. The other way round,
-  the address would show the normal app.
+- **For good:** delete the public hostname in Cloudflare first. Only then empty `address` and set `enabled` to `false`,
+  both in one release: an empty address with `enabled` `true` is not a valid setting. The other way round, the address
+  would show the normal app.
