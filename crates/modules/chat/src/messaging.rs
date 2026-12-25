@@ -43,6 +43,40 @@ fn steer() -> String {
     "steer".into()
 }
 
+/// The author line of a delivered agent message `b` (its binding). When the receiving agent's
+/// reach does not admit the sending agent's owner (`source_private`, PERSONAL-REACH), the
+/// sending agent and its conversation stay unnamed.
+pub fn author_name(b: &Value) -> String {
+    if b["source_private"] == true {
+        return "Message from another of the user's agents".into();
+    }
+    format!(
+        "Message from {} · {}",
+        b["source_agent_id"].as_str().unwrap_or("agent"),
+        b["source_title"].as_str().unwrap_or("conversation")
+    )
+}
+
+/// The binding `b` as the receiving chat shows it: with `source_private` set, the sending
+/// chat's title and id, the sending agent and the account are left out. The stored record
+/// keeps them for the checks at delivery.
+pub fn public_binding(b: &Value) -> Value {
+    let mut shown = b.clone();
+    if b["source_private"] == true {
+        if let Some(map) = shown.as_object_mut() {
+            for field in [
+                "source_title",
+                "source_session_id",
+                "source_agent_id",
+                "owner_user_id",
+            ] {
+                map.remove(field);
+            }
+        }
+    }
+    shown
+}
+
 pub fn checked_text(text: &str) -> Result<()> {
     if text.trim().is_empty()
         || text.len() > 65536
@@ -148,4 +182,30 @@ pub async fn require_spawn_capacity<C: RecordCodec>(
         bail!("Helper capacity reached");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod private_source_tests {
+    use super::*;
+
+    #[test]
+    fn a_message_from_out_of_reach_names_no_agent_or_chat() {
+        let b = json!({"source_agent_id":"shared_default","source_title":"Divorce settlement numbers",
+            "source_session_id":"s1","owner_user_id":"alice","text":"Find flights","source_private":true});
+        assert_eq!(author_name(&b), "Message from another of the user's agents");
+        let shown = public_binding(&b);
+        for field in [
+            "source_title",
+            "source_session_id",
+            "source_agent_id",
+            "owner_user_id",
+        ] {
+            assert!(shown.get(field).is_none(), "{field}: {shown}");
+        }
+        assert_eq!(shown["text"], "Find flights");
+        let open =
+            json!({"source_agent_id":"travel","source_title":"Trip","source_session_id":"s1"});
+        assert_eq!(author_name(&open), "Message from travel · Trip");
+        assert_eq!(public_binding(&open), open);
+    }
 }

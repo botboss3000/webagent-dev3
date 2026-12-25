@@ -15,7 +15,7 @@ pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
             metadata = app.store.get(&format!("message_meta:{rid}")).await?;
         }
         if let Some(meta) = metadata {
-            row["agent_message"] = meta["agent_message"].clone();
+            row["agent_message"] = webagent_chat::messaging::public_binding(&meta["agent_message"]);
             row["author_id"] = meta["author_id"].clone();
             row["author_name"] = meta["author_name"].clone();
             if meta["platform_notice"].is_object() {

@@ -124,15 +124,7 @@ pub fn legacy_message_meta_doc(
     if entry["agent_message"].is_object() {
         meta["agent_message"] = entry["agent_message"].clone();
         meta["message_kind"] = json!("agent_message");
-        meta["author_name"] = json!(format!(
-            "Message from {} · {}",
-            entry["agent_message"]["source_agent_id"]
-                .as_str()
-                .unwrap_or("agent"),
-            entry["agent_message"]["source_title"]
-                .as_str()
-                .unwrap_or("conversation")
-        ));
+        meta["author_name"] = json!(crate::messaging::author_name(&entry["agent_message"]));
     }
     if let Some(label) = entry["platform_notice"]["label"].as_str() {
         meta["message_kind"] = json!("agent_message");

@@ -211,7 +211,7 @@ impl SessionMessagingStoreExt for Store {
         if exists != 0 {
             bail!("Message identity already exists");
         }
-        let meta = json!({"author_id":self.current_user_id(),"author_name":format!("Message from {} · {}",entry["agent_message"]["source_agent_id"].as_str().unwrap_or("agent"),entry["agent_message"]["source_title"].as_str().unwrap_or("conversation")),"message_kind":"agent_message","agent_message":entry["agent_message"],"context_eligible":false,"queued":true,"context_content":entry["context_content"]});
+        let meta = json!({"author_id":self.current_user_id(),"author_name":webagent_chat::messaging::author_name(&entry["agent_message"]),"message_kind":"agent_message","agent_message":entry["agent_message"],"context_eligible":false,"queued":true,"context_content":entry["context_content"]});
         touched.push(format!("message_meta:{id}"));
         self.write_document(&mut tx, &format!("message_meta:{id}"), &meta)
             .await?;

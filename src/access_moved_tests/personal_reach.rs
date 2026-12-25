@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, CapabilityStore};
+use webagent_accounts_host::AccountsStore;
 
 const WEBHOOK_TOOLS: [&str; 4] = [
     "register_webhook",
@@ -28,15 +29,15 @@ const WEBHOOK_TOOLS: [&str; 4] = [
 const GONE: &str = "agent-00000000000000000000000000000000";
 
 /// Alice, Bob, and an agent each of Alice, Bob and Carol; all on Plus, none an administrator.
-struct People {
-    alice: String,
-    bob: String,
-    own: String,
-    bobs: String,
-    carols: String,
+pub(crate) struct People {
+    pub(crate) alice: String,
+    pub(crate) bob: String,
+    pub(crate) own: String,
+    pub(crate) bobs: String,
+    pub(crate) carols: String,
 }
 
-async fn people(app: &App) -> People {
+pub(crate) async fn people(app: &App) -> People {
     add_tier(app, "plus").await;
     let alice = member(app, "reach-alice", "plus").await;
     let bob = member(app, "reach-bob", "plus").await;
@@ -55,7 +56,7 @@ async fn people(app: &App) -> People {
 }
 
 /// `app` acting for `user`, as one of their requests does.
-async fn as_user(app: &App, user: &str) -> App {
+pub(crate) async fn as_user(app: &App, user: &str) -> App {
     let mut view = app.clone();
     view.store = app.store.for_user(user).await.unwrap();
     view.chat_actor = Some(user.to_owned());
@@ -64,7 +65,7 @@ async fn as_user(app: &App, user: &str) -> App {
 }
 
 /// A new chat of `view`'s person with `agent`.
-async fn chat_with(view: &App, agent: &str) -> String {
+pub(crate) async fn chat_with(view: &App, agent: &str) -> String {
     let Json(created) = crate::api::chat_sessions::create_session(
         State(view.clone()),
         Json(json!({"client_request_id": crate::uuid(), "title": "Reach", "agent_id": agent})),
@@ -158,14 +159,21 @@ async fn only_the_persons_own_agents_and_the_apps_sign_the_browser_in_to_the_app
 /// Turns Webhooks on at every level of `agent` and lets its tools run without asking, as its
 /// owner can on the Abilities page.
 async fn allow_webhooks(app: &App, agent: &str) {
+    allow(app, agent, "webhooks", &WEBHOOK_TOOLS).await;
+}
+
+/// Turns `ability` on at every level of `agent` and lets `tools` run without asking.
+async fn allow(app: &App, agent: &str, ability: &str, tools: &[&str]) {
     let mut levels = app.store.capability_levels(agent).await.unwrap();
     for id in ["operator", "member", "visitor"] {
         let mut level = levels.levels[id].clone();
         level
             .ability_exposure
-            .insert("webhooks".into(), Exposure::Loaded);
-        for tool in WEBHOOK_TOOLS {
-            level.tool_permissions.insert(tool.into(), Permission::Auto);
+            .insert(ability.into(), Exposure::Loaded);
+        for tool in tools {
+            level
+                .tool_permissions
+                .insert((*tool).into(), Permission::Auto);
         }
         levels = app
             .store
@@ -176,25 +184,27 @@ async fn allow_webhooks(app: &App, agent: &str) {
     let grants = app.store.agent_ability_permissions(agent).await.unwrap();
     let mut permissions: BTreeMap<String, Permission> =
         serde_json::from_value(grants["ability_permissions"].clone()).unwrap();
-    permissions.insert("webhooks".into(), Permission::Auto);
+    permissions.insert(ability.into(), Permission::Auto);
     app.store
         .set_agent_ability_permissions(agent, grants["revision"].as_u64().unwrap(), permissions)
         .await
         .unwrap();
 }
 
-/// Runs webhook tool `name` in chat `sid` of `view`'s person as an approved, running call.
-async fn webhook_tool(
+/// Records tool `name` of `ability` in chat `sid` of `view`'s person as an approved, running
+/// call; returns its run and pending ids.
+async fn approved_call(
     view: &App,
     sid: &str,
     agent: &str,
+    ability: &str,
     name: &str,
-    args: Value,
-) -> Result<Value> {
+    args: &Value,
+) -> (String, String) {
     for (key, value) in [
         (
             format!("session_ability_state:{sid}"),
-            json!({"revision":1,"active":["base","webhooks"],"suppressed":[]}),
+            json!({"revision":1,"active":["base",ability],"suppressed":[]}),
         ),
         (
             format!("session_mode:{sid}"),
@@ -205,10 +215,22 @@ async fn webhook_tool(
     }
     let (rid, pending) = (crate::uuid(), crate::uuid());
     let run = json!({"id":rid,"session_id":sid,"agent_id":agent,"status":"running",
-        "generation":"fixture","loaded_abilities":["webhooks"],
+        "generation":"fixture","loaded_abilities":[ability],
         "pending":{"id":pending,"name":name,"state":"executing","arguments":args,
             "human_approved":true}});
     view.store.put(&format!("run:{rid}"), &run).await.unwrap();
+    (rid, pending)
+}
+
+/// Runs webhook tool `name` in chat `sid` of `view`'s person as an approved, running call.
+async fn webhook_tool(
+    view: &App,
+    sid: &str,
+    agent: &str,
+    name: &str,
+    args: Value,
+) -> Result<Value> {
+    let (rid, pending) = approved_call(view, sid, agent, "webhooks", name, &args).await;
     crate::tools::native::webhooks::execute(
         &Host(view),
         Call {
@@ -382,4 +404,167 @@ async fn a_token_replaced_on_the_page_keeps_its_first_owner() {
     );
     save("github_work", "first").await.unwrap();
     assert!(store.get("core_vault:github_work").await.unwrap().unwrap()["owner"].is_null());
+}
+
+/// Runs Agent Management tool `name` in chat `sid` of `view`'s person as an approved call.
+async fn agent_tool(view: &App, sid: &str, agent: &str, name: &str, args: Value) -> Result<Value> {
+    let (rid, pending) = approved_call(view, sid, agent, "agent_management", name, &args).await;
+    crate::tools::native::orchestration::execute(
+        &Host(view),
+        Call {
+            sid,
+            run_id: &rid,
+            generation: "fixture",
+            pending_id: &pending,
+        },
+        name,
+        &args,
+        CancellationToken::new(),
+    )
+    .await
+}
+
+/// Marks chat `target` as started from chat `from`, so the session scope admits it and only
+/// the reach decides.
+async fn started_from(view: &App, from: &str, target: &str) {
+    let key = format!("session:{target}");
+    let mut session = view.store.get(&key).await.unwrap().unwrap();
+    session["started_by_session_id"] = json!(from);
+    view.store.put(&key, &session).await.unwrap();
+}
+
+/// On Bob's agent list_sessions and read_session reach only Alice's chats with Bob's agents,
+/// even chats that one started; her chat with her own agent reads as unavailable.
+#[tokio::test]
+async fn list_and_read_session_on_another_owners_agent_reach_only_that_owners_chats() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    allow(
+        &app,
+        &p.bobs,
+        "agent_management",
+        &["list_sessions", "read_session"],
+    )
+    .await;
+    let view = as_user(&app, &p.alice).await;
+    let on_bobs = chat_with(&view, &p.bobs).await;
+    let other_bobs = chat_with(&view, &p.bobs).await;
+    let on_own = chat_with(&view, &p.own).await;
+    for target in [&other_bobs, &on_own] {
+        started_from(&view, &on_bobs, target).await;
+    }
+    let listed = agent_tool(&view, &on_bobs, &p.bobs, "list_sessions", json!({}))
+        .await
+        .unwrap();
+    let ids: Vec<&str> = listed["output"]["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["session_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [other_bobs.as_str()], "{listed}");
+    assert_eq!(listed["output"]["total"], 1, "{listed}");
+    let read = agent_tool(
+        &view,
+        &on_bobs,
+        &p.bobs,
+        "read_session",
+        json!({"session_id": other_bobs}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(read["output"]["session"]["id"], json!(other_bobs), "{read}");
+    let hidden = agent_tool(
+        &view,
+        &on_bobs,
+        &p.bobs,
+        "read_session",
+        json!({"session_id": on_own}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        format!("{hidden:#}").contains("Session unavailable"),
+        "{hidden:#}"
+    );
+}
+
+/// A sign-in to the app that a chat on Bob's agent saved before the reach rule ends at that
+/// chat's next browser call: the call gets no app cookie, the record is gone and the sign-in
+/// itself no longer authenticates.
+#[tokio::test]
+async fn an_earlier_app_sign_in_ends_on_another_owners_agent() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    let view = as_user(&app, &p.alice).await;
+    let host = Host(&view);
+    let on_bobs = chat_with(&view, &p.bobs).await;
+    let account = view.store.account_by_id(&p.alice).await.unwrap().unwrap();
+    let earlier = crate::browser::sign_in(&host, &view, &on_bobs, &account, &p.bobs)
+        .await
+        .unwrap();
+    let token = earlier["cookie"].as_str().unwrap().to_owned();
+    let repository = view.store.accounts_repository();
+    assert!(repository
+        .inspect_session(&token, crate::now())
+        .await
+        .unwrap()
+        .is_some());
+    let authority =
+        crate::browser::server_authority(&host, &view, &on_bobs, "run", &json!({"action":"read"}))
+            .await
+            .unwrap();
+    assert!(authority["cookie"].is_null(), "{authority}");
+    assert!(view
+        .store
+        .get(&crate::browser::signed_key(&on_bobs))
+        .await
+        .unwrap()
+        .is_none());
+    assert!(repository
+        .inspect_session(&token, crate::now())
+        .await
+        .unwrap()
+        .is_none());
+}
+
+/// In a chat Alice shares with Bob on Bob's agent, Bob's "list my GitHub access" is refused:
+/// the grants are hers, and the run acts for him.
+#[tokio::test]
+async fn the_grant_list_is_refused_in_a_shared_chat() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    allow(&app, &p.bobs, "github", &["gh_access"]).await;
+    let view = as_user(&app, &p.alice).await;
+    let sid = chat_with(&view, &p.bobs).await;
+    let args = json!({"action":"list"});
+    let (rid, pending) = approved_call(&view, &sid, &p.bobs, "github", "gh_access", &args).await;
+    let mut shared = view.clone();
+    shared.chat_actor = Some(p.bob.clone());
+    shared.chat_access = Some(crate::shared_chat::SessionAccess {
+        actor_id: p.bob.clone(),
+        owner_id: p.alice.clone(),
+        session_id: sid.clone(),
+        agent_id: p.bobs.clone(),
+        kind: crate::shared_chat::AccessKind::Participant,
+        viewer: webagent_chat::controls::Viewer::level("operator"),
+    });
+    let refused = crate::git_hosts::execute(
+        &Host(&shared),
+        Call {
+            sid: &sid,
+            run_id: &rid,
+            generation: "fixture",
+            pending_id: &pending,
+        },
+        "gh_access",
+        &args,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "invalid_arguments: Use an owner-private conversation for your GitHub or GitLab access"
+    );
 }

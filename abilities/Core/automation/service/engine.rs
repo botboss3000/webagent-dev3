@@ -9,6 +9,24 @@ use std::collections::{BTreeMap, BTreeSet};
 const LIMIT: usize = 200;
 const QUEUE_LIMIT: usize = 50;
 const HISTORY_LIMIT: usize = 10000;
+
+/// Whether the person may keep no more automations alive. "Max Automations per User" (with the
+/// agent owner's plan cap) counts every live automation of the person, with any agent, so more
+/// agents never raise what one person may keep. The refusal carries no numbers, so another
+/// owner's agent learns only that the limit is reached (PERSONAL-REACH).
+fn at_capacity(state: &State, cfg: &Value, _context: &Value) -> bool {
+    let cap = cfg["max_automations_per_user"]
+        .as_u64()
+        .unwrap_or(20)
+        .min(LIMIT as u64) as usize;
+    state
+        .definitions
+        .values()
+        .filter(|d| !["cancelled", "recycled", "completed"].contains(&d.status.as_str()))
+        .count()
+        >= cap
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct State {
     #[serde(default)]
@@ -536,17 +554,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
             if cfg["allow_event_subscriptions"] == false {
                 return Err("event_subscriptions_disabled".into());
             }
-            let cap = cfg["max_automations_per_user"]
-                .as_u64()
-                .unwrap_or(20)
-                .min(LIMIT as u64) as usize;
-            if state
-                .definitions
-                .values()
-                .filter(|d| !["cancelled", "recycled", "completed"].contains(&d.status.as_str()))
-                .count()
-                >= cap
-            {
+            if at_capacity(state, &cfg, &r.context) {
                 return Err("automation_capacity".into());
             }
             state.definitions.insert(
@@ -625,17 +633,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                 return Ok((json!(d), vec![], false));
             }
             let cfg = settings(&r.context);
-            let cap = cfg["max_automations_per_user"]
-                .as_u64()
-                .unwrap_or(20)
-                .min(LIMIT as u64) as usize;
-            if state
-                .definitions
-                .values()
-                .filter(|d| !["cancelled", "recycled", "completed"].contains(&d.status.as_str()))
-                .count()
-                >= cap
-            {
+            if at_capacity(state, &cfg, &r.context) {
                 return Err("automation_capacity".into());
             }
             let event = r.operation == "event_subscribe";
@@ -949,6 +947,9 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
 }
 /// `last_error` of an active definition its agent's access or automation settings stop.
 const NOT_ALLOWED: &str = "agent_not_allowed";
+/// `last_error` of a watch whose watched chat belongs to an agent outside the person's reach
+/// on the watching agent (PERSONAL-REACH).
+const OUT_OF_REACH: &str = "watched_chat_out_of_reach";
 
 fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), String> {
     let now = r.now_ms;
@@ -1135,6 +1136,15 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
                         .as_array()
                         .is_some_and(|agents| agents.contains(&event["agent_id"]))
                 {
+                    // A watch on one chat that is now out of reach says so instead of staying
+                    // active and silent; other chats' events are passed over without a word.
+                    if d.trigger["filter"]["session_id"]
+                        .as_str()
+                        .is_some_and(|watched| event["session_id"] == watched)
+                    {
+                        state.definitions.get_mut(&d.id).unwrap().last_error =
+                            Some(OUT_OF_REACH.into());
+                    }
                     continue;
                 }
                 let source = event["kind"].as_str().unwrap_or("");
@@ -1463,6 +1473,28 @@ mod tests {
         assert_eq!(fired(json!({"other-agent":true})), 0);
     }
     #[test]
+    fn a_watch_on_a_chat_out_of_reach_reports_it() {
+        let created = call(
+            json!({}),
+            "event_subscribe",
+            json!({"request_id":"watch","source":"session_settled","prompt":"p","destination":{"kind":"existing_chat","session_id":"dest"},"filter":{"session_id":"child"}}),
+            NOW,
+        );
+        assert_eq!(created["ok"], true);
+        let tick = |session: &str| {
+            let args = json!({"agent_event_sources":{"a":[]},"events":[{"id":"e","seq":1,"kind":"run.completed","agent_id":"x","session_id":session}]});
+            call(created["state"].clone(), "tick", args, NOW)["state"].clone()
+        };
+        let watched = tick("child");
+        assert!(watched["occurrences"].as_object().unwrap().is_empty());
+        assert_eq!(watched["definitions"]["watch"]["last_error"], OUT_OF_REACH);
+        let other = tick("elsewhere");
+        assert!(
+            other["definitions"]["watch"]["last_error"].is_null(),
+            "{other}"
+        );
+    }
+    #[test]
     fn private_webhook_metadata_can_wake_its_agent_with_an_exact_inbox_filter() {
         let created = call(
             json!({}),
@@ -1610,6 +1642,30 @@ mod policy_tests {
         );
         assert!(tick["admissions"].as_array().unwrap().is_empty());
         assert_eq!(tick["result"]["errors"][0]["error"], "daily_cap");
+    }
+    #[test]
+    fn the_persons_cap_counts_automations_with_every_agent() {
+        let created = definition(json!({}));
+        let mut state: State = serde_json::from_value(created["state"].clone()).unwrap();
+        let job = state.definitions["job"].clone();
+        assert_eq!(job.agent_id, "a");
+        // Two more automations the person keeps with another agent.
+        for (id, agent) in [("x1", "other"), ("x2", "other")] {
+            let mut d = job.clone();
+            d.id = id.into();
+            d.agent_id = agent.into();
+            state.definitions.insert(id.into(), d);
+        }
+        // One cap for the person across all agents: more agents never raise it.
+        let cap = json!({"max_automations_per_user":3});
+        for agent in ["a", "b", "other"] {
+            assert!(at_capacity(&state, &cap, &json!({"agent_id": agent})));
+        }
+        assert!(!at_capacity(
+            &state,
+            &json!({"max_automations_per_user":4}),
+            &json!({"agent_id":"b"})
+        ));
     }
     #[test]
     fn a_cancelled_run_frees_its_daily_cap_slot() {

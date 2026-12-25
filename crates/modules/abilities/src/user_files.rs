@@ -5,8 +5,7 @@ use sqlx::{Row, SqlitePool};
 use webagent_access::personal_reach::PersonalReach;
 use webagent_access::storage::RecordCodec;
 
-/// The stored files one list call looks at on another owner's agent (PERSONAL-REACH), so a
-/// large store cannot make one call unseal thousands of records.
+/// The stored file rows read per query when listing on another owner's agent (PERSONAL-REACH).
 pub const OWNER_SCAN_ROWS: u32 = 200;
 
 pub fn name(value: &str) -> Result<()> {
@@ -64,9 +63,8 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             .filter(|file| reach.admits(file["owner"].as_str())))
     }
     /// A page of the metadata of the files within `reach`, and the offset of the next page
-    /// (`None` at the end). With the whole reach `offset` counts files. Otherwise the owner is
-    /// inside each sealed record, so `offset` counts stored files of every owner and one call
-    /// looks at no more than [`OWNER_SCAN_ROWS`] of them before it answers with what it found.
+    /// (`None` at the end). `offset` counts files within `reach`; on another owner's agent the
+    /// cursor is set only when a further file in reach exists.
     pub async fn list(
         &self,
         offset: u32,
@@ -87,23 +85,33 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             let next = (files.len() == limit as usize).then_some(offset.saturating_add(limit));
             return Ok((files, next));
         }
-        let rows: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT value FROM docs WHERE substr(key,1,15)='core_user_file:' ORDER BY key LIMIT ? OFFSET ?")
-            .bind(OWNER_SCAN_ROWS).bind(offset).fetch_all(self.pool).await?;
-        let mut files = Vec::new();
-        for (row, b) in (offset..).zip(&rows) {
-            let file = self.codec.unseal(b)?;
-            if !reach.admits(file["owner"].as_str()) {
-                continue;
+        // `offset` counts only files within the reach, so neither a page nor its cursor tells
+        // how many files of other owners lie between (PERSONAL-REACH). The stored rows are read
+        // in chunks of OWNER_SCAN_ROWS; the owner is inside each sealed record.
+        let (mut files, mut skipped, mut row) = (Vec::new(), 0u32, 0u32);
+        loop {
+            let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT value FROM docs WHERE substr(key,1,15)='core_user_file:' ORDER BY key LIMIT ? OFFSET ?")
+                .bind(OWNER_SCAN_ROWS).bind(row).fetch_all(self.pool).await?;
+            for b in &rows {
+                let file = self.codec.unseal(b)?;
+                if !reach.admits(file["owner"].as_str()) {
+                    continue;
+                }
+                if skipped < offset {
+                    skipped += 1;
+                    continue;
+                }
+                if files.len() == limit as usize {
+                    return Ok((files, Some(offset.saturating_add(limit))));
+                }
+                files.push(metadata(&file));
             }
-            files.push(metadata(&file));
-            if files.len() == limit as usize {
-                return Ok((files, Some(row.saturating_add(1))));
+            if rows.len() < OWNER_SCAN_ROWS as usize {
+                return Ok((files, None));
             }
+            row = row.saturating_add(OWNER_SCAN_ROWS);
         }
-        let scanned = u32::try_from(rows.len()).unwrap_or(OWNER_SCAN_ROWS);
-        let next = (scanned == OWNER_SCAN_ROWS).then_some(offset.saturating_add(scanned));
-        Ok((files, next))
     }
     /// File CAS and the exact invocation receipt commit together; retries cannot rewrite a newer file.
     /// A file of the same name outside `reach` is never replaced (PERSONAL-REACH).
@@ -368,12 +376,16 @@ mod tests {
         let (mut seen, mut offset) = (Vec::new(), Some(0));
         while let Some(at) = offset {
             let (page, next) = repo.list(at, 1, &bob).await.unwrap();
-            assert!(page.len() <= 1 && seen.len() <= 2, "{seen:?}");
+            assert!(page.len() == 1 && seen.len() <= 2, "{seen:?}");
             seen.extend(page.iter().map(|f| f["name"].as_str().unwrap().to_owned()));
             offset = next;
         }
         seen.sort();
         assert_eq!(seen, ["a-bob.txt", "d-bob.txt"]);
+        // The cursor counts only Bob's files, so it tells nothing of how many others exist.
+        assert_eq!(repo.list(0, 1, &bob).await.unwrap().1, Some(1));
+        assert_eq!(repo.list(1, 1, &bob).await.unwrap().1, None);
+        assert_eq!(repo.list(0, 2, &bob).await.unwrap().1, None);
         assert!(repo.read("a-bob.txt", &bob).await.unwrap().is_some());
         for hidden in ["b-old.txt", "c-carol.txt"] {
             assert!(repo.read(hidden, &bob).await.unwrap().is_none(), "{hidden}");
@@ -446,7 +458,8 @@ mod tests {
             "alice"
         );
         assert!(repo.read("a-bob.txt", &bob).await.unwrap().is_none());
-        // One call looks at no more than OWNER_SCAN_ROWS stored files, then gives a cursor.
+        // Many files of another owner, more than one read chunk, change neither the page nor
+        // its cursor: the cursor counts only files in reach.
         for n in 0..OWNER_SCAN_ROWS {
             let record = file(&format!("carol-{n}.txt"), Some("carol"));
             sqlx::query("INSERT INTO docs VALUES(?,?)")
@@ -457,12 +470,9 @@ mod tests {
                 .unwrap();
         }
         let (first, next) = repo.list(0, 10, &bob).await.unwrap();
-        assert_eq!(next, Some(OWNER_SCAN_ROWS));
-        let (rest, end) = repo.list(OWNER_SCAN_ROWS, 10, &bob).await.unwrap();
-        assert_eq!(end, None);
+        assert_eq!(next, None);
         // a-bob.txt is Alice's now, so d-bob.txt is all Bob's agent still reaches.
-        let mut seen = names((first, None));
-        seen.extend(names((rest, None)));
+        let seen = names((first, None));
         assert_eq!(seen, ["d-bob.txt"]);
     }
 }

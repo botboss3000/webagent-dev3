@@ -496,15 +496,13 @@ impl Host<'_> {
             bail!("invalid_request: a JSON body needs a POST endpoint");
         }
         let store = self.call.app.store.for_user(self.actor).await?;
+        // PERSONAL-REACH: on another owner's agent only a key saved through that owner's
+        // agents, and a usage counter of that owner's agents alone.
+        let (reach, _) =
+            tools::native::personal_reach(&tools::native_host::Host(self.call.app), self.call.sid)
+                .await?;
         let credential = match &provider.credential {
             Some(credential) => {
-                // PERSONAL-REACH: on another owner's agent only a key saved through that
-                // owner's agents.
-                let (reach, _) = tools::native::personal_reach(
-                    &tools::native_host::Host(self.call.app),
-                    self.call.sid,
-                )
-                .await?;
                 let name = provider_key_name(&credential.name, &reach);
                 let record = store
                     .get(&format!("core_vault:{name}"))
@@ -520,7 +518,11 @@ impl Host<'_> {
             None => None,
         };
         // Attempts count, not successes; concurrent calls may pass a cap by a few.
-        let counter = providers::usage_key(self.ability, &call.provider, &providers::month(now()));
+        let counter = providers::usage_key(
+            self.ability,
+            &provider_key_name(&call.provider, &reach),
+            &providers::month(now()),
+        );
         let used = store
             .get(&counter)
             .await?
@@ -738,6 +740,30 @@ mod tests {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')));
     }
+
+    /// The monthly counter follows the key: a search on another owner's agent counts against
+    /// that owner's key, never against the person's own counter, and two owners stay apart.
+    #[test]
+    fn a_search_on_another_owners_agent_leaves_the_persons_own_counter_alone() {
+        use crate::tools::native::PersonalReach;
+        let month = super::providers::month(0);
+        let counter = |reach: &PersonalReach| {
+            super::providers::usage_key(
+                "web_search",
+                &super::provider_key_name("tavily", reach),
+                &month,
+            )
+        };
+        let own = counter(&PersonalReach::All);
+        assert_eq!(
+            own,
+            super::providers::usage_key("web_search", "tavily", &month)
+        );
+        let bob = counter(&PersonalReach::Owner("bob".into()));
+        let carol = counter(&PersonalReach::Owner("carol".into()));
+        assert_ne!(own, bob);
+        assert_ne!(bob, carol);
+    }
     use super::*;
 
     /// PERSONAL-REACH: every offered route either names its agent (checked against the reach)
@@ -857,6 +883,93 @@ mod tests {
             .answer(request("accounts.delete", Value::Null))
             .await
             .is_err());
+    }
+
+    /// PERSONAL-REACH through Host::answer: on Bob's agent agents.list shows only Bob's
+    /// agents, sessions.read reads only chats with them, and agents.create (the whole reach)
+    /// is refused.
+    #[tokio::test]
+    async fn host_requests_on_another_owners_agent_stay_within_reach() {
+        use crate::personal_reach_moved_tests::{as_user, chat_with, people};
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let p = people(&app).await;
+        let view = as_user(&app, &p.alice).await;
+        let on_bobs = chat_with(&view, &p.bobs).await;
+        let other_bobs = chat_with(&view, &p.bobs).await;
+        let on_own = chat_with(&view, &p.own).await;
+        let declared = Declaration::parse(
+            &json!({"requests": ["sessions.read", "agents.list", "agents.create"]}),
+        )
+        .unwrap();
+        let args = json!({});
+        let call = Call {
+            app: &view,
+            sid: &on_bobs,
+            run_id: "run",
+            generation: "generation",
+            pending: "pending",
+            name: "get_agent",
+            args: &args,
+            cancel: CancellationToken::new(),
+            ability: "Core/agent_management",
+        };
+        let actor = shared_chat::actor(&view).to_owned();
+        let host = Host {
+            call: &call,
+            ability: "agent_management",
+            actor: &actor,
+            request_id: "request",
+            declared: &declared,
+            providers: &Providers::default(),
+        };
+        let request = |name: &str, params: Value, body: Value| Request {
+            name: name.into(),
+            params,
+            body,
+        };
+        let listed = host
+            .answer(request("agents.list", Value::Null, Value::Null))
+            .await
+            .unwrap();
+        let ids: Vec<&str> = listed["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|agent| agent["id"].as_str())
+            .collect();
+        for hidden in [p.own.as_str(), p.carols.as_str(), "shared_default"] {
+            assert!(!ids.contains(&hidden), "{hidden}: {listed}");
+        }
+        let read = host
+            .answer(request(
+                "sessions.read",
+                json!({"session_id": other_bobs}),
+                Value::Null,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(read["session"]["id"], json!(other_bobs), "{read}");
+        let hidden = host
+            .answer(request(
+                "sessions.read",
+                json!({"session_id": on_own}),
+                Value::Null,
+            ))
+            .await
+            .unwrap_err();
+        assert!(hidden.contains("Session unavailable"), "{hidden}");
+        let created = host
+            .answer(request(
+                "agents.create",
+                Value::Null,
+                json!({"display_name": "Copy"}),
+            ))
+            .await
+            .unwrap_err();
+        assert!(
+            created.contains("works only on the person's own agents"),
+            "{created}"
+        );
     }
 
     #[tokio::test]

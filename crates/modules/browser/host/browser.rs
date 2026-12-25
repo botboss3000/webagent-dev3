@@ -739,7 +739,7 @@ fn install_url() -> String {
 const SERVER_LEASE_SECS: u64 = 600;
 
 /// The record of this session's signed-in browser: its sign-in cookie and session end.
-fn signed_key(sid: &str) -> String {
+pub(crate) fn signed_key(sid: &str) -> String {
     format!("administrator_browser:{sid}")
 }
 
@@ -887,7 +887,7 @@ async fn persona_write(
 }
 
 /// A new signed-in browser session for the caller, signing out any earlier one.
-async fn sign_in(
+pub(crate) async fn sign_in(
     host: &tools::native_host::Host<'_>,
     app: &App,
     sid: &str,
@@ -933,7 +933,7 @@ async fn sign_in(
 /// caller when `browser-pages.json` and the agent's setting both allow it; other calls keep a
 /// valid signed-in session, renewed near its end. Turning sign-in off signs the next call out.
 /// A navigation anywhere else signs out, so the next browser carries the agent's site lists.
-async fn server_authority(
+pub(crate) async fn server_authority(
     host: &tools::native_host::Host<'_>,
     app: &App,
     sid: &str,
@@ -1221,6 +1221,57 @@ pub(crate) async fn forget_site(
     }
     store.delete(&key).await?;
     Ok(Json(json!({"removed":true})))
+}
+
+/// What the worker's answer `output` to one browser call does to saved site sign-ins, and the
+/// result the model then sees. A sign-in to save arrives as an object and is saved under
+/// `reach`; a saved sign-in the call opened (`site`) gets its renewed cookies and its status
+/// written back under the same key. A text `site_login` is a report on the opened one and is
+/// left in the result.
+async fn settle_sign_in(
+    store: &Store,
+    args: &Value,
+    mut output: Value,
+    site: Option<(String, Value)>,
+    reach: &PersonalReach,
+    owner: &str,
+) -> Result<Value> {
+    // Renewed cookies of a saved sign-in are for its record only: the model never sees them,
+    // whether or not they are written back below.
+    let renewed_cookies = output
+        .as_object_mut()
+        .and_then(|o| o.remove("site_cookies"));
+    // A sign-in to save arrives as an object; on navigate the worker reports how a saved one
+    // went as text ("restored", "signed_in_again", "expired"), which only updates its record.
+    if output["site_login"].is_object() {
+        let login = output
+            .as_object_mut()
+            .and_then(|o| o.remove("site_login"))
+            .unwrap_or_default();
+        let refused = save_site(store, args, &login, reach, owner).await?;
+        if refused.is_null() {
+            output["saved"] = json!(true);
+        } else {
+            output = refused;
+        }
+    }
+    // PERSONAL-REACH: renewed cookies go back only into the record they came from, under this
+    // reach's key, so a sign-in renewed through one owner's agent never reaches another
+    // owner's agents.
+    if let Some((origin, mut record)) = site {
+        if let Some(cookies) = renewed_cookies {
+            record["cookies"] = cookies;
+        }
+        record["status"] = match (output["site_login"].as_str(), output["error_kind"].as_str()) {
+            (Some("expired"), _) => json!("expired"),
+            (Some(_), _) => json!("signed_in"),
+            (_, Some("signin_failed")) => json!("failed"),
+            _ => record["status"].clone(),
+        };
+        record["last_used"] = json!(now());
+        store.put(&site_key(&origin, reach), &record).await?;
+    }
+    Ok(output)
 }
 
 /// Keep the sign-in the worker returned from an approved `save_login`, in the caller's store,
@@ -1528,11 +1579,6 @@ pub(crate) async fn browse(
         },
     )
     .await?;
-    // Renewed cookies of a saved sign-in are for its record only: the model never sees them,
-    // whether or not they are written back below.
-    let renewed_cookies = output
-        .as_object_mut()
-        .and_then(|o| o.remove("site_cookies"));
     if let Some(fields) = output.as_object_mut() {
         fields.insert("test_sign_in".into(), test_sign_in);
         // `user_id` names the browser's owner; a test-account browser's page is signed in as
@@ -1541,36 +1587,7 @@ pub(crate) async fn browse(
             fields.insert("signed_in_as".into(), json!(account));
         }
     }
-    // A sign-in to save arrives as an object; on navigate the worker reports how a saved one
-    // went as text ("restored", "signed_in_again", "expired"), which only updates its record.
-    if output["site_login"].is_object() {
-        let login = output
-            .as_object_mut()
-            .and_then(|o| o.remove("site_login"))
-            .unwrap_or_default();
-        let refused = save_site(&store, args, &login, &reach, &owner).await?;
-        if refused.is_null() {
-            output["saved"] = json!(true);
-        } else {
-            output = refused;
-        }
-    }
-    // PERSONAL-REACH: renewed cookies go back only into the record they came from, under this
-    // reach's key, so a sign-in renewed through one owner's agent never reaches another
-    // owner's agents.
-    if let Some((origin, mut record)) = site {
-        if let Some(cookies) = renewed_cookies {
-            record["cookies"] = cookies;
-        }
-        record["status"] = match (output["site_login"].as_str(), output["error_kind"].as_str()) {
-            (Some("expired"), _) => json!("expired"),
-            (Some(_), _) => json!("signed_in"),
-            (_, Some("signin_failed")) => json!("failed"),
-            _ => record["status"].clone(),
-        };
-        record["last_used"] = json!(now());
-        store.put(&site_key(&origin, &reach), &record).await?;
-    }
+    let mut output = settle_sign_in(&store, args, output, site, &reach, &owner).await?;
     let entry = |shot: &Value| {
         shot["artifact_id"]
             .as_str()
@@ -2346,6 +2363,68 @@ mod tests {
             .await
             .unwrap()
             .is_some());
+    }
+
+    /// Opening a site with a saved sign-in: the worker's text report ("restored",
+    /// "signed_in_again") stays the result, renewed cookies never reach it, and they go back
+    /// only into the record the call opened, under its owner's key (PERSONAL-REACH).
+    #[tokio::test]
+    async fn opening_a_saved_sign_in_reports_it_and_keeps_renewed_cookies_in_its_record() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let user = app.store.current_user_id().to_owned();
+        let store = app.store.for_user(&user).await.unwrap();
+        let site = "https://example.com";
+        let bob = PersonalReach::Owner("bob".to_owned());
+        let mine = json!({"origin":site,"owner":user,"cookies":["mine"],"status":"signed_in",
+            "id":site_id(site, &PersonalReach::All)});
+        store
+            .put(&site_key(site, &PersonalReach::All), &mine)
+            .await
+            .unwrap();
+        let bobs = json!({"origin":site,"owner":"bob","cookies":["old"],"status":"signed_in",
+            "id":site_id(site, &bob)});
+        store.put(&site_key(site, &bob), &bobs).await.unwrap();
+        let args = json!({"action":"navigate","url":site});
+        for (report, cookies) in [("restored", None), ("signed_in_again", Some("fresh"))] {
+            let mut output = json!({"status":"success","site_login":report});
+            if let Some(cookies) = cookies {
+                output["site_cookies"] = json!([cookies]);
+            }
+            let result = settle_sign_in(
+                &store,
+                &args,
+                output,
+                Some((site.to_owned(), bobs.clone())),
+                &bob,
+                "bob",
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                (result["status"].as_str(), result["site_login"].as_str()),
+                (Some("success"), Some(report)),
+                "{result}"
+            );
+            assert!(result.get("site_cookies").is_none(), "{result}");
+            assert!(result.get("saved").is_none(), "{result}");
+            let saved = store.get(&site_key(site, &bob)).await.unwrap().unwrap();
+            assert_eq!(saved["status"], "signed_in");
+            let expected = if cookies.is_some() {
+                json!(["fresh"])
+            } else {
+                json!(["old"])
+            };
+            assert_eq!(saved["cookies"], expected, "{report}");
+        }
+        // The person's own sign-in for the site is untouched.
+        assert_eq!(
+            store
+                .get(&site_key(site, &PersonalReach::All))
+                .await
+                .unwrap()
+                .unwrap(),
+            mine
+        );
     }
 
     #[tokio::test]
