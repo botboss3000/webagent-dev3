@@ -413,7 +413,7 @@ pub async fn notify_uncertain(store: &Store, action: &Value, run: &Value) -> Res
         .put(
             &key,
             &serde_json::json!({"source":"action","title":action["tool"],"status":"uncertain",
-                "task_id":id,"key":key,"event_key":event,"session_id":sid,"created_at":webagent_host_core::now()}),
+                "task_id":id,"run_id":action["run_id"],"key":key,"event_key":event,"session_id":sid,"created_at":webagent_host_core::now()}),
         )
         .await
 }

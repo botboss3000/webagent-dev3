@@ -172,6 +172,10 @@ fault is an error, never a yes. What such a run causes carries a mark of kind `c
 - **Chats, sub-agents and messages:** an opened chat keeps `outside_origin`. A message waits for a run of its own (`own_run` in the queue) and never joins a run the person started.
 - **Notices** in a chat of the outside agent, or in one its work opened: the run goes on for the connection. A switch off: the notice waits. Connection over: the text is
   stored in the chat and no run starts. An answer to a request goes on for the run that asked. A run that also holds something the person typed is the person's.
+- **Notices in the person's own chat (R4)** follow the same rules when an outside agent caused them: the run the notice names has the mark, or the chat it reports on belongs to a connection
+  (`caused_by`, `CHAT/session_messaging.rs`). Notices of different connections and the person's own are separate messages, so the person's own take no mark and wait for no paused
+  connection. The run of a marked one is its own (`own_run`). Not recognized: a host request's outcome and a broker board note, which name neither a run nor a chat they come from;
+  they start the person's own run. While a marked run works in the person's chat, the person's messages and own notices still join it, as they join any run there.
 - **Automations and watches:** `origin_outside` is set when an outside agent's run makes, changes or resumes one, and cleared when the person does. A switch off: that one run is
   skipped (a one-time automation is paused). Connection cancelled: the automation is paused and says why.
 
@@ -199,7 +203,7 @@ The app's existing rule and nothing beside it. `guard_mode(tool, agent settings,
 - **Scripts need no extra check.** `step_kind_allowed` (`crates/modules/abilities/src/scripts.rs:94`) allows only reading tools and `browser_input` as script steps, when saving and again when running
   (`scripts_adapter.rs` `refusal`, `run_script`); no critical tool can be a step. The earlier second computation in the dispatcher is dropped; a test keeps this true for all definitions.
 - **Work the outside agent causes elsewhere** is a normal run of the person's agent and carries `run.outside` with `kind: "child"` and the same connection, whether a direct call, an ask or another child caused it. So its critical calls wait for the person, and it ends with the connection:
-  - `start_session`, `start_spawn`, `message_session`: `stamp` (`crates/modules/chat/host/session_messaging.rs:383`) sets it on the run; the opened chat keeps `session.outside_origin`, so later runs a notice starts there have it too. A message the person types in that chat is the person's own and starts an ordinary run.
+  - `start_session`, `start_spawn`, `message_session`: `stamp` (`crates/modules/chat/host/session_messaging.rs:383`) sets it on the run; the opened chat keeps `session.outside_origin`, so later runs a notice starts there have it too, and so do runs its reports start in the person's own chat (6.2). A message the person types in that chat is the person's own and starts an ordinary run.
   - **Automations and `watch_sessions`.** `watch_sessions` (`crates/modules/extensions/host/plugins.rs:625`) is not critical and stores a text that is later admitted as a run for up to 30 days. For such runs the guard's model is given the stored text as the task to judge by (`crates/modules/actions/host-storage/src/storage.rs:343-362`),
     so an outside agent could write its own permission. Hence: when the calling run has `run.outside`, `modules::tool_call` (`crates/modules/extensions/host/modules.rs:651`) passes it on, the automation service keeps it in one optional field `origin_outside` of the definition, and `modules::admit` (:1112) stamps every run it starts, manager reviews included.
     A change made by the person's own run or on the Automation page clears the field, because then the person has decided on it. Before it starts a run, `admit` asks `carried_on` (`access.md` 5): none after a cancel -> the automation is paused with "The outside agent NAME that made this is no longer connected." None because the 30 days are over and nobody reconnected yet -> only this occurrence is skipped; the next one asks again.
@@ -559,6 +563,15 @@ a tool that should ask gets `critical` in its `tool.json`, for the app's own age
 | A notice in an **ask** chat, of any source (a watched chat, a sub-agent, a build, a finished request) | `deliver_conversation` starts a run that nothing marks | the run gets `run.outside` of the chat's connection through `carried_on`. None: the notice text is stored in the chat without a run. Paused by a switch: the notice stays waiting. A run started by a message the person typed is the person's own and gets no mark |
 
 The fence and the refusal are written here because without them "direct tool use never uses the app's model" is false; the message list is the chat part's.
+
+**Built (R4).** A direct chat is one whose `outside_agent.way` is `mcp_tools` (`messages::direct`, `crates/modules/chat/person_requests`).
+
+- **Notices** of every source are stored as one message with a row in `outside_messages`, in the same transaction; no run or queued run is made. This holds whatever the connection may do now.
+  The notice records go right after that; the stored receipt keeps a repeat of the same notices after a crash from adding the message again. Nothing hands the rows to the outside agent before R5. A row is a notice, not the
+  person's words, when `message_meta:{id}` has `platform_notice`: R5 has to keep the two apart in its answer.
+- **Refusal:** `prepare_message_inner_body` makes no run in a direct chat, whoever asks (a notice, the queue, another chat's message, a module).
+- **Builds:** `build_work` in a direct call (`finish`, `check`, `wait`, `decide`) makes no background task. The run waits as `waiting_external`, over restarts too, and the job's end is the result
+  of the call. A stalled job, or a broker that can't be read, ends the call early with that as its result; a new call with `action=wait` waits on.
 
 ## 16. Files and crates
 

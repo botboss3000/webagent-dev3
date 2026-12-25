@@ -108,15 +108,15 @@ impl<
         ) && run["pending"]["arguments"]["action"] == "finish"
             && run["pending"]["state"] == "executing"
     }
-    /// A pending broker call whose job the run is waiting on: a finish, a queued check, or
-    /// a `wait` that follows a job an earlier call returned early from.
+    /// A pending broker call whose job the run is waiting on: a finish, a queued check, a
+    /// `wait` that follows a job an earlier call returned early from, or a `decide`.
     fn pending_build_job(run: &Value) -> bool {
         matches!(
             run["pending"]["name"].as_str(),
             Some("v3_build_work" | "build_work")
         ) && matches!(
             run["pending"]["arguments"]["action"].as_str(),
-            Some("finish" | "check" | "wait")
+            Some("finish" | "check" | "wait" | "decide")
         ) && run["pending"]["state"] == "executing"
     }
     pub fn attach_external_build_result(run: &mut Value, result: &Value) -> Result<()> {

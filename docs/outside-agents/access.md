@@ -273,7 +273,7 @@ the **run's dispatch before each tool call and model call** (through `outside_al
 `carried_on(app, connection_id) -> Option<Connection>` is for work that starts later by itself (a notice, an automation): an open or paused connection gives itself; one that ended only because its 30 days were over gives the newest open connection of the same line; one that ended for any other reason gives none, and the work does not start. A stream also ends at token expiry.
 `last_used_at` is written at most every 5 minutes per connection.
 The app's Designer agent (`docs/designer-agent.md`) is never open to an outside agent: `rights` answers as for an agent the person may not use, so nobody can allow a connection to it and an existing one pauses.
-Still to do with each part that lists, searches or reads chats for an outside agent (R4, R5, P1-P5): a hidden Designer session (`designer_hidden`) is left out and answers as an unknown id.
+Still to do with each part that lists, searches or reads chats for an outside agent (R5, P1-P5): a hidden Designer session (`designer_hidden`) is left out and answers as an unknown id.
 
 ## 6. The credential kind `OutsideAgent`
 

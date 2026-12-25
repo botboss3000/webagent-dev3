@@ -730,6 +730,11 @@ impl FollowupQueueStoreExt for Store {
             &e["content"],
         )
         .await?;
+        // A notice in a direct chat (docs/outside-agents.md) waits for the outside agent's next
+        // answer.
+        if let Some(id) = e["id"].as_str().filter(|_| e["to_outside_agent"] == true) {
+            webagent_person_requests::messages::typed_in(&mut t, s, id).await?;
+        }
         q["entries"]
             .as_array_mut()
             .ok_or_else(|| anyhow!("Invalid follow-up queue"))?

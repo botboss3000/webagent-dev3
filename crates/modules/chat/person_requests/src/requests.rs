@@ -100,7 +100,7 @@ pub struct NewRequest<'a> {
     pub need: &'a str,
 }
 
-fn seconds(value: u64) -> i64 {
+pub(crate) fn seconds(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 

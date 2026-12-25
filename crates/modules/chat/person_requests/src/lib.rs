@@ -12,6 +12,7 @@ use webagent_host_core::{now, StoreCore};
 
 use requests::{State, Told};
 
+pub mod messages;
 pub mod requests;
 
 /// The `source` of a notice that carries the person's answer to a request of the agent.

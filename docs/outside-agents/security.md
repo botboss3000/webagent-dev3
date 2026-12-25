@@ -148,7 +148,7 @@ Each of these is safe only with the named detail. A reviewer checks each one by 
 | --- | --- | --- | --- |
 | S12 | A new credential kind counts as a full sign-in until it is listed as restricted | listed in `restricted()` and `restricted_document()`; tested against **every** route | A2, H3 |
 | S13 | The approval route checks the account, not how it signed in | the five handlers refuse the kind, in addition to the route table | A2 |
-| S14 | Automations and watched chats outlive the connection and look like the person's wish | they carry `run.outside`, wait for the person on critical calls, and stop with the connection | R3 |
+| S14 | Automations and watched chats outlive the connection and look like the person's wish | they carry `run.outside`, wait for the person on critical calls, and stop with the connection; so do their reports into the person's own chat | R3, R4 |
 | S15 | Rights change between approval and execution | the live check runs again right before the tool, not only at admission | R2, R3 |
 | S16 | A retried call runs twice (payment, message) | one stored call per identical request; "outcome unknown" is never retried by itself | R5 |
 | S17 | The app visits addresses chosen by strangers (client documents, call-backs) and could reach private networks | one shared request function: https, public addresses only, address pinned, no redirect, size and time limits, answers never repeated to the caller. As a second barrier, block private networks for the API process at the host, as TOOL-15 does for workspaces | A4, P7 |

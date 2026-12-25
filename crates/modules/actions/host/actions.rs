@@ -198,7 +198,9 @@ mod tests {
         assert_eq!(
             notices
                 .iter()
-                .filter(|n| n["source"] == "action" && n["task_id"] == "unknown-action")
+                .filter(|n| n["source"] == "action"
+                    && n["task_id"] == "unknown-action"
+                    && n["run_id"] == run["id"])
                 .count(),
             1
         );

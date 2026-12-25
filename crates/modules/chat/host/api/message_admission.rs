@@ -793,6 +793,12 @@ async fn prepare_message_inner_body(
             result: json!({"run_id":null,"agent_active":false,"attachments":prepared.metadata}),
         });
     }
+    // Whoever asks for a run: in a direct chat (docs/outside-agents.md) no model ever works.
+    if webagent_person_requests::messages::direct(&session) {
+        return Err(conflict(
+            "An outside agent uses the tools itself in this chat; the app's agent does not run here",
+        ));
+    }
     // Counted from the run index (only parked runs' views are decrypted): the account's live runs (old stopped, paused or
     // recovery runs do not count) and pending reviews.
     let (active, active_in_session) = app.store.admission_counts(&id).await?;

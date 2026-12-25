@@ -1038,9 +1038,9 @@ async fn notices_in_reach(app: &App, session: &Value, notices: Vec<Value>) -> Re
     }
     Ok(kept)
 }
-/// What an outside agent's connection means for the run that notices would start.
+/// What becomes of notices, by the outside agent behind them.
 enum Tie {
-    /// No outside agent is behind it.
+    /// No outside agent is behind them: they start the person's own run.
     None,
     /// The run goes on for its connection, with this mark (`run.outside`).
     Marked(Value),
@@ -1048,48 +1048,108 @@ enum Tie {
     Waits,
     /// The connection is over: the notices are stored in the chat, and no run starts.
     Over,
+    /// The outside agent uses the tools itself in this chat, where no model runs: the notices
+    /// are stored and wait for its next answer.
+    Direct,
 }
 
-/// The [`Tie`] of `notices` for chat `session`. An answer of the person goes on for whoever
-/// made the request, any other notice for the outside agent of the chat, if it has one.
-async fn outside_tie(
-    app: &App,
-    session: &Value,
-    notices: &[Value],
-    answers_request: bool,
-) -> Result<Tie> {
-    let mut asked = Value::Null;
-    if answers_request {
-        for rid in notices.iter().filter_map(|n| n["asked_by_run"].as_str()) {
-            let run = app.store.get(&key("run", rid)).await?.unwrap_or_default();
-            // What follows a direct call is not a run.
-            if run["outside"].is_object() && !crate::shared_chat::outside::call(&run) {
-                asked = run["outside"].clone();
-            }
+/// The outside agent whose work led to `notice`, by the run it names or else by the chat it
+/// reports on: the `outside` record of the run or only its connection. Null for the person's own.
+async fn caused_by(app: &App, notice: &Value) -> Result<Value> {
+    if let Some(rid) = notice["run_id"].as_str() {
+        let run = app.store.get(&key("run", rid)).await?.unwrap_or_default();
+        if run["outside"].is_object() {
+            return Ok(run["outside"].clone());
         }
     }
-    let connection = if answers_request {
-        asked["connection_id"].as_str()
-    } else {
-        webagent_outside_agents::connection_of_chat(session)
+    let Some(child) = notice["child_session_id"].as_str() else {
+        return Ok(Value::Null);
     };
-    let Some(connection) = connection else {
+    let child = app
+        .store
+        .get(&key("session", child))
+        .await?
+        .unwrap_or_default();
+    Ok(webagent_outside_agents::connection_of_chat(&child)
+        .map_or(Value::Null, |id| json!({"connection_id":id})))
+}
+
+/// The `outside` record of the run that asked for what `notice` answers; null for the person's
+/// own run. What follows a direct call is not a run.
+async fn asked_by(app: &App, notice: &Value) -> Result<Value> {
+    let Some(rid) = notice["asked_by_run"].as_str() else {
+        return Ok(Value::Null);
+    };
+    let run = app.store.get(&key("run", rid)).await?.unwrap_or_default();
+    if run["outside"].is_object() && !crate::shared_chat::outside::call(&run) {
+        return Ok(run["outside"].clone());
+    }
+    Ok(Value::Null)
+}
+
+/// `notices` for chat `session`, apart by the connection behind them, the person's own first: an
+/// answer belongs to whoever made the request, any other notice to the outside agent of the
+/// chat, or in the person's own chat to the one that caused it.
+async fn by_connection(
+    app: &App,
+    session: &Value,
+    notices: Vec<Value>,
+    answers_request: bool,
+) -> Result<Vec<(Value, Vec<Value>)>> {
+    let of_chat = webagent_outside_agents::connection_of_chat(session);
+    let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
+    for notice in notices {
+        let behind = if answers_request {
+            asked_by(app, &notice).await?
+        } else if let Some(id) = of_chat {
+            json!({"connection_id":id})
+        } else {
+            caused_by(app, &notice).await?
+        };
+        let same = groups
+            .iter_mut()
+            .find(|(other, _)| other["connection_id"] == behind["connection_id"]);
+        if let Some((other, group)) = same {
+            *other = behind;
+            group.push(notice);
+        } else {
+            groups.push((behind, vec![notice]));
+        }
+    }
+    groups.sort_by_key(|(behind, _)| behind["connection_id"].is_string());
+    Ok(groups)
+}
+
+/// The [`Tie`] of notices that `behind` (see [`by_connection`]) is behind.
+async fn outside_tie(app: &App, mut behind: Value, answers_request: bool) -> Result<Tie> {
+    use webagent_outside_agents_host_storage::{carried_on, Carried};
+    let Some(connection) = behind["connection_id"].as_str() else {
         return Ok(Tie::None);
     };
-    use webagent_outside_agents_host_storage::{carried_on, Carried};
-    Ok(
-        match carried_on(&app.store.0, connection, i64::try_from(now())?).await? {
-            Carried::On(connection) if asked.is_object() => {
-                asked["connection_id"] = json!(connection.id);
-                Tie::Marked(asked)
-            }
-            Carried::On(connection) => Tie::Marked(webagent_outside_agents::child_of(&connection)),
-            Carried::Paused => Tie::Waits,
-            Carried::Expired | Carried::Ended => Tie::Over,
-        },
-    )
+    let carried = carried_on(&app.store.0, connection, i64::try_from(now())?).await?;
+    Ok(match carried {
+        Carried::On(connection) if answers_request => {
+            behind["connection_id"] = json!(connection.id);
+            Tie::Marked(behind)
+        }
+        Carried::On(connection) => Tie::Marked(webagent_outside_agents::child_of(&connection)),
+        Carried::Paused => Tie::Waits,
+        Carried::Expired | Carried::Ended => Tie::Over,
+    })
 }
-/// Deliver one conversation's staged notices as one steer message (see [`deliver_notices`]).
+
+/// A notice that starts no run, as the message that keeps its text in the chat.
+fn stored_only(text: &str) -> api::chat::PreparedMessage {
+    let id = uuid();
+    api::chat::PreparedMessage {
+        docs: vec![(format!("message_attachments:{id}"), json!([]))],
+        kind: "human_message",
+        message: json!({"content":text,"run_id":id}),
+        result: json!({"attachments":[]}),
+    }
+}
+/// Deliver one conversation's staged notices, one steer message for each outside agent behind
+/// them and one for the person's own (see [`deliver_notices`]).
 async fn deliver_conversation(
     app: &App,
     parent: &str,
@@ -1127,25 +1187,58 @@ async fn deliver_conversation(
         .partition(|n| n["source"] == webagent_person_requests::SOURCE);
     let answers_request = !requests.is_empty();
     let notices = if answers_request { requests } else { others };
+    let direct = webagent_person_requests::messages::direct(&session);
+    let groups = if direct {
+        vec![(Value::Null, notices)]
+    } else {
+        stage
+            .run(
+                "find the outside agent",
+                &parent,
+                by_connection(app, &session, notices, answers_request),
+            )
+            .await?
+    };
+    for (behind, notices) in groups {
+        let tie = if direct {
+            Tie::Direct
+        } else {
+            stage
+                .run(
+                    "check the outside agent",
+                    &parent,
+                    outside_tie(app, behind, answers_request),
+                )
+                .await?
+        };
+        if !matches!(tie, Tie::Waits) {
+            deliver_together(app, &session, &parent, &notices, &tie, stage).await?;
+        }
+    }
+    Ok(())
+}
+/// Deliver `notices` of chat `parent`, all with the same `tie`, as one message.
+async fn deliver_together(
+    app: &App,
+    session: &Value,
+    parent: &str,
+    notices: &[Value],
+    tie: &Tie,
+    stage: &Stage,
+) -> Result<()> {
+    let answers_request = notices
+        .iter()
+        .any(|n| n["source"] == webagent_person_requests::SOURCE);
     let answered = notices
         .iter()
         .any(|n| answers_request && n["status"] == "answered");
-    let tie = stage
-        .run(
-            "check the outside agent",
-            &parent,
-            outside_tie(app, &session, &notices, answers_request),
-        )
-        .await?;
-    if matches!(tie, Tie::Waits) {
-        return Ok(());
-    }
+    let starts_a_run = !matches!(tie, Tie::Over | Tie::Direct);
     let keys: Vec<&str> = notices.iter().filter_map(|n| n["key"].as_str()).collect();
     let mut target = app.clone();
     target.store = stage
         .run(
             "open agent store",
-            &parent,
+            parent,
             app.store
                 .for_agent(session["agent_id"].as_str().unwrap_or("shared_default")),
         )
@@ -1156,19 +1249,23 @@ async fn deliver_conversation(
         .collect::<Vec<_>>()
         .join("\n\n");
     let body = json!({"text":text,"client_message_id":stable_id("background-notice",&json!(keys))});
-    let mut prepared = match stage
-        .run(
-            "prepare message",
-            &parent,
-            api::chat::prepare_notice(&target, &parent, &body, answers_request),
-        )
-        .await
-    {
-        Ok(prepared) => prepared,
-        Err(error) => {
-            tracing::warn!("Background notice deferred: {}", error.1);
-            return Ok(());
+    let mut prepared = if starts_a_run {
+        match stage
+            .run(
+                "prepare message",
+                parent,
+                api::chat::prepare_notice(&target, parent, &body, answers_request),
+            )
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                tracing::warn!("Background notice deferred: {}", error.1);
+                return Ok(());
+            }
         }
+    } else {
+        stored_only(&text)
     };
     let mut context = notice_context(&text);
     // A notice that resumes a held queue after a failed run carries the same note as a
@@ -1176,8 +1273,8 @@ async fn deliver_conversation(
     let last_run = stage
         .run(
             "read last run",
-            &parent,
-            target.store.followup_last_run(&parent),
+            parent,
+            target.store.followup_last_run(parent),
         )
         .await?;
     if let Some(note) = last_run
@@ -1187,13 +1284,23 @@ async fn deliver_conversation(
         context = format!("{context}\n\n{note}");
     }
     prepared.message["context_content"] = json!(context);
-    if let Tie::Marked(mark) = &tie {
+    if let Tie::Marked(mark) = tie {
         mark_outside(&mut prepared.docs, mark);
     }
     let (mut entry, mut docs) = crate::followup_queue::prepared_entry(prepared, "steer");
-    let starts_a_run = !matches!(tie, Tie::Over);
     if !starts_a_run {
+        entry["session_id"] = json!(parent);
+        entry["agent_id"] = session["agent_id"].clone();
         entry["status"] = json!("delivered");
+    }
+    if matches!(tie, Tie::Direct) {
+        entry["to_outside_agent"] = json!(true);
+    }
+    // In the person's own chat it joins none of their runs, and none of their messages joins it.
+    if matches!(tie, Tie::Marked(_))
+        && webagent_outside_agents::connection_of_chat(session).is_none()
+    {
+        entry["own_run"] = json!(true);
     }
     // Structured rows let the chat show each notice as a compact activity row.
     let rows: Vec<Value> = notices
@@ -1219,7 +1326,7 @@ async fn deliver_conversation(
         let rows = notices.iter().map(|n| &n["request_row"]);
         entry["request_rows"] = rows.filter(|row| row.is_string()).cloned().collect();
     }
-    for n in &notices {
+    for n in notices {
         docs.push((
             format!(
                 "receipt:background_notice:{}",
@@ -1233,13 +1340,13 @@ async fn deliver_conversation(
     // An answer the person gave after they stopped the work, or after it failed, takes it up
     // again, as their message would. Closing a request does not.
     if answered && starts_a_run {
-        api::message_admission::supersede_stopped_runs(&target, &parent, &request)
+        api::message_admission::supersede_stopped_runs(&target, parent, &request)
             .await
             .map_err(|error| anyhow!("{}", error.1))?;
         // Only the run that had ended by now: a Stop after this holds the answer as usual.
         let ended = target
             .store
-            .followup_last_run(&parent)
+            .followup_last_run(parent)
             .await?
             .filter(|run| matches!(status(run), "failed" | "cancelled"));
         if let Some(run) = ended {
@@ -1249,10 +1356,10 @@ async fn deliver_conversation(
     stage
         .run(
             "write to the chat queue",
-            &parent,
+            parent,
             target
                 .store
-                .followup_submit(&parent, entry, docs, &request, &digest(&body), &result),
+                .followup_submit(parent, entry, docs, &request, &digest(&body), &result),
         )
         .await?;
     for k in &keys {
@@ -1426,6 +1533,26 @@ mod tests {
             .unwrap();
         key
     }
+    const SOURCES: [&str; 7] = [
+        "action",
+        "build",
+        "board",
+        "host",
+        "session",
+        "sub_agent",
+        "tool",
+    ];
+    async fn stage(app: &App, sid: &str, source: &str, event: &str) -> String {
+        let key = stage_notice(app, sid, event).await;
+        let mut notice = app.store.get(&key).await.unwrap().unwrap();
+        notice["source"] = json!(source);
+        app.store.put(&key, &notice).await.unwrap();
+        key
+    }
+    async fn last(app: &App, sid: &str) -> Value {
+        let queue = app.store.followup_queue(sid).await.unwrap();
+        queue["entries"].as_array().unwrap().last().unwrap().clone()
+    }
     /// A notice of any source in the chat of an outside agent, or in one its work opened: the run
     /// it starts goes on for the connection; with a switch off it waits; once the connection is
     /// cancelled it is stored in the chat and starts nothing.
@@ -1433,26 +1560,6 @@ mod tests {
     async fn a_notice_in_an_outside_agents_chat_starts_only_work_of_its_connection() {
         use crate::runtime_tests::{connected, conversation, label_chat, switches};
         use webagent_outside_agents::{EndReason, Way};
-        const SOURCES: [&str; 7] = [
-            "action",
-            "build",
-            "board",
-            "host",
-            "session",
-            "sub_agent",
-            "tool",
-        ];
-        async fn stage(app: &App, sid: &str, source: &str, event: &str) -> String {
-            let key = stage_notice(app, sid, event).await;
-            let mut notice = app.store.get(&key).await.unwrap().unwrap();
-            notice["source"] = json!(source);
-            app.store.put(&key, &notice).await.unwrap();
-            key
-        }
-        async fn last(app: &App, sid: &str) -> Value {
-            let queue = app.store.followup_queue(sid).await.unwrap();
-            queue["entries"].as_array().unwrap().last().unwrap().clone()
-        }
         let (_root, app) = crate::runtime_tests::fixture().await;
         let connection = connected(&app, Way::McpAgent).await;
         let mark = webagent_outside_agents::child_of(&connection);
@@ -1532,6 +1639,222 @@ mod tests {
             deliver_notices(&app).await.unwrap();
             let queue = app.store.followup_queue(&sid).await.unwrap();
             assert_eq!(queue["entries"][0]["template"]["outside"], outside);
+        }
+    }
+    /// A finished run in the person's own chat `own` that is work of `connection`, as a message
+    /// of the outside agent's run starts it there.
+    async fn work_in(
+        app: &App,
+        own: &str,
+        connection: &webagent_outside_agents::Connection,
+    ) -> String {
+        let rid = uuid();
+        let run = json!({"id":rid,"session_id":own,"agent_id":"shared_default",
+            "status":"completed","outside":webagent_outside_agents::child_of(connection)});
+        app.store.put(&key("run", &rid), &run).await.unwrap();
+        rid
+    }
+    /// Stage a notice that names the run it comes from.
+    async fn stage_of_run(app: &App, sid: &str, source: &str, event: &str, run: &str) -> String {
+        let notice = stage(app, sid, source, event).await;
+        let mut record = app.store.get(&notice).await.unwrap().unwrap();
+        record["run_id"] = json!(run);
+        app.store.put(&notice, &record).await.unwrap();
+        notice
+    }
+    /// Work of an outside agent in the person's own chat starts a sub-agent there: its end starts
+    /// a run of that connection, which joins no run of the person.
+    #[tokio::test]
+    async fn a_sub_agent_of_an_outside_agents_work_reports_to_a_run_of_its_connection() {
+        use crate::runtime_tests::connected;
+        use webagent_chat::followup::{joins, next_run, outside_mark};
+        use webagent_outside_agents::Way;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let connection = connected(&app, Way::A2a).await;
+        let mark = webagent_outside_agents::child_of(&connection);
+        let args = json!({"text":"Look into this","title":"Helper"});
+        let (own, mut run) = prepared(&app, "start_spawn", args.clone(), true, false).await;
+        run["outside"] = mark.clone();
+        preflight(&app, &mut run, "start_spawn", &args)
+            .await
+            .unwrap();
+        run["pending"]["human_approved"] = json!(true);
+        app.save(&mut run).await.unwrap();
+        let started = execute_run(&app, &run).await.unwrap();
+        let child = started["output"]["session_id"].as_str().unwrap();
+        crate::followup_queue::scheduler_tick(&app).await.unwrap();
+        let started = app.store.followup_last_run(child).await.unwrap();
+        let mut helper = started.expect("the sub-agent's run");
+        assert_eq!(helper["outside"], mark);
+        helper["status"] = json!("cancelled");
+        app.save(&mut helper).await.unwrap();
+
+        deliver_notices(&app).await.unwrap();
+        let entry = last(&app, &own).await;
+        assert_eq!(entry["platform_notice"]["notices"][0]["session_id"], child);
+        assert!(!joins(&entry));
+        let next = next_run(&[entry]);
+        assert_eq!(next.len(), 1);
+        assert_eq!(outside_mark(&next), mark);
+    }
+    /// What a run of an outside agent left at work in the person's own chat (a background call, a
+    /// build, an action) goes on for its connection; so does a report of a chat it opened.
+    #[tokio::test]
+    async fn a_background_call_of_an_outside_agents_work_goes_on_for_its_connection() {
+        use crate::runtime_tests::{connected, conversation, label_chat};
+        use webagent_outside_agents::Way;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let connection = connected(&app, Way::McpAgent).await;
+        let mark = webagent_outside_agents::child_of(&connection);
+        for source in ["tool", "build", "action"] {
+            let own = conversation(&app).await;
+            let rid = work_in(&app, &own, &connection).await;
+            let record = json!({"source":source,"title":"python","status":"completed",
+                "task_id":source,"run_id":rid,"reply":"done"});
+            app.engine()
+                .stage_background_notice(&own, &format!("{source}:left"), record)
+                .await
+                .unwrap();
+            deliver_notices(&app).await.unwrap();
+            let entry = last(&app, &own).await;
+            assert_eq!(entry["template"]["outside"], mark, "{source}");
+            assert_eq!(entry["own_run"], true, "{source}");
+        }
+        // The run is gone or was the person's own: the chat it ran in still names the connection.
+        let (own, opened) = (conversation(&app).await, conversation(&app).await);
+        label_chat(&app, &opened, "outside_origin", &connection).await;
+        let notice = stage(&app, &own, "session", "opened").await;
+        let mut record = app.store.get(&notice).await.unwrap().unwrap();
+        record["child_session_id"] = json!(opened);
+        app.store.put(&notice, &record).await.unwrap();
+        deliver_notices(&app).await.unwrap();
+        assert_eq!(last(&app, &own).await["template"]["outside"], mark);
+    }
+    /// The connection is cancelled before the work ends: the person's chat keeps the text, and no
+    /// run starts.
+    #[tokio::test]
+    async fn a_notice_of_cancelled_outside_work_starts_no_run_in_the_persons_chat() {
+        use crate::runtime_tests::{connected, conversation};
+        use webagent_outside_agents::{EndReason, Way};
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let connection = connected(&app, Way::McpAgent).await;
+        let own = conversation(&app).await;
+        let rid = work_in(&app, &own, &connection).await;
+        let notice = stage_of_run(&app, &own, "tool", "left", &rid).await;
+        let at = i64::try_from(now()).unwrap();
+        webagent_outside_agents_host::end(&app.store, &connection.id, EndReason::Person, at)
+            .await
+            .unwrap();
+        crate::followup_queue::scheduler_tick(&app).await.unwrap();
+        assert!(app.store.get(&notice).await.unwrap().is_none());
+        let entry = last(&app, &own).await;
+        assert_eq!(entry["status"], "delivered");
+        assert!(entry["consuming_run_id"].is_null());
+        let (rows, _) = app.store.chat_snapshot(&own).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        let newest = app.store.followup_last_run(&own).await.unwrap().unwrap();
+        assert_eq!(newest["id"], rid.as_str());
+    }
+    /// A notice of the person's own work beside one an outside agent caused: each is a message of
+    /// its own, and the person's neither takes the mark nor waits for a paused connection.
+    #[tokio::test]
+    async fn the_persons_own_notice_stays_apart_from_an_outside_agents() {
+        use crate::runtime_tests::{connected, conversation, switches};
+        use webagent_outside_agents::Way;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let connection = connected(&app, Way::McpAgent).await;
+        let mark = webagent_outside_agents::child_of(&connection);
+        for paused in [false, true] {
+            let own = conversation(&app).await;
+            let rid = work_in(&app, &own, &connection).await;
+            let caused = format!("caused:{paused}");
+            let caused = stage_of_run(&app, &own, "tool", &caused, &rid).await;
+            stage(&app, &own, "tool", &format!("mine:{paused}")).await;
+            switches(&app, Way::McpAgent, !paused, true).await;
+            crate::followup_queue::scheduler_tick(&app).await.unwrap();
+
+            let run = app.store.followup_last_run(&own).await.unwrap();
+            let run = run.expect("the person's own run");
+            assert!(run.get("outside").is_none(), "{paused}");
+            let queue = app.store.followup_queue(&own).await.unwrap();
+            let entries = queue["entries"].as_array().unwrap();
+            assert_eq!(entries[0]["consuming_run_id"], run["id"], "{paused}");
+            assert_eq!(app.store.get(&caused).await.unwrap().is_some(), paused);
+            if paused {
+                assert_eq!(entries.len(), 1);
+            } else {
+                assert_eq!(entries[1]["status"], "pending");
+                assert_eq!(entries[1]["template"]["outside"], mark);
+            }
+        }
+    }
+    /// A notice of any source in a direct chat, whatever its connection may do now: its text waits
+    /// for the outside agent, and nothing is made that a model could read.
+    #[tokio::test]
+    async fn a_notice_in_a_direct_chat_is_stored_and_starts_no_run() {
+        use crate::runtime_tests::{connected, conversation, label_chat, switches};
+        use webagent_outside_agents::{EndReason, Way};
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let connection = connected(&app, Way::McpTools).await;
+        for state in ["open", "paused", "ended"] {
+            if state == "ended" {
+                let at = i64::try_from(now()).unwrap();
+                let id = &connection.id;
+                webagent_outside_agents_host::end(&app.store, id, EndReason::Person, at)
+                    .await
+                    .unwrap();
+            }
+            for source in SOURCES
+                .into_iter()
+                .chain([webagent_person_requests::SOURCE])
+            {
+                let at = format!("{source} {state}");
+                let sid = conversation(&app).await;
+                label_chat(&app, &sid, "outside_agent", &connection).await;
+                switches(&app, Way::McpTools, state != "paused", true).await;
+                let notice = stage(&app, &sid, source, &at).await;
+                crate::followup_queue::scheduler_tick(&app).await.unwrap();
+
+                assert!(app.store.get(&notice).await.unwrap().is_none(), "{at}");
+                let entry = last(&app, &sid).await;
+                assert_eq!(entry["status"], "delivered", "{at}");
+                assert!(entry["template"].is_null(), "{at}");
+                let waiting: Vec<String> = sqlx::query_scalar(
+                    "SELECT message_id FROM outside_messages WHERE session_id=? \
+                     AND delivered_to IS NULL",
+                )
+                .bind(&sid)
+                .fetch_all(&app.store.pool)
+                .await
+                .unwrap();
+                assert_eq!(json!(waiting), json!([entry["id"]]), "{at}");
+                let (rows, _) = app.store.chat_snapshot(&sid).await.unwrap();
+                assert_eq!(rows.len(), 1, "{at}");
+                let run = app.store.followup_last_run(&sid).await.unwrap();
+                assert!(run.is_none(), "{at}");
+            }
+        }
+    }
+    /// Whoever asks for a run in a direct chat (a notice, the queue, another chat's message, a
+    /// module) is refused before anything is made.
+    #[tokio::test]
+    async fn no_model_run_can_be_prepared_in_a_direct_chat() {
+        use crate::runtime_tests::{connected, conversation, label_chat};
+        use webagent_outside_agents::Way;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let connection = connected(&app, Way::McpTools).await;
+        let sid = conversation(&app).await;
+        let body = json!({"text":"hello","client_message_id":uuid()});
+        assert!(api::chat::prepare_followup(&app, &sid, &body).await.is_ok());
+        label_chat(&app, &sid, "outside_agent", &connection).await;
+        let session = app.store.get(&key("session", &sid)).await.unwrap();
+        for prepared in [
+            api::chat::prepare_followup(&app, &sid, &body).await,
+            api::chat::prepare_notice(&app, &sid, &body, true).await,
+            api::chat::prepare_message(&app, &sid, &body, session.as_ref()).await,
+        ] {
+            let error = prepared.err().expect("a run was prepared");
+            assert!(error.1.contains("outside agent"), "{}", error.1);
         }
     }
     /// A conversation whose delivery fails (its session names an agent missing from the

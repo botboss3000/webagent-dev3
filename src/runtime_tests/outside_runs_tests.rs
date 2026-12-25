@@ -413,3 +413,101 @@ async fn an_approved_direct_call_runs_after_a_restart_only_while_connected() {
         turn.server.abort();
     }
 }
+
+/// A build of a direct call: the run waits for the broker job itself, over a restart, and the
+/// job's end becomes the result of that call. No background task, notice or model takes part.
+#[tokio::test]
+#[cfg(feature = "administrator")]
+#[cfg_attr(not(administrator_pack), ignore = "needs the Administrator pack")]
+async fn a_build_result_lands_in_the_direct_call_that_waits_for_it() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let turn = outside_turn("call").await;
+    let app = &turn.app;
+    let mut run = app.run(&turn.id).await.unwrap();
+    let sid = run["session_id"].as_str().unwrap().to_owned();
+    activate_codebase(app, &sid).await;
+    set_tool_permission(app, "build_work", access::Permission::Auto).await;
+    grant_host_admin(app).await;
+    let connection = connected(app, Way::McpTools).await;
+    label_chat(app, &sid, "outside_agent", &connection).await;
+    let args = json!({"action":"finish","task_id":"outside-build",
+        "expected_inputs_sha256":"0".repeat(64)});
+    let call = json!({"type":"function_call","call_id":"build","name":"build_work",
+        "arguments":args.to_string()});
+    run["outside"] = mark("call", &connection);
+    run["loaded_abilities"] = json!(["codebase_admin"]);
+    run["input"] = json!([call.clone()]);
+    run["calls"] = json!([call]);
+    app.save(&mut run).await.unwrap();
+    // The broker double: it accepts the finish, and the job has failed when it is asked for.
+    let listener = tokio::net::UnixListener::bind(&app.build_socket).unwrap();
+    let broker = tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let call: Value = serde_json::from_str(&line).unwrap();
+            let output = match call["name"].as_str() {
+                Some("v3_worker_job") => json!({"status":"failed","reason":"BUILD_EVIDENCE"}),
+                Some("v3_build_progress") => json!({}),
+                _ => json!({"status":"closed","job_id":"job-1"}),
+            };
+            let reply = json!({"id":call["id"],"status":"success","output":output});
+            let reply = test_rpc_reply(&call, reply);
+            reader
+                .get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+    });
+    let waiting = step(&turn, "outside-build").await;
+    assert_eq!(waiting["status"], "waiting_external", "{waiting}");
+    assert!(app
+        .store
+        .background_scan(None)
+        .await
+        .unwrap()
+        .iter()
+        .all(|task| task["run_id"] != turn.id.as_str()));
+
+    recover(app, true).await.unwrap();
+    broker.abort();
+    let ended = step(&turn, "outside-build-ended").await;
+    assert_eq!(ended["status"], "completed", "{}", ended["error"]);
+    assert_eq!(ended["turns"], 0);
+    let history = app.store.context(&sid).await.unwrap();
+    let result = history
+        .iter()
+        .find(|item| item["type"] == "function_call_output" && item["call_id"] == "build")
+        .expect("the call's result");
+    assert!(result.to_string().contains("BUILD_EVIDENCE"), "{result}");
+    assert!(app
+        .store
+        .list("background_notice:")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(turn.requests.lock().await.is_empty());
+    turn.server.abort();
+}
+
+/// Every action of `build_work` that leaves a run waiting for its job takes the job's end as its
+/// result, `decide` included.
+#[tokio::test]
+async fn each_waiting_build_action_takes_its_jobs_result() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let id = queued(&app, &sid).await;
+    for action in ["finish", "check", "wait", "decide"] {
+        let mut run = app.run(&id).await.unwrap();
+        run["status"] = json!("waiting_external");
+        run["pending"] = json!({"name":"build_work","state":"executing","call_id":"build",
+            "arguments":{"action":action},"external_job":{"kind":"v3_build","job_id":"job-1"}});
+        let result = json!({"status":"success","output":{"job_id":"job-1","status":"failed"}});
+        agent_loop::attach_external_build_result(&mut run, &result).unwrap();
+        assert_eq!(run["status"], "queued", "{action}");
+        assert!(run["pending"].is_null(), "{action}");
+    }
+}
