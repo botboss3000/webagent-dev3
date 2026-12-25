@@ -408,8 +408,9 @@ impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<String>> + Send + 'a {
         async move {
-            let session = store
-                .get(&format!("session:{sid}"))
+            // Asked several times at every model step: a kept one is not copied (#503).
+            let key = format!("session:{sid}");
+            let session = webagent_host_core::StoreCore::get_shared(store, &key)
                 .await?
                 .ok_or_else(|| anyhow!("Session not found"))?;
             if session["status"] != "active" {

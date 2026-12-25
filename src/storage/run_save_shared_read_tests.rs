@@ -2,7 +2,7 @@
 //! a look-only read of a counted document shares this process's kept copy instead of copying
 //! it, and answers exactly what `get` answers, including after another process's write.
 use super::*;
-use webagent_engine::runtime::ports::ScopedStorage;
+use webagent_engine::runtime::ports::{ChatAuthority, ScopedStorage};
 
 /// A6: the shared read of a kept run is the very kept copy (no copy made) and equals `get`;
 /// after another process saves the run, the shared read returns that newer run; a missing run
@@ -175,4 +175,47 @@ async fn get_shared_on_a_miss_still_returns_the_history() {
     assert!(shared.get("_without_history").is_none());
     assert_eq!(shared["input"].as_array().unwrap().len(), 2);
     assert_eq!(*shared, store.get("run:r").await.unwrap().unwrap());
+}
+
+/// #503: asking for a chat's agent shares the kept chat record, however large it is; another
+/// process's change of the chat still counts at once.
+#[tokio::test]
+async fn the_agent_of_a_chat_is_read_without_copying_the_chat() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    let other = Store::open(root.path()).await.unwrap();
+    let mut session = json!({"id":"s","agent_id":"shared_default","status":"active"});
+    StoreRootExt::put(&store, "session:s", &session)
+        .await
+        .unwrap();
+    let agent = || async { crate::shared_chat::EngineChat.agent_id(&store, "s").await };
+    assert_eq!(agent().await.unwrap(), "shared_default");
+    let shared = || {
+        webagent_storage::cache::kept_counters()["shared"]
+            .as_u64()
+            .unwrap()
+    };
+    // Many calls: the counter is the process's, and other tests move it a little meanwhile.
+    let before = shared();
+    for _ in 0..2_000 {
+        agent().await.unwrap();
+    }
+    assert!(shared() >= before + 2_000);
+    session["status"] = json!("archived");
+    StoreRootExt::put(&other, "session:s", &session)
+        .await
+        .unwrap();
+    assert!(agent()
+        .await
+        .unwrap_err()
+        .downcast_ref::<session::ArchivedSession>()
+        .is_some());
+    assert_eq!(
+        crate::shared_chat::EngineChat
+            .agent_id(&store, "missing")
+            .await
+            .unwrap_err()
+            .to_string(),
+        "Session not found"
+    );
 }

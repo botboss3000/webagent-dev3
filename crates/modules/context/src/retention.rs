@@ -1307,7 +1307,9 @@ pub async fn dedup_prepare(
         } else {
             // A fork copies earlier results under run IDs it holds no run record for. The
             // result was found in this conversation's own journal, so it takes this run's scope.
-            let scope = match journal.document(&format!("run:{source_run}")).await? {
+            // Looked at for every earlier run at every model step: a kept one is not copied (#503).
+            let key = format!("run:{source_run}");
+            let scope = match journal.document_shared(&key).await? {
                 Some(source) => {
                     if source["session_id"] != sid
                         || source["agent_id"].as_str().unwrap_or("shared_default") != agent
@@ -2309,6 +2311,110 @@ mod tests {
         .await
         .unwrap_err();
         assert!(format!("{err}").contains("Original tool output unavailable"));
+    }
+
+    /// Earlier runs `run-0`.. of agent `a`, one of which may belong to another chat.
+    #[derive(Default)]
+    struct EarlierRuns {
+        foreign: Option<&'static str>,
+        copied: std::sync::atomic::AtomicUsize,
+        shared: std::sync::Mutex<Vec<String>>,
+    }
+    impl crate::ports::Journal for EarlierRuns {
+        fn run<'a>(&'a self, _: &'a str) -> impl Future<Output = Result<Value>> + Send + 'a {
+            ready(Err(anyhow!("unused")))
+        }
+        fn document<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> impl Future<Output = Result<Option<Value>>> + Send + 'a {
+            self.copied
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            ready(Ok(None))
+        }
+        fn document_shared<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> impl Future<Output = Result<Option<std::sync::Arc<Value>>>> + Send + 'a {
+            self.shared.lock().unwrap().push(key.to_owned());
+            let session = if self.foreign == Some(key) { "x" } else { "s" };
+            ready(Ok(Some(std::sync::Arc::new(
+                json!({"session_id":session,"agent_id":"a"}),
+            ))))
+        }
+        fn tool_result<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+            _: &'a str,
+        ) -> impl Future<Output = Result<Option<Value>>> + Send + 'a {
+            ready(Ok(None))
+        }
+        fn tool_result_origin<'a>(
+            &'a self,
+            _: &'a str,
+            id: &'a str,
+        ) -> impl Future<Output = Result<Option<(String, Value)>>> + Send + 'a {
+            let run = id.split('/').next().unwrap_or_default().to_owned();
+            ready(Ok(Some((run, json!({"output":"full"})))))
+        }
+        fn tool_call_record<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+            _: &'a str,
+        ) -> impl Future<Output = Result<Option<Value>>> + Send + 'a {
+            ready(Ok(None))
+        }
+    }
+
+    /// #503: a model step looks at each earlier run once, to check it belongs to this chat, and
+    /// copies none of them, however many the chat has; one of another chat still stops the run.
+    #[tokio::test]
+    async fn a_step_checks_every_earlier_run_without_copying_one() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let step = async |journal: &EarlierRuns, runs: usize| {
+            let input: Vec<Value> = (0..runs * 4)
+                .flat_map(|n| {
+                    let id = format!("run-{}/{n}", n / 4);
+                    [
+                        json!({"type":"function_call","call_id":id,"name":"file_read",
+                            "arguments":"{}"}),
+                        json!({"type":"function_call_output","call_id":id,"output":"full"}),
+                    ]
+                })
+                .collect();
+            // The run already holds its own list, as it does from its first step on.
+            let mut run = json!({"id":"now","session_id":"s","agent_id":"a","input":input,
+                "tool_result_projection":{}});
+            dedup_prepare(
+                &mut run,
+                8_192,
+                1_000_000,
+                Path::new("/nonexistent"),
+                DedupPolicy::default(),
+                None,
+                &DefaultSettings,
+                journal,
+                &Identity,
+                &cancel,
+            )
+            .await
+        };
+        for runs in [2, 30] {
+            let journal = EarlierRuns::default();
+            step(&journal, runs).await.unwrap();
+            let looked = journal.shared.into_inner().unwrap();
+            let expected: Vec<_> = (0..runs).map(|run| format!("run:run-{run}")).collect();
+            assert_eq!(looked, expected);
+            assert_eq!(journal.copied.into_inner(), 0, "{runs} earlier runs");
+        }
+        let foreign = EarlierRuns {
+            foreign: Some("run:run-1"),
+            ..Default::default()
+        };
+        let refused = step(&foreign, 2).await.unwrap_err();
+        assert!(refused.to_string().contains("outside this conversation"));
     }
 }
 
