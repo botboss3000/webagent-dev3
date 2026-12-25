@@ -13277,6 +13277,9 @@ class Broker:
         member.update(status="failed", reason=reason, failure_kind=kind, failure_line=fields.get("failure_line") or "",
                       failing_tests=list(fields.get("failing_tests") or []) if kind == "test" else [],
                       log=excerpt, finished_at=time.time(), **extra)
+        # README "One strike": the task's next release merges only after the full tests.
+        member["merge_blamed"] = ((member.get("merge") or {}).get("group")
+                                  or (extra.get("merge_precheck") or {}).get("job_id") or member["job_id"])
         self._save(member)
 
     def _merge_own_paths(self, member):
@@ -21463,6 +21466,8 @@ class Broker:
                     if item.get("rebuild"):job["rebuild"]=dict(item["rebuild"])
                     if check_evidence is not None:job["check_evidence"]=check_evidence
                     job["evidence_choice"]=evidence_choice
+                    strike=scheduler_module.merge_strike(item["task_id"],list(self.jobs.values()))
+                    if strike:job["merge_strike"]=strike
                     # README "Release when live": set by _install_release_submit around handle() in this same thread; if job
                     # creation ever moves to another thread, successful orders would end as "finished by hand".
                     if getattr(_ORDER_MARK,"value",None):job["release_order"]=_ORDER_MARK.value

@@ -4113,6 +4113,11 @@ a failure takes the usual attribution and split path. A release whose own check 
 check, so the compile-route limit is the larger of the two settings. Such a member's `merge.route`, and the
 group's `merge_route` when it holds one, is `unchecked`, counted on its own in `merge-stats.json`.
 
+One strike (user request 12-25): when a merged build's failure is pinned on one release (`merge_blamed` on its receipt),
+the next release of the same task carries `merge_strike` and builds alone unless a full `check=test` passed on its exact
+inputs; a compile check is not enough. Cause: on 12-25 `designer-server`, untested on its final inputs, failed two merged
+builds in a row and delayed an innocent release each time.
+
 Same files (`scheduler.merge_same_files`, default `true`, read live; user request 12-24): a release that changes a file
 another member changes joins when both changes apply without a conflict, line by line as for releases that follow each
 other. `_merge_complete` then requires that merging each member's change into the shared file again alters nothing. Such

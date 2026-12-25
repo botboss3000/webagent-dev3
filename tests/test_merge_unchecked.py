@@ -84,6 +84,35 @@ class UncheckedMergeTests(unittest.TestCase):
         self.assertEqual("failed", a["status"])
         self.assertNotEqual("failed", c["status"])
 
+    def test_one_strike_only_the_full_tests_let_a_blamed_task_merge_again(self):
+        a, c = self.release("a"), self.release("c")
+        self.start()
+        group = self.group_of(a)
+        blob = (self.state / group["job_id"] / "candidate.tar").read_bytes()
+        self.runner.build = lambda *args: (_ for _ in ()).throw(self.compile_error("crates/a/src/lib.rs", "crates/c/src/lib.rs"))
+        self.broker._run(group, blob)
+        jobs = list(self.broker.jobs.values())
+        self.assertEqual(group["job_id"], scheduler.merge_strike(a["task_id"], jobs))
+        self.assertIsNone(scheduler.merge_strike(c["task_id"], jobs))
+        again = {**a, "status": "queued", "merge": None, "merge_strike": group["job_id"]}
+        for evidence, merges in ((None, False), (dict(COMPILE), False), ({"status": "passed", "check_task": "test"}, True)):
+            with self.subTest(evidence=evidence):
+                again["check_evidence"] = evidence
+                self.assertEqual(merges, scheduler.merge_eligible(again, 4))
+                reason = scheduler.merge_ineligible_reason(again, 4)
+                if merges:
+                    self.assertIsNone(reason)
+                else:
+                    self.assertIn("made merged build " + group["job_id"][:8] + " fail", reason)
+
+    def test_a_struck_release_stays_out_and_the_others_still_merge(self):
+        a = self.release("a")
+        c = self.release("c", merge_strike="blamed-build")
+        d = self.release("d")
+        self.start()
+        self.assertEqual([a["job_id"], d["job_id"]], self.group_of(a)["merge_members"])
+        self.assertEqual("queued", c["status"])
+
     def test_setting(self):
         self.assertEqual(2, json.loads((SERVICE / "scheduler-defaults.json").read_text())["merge_unchecked_max_members"])
         self.assertEqual(2, scheduler.merge_unchecked_size({}))   # a live file from before this setting
@@ -116,6 +145,16 @@ class FailedCheckFlagTests(unittest.TestCase):
         job, check_id = self.finished("red-finish", rust_tests={"status": "failed"})
         self.assertEqual(check_id, job["evidence_choice"]["failed_check"])
         self.assertFalse(scheduler.merge_checked(job, 4))
+
+    def test_the_next_release_of_a_blamed_task_carries_the_strike(self):
+        for label, blamed_here in (("strike-same", True), ("strike-other", False)):
+            with self.subTest(label=label):
+                item, digest = self.checked(label, check_task="check")
+                self.broker.jobs["old-" + label] = {"job_id": "old-" + label, "operation": "build_deploy", "status": "failed",
+                                                    "task_id": item["task_id"] if blamed_here else "another-task",
+                                                    "merge_blamed": "group-1", "finished_at": 1, "created_at": 1}
+                result = self.call("build_work", {"action": "finish", "task_id": item["task_id"], "expected_inputs_sha256": digest})
+                self.assertEqual("group-1" if blamed_here else None, self.broker.jobs[result["job_id"]].get("merge_strike"))
 
     def test_a_cancelled_check_is_not(self):
         job, _ = self.finished("cancelled-finish", status="cancelled")

@@ -120,6 +120,11 @@ def merge_route(job):
     return evidence.get("route")or("compile"if evidence.get("check_task")=="check"else"test")
 def merge_member(job):
     return isinstance(job.get("merge"),dict)
+def merge_strike(task_id,jobs):
+    """The newest merged build that failed because of this task's release (merge_blamed, set when the failure is pinned on
+    it), or None. finish puts it on the task's next release as merge_strike."""
+    blamed=[job for job in jobs if job.get("merge_blamed")and job.get("task_id")==task_id]
+    return max(blamed,key=lambda job:job.get("finished_at")or 0)["merge_blamed"]if blamed else None
 def merge_quiet(job):
     """A merge member waiting in or for a merged build: no notice, no late or stalled check-in."""
     return merge_member(job)and job.get("phase")in MERGE_QUIET_PHASES and job.get("status")in("queued","running")
@@ -127,7 +132,9 @@ def merge_cohort(job):
     return(job.get("merge")or{}).get("cohort")
 def merge_checked(job,unchecked=1):
     """Whether a release's check state lets it merge: passed evidence, or none while unchecked (merge_unchecked_size)
-    is over 1 and no check failed on exactly these inputs (evidence_choice.failed_check, set by finish)."""
+    is over 1 and no check failed on exactly these inputs (evidence_choice.failed_check, set by finish). A release whose
+    task was already to blame for a failed merged build (merge_strike, set by finish) needs the full tests."""
+    if job.get("merge_strike")and merge_route(job)!="test":return False
     return(job.get("check_evidence")or{}).get("status")=="passed"or(
         unchecked>1 and not job.get("check_evidence")and not(job.get("evidence_choice")or{}).get("failed_check"))
 def merge_eligible(job,unchecked=1):
@@ -141,6 +148,9 @@ def merge_ineligible_reason(job,unchecked=1):
     if job.get("operation")!="build_deploy"or job.get("isolated")is not True:return"it is not an isolated release"
     if job.get("status")!="queued":return"it is not queued"
     if not merge_checked(job,unchecked):
+        if job.get("merge_strike")and merge_route(job)!="test":
+            return("its task made merged build "+str(job["merge_strike"])[:8]+" fail; it merges again once check=test passes on "
+                "these inputs (finish --if-checked)")
         why=(job.get("evidence_choice")or{}).get("reason")
         return"it has no passed check evidence"+(": "+why if why else" (finish with if_checked after a passing check=check, check=test or full ui_test)")
     if(job.get("merge")or{}).get("alone"):return"it builds alone after a merged build failed"
