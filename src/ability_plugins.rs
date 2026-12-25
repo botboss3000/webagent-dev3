@@ -27,7 +27,9 @@ pub(crate) async fn execute(
             .await?;
             if result["status"] == "success" {
                 match name {
-                    "prebuild_audit_verdict" | "postbuild_audit_verdict" => {
+                    "prebuild_audit_verdict"
+                    | "postbuild_audit_verdict"
+                    | "prebuild_audit_dispute_result" => {
                         #[cfg(feature = "administrator")]
                         return forward_verdict(app, sid, name, result, cancel).await;
                     }
@@ -61,7 +63,12 @@ async fn forward_verdict(
     result: Value,
     cancel: CancellationToken,
 ) -> Result<Value> {
-    match call_broker(app, &verdict_request(sid, &result), name, cancel).await {
+    let request = if name == "prebuild_audit_dispute_result" {
+        dispute_request(sid, &result)
+    } else {
+        verdict_request(sid, &result)
+    };
+    match call_broker(app, &request, name, cancel).await {
         Ok(_) => Ok(result),
         Err(failed) => Ok(failed),
     }
@@ -146,6 +153,13 @@ fn task_view_request(sid: &str, args: &Value) -> Value {
     request
 }
 
+/// The broker request that records a dispute check: only the caller's own session names it.
+#[cfg(feature = "administrator")]
+fn dispute_request(sid: &str, result: &Value) -> Value {
+    json!({"action": "dispute_result", "session_id": sid,
+        "results": result["output"]["results"].clone()})
+}
+
 /// The broker request that records one auditor tool result's verdict.
 #[cfg(feature = "administrator")]
 fn verdict_request(sid: &str, result: &Value) -> Value {
@@ -168,7 +182,7 @@ mod tests {
 }
 #[cfg(all(test, feature = "administrator"))]
 mod verdict_tests {
-    use super::{broker_timeout, task_view_request, verdict_request};
+    use super::{broker_timeout, dispute_request, task_view_request, verdict_request};
     use serde_json::json;
 
     #[test]
@@ -215,6 +229,19 @@ mod verdict_tests {
                 "verdict": "revise",
                 "findings": [{"criterion": "t1"}]
             })
+        );
+    }
+
+    #[test]
+    fn dispute_request_carries_the_callers_session_and_the_results_only() {
+        let results = json!([{"number": 3, "result": "stands", "evidence": "traced"}]);
+        let result = json!({
+            "status": "success",
+            "output": {"results": results, "session_id": "forged", "verdict": "pass"}
+        });
+        assert_eq!(
+            dispute_request("sid-1", &result),
+            json!({"action": "dispute_result", "session_id": "sid-1", "results": results})
         );
     }
 }

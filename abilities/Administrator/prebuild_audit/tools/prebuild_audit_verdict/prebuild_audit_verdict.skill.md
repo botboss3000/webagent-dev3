@@ -40,5 +40,7 @@ The tool returns the validated verdict, the criteria covered and the unmet
 criteria. The broker records the verdict: `pass` allows deployment, `revise`
 sends the release back, unless no required change has a proven harm (then it goes on and
 the changes are its follow-ups), `ask` waits
-for the user, and `stop` cancels the job before deployment. Each criterion
-gets at most three fix rounds; the broker opens the audit card after that.
+for the user, and `stop` cancels the job before deployment. A `stop` gets no finding
+numbers, so the builder cannot dispute it; a report-only audit only records it. The third
+send-back of one release asks the user what to do, whatever the finding. After that question
+your verdict can no longer be changed.

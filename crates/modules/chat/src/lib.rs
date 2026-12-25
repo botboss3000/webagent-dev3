@@ -58,6 +58,14 @@ pub fn is_page_event(text: &str) -> bool {
     text.starts_with(PAGE_EVENT)
 }
 
+/// The start of every message the build audit sends into a builder's chat. It is not the user's.
+pub const AUDITOR_NOTE: &str = "[From the build auditor, not the user.";
+
+/// Whether a stored user-role message came from the build audit.
+pub fn is_auditor_note(text: &str) -> bool {
+    text.starts_with(AUDITOR_NOTE)
+}
+
 #[cfg(test)]
 mod page_event_tests {
     #[test]

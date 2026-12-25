@@ -155,6 +155,7 @@ const ACTION_FIELDS: &[(&str, &[&str])] = &[
     ("priority", &["job_id", "phase_id", "priority"]),
     ("accept_ui_failure", &["job_id", "paths", "reason"]),
     ("evidence", &["criterion", "evidence", "checks"]),
+    ("dispute", &["findings"]),
     ("reconcile", &["job_id", "reconcile", "reason"]),
     ("rebuild_checkout", &["expected_sync_digest"]),
     (
@@ -361,6 +362,14 @@ mod tests {
             "expected_inputs_sha256":"a","fmt_write":true});
         assert!(drop_unknown_fields(&mut fmt).is_none());
         assert_eq!(fmt["fmt_write"], true);
+        // A dispute keeps its findings and drops what it does not take.
+        let mut dispute = serde_json::json!({"action":"dispute","broker_id":"t","reason":"r",
+            "findings":[{"number":3,"reason":"line 40 guards it"}]});
+        assert!(drop_unknown_fields(&mut dispute)
+            .unwrap()
+            .contains("reason"));
+        assert_eq!(dispute["findings"][0]["number"], 3);
+        assert!(dispute.get("reason").is_none());
     }
 
     #[test]

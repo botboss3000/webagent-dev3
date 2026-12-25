@@ -212,7 +212,7 @@ what they cannot do.
 Agents call the broker through three front tools, each with its own actions and small skill:
 `build_edit` (begin, review, reservations, reserve, rebase, heartbeat, take_over, recover,
 suspend, note, note_remove, ui_waivers), `build_release` (check, finish, reopen, abandon, job
-control, evidence, reconcile, dependency-cache and production requests) and `build_status`
+control, evidence, dispute, reconcile, dependency-cache and production requests) and `build_status`
 (status, notes, receipt, preflight and the other reads). The engine renames each call to the
 internal `build_work` at reply ingestion (`canonical_build_calls` in the engine output module),
 only when the action belongs to that tool, so policy, approvals, the repeat guard and the deploy

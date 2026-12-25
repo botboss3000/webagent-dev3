@@ -16,7 +16,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["check", "check_release_cancel", "finish", "reopen", "abandon", "decide", "wait", "cancel", "pause", "resume", "priority", "accept_ui_failure", "evidence", "reconcile", "rebuild_checkout", "retry_verified_failed_release", "retry_packaging_release", "prepare_dependency_cache", "production_request"]
+        "enum": ["check", "check_release_cancel", "finish", "reopen", "abandon", "decide", "wait", "cancel", "pause", "resume", "priority", "accept_ui_failure", "evidence", "dispute", "reconcile", "rebuild_checkout", "retry_verified_failed_release", "retry_packaging_release", "prepare_dependency_cache", "production_request"]
       },
       "broker_id": {"type": "string", "pattern": "^(new|[A-Za-z0-9_-]{8,80})$"},
       "task_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$"},
@@ -49,6 +49,7 @@
       "criterion": {"type": "string", "minLength": 1, "maxLength": 200},
       "evidence": {"type": "string", "minLength": 1, "maxLength": 4000},
       "checks": {"type": ["array", "object"], "items": {"type": "string"}},
+      "findings": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "object", "properties": {"number": {"type": "integer", "minimum": 1}, "reason": {"type": "string", "minLength": 1, "maxLength": 2000}}, "required": ["number", "reason"], "additionalProperties": false}},
       "reconcile": {"type": "string", "enum": ["adopt", "mark_not_installed"]},
       "rebuild_if_stale": {"type": "boolean"},
       "refresh": {"type": "boolean"},
@@ -66,6 +67,7 @@
       "check": "check takes check and expected_inputs_sha256 (the workspace_inputs_sha256 of your latest write); optional test_filter (test), feature_profile (check), ui_tests or source (ui_test), python_tests (python_test, required), parts (combined, required), timeout_seconds. check=combined runs several checks as one job: parts lists dependencies, compile:default, compile:live, compile:core, compile:stable (optional: what only a stable release builds) and test:<filter> (up to 16); one test build serves every test part, each part gets its own result, and a part already passed on these inputs is skipped.",
       "finish": "finish takes expected_inputs_sha256 and requests (the u labels it delivers); optional part, decisions (who decided what, why and the accepted downside) and if_checked. The begin summary is the release note.",
       "reopen": "reopen takes expected_revision, expected_epoch and request_id from build_status status; only for a release that failed before deploying.",
+      "dispute": "dispute takes broker_id and findings: 1 to 16 objects of exactly {number, reason}. number is the finding's number in the send-back message; reason (1 to 2000 characters) says why the finding is wrong and names proof an auditor can open: a file and line, a check job, a user message or a decision made before the send-back. Contest every finding you dispute in one call: a send-back can be disputed once.",
       "wait": "wait takes job_id, or none to follow your task's queued claim request. When nothing else is left, end your turn: a notice resumes you."
     }
   }

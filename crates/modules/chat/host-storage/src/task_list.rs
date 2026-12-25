@@ -376,7 +376,8 @@ pub trait TaskListStore {
         text: &str,
     ) -> Result<()>;
     /// Count message `message_id` of session `sid` as the next user request, inside the
-    /// transaction that stores the message; a message already counted is left alone.
+    /// transaction that stores the message; a message already counted is left alone, and a
+    /// build audit message is never counted.
     async fn record_task_request(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -524,6 +525,9 @@ impl TaskListStore for StorageStore {
         message_id: &str,
         text: &str,
     ) -> Result<()> {
+        if webagent_chat::is_auditor_note(text) {
+            return Ok(());
+        }
         let mut requests = requests_in(self, tx, sid).await?;
         if !requests.add(message_id, text, webagent_host_core::now()) {
             return Ok(());

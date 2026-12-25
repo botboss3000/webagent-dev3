@@ -9,6 +9,10 @@ VERDICTS = ("pass", "revise", "ask", "stop")
 TOOL = "prebuild_audit_verdict"
 # Read-only view of the audited task; the app fills in the caller's own session.
 TASK_VIEW = "prebuild_audit_task_view"
+# The result of a dispute check; the app fills in the caller's own session.
+DISPUTE = "prebuild_audit_dispute_result"
+DISPUTE_RESULTS = ("stands", "withdrawn", "unproven", "user decides")
+DISPUTE_TEXTS = (("evidence", 4000), ("quote_from", 400), ("quote", 500), ("question", 200))
 MAX_REQUEST_BYTES = 1024 * 1024
 
 
@@ -162,6 +166,48 @@ def check(arguments):
     }
 
 
+def dispute_results(arguments):
+    """Return the results of one dispute, one for each contested finding, or raise Invalid."""
+    if not isinstance(arguments, dict) or set(arguments) != {"results"}:
+        raise Invalid(DISPUTE + " takes only results")
+    rows = arguments["results"]
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 16:
+        raise Invalid("results must be a list of 1-16 results")
+    output, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) - {"number", "result"} - {name for name, _ in DISPUTE_TEXTS}:
+            raise Invalid("each result takes only number, result, evidence, quote_from, quote and question")
+        number, result = row.get("number"), row.get("result")
+        if type(number) is not int or number < 1:
+            raise Invalid("number must be the number of a disputed finding")
+        if number in seen:
+            raise Invalid("finding %d has two results; give one" % number)
+        seen.add(number)
+        if result not in DISPUTE_RESULTS:
+            raise Invalid("result must be one of: " + ", ".join(DISPUTE_RESULTS))
+        # A field left null or blank counts as not sent.
+        sent = {name: row[name] for name, _ in DISPUTE_TEXTS
+                if row.get(name) is not None and not (isinstance(row[name], str) and not row[name].strip())}
+        needed = {"evidence"}
+        if result == "withdrawn" or "quote" in sent or "quote_from" in sent:
+            needed |= {"quote_from", "quote"}
+        if result == "user decides":
+            needed.add("question")
+        entry = {"number": number, "result": result}
+        for name, limit in DISPUTE_TEXTS:
+            if name in needed and name not in sent:
+                raise Invalid("finding %d needs %s for the result %s" % (number, name, result))
+            if name not in sent:
+                continue
+            if name not in needed:
+                raise Invalid("finding %d takes no %s for the result %s" % (number, name, result))
+            if not isinstance(sent[name], str) or len(sent[name]) > limit:
+                raise Invalid("finding %d: %s must be 1-%d characters" % (number, name, limit))
+            entry[name] = sent[name] if name == "quote" else sent[name].strip()
+        output.append(entry)
+    return {"results": output}
+
+
 def respond(request):
     """Validate one protocol 1 request and return the JSON response object."""
     if not isinstance(request, dict) or request.get("protocol") != 1:
@@ -184,10 +230,11 @@ def respond(request):
             return reply("failed", {"error": "prebuild_audit_task_view takes path (one changed file's diff) with an optional offset, or file with "
                                              "an optional from_line (a finished file), or no arguments for the overview"})
         return reply("success", {})
-    if request.get("tool") != TOOL:
+    judge = {TOOL: check, DISPUTE: dispute_results}.get(request.get("tool"))
+    if judge is None:
         return reply("failed", {"error": "unknown tool"})
     try:
-        return reply("success", check(request.get("arguments")))
+        return reply("success", judge(request.get("arguments")))
     except Invalid as error:
         return reply("failed", {"error": str(error)})
 

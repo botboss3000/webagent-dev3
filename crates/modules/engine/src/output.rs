@@ -44,6 +44,7 @@ pub const BUILD_TOOLS: [(&str, &[&str]); 3] = [
             "priority",
             "accept_ui_failure",
             "evidence",
+            "dispute",
             "reconcile",
             "rebuild_checkout",
             "retry_verified_failed_release",
@@ -420,6 +421,8 @@ mod tests {
             call("build_edit", "begin"),
             call("build_status", "finish"),
             call("file_read", "status"),
+            call("build_release", "dispute"),
+            call("build_status", "dispute"),
         ];
         canonical_build_calls(&mut output);
         let names: Vec<_> = output.iter().map(|item| item["name"].clone()).collect();
@@ -430,7 +433,9 @@ mod tests {
                 "build_work",
                 "build_work",
                 "build_status",
-                "file_read"
+                "file_read",
+                "build_work",
+                "build_status"
             ]
         );
     }

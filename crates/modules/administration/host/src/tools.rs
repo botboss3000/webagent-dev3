@@ -943,7 +943,12 @@ pub fn intent_record(
                     .to_owned(),
                 _ => String::new(),
             };
-            (!text.trim().is_empty() && !text.starts_with("[Page event] ")).then(|| {
+            // A literal, like the page-event line: this crate does not depend on webagent_chat
+            // (`AUDITOR_NOTE` there).
+            (!text.trim().is_empty()
+                && !text.starts_with("[Page event] ")
+                && !text.starts_with("[From the build auditor, not the user."))
+            .then(|| {
                 let mut message = json!({"role": "user", "text": text});
                 // The send time lets the broker drop requests from the session's earlier task.
                 if row["created_at"].is_number() {
@@ -1020,6 +1025,18 @@ mod tests {
         assert_eq!(
             intent_record(&rows, None, &HashMap::new())["raw_messages"],
             json!([{"role":"user","text":"Fix the docs"}])
+        );
+    }
+
+    #[test]
+    fn intent_record_leaves_out_the_build_audits_own_messages() {
+        let rows = vec![
+            json!({"role":"user","content":"[From the build auditor, not the user. Build audit aud-1: fix it]"}),
+            json!({"role":"user","content":"please [From the build auditor, not the user. keep this"}),
+        ];
+        assert_eq!(
+            intent_record(&rows, None, &HashMap::new())["raw_messages"],
+            json!([{"role":"user","text":"please [From the build auditor, not the user. keep this"}])
         );
     }
 

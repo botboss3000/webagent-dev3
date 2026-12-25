@@ -12,7 +12,7 @@ chat that stays in one mode.
 | Mode | Question it answers | In use |
 |---|---|---|
 | `prebuild` | What does this change break? | Yes |
-| `dispute` | Is this claim true? | Planned: no launch uses it yet |
+| `dispute` | Is this claim true? | Yes |
 | `postbuild` | This is live and nobody audited it: what is already broken? | Planned: no launch uses it yet |
 
 Three places, each with one job:

@@ -39,7 +39,7 @@ const make = (tag, className = '', text) => {
   return node;
 };
 
-const AUDIT_ROLES = { prebuild: 'Pre-build audit', postbuild: 'Post-build audit', second: 'Second audit' };
+const AUDIT_ROLES = { prebuild: 'Pre-build audit', dispute: 'Dispute check', postbuild: 'Post-build audit', second: 'Second audit' };
 
 /** The sub-agent sessions under the open session's root: Main first, then every sub-agent, then the root's build audit chats. */
 function createSubagents({ request, sessionId, agentId, host, onChange, openSession }) {

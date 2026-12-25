@@ -678,4 +678,37 @@ mod tests {
         };
         tokio::join!(noise, edits);
     }
+
+    /// A build audit message is stored as a user message but is never counted as the user's
+    /// request: the next real message is u1.
+    #[tokio::test]
+    async fn a_build_audit_message_is_not_a_user_request() {
+        let (_root, app) = crate::runtime_tests::fixture_uninitialized().await;
+        let store = &app.store;
+        store
+            .put(
+                "session:s",
+                &json!({"id":"s","agent_id":"shared_default","status":"active","created_at":1}),
+            )
+            .await
+            .unwrap();
+        let record = |message: &'static str, text: &'static str| async move {
+            let mut tx = store.pool.begin().await.unwrap();
+            store
+                .record_task_request(&mut tx, "s", message, text)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+        record(
+            "user:note",
+            "[From the build auditor, not the user. Build audit aud-1: fix finding 3]",
+        )
+        .await;
+        assert!(store.task_requests("s").await.unwrap().items.is_empty());
+        record("user:a", "Fix the login redirect").await;
+        let requests = store.task_requests("s").await.unwrap();
+        assert_eq!(requests.items.len(), 1);
+        assert_eq!(requests.items[0].id, "u1");
+    }
 }

@@ -199,9 +199,14 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   function renderAudit(row, spec, existing) {
     if (existing && Number(existing.dataset.componentRevision) >= Number(row.revision)) return;
     const data = spec.data || {};
+    // A question about numbered findings (R1b): fixed choices, an optional comment, no free-text row.
+    const finding = data.batch === 'finding';
+    const numbers = finding && Array.isArray(data.findings) ? data.findings.filter(Number.isInteger) : [];
+    const about = numbers.length ? ' · finding' + (numbers.length > 1 ? 's ' : ' ') + numbers.join(', ')
+      : typeof data.criterion === 'string' && data.criterion ? ' · criterion ' + data.criterion : '';
     const body = document.createElement('div');
     body.className = 'message-content';
-    body.append(Object.assign(document.createElement('small'), { className: 'v3-audit-from', textContent: 'From the build auditor' + (typeof data.criterion === 'string' && data.criterion ? ' · criterion ' + data.criterion : '') }));
+    body.append(Object.assign(document.createElement('small'), { className: 'v3-audit-from', textContent: 'From the build auditor' + about }));
     if (typeof data.prompt === 'string' && data.prompt) body.append(Object.assign(document.createElement('p'), { className: 'v3-reply-prompt', textContent: data.prompt }));
     const open = auditorLink(data);
     if (open) body.append(open);
@@ -209,18 +214,31 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     const state = spec.lifecycle?.user_state;
     const answer = spec.lifecycle?.answer || {};
     const dismiss = Object.assign(document.createElement('button'), { type: 'button', hidden: true });
-    body.append(buildReplyForm({
-      fields: [{ name: 'choice', label: '', type: 'radio', options: choices, other: true, comment: false, required: true }],
-      state, values: { choice: answer.choice || answer.text || '' }, comments: {}, dismiss,
+    const form = buildReplyForm({
+      fields: [{ name: 'choice', label: '', type: 'radio', options: choices, other: !finding, comment: finding, required: true }],
+      state, values: { choice: answer.choice || answer.text || '' }, comments: { choice: finding ? answer.text || '' : '' }, dismiss,
       send: async (answers) => {
         const value = String(answers[0]?.value ?? '');
-        const submitted = choices.includes(value) ? { choice: value } : { text: value };
-        await client.answerComponent(sessionId, spec.id, { answer: submitted, revision: Number(row.revision || 0), client_message_id: key('audit:' + spec.id) });
+        const comment = String(answers[0]?.comment ?? '');
+        const error = form.querySelector('.v3-reply-error');
+        const fail = (message) => { if (error) { error.textContent = message; error.hidden = false; } };
+        if (finding && !choices.includes(value)) {
+          fail('Pick an answer first.');
+          throw Error('Pick an answer first.');
+        }
+        const submitted = choices.includes(value) ? { choice: value, ...(finding && comment ? { text: comment } : {}) } : { text: value };
+        try {
+          await client.answerComponent(sessionId, spec.id, { answer: submitted, revision: Number(row.revision || 0), client_message_id: key('audit:' + spec.id) });
+        } catch (failure) {
+          fail(failure?.message || 'The answer was not saved.');
+          throw failure;
+        }
         spec.lifecycle = { user_state: 'answered', answer: submitted };
         renderAudit({ ...row, revision: Number(row.revision || 0) + 1 }, spec, [...list.children].find((node) => node.dataset.componentId === spec.id));
         await refresh();
       },
-    }));
+    });
+    body.append(form);
     const card = document.createElement('div');
     card.className = 'chat-panel-card';
     card.dataset.componentId = spec.id;

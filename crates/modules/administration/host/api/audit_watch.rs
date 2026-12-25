@@ -120,6 +120,17 @@ async fn tick(app: &App, refused: &mut HashMap<String, Instant>) -> anyhow::Resu
             tracing::warn!(%error, "Build audit verdict delivery deferred");
         }
     }
+    // Send-backs, dispute results and answered finding questions for in-app builders (R3a).
+    for note in page["builder_notes"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+    {
+        if let Err(error) = deliver_builder_note(&caller, app, &note).await {
+            // The note stays listed on the broker; the next poll sends it again under the same id.
+            tracing::warn!(%error, "Build audit note delivery deferred");
+        }
+    }
     for open in page["open_audits"].as_array().cloned().unwrap_or_default() {
         if let Err(error) = forward_later_messages(&caller, app, &open).await {
             // The messages stay in the chat; the next poll sends them again and the broker drops repeats.
@@ -594,13 +605,101 @@ fn verdict_note(verdict: &Value) -> String {
         _ => "Read the audit snapshot for what to do next.",
     };
     let mut note = format!(
-        "[From the build auditor, not the user. Build audit {audit_id}: {review} verdict: {result}. {next}"
+        "{} Build audit {audit_id}: {review} verdict: {result}. {next}",
+        webagent_chat::AUDITOR_NOTE
     );
     if let Some(summary) = verdict["summary"].as_str().filter(|s| !s.trim().is_empty()) {
         note.push_str(&format!(" Findings: {}", summary.trim()));
     }
     note.push(']');
     note
+}
+
+/// The longest broker text sent into a builder chat, in characters; `send_message` refuses a
+/// message over 65,536 bytes.
+const NOTE_CHARS: usize = 15_000;
+
+/// A broker text as the message a builder reads, marked as the auditor's and not the user's;
+/// `None` for a blank text.
+fn auditor_message(audit_id: &str, text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if text.starts_with(webagent_chat::AUDITOR_NOTE) {
+        return Some(text.to_owned());
+    }
+    let mut body: String = text.chars().take(NOTE_CHARS).collect();
+    if body.len() < text.len() {
+        body.push_str(
+            " … (cut; read the rest with build_status action=status on this task's release job)",
+        );
+    }
+    Some(format!(
+        "{} Build audit {audit_id}: {body}]",
+        webagent_chat::AUDITOR_NOTE
+    ))
+}
+
+/// Sends one send-back or dispute result into its builder chat, once.
+async fn send_builder_note(builder: App, note: &Value) -> anyhow::Result<()> {
+    let id = note["id"].as_str().unwrap_or_default();
+    let sid = note["session_id"].as_str().unwrap_or_default().to_owned();
+    let session = builder.store.get(&crate::key("session", &sid)).await?;
+    // A deleted or closed chat: nobody is left to tell.
+    if session
+        .as_ref()
+        .is_none_or(|session| session["status"] != "active")
+    {
+        return Ok(());
+    }
+    let text = auditor_message(
+        note["audit_id"].as_str().unwrap_or_default(),
+        note["text"].as_str().unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    match crate::api::message_admission::send_message(
+        builder,
+        sid,
+        json!({"text": text, "client_message_id": format!("audit-note-{id}")}),
+    )
+    .await
+    {
+        Ok(_) => Ok(()),
+        // The message is there already; only its text changed since.
+        Err(error)
+            if error.0 == StatusCode::CONFLICT
+                && error.1 == "Message identifier reused with different input" =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(anyhow::anyhow!(error.1)),
+    }
+}
+
+/// Delivers it as its owner, then tells the broker, which stops listing it.
+async fn deliver_builder_note(admin: &App, app: &App, note: &Value) -> anyhow::Result<()> {
+    let id = note["id"].as_str().unwrap_or_default();
+    let sid = note["session_id"].as_str().unwrap_or_default();
+    let owner = note["user_id"].as_str().unwrap_or_default();
+    let text = auditor_message(
+        note["audit_id"].as_str().unwrap_or_default(),
+        note["text"].as_str().unwrap_or_default(),
+    );
+    if !component_id(id) || !session_id(sid) || owner.is_empty() || text.is_none() {
+        anyhow::bail!("Build audit note is missing its chat, owner or text");
+    }
+    let Some(builder) = owner_app(admin, app, owner, &format!("note:{id}")).await? else {
+        return Ok(());
+    };
+    send_builder_note(builder, note).await?;
+    webagent_administration_host::dashboard::audit(
+        &Host(admin),
+        json!({"action": "verdict_delivered", "verdict_id": id}),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
 }
 
 /// Files one pending audit-feedback occurrence in the Issues tracker as the watching
@@ -911,6 +1010,7 @@ fn launch_rows(snapshot: &Value) -> Vec<Value> {
                     let key = match row["role"].as_str() {
                         Some("prebuild") => "prebuild_verdict",
                         Some("postbuild") => "postbuild_verdict",
+                        Some("dispute") => "dispute_verdict",
                         _ => "second_verdict",
                     };
                     let found = &snapshot[key];
@@ -949,6 +1049,7 @@ fn auditor_session(snapshot: &Value, stage: &str) -> Option<String> {
     let role = match stage {
         "pre" => "prebuild",
         "post" => "postbuild",
+        "dispute" => "dispute",
         _ => "second",
     };
     snapshot["launch_sessions"]
@@ -966,6 +1067,23 @@ fn auditor_session(snapshot: &Value, stage: &str) -> Option<String> {
 fn card_spec(card: &Value, auditor_sid: Option<&str>) -> Value {
     let id = card["id"].as_str().unwrap_or_default();
     let criterion = card["criterion"].as_str().unwrap_or_default();
+    // The finding numbers a question about a finding is about (R1b); none on other cards.
+    let numbers: Vec<u64> = card["findings"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_u64).take(16).collect())
+        .unwrap_or_default();
+    let title = match numbers.as_slice() {
+        [] => format!("Audit card — {criterion}"),
+        _ if card["batch"] != "finding" => format!("Audit card — {criterion}"),
+        [one] => format!("Audit card — finding {one}"),
+        many => format!(
+            "Audit card — findings {}",
+            many.iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
     let choices: Vec<Value> = card["choices"]
         .as_array()
         .map(|items| {
@@ -980,12 +1098,12 @@ fn card_spec(card: &Value, auditor_sid: Option<&str>) -> Value {
     json!({
         "id": id,
         "type": "audit_card",
-        "title": format!("Audit card — {criterion}"),
+        "title": title,
         "placement": "inline",
         "authority": "user_reply",
         "data": {"from": "auditor", "audit_id": card["audit_id"], "criterion": criterion,
             "stage": card["stage"], "prompt": card["question"], "choices": choices,
-            "auditor_session_id": auditor_sid},
+            "auditor_session_id": auditor_sid, "batch": card["batch"], "findings": numbers},
         "server_action": {"tool": "v3_build_audit", "action": "answer_card", "card_id": id},
         "lifecycle": {},
     })
@@ -1264,8 +1382,9 @@ mod owner_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        auditor_session, card_spec, component_id, later_messages_request, launch_rows,
-        model_family, model_outage, pass_text, session_id, verdict_needs_builder, verdict_note,
+        auditor_message, auditor_session, card_spec, component_id, later_messages_request,
+        launch_rows, model_family, model_outage, pass_text, session_id, verdict_needs_builder,
+        verdict_note,
     };
     use serde_json::{json, Value};
 
@@ -1398,6 +1517,79 @@ mod tests {
         for act in ["revise", "ask", "stop"] {
             assert!(verdict_needs_builder(&json!({"verdict": act})), "{act}");
         }
+    }
+
+    #[test]
+    fn an_auditor_message_is_marked_once_and_cut_to_fit_a_message() {
+        assert_eq!(
+            auditor_message("aud-1", "  Fix finding 3.  ").as_deref(),
+            Some("[From the build auditor, not the user. Build audit aud-1: Fix finding 3.]")
+        );
+        let marked = "[From the build auditor, not the user. Already marked]";
+        assert_eq!(auditor_message("aud-1", marked).as_deref(), Some(marked));
+        assert_eq!(auditor_message("aud-1", "  \n "), None);
+        let long = auditor_message("aud-1", &"é".repeat(20_000)).unwrap();
+        assert!(long.len() < 65_536, "{}", long.len());
+        assert!(long.contains("(cut; read the rest with build_status action=status"));
+        assert!(long.ends_with(']'));
+    }
+
+    #[test]
+    fn later_messages_leave_out_the_build_audits_own_messages() {
+        let note = auditor_message("aud-1", "Fix finding 3.").unwrap();
+        let rows = vec![
+            json!({"role":"user","content":"Fix the docs"}),
+            json!({"role":"user","content":note}),
+        ];
+        let messages = later_messages_request("aud-1", &rows)["messages"].clone();
+        assert_eq!(messages, json!([{"role":"user","text":"Fix the docs"}]));
+    }
+
+    #[test]
+    fn later_messages_leave_out_post_build_verdict_notes() {
+        // R7 removes verdict_note together with this test.
+        let note =
+            verdict_note(&json!({"audit_id": "aud-1", "stage": "post", "verdict": "revise"}));
+        let rows = vec![json!({"role":"user","content":note})];
+        assert_eq!(
+            later_messages_request("aud-1", &rows)["messages"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn a_dispute_check_has_its_own_row_and_link() {
+        let snapshot = json!({"dispute_verdict": {"verdict": "revise"}, "launch_sessions": [
+            {"role": "prebuild", "session_id": "pre", "status": "finished"},
+            {"role": "dispute", "session_id": "dis", "status": "finished"}]});
+        let rows = launch_rows(&snapshot);
+        assert_eq!(rows[1]["role"], "dispute");
+        assert_eq!(rows[1]["verdict"], "revise");
+        assert_eq!(
+            auditor_session(&snapshot, "dispute").as_deref(),
+            Some("dis")
+        );
+        assert_eq!(auditor_session(&snapshot, "pre").as_deref(), Some("pre"));
+    }
+
+    #[test]
+    fn a_finding_card_is_titled_by_its_finding_numbers() {
+        let card = |findings: Value| {
+            json!({"id": "card-1", "audit_id": "aud-1", "criterion": "c1", "stage": "pre",
+                "question": "What should happen?", "batch": "finding", "findings": findings,
+                "choices": ["Proceed anyway", "Fix it first", "Stop this change"]})
+        };
+        let one = card_spec(&card(json!([3])), None);
+        assert_eq!(one["title"], "Audit card — finding 3");
+        assert_eq!(one["data"]["batch"], "finding");
+        assert_eq!(one["data"]["findings"], json!([3]));
+        assert_eq!(
+            card_spec(&card(json!([3, 4])), None)["title"],
+            "Audit card — findings 3, 4"
+        );
+        let none = card_spec(&card(Value::Null), None);
+        assert_eq!(none["title"], "Audit card — c1");
+        assert_eq!(none["data"]["findings"], json!([]));
     }
 
     #[test]
@@ -1691,6 +1883,60 @@ mod mode_tests {
         assert!(app
             .store
             .base_component(&sid, "card-never")
+            .await
+            .unwrap()
+            .is_none());
+    }
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::send_builder_note;
+    use crate::store::session::ChatSessionStoreExt;
+    use crate::App;
+    use serde_json::{json, Value};
+
+    async fn user_messages(app: &App, sid: &str) -> Vec<String> {
+        let (rows, _) = app.store.chat_snapshot(sid).await.unwrap();
+        rows.iter()
+            .filter(|row| row["role"] == "user")
+            .map(|row| row["content"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    fn note(id: &str, sid: &str, text: &str) -> Value {
+        json!({"id": id, "audit_id": "aud-1", "session_id": sid, "user_id": "admin", "text": text})
+    }
+
+    #[tokio::test]
+    async fn a_builder_note_is_sent_once_under_its_id() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        for id in ["ver-0123456789abcdef", "card-0123456789ab"] {
+            let one = note(id, &sid, "Fix finding 3.");
+            send_builder_note(app.clone(), &one).await.unwrap();
+            send_builder_note(app.clone(), &one).await.unwrap();
+            // The same id with a changed text counts as sent.
+            send_builder_note(app.clone(), &note(id, &sid, "Changed text."))
+                .await
+                .unwrap();
+        }
+        let messages = user_messages(&app, &sid).await;
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(messages
+            .iter()
+            .all(|text| text.starts_with("[From the build auditor, not the user.")));
+    }
+
+    #[tokio::test]
+    async fn a_note_for_a_missing_chat_writes_nothing() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        send_builder_note(app.clone(), &note("ver-1", "no-such-chat", "Fix it."))
+            .await
+            .unwrap();
+        assert!(app
+            .store
+            .get(&crate::key("session", "no-such-chat"))
             .await
             .unwrap()
             .is_none());

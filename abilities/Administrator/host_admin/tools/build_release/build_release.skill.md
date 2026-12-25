@@ -15,6 +15,7 @@ ignored with a one-line `warning` instead of refused.
 | `pause`, `resume`, `priority` | `job_id` (+ `phase_id`, `priority`) |
 | `accept_ui_failure` | `job_id`, `paths` (the failing UI test files), `reason` |
 | `evidence` | `criterion`, `evidence`, optional `checks` (only when `next_step` asks) |
+| `dispute` | `findings`: `[{"number": 3, "reason": "why it is wrong, and the proof"}]` (a release the build audit sent back) |
 | `reconcile`, `rebuild_checkout` | administrators; see their hints |
 | `prepare_dependency_cache`, `retry_verified_failed_release`, `retry_packaging_release` | for "Verified runtime dependency bases unavailable": cache refresh, then retry with `job_id`, `expected_revision`, `expected_epoch` |
 | `production_request` | optional `bump`, `notes`; an administrator approves it on the Builds page |
@@ -54,3 +55,18 @@ is left. A completed release commits its paths and closes the task itself: repor
 the stages table and commit hash. On failure read `failure_line` and `failing_tests`, fix,
 rerun those tests with `check=test`, then `reopen` (release failed before deploying) and
 finish again. Never repeat an uncertain finish; read build_status status first.
+
+## Sent back by the build audit
+
+A send-back lists numbered findings. When its message says the user is asked what to do, change
+nothing until the answer comes. Otherwise, for each finding:
+
+- It is right: fix it and, once the release has ended, `reopen` and finish again. Another fix than
+  the one asked for needs no dispute; the next look judges whether the harm is gone.
+- It is wrong and you can prove it: `action=dispute`, with every finding you contest in ONE call.
+  Name proof the auditor can open (file and line, check job, user message, earlier decision). A
+  claim without proof does not win.
+
+After a dispute change nothing in the task: a changed draft ends it. End your turn; a message
+brings the answer within about 15 minutes. A finding that stood is fixed; contesting it again asks
+the user, so do that only with new proof.

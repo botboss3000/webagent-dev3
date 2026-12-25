@@ -56,7 +56,8 @@ try {
     const after = subagents.has();
     const summary = subagents.summary();
     // A build audit chat joins the expand list; opening its row shows its first message, pressing that opens it.
-    launches.push({ role: 'prebuild', status: 'launched', verdict: 'pass', session_id: 'audit1' });
+    launches.push({ role: 'prebuild', status: 'launched', verdict: 'pass', session_id: 'audit1' },
+      { role: 'dispute', status: 'finished', verdict: 'revise', session_id: 'audit2' });
     await subagents.panel();
     const rows = [...subagents.host.querySelectorAll('.xl-task')].map((row) => row.querySelector('.xl-title').textContent + ' · ' + row.querySelector('.xl-tag').textContent);
     const audit = subagents.host.querySelector('.xl-task[data-id="audit1"]');
@@ -72,8 +73,8 @@ try {
   assert.equal(result.after, true, 'Sub-agents row appears after a reply, without a reload');
   assert.equal(result.summary, '1');
   assert.equal(result.title, 'Sub-agents');
-  assert.deepEqual(result.rows, ['Main session · Main', 'Sub-agent 1 · Spawn', 'Pre-build audit · passed']);
-  assert.equal(result.summary2, '2', 'audit chats count toward the row');
+  assert.deepEqual(result.rows, ['Main session · Main', 'Sub-agent 1 · Spawn', 'Pre-build audit · passed', 'Dispute check · changes requested']);
+  assert.equal(result.summary2, '3', 'audit chats count toward the row');
   assert.equal(result.tappedRow, 0, 'opening a row does not switch');
   assert.equal(result.promptText, 'First of audit1');
   assert.deepEqual(result.opened, ['audit1'], 'pressing the first message switches');

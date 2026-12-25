@@ -1,0 +1,75 @@
+{
+  "name": "prebuild_audit_dispute_result",
+  "description": "Return the result of a dispute check: one result for each finding the builder contested.",
+  "effect": "write",
+  "task": "exempt",
+  "repeat_guard": {
+    "risk": "low"
+  },
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "results": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 16,
+        "items": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "stands",
+                "withdrawn",
+                "unproven",
+                "user decides"
+              ]
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            },
+            "quote_from": {
+              "type": "string",
+              "maxLength": 400
+            },
+            "quote": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "question": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "required": [
+            "number",
+            "result",
+            "evidence"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "results"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send results: one {number, result, evidence} for each disputed finding; withdrawn also needs quote_from and quote, user decides needs question.",
+  "hints": {
+    "arguments": {
+      "results": "results is 1 to 16 objects, exactly one for each finding under Disputed findings: {number, result, evidence (1-4000: what you opened and what it shows)}. result is stands, withdrawn, unproven or user decides. withdrawn also needs quote_from (a checkout path, request or decision) and quote (1-500, copied exactly, at least 8 characters that are not spaces); the others may add both. user decides needs question (1-200, written for the user); no other result takes one."
+    }
+  }
+}

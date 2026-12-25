@@ -91,7 +91,8 @@
           "retry_packaging_release",
           "ui_waivers",
           "accept_ui_failure",
-          "evidence"
+          "evidence",
+          "dispute"
         ]
       },
       "archived": {
@@ -125,6 +126,30 @@
         ],
         "items": {
           "type": "string"
+        }
+      },
+      "findings": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 16,
+        "items": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "number",
+            "reason"
+          ],
+          "additionalProperties": false
         }
       },
       "criterion": {
@@ -450,6 +475,7 @@
       "action": "Pick one of the listed actions; most work uses begin, check, finish, status, wait and cancel.",
       "criterion": "criterion is one criterion id the release result's next_step lists (for example s1.2 or task-1); evidence action only; use it only when a release result's next_step asks for it.",
       "evidence": "evidence is what you verified for that criterion, 1 to 4000 characters; evidence action only.",
+      "findings": "findings is for the dispute action only: 1 to 16 objects of exactly {number (from the send-back message), reason (1 to 2000 characters)}, no number twice.",
       "checks": "checks optionally records the checks or commands that proved the evidence, as a list of strings or an object; evidence action only.",
       "broker_id": "Omit it to continue your current broker work; send new only with begin; otherwise use the Broker ID a result returned in this chat. Never invent one. Another chat's task is not yours to select: read it with status task_id, or take_over it.",
       "task_id": "Deprecated alias for broker_id: send one of them, not both. With status it also names another task by label or 64-hex id.",
@@ -529,6 +555,7 @@
       "recover": "recover renews heartbeat for your own task when you already know the current revision/epoch; for orphaned-task recovery with no guessed fields use take_over.",
       "takeover": "takeover is advanced administrator transfer to a specific prepared destination task. For normal orphan recovery use take_over.",
       "accept_ui_failure": "accept_ui_failure takes job_id (the paused release), paths (exactly the failing UI test files the pause named) and reason (10-300 characters, why the failure is unrelated). Use it only when the release paused with phase awaiting_ui_test_decision and your change touched no file in a failing test's folder; otherwise it is refused, so fix the test or cancel. The release resumes; follow it with wait.",
+      "dispute": "dispute takes broker_id and findings: 1 to 16 objects of exactly {number, reason}. number is the finding's number in the send-back message; reason (1 to 2000 characters) says why the finding is wrong and names proof an auditor can open: a file and line, a check job, a user message or a decision made before the send-back. Contest every finding you dispute in one call: a send-back can be disputed once.",
       "evidence": "evidence takes broker_id, criterion, evidence and optional checks, recording builder verification for one frozen criterion once the release has deployed. Call it only when a release result's next_step asks for it; that step says what is needed.",
       "rebase": "rebase moves your open task's draft onto current live source. It takes broker_id, expected_revision, expected_epoch and request_id (from status), plus optional path lists keep_draft (keep your version of a conflicting file), take_live (take the live version) and revert (drop your change to the file). Use it when a release or status reports conflicts with unblock \"rebase\"; files changed on separate lines merge by themselves. A closed task is reopened first; a running release or check of the task must end first.",
       "queue_move": "queue_move takes job_id, place and, for before or after, target_job_id. It moves one queued job in the build queue. Moving your own job back, or ahead of only your own jobs, needs nothing more; passing another session's job or moving another session's job needs an administrator and a reason, which every session passed is told; a job already passed three times can only be passed by the user on the Builds page. The release of a live broker install always stays first. Use it only when the user asks for a different order.",

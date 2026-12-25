@@ -1,7 +1,7 @@
 ---
 status: living
 covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, abilities/Administrator/postbuild_audit/**, abilities/Administrator/docs_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json, config/system/build-audit.settings.json
-summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder and the performance tracker; a stage with no auditor assigned (None) is skipped and recorded as skipped; the audit judges the requests the task list cites, later chat messages re-judge ask cards, ask cards carry the auditor's own question and choices, the audit judges a fingerprint of the task's own change, the third send-back asks the user, and a builder may dispute numbered findings of a send-back
+summary: Broker-owned build audit pipeline — versioned intent, frontier pre/post auditors, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, post-build verdict delivery to the builder, send-backs and dispute results delivered to the builder chat, and the performance tracker; a stage with no auditor assigned (None) is skipped and recorded as skipped; the audit judges the requests the task list cites, later chat messages re-judge ask cards, ask cards carry the auditor's own question and choices, the audit judges a fingerprint of the task's own change, the third send-back asks the user, and a builder may dispute numbered findings of a send-back
 ---
 
 # Build audit pipeline
@@ -114,16 +114,16 @@ Tests: `tests/test_build_audit_wiring.py` (`LateAuditTests`), `tests/test_artifa
 
 ## Disputes
 
-A builder whose release the pre-build auditor sent back may contest one or more of its numbered findings, with a reason and proof, once per send-back. A local session runs `buildctl.py audit TASK --dispute N "reason and proof"` (repeatable, all in one call; action `operator_dispute`). An in-app builder will use `build_release action=dispute` (Planned (R3b)); the broker accepts `build_work action=dispute` only for the caller's own task in its own chat (`_audit_dispute_request`). Nothing beyond the build tool's own permission is needed.
+A builder whose release the pre-build auditor sent back may contest one or more of its numbered findings, with a reason and proof, once per send-back. A local session runs `buildctl.py audit TASK --dispute N "reason and proof"` (repeatable, all in one call; action `operator_dispute`). An in-app builder uses `build_release action=dispute`; the broker accepts `build_work action=dispute` only for the caller's own task in its own chat (`_audit_dispute_request`). Nothing beyond the build tool's own permission is needed.
 
 - **Refusals** (`AuditStore.check_dispute`, D0-D12) say what to do instead: a question waits for the user, a dispute is still being checked (until when), an auditor judges a changed version, the send-back was already disputed, nothing is sent back, the finding does not exist, is from an earlier send-back, is settled or the user chose "Fix it first", or the draft changed since the audit or cannot be read.
-- **The check.** The first dispute opens one launch with role and mode `dispute` (`open_dispute`) on the pre-build auditor's agent. Its message (`dispute_message`) holds facts only: each contested finding with its evidence, required change and the builder's answer, never the first auditor's confidence; the user's requests; the decisions made before the send-back; the changed paths and the diff. All quoted text sits behind bars. How to judge is the agent's `dispute` mode (Planned (R3b)). It records its answer with `prebuild_audit_dispute_result` (Planned (R3b)), broker action `dispute_result`.
+- **The check.** The first dispute opens one launch with role and mode `dispute` (`open_dispute`) on the pre-build auditor's agent. Its message (`dispute_message`) holds facts only: each contested finding with its evidence, required change and the builder's answer, never the first auditor's confidence; the user's requests; the decisions made before the send-back; the changed paths and the diff. All quoted text sits behind bars. How to judge is the agent's `dispute` mode. It records its answer with `prebuild_audit_dispute_result`, broker action `dispute_result`.
 - **The four results.** `stands` keeps the finding. `withdrawn` needs a quote from `request`, `decision` or one file of the draft, which the broker checks (`_audit_quote_found`; only line ends are normalised; at least 8 characters that are not spaces or line ends, `QUOTE_MIN_CHARS`), and the draft's fingerprint is read again after the quoted files, so a draft changed meanwhile ends the check; a decision never withdraws a `security` or `data loss` finding. `unproven` makes it a follow-up, except for `security` and `data loss`, which go to the user. `user decides` asks the user its question. The broker then settles the send-back (`_settle_send_back`): a question waits for the user, a finding that still blocks sends the release back, else it passes. The auditor's own verdict stays `revise`.
 - **15 minutes.** The check must answer within `park_after_minutes`. A check that gives no answer in time, cannot start or fails after its retries leaves the findings standing (`settle_dispute`); a dispute never uses the time-limit policy, never asks a "could not run" question and never moves or lengthens a waiting release.
 - **Contested again.** Contesting a finding that already stood opens a question for the user (`ask_about_findings`), with the three choices "Proceed anyway", "Fix it first" and "Stop this change".
 - **A changed draft** ends a running check (`end_dispute`, `bind_inputs`): the findings stand and an auditor judges the new version. **Off** (no pre-build auditor) ends it and frees the release. **A pause** never releases a sent-back change, disputed or not.
 - **Settled earlier.** The next pre-build auditor's message lists the findings of this audit that were withdrawn (while their quote is still there), allowed by the user or unproven, so it does not raise them again.
-- **Telling the builder.** Each send-back, dispute result and answer about a finding becomes one builder text (`builder_text`, T1-T5): an in-app builder gets it in its chat (`builder_notes`, Planned (R3b) for the chat message and labels), a local task on its blocker board. `--wait` exits 5 when the audit no longer holds the release: finish again unchanged.
+- **Telling the builder.** Each send-back, dispute result and answer about a finding becomes one builder text (`builder_text`, T1-T5): an in-app builder gets it in its chat (`builder_notes`, section 8.4b), a local task on its blocker board. `--wait` exits 5 when the audit no longer holds the release: finish again unchanged.
 
 The Performance page's dispute numbers are Planned (R4).
 
@@ -169,7 +169,7 @@ task's verification steps). Version 1's criteria come only from the user's messa
 per message (`intent_criteria`); task-list sections and operator steering never become
 criteria (`intent_record` in `crates/modules/administration/host/src/tools.rs` leaves out
 role user rows with a `message_kind` of operator, agent_message, which includes background
-notices, or after_stop, and page events), and a release with no user message is refused rather than audited.
+notices, or after_stop, and page events, and messages of the build audit itself (`AUDITOR_NOTE`)), and a release with no user message is refused rather than audited.
 **Request naming.** `build_work finish` takes `requests`, the task-list labels (`u7`, 1-16)
 of the user messages this task delivers, and an optional `part` (at most 200 characters)
 naming its stage of a staged plan, for example "R2 of 3: the expiry notice". The broker
@@ -598,9 +598,12 @@ Tests: `tests/test_build_audit.py` (card delivery state, proceed/stop, low-tier
 silence and gap, normal-tier hold), `tests/test_build_audit_wiring.py` (`pending` cards
 and `answer_card` ownership), `crates/modules/administration/host/api/audit_watch.rs`
 (card spec and id rules) and `crates/modules/chat/host/api/panel_answer.rs` (answer
-validation). The chat draws the card in `web/chat/panels/panels.js` with its choices and
-a "Something else…" free-text row and no Dismiss button; the server refuses to dismiss an
-audit card.
+validation). The chat draws the card in `web/chat/panels/panels.js` with no Dismiss button;
+the server refuses to dismiss an audit card. A card about a finding (`batch` `finding`) names
+its finding numbers ("From the build auditor · finding 3"), offers Proceed anyway, Fix it first
+and Stop this change with an optional comment, and has no free-text row, because the broker
+refuses text without a choice. Other cards keep their choices and a "Something else…" row.
+Tests: `web/chat/panels/audit-card.browser.test.mjs`.
 
 ### 8.4 Feedback filing — Current
 
@@ -643,6 +646,22 @@ to its blocker board instead.
 
 Tests: `tests/test_build_audit_wiring.py` (`pending` verdicts and `verdict_delivered`),
 `audit_watch.rs` (`a_post_build_verdict_note_names_the_verdict_and_next_step`).
+
+### 8.4b Send-backs and dispute results in the builder chat — Current
+
+The broker's `pending` page lists `builder_notes`: one entry for a send-back or a dispute
+result (id `ver-…`) and for an answered question about a finding (id `card-…`), each with its
+complete text. The app watcher (`deliver_builder_note` in `audit_watch.rs`) sends it into the
+builder chat as its owner, marked `[From the build auditor, not the user.` (`AUDITOR_NOTE` in
+`crates/modules/chat/src/lib.rs`), with message id `audit-note-<id>`, then acknowledges it with
+`verdict_delivered`. The same id never posts twice; a text over 15,000 characters is cut with a
+pointer to the release job. A deleted or closed chat is acknowledged without a message, so a
+chat reopened later never gets that note. Such a
+message never counts as a user request in the task list (`record_task_request`) nor in the
+frozen intent or later messages (`intent_record`). Neither does a message the user types that starts with the
+same mark; only the chat's owner can do that to their own chat. Local tasks never appear in the list; their
+texts go to the blocker board. The answer's `next` text is for local sessions; the app does not
+send it. Tests: `audit_watch.rs` `note_tests` and `tests`, `src/storage/task_list_tests.rs`.
 
 ### 8.5 Release behaviour while audited
 
@@ -796,8 +815,9 @@ Tests: `tests/test_build_audit_wiring.py` (`ReportOnlyTests`).
 - `build-service/host.py`: `_audit_begin`, `_audit_queue_wait`, `_audit_operator_view`, `_docs_release_launch`, `docs_daily_request`; disputes: `_audit_dispute_request`, `_audit_dispute`, `_audit_dispute_result`, `_audit_quote_found`, `_audit_builder_notes`, `_audit_hold_clock`, `_audit_gate`
 - `build-service/lifecycle.py`: `install_nightly_tests` (the daily docs timer)
 - `build-service/buildctl.py`: the `docs-daily` command; `audit_command`, `audit_exit`
-- `crates/modules/administration/host/api/audit_watch.rs`: `start_docs_launch`, `open_auditor_chat`, `enter_mode`, `settle_closed_card`
-- `abilities/Administrator/prebuild_audit/runner.py`: `respond`
+- `crates/modules/administration/host/api/audit_watch.rs`: `start_docs_launch`, `open_auditor_chat`, `enter_mode`, `settle_closed_card`, `deliver_builder_note`
+- `abilities/Administrator/prebuild_audit/runner.py`: `respond`, `dispute_results`
+- `src/ability_plugins.rs`: `forward_verdict`, `dispute_request`
 - `abilities/Administrator/postbuild_audit/runner.py`: `respond`
 - `abilities/Administrator/docs_audit/runner.py`: `respond`, `check`
 - `crates/modules/configuration/src/build_audit.rs`: `ROLES`, `DOCS_AUDITOR_MODEL`, `validate`

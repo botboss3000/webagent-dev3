@@ -828,7 +828,7 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
         schemas = tool_schemas(self.package, ["prebuild_audit_verdict"])
         self.assertEqual(manifest["kind"], "ability")
         # The auditor's read-only task_view tool joined the verdict tool on 12-16 (de516514).
-        self.assertEqual(manifest["tools"], ["prebuild_audit_task_view", "prebuild_audit_verdict"])
+        self.assertEqual(manifest["tools"], ["prebuild_audit_dispute_result", "prebuild_audit_task_view", "prebuild_audit_verdict"])
         self.assertEqual(manifest["owner_tier"], ["administrator"])
         self.assertEqual(plugin["id"], "prebuild_audit")
         self.assertEqual(plugin["dispatch"], "isolated")
@@ -837,7 +837,7 @@ class PrebuildAbilityPackageTests(unittest.TestCase):
         self.assertEqual(plugin["runtime"], "python3")
         self.assertEqual(plugin["entrypoint"], "runner.py")
         self.assertEqual(plugin["effect"], "write")
-        self.assertEqual(plugin["tools"], ["prebuild_audit_task_view", "prebuild_audit_verdict"])
+        self.assertEqual(plugin["tools"], ["prebuild_audit_dispute_result", "prebuild_audit_task_view", "prebuild_audit_verdict"])
         self.assertNotIn("schemas", plugin)
         self.assertEqual(schemas[0]["name"], "prebuild_audit_verdict")
         self.assertEqual(schemas[0]["parameters"]["type"], "object")

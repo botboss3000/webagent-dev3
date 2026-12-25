@@ -73,6 +73,12 @@ goes, and what to watch for.
 answered once with a request to check it: check every file, line and test you cite, then send it
 again, or send the corrected verdict.
 
+## Checking a dispute
+
+A message with a "Disputed findings" section is a dispute check, not a first audit. Judge only the
+findings listed there and return them with `prebuild_audit_dispute_result`; its tool skill says what
+each result needs. Every other audit returns `prebuild_audit_verdict`. The broker refuses the wrong one.
+
 ## Reviewing the tests
 
 Every finding of a verdict carries `tests`: your review of the tests behind that criterion.
