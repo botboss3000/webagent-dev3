@@ -12,7 +12,11 @@ function makeServer() {
     if(url.pathname==='/api/v3/admin/performance'){
       const days=Number(url.searchParams.get('window_days')||30);
       res.setHeader('content-type','application/json');
-      res.end(JSON.stringify({window_days:days,totals:{},problems:{},tests:{},builders:[],auditors:[],audits:[],summary:null,
+      // The broker sends report_only and pipeline for every window but 7 days, which reads "Not measured".
+      const flows=days===7?{}:{report_only:{pass:75,revise:15,superseded:1},
+        pipeline:{released:20,not_audited:1,send_backs:3,blocking_findings:10,pauses:0,disputes:{opened:2,stands:1,withdrawn:1},
+          wait_seconds:{count:10,median:41.2,p90:130,over_600:1},slot_wait_seconds:{count:4,median:12,p90:30}}};
+      res.end(JSON.stringify({...flows,window_days:days,totals:{user_overrides:2},problems:{},tests:{},builders:[],auditors:[],audits:[],summary:null,
         auto_plus:{would_move_up:4,error_triggers:2,near_repeats:1,ended_by_success:2,ended_early:1,ended_by_call_limit:1,ended_untried:1,would_stop:1,dropped:0,
           tools:[{name:'shell',count:3},{name:'python',count:1}],classes:[{name:'rustc:E0308',count:2},{name:'',count:2}],
           rows:[{kind:'would_move_up',trigger:'error',outcome:'near',count:1,average_calls:0,within_one_call:1},
@@ -22,6 +26,12 @@ function makeServer() {
     if(url.pathname==='/fixture'){
       res.setHeader('content-type','text/html');
       res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><section id="perf"></section>'+
+       '<link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css">'+
+       // The app shell's own stylesheets (web/index.html), so the page is checked with its real styles.
+       '<link rel="stylesheet" href="/web/boot/boot.css"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/scrollbars/scrollbars.css"><link rel="stylesheet" href="/web/shell/shell.css"><link rel="stylesheet" href="/web/components/page-compat/page-compat.css"><link rel="stylesheet" href="/web/components/models/models-base.css"><link rel="stylesheet" href="/web/components/models/model-table.css"><link rel="stylesheet" href="/web/components/models/model-analytics.css"><link rel="stylesheet" href="/web/components/models/model-menu.css"><link rel="stylesheet" href="/web/components/models/save-indicator.css"><link rel="stylesheet" href="/web/components/tooltip/tooltip.css"><link rel="stylesheet" href="/web/components/models/delete-control.css"><link rel="stylesheet" href="/web/components/search-field/search-field.css"><link rel="stylesheet" href="/web/components/plan-panel/plan-panel.css"><link rel="stylesheet" href="/web/components/option-list/option-list.css"><link rel="stylesheet" href="/web/components/skeleton/skeleton.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/components/subpage-list/subpage-list.css"><link rel="stylesheet" href="/web/content/content.css"><link rel="stylesheet" href="/web/components/badge/badge.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/components/card/card.css"><link rel="stylesheet" href="/web/components/confirm-dialog/confirm-dialog.css"><link rel="stylesheet" href="/web/components/elevation/elevation.css"><link rel="stylesheet" href="/web/components/grid/grid.css"><link rel="stylesheet" href="/web/components/list/list.css"><link rel="stylesheet" href="/web/components/stat/stat.css"><link rel="stylesheet" href="/web/components/stack/stack.css"><link rel="stylesheet" href="/web/components/tile/tile.css"><link rel="stylesheet" href="/web/chat/chat.css"><link rel="stylesheet" href="/web/chat/header/header.css"><link rel="stylesheet" href="/web/chat/controls/session-title/session-title.css"><link rel="stylesheet" href="/web/components/shelf/shelf.css"><link rel="stylesheet" href="/web/chat/session/shelf.css"><link rel="stylesheet" href="/web/chat/controls/session-dropdown/row.css"><link rel="stylesheet" href="/web/chat/composer-above.css"><link rel="stylesheet" href="/web/chat/composer/composer.css"><link rel="stylesheet" href="/web/chat/controls/input/input.css"><link rel="stylesheet" href="/web/components/refresh/refresh.css"><link rel="stylesheet" href="/web/components/sidebar-button/sidebar-button.css"><link rel="stylesheet" href="/web/components/control-box/control-box.css"><link rel="stylesheet" href="/web/components/press/press.css">'+
+       '<link rel="stylesheet" href="/web/admin/pages/users/users.css">'+
+       '<link rel="stylesheet" href="/web/admin/pages/issues/issues.css">'+
+       '<link rel="stylesheet" href="/web/admin/pages/performance/performance.css">'+
        '<script type="module">import {mountPerformance} from "/web/admin/pages/performance/performance-page.js";await mountPerformance(document.querySelector("#perf"));</script>');
       return;
     }
@@ -61,6 +71,41 @@ try{
     assert.match(text,/would move up/);
     assert.match(text,/rustc:E0308/);
     assert.equal(await plus.locator('table').nth(2).locator('tr').count(),2,'empty classes are left out');
+    await context.close();
+  }
+  // Report-only results and blocking audits: numbers for 30 days, "Not measured" for 7, no sideways scroll at 390 px.
+  for(const viewport of [{width:390,height:844},{width:1280,height:900}]){
+    const context=await browser.newContext({viewport});
+    const page=await context.newPage();
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(base+'/fixture');
+    const box=(title)=>page.locator('.pt-section',{has:page.locator('.pt-title',{hasText:title})});
+    const value=(title,label)=>box(title).locator('.pt-tile',{has:page.locator('.pt-tile-label',{hasText:new RegExp('^'+label+'$')})});
+    await box('Blocking audits').locator('.pt-tile').first().waitFor();
+    assert.equal(await value('Report-only results','Passed').locator('.pt-tile-value').textContent(),'75');
+    assert.equal(await value('Report-only results','Never started').locator('.pt-tile-value').textContent(),'0');
+    assert.equal(await value('Report-only results','Audits').locator('.pt-tile-value').textContent(),'91');
+    assert.match(await value('Blocking audits','Findings withdrawn').getAttribute('title'),/^10%/);
+    assert.equal(await value('Blocking audits','Left to the user').locator('.pt-tile-value').textContent(),'not measured');
+    const first=await box('Blocking audits').locator('table tr').nth(1).locator('td').allTextContents();
+    assert.deepEqual(first.slice(1),['10','41 s','2.2 min','1 (10%)']);
+    assert.deepEqual((await box('Blocking audits').locator('table tr').nth(3).locator('td').allTextContents()).slice(1,2),['not measured']);
+    assert.match(await box('Overview').textContent(),/Overruled by the user/);
+    assert.ok(!(await box('Overview').textContent()).includes('User overrides'));
+    // Every cell of the waiting table fits inside its box: nothing clipped at the right, no column squeezed to one word a line.
+    const cells=await box('Blocking audits').locator('table').evaluate(t=>{const box=t.closest('.dt-wrap').getBoundingClientRect();
+      return [...t.querySelectorAll('td')].map(td=>{const r=td.getBoundingClientRect();return {right:r.right<=box.right+1,width:r.width,text:td.textContent}});});
+    assert.ok(cells.every(c=>c.right),'waiting table cells fit at '+viewport.width+' px');
+    if(viewport.width<600)assert.ok(cells.filter(c=>c.text.startsWith('Release ready')).every(c=>c.width>=viewport.width/2),'the waiting name gets a full line on a phone');
+    const wide=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1);
+    assert.equal(wide,true,'the page does not scroll sideways at '+viewport.width+' px');
+    await page.selectOption('.pt-window','7');
+    await page.waitForFunction(()=>[...document.querySelectorAll('.pt-section')].filter(s=>s.textContent.includes('Not measured')).length===2);
+    for(const title of ['Report-only results','Blocking audits']){
+      assert.match(await box(title).textContent(),/Not measured/);
+      assert.equal(await box(title).locator('.pt-tile').count(),0);
+    }
+    assert.deepEqual(errors,[]);
     await context.close();
   }
   // A stored valid window is selected on mount.

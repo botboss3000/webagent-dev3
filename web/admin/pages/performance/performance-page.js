@@ -25,9 +25,12 @@ function table(columns, rows, empty) {
   }
   for (const item of rows) {
     const row = el('tr');
-    for (const [, value] of columns) {
+    for (const [label, value] of columns) {
       const shown = value(item);
-      row.append(el('td', '', shown == null || shown === '' ? '—' : String(shown)));
+      const cell = el('td', '', shown == null || shown === '' ? '—' : String(shown));
+      // The phone layout of a stacked table (.dt-stack) shows the column name beside each value.
+      cell.dataset.label = label;
+      row.append(cell);
     }
     grid.append(row);
   }
@@ -55,6 +58,10 @@ function section(title, hint) {
 }
 
 const pct = (part, whole) => (whole ? Math.round((part / whole) * 100) + '%' : '—');
+/** Seconds in words; null when nothing was measured. */
+const spell = (value) => (value == null ? null : value < 90 ? Math.round(value) + ' s' : (value / 60).toFixed(1) + ' min');
+/** In place of numbers the broker does not send: missing is never 0. */
+const notMeasured = () => el('p', 'ac-hint', 'Not measured: the build broker sent no such numbers.');
 
 /** The latest summary chat's last reply, or null while it is still being written. */
 async function summaryText(sessionId) {
@@ -140,9 +147,64 @@ export async function mountPerformance(host) {
       ['Problems found', problems.total, 'Criteria an auditor found not met or partly met'],
       ['Fixed by builder', totals.resolved_by_builder, 'Criteria found not met that a later verdict found met'],
       ['Open audit cards', totals.cards_open],
-      ['User overrides', totals.user_overrides],
+      ['Overruled by the user', totals.user_overrides, 'Questions about a finding answered with Proceed anyway'],
       ['Bugs after pass', totals.bugs_after_pass],
     ]));
+
+    // Report only: the broker lists only outcomes that occurred, so a missing one inside it is a real 0.
+    const reportBox = section('Report-only results', 'Verdicts of the report-only auditor, which never holds a release.');
+    const report = data.report_only;
+    if (report == null) reportBox.append(notMeasured());
+    else {
+      const judged = (report.pass || 0) + (report.revise || 0) + (report.ask || 0) + (report.stop || 0);
+      const share = (value) => pct(value || 0, judged) + ' of those judged';
+      reportBox.append(tiles([
+        ['Audits', Object.values(report).reduce((sum, value) => sum + (Number(value) || 0), 0)],
+        ['Passed', report.pass || 0, share(report.pass)],
+        ['Would be sent back', report.revise || 0, share(report.revise)],
+        ['Question for the user', report.ask || 0],
+        ['Stop', report.stop || 0],
+        ['No verdict', report['no verdict'] || 0, 'Every run failed or was too slow'],
+        ['Never started', report['never started'] || 0],
+        ['Judging now', report.judging || 0],
+        ['Replaced', report.superseded || 0, 'A newer version was finished before the verdict'],
+      ]));
+    }
+
+    // Blocking audits: here a missing field was not measured, never 0.
+    const flowBox = section('Blocking audits', 'Releases the build audit can hold, their disputes and how long they waited.');
+    const flow = data.pipeline;
+    if (flow == null) flowBox.append(notMeasured());
+    else {
+      const disputes = flow.disputes || {};
+      const shown = (value) => value ?? 'not measured';
+      flowBox.append(tiles([
+        ['Released', shown(flow.released)],
+        ['Went live not audited', shown(flow.not_audited), pct(flow.not_audited || 0, flow.released || 0) + ' of released'],
+        ['Sent back', shown(flow.send_backs)],
+        ['Findings that held', shown(flow.blocking_findings)],
+        ['Automatic pauses', shown(flow.pauses)],
+        ['Disputes', shown(disputes.opened)],
+        ['Findings upheld', shown(disputes.stands)],
+        ['Findings withdrawn', shown(disputes.withdrawn), pct(disputes.withdrawn || 0, flow.blocking_findings || 0) + ' of findings that held'],
+        ['Findings unproven', shown(disputes.unproven)],
+        ['Left to the user', shown(disputes['user decides'])],
+        ['No answer in time', shown(disputes['no answer'])],
+      ]));
+      const waits = [
+        ['Release ready, waiting only for its audit', flow.wait_seconds],
+        ['Audit waiting for a free auditor', flow.slot_wait_seconds],
+        ['Finish to verdict', flow.finish_to_verdict_seconds],
+      ];
+      flowBox.append(table([
+        ['Waiting', (row) => row[0]],
+        ['Times', (row) => (row[1] ? row[1].count : 'not measured')],
+        ['Median', (row) => spell(row[1]?.median)],
+        ['9 in 10 within', (row) => spell(row[1]?.p90)],
+        ['Over 10 minutes', (row) => (row[1]?.over_600 == null ? null : row[1].over_600 + ' (' + pct(row[1].over_600, row[1].count) + ')')],
+      ], waits, ''));
+      flowBox.lastElementChild.classList.add('dt-stack');
+    }
 
     const sorts = section('Problems', 'Each not-met finding by its root cause: fixable with better guidance or tools, a model limitation, or the auditor being wrong.');
     sorts.append(tiles([
@@ -266,7 +328,7 @@ export async function mountPerformance(host) {
       }
     });
     summary.append(write);
-    body.replaceChildren(overview, sorts, testBox, builders, auditors, recent, scoutBox, plusBox, summary);
+    body.replaceChildren(overview, reportBox, flowBox, sorts, testBox, builders, auditors, recent, scoutBox, plusBox, summary);
     showSummary(summary, data.summary);
   }
 

@@ -98,22 +98,36 @@ pub(crate) async fn read(State(app): State<App>, Query(query): Query<Window>) ->
     Ok(Json(snapshot))
 }
 
+/// The agent that writes the summary: an auditor the broker names, else the report-only one, which only the setting names.
+fn summary_agent(agents: &Value, setting: &Value) -> Option<String> {
+    ["second", "postbuild", "prebuild"]
+        .iter()
+        .map(|role| &agents[*role])
+        .chain([&setting["report"]])
+        .find_map(|id| id.as_str().filter(|id| !id.is_empty()))
+        .map(str::to_owned)
+}
+
 /// Starts (or, for unchanged numbers, reuses) a chat in which an auditor agent writes the
 /// summary of one metrics snapshot, and records it with the broker for the page to show.
 pub(crate) async fn summarize(State(app): State<App>, Json(query): Json<Window>) -> Api {
     let days = window(query.window_days)?;
     let mut snapshot = metrics(&app, days).await?;
     let agents = snapshot["auditor_agents"].clone();
-    let agent = ["second", "postbuild", "prebuild"]
-        .iter()
-        .find_map(|role| agents[*role].as_str().filter(|id| !id.is_empty()))
-        .ok_or_else(|| {
-            ApiError(
-                StatusCode::CONFLICT,
-                "Assign an auditor agent on the Builds page first".into(),
-            )
-        })?
-        .to_owned();
+    // The broker never names the report-only auditor, so the setting is read here. An unreadable file must not stop
+    // a summary when the broker named an agent.
+    let setting = webagent_configuration::live::json(
+        "config/system/build-audit.json",
+        64 * 1024,
+        webagent_configuration::build_audit::validate,
+    )
+    .unwrap_or_default();
+    let agent = summary_agent(&agents, &setting).ok_or_else(|| {
+        ApiError(
+            StatusCode::CONFLICT,
+            "Assign an auditor agent on the Builds page first".into(),
+        )
+    })?;
     let digest = snapshot["digest"].as_str().unwrap_or_default().to_owned();
     if digest.len() != 64 {
         return Err(ApiError(
@@ -124,7 +138,8 @@ pub(crate) async fn summarize(State(app): State<App>, Json(query): Json<Window>)
     if let Some(audits) = snapshot["audits"].as_array_mut() {
         audits.truncate(SUMMARY_AUDITS);
     }
-    for key in ["summary", "auditor_agents"] {
+    // `report_only` is outside the digest, so a reused summary chat would quote old numbers.
+    for key in ["summary", "auditor_agents", "report_only"] {
         if let Some(object) = snapshot.as_object_mut() {
             object.remove(key);
         }
@@ -194,6 +209,24 @@ mod tests {
         assert_eq!(window(None).unwrap(), 30);
         assert_eq!(window(Some(7)).unwrap(), 7);
         assert!(window(Some(3)).is_err());
+    }
+
+    #[test]
+    fn the_summary_writer_falls_back_to_the_report_only_auditor() {
+        let none = json!({"second": null, "postbuild": null, "prebuild": null});
+        assert_eq!(
+            summary_agent(&none, &json!({"report": "agent-r"})).as_deref(),
+            Some("agent-r")
+        );
+        assert_eq!(
+            summary_agent(
+                &json!({"prebuild": "agent-p"}),
+                &json!({"report": "agent-r"})
+            )
+            .as_deref(),
+            Some("agent-p")
+        );
+        assert_eq!(summary_agent(&none, &Value::Null), None);
     }
 
     #[test]

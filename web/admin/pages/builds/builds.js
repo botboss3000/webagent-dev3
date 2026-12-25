@@ -19,7 +19,8 @@ import {restState, closeoutOf, installState, heldBy, kindOf, plannedKind, fileGr
 import {taskLinks, provenance, sessionOf, sessionNode} from './task-links.js';
 import {newVersionNotice} from '../../../components/new-version/new-version.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
-import { createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
+import { createChoiceRow, createConfigForm, createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
+import {AUDIT_MODES, readAuditor, writeAuditor} from './auditor-setting.js';
 
 // The broker reports local operators as "t480" or "t480/<harness>"; local owners also show their session name.
 const owner = (origin, session) => String(origin || '').startsWith('t480')
@@ -359,14 +360,12 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers, archived.root, ...host.more);
   const steward = stewardLane(() => pageClock() / 1000 + serverOffset());
   more.append(...steward.more);
-  // Auditors: the four auditors, the report-only auditor and the Broker Steward are assigned in config/system/build-audit.json.
+  // Auditors: the Build Auditor (one agent; Off, Report only or Blocking), the docs auditor and the Broker Steward,
+  // saved together in config/system/build-audit.json (auditor-setting.js).
   const auditorRoles = [
-    ['prebuild', 'Pre-build auditor', 'Audits the request and intent before the build runs.', 'prebuild_audit'],
-    ['postbuild', 'Post-build auditor', 'Audits the evidence and result after the build deploys.', 'postbuild_audit'],
-    ['second', 'Second auditor (high tier)', 'Reviews high-tier builds after the post-build auditor.', 'postbuild_audit'],
-    ['docs', 'Docs auditor', 'Judges whether the docs pages covering a build needed an edit (Haiku 5.5, low effort).', 'docs_audit'],
-    ['steward', 'Broker Steward', 'Starts by itself when the broker meets a problem it cannot clear, and writes a fix for someone else to review and release.', 'broker_steward'],
-    ['report', 'Report-only auditor', 'Judges the same as the pre-build auditor, for a trial: it only records its verdict and never holds a release.', 'prebuild_audit']
+    ['auditor', 'Build Auditor', 'The agent that judges each release before it goes live.', 'prebuild_audit', 'the pre-build audit ability (prebuild_audit)'],
+    ['docs', 'Docs auditor', 'Judges whether the docs pages covering a build needed an edit (Haiku 5.5, low effort).', 'docs_audit', 'the docs audit ability (docs_audit)'],
+    ['steward', 'Broker Steward', 'Starts by itself when the broker meets a problem it cannot clear, and writes a fix for someone else to review and release.', 'broker_steward', 'the Broker Steward ability (broker_steward)']
   ];
   // A collapsed disclosure whose heading shows how many auditors are saved and whether edits are unsaved.
   const auditors = document.createElement('details');
@@ -398,31 +397,36 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   const auditorRows = new Map();
   const auditorWarnings = new Map();
   const auditorAbilities = new Map();
-  const auditorModels = new Map();
   let auditorDigest = '';
-  let auditorConfig = {prebuild: '', postbuild: '', second: '', docs: '', steward: '', report: ''};
+  let auditorConfig = {};
+  let auditModeRow = null;
   let auditorRoster = [];
   let auditorBuilt = false;
   let auditorRefresh = 0;
-  // The model family is the first word of the model id after any vendor prefix.
-  function modelFamily(model) {
-    const short = String(model || '').split('/').pop().split(':')[0];
-    return short.split(/[._-]/)[0].toLowerCase();
-  }
-  // The heading counts saved auditors only; unsaved choices show as "Unsaved changes" until Save.
+  // The saved setting as the form's four values.
+  const savedAuditors = () => {
+    const {agent, mode} = readAuditor(auditorConfig);
+    return {auditor: agent, mode, docs: auditorConfig.docs || '', steward: auditorConfig.steward || ''};
+  };
+  // The heading tells the saved state only; unsaved choices show as "Unsaved changes" until Save.
   function paintAuditorsHeading() {
-    const values = auditorForm.values();
-    const saved = auditorRoles.filter(([role]) => auditorConfig[role]).length;
-    auditorsCount.textContent = '· ' + saved + '/' + auditorRoles.length + ' enabled';
-    auditorsUnsaved.hidden = !auditorBuilt || auditorRoles.every(([role]) => (values[role] || '') === (auditorConfig[role] || ''));
+    const saved = savedAuditors(), values = auditorForm.values();
+    const on = [saved.mode !== 'off', saved.docs, saved.steward].filter(Boolean).length;
+    auditorsCount.textContent = '· ' + on + '/' + auditorRoles.length + ' enabled · build audits: ' + AUDIT_MODES.find(([value]) => value === saved.mode)[1];
+    auditorsUnsaved.hidden = !auditorBuilt || Object.keys(saved).every(key => (values[key] || '') === saved[key]);
+  }
+  // Without an agent only Off can be chosen; choosing an agent again turns nothing on by itself.
+  function limitAuditModes() {
+    const agent = auditorRows.get('auditor').getValue();
+    if (!agent && auditModeRow.getValue() !== 'off') { auditModeRow.setValue('off'); auditorForm.set('mode', 'off'); }
+    for (const input of auditModeRow.control.querySelectorAll('input')) input.disabled = !agent && input.value !== 'off';
   }
   async function saveAuditors(values) {
     auditorsStatus.hidden = true;
     const identity = await fetch('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
     if (!identity.ok) throw Error('Sign in required');
     const me = await identity.json();
-    const config = {prebuild: values.prebuild || '', postbuild: values.postbuild || '', second: values.second || '', docs: values.docs || '', steward: values.steward || '', report: values.report || ''};
-    if (typeof auditorConfig._instructions === 'string') config._instructions = auditorConfig._instructions;
+    const config = writeAuditor(auditorConfig, values);
     const response = await fetch('/api/v3/admin/configuration/build_audit', {
       method: 'PUT', credentials: 'same-origin', cache: 'no-store',
       headers: {'Content-Type': 'application/json', 'x-csrf-token': me.csrf_token},
@@ -460,21 +464,28 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   function buildAuditorRows() {
     if (auditorBuilt) return;
     auditorBuilt = true;
-    const options = [['', 'None'], ...auditorRoster.map(agent => [agent.id, agent.name || agent.id])];
-    for (const [role, title, hint] of auditorRoles) {
-      const row = createSelectRow(auditorsList, {title, hint, options, value: '', key: role, form: auditorForm});
+    const saved = savedAuditors();
+    const roster = [['', 'None'], ...auditorRoster.map(agent => [agent.id, agent.name || agent.id])];
+    for (const [key, title, hint] of auditorRoles) {
+      // An agent the setting names but the list lacks stays shown, so audits never read as Off and a save keeps it.
+      const options = saved[key] && !auditorRoster.some(agent => agent.id === saved[key])
+        ? [...roster, [saved[key], saved[key] + ' (not in your agent list)']] : roster;
+      const row = createSelectRow(auditorsList, {title, hint, options, value: saved[key], key, form: auditorForm});
       const warning = document.createElement('p');
       warning.className = 'build-auditor-warning';
       warning.setAttribute('role', 'status');
       warning.hidden = true;
       row.row.append(warning);
-      auditorWarnings.set(role, warning);
-      auditorRows.set(role, row);
-      const current = typeof auditorConfig[role] === 'string' ? auditorConfig[role] : '';
-      row.setValue(current);
-      auditorForm.set(role, current, true);
-      row.control.addEventListener('change', () => { paintAuditorsHeading(); void refreshAuditorWarnings(); });
+      auditorWarnings.set(key, warning);
+      auditorRows.set(key, row);
+      row.control.addEventListener('change', () => { limitAuditModes(); paintAuditorsHeading(); void refreshAuditorWarnings(); });
+      if (key === 'auditor') {
+        auditModeRow = createChoiceRow(auditorsList, {title: 'Build audits', hint: 'Report only and Blocking need a Build Auditor.',
+          options: AUDIT_MODES.map(([value, title, hint]) => ({value, title, hint})), value: saved.mode, key: 'mode', form: auditorForm});
+        auditModeRow.control.addEventListener('change', paintAuditorsHeading);
+      }
     }
+    limitAuditModes();
     auditorForm.attach();
     paintAuditorsHeading();
   }
@@ -486,21 +497,6 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     }
     return auditorAbilities.get(id);
   }
-  function loadAuditorModel(id) {
-    if (!id) return Promise.resolve(null);
-    if (!auditorModels.has(id)) {
-      // The roster's model for the default (auto) chat mode, else its Default, as {model}.
-      auditorModels.set(id, fetch('/api/v3/models/agents/' + encodeURIComponent(id) + '/model-draft', {credentials: 'same-origin', cache: 'no-store'})
-        .then(response => response.ok ? response.json() : null)
-        .then(data => {
-          const roster = data?.draft?.roster || {};
-          const entry = roster.mode_models?.auto || roster.roles?.standard?.entry_id;
-          const name = entry && data?.models?.[entry]?.name;
-          return typeof name === 'string' && name ? {model: name} : null;
-        }).catch(() => null));
-    }
-    return auditorModels.get(id);
-  }
   function setAuditorWarning(role, lines) {
     const warning = auditorWarnings.get(role);
     if (!warning) return;
@@ -510,37 +506,18 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   async function refreshAuditorWarnings() {
     if (stopped || !auditorBuilt) return;
     const ticket = ++auditorRefresh;
-    const selected = Object.fromEntries(auditorRoles.map(([role]) => [role, auditorRows.get(role)?.getValue() || '']));
-    const [prebuild, postbuild, second, docs, steward, report, postModel, secondModel] = await Promise.all([
-      loadAuditorAbilities(selected.prebuild), loadAuditorAbilities(selected.postbuild),
-      loadAuditorAbilities(selected.second), loadAuditorAbilities(selected.docs), loadAuditorAbilities(selected.steward),
-      loadAuditorAbilities(selected.report),
-      loadAuditorModel(selected.postbuild), loadAuditorModel(selected.second)
-    ]);
+    const selected = auditorRoles.map(([key]) => auditorRows.get(key)?.getValue() || '');
+    const answers = await Promise.all(selected.map(loadAuditorAbilities));
     if (stopped || ticket !== auditorRefresh) return;
+    // No answer means no warning.
     const lacks = (data, ability) => {
       if (!data) return false;
       const entry = (Array.isArray(data.abilities) ? data.abilities : []).find(item => item && item.id === ability);
       return !entry || entry.available !== true;
     };
-    setAuditorWarning('prebuild', selected.prebuild && lacks(prebuild, 'prebuild_audit')
-      ? ['This agent lacks the pre-build audit ability (prebuild_audit).'] : []);
-    setAuditorWarning('postbuild', selected.postbuild && lacks(postbuild, 'postbuild_audit')
-      ? ['This agent lacks the post-build audit ability (postbuild_audit).'] : []);
-    setAuditorWarning('docs', selected.docs && lacks(docs, 'docs_audit')
-      ? ['This agent lacks the docs audit ability (docs_audit).'] : []);
-    setAuditorWarning('report', selected.report && lacks(report, 'prebuild_audit')
-      ? ['This agent lacks the pre-build audit ability (prebuild_audit).'] : []);
-    setAuditorWarning('steward', selected.steward && lacks(steward, 'broker_steward')
-      ? ['This agent lacks the Broker Steward ability (broker_steward).'] : []);
-    const lines = [];
-    if (selected.second && lacks(second, 'postbuild_audit')) lines.push('This agent lacks the post-build audit ability (postbuild_audit).');
-    const postFamily = modelFamily(postModel?.model);
-    const secondFamily = modelFamily(secondModel?.model);
-    if (selected.postbuild && selected.second && postFamily && secondFamily && postFamily === secondFamily) {
-      lines.push('Same model family as the post-build auditor (' + postFamily + '); the second auditor should use a different family where possible.');
-    }
-    setAuditorWarning('second', lines);
+    auditorRoles.forEach(([key, , , ability, words], index) => {
+      setAuditorWarning(key, selected[index] && lacks(answers[index], ability) ? ['This agent lacks ' + words + '.'] : []);
+    });
   }
   // A tab left open across a UI release loads the new page by itself, or offers a reload when it cannot.
   const newVersion = newVersionNotice({update});

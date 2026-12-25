@@ -20,7 +20,7 @@ means no job record or note holds a number. "Receipts" are the 6,722 job records
 | [Automatic settling of uncertain releases](#automatic-settling-of-uncertain-releases) | `uncertain_auto_resolve` | `observe` (records only) | Nothing recorded yet |
 | [Refusing unrecorded checkout edits](#refusing-unrecorded-checkout-edits) | `authorship_gate` | `report` (lists only) | Ready to decide |
 | [Trimming old broker records](#trimming-old-broker-records) | `retention_days` | `0` | Never run |
-| [Build auditors](#build-auditors) | roles in `config/system/build-audit.json` | **all four assigned** | On again since 12-23, no benefit measured yet |
+| [Build auditors](#build-auditors) | roles in `config/system/build-audit.json` | **Report only** (Build Auditor), docs auditor and Broker Steward assigned (read 12-24) | On again since 12-23, no benefit measured yet |
 | [Broker observe mode](#broker-observe-mode) | `mode: observe` | `enforce` | Replaced |
 | [Old batching](#old-batching) | none; runs only in `mode: observe` | does not run | Replaced |
 | [Compile ahead](#compile-ahead) | `sidekick.compile_ahead` | **`on`** | On, no benefit yet |
@@ -138,7 +138,7 @@ All trial numbers: `work/broker-monitoring/early-release-stage2-trial.md`. How i
 
 | | |
 |---|---|
-| Setting, live value | `config/system/build-audit.json`: all four roles have an auditor (on) since 12-23. Releases of local operators (Claude Code, Codex, OpenCode) are audited too |
+| Setting, live value | `config/system/build-audit.json`, read 12-24: the Build Auditor runs as Report only (`report` set; `prebuild`, `postbuild` and `second` empty), and the docs auditor and Broker Steward are assigned. Releases of local operators (Claude Code, Codex, OpenCode) are audited too |
 | Intent | An agent judges each build before and after it runs. Four fixed rules (path, permission code, test coverage, change size) were recorded beside it to see whether they could replace part of that judgement. No expected number was written down |
 | Measured, fixed rules | 197 audits (`coordination/audit.sqlite`, table `shadow_controls`), last on 12-18. Coverage rule: flagged all 197, agreed with the auditor in 49. Change-size and permission rules: flagged none, agreed in 148. Path rule: flagged 30, of which the auditor also flagged 11 |
 | Measured, auditors | Time added to a build and faults found: not measured here |

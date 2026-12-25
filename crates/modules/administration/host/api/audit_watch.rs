@@ -39,11 +39,15 @@ pub(crate) async fn watch(app: App) {
     let mut unavailable = 0_u32;
     // When each launch's agent first refused its chat (`REFUSED_FOR`).
     let mut refused = HashMap::new();
+    // When each launch's chat first failed to start for another reason (`LATER_FOR`).
+    let mut stuck = HashMap::new();
     loop {
         if app.stop.is_cancelled() {
             break;
         }
-        match tick(&app, &mut refused).await {
+        let polled = tick(&app, &mut refused, &mut stuck).await;
+        forget_streaks_after(&polled, &mut refused, &mut stuck);
+        match polled {
             Ok(()) => unavailable = 0,
             Err(error) if error.is::<Unavailable>() => {
                 unavailable = unavailable.saturating_add(1);
@@ -68,8 +72,27 @@ pub(crate) async fn watch(app: App) {
     }
 }
 
-/// One poll: reads pending launches as an administrator and starts each one.
-async fn tick(app: &App, refused: &mut HashMap<String, Instant>) -> anyhow::Result<()> {
+/// After a failed poll, forgets since when each launch failed to start. A poll fails only
+/// before it reaches the launches (`tick`), so no launch was tried: a streak must not go on
+/// across the gap, or one failure before an unreachable broker would count as two minutes.
+fn forget_streaks_after<T, E>(
+    polled: &Result<T, E>,
+    refused: &mut HashMap<String, Instant>,
+    stuck: &mut HashMap<String, Instant>,
+) {
+    if polled.is_err() {
+        refused.clear();
+        stuck.clear();
+    }
+}
+
+/// One poll: reads pending launches as an administrator and starts each one; it fails only
+/// before the first launch is tried (`forget_streaks_after` relies on that).
+async fn tick(
+    app: &App,
+    refused: &mut HashMap<String, Instant>,
+    stuck: &mut HashMap<String, Instant>,
+) -> anyhow::Result<()> {
     let admin = crate::api::host_admin::watch_administrator(app).await?;
     let mut caller = app.clone();
     caller.store = app.store.for_user(&admin).await?;
@@ -87,8 +110,9 @@ async fn tick(app: &App, refused: &mut HashMap<String, Instant>) -> anyhow::Resu
     })?;
     let launches = page["launches"].as_array().cloned().unwrap_or_default();
     refused.retain(|id, _| launches.iter().any(|launch| launch["id"] == id.as_str()));
+    stuck.retain(|id, _| launches.iter().any(|launch| launch["id"] == id.as_str()));
     for launch in launches {
-        if let Err(error) = start_launch(&caller, &launch, refused).await {
+        if let Err(error) = start_launch(&caller, &launch, refused, stuck).await {
             // The launch stays pending; the next poll retries it (session and message
             // creation are receipt-idempotent, so a retry never starts a second chat).
             tracing::warn!(%error, "Build audit launch deferred");
@@ -1137,11 +1161,20 @@ pub(crate) async fn auditor_model(
 /// database gives `create_session` the same answers for a moment.
 const REFUSED_FOR: Duration = Duration::from_secs(60);
 
+/// How long a launch's chat may keep failing for another reason (a database, message or
+/// mode error) before the broker hears of it.
+const LATER_FOR: Duration = Duration::from_secs(120);
+
 /// Why an auditor's chat did not start.
 #[derive(Debug)]
 enum NotStarted {
-    /// Tried again at the next poll.
-    Later(anyhow::Error),
+    /// Tried again at the next poll; reported once it kept failing for `LATER_FOR`. `step`
+    /// and `status` name what failed for the broker, which never gets the error's own text.
+    Later {
+        error: anyhow::Error,
+        step: &'static str,
+        status: Option<StatusCode>,
+    },
     /// The agent refuses the chat; reported once it did so for `REFUSED_FOR`.
     Refused(String),
     /// A setting somebody must fix; reported at once.
@@ -1153,6 +1186,37 @@ fn setting_fault(status: StatusCode) -> bool {
     matches!(
         status,
         StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+    )
+}
+
+/// Whether a launch whose chat failed to start at `now` has failed for `LATER_FOR`: true once,
+/// then its clock starts again. A 409 (chat limit, changed revision) is the app's own
+/// back-pressure, not a fault, and clears the clock.
+fn later_due(
+    stuck: &mut HashMap<String, Instant>,
+    id: &str,
+    status: Option<StatusCode>,
+    now: Instant,
+) -> bool {
+    if status == Some(StatusCode::CONFLICT) {
+        stuck.remove(id);
+        return false;
+    }
+    let since = *stuck.entry(id.to_owned()).or_insert(now);
+    if now.saturating_duration_since(since) < LATER_FOR {
+        return false;
+    }
+    stuck.remove(id);
+    true
+}
+
+/// The broker's reason for a launch that kept failing: the step and its status, never the
+/// error's text, which may quote the message.
+fn later_reason(step: &str, status: Option<StatusCode>) -> String {
+    let answer = status.map_or_else(|| "no answer".to_owned(), |status| status.to_string());
+    format!(
+        "the auditor's chat could not start for {} minutes: {step} kept failing ({answer})",
+        LATER_FOR.as_secs() / 60
     )
 }
 
@@ -1184,13 +1248,19 @@ async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStart
         if setting_fault(error.0) {
             NotStarted::Refused(unusable(&error.1))
         } else {
-            NotStarted::Later(anyhow::anyhow!(error.1))
+            NotStarted::Later {
+                error: anyhow::anyhow!(error.1),
+                step: "creating the chat",
+                status: Some(error.0),
+            }
         }
     })?;
     let sid = created.0["id"]
         .as_str()
-        .ok_or_else(|| {
-            NotStarted::Later(anyhow::anyhow!("Auditor session creation returned no id"))
+        .ok_or_else(|| NotStarted::Later {
+            error: anyhow::anyhow!("Auditor session creation returned no id"),
+            step: "creating the chat",
+            status: None,
         })?
         .to_owned();
     if let Some(mode) = launch["mode"].as_str() {
@@ -1203,7 +1273,11 @@ async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStart
                 StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
                     NotStarted::Fault(unusable(&error.1))
                 }
-                _ => NotStarted::Later(anyhow::anyhow!(error.1)),
+                status => NotStarted::Later {
+                    error: anyhow::anyhow!(error.1),
+                    step: "entering the mode",
+                    status: Some(status),
+                },
             })?;
     }
     let _ = crate::api::message_admission::send_message(
@@ -1215,18 +1289,23 @@ async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStart
         }),
     )
     .await
-    .map_err(|error| NotStarted::Later(anyhow::anyhow!(error.1)))?;
+    .map_err(|error| NotStarted::Later {
+        error: anyhow::anyhow!(error.1),
+        step: "sending the message",
+        status: Some(error.0),
+    })?;
     Ok(sid)
 }
 
 /// Starts one launch's auditor chat (kind `launch`), or resolves the agent's model for a
 /// registration, then acknowledges the launch with the broker. A chat that cannot start is
 /// reported to the broker (`launch_failed`) instead; `refused` remembers since when each
-/// launch's agent refuses its chat.
+/// launch's agent refuses its chat, `stuck` since when it fails for another reason.
 async fn start_launch(
     app: &App,
     launch: &Value,
     refused: &mut HashMap<String, Instant>,
+    stuck: &mut HashMap<String, Instant>,
 ) -> anyhow::Result<()> {
     let id = launch["id"].as_str().unwrap_or_default().to_owned();
     let kind = launch["kind"].as_str().unwrap_or("launch");
@@ -1236,13 +1315,24 @@ async fn start_launch(
         match open_auditor_chat(app, launch).await {
             Ok(sid) => {
                 refused.remove(&id);
+                stuck.remove(&id);
                 session_id = json!(sid);
             }
-            Err(NotStarted::Later(error)) => {
+            Err(NotStarted::Later {
+                error,
+                step,
+                status,
+            }) => {
                 refused.remove(&id);
-                return Err(error);
+                if !later_due(stuck, &id, status, Instant::now()) {
+                    return Err(error);
+                }
+                let reason = later_reason(step, status);
+                tracing::error!(launch = %id, %reason, %error, "Build auditor could not start");
+                return report_launch_failed(app, &id, &reason).await;
             }
             Err(NotStarted::Refused(reason)) => {
+                stuck.remove(&id);
                 let since = *refused.entry(id.clone()).or_insert_with(Instant::now);
                 if !refusal_due(since, Instant::now()) {
                     anyhow::bail!(reason);
@@ -1251,6 +1341,7 @@ async fn start_launch(
                 return report_launch_failed(app, &id, &reason).await;
             }
             Err(NotStarted::Fault(reason)) => {
+                stuck.remove(&id);
                 tracing::error!(launch = %id, %reason, "Build auditor could not start");
                 return report_launch_failed(app, &id, &reason).await;
             }
@@ -1940,5 +2031,104 @@ mod note_tests {
             .await
             .unwrap()
             .is_none());
+    }
+}
+
+#[cfg(test)]
+mod later_tests {
+    use super::{forget_streaks_after, later_due, later_reason, LATER_FOR};
+    use axum::http::StatusCode;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    const BUSY: Option<StatusCode> = Some(StatusCode::SERVICE_UNAVAILABLE);
+
+    #[test]
+    fn a_launch_failing_for_under_two_minutes_stays_quiet() {
+        let mut stuck = HashMap::new();
+        let start = Instant::now();
+        for seconds in [0, 5, 60, 119] {
+            assert!(!later_due(
+                &mut stuck,
+                "launch-1",
+                BUSY,
+                start + Duration::from_secs(seconds)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_launch_failing_for_two_minutes_is_reported_once() {
+        let mut stuck = HashMap::new();
+        let start = Instant::now();
+        assert!(!later_due(&mut stuck, "launch-1", BUSY, start));
+        assert!(later_due(&mut stuck, "launch-1", None, start + LATER_FOR));
+        // The clock starts again, so the next poll does not report it a second time.
+        assert!(!later_due(
+            &mut stuck,
+            "launch-1",
+            BUSY,
+            start + LATER_FOR + Duration::from_secs(5)
+        ));
+        // Each launch keeps its own clock.
+        assert!(!later_due(&mut stuck, "launch-2", BUSY, start + LATER_FOR));
+    }
+
+    #[test]
+    fn recovery_or_a_conflict_resets_the_clock() {
+        let mut stuck = HashMap::new();
+        let start = Instant::now();
+        assert!(!later_due(&mut stuck, "launch-1", BUSY, start));
+        // A started chat removes the entry (start_launch); a later failure starts afresh.
+        stuck.remove("launch-1");
+        assert!(!later_due(&mut stuck, "launch-1", BUSY, start + LATER_FOR));
+        // A 409 is back-pressure: it clears the clock and never reports.
+        let conflict = Some(StatusCode::CONFLICT);
+        assert!(!later_due(
+            &mut stuck,
+            "launch-1",
+            conflict,
+            start + LATER_FOR * 2
+        ));
+        assert!(!stuck.contains_key("launch-1"));
+        assert!(!later_due(
+            &mut stuck,
+            "launch-1",
+            conflict,
+            start + LATER_FOR * 9
+        ));
+    }
+
+    #[test]
+    fn a_failed_poll_forgets_every_streak_and_a_good_one_keeps_them() {
+        // A failure at 0, then the broker is unreachable for 3 minutes: the next failure is
+        // the first of a new streak, not two minutes of failing.
+        let mut refused = HashMap::from([("launch-2".to_owned(), Instant::now())]);
+        let mut stuck = HashMap::new();
+        let start = Instant::now();
+        assert!(!later_due(&mut stuck, "launch-1", BUSY, start));
+        forget_streaks_after(&Ok::<(), ()>(()), &mut refused, &mut stuck);
+        assert!(stuck.contains_key("launch-1") && refused.contains_key("launch-2"));
+        forget_streaks_after(&Err::<(), _>("unavailable"), &mut refused, &mut stuck);
+        assert!(stuck.is_empty() && refused.is_empty());
+        assert!(!later_due(
+            &mut stuck,
+            "launch-1",
+            BUSY,
+            start + Duration::from_secs(180)
+        ));
+    }
+
+    #[test]
+    fn the_reason_names_the_step_and_status_only() {
+        assert_eq!(
+            later_reason(
+                "sending the message",
+                Some(StatusCode::INTERNAL_SERVER_ERROR)
+            ),
+            "the auditor's chat could not start for 2 minutes: sending the message kept failing \
+             (500 Internal Server Error)"
+        );
+        assert!(later_reason("creating the chat", None).ends_with("(no answer)"));
     }
 }

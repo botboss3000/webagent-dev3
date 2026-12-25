@@ -54,8 +54,8 @@ needed to use the browser-session routes.
 | `POST /api/v3/admin/builds/{job_id}/extend-park` | Add 5 minutes to a parked release's deadline, up to 60 minutes after parking (see `docs/build-audit.md` "Parked releases") | Administrator; CSRF |
 | `POST /api/v3/admin/builds/{job_id}/queue` | Body `{"action": "queue_move" or "queue_bump", "place": "front", "back", "before" or "after", "target_job_id": …, "reason": …}`: move a waiting job, or send a running release back to the queue. `target_job_id` only with `before` and `after`; 409 with the broker's reason when the job may not move (see `build-service/README.md` "Manual queue order") | Administrator; CSRF |
 | `POST /api/v3/admin/builds/scheduler` with `{"action": "resource_history", "from": …, "to": …}` | Saved host readings and lane times of a range, in epoch seconds (see `build-service/README.md` "Resource history") | Administrator; CSRF |
-| `GET /api/v3/admin/performance?window_days=` | Performance tracker: the broker's builder and auditor metrics for 7, 30 (default), 90 or 365 days, with each builder chat's agent and model | Administrator |
-| `POST /api/v3/admin/performance/summary` | Body `{"window_days": …}`: start (or reuse, for unchanged numbers) a chat in which an assigned auditor agent writes the summary of that window's metrics; 409 when no auditor is assigned | Administrator; CSRF |
+| `GET /api/v3/admin/performance?window_days=` | Performance tracker: the broker's builder and auditor metrics for 7, 30 (default), 90 or 365 days, with each builder chat's agent and model, the report-only totals, disputes and waiting times | Administrator |
+| `POST /api/v3/admin/performance/summary` | Body `{"window_days": …}`: start (or reuse, for unchanged numbers) a chat in which an assigned auditor agent (the report-only auditor last) writes the summary of that window's metrics; 409 when no auditor is assigned | Administrator; CSRF |
 
 The run-log endpoint returns `session_id`, `run_id`, `events`, `cursor`,
 and `has_more`. Pass its cursor as the next `after` value until

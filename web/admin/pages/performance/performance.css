@@ -17,3 +17,13 @@
   border: var(--border-width) solid var(--border); border-radius: 8px; background: var(--bg-1); color: var(--fg-1);
 }
 .pt-link { font-size: 12px; color: var(--brand); }
+/* A stacked table becomes one block per row on a phone: each value under its column name, no sideways scroll. */
+@media (max-width:600px){
+  .pt-section .dt-stack .dt-table,.pt-section .dt-stack tbody,.pt-section .dt-stack tr,.pt-section .dt-stack td{display:block;width:100%}
+  .pt-section .dt-stack tr:first-child{display:none}
+  .pt-section .dt-stack tr+tr{border-top:1px solid var(--border)}
+  .pt-section .dt-stack td{display:flex;justify-content:space-between;gap:12px;text-align:right;overflow-wrap:anywhere}
+  .pt-section .dt-stack td::before{content:attr(data-label);text-align:left;color:var(--fg-3)}
+  .pt-section .dt-stack td:first-child{display:block;text-align:left;font-weight:600}
+  .pt-section .dt-stack td:first-child::before{content:none}
+}

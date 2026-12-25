@@ -2,63 +2,6 @@
   "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults.",
   "settings": [
     {
-      "id": "build_audit.prebuild",
-      "description": "Agent that audits a build request and its intent before the build runs; empty when no pre-build auditor is assigned.",
-      "type": "agent_id",
-      "pointer": "/prebuild",
-      "layers": [
-        "app"
-      ],
-      "examples": [
-        "assign the pre-build auditor agent",
-        "have an agent check requests before builds start",
-        "turn on pre-build audits"
-      ],
-      "areas": [
-        "builds",
-        "audit",
-        "agents"
-      ]
-    },
-    {
-      "id": "build_audit.postbuild",
-      "description": "Agent that audits the evidence and result of a build after it is deployed; empty when no post-build auditor is assigned.",
-      "type": "agent_id",
-      "pointer": "/postbuild",
-      "layers": [
-        "app"
-      ],
-      "examples": [
-        "assign the post-build auditor agent",
-        "have an agent review builds after they deploy",
-        "turn on post-build audits"
-      ],
-      "areas": [
-        "builds",
-        "audit",
-        "agents"
-      ]
-    },
-    {
-      "id": "build_audit.second",
-      "description": "Agent that gives a second review on high-tier builds, in a different model family from the post-build auditor when possible; empty when unassigned.",
-      "type": "agent_id",
-      "pointer": "/second",
-      "layers": [
-        "app"
-      ],
-      "examples": [
-        "assign the second auditor agent",
-        "add a second reviewer for high-tier builds",
-        "who double-checks the most important changes"
-      ],
-      "areas": [
-        "builds",
-        "audit",
-        "agents"
-      ]
-    },
-    {
       "id": "build_audit.docs",
       "description": "Agent that reviews the docs pages covering a released build and decides whether each needed an edit; empty when no docs auditor is assigned.",
       "type": "agent_id",
@@ -79,7 +22,11 @@
     }
   ],
   "excluded": {
-    "/report": "A trial of the pre-build auditor, chosen only on the Builds page (Auditors, Report-only auditor). The file has no such entry until an agent is chosen.",
+    "/prebuild": "What Blocking sets, chosen only on the Builds page (Auditors, Build audits).",
+    "/auditor": "The agent the Builds page remembers for the Build Auditor (Auditors), also while audits are off. The file has no such entry until a choice is saved there.",
+    "/postbuild": "A retired audit stage: no page offers it, so it stays empty.",
+    "/second": "A retired audit stage: no page offers it, so it stays empty.",
+    "/report": "What Report only sets, chosen only on the Builds page (Auditors, Build audits). The file has no such entry until it is chosen.",
     "/steward": "Who may run unattended is chosen only on the Builds page (Auditors, Broker Steward), so it is not offered here. The file has no such entry until an agent is chosen."
   }
 }

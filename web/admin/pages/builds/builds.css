@@ -610,6 +610,7 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .build-steward-repeats li.is-recurring{border-color:var(--warning);color:var(--fg-1)}
 #tab-builds .build-auditors{max-width:1200px;margin:4px auto 0}
 #tab-builds .build-auditors-title{margin:0;font-size:.95rem}
+#tab-builds .build-auditors .ctl-choice{min-height:44px}
 /* The Auditors disclosure heading: chevron, title, saved count and unsaved note on one wrapping line. */
 #tab-builds .build-auditors-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:44px;list-style:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 #tab-builds .build-auditors-summary::-webkit-details-marker{display:none}
@@ -721,3 +722,6 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .bc-aside[data-tone=ready]{--state-tone:var(--ready)}
 #tab-builds .bc-aside[data-tone=warning]{--state-tone:var(--warning)}
 #tab-builds .bc-aside[data-tone=danger]{--state-tone:var(--danger)}
+/* Every Auditors heading and its help line start on the same edge, and the help wraps in full. */
+#tab-builds .build-auditors .ac-ability-row::before{display:none}
+#tab-builds .build-auditors .ac-ability-desc{margin-left:0;display:block;-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere}

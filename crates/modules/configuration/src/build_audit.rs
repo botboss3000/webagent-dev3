@@ -6,8 +6,9 @@ use serde_json::Value;
 pub const ROLES: [&str; 4] = ["prebuild", "postbuild", "second", "docs"];
 
 /// Roles that hold no release, each optional; empty or absent starts none: the agent the app starts for Broker Steward
-/// runs, and the report-only auditor, whose verdicts are recorded and never acted on.
-pub const OPTIONAL_ROLES: [&str; 2] = ["steward", "report"];
+/// runs, the report-only auditor, whose verdicts are recorded and never acted on, and `auditor`, the agent the Builds
+/// page remembers for the Build Auditor. Nothing runs from `auditor`.
+pub const OPTIONAL_ROLES: [&str; 3] = ["steward", "report", "auditor"];
 
 /// The model a newly created docs auditor agent starts on, and its reasoning effort.
 pub const DOCS_AUDITOR_MODEL: (&str, &str) = ("Haiku 5.5", "low");
@@ -83,6 +84,23 @@ mod tests {
             with(json!("agent-5641eb")).unwrap();
             assert!(with(json!("Broker Steward")).is_err());
             assert!(with(json!(null)).is_err());
+        }
+    }
+
+    #[test]
+    fn accepts_the_choices_of_the_builds_page() {
+        let agent = "agent-5641eb";
+        for (prebuild, report, auditor) in [
+            ("", "", agent),
+            ("", agent, agent),
+            (agent, "", agent),
+            ("", "", ""),
+        ] {
+            validate(&json!({
+                "_instructions": "note", "prebuild": prebuild, "postbuild": "", "second": "",
+                "docs": "", "steward": "", "report": report, "auditor": auditor
+            }))
+            .unwrap();
         }
     }
 
