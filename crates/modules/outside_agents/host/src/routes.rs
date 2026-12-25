@@ -4,14 +4,14 @@
 //! no public https address, the documents and the registration do not exist and no tokens are
 //! given; giving a connection up always works.
 use crate::clients::{admit_setup, register};
-use crate::consent;
 use crate::tokens::{exchange, refresh, revoke, Exchange, Refresh, Refusal};
+use crate::{connections, consent};
 use anyhow::Result;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -195,7 +195,10 @@ impl<'a> Door<'a> {
             ),
             Err(Refusal::TooMany(most)) => refused(
                 "invalid_grant",
-                &format!("This account already has {most} connections. Cancel one first."),
+                &format!(
+                    "This account already has {most} connections. Cancel one under \
+                     Manage account, Connected agents."
+                ),
             ),
             Err(Refusal::Unavailable) => unavailable(),
         })
@@ -316,11 +319,13 @@ pub fn public_router() -> Router<App> {
         .merge(crate::handover::router())
 }
 
-/// The routes behind the ordinary sign-in: the person's Allow, and "Let it continue" after a
-/// Stop, which the page a link opened for a visitor may use too.
+/// The routes behind the ordinary sign-in: the person's Allow, their list with Cancel, and "Let it
+/// continue" after a Stop, which the page a link opened for a visitor may use too.
 pub fn signed_in_router() -> Router<App> {
     Router::new()
         .route("/oauth/consent/approve", post(consent::approve))
+        .route("/outside-connections", get(connections::list))
+        .route("/outside-connections/{id}", delete(connections::cancel))
         .route(
             "/outside-agents/chats/{sid}/continue",
             post(crate::hold::continue_client),

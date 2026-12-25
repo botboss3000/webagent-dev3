@@ -293,7 +293,7 @@ No release waits for a live test, and none needs an idle app or a place ahead of
 | **P5** | A2A: card, tasks, streaming, files | `/protocols` | `protocols.md` 7 | `a2a-sdk` script and required compatibility rows pass | A6, P1, H5b | plain |
 | **P6** | A2A waiting for the person | `/protocols` | 7.4 there; renewed links; a link opened and its page lost: a new one after 5 minutes | the same approval through `a2a-sdk` | H4, P5 | plain |
 | **P7** | A2A call-backs | `/protocols` | sections 8 and 12 there | the test receiver gets the final answer; without the code, nothing | P5 | plain; waiting deliveries go out later |
-| **A7** | The person's list and cancel on the Account page; restore step | web pages | cancel stops that connection's run and not the person's own | done at both widths | R5, H3, H5b | plain |
+| **A7** ✅ done | The person's list and cancel on the Account page; the work of every ended connection is stopped; restore step | `/host` (`connections.rs`, `service.rs`), `person_requests/src/requests.rs`, `web/pages/account/connected-agents.js`, `docs/restore-development.md` | cancel stops that connection's run and not the person's own | done at both widths | H3, H5b (R5's calls stop as runs) | plain |
 | **A8** | Card on the Abilities page; "Connect your assistant" address block | `web/pages/agent/abilities/outside-access.js` | save, draft, both widths; guard text follows the setting | a level without the way gets 403 | A1, P2, P3, P5 | plain |
 | **P8** | Real-client acceptance (section 7), docs current, list of clients that work | `docs/outside-agents.md`, recorded requests in tests | section 7 | the user has the list and decides on the switch | all | - |
 

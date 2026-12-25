@@ -1,7 +1,8 @@
 //! Runtime acceptance tests: typed messages, Stop and "Let it continue" in the chat of an
-//! outside agent (docs/outside-agents.md).
+//! outside agent, and cancelling its connection (docs/outside-agents.md).
 use super::*;
 use crate::store::StoreRootExt;
+use webagent_access_host_storage::{AccessRepositoryStore, AccountsInit};
 use webagent_accounts_host::AccountsStore;
 use webagent_outside_agents::{Basis, ClientFacts};
 use webagent_outside_agents_host::{held_in, schema};
@@ -390,4 +391,178 @@ async fn someone_who_only_joined_the_chat_does_not_hold_the_owners_agent() {
     press_stop(&joined, &direct).await;
     assert_eq!(hold_of(&app, &direct).await, None);
     assert_eq!(status_of(&app, &elsewhere).await, "running");
+}
+
+/// Signs `user` in; the cookie of that sign-in.
+async fn signed_in(app: &App, user: &str) -> String {
+    let account = app.store.account_by_id(user).await.unwrap().unwrap();
+    let token = uuid();
+    app.store
+        .put(
+            &format!("auth:{}", digest(&json!(token))),
+            &json!({"user_id":user,"csrf":"fixture","expires":now()+3600,
+                "generation":account["generation"]}),
+        )
+        .await
+        .unwrap();
+    format!("v3_session={token}")
+}
+
+/// Sends one request of `user` through the whole router.
+async fn as_person(app: &App, user: &str, method: &str, path: &str) -> (StatusCode, Value) {
+    let sent = Request::builder()
+        .method(method)
+        .uri(format!("/api/v3/outside-connections{path}"))
+        .header("cookie", signed_in(app, user).await)
+        .header("x-csrf-token", "fixture")
+        .body(Body::empty())
+        .unwrap();
+    let response = router(app.clone()).oneshot(sent).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn stopped_at(app: &App, id: &str) -> Option<i64> {
+    sqlx::query_scalar("SELECT stopped_at FROM outside_connections WHERE id=?")
+        .bind(id)
+        .fetch_one(&app.store.app_pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn cancel_ends_one_connection_with_its_work_and_spares_the_persons_own_run() {
+    let (_root, app) = desk().await;
+    let direct = chat_of(&app, "tools", "mcp_tools").await;
+    let asked = chat_of(&app, "asks", "a2a").await;
+    let mut its = Vec::new();
+    for status in ["queued", "running", "waiting_approval"] {
+        its.push(run(&app, &direct, Some("tools"), "call", status).await);
+    }
+    let own_chat = conversation(&app).await;
+    its.push(run(&app, &own_chat, Some("tools"), "child", "running").await);
+    let own = run(&app, &direct, None, "", "running").await;
+    let of_another = run(&app, &asked, Some("asks"), "ask", "running").await;
+    sqlx::query(
+        "INSERT INTO handover_pages(token_hash,user_id,generation,session_id,agent_id,\
+         connection_id,created_at,expires_at) VALUES(x'01','admin','g',?,'shared_default','tools',\
+         1,4000000000)",
+    )
+    .bind(&direct)
+    .execute(&app.store.app_pool)
+    .await
+    .unwrap();
+
+    let ended = (StatusCode::OK, json!({"ended":true,"stopping":false}));
+    assert_eq!(as_person(&app, "admin", "DELETE", "/tools").await, ended);
+    for id in &its {
+        assert_eq!(status_of(&app, id).await, "cancelled");
+    }
+    assert_eq!(status_of(&app, &own).await, "running");
+    assert_eq!(status_of(&app, &of_another).await, "running");
+    let open_pages: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM handover_pages WHERE ended_at IS NULL")
+            .fetch_one(&app.store.app_pool)
+            .await
+            .unwrap();
+    assert_eq!(open_pages, 0);
+    // Pressed again, and in a list that was still open elsewhere.
+    assert_eq!(as_person(&app, "admin", "DELETE", "/tools").await, ended);
+    let chat = app.store.get(&key("session", &direct)).await.unwrap();
+    assert!(chat.is_some_and(|chat| chat["status"] != "deleted"));
+    let (status, list) = as_person(&app, "admin", "GET", "").await;
+    assert_eq!(status, StatusCode::OK);
+    let left = list["connections"].as_array().unwrap();
+    assert!(left.iter().all(|one| one["id"] != "tools"));
+}
+
+#[tokio::test]
+async fn only_the_person_sees_and_cancels_a_connection() {
+    let (_root, app) = desk().await;
+    let unknown = as_person(&app, "admin", "DELETE", "/no-such-connection").await;
+    assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+    let member = app
+        .store
+        .create_user_account("member", "fixture-only-password-hash")
+        .await
+        .unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.store
+        .update_account_access(&member, 1, crate::access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    assert_eq!(as_person(&app, &member, "DELETE", "/tools").await, unknown);
+    let (status, list) = as_person(&app, &member, "GET", "").await;
+    assert_eq!((status, &list["connections"]), (StatusCode::OK, &json!([])));
+    // An administrator has no way to another person's connection either.
+    sqlx::query("UPDATE outside_connections SET user_id=? WHERE id='asks'")
+        .bind(&member)
+        .execute(&app.store.app_pool)
+        .await
+        .unwrap();
+    assert_eq!(as_person(&app, "admin", "DELETE", "/asks").await, unknown);
+    let open: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM outside_connections WHERE ended_at IS NULL")
+            .fetch_one(&app.store.app_pool)
+            .await
+            .unwrap();
+    assert_eq!(open, 2);
+    // Their own they may let go on after a Stop, and cancel.
+    let mut theirs = app.clone();
+    theirs.store = app.store.for_user(&member).await.unwrap();
+    let chat = json!({"id":"their-chat","agent_id":AGENT,"status":"active",
+        "outside_agent":{"connection_id":"asks","line_id":"asks","way":"a2a"}});
+    theirs
+        .store
+        .put(&key("session", "their-chat"), &chat)
+        .await
+        .unwrap();
+    webagent_outside_agents_host::stopped(&theirs.store, "their-chat", &chat, Vec::new())
+        .await
+        .unwrap();
+    let request = hold_of(&theirs, "their-chat").await.expect("held");
+    let sent = Request::builder()
+        .method("POST")
+        .uri("/api/v3/outside-agents/chats/their-chat/continue")
+        .header("cookie", signed_in(&app, &member).await)
+        .header("x-csrf-token", "fixture")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"request_id":request}).to_string()))
+        .unwrap();
+    let response = router(app.clone()).oneshot(sent).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(hold_of(&theirs, "their-chat").await, None);
+    let ended = (StatusCode::OK, json!({"ended":true,"stopping":false}));
+    assert_eq!(as_person(&app, &member, "DELETE", "/asks").await, ended);
+
+    app.store.set_registration_policy("open").unwrap();
+    let guest = app.store.create_guest_account().await.unwrap();
+    let guest = guest["user_id"].as_str().unwrap();
+    for (method, path) in [("GET", ""), ("DELETE", "/tools")] {
+        let refused = as_person(&app, guest, method, path).await;
+        assert_eq!(refused.0, StatusCode::FORBIDDEN, "{method}");
+    }
+}
+
+#[tokio::test]
+async fn the_minute_pass_finishes_a_cancel_that_was_cut_off() {
+    let (_root, app) = desk().await;
+    let direct = chat_of(&app, "tools", "mcp_tools").await;
+    let its = run(&app, &direct, Some("tools"), "call", "waiting_approval").await;
+    let at = i64::try_from(now()).unwrap();
+    let person = webagent_outside_agents::EndReason::Person;
+    let ended = webagent_outside_agents_host::end(&app.store, "tools", person, at).await;
+    assert!(ended.unwrap());
+    assert_eq!(status_of(&app, &its).await, "waiting_approval");
+    webagent_outside_agents_host::stop_ended(&app)
+        .await
+        .unwrap();
+    assert_eq!(status_of(&app, &its).await, "cancelled");
+    assert!(stopped_at(&app, "tools").await.is_some());
+    assert_eq!(stopped_at(&app, "asks").await, None);
 }

@@ -1,5 +1,6 @@
 // Manage account (web/pages/account/): the rows and their states, one open at a time, the Profile form,
-// the parts of Password and Authentication, signing other browsers out, and what a guest sees. The real
+// the parts of Password and Authentication, signing other browsers out, the connected outside agents, and
+// what a guest sees. The real
 // page with the app's own stylesheets, on a phone and on a computer; the server is a fake.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -39,8 +40,18 @@ const account = (over = {}) => ({
   sessions: [{ id: 's1', current: true, user_agent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36', created_at: NOW, expires_at: NOW + 30 * DAY },
     { id: 's2', user_agent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2) Version/18.2 Safari/604.1', created_at: NOW - 3 * DAY, expires_at: NOW + 27 * DAY },
     { id: 's3', user_agent: 'Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0', created_at: NOW - 9 * DAY, expires_at: NOW + 21 * DAY }],
+  outside: { available: false, more: false, connections: [] },
   ...over,
 });
+/** Four connections: in use, one the person stopped with its second way, and one whose app made up its name. */
+const connected = () => {
+  const one = (id, over) => ({ id, name: 'Claude', host: 'claude.ai', checked: true, agent_name: 'Helper', way: 'mcp_agent',
+    created_at: NOW - 12 * DAY, last_used_at: NOW - 60, expires_at: NOW + 18 * DAY, paused: null, held: null, ...over });
+  const held = () => ({ session_id: 'chat', request_id: 'stop' });
+  return { available: true, more: false, connections: [one('c1', {}),
+    one('c2', { name: 'ChatGPT', host: 'chatgpt.com', held: held() }), one('c3', { name: 'ChatGPT', host: 'chatgpt.com', way: 'mcp_tools', held: held(), paused: 'level_off' }),
+    one('c4', { name: '<b>Bank</b>'.padEnd(80, 'x'), host: 'localhost', checked: false, way: 'a2a', agent_name: null, last_used_at: null, paused: 'no_access' })] };
+};
 const GUEST = { me: { user: 'guest-1', user_id: 'g1', display_name: 'Guest', role: 'guest', csrf_token: 'token' } };
 
 function answer(s, method, route, body) {
@@ -48,7 +59,20 @@ function answer(s, method, route, body) {
   const ok = (value = {}) => ({ status: 200, body: value });
   const guest = s.me.role === 'guest', session = route.match(/^\/auth\/sessions\/(.+)$/);
   // The server gives a guest none of these.
-  if (guest && /^\/(plan|billing|models|auth\/(email|second-factors|passkeys|time-zone))/.test(route)) return no(403, 'Not for guests');
+  if (guest && /^\/(plan|billing|models|outside-|auth\/(email|second-factors|passkeys|time-zone))/.test(route)) return no(403, 'Not for guests');
+  const outside = route.match(/^\/outside-connections\/(.+)$/), going = route.match(/^\/outside-agents\/chats\/(.+)\/continue$/);
+  if (s.broken && route.startsWith('/outside-')) return no(503, 'The app is busy. Try again.');
+  if (outside) {
+    if (!s.outside.connections.some((c) => c.id === outside[1])) return no(404, 'Connection not found');
+    s.outside.connections = s.outside.connections.filter((c) => c.id !== outside[1]);
+    return ok({ ended: true, stopping: Boolean(s.stopping) });
+  }
+  if (going) {
+    const held = s.outside.connections.filter((c) => c.held?.session_id === going[1] && c.held.request_id === body.request_id);
+    if (!held.length) return no(404, 'Session not found');
+    for (const one of held) one.held = null;
+    return ok({ state: 'completed' });
+  }
   if (method === 'DELETE' && session) { s.sessions = s.sessions.filter((x) => x.id !== session[1]); return ok(); }
   switch (method + ' ' + route) {
     case 'GET /auth/me': return ok(s.me);
@@ -69,6 +93,7 @@ function answer(s, method, route, body) {
     case 'GET /push': return ok({ available: false, account: guest });
     case 'GET /browser/devices': return ok({ devices: [] });
     case 'GET /browser/consents': return ok({ consents: [] });
+    case 'GET /outside-connections': return ok(s.outside);
     case 'GET /models/me/models': return ok({ revision: 1, connections: {}, entries: {} });
     default: return no(404, 'Not in this fixture: ' + method + ' ' + route);
   }
@@ -202,3 +227,89 @@ for (const width of [PHONE, COMPUTER]) {
     await p.done();
   });
 }
+
+for (const width of [PHONE, COMPUTER]) {
+  test(`Connected agents: who, what, until when and why it is paused, at ${width}px in both themes`, { timeout: 30000 }, async () => {
+    const p = await open(width, { outside: connected() }), body = p.row('connected').locator('.account-body');
+    assert.deepEqual((await p.shown())[1], ['Account', 'plan', 'own', 'connected']);
+    assert.equal(await p.row('connected').locator('.account-state.is-warn').textContent(), '2 stopped');
+    await p.toggle('connected'); await p.says('connected', 'Asks Helper (MCP)');
+    for (const text of ['claude.ai', 'last used just now', 'Uses the tools of Helper (MCP)', 'localhost (not checked)', 'not used yet', 'Asks an agent you cannot use now (A2A)',
+      'You stopped it. It can start nothing until you let it continue. Paused: this way in is switched off for you.', 'Paused: you cannot use this agent now.']) assert.ok((await body.textContent()).includes(text), text);
+    assert.equal(await body.locator('b').count(), 0, 'a name is never markup');
+    for (const light of [false, true]) {
+      await p.page.evaluate((on) => document.body.classList.toggle('light-mode', on), light);
+      const wide = await p.page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+      assert.ok(wide[0] <= wide[1], `nothing sticks out sideways (${wide})`);
+      if (process.env.SHOTS) await p.page.screenshot({ path: `${process.env.SHOTS}/connected-${width}-${light ? 'light' : 'dark'}.png`, fullPage: true });
+    }
+    if (width === PHONE) assert.deepEqual(await body.locator('button:visible').evaluateAll((all) => all.map((b) => b.getBoundingClientRect().height).filter((h) => h < 43.9)), []);
+    await p.done();
+  });
+}
+
+test('Connected agents: Cancel asks first, ends that one and leaves the others', { timeout: 30000 }, async () => {
+  const p = await open(PHONE, { outside: connected(), stopping: true }), body = p.row('connected').locator('.account-body');
+  await p.toggle('connected'); await p.says('connected', 'Asks Helper (MCP)');
+  const press = () => body.getByRole('button', { name: 'Cancel: Claude' }).click();
+  await press();
+  const dialog = p.page.getByRole('dialog', { name: 'Cancel Claude?' });
+  if (process.env.SHOTS) await p.page.screenshot({ path: `${process.env.SHOTS}/connected-cancel.png` });
+  await p.page.keyboard.press('Enter');
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(p.writes(), [], 'Enter keeps it');
+  await press(); await dialog.getByRole('button', { name: 'Cancel connection' }).click();
+  await p.says('connected', 'Claude is cancelled. It can start nothing any more');
+  assert.deepEqual(p.writes().map((c) => [c.key, c.csrf]), [['DELETE /outside-connections/c1', 'token']]);
+  assert.equal(await body.getByText('claude.ai').count(), 0);
+  assert.equal(await body.getByRole('button', { name: /^Cancel: ChatGPT/ }).count(), 2);
+  await p.done();
+});
+
+test('Connected agents: one cancelled elsewhere meanwhile is gone from the list, a failure keeps it', { timeout: 30000 }, async () => {
+  const p = await open(COMPUTER, { outside: connected() }), body = p.row('connected').locator('.account-body');
+  await p.toggle('connected'); await p.says('connected', 'Asks Helper (MCP)');
+  const cancel = async () => { await body.getByRole('button', { name: 'Cancel: Claude' }).click(); await p.page.getByRole('dialog').getByRole('button', { name: 'Cancel connection' }).click(); };
+  p.state.broken = true;
+  await cancel(); await p.says('connected', 'The app is busy. Try again.');
+  assert.equal(await body.getByRole('button', { name: 'Cancel: Claude' }).count(), 1);
+  p.state.broken = false;
+  p.state.outside.connections.shift();
+  await cancel(); await p.says('connected', 'It changed meanwhile. This is the list now.');
+  assert.equal(await body.getByText('claude.ai').count(), 0);
+  await p.done();
+});
+
+test('Connected agents: one that was stopped is let go on, with all its connections', { timeout: 30000 }, async () => {
+  const p = await open(PHONE, { outside: connected() }), body = p.row('connected').locator('.account-body');
+  await p.toggle('connected'); await p.says('connected', 'You stopped it.');
+  await body.getByRole('button', { name: /^Let it continue/ }).first().click();
+  await p.says('connected', 'ChatGPT may continue.');
+  assert.deepEqual(p.writes().map((c) => [c.key, c.body]), [['POST /outside-agents/chats/chat/continue', { request_id: 'stop' }]]);
+  assert.equal(await body.getByRole('button', { name: /^Let it continue/ }).count(), 0);
+  await p.page.waitForFunction(() => document.querySelector('[data-row="connected"] .account-state').textContent === '4 connections');
+  await p.done();
+});
+
+test('Connected agents: empty, unreachable, and switched off by the administrator', { timeout: 30000 }, async () => {
+  const none = await open(PHONE, { outside: { available: true, more: false, connections: [] } });
+  assert.equal(await none.row('connected').locator('.account-state').textContent(), 'None');
+  await none.toggle('connected'); await none.says('connected', 'None yet.');
+  await none.done();
+
+  const broken = await open(PHONE, { outside: connected(), broken: true });
+  assert.equal(await broken.row('connected').locator('.account-state').textContent(), 'Could not load');
+  await broken.toggle('connected'); await broken.says('connected', 'The app is busy. Try again.');
+  broken.state.broken = false;
+  await broken.row('connected').getByRole('button', { name: 'Try again' }).click(); await broken.says('connected', 'Asks Helper (MCP)');
+  await broken.done();
+
+  const outside = connected();
+  outside.available = false;
+  outside.connections = [{ ...outside.connections[0], paused: 'app_off' }];
+  const off = await open(PHONE, { outside });
+  assert.equal(await off.row('connected').locator('.account-state').textContent(), '1 connection');
+  await off.toggle('connected'); await off.says('connected', 'Paused: the administrator switched outside agents off.');
+  assert.equal(await off.row('connected').getByRole('button', { name: 'Cancel: Claude' }).count(), 1, 'it can still be cancelled');
+  await off.done();
+});

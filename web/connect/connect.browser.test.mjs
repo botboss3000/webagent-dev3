@@ -90,7 +90,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['deskto
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/allow-${name}.png`, fullPage: true });
     assert.equal(await page.getByRole('heading').innerText(), 'Connect claude.ai, which calls itself Claude, to Helper');
     const text = await page.locator('main').innerText();
-    for (const part of ['person, Member', 'Critical tools always ask you.', 'You will return to claude.ai.', 'Continue only if you just started this yourself.']) assert.ok(text.includes(part), part);
+    for (const part of ['person, Member', 'Critical tools always ask you.', 'You will return to claude.ai.', 'under Manage account, Connected agents.', 'Continue only if you just started this yourself.']) assert.ok(text.includes(part), part);
     assert.ok(!text.includes('administrator'));
     for (const button of await page.getByRole('button').all()) {
       const box = await button.boundingBox();
@@ -164,6 +164,7 @@ for (const [name, viewport] of [['phone', { width: 390, height: 844 }], ['deskto
       assert.equal(await page.getByRole('heading').innerText(), 'Connect claude.ai, which calls itself Claude, to Helper');
       const text = await page.locator('main').innerText();
       for (const part of ['within the limits for visitors', 'A visitor has no account.', 'can open the approval links', 'You will return to claude.ai.', 'Continue only if you just started this yourself.']) assert.ok(text.includes(part), part);
+      assert.ok(!text.includes('Manage account'), 'a visitor has no account page');
       assert.deepEqual(await page.getByRole('button').allInnerTexts(), ['Sign in', 'Continue as visitor', 'Cancel']);
       await fits(page);
       await page.getByRole('button', { name: 'Continue as visitor' }).dblclick();

@@ -229,7 +229,8 @@ pub fn outside_agent_connected_message(to: &str) -> Message {
         to: to.to_owned(),
         subject: "An outside agent was connected to your WebAgent account".into(),
         body: "An outside agent was connected to your WebAgent account. It can use one of your \
-               agents as you for up to 30 days.\n\nIf this was not you, change or reset your \
+               agents as you for up to 30 days. You can cancel it any time in WebAgent under \
+               Manage account, Connected agents.\n\nIf this was not you, change or reset your \
                password; that ends the connection.\n"
             .into(),
     }

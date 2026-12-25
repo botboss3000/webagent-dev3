@@ -228,7 +228,9 @@ Restoring a backup brings back notification devices a person had removed, their 
 the notification key together. Before a restored server starts, run on its `db/app.db`:
 `DELETE FROM push_device; DELETE FROM push_job; DELETE FROM docs WHERE key='push_server_key';`;
 people then turn notifications on again
-([push-notifications.md](push-notifications.md)).
+([push-notifications.md](push-notifications.md)). It also brings back cancelled connections of outside
+agents and used links; the statements that end them are in
+[restore-development.md](restore-development.md).
 
 The Phase 3 agent split keeps `agent_data/shared_default/shared_default.db` as the
 default agent store and preserves legacy nondefault agent rows there as rollback

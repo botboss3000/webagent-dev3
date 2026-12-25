@@ -160,7 +160,7 @@ Each of these is safe only with the named detail. A reviewer checks each one by 
 | S23 | "Unknown" and "not yours" differ and reveal other people's chats or agents | the same words, status and shape for both | P1 to P6 |
 | S24 | A lower level sees tools the designer switched off | the full decision `live_tool_decision` with the level's visibility, never `direct_tool_decision` | R1, R5 |
 | S25 | Guidance and instructions are open at levels that allow them (C3) | nobody may put a secret or a private rule into instructions, skills or tool descriptions; a rule that must hold belongs into the tool | all |
-| S26 | A restored backup brings back cancelled connections and used links | the restore step ends all of them | A7 |
+| S26 | A restored backup brings back cancelled connections and used links | the restore step (`docs/restore-development.md`) ends all of them | A7, done |
 | S27 | Going back to an older release with a switch on makes that level fail to load | switch every way off first ([overview](../outside-agents.md), section 8) | A1 |
 
 ## 4. Accepted for now

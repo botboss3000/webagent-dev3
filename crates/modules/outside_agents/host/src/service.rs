@@ -1,4 +1,5 @@
-//! The clean-up of the connection tables while the API runs.
+//! The clean-up of the connection tables while the API runs, and the end of the work that ended
+//! connections left.
 use anyhow::Result;
 use std::time::Duration;
 use webagent_app_state::App;
@@ -26,5 +27,6 @@ async fn turn(app: &App, ready: &mut bool) -> Result<()> {
         *ready = true;
     }
     let now = i64::try_from(webagent_host_core::now())?;
-    crate::pass(&app.store, now).await
+    crate::pass(&app.store, now).await?;
+    crate::stop_ended(app).await
 }

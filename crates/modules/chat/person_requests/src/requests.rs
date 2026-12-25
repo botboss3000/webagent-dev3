@@ -173,6 +173,25 @@ pub async fn settle_in(
     Ok(settled.rows_affected() == 1)
 }
 
+/// End what connection `id` still waits for, because the connection ended. A person's Stop stays:
+/// it holds the client, also when it connects again.
+pub async fn end_for_connection(store: &StoreCore, id: &str) -> Result<()> {
+    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let waiting: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM person_requests WHERE connection_id=? AND state='waiting' AND kind<>?",
+    )
+    .bind(id)
+    .bind(crate::hold::CONTINUE)
+    .fetch_all(&mut *tx)
+    .await?;
+    let outcome = json!({"text":"The connection of the outside agent ended."});
+    for request in waiting {
+        settle_in(&mut tx, store, &request, State::Cancelled, &outcome).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 fn batch_item<'a>(run: &'a Value, call_id: &str) -> Option<&'a Value> {
     run["batch"]
         .as_array()?

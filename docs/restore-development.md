@@ -31,6 +31,12 @@ starts: `DELETE FROM push_device; DELETE FROM push_job; DELETE FROM docs WHERE k
 A backup brings back notification devices people had removed, together with their
 sign-ins and the key; this ends them all, and people turn notifications on again
 (docs/push-notifications.md).
+On the same database, also before the start, run:
+`DELETE FROM outside_tokens; UPDATE outside_connections SET ended_at=strftime('%s','now'),end_reason='person' WHERE ended_at IS NULL; UPDATE handover_links SET ended_at=strftime('%s','now') WHERE ended_at IS NULL; UPDATE handover_pages SET ended_at=strftime('%s','now') WHERE ended_at IS NULL;`.
+A backup brings back connections of outside agents that people had cancelled, their tokens, and links
+and pages that were used; this ends them all, and the app stops their work within a few minutes of its
+start. People connect their outside agents again (docs/outside-agents.md). A backup from before outside
+agents answers "no such table": nothing has to be ended then.
 Cloudflare tunnel credentials and Tailscale enrollment are separate secrets.
 
 ## First-start configuration

@@ -160,7 +160,7 @@ CREATE INDEX handover_pages_end ON handover_pages(expires_at);
   Reason: a caller that polls every few seconds must see one steady link, not a new one each time. Own sealed key document `handover_link_key`.
 - Page credential: 32 random bytes, written `wahp_` + 64 hex (69 characters, so the widget's 72-character check never accepts it), SHA-256 stored.
 - One unused, unexpired link per request (checked in the insert's transaction). Rows are deleted 7 days after their end, at most 500 per insert.
-- A database restore must end every row of both tables, as push did for its rows (platform notes, section 8).
+- A database restore ends every row of both tables: the statements in `docs/restore-development.md`.
 
 ### 3.4 `outside_messages` (chat owner's own database; direct chats only)
 

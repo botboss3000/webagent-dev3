@@ -2,13 +2,13 @@
 //! whatever chat, way or connection it uses next, until the person lets it go on.
 use crate::store::connection;
 use anyhow::Result;
-use axum::extract::Path;
+use axum::extract::{Extension, Path};
 use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::SqliteConnection;
-use webagent_app_state::{App, State};
+use webagent_app_state::App;
 use webagent_host_core::{digest, ApiError};
 use webagent_outside_agents::{hex, Connection};
 use webagent_person_requests::hold::{hold, holding, release, standing, stored, Hold};
@@ -16,7 +16,10 @@ use webagent_storage_host::StorageStore;
 
 /// The name under which `connection`'s client is held in the person's own database. It stays
 /// the same when the client connects again. `None` when the connection is gone.
-async fn hold_key(store: &StorageStore, connection: &Connection) -> Result<Option<String>> {
+pub(crate) async fn hold_key(
+    store: &StorageStore,
+    connection: &Connection,
+) -> Result<Option<String>> {
     let client: Option<Vec<u8>> =
         sqlx::query_scalar("SELECT client_key FROM outside_connections WHERE id=?")
             .bind(&connection.id)
@@ -117,7 +120,8 @@ pub(crate) struct Continue {
 /// The person lets the client go on. A chat that is not theirs, not an outside agent's or not
 /// of this client answers like one that does not exist. Pressed again, it says the same.
 pub(crate) async fn continue_client(
-    State(app): State<App>,
+    // The app in this person's name; `State` holds the main administrator's.
+    Extension(app): Extension<App>,
     Path(sid): Path<String>,
     Json(sent): Json<Continue>,
 ) -> Result<Json<Value>, ApiError> {

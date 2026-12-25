@@ -66,7 +66,7 @@ impl Fixture {
         self.store.write_access_policy(&policy).unwrap();
     }
 
-    async fn member_switch(&self, on: bool) {
+    pub(crate) async fn member_switch(&self, on: bool) {
         let levels = self.store.capability_levels(AGENT).await.unwrap();
         let mut level = levels.levels["member"].clone();
         level.outside_access.mcp_agent = on;

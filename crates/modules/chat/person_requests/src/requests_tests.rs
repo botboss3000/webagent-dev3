@@ -452,3 +452,44 @@ async fn a_chat_names_the_newest_request_that_still_waits() {
     }
     assert!(waiting_in(&store, "s").await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn an_ended_connection_waits_for_nothing_but_a_stop_stays() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "u").await;
+    let mut tx = store.pool.begin().await.unwrap();
+    for (id, connection, kind) in [
+        ("panel", "c", "credential"),
+        ("form", "c", FORM),
+        ("other", "d", FORM),
+    ] {
+        let outside = json!({"connection_id":connection,"way":"a2a"});
+        let request = NewRequest {
+            id,
+            session_id: "s",
+            run_id: id,
+            call_id: "",
+            kind,
+            outside: &outside,
+            expires_at: None,
+            tool: "",
+            need: "",
+        };
+        assert!(open_in(&mut tx, &store, &request).await.unwrap());
+    }
+    tx.commit().await.unwrap();
+    let outside = json!({"connection_id":"c","way":"a2a"});
+    let stop = crate::hold::hold(&store, "client", "s", &outside)
+        .await
+        .unwrap();
+    end_for_connection(&store, "c").await.unwrap();
+    end_for_connection(&store, "c").await.unwrap();
+    for (id, state) in [
+        ("panel", State::Cancelled),
+        ("form", State::Cancelled),
+        ("other", State::Waiting),
+        (stop.as_str(), State::Waiting),
+    ] {
+        assert_eq!(look_up(&store, id).await.unwrap().unwrap().state, state);
+    }
+}

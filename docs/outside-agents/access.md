@@ -167,7 +167,7 @@ Wording (Allow never has a remembered answer; the page never skips):
 - `a2a`, `mcp_agent`: "It can send messages to this agent as you (<username>, <level>). They count toward your message allowance." Then the approval mode and Tool guard sentences of the next line: the agent runs tools for it.
 - `mcp_tools`: "It can use all the tools your level has with this agent, as you (<username>, <level>). (P3 adds their number.) This agent's approval mode decides what asks you first." Then, by the live setting: "Critical tools always ask you." or "The Tool guard is off for your level, so in Auto mode nothing asks you first." Then: "It can read this agent's instructions if your level can, and your other chats with this agent."
 - Administrator, warning style. `mcp_tools`: "You are an administrator. This includes administrator tools." `a2a`, `mcp_agent`: "You are an administrator. By asking this agent, it can make it use administrator tools." Shown to every administrator.
-- "It ends on <date>." A7 adds "You can cancel it any time under Account, Connected agents.", together with that list. Buttons **Allow**, **Cancel**.
+- "It ends on <date>. You can cancel it any time under Manage account, Connected agents." (the second sentence not for a visitor, who has no such page). Buttons **Allow**, **Cancel**.
 - Signed out, where visitors may connect: the same title; "It can send messages to this agent, within the limits for visitors. The agent runs tools for it." (`mcp_tools`: "It can use the tools a visitor has with this agent."); the approval mode and Tool guard sentences; "A visitor has no account. The app that connects can open the approval links it gets for this visitor."
   Buttons **Sign in**, **Continue as visitor**, **Cancel**. In a browser that was a visitor before: **Continue as the visitor you were (last used <date>)**, **Start as a new visitor**, **Sign in**, **Cancel**. After a press all of them wait for the answer.
 
@@ -217,7 +217,7 @@ Tokens are 32 system-random bytes as hex with a prefix (`wac_` code, `waa_` acce
 `crates/modules/accounts/src/account_tokens.rs:62`. At 68 characters they can never be taken for a 72-character widget token (`src/api/auth.rs:95`).
 
 Built (A3, moved in R3): `crates/modules/outside_agents/host-storage/src`: `store.rs` (tables, `end`, `pass`), `standing.rs` (`check`, `still_open`, `carried_on`),
-`work.rs` (`allowed`); and `crates/modules/outside_agents/host/src/tokens.rs` (`issue_code`, `exchange`, `refresh`, `revoke`). They take the storage handle and the time, not the whole `App`. `schema` and `pass` are called once A5 starts them.
+`work.rs` (`allowed`); and `crates/modules/outside_agents/host/src/tokens.rs` (`issue_code`, `exchange`, `refresh`, `revoke`). They take the storage handle and the time, not the whole `App`. `service` runs `schema` once and `pass` every minute.
 An ended connection's row is deleted only after `stopped_at` is set.
 
 ### 4.3 State changes
@@ -241,7 +241,7 @@ The PKCE check, client id, return address and resource are compared before the t
 **Line.** The exchange looks for the newest row, ended or not, with the same `user_id`, `agent_id`, `way` and `client_key` and takes over its `line_id`; none found: a new one. For a person with an account the sign-in is the proof, so two
 computers with the same client share one line and can use each other's chats, which are that person's own. A visitor reaches the same `user_id` only through section 7.
 Ended rows are deleted 30 days after ending (a visitor's row: when its guest is deleted, so the way back stays), tokens 7 days after use or expiry, at most 500 rows a pass.
-A person may hold at most `connections_per_person` open connections, counted inside the exchange transaction and earlier at preview ("Remove one under Account, Connected agents first.").
+A person may hold at most `connections_per_person` open connections, counted inside the exchange transaction ("Cancel one under Manage account, Connected agents.").
 Several connections of one client are allowed: two computers with Claude Code share one client id.
 
 ## 5. The check on every request
@@ -404,16 +404,23 @@ Body size (2 MB) and the 30-second body timeout already cover all routes; regist
 
 ## 10. Lists and cancel
 
-- **Account page, "Connected agents"**: `web/pages/account/connected-agents.js`, one more row in `ROWS` of `account-page.js`, loaded when opened like `linked-browsers.js`. Each row: name, host, "(not checked)" when self-registered, agent, way in words, connected, last used, ends on, **Cancel**. Paused rows say why. Hidden for guests.
-- Lists show open and paused rows only, newest first, 100 a page (`before`). `DELETE` answers `{"ended":true}`, also when it had already ended; someone else's id is 404.
-- Confirm text: "Cancel <name>? It loses access now. Its running work and the automations it made stop. Chats stay."
+Built (A7): `crates/modules/outside_agents/host/src/connections.rs`.
+
+- **Manage account, "Connected agents"**: `web/pages/account/connected-agents.js`, a row in the group Account of `account-page.js`. Each entry: name, host, "(not checked)" when self-registered, way in words with the agent's name, connected, last used, ends on, **Cancel**. Paused entries say why (outside agents off, way off for the level, no access to the agent; in the last case the agent has no name in the list).
+  Left out for guests, and while outside agents are switched off and none is connected.
+- A client the person stopped ([handover.md](handover.md), Stop) says so and has **Let it continue**, which uses the route of the chat in which Stop was pressed. It lets go every connection of that client with that agent.
+- `GET` answers `{available, more, connections}` with the open and paused ones only, newest first, 100 at most (`more` says that there are older ones). Reading the list checks each one, so one whose basis is gone ends here too.
+- `DELETE` answers `{"ended":true,"stopping":false}`, also when it had already ended; `stopping` is true when its running work could not be stopped at once and the minute pass tries again. Someone else's id is 404 "Connection not found", for an administrator too. Both routes take a person's own sign-in only: guests, widgets, agent browsers and handover pages are refused.
+- Confirm text: "Cancel <name>? It loses access now. Its running work and the automations it made stop. Chats stay." with **Keep it** and **Cancel connection**.
 - Audit events `outside_connection_created` and `outside_connection_ended` (ids, way, reason, who; never a token) are added to `access_audit` (`crates/modules/access/src/repository.rs:127`).
 - Connect notice: `Change::OutsideAgentConnected` (`crates/modules/accounts/src/sign_in_changes.rs:12`), written by the exchange. Its text is fixed, because the client's name is unverified; the name appears in the list.
 
 **Cancel, `end(app, id, reason)`**
 1. One transaction: `UPDATE … SET ended_at … WHERE ended_at IS NULL`, delete its token rows, audit. From here every check fails.
-2. `stop_connection_work`: stop runs carrying this connection id; pause the automations it made (they would not start anyway, `carried_on`); close the resources of its chats with `stop_session_runs` (`crates/app-runs/src/lib.rs:40`); end its waiting requests, handover links and call-back registrations (handover part).
-3. `stopped_at`. A minute pass, spawned once from `outside::start(app)`, repeats step 2 for rows still without it, writes `expired`, and prunes.
+   The same transaction ends its handover links and pages.
+2. `stop_work`: `stop_connection_runs` cancels the runs carrying this connection id, and `requests::end_for_connection` ends what they still ask the person for. A person's Stop is no such request: it stays and holds the client when it connects again. An automation the connection made is paused when it is next due (`carried_on`).
+   Then `close_chats` closes terminals, browser and host jobs of the line's chats (`stop_session_runs`), not while another connection of the line is open, and not in a chat where the person has unfinished work of their own. Cancel waits for the runs, not for this.
+3. `stopped_at`. The minute pass (`service.rs`) does step 2 for every ended row without it, whatever ended it, writes `expired`, and prunes. So the runs of a connection that ended by itself, or was given up by its client, are stopped within about a minute; their next step is refused before that.
 
 Today's stop functions select by account and agent only (`stop_runs`, :206), and stopping by agent would also stop the person's own chats. So `app-runs` has, since release H5b (Stop needed it first), `stop_connection_runs(caller, connections, cause)`, where `caller` is the app bound to the person's account. It ends the runs' background tasks too.
 A write in progress goes to `recovery` as it does today, and is never repeated. The chats stay, readable and usable by the person in the app.
@@ -434,7 +441,7 @@ A write in progress goes to `recovery` as it does today, and is never repeated. 
 | Agent deleted or stopped | paused by `live_access`; rows expire by date |
 | Rollback, one release | The old release has no such addresses (404) and ignores the tables, the policy section and tokens. Forward again: connections work. A cancel is not possible meanwhile, but nothing answers either |
 | Rollback past release A1 with a switch saved on | **Unsafe**: `CapabilityLevel` refuses unknown fields, so that agent's levels would not load. Hence A1 ships alone and early, and the rollback note says: switch all ways off first |
-| Restoring an old backup | removed connections would return: `docs/restore-development.md:30` gains `DELETE FROM outside_tokens; UPDATE outside_connections SET ended_at=…` beside the push lines |
+| Restoring an old backup | removed connections, tokens, links and pages return: the statements in `docs/restore-development.md` end them all before the start, as if the person had cancelled them, so nothing they began goes on. The minute pass stops the runs the backup held |
 
 ## 12. Security rules, files and releases
 

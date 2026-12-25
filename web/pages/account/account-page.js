@@ -85,6 +85,16 @@ const ROWS = {
       return devices.length ? count(devices.length, 'browser') : 'None';
     },
     mount: (host, page) => import('./linked-browsers.js').then((m) => m.mountLinkedBrowsers(host, page.request)) },
+  connected: { icon: 'plug', title: 'Connected agents', watch: /^\/outside-/,
+    state: async (read) => {
+      const { available, more, connections } = await read('/outside-connections');
+      // Nothing to say while nobody can connect one and none is left from before.
+      if (!available && !connections.length) return null;
+      const held = connections.filter((c) => c.held).length;
+      if (held) return { text: `${held} stopped`, warn: true };
+      return connections.length ? connections.length + (more ? '+' : '') + (connections.length === 1 ? ' connection' : ' connections') : 'None';
+    },
+    mount: (host, page) => import('./connected-agents.js').then((m) => m.mountConnectedAgents(host, page.request)) },
   own: { icon: 'server', title: 'My models', watch: /^\/models\/(me|bridge)/,
     state: async (read) => { const n = Object.keys((await read('/models/me/models')).entries).length; return n ? count(n, 'model') : 'None'; },
     mount: (host, page) => import('./my-models.js').then((m) => m.mountMyModels(host, page.request)) },
@@ -92,7 +102,7 @@ const ROWS = {
 
 const GROUPS = [
   ['You', ['profile', 'security', 'zone']],
-  ['Account', ['plan', 'own']],
+  ['Account', ['plan', 'own', 'connected']],
   ['Devices', ['browsers', 'push', 'linked']],
 ];
 // A guest gets the sign-in form on top of Account; what needs an account is left out.
@@ -227,8 +237,8 @@ export function mountAccount(mount) {
         head.setAttribute('aria-expanded', 'false'); head.setAttribute('aria-controls', 'account-body-' + id);
         body.id = 'account-body-' + id;
         box.dataset.row = id;
-        // Hidden until its state is known, for the row that may not apply.
-        box.hidden = id === 'push';
+        // Hidden until its state is known, for a row that may not apply.
+        box.hidden = id === 'push' || id === 'connected';
         line.replaceWith(box); box.append(line, body);
         rows.set(id, { box, head, body, state: figures.get(id).state });
       }

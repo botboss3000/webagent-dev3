@@ -123,7 +123,8 @@ impl Change {
             }
             Self::OutsideAgentConnected => {
                 "An outside agent was connected to your account and can use one of your agents as \
-                 you for 30 days. If this was not you, change your password."
+                 you for 30 days. You can cancel it under Manage account, Connected agents. If \
+                 this was not you, change your password."
             }
             Self::TooManyWrongTries => {
                 "Ten wrong passwords or codes were typed in one of your sign-ins. That sign-in \

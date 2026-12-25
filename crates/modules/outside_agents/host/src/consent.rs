@@ -367,21 +367,27 @@ pub(crate) async fn preview(
     shown.await.unwrap_or_else(|error| failed(&error))
 }
 
+/// Refuses everything but a person's own browser sign-in. A guest is a visitor to outside agents:
+/// it connects by a step of its own and has no list.
+pub(crate) fn own_sign_in(identity: &Value) -> Result<(), ApiError> {
+    person_only(identity)?;
+    if identity["_credential"] != webagent_access::identity::CredentialKind::Person.name()
+        || identity["_role"] == "guest"
+    {
+        let error = "Sign in with your account to use outside agents";
+        return Err(ApiError(StatusCode::FORBIDDEN, error.into()));
+    }
+    Ok(())
+}
+
 /// Behind the ordinary sign-in, with its request token and origin check.
 pub(crate) async fn approve(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Json(sent): Json<Allowed>,
 ) -> Result<Response, ApiError> {
-    person_only(&identity)?;
+    own_sign_in(&identity)?;
     let text = |name: &str| identity[name].as_str().unwrap_or_default();
-    // Only a person's own browser sign-in; a guest connects by a step of its own.
-    if text("_credential") != webagent_access::identity::CredentialKind::Person.name()
-        || text("_role") == "guest"
-    {
-        let error = "Sign in with your account to connect an outside agent";
-        return Err(ApiError(StatusCode::FORBIDDEN, error.into()));
-    }
     let door = Door::live(&app);
     Ok(door
         .approve(&sent.request, text("_user_id"), text("_auth_key"))

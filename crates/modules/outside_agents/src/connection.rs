@@ -95,7 +95,8 @@ impl EndReason {
 }
 
 /// Why an open connection may do nothing now. It goes on by itself when the cause is gone.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Pause {
     /// The app-wide switch is off.
     AppOff,

@@ -135,10 +135,11 @@ function introduction(shown) {
 }
 
 /** Where it leads, until when, and the warning above every choice. */
-function closing({ client, ends_at: end }) {
+function closing({ client, visitor, ends_at: end }) {
   return [
     node('p', client.loopback ? 'You will return to a program on this computer.' : `You will return to ${client.return_host}.`),
-    node('p', until(end), 'connect-quiet'),
+    // A visitor has no account page to cancel it on.
+    node('p', until(end) + (visitor ? '' : ' You can cancel it any time under Manage account, Connected agents.'), 'connect-quiet'),
     node('p', 'Continue only if you just started this yourself.'),
   ];
 }

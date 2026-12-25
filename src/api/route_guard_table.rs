@@ -35,6 +35,7 @@ DELETE /api/v3/models/bridge/{provider}/clients/{client}
 DELETE /api/v3/models/me/catalog/entries/{entry}
 DELETE /api/v3/models/me/connections/{id}/key
 DELETE /api/v3/models/me/credentials
+DELETE /api/v3/outside-connections/{id}
 DELETE /api/v3/push/devices/{id}
 DELETE /api/v3/sessions/{id}
 DELETE /api/v3/sessions/{id}/attachments/{aid}
@@ -178,6 +179,7 @@ GET /api/v3/models/providers
 GET /api/v3/modules/{id}/assets/{asset}
 GET /api/v3/modules/{id}/status
 GET /api/v3/notices
+GET /api/v3/outside-connections
 GET /api/v3/plan
 GET /api/v3/push
 GET /api/v3/sessions

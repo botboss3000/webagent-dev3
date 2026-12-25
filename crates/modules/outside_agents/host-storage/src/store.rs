@@ -154,6 +154,48 @@ pub async fn end_in(
     Ok(true)
 }
 
+/// A connection that ended while its work is not known to be stopped.
+#[derive(Clone, Debug)]
+pub struct Unstopped {
+    pub id: String,
+    pub line_id: String,
+    pub user_id: String,
+    pub end_reason: String,
+}
+
+/// The connections whose work still has to be stopped, a bounded number each time.
+pub async fn unstopped(store: &StorageStore) -> Result<Vec<Unstopped>> {
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT id,line_id,user_id,end_reason FROM outside_connections \
+         WHERE ended_at IS NOT NULL AND stopped_at IS NULL ORDER BY ended_at LIMIT ?",
+    )
+    .bind(PASS_ROWS)
+    .fetch_all(&store.app_pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, line_id, user_id, end_reason)| Unstopped {
+            id,
+            line_id,
+            user_id,
+            end_reason,
+        })
+        .collect())
+}
+
+/// Nothing of ended connection `id` runs any more.
+pub async fn mark_stopped(store: &StorageStore, id: &str, now: i64) -> Result<()> {
+    sqlx::query(
+        "UPDATE outside_connections SET stopped_at=? \
+         WHERE id=? AND ended_at IS NOT NULL AND stopped_at IS NULL",
+    )
+    .bind(now)
+    .bind(id)
+    .execute(&store.app_pool)
+    .await?;
+    Ok(())
+}
+
 /// The minute pass: writes down connections whose time is over and deletes old rows, a bounded
 /// number each time. A visitor's ended connection stays until its guest is removed, because it
 /// is the visitor's way back to its chats; and none goes before its work is known to be stopped.

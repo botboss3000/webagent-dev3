@@ -2,6 +2,7 @@
 //! up, and the links and pages through which its person answers. The stored records and the check of the person's present rights that every use repeats
 //! are in `host-storage`. Times are Unix seconds, given by the caller.
 mod clients;
+mod connections;
 mod consent;
 mod handover;
 mod handover_page;
@@ -14,6 +15,7 @@ mod tokens;
 mod visitor;
 
 pub use clients::{client, Unknown};
+pub use connections::stop_ended;
 pub use handover::{from_page, page_bearer, page_record};
 pub use hold::{held, held_in, stopped};
 pub use links::{link_for, Handed, Renew, PAGE_KEY};
@@ -27,6 +29,8 @@ pub use webagent_outside_agents_host_storage::{carried_on, still_open, Carried};
 
 use webagent_outside_agents_host_storage::{standing, store};
 
+#[cfg(test)]
+mod connections_tests;
 #[cfg(test)]
 mod consent_tests;
 #[cfg(test)]
