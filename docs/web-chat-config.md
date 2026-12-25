@@ -188,6 +188,9 @@ links to other files is refused. A JPEG loses its camera details, location inclu
 turn a phone recorded. Limits are in `config/web/chat-images.json` (largest picture and SVG, how many
 one agent keeps, and how far the designer shrinks a photo before sending it).
 
+The Chat designer's agent keeps pictures the same way, through its `designer_add_picture` tool
+(docs/designer-agent.md).
+
 `GET /chat-images/{agent}/{file}` serves a picture to anyone who has its link, without a sign-in, because
 a website visitor's browser asks for it. The links in a look are already public to whoever can open the
 agent's chat or widget; the 32-digit random name keeps every other picture from being found. The

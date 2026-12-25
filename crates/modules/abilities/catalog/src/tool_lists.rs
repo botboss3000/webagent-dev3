@@ -21,7 +21,11 @@ pub const AGENT_MANAGEMENT: &[&str] = &[
 /// Image generation (crates/modules/media/host/image_generation.rs).
 pub const IMAGE_GENERATION: &[&str] = &[webagent_media::image::TOOL];
 /// Chat designer tools (crates/modules/chat/host/api/designer.rs, docs/designer-agent.md).
-pub const DESIGNER: &[&str] = &["designer_propose", "designer_read_element"];
+pub const DESIGNER: &[&str] = &[
+    "designer_propose",
+    "designer_read_element",
+    "designer_add_picture",
+];
 /// Configuration controller tools (crates/modules/inference/host/tools.rs).
 pub const CONFIG_CONTROLLER: &[&str] = &[
     "find_setting",

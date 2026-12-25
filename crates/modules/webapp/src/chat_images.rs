@@ -90,13 +90,32 @@ impl Kind {
     }
 }
 
-/// A stored picture's id: 32 lowercase hex digits, chosen at random so a link cannot be guessed.
+/// A stored picture's id: 32 lowercase hex digits, random or from random ids, so a link cannot be guessed.
 #[must_use]
 pub fn id_ok(id: &str) -> bool {
     id.len() == 32
         && id
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Where an id tells a picture the Designer agent made (8) from one a person added: a random UUID
+/// always has 4 here, so the two never mix.
+const MAKER_DIGIT: usize = 12;
+
+/// The id of a picture the Designer made, from the hex digest of the call that made it: a repeated
+/// call names the same file. `None` when `digest` is not one.
+#[must_use]
+pub fn designer_id(digest: &str) -> Option<String> {
+    let mut id = digest.get(..32)?.to_owned();
+    id.replace_range(MAKER_DIGIT..=MAKER_DIGIT, "8");
+    id_ok(&id).then_some(id)
+}
+
+/// Whether the Designer made the picture with this file name.
+#[must_use]
+pub fn designer_made(file: &str) -> bool {
+    Kind::of_file(file).is_some() && file.as_bytes()[MAKER_DIGIT] == b'8'
 }
 
 /// The link a look uses for a stored picture.
@@ -332,6 +351,19 @@ mod tests {
             "/web/chat-images/a.b.png".to_owned(),
         ] {
             assert!(!link_ok(&link), "{link}");
+        }
+    }
+
+    #[test]
+    fn a_picture_the_designer_made_is_told_from_an_added_one() {
+        let id = designer_id(&"a1b2c3d4".repeat(8)).expect("a digest names a picture");
+        assert_eq!(id, "a1b2c3d4a1b283d4a1b2c3d4a1b2c3d4");
+        assert!(designer_made(&format!("{id}.svg")));
+        assert!(!designer_made(&format!("{id}.exe")));
+        // A random (version 4) UUID, as an added picture gets.
+        assert!(!designer_made("0b9e3c5a7d1f4e2a8c6b0d9f1a3e5c7b.svg"));
+        for wrong in ["", "short", &"Z".repeat(64)] {
+            assert_eq!(designer_id(wrong), None);
         }
     }
 

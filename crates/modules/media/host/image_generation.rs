@@ -56,6 +56,19 @@ pub async fn execute(
         &cancel,
     )
     .await?;
+    entered(app, sid, rid, generation, pending, args, cancel).await
+}
+
+/// `execute` once the call's authority is checked.
+async fn entered(
+    app: &App,
+    sid: &str,
+    rid: &str,
+    generation: &str,
+    pending: &str,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
     let q: Args = serde_json::from_value(args.clone())?;
     if !image::prompt_is_valid(&q.prompt) {
         return Ok(image::not_sent("Image prompt must contain 1..16384 bytes"));
@@ -77,6 +90,12 @@ pub async fn execute(
             &receipt,
             "Image request may have been submitted. Reconcile this receipt before another \
              generation.",
+        ));
+    }
+    if !api::designer::may_generate(app, sid).await? {
+        return Ok(image::not_sent(
+            "Only people who manage the Designer agent may make pictures with its paid image model; \
+             draw an SVG instead",
         ));
     }
     // Nothing has been submitted yet, so these failures are definite errors.
@@ -238,6 +257,36 @@ async fn publish(
 mod tests {
     use super::*;
     use crate::uuid;
+    use webagent_access_host_storage::AccessRepositoryStore;
+
+    /// A member's own agent is the one being designed, yet the picture would be paid by the Designer's owner.
+    #[tokio::test]
+    async fn a_member_who_manages_only_the_designed_agent_gets_no_paid_picture() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let (member, sid, target) = api::designer::tests::member_session(&app, "paysnothing").await;
+        let user = member.store.current_user_id().to_owned();
+        let own = member.store.agent_authority(&user, &target).await.unwrap();
+        assert_eq!(own["can_manage"], true, "{own}");
+        let args = json!({"prompt": "a croissant"});
+        // Asked twice: the refusal holds on every call and leaves nothing started.
+        for pending in ["p1", "p2"] {
+            let cancel = CancellationToken::new();
+            let out = entered(&member, &sid, "r", "g", pending, &args, cancel)
+                .await
+                .unwrap();
+            assert_eq!(out["status"], "error", "{out}");
+            assert!(
+                out["output"]
+                    .as_str()
+                    .unwrap()
+                    .contains("manage the Designer agent"),
+                "{out}"
+            );
+            let receipt = image::receipt_key(&sid, "r", pending);
+            assert!(member.store.get(&receipt).await.unwrap().is_none());
+        }
+    }
+
     #[tokio::test]
     async fn stored_image_recovery_publishes_once_and_rejects_preexisting_different_bytes() {
         let (_root, app) = crate::runtime_tests::fixture().await;

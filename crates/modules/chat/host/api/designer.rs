@@ -223,8 +223,9 @@ fn read_element(base: &Value, saved: &Value, element: &str) -> Value {
     }})
 }
 
-/// Tools the Designer agent may have besides its own: reading its skills.
-const ALSO_ALLOWED: [&str; 2] = ["list_skills", "load_skill"];
+/// Tools the Designer agent may have besides its own: reading its skills, and making a picture with the Image model
+/// (paid, so [`may_generate`] keeps it to those who manage the Designer).
+const ALSO_ALLOWED: [&str; 3] = ["list_skills", "load_skill", "generate_image"];
 
 /// The tools the Designer agent can use (read as its owner, from its Abilities page) beyond [`TOOLS`] and
 /// [`ALSO_ALLOWED`]; a tool without a readable permission counts as usable.
@@ -359,10 +360,21 @@ pub(crate) struct ReadElementArgs {
     element: String,
 }
 
+/// Exactly one of the two.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AddPictureArgs {
+    /// SVG text the Designer drew.
+    svg: Option<String>,
+    /// A picture attached to, or made in, this hidden session.
+    attachment_id: Option<String>,
+}
+
 #[cfg(test)]
 pub(crate) const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[
     webagent_abilities::argument_type!("designer_propose", ProposeArgs),
     webagent_abilities::argument_type!("designer_read_element", ReadElementArgs),
+    webagent_abilities::argument_type!("designer_add_picture", AddPictureArgs),
 ];
 
 pub(crate) fn owns(name: &str) -> bool {
@@ -414,6 +426,10 @@ pub(crate) async fn execute(
         .is_ok_and(|r| r["can_manage"] == true);
     if !manages {
         return Ok(refused("You do not manage this agent"));
+    }
+    if name == "designer_add_picture" {
+        let call = digest(&json!(["picture", sid, rid, pending_id]));
+        return add_picture(app, sid, target, args, &call).await;
     }
     let store = admin_agent_view(app, target)
         .await
@@ -469,8 +485,55 @@ pub(crate) async fn execute(
     }
 }
 
+/// Whether this session may use the paid image generator. The Designer's owner pays for it, and new chats run without
+/// asking, so in a hidden session only people who manage the Designer may; every other session keeps its own rules.
+pub(crate) async fn may_generate(app: &App, sid: &str) -> anyhow::Result<bool> {
+    let Some(session) = app.store.get(&key("session", sid)).await? else {
+        return Ok(false);
+    };
+    if session["designer_hidden"] != true {
+        return Ok(true);
+    }
+    let user = app.store.current_user_id().to_owned();
+    let designer = session["agent_id"].as_str().unwrap_or_default();
+    Ok(app
+        .store
+        .agent_authority(&user, designer)
+        .await
+        .is_ok_and(|r| r["can_manage"] == true))
+}
+
+/// Keeps a picture with the designed agent, so a proposal can name it. Nothing shows it until the person saves.
+async fn add_picture(
+    app: &App,
+    sid: &str,
+    target: &str,
+    args: &Value,
+    call: &str,
+) -> anyhow::Result<Value> {
+    use crate::chat_images::NewPicture;
+    let picture = match serde_json::from_value::<AddPictureArgs>(args.clone()) {
+        Ok(AddPictureArgs {
+            svg: Some(svg),
+            attachment_id: None,
+        }) => NewPicture::Svg(svg),
+        Ok(AddPictureArgs {
+            svg: None,
+            attachment_id: Some(id),
+        }) => NewPicture::AttachmentId(id),
+        _ => return Ok(refused("Send exactly one of svg or attachment_id")),
+    };
+    match crate::chat_images::add_made(app, target, sid, picture, call).await {
+        Ok(kept) => Ok(json!({"status": "success", "output": {
+            "src": kept["src"], "media_type": kept["media_type"], "bytes": kept["bytes"],
+            "next": "Name src in designer_propose; nothing shows the picture before that."}})),
+        Err(error) if error.0.is_client_error() => Ok(refused(&error.1)),
+        Err(error) => Err(anyhow::anyhow!(error.1)),
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn propose(patch: Value) -> ProposeArgs {
@@ -868,6 +931,136 @@ mod tests {
             .is_some_and(|a| !a.is_empty()));
     }
 
+    /// The paid image generator in a hidden session is for those who manage the Designer, and nobody else.
+    #[tokio::test]
+    async fn only_who_manages_the_designer_makes_paid_pictures() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let member = member(&app, "pays-nothing").await;
+        for (sid, hidden) in [("s-hidden", true), ("s-ordinary", false)] {
+            let session = json!({"id": sid, "agent_id": "shared_default", "designer_hidden": hidden,
+                    "designer_target": "shared_default"});
+            for someone in [&app, &member] {
+                someone
+                    .store
+                    .put(&key("session", sid), &session)
+                    .await
+                    .unwrap();
+            }
+        }
+        assert!(may_generate(&app, "s-hidden").await.unwrap());
+        assert!(!may_generate(&member, "s-hidden").await.unwrap());
+        assert!(may_generate(&member, "s-ordinary").await.unwrap());
+        assert!(!may_generate(&member, "s-gone").await.unwrap());
+        // The shared agent is a real one, but not the member's to give pictures to.
+        let run = json!({"id": "r", "session_id": "s-hidden", "generation": "g", "status": "running",
+            "agent_id": "shared_default", "pending": {"id": "p1", "action_pending_id": "p1",
+            "name": "designer_add_picture", "state": "executing"}});
+        member.store.put("run:r", &run).await.unwrap();
+        let args = json!({"svg": "<svg viewBox='0 0 4 4'><path d='M0 0h4'/></svg>"});
+        let out = execute(
+            &member,
+            "s-hidden",
+            "r",
+            "g",
+            "p1",
+            "designer_add_picture",
+            &args,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out["output"], "You do not manage this agent", "{out}");
+    }
+
+    /// A picture goes only to the session's own agent, from this session only, and a lost management right stops it.
+    #[tokio::test]
+    async fn pictures_come_from_this_session_and_go_to_its_agent() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let me = app.store.current_user_id().to_owned();
+        let session = |sid: &str, target: &str| {
+            json!({"id": sid, "agent_id": "shared_default", "status": "active", "designer_hidden": true,
+                "designer_target": target})
+        };
+        for (sid, target) in [("s-mine", "shared_default"), ("s-lost", "agent-nobody")] {
+            let run = json!({"id": format!("r-{sid}"), "session_id": sid, "generation": "g", "status": "running",
+                "agent_id": "shared_default", "pending": {"id": "p1", "action_pending_id": "p1",
+                "name": "designer_add_picture", "state": "executing"}});
+            app.store
+                .put(&key("session", sid), &session(sid, target))
+                .await
+                .unwrap();
+            app.store.put(&format!("run:r-{sid}"), &run).await.unwrap();
+        }
+        let call = |sid: &'static str, args: Value| {
+            let app = app.clone();
+            async move {
+                let rid = format!("r-{sid}");
+                execute(&app, sid, &rid, "g", "p1", "designer_add_picture", &args)
+                    .await
+                    .unwrap()
+            }
+        };
+        let svg = json!({"svg": "<svg viewBox='0 0 4 4'><path d='M0 0h4'/></svg>"});
+        assert_eq!(call("s-lost", svg.clone()).await["status"], "denied");
+        // Pictures of another of the person's chats, and someone else's, are not this session's.
+        for (id, sid, uploader) in [
+            (
+                "0b9e3c5a-7d1f-4e2a-8c6b-0d9f1a3e5c7b",
+                "s-other",
+                me.as_str(),
+            ),
+            ("1b9e3c5a-7d1f-4e2a-8c6b-0d9f1a3e5c7b", "s-mine", "someone"),
+        ] {
+            let record =
+                json!({"id": id, "session_id": sid, "uploader_id": uploader, "run_id": "r"});
+            app.store
+                .put(&webagent_files::attachment_key(id), &record)
+                .await
+                .unwrap();
+            let out = call("s-mine", json!({"attachment_id": id})).await;
+            assert_eq!(out["status"], "denied", "{out}");
+            assert_eq!(out["output"], "No attachment with this id in this chat");
+        }
+        for wrong in [
+            json!({}),
+            json!({"svg": svg["svg"], "attachment_id": "x"}),
+            json!({"svg": svg["svg"], "agent": "agent-nobody"}),
+            json!({"svg": "<svg onload='x()'></svg>"}),
+        ] {
+            assert_eq!(
+                call("s-mine", wrong.clone()).await["status"],
+                "denied",
+                "{wrong}"
+            );
+        }
+        let kept = call("s-mine", svg.clone()).await;
+        assert_eq!(kept["status"], "success", "{kept}");
+        let src = kept["output"]["src"].as_str().unwrap().to_owned();
+        assert!(src.starts_with("/chat-images/shared_default/"), "{src}");
+        assert_eq!(call("s-mine", svg).await["output"]["src"], src, "a repeat");
+        // A picture uploaded in this session, as the image generator leaves one: kept, not yet sent.
+        let id = uuid::Uuid::new_v4().to_string();
+        let png = json!({"client_upload_id": id, "name": "logo.png", "media_type": "image/png",
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="});
+        crate::api::uploads::upload(State(app.clone()), Path("s-mine".into()), Json(png))
+            .await
+            .unwrap();
+        // The same call id names the same file, so this second picture takes a call of its own.
+        let made = add_picture(
+            &app,
+            "s-mine",
+            "shared_default",
+            &json!({"attachment_id": id}),
+            &"c".repeat(64),
+        )
+        .await
+        .unwrap();
+        assert_eq!(made["output"]["media_type"], "image/png", "{made}");
+        // The look takes the link, as the website button's art.
+        let base = webagent_webapp::web_config::load_live().unwrap().base;
+        let patch = json!({"widget.launcher": {"common": {"launcher": {"art": [{"src": src}]}}}});
+        assert!(check_proposal(&base, &json!({}), &propose(patch)).is_ok());
+    }
+
     /// The real Abilities page handler, read as the Designer's owner: an agent with other tools on is caught.
     #[tokio::test]
     async fn tools_beyond_reads_the_real_listing() {
@@ -900,6 +1093,16 @@ mod tests {
         .await
         .unwrap();
         (scoped, identity, created["id"].as_str().unwrap().to_owned())
+    }
+
+    /// A member's real hidden session with the Designer (`shared_default`) for an agent of their own, which they manage.
+    pub(crate) async fn member_session(app: &App, name: &str) -> (App, String, String) {
+        let (scoped, identity, mine) = member_with_agent(app, name).await;
+        let made = create_with(&scoped, &identity, "shared_default", &body(&mine))
+            .await
+            .unwrap()
+            .0;
+        (scoped, made["id"].as_str().unwrap().to_owned(), mine)
     }
 
     #[tokio::test]

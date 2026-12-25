@@ -1,0 +1,42 @@
+{
+  "name": "designer_add_picture",
+  "description": "Keep one picture with the designed agent so designer_propose can name it: an SVG you draw, or an image attached to or generated in this chat. Returns its src link, which anyone who has it can open; nothing shows it before a proposal.",
+  "effect": "write",
+  "task": "exempt",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "svg": {
+        "type": "string",
+        "maxLength": 524288,
+        "description": "One complete <svg> with a viewBox: plain drawing markup, no scripts, no event attributes, no links to other files."
+      },
+      "attachment_id": {
+        "type": "string",
+        "maxLength": 128,
+        "description": "An image the person attached in this chat, or the attachment id generate_image returned here."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "draw a croissant icon for the chat button",
+      "use my logo as the button",
+      "make a cat avatar"
+    ],
+    "keywords": [
+      "icon",
+      "picture",
+      "svg",
+      "logo",
+      "avatar"
+    ]
+  }
+}

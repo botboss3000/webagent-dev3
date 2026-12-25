@@ -102,16 +102,39 @@ pub(crate) async fn list(State(app): State<App>, Path(agent): Path<String>) -> A
     Ok(Json(json!({"images": pictures, "max_per_agent": most})))
 }
 
-/// The bytes of an image already sent in one of the caller's own chats.
-async fn attached(app: &App, id: &str) -> std::result::Result<Vec<u8>, ApiError> {
-    let missing = || bad("No sent attachment with this id in your chats");
+/// The bytes of an image in the caller's own chats: one already sent, or, for the Designer, one that belongs to
+/// its own `session` (sent there, or made there by the image generator, which leaves it unsent).
+async fn attached(
+    app: &App,
+    id: &str,
+    session: Option<&str>,
+) -> std::result::Result<Vec<u8>, ApiError> {
+    let missing = || {
+        bad(match session {
+            Some(_) => "No attachment with this id in this chat",
+            None => "No sent attachment with this id in your chats",
+        })
+    };
     if !webagent_files::uploads::upload_id_ok(id) {
         return Err(missing());
     }
     let record = app.store.get(&webagent_files::attachment_key(id)).await?;
     let record = record
-        .filter(|record| !record["run_id"].is_null())
+        .filter(|record| match session {
+            Some(session) => {
+                record["session_id"] == session
+                    && record["uploader_id"] == app.store.current_user_id()
+            }
+            None => !record["run_id"].is_null(),
+        })
         .ok_or_else(missing)?;
+    // Refused before the whole file is read; `accept` measures the bytes themselves.
+    let most = images::limits_live()?.max_image_kb;
+    if record["bytes"].as_u64().unwrap_or(0) > (most as u64) * 1024 {
+        return Err(bad(&format!(
+            "The picture is too large; the most is {most} KB"
+        )));
+    }
     Ok(app.store.attachment_bytes(&record).await?)
 }
 
@@ -121,29 +144,115 @@ pub(crate) async fn add(
     Json(picture): Json<NewPicture>,
 ) -> Api {
     crate::chat_config::managed(&app, &agent, WEB_DOCUMENT).await?;
-    app.store
-        .check_agent_folder(&agent)
-        .await?
-        .map_err(|message| ApiError(StatusCode::PAYLOAD_TOO_LARGE, message))?;
-    let limits = images::limits_live()?;
-    if stored(&app, &agent).await?.len() >= limits.max_per_agent {
-        return Err(conflict(&format!(
-            "This agent already keeps {} images; remove one first",
-            limits.max_per_agent
-        )));
-    }
     let bytes = match picture {
         NewPicture::Data(data) => base64::engine::general_purpose::STANDARD
             .decode(data)
             .map_err(|_| bad("data must be the file in base64"))?,
         NewPicture::Svg(text) => text.into_bytes(),
-        NewPicture::AttachmentId(id) => attached(&app, &id).await?,
+        NewPicture::AttachmentId(id) => attached(&app, &id, None).await?,
     };
-    let (kind, bytes) = images::accept(bytes, limits).map_err(|reason| bad(&reason))?;
     let id = uuid::Uuid::new_v4().simple().to_string();
+    Ok(Json(keep(&app, &agent, checked(bytes)?, &id).await?))
+}
+
+/// The Designer's `designer_add_picture`: keeps an SVG it drew, or an attachment of its own hidden `session`, with
+/// the designed agent. The caller has checked the session and that the person manages `agent`. `call` is the digest
+/// of the tool call, so a repeated call answers with the picture it already kept.
+pub(crate) async fn add_made(
+    app: &App,
+    agent: &str,
+    session: &str,
+    picture: NewPicture,
+    call: &str,
+) -> std::result::Result<Value, ApiError> {
+    let id = images::designer_id(call).ok_or_else(|| bad("Invalid picture call"))?;
+    let bytes = match picture {
+        NewPicture::Svg(text) => text.into_bytes(),
+        NewPicture::AttachmentId(id) => attached(app, &id, Some(session)).await?,
+        NewPicture::Data(_) => return Err(bad("Send svg or attachment_id")),
+    };
+    let kept = stored(app, agent).await?;
+    let repeated = kept
+        .iter()
+        .find(|kept| kept.file.split('.').next() == Some(id.as_str()));
+    if let Some(repeated) = repeated {
+        return Ok(view(agent, repeated, &looks(app, agent).await?));
+    }
+    // Checked first: a picture that is refused removes no other.
+    let picture = checked(bytes)?;
+    drop_unused_made(app, agent, kept).await?;
+    keep(app, agent, picture, &id).await
+}
+
+/// How long a picture the Designer made stays when nothing saved shows it.
+const UNUSED_SECONDS: u64 = 7 * 24 * 60 * 60;
+/// How many such pictures stay at most, so drafts never fill the agent's picture list.
+const UNUSED_KEPT: usize = 20;
+/// Younger ones are never removed: an open page's unsaved draft, which the server cannot see, may show them.
+const DRAFT_SECONDS: u64 = 24 * 60 * 60;
+
+/// Removes pictures the Designer made that no saved look or avatar of this agent shows: those older than
+/// [`UNUSED_SECONDS`], and the oldest until fewer than [`UNUSED_KEPT`] stay. When those are all younger than
+/// [`DRAFT_SECONDS`] the new picture is refused instead. Pictures people added are never touched.
+async fn drop_unused_made(
+    app: &App,
+    agent: &str,
+    newest_first: Vec<Stored>,
+) -> std::result::Result<(), ApiError> {
+    let looks = looks(app, agent).await?;
+    let unused = newest_first.into_iter().filter(|picture| {
+        images::designer_made(&picture.file) && !looks.contains(&images::link(agent, &picture.file))
+    });
+    for (newer, picture) in unused.enumerate() {
+        let age = picture.modified.elapsed().map_or(0, |age| age.as_secs());
+        let beyond = newer + 1 >= UNUSED_KEPT;
+        // Newest first, so this comes before any removal.
+        if beyond && age < DRAFT_SECONDS {
+            return Err(conflict(&format!(
+                "{UNUSED_KEPT} pictures made today are not used yet; save a look that shows one, or remove some in \
+                 the picture list"
+            )));
+        }
+        if beyond || age > UNUSED_SECONDS {
+            match tokio::fs::remove_file(folder(app, agent).join(&picture.file)).await {
+                // Another call may have removed it first.
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(anyhow::Error::from(error).into())
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The picture's kind and the bytes to keep, or why it is not accepted.
+fn checked(bytes: Vec<u8>) -> std::result::Result<(Kind, Vec<u8>), ApiError> {
+    images::accept(bytes, images::limits_live()?).map_err(|reason| bad(&reason))
+}
+
+/// Keeps a [`checked`] picture as `id` with the agent, within the agent's storage and picture count.
+async fn keep(
+    app: &App,
+    agent: &str,
+    (kind, bytes): (Kind, Vec<u8>),
+    id: &str,
+) -> std::result::Result<Value, ApiError> {
+    let limits = images::limits_live()?;
+    let kept = stored(app, agent).await?;
+    if kept.len() >= limits.max_per_agent {
+        return Err(conflict(&format!(
+            "This agent already keeps {} images; remove one first",
+            limits.max_per_agent
+        )));
+    }
+    app.store
+        .check_agent_folder(agent)
+        .await?
+        .map_err(|message| ApiError(StatusCode::PAYLOAD_TOO_LARGE, message))?;
     let file = format!("{id}.{}", kind.extension());
     let size = bytes.len();
-    let folder = folder(&app, &agent);
+    let folder = folder(app, agent);
     let path = folder.join(&file);
     // A finished file only ever appears under its own name: written beside it, then renamed.
     tokio::task::spawn_blocking(move || -> std::io::Result<()> {
@@ -158,13 +267,13 @@ pub(crate) async fn add(
     .await
     .map_err(anyhow::Error::from)?
     .map_err(anyhow::Error::from)?;
-    Ok(Json(json!({
+    Ok(json!({
         "id": id,
-        "src": images::link(&agent, &file),
+        "src": images::link(agent, &file),
         "bytes": size,
         "media_type": kind.media_type(),
         "in_use": false,
-    })))
+    }))
 }
 
 /// Remove a picture no saved look or avatar names, so neither loses one it shows.
@@ -294,6 +403,94 @@ mod tests {
         assert_eq!(open(&app, &src).await.0, StatusCode::NOT_FOUND);
         let listed = list(State(app.clone()), agent()).await.unwrap().0;
         assert_eq!(listed["images"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn a_repeated_designer_call_keeps_one_picture_and_unused_made_ones_give_way() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let agent = "shared_default";
+        let made = |call: usize| {
+            let app = app.clone();
+            async move {
+                let picture = NewPicture::Svg(SVG.into());
+                let call = format!("{call:064x}").chars().rev().collect::<String>();
+                add_made(&app, agent, "s", picture, &call).await.unwrap()["src"].clone()
+            }
+        };
+        let age = |src: &Value, seconds: u64| {
+            let file = src.as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+            let when = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds);
+            let file = std::fs::File::options()
+                .write(true)
+                .open(folder(&app, agent).join(file))
+                .unwrap();
+            file.set_modified(when).unwrap();
+        };
+        let sources = || async {
+            let kept = stored(&app, agent).await.unwrap();
+            kept.into_iter()
+                .map(|picture| json!(images::link(agent, &picture.file)))
+                .collect::<Vec<_>>()
+        };
+        let (shown, unused) = (made(1).await, made(2).await);
+        let own = NewPicture::Svg(SVG.into());
+        let added = add(State(app.clone()), Path(agent.into()), Json(own)).await;
+        let added = added.unwrap().0["src"].clone();
+        sqlx::query("UPDATE agents SET avatar_image=? WHERE id=?")
+            .bind(shown.as_str())
+            .bind(agent)
+            .execute(&app.store.agent_pool)
+            .await
+            .unwrap();
+        for picture in [&shown, &unused, &added] {
+            age(picture, UNUSED_SECONDS + 60);
+        }
+        // A repeat answers with the kept file as it is, and removes nothing.
+        assert_eq!(made(2).await, unused);
+        assert_eq!(sources().await.len(), 3);
+        // A refused picture removes nothing either.
+        let script = NewPicture::Svg("<svg onload='x()'></svg>".into());
+        let refused = add_made(&app, agent, "s", script, &"b".repeat(64)).await;
+        assert_eq!(refused.unwrap_err().0, StatusCode::BAD_REQUEST);
+        assert_eq!(sources().await.len(), 3);
+        // The next new picture removes the old unused one, not the shown one or the person's own.
+        let young = made(3).await;
+        let left = sources().await;
+        assert!(!left.contains(&unused), "{left:?}");
+        assert!([&shown, &added, &young]
+            .iter()
+            .all(|src| left.contains(src)));
+        // However many drafts are made, the person's own places stay free: the oldest gives way after a day.
+        age(&young, DRAFT_SECONDS + 60);
+        for call in 4..4 + UNUSED_KEPT {
+            made(call).await;
+        }
+        let left = sources().await;
+        assert_eq!(left.len(), UNUSED_KEPT + 2);
+        assert!(!left.contains(&young) && left.contains(&shown) && left.contains(&added));
+        // Pictures of today may be in a draft still open, so one more is refused and removes nothing.
+        let more = NewPicture::Svg(SVG.into());
+        let refused = add_made(&app, agent, "s", more, &"c".repeat(64)).await;
+        assert_eq!(refused.unwrap_err().0, StatusCode::CONFLICT);
+        assert_eq!(sources().await.len(), left.len());
+    }
+
+    #[tokio::test]
+    async fn a_full_agent_takes_no_more_pictures() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let folder = folder(&app, "shared_default");
+        std::fs::create_dir_all(&folder).unwrap();
+        for _ in 0..images::limits_live().unwrap().max_per_agent {
+            let name = format!("{}.svg", uuid::Uuid::new_v4().simple());
+            std::fs::write(folder.join(name), SVG).unwrap();
+        }
+        let agent = || Path("shared_default".to_owned());
+        let own = Json(NewPicture::Svg(SVG.into()));
+        let refused = add(State(app.clone()), agent(), own).await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::CONFLICT);
+        let made = NewPicture::Svg(SVG.into());
+        let refused = add_made(&app, "shared_default", "s", made, &"a".repeat(64)).await;
+        assert_eq!(refused.unwrap_err().0, StatusCode::CONFLICT);
     }
 
     #[tokio::test]

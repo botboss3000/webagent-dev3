@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose and designer_read_element, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the config/system/designer.json app setting. Server built, page planned.
+summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the config/system/designer.json app setting. Server built, page planned.
 ---
 
 # Designer agent
@@ -31,8 +31,8 @@ Status: the server part is built (broker task `designer-server`). The Ask tab, r
 `POST /api/v3/designer/sessions {target_agent, element}` (`crates/modules/chat/host/api/designer.rs`) refuses:
 - guests;
 - callers who do not manage `target_agent`;
-- a Designer that can use tools beyond its own (`designer_propose`, `designer_read_element`, `list_skills`,
-  `load_skill`), as for Broker Steward runs.
+- a Designer that can use tools beyond its own (`designer_propose`, `designer_read_element`, `designer_add_picture`,
+  `list_skills`, `load_skill`, `generate_image`), as for Broker Steward runs.
 
 It then creates a session with the Designer marked `designer_hidden`, with `designer_target`, `designer_element`
 and `conversation_privacy: private`. That privacy is fixed whatever the agent's own setting, so its operators,
@@ -67,6 +67,33 @@ the administrator included, cannot read the session.
   - The `controls` component inside web is only the buttons' look and may change. The rights document, also named
     `controls`, is a separate record this tool never writes.
   - Not critical.
+- **`designer_add_picture {svg | attachment_id}`**: keeps one picture with the designed agent and returns its `src`,
+  under the same checks (`add_made` in `crates/modules/chat/host/chat_images.rs`).
+  - `svg` is text the Designer drew. `attachment_id` must be the person's own attachment in this same hidden session:
+    one they sent, or one `generate_image` made there. Files, sizes and counts pass the picker's own rules
+    (docs/web-chat-config.md, Background images).
+  - Nothing shows the picture until a proposal names it and the person saves. The avatar is not part of the look: the
+    person chooses the picture under Profile.
+  - The file name comes from the tool call, so a repeated call keeps one file, and it is told from an added picture
+    (13th digit 8).
+  - Each new one first removes the Designer's pictures that nothing saved shows and that are over 7 days old, then the
+    oldest until fewer than 20 stay. One less than a day old is never removed; when 20 of those are unused, the new
+    one is refused (409). A picture that is refused as a file removes nothing. Pictures people added are never removed.
+  - Where a picture link can be, and what the removal does (`looks` in `chat_images.rs`):
+
+    | Place | Read before removing |
+    | --- | --- |
+    | The agent's saved look (its `web` record: chat, website widget and its button, every layout) | yes |
+    | The agent's avatar | yes |
+    | The app's own look (`config/web/chat/*.json` and `styles.json`) | yes |
+    | An unsaved draft in an open Chat designer page | no, the server cannot see it: safe for a day, removable after 7 days, or after a day when 20 are unused |
+    | A "Save to JSON" look of the app's default agent, waiting for its release | no, as an unsaved draft |
+    | A link copied by hand into another agent's look | no |
+
+    There are no other places: a save replaces the record and keeps no earlier version, templates name only the app's
+    own files, and settings per member level or per chat hold no pictures.
+- **`generate_image`** is allowed besides the Designer's own tools, but the Designer's owner pays for it and new chats
+  run without asking. In a hidden session it works only for people who manage the Designer (`may_generate`).
 - **`designer_read_element {element}`**: another element's base settings and the agent's saved values, under the
   same checks.
 

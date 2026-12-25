@@ -9,7 +9,7 @@
   "readiness": "ready",
   "config": {},
   "migration_note": "Native V3 tools served by the chat host (crates/modules/chat/host/api/designer.rs); they run only in hidden Chat designer sessions.",
-  "skill_summary": "Change the clicked element's look in the Chat designer with designer_propose; read other elements with designer_read_element.",
+  "skill_summary": "Change the clicked element's look in the Chat designer with designer_propose; read other elements with designer_read_element; add a drawn, attached or generated picture with designer_add_picture.",
   "owner_tier": [
     "free",
     "administrator"
