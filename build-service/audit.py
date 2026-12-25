@@ -21,9 +21,9 @@ STATES = (
     "second_review", "complete",
 )
 MAX_FIX_ROUNDS = 3
-AUDITOR_ROLES = ("prebuild", "postbuild", "second", "dispute")
+AUDITOR_ROLES = ("prebuild", "dispute", "postbuild")
 AUDITOR_ABILITIES = {
-    "prebuild": "prebuild_audit", "postbuild": "prebuild_audit", "second": "postbuild_audit",
+    "prebuild": "prebuild_audit", "postbuild": "prebuild_audit",
     "dispute": "prebuild_audit",
 }
 # Every tier gives an auditor the same time: the broker's park_after_minutes (default 15). The host
@@ -60,18 +60,6 @@ PERMISSION_PATTERNS = (
     re.compile(r"\bhas_permission\b"), re.compile(r"\bcheck_access\b"),
     re.compile(r"\brequire_auth\b"), re.compile(r"\bPermission::"),
     re.compile(r"\b(?:allowed_)?roles?\b"),
-)
-SECOND_AUDITOR_INSTRUCTIONS = (
-    "You are the second auditor for WebAgent v3, used only on high-tier builds. You read and "
-    "judge only: never edit source, tests, prompts, task lists or files, and never run write "
-    "commands. Check the running deployed result black-box: exercise the running app or staging "
-    "with read-only checks and judge what a user would observe, not the diff. Judge every "
-    "criterion in the frozen intent record independently; the raw user request wins over the "
-    "builder's summary and the first auditor's findings. Call postbuild_audit_verdict with the "
-    "criteria, your verdict (pass, revise, ask or stop) and findings. Each finding names one "
-    "criterion id and gives its verdict (met, partly, not met, unclear or out of scope), "
-    "evidence, required_change and user_input_needed. Never talk to the builder and never "
-    "relay card wording; the broker routes audit cards to the user."
 )
 
 
@@ -274,6 +262,9 @@ def _effective(stage, verdict, checked):
         if wanted and all(_harmless(item) for item in wanted):
             return "pass"
     return verdict
+
+
+TEXT_RETIRED = "closed: the post-build stage was removed"
 
 
 def _automatic(text):
@@ -554,6 +545,17 @@ class AuditStore:
             if column not in launch_columns:
                 self.db.execute(f"ALTER TABLE auditor_launches ADD COLUMN {column} REAL")
         self.db.commit()
+        self._close_retired()
+
+    def _close_retired(self):
+        """Close audits left waiting on the removed post-build stage or second auditor, as supersede does. Safe to repeat;
+        no verdict row changes."""
+        rows = self.db.execute(
+            "SELECT id FROM audits WHERE late_audit IS NULL AND (state IN ('deployed','postbuilding','second_review') OR "
+            "(state IN ('revising','awaiting_user') AND (SELECT stage FROM verdicts v WHERE v.audit_id=audits.id ORDER BY "
+            "v.created_at DESC,v.rowid DESC LIMIT 1) IN ('post','second')))").fetchall()
+        for row in rows:
+            self.supersede(row["id"], TEXT_RETIRED)
 
     def close(self):
         self.db.close()
@@ -775,12 +777,10 @@ class AuditStore:
                            (audit_id,)).fetchone() is not None:
             return None  # a question about findings is the user's to answer; no auditor judges again
         latest = self.db.execute(
-            "SELECT stage FROM verdicts WHERE audit_id=? AND verdict='ask' AND stage IN ('pre','post','second') "
+            "SELECT stage FROM verdicts WHERE audit_id=? AND verdict='ask' AND stage='pre' "
             "ORDER BY created_at DESC LIMIT 1", (audit_id,),
         ).fetchone()
-        if latest is None:
-            return None
-        return {"pre": "prebuild", "post": "postbuild", "second": "second"}[latest["stage"]]
+        return None if latest is None else "prebuild"
 
     def freeze_intent(self, audit_id, criteria, approver, reason):
         """Freeze the first intent version with an explicit approver and reason."""
@@ -996,9 +996,9 @@ class AuditStore:
             raise AuditError("only a passed pre-build audit may enter deployment")
         now = _now()
         with self.db:
-            if late is None:
-                self.db.execute("UPDATE audits SET state='deployed',job_id=COALESCE(?,job_id),updated_at=? WHERE id=?",
-                                (job_id, now, audit_id))
+            if late is None:  # no post-build stage any more: the audit is complete
+                self.db.execute("UPDATE audits SET state='complete',postbuild_verdict='skipped',job_id=COALESCE(?,job_id),"
+                                "updated_at=? WHERE id=?", (job_id, now, audit_id))
             elif not (late.get("message") or "").strip():
                 self.db.execute("UPDATE audits SET state='complete',late_audit='never',job_id=COALESCE(?,job_id),"
                                 "updated_at=? WHERE id=?", (job_id, now, audit_id))
@@ -1742,92 +1742,6 @@ class AuditStore:
         )
         return [_evidence_view(row) for row in rows]
 
-    def start_postbuild(self, audit_id):
-        """Open post-build audit once every criterion has evidence and an auditor is bound."""
-        row = self._audit(audit_id)
-        if row["state"] != "deployed":
-            raise AuditError("post-build audit starts after deployment, from deployed only")
-        if not any(item["role"] == "postbuild" for item in self.auditors(audit_id)):
-            raise AuditError("register the postbuild auditor before starting post-build audit")
-        if row["tier"] == "high" and not any(
-            item["role"] == "second" for item in self.auditors(audit_id)
-        ):
-            raise AuditError(
-                "register the second auditor for the high tier before starting post-build audit"
-            )
-        criteria = [item["id"] for item in self._version(audit_id)]
-        have = {item["criterion"] for item in self.evidence(audit_id)}
-        missing = [cid for cid in criteria if cid not in have]
-        if missing:
-            raise AuditError("builder evidence is missing for criteria: " + ", ".join(missing))
-        with self.db:
-            self.db.execute(
-                "UPDATE audits SET state='postbuilding',updated_at=? WHERE id=?", (_now(), audit_id)
-            )
-        return self.snapshot(audit_id)
-
-    def plan_second_auditor(self, audit_id, candidates):
-        """Pick the high tier's second auditor model from another family, or fall back with a warning."""
-        row = self._audit(audit_id)
-        if row["tier"] != "high":
-            raise AuditError("the second auditor is required only for the high tier")
-        if not isinstance(candidates, list) or not candidates:
-            raise AuditError("second auditor planning needs frontier model candidates")
-        checked = []
-        for item in candidates:
-            if not isinstance(item, dict):
-                raise AuditError("each second auditor candidate must be an object")
-            model = item.get("model")
-            family = item.get("family")
-            if not isinstance(model, str) or not model.strip():
-                raise AuditError("a second auditor candidate needs a model")
-            if not isinstance(family, str) or not family.strip():
-                raise AuditError("a second auditor candidate needs a model family")
-            checked.append({"model": model.strip(), "family": family.strip()})
-        primary = None
-        for role in ("postbuild", "prebuild"):
-            found = self.db.execute(
-                "SELECT * FROM auditors WHERE audit_id=? AND role=?", (audit_id, role)
-            ).fetchone()
-            if found is not None:
-                primary = _auditor_view(found)
-                break
-        primary_family = primary["family"] if primary and primary["family"] else None
-        if primary_family is None:
-            chosen = checked[0]
-            same_family = False
-            warning = None
-        else:
-            other = next((c for c in checked if c["family"] != primary_family), None)
-            if other is not None:
-                chosen = other
-                same_family = False
-                warning = None
-            else:
-                chosen = next(
-                    (c for c in checked if primary is None or c["model"] != primary["model"]),
-                    checked[0],
-                )
-                same_family = True
-                warning = (
-                    "only one frontier model family is connected (" + primary_family
-                    + "); the second auditor falls back to " + chosen["model"]
-                    + " in the same family"
-                )
-        plan = {
-            "id": "plan-" + uuid.uuid4().hex[:12], "audit_id": audit_id,
-            "model": chosen["model"], "family": chosen["family"],
-            "same_family": same_family, "warning": warning, "created_at": _now(),
-        }
-        with self.db:
-            self.db.execute(
-                "INSERT INTO second_auditor_plans(id,audit_id,model,family,same_family,"
-                "warning,created_at) VALUES(?,?,?,?,?,?,?)",
-                (plan["id"], audit_id, plan["model"], plan["family"],
-                 int(same_family), warning, plan["created_at"]),
-            )
-        return plan
-
     def second_auditor_plan(self, audit_id):
         """The latest recorded second auditor model choice and any fallback warning."""
         self._audit(audit_id)
@@ -1867,7 +1781,7 @@ class AuditStore:
         ).fetchone()
         if existing:
             return self.launch_view(existing["id"])
-        stage = {"prebuild": "pre", "postbuild": "post", "second": "second", "dispute": "dispute"}[role]
+        stage = {"prebuild": "pre", "postbuild": "post", "dispute": "dispute"}[role]
         timeout = AUDITOR_TIMEOUT_SECONDS[row["tier"]] if timeout_seconds is None else timeout_seconds
         now = _now()
         if kind != "launch":
@@ -1988,8 +1902,7 @@ class AuditStore:
         if refusal is not None:
             raise AuditError(refusal)
         last = self.verdicts(audit_id)[-1]
-        state, role = {"pre": ("building", "prebuild"), "post": ("postbuilding", "postbuild"),
-                       "second": ("second_review", "second")}[last["stage"]]
+        state, role = "building", "prebuild"  # only the pre-build stage asks when its auditor gave no verdict
         now = _now()
         with self.db:
             self.db.execute("UPDATE cards SET status='answered',outcome=?,answered_at=? WHERE audit_id=? AND status='open'",
@@ -2063,10 +1976,6 @@ class AuditStore:
             row["audit_id"], row["role"], chosen, AUDITOR_ABILITIES[row["role"]],
             model, family,
         )
-        if row["role"] == "second" and self._audit(row["audit_id"])["tier"] == "high":
-            self.plan_second_auditor(
-                row["audit_id"], [{"model": model.strip(), "family": (family or model).strip()}]
-            )
         now = _now()
         status = "launched" if row["kind"] == "launch" else "done"
         audit = self._audit(row["audit_id"])
@@ -2133,13 +2042,12 @@ class AuditStore:
         for row in rows:
             latest = self.db.execute(
                 "SELECT stage,findings FROM verdicts WHERE audit_id=? AND verdict='ask' "
-                "AND stage IN ('pre','post','second') ORDER BY created_at DESC LIMIT 1",
+                "AND stage='pre' ORDER BY created_at DESC LIMIT 1",
                 (row["id"],),
             ).fetchone()
             if latest is None:
                 continue
-            stage = "post" if latest["stage"] in ("post", "second") else "pre"
-            for criterion in self._open_ask_cards(row["id"], stage, json.loads(latest["findings"])):
+            for criterion in self._open_ask_cards(row["id"], "pre", json.loads(latest["findings"])):
                 recovered.append({"audit_id": row["id"], "criterion": criterion})
         return recovered
 
@@ -2270,16 +2178,18 @@ class AuditStore:
 
     def record_verdict(self, audit_id, stage, auditor, verdict, findings, *, timed_out=False, correction=False,
                        launch_id=None):
-        """Apply a pre-build, post-build or second-auditor verdict mapped to frozen criteria. With correction, the
+        """Apply a pre-build verdict, or a late audit's post-build one, mapped to frozen criteria. With correction, the
         auditor that passed the pre-build stage may take its pass back until the release is live."""
-        if stage not in ("pre", "post", "second"):
-            raise AuditError("stage must be pre, post or second")
+        if stage not in ("pre", "post"):
+            raise AuditError("stage must be pre, or post for a late audit")
         if verdict not in VERDICTS:
             raise AuditError("verdict must be pass, revise, ask or stop")
         if not isinstance(auditor, str) or not auditor.strip():
             raise AuditError("a verdict needs an auditor")
         row = self._audit(audit_id)
         late = stage == "post" and row["late_audit"] in ("waiting", "running")
+        if stage == "post" and not late:
+            raise AuditError("post-build verdict is only for a late audit")
         if late and verdict in ("ask", "stop"):
             raise AuditError(LATE_REFUSAL)
         criteria = self._version(audit_id)
@@ -2289,12 +2199,6 @@ class AuditStore:
         if stage == "pre" and not withdraws and row["state"] not in (
                 "intent_frozen", "building", "revising", "awaiting_user", "prebuild_hold"):
             raise AuditError("pre-build verdict is not valid in state " + row["state"])
-        if stage == "post" and row["state"] not in ("deployed", "postbuilding", "revising", "awaiting_user"):
-            raise AuditError("post-build verdict is not valid in state " + row["state"])
-        if stage == "second" and row["state"] not in ("second_review", "awaiting_user"):
-            raise AuditError(
-                "second auditor verdict is valid only after the post-build auditor passes on the high tier"
-            )
         if timed_out:
             verdict = "ask" if row["tier"] == "high" else "pass"
         else:
@@ -2306,12 +2210,7 @@ class AuditStore:
                 raise AuditError("post-build verdict is not valid in state " + state)
             state = "complete"  # nothing waits for a late audit: no card, send-back or fix round
         elif verdict == "pass":
-            if stage == "pre":
-                state = "prebuild_passed"
-            elif stage == "post" and row["tier"] == "high":
-                state = "second_review"
-            else:
-                state = "complete"
+            state = "prebuild_passed"
         elif verdict == "stop":
             state = "stopped"
         elif verdict == "ask":
@@ -2389,7 +2288,7 @@ class AuditStore:
                 "postbuild_verdict END WHERE id=?",
                 (state, _canonical(round_counts), now, stage, verdict, stage, verdict, audit_id),
             )
-        card_stage = "post" if stage == "second" else stage
+        card_stage = stage
         for cid in opened_cards:
             self.open_card(audit_id, cid, card_stage,
                            "The builder tried to fix this " + str(MAX_FIX_ROUNDS) + " times and the auditor "
@@ -2401,21 +2300,15 @@ class AuditStore:
 
     # Pass over an audit stage with no auditor assigned: no verdict row, so nothing is delivered or shown.
     def skip_stage(self, audit_id, stage):
-        """Skip a pre, post or second stage with no auditor: advance the state without storing a verdict."""
+        """Skip the pre-build stage with no auditor: advance the state without storing a verdict."""
         row = self._audit(audit_id)
-        allowed = {"pre": ("intent_frozen", "building", "revising"),
-                   "post": ("deployed", "postbuilding"), "second": ("second_review",)}
+        allowed = {"pre": ("intent_frozen", "building", "revising")}
         if stage not in allowed:
-            raise AuditError("stage must be pre, post or second")
+            raise AuditError("stage must be pre")
         asking = stage == "pre" and row["state"] == "awaiting_user" and self._latest_stage(audit_id) in PRE_STAGES
         if row["state"] not in allowed[stage] and not asking:
             raise AuditError(stage + " stage cannot be skipped in state " + row["state"])
-        if stage == "pre":
-            state = "prebuild_passed"
-        elif stage == "post" and row["tier"] == "high":
-            state = "second_review"
-        else:
-            state = "complete"
+        state = "prebuild_passed"
         now = _now()
         with self.db:
             self.db.execute(
@@ -2427,7 +2320,7 @@ class AuditStore:
             self.db.execute(
                 "UPDATE auditor_launches SET status='finished' WHERE audit_id=? AND role=? "
                 "AND status IN ('pending','launched')",
-                (audit_id, {"pre": "prebuild", "post": "postbuild", "second": "second"}[stage]),
+                (audit_id, "prebuild"),
             )
             if stage == "pre":
                 self.db.execute("UPDATE auditor_launches SET status='superseded',finished_at=? WHERE audit_id=? AND "
@@ -2459,7 +2352,7 @@ class AuditStore:
         )
         if high:
             # Held for the user: give them a card to answer.
-            self.open_card(audit_id, criteria[0]["id"], "pre" if stage == "pre" else "post",
+            self.open_card(audit_id, criteria[0]["id"], "pre",
                            ("The auditor could not run (" + _clip(reason, 60) + ")" if reason else "The auditor did not reply in time")
                            + ", so nobody has checked this change against "
                            "your request. Continue without that check, or stop this change?",
@@ -2603,7 +2496,7 @@ class AuditStore:
         ).fetchone()
         if others is not None:
             return
-        state = "prebuild_passed" if row["stage"] == "pre" else "complete"
+        state = "prebuild_passed"  # every stage card left is a pre-build one (_close_retired closed the rest)
         with self.db:
             self.db.execute(
                 "UPDATE audits SET state=?,updated_at=? WHERE id=?", (state, now, audit_id)
@@ -2973,31 +2866,6 @@ class AuditStore:
             )
         return self.feedback_item(row["feedback_id"])
 
-    def pending_verdicts(self):
-        """Post-build and second-auditor verdicts not yet delivered to the builder chat, oldest
-        first, each with a short summary of its unmet or unclear findings."""
-        rows = self.db.execute(
-            "SELECT v.id, v.audit_id, v.stage, v.verdict, v.findings, a.session_id, a.state "
-            "FROM verdicts v JOIN audits a ON a.id=v.audit_id "
-            "LEFT JOIN verdict_deliveries d ON d.verdict_id=v.id "
-            "WHERE v.stage IN ('post','second') AND d.verdict_id IS NULL AND a.late_audit IS NULL "
-            "AND a.session_id IS NOT NULL AND a.session_id<>'' ORDER BY v.created_at,v.id"
-        ).fetchall()
-        pending = []
-        for row in rows:
-            notes = []
-            for item in json.loads(row["findings"] or "[]"):
-                if item.get("verdict") != "met":
-                    change = item.get("required_change") or item.get("evidence") or ""
-                    notes.append(str(item.get("criterion")) + " " + str(item.get("verdict"))
-                                 + (": " + change if change else ""))
-            pending.append({
-                "id": row["id"], "audit_id": row["audit_id"], "stage": row["stage"],
-                "verdict": row["verdict"], "state": row["state"], "session_id": row["session_id"],
-                "summary": "; ".join(notes)[:1200],
-            })
-        return pending
-
     def verdict_delivered(self, verdict_id):
         """Mark one verdict, or the user's answer about a finding (a card-... id), delivered to the builder; repeats
         are no-ops."""
@@ -3009,7 +2877,7 @@ class AuditStore:
             self.record_operator_notice("card-note:" + verdict_id)
             return {"id": verdict_id, "delivered": True}
         row = self._row("verdicts", "id", verdict_id)
-        if row is None or row["stage"] not in ("pre", "post", "second", "dispute"):
+        if row is None or row["stage"] not in ("pre", "dispute"):  # builder_notes only; post and second are retired
             raise AuditError("unknown post-build verdict")
         with self.db:
             self.db.execute(
@@ -3320,7 +3188,9 @@ class AuditStore:
             entry["median_seconds"] = median(seconds)
             entry["verdict_count"] = sum(entry["verdicts"].values())
             auditor_rows.append(entry)
-        auditor_rows.sort(key=lambda row: (AUDITOR_ROLES.index(row["role"]), row["model"]))
+        # Old rows may name the retired second role: a fixed order, never AUDITOR_ROLES.index.
+        order = ("prebuild", "dispute", "postbuild", "second")
+        auditor_rows.sort(key=lambda row: (order.index(row["role"]) if row["role"] in order else len(order), row["model"]))
         states = {}
         tiers = {}
         for audit in audits:
@@ -3575,12 +3445,6 @@ _AUDITOR_DETAILS = {
         "instructions": "",
         "tools": ["prebuild_audit_verdict"],
     },
-    "second": {
-        "name": "Second Auditor",
-        "description": "Second read-only auditor for high-tier builds that judges the running result black-box.",
-        "instructions": SECOND_AUDITOR_INSTRUCTIONS,
-        "tools": ["postbuild_audit_verdict"],
-    },
 }
 
 
@@ -3600,7 +3464,7 @@ def auditor_spec(role, model=None, family=None):
 
 
 # The audit stages, in pipeline order; each has one auditor role in the live setting.
-AUDIT_STAGES = ("prebuild", "postbuild", "second", "docs")
+AUDIT_STAGES = ("prebuild", "docs")  # postbuild and second are retired: ignored in the settings file
 
 
 def assignments(path):
@@ -3873,11 +3737,7 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     # The diff follows paths, criteria, evidence and tasks; bounded_diff already gave each file its share.
     before, lines = "\n".join(lines), []
     note = note.strip()[:2 * AUDIT_DIFF_BYTES] if isinstance(note, str) else ""
-    lines.extend(["", "Record your verdict with " + spec["tools"][0] + "." if role in ("prebuild", "postbuild") else
-                  "Write your verdict by calling the " + spec["tools"][0]
-                  + " tool with the criteria, verdict and findings. Call it in a step of its own, after the results of "
-                  "your reads have come back, and cite only what those results show. A first pass is answered with a "
-                  "request to check it; do that and send it again. If you find your pass was wrong, send the corrected verdict.", ""])
+    lines.extend(["", "Record your verdict with " + spec["tools"][0] + ".", ""])
     # The raw request comes last, each message capped, and keeps AUDIT_REQUEST_CHARS; past the message limit the diff is
     # cut first (the auditor reads each file with its task view), so criteria, paths and evidence always arrive whole.
     raw = ["## Raw user request (authoritative, each message capped at 1500 characters)"]

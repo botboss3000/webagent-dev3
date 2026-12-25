@@ -740,8 +740,16 @@ class SupervisorTests(unittest.TestCase):
 
     def test_the_revert_check_closes_its_folder_on_every_path(self):
         """Review desk 12-23: the folder handle stays open from the request read to the answer; no path may leak it."""
-        def open_files():
-            return len(os.listdir("/proc/self/fd"))
+        def open_files():  # only handles into this test's own folder: other threads of the run open files too
+            inside = []
+            for fd in os.listdir("/proc/self/fd"):
+                try:
+                    target = os.readlink("/proc/self/fd/" + fd)
+                except OSError:  # closed meanwhile
+                    continue
+                if target.startswith(self.temp.name):
+                    inside.append(target)
+            return sorted(inside)
         before = open_files()
         self.assertIsNone(self.auto_revert([]))                       # no coordination folder yet
         folder = self.revert_request("another")                       # a request for another release

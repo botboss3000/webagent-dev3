@@ -11376,10 +11376,6 @@ class Broker:
             view["next_step"] = failed_release_reopen(self.scheduler.store, task)
         elif job.get("phase") == "awaiting_ui_test_decision" and job.get("status") == "needs_decision" and job.get("ui_test_failure"):
             view["next_step"] = ui_decision_next(job)
-        elif job.get("status") == "completed" and job.get("audit_id"):
-            step = self._audit_evidence_next(job)
-            if step:
-                view["next_step"] = step
         if job.get("status") == "needs_decision" and isinstance(job.get("synchronization"), dict):
             # A paused drift report was taken earlier; decide recomputes it and refuses a
             # stale digest. Name when it was taken instead of presenting it as current.
@@ -17405,7 +17401,7 @@ class Broker:
         """Audit every builder's task, in-app or local operator, while a pre-build, post-build or second
         auditor is assigned; an operator's requests, questions and verdicts travel through buildctl audit."""
         config = self._audit_config() or {}
-        return any(config.get(role) for role in ("prebuild", "postbuild", "second"))
+        return bool(config.get("prebuild"))  # the post-build stage and second auditor are retired
 
     def _audit_operator_item(self, audit_id):
         """The local operator task an audit judges, or None for an in-app builder's audit."""
@@ -18285,9 +18281,7 @@ class Broker:
                 self._audit_note_operator(job["audit_id"], "passed:" + job["job_id"], "Released. Build audit: " + note)
             late = self._late_audit_wanted(job)
             self.audit.mark_deployed(job["audit_id"], job["job_id"], late=late)
-            if late is None:
-                self._audit_advance(job["audit_id"])
-            else:
+            if late is not None:
                 # The brief reads the draft and its diff, seconds of files: never under the broker lock (12-24, a diff
                 # read froze the broker for 22 s). Until it is written the late audit is not handed out.
                 self._audit_thread("late-audit-brief", self._late_audit_brief, dict(job))
@@ -18352,13 +18346,6 @@ class Broker:
             broker_log("late audit brief not written: " + type(error).__name__)
             message = ""
         return {"message": message}
-
-    def _audit_enqueue_register(self, audit_id, role, config=None):
-        config = config if config is not None else self._audit_config() or {}
-        agent = config.get(role)
-        if not agent:
-            return None
-        return self.audit.enqueue_launch(audit_id, role, agent, "", kind="register")
 
     def _audit_enqueue_launch(self, audit_id, role, changed_paths=()):
         config = self._audit_config() or {}
@@ -18481,42 +18468,6 @@ class Broker:
                           current.get(name, (0, b""))[1].decode("utf-8", "replace")))
         return files
 
-    def _audit_advance(self, audit_id):
-        """Move a deployed audit toward its post-build and second-auditor launches."""
-        try:
-            snap = self.audit.snapshot(audit_id)
-        except Exception:
-            return
-        if snap.get("late_audit"):
-            return  # a late audit runs by itself (_late_audit_handout); no stage to skip
-        state, tier = snap["state"], snap["tier"]
-        config = self._audit_config() or {}
-        stages = self._audit_stages()
-        roles = {row["role"] for row in snap.get("auditors") or []}
-        evidence = {row["criterion"] for row in snap.get("evidence") or []}
-        criteria = [row["id"] for row in snap.get("criteria") or []]
-        for stage, role, at in (("post", "postbuild", ("deployed", "postbuilding")), ("second", "second", ("second_review",))):
-            if state in at and not stages[role]:
-                state = self.audit.skip_stage(audit_id, stage)["state"]
-        if state == "deployed":
-            if "postbuild" not in roles:
-                self._audit_enqueue_register(audit_id, "postbuild", config)
-            if tier == "high" and "second" not in roles:
-                self._audit_enqueue_register(audit_id, "second", config)
-            ready = bool(criteria) and all(cid in evidence for cid in criteria)
-            ready = ready and "postbuild" in roles and (tier != "high" or "second" in roles)
-            if ready:
-                try:
-                    self.audit.start_postbuild(audit_id)
-                except audit_sibling().AuditError:
-                    return
-                snap = self.audit.snapshot(audit_id)
-                state = snap["state"]
-        if state == "postbuilding":
-            self._audit_enqueue_launch(audit_id, "postbuild")
-        elif state == "second_review":
-            self._audit_enqueue_launch(audit_id, "second")
-
     def _docs_store(self):
         """The queue of docs reviewer launches, opened on first use beside the audit database."""
         if getattr(self, "_docs", None) is None:
@@ -18609,31 +18560,6 @@ class Broker:
                 self.audit.skip_stage(audit_id, "pre")
         else:
             self._audit_enqueue_launch(audit_id, "prebuild", changed_paths)
-
-    def _audit_evidence_next(self, job):
-        """After an audited release deploys, name each frozen criterion still missing evidence:
-        the post-build auditor starts only once every criterion has the builder's evidence."""
-        try:
-            snap = self.audit.snapshot(job["audit_id"])
-        except Exception:
-            return None
-        if snap["state"] != "deployed" or not self._audit_stages()["postbuild"]:
-            return None
-        done = {row["criterion"] for row in snap.get("evidence") or []}
-        missing = [c for c in snap.get("criteria") or [] if c["id"] not in done]
-        if not missing:
-            return None
-        task = next((i.get("task_id") for i in getattr(self, "work", {}).values()
-                     if i.get("job_id") == job["job_id"]), None) or job.get("task_id") or ""
-        listed = "; ".join(c["id"] + ": " + c["text"][:160] for c in missing[:12])
-        if job.get("user_id") in scheduler_module.LOCAL_OPERATORS:
-            return ("The post-build auditor starts once each criterion has your evidence. Check the deployed result, "
-                    "then run: buildctl.py audit " + task + " --evidence <id> \"<what you checked and saw>\". "
-                    "Missing: " + listed)
-        return ("The build audit's post-build auditor starts once you record verification evidence for each "
-                "frozen criterion. Check the deployed result, then for each one call build_work action=evidence "
-                "broker_id " + task + " criterion <id> evidence <what you checked and saw> checks <checks run>. "
-                "Missing: " + listed)
 
     def _audit_deploy_allowed(self, job, park=False):
         """Check the pre-build gate before a release changes anything live."""
@@ -18810,12 +18736,9 @@ class Broker:
         if not audit_id:
             return {**base, "audit": None}
         snap = self.audit.snapshot(audit_id)
-        have = {row["criterion"] for row in snap["evidence"]}
         return {**base, "audit": audit_id, "state": snap["state"], "tier": snap["tier"], "criteria": snap["criteria"],
                 "verdicts": self.audit.verdicts(audit_id), "cards": self.audit.cards(audit_id, "open"),
                 "launches": snap["launch_sessions"],
-                "missing_evidence": [c["id"] for c in snap["criteria"] if c["id"] not in have]
-                if self._audit_stages()["postbuild"] else [],
                 "findings": [{"number": f["number"], "status": f["status"], "criterion": f["criterion"],
                               "harm": f["harm"], "text": f["text"] + " Required change: " + f["change"]}
                              for f in (self.audit.send_back(audit_id) or {"findings": []})["findings"]],
@@ -18859,8 +18782,7 @@ class Broker:
             raise ValueError("this task has no audit")
         snap = self.audit.snapshot(item["audit_id"])
         stage = (self.audit.verdicts(snap["id"]) or [{}])[-1].get("stage")
-        if stage and not self._audit_stages()[{"pre": "prebuild", "dispute": "prebuild", "post": "postbuild",
-                                               "second": "second"}[stage]]:
+        if stage and not self._audit_stages()["prebuild"]:  # only pre-build (and its disputes) run again
             raise ValueError("no auditor is assigned to that stage, so it cannot run again")
         self._audit_enqueue_launch(snap["id"], self.audit.reopen_unanswered(snap["id"]))
 
@@ -18950,7 +18872,7 @@ class Broker:
                 self._late_audit_sync()
                 cards = self.audit.open_cards()
                 feedback = self.audit.pending_feedback()
-                verdicts = self.audit.pending_verdicts()
+                verdicts = []  # post-build verdicts are retired; kept in the answer for an older app
                 listening = self.audit.open_audit_chats()
                 closed = self.audit.closed_cards()
             except OSError:
@@ -18969,19 +18891,9 @@ class Broker:
                     + " / ".join(card["choices"]) + ". Ask the user, then run: buildctl.py audit " + task
                     + " --answer " + card["id"] + " --choice \"<their choice>\""))
                 cards.remove(card)
-            for verdict in [v for v in verdicts if owners.get(v["audit_id"]) in scheduler_module.LOCAL_OPERATORS]:
-                if verdict["verdict"] in ("pass", "skipped") or self._audit_note_operator(
-                        verdict["audit_id"], "verdict:" + verdict["id"], (
-                            "The build auditor's " + verdict["stage"] + "-build verdict on this release is "
-                            + verdict["verdict"] + ": " + verdict["summary"])):
-                    self.audit.verdict_delivered(verdict["id"])
-                verdicts.remove(verdict)
             listening = [row for row in listening if owners.get(row["audit_id"]) not in scheduler_module.LOCAL_OPERATORS]
             for card in cards:
                 card["user_id"] = owners.get(card["audit_id"])
-            # Post-build verdicts land after the builder's job finished, so the watcher posts them.
-            for verdict in verdicts:
-                verdict["user_id"] = owners.get(verdict["audit_id"])
             # Open audits whose builder chat the watcher reads for later user messages.
             open_audits = [{**row, "user_id": owners[row["audit_id"]]} for row in listening
                            if owners.get(row["audit_id"])]
@@ -19093,7 +19005,6 @@ class Broker:
             answered = self.audit.answer_card(card_id, args.get("answer"), trusted.get("user_id"))
             if answered.get("rejudge"):
                 self._audit_enqueue_launch(card["audit_id"], answered["rejudge"])
-            self._audit_advance(card["audit_id"])
             self._audit_wake_queue()
             reply = {"card": answered, "audit": self.audit.snapshot(card["audit_id"])}
             if card["batch"] == "finding":
@@ -19112,7 +19023,6 @@ class Broker:
                 args.get("launch_id"), args.get("session_id"), args.get("model"),
                 args.get("family"), args.get("agent_id"),
             )
-            self._audit_advance(launch["audit_id"])
             return {"launch": launch, "audit": self.audit.snapshot(launch["audit_id"])}
         if action == "launch_failed":
             if set(args) - {"action", "launch_id", "reason"}:
@@ -19226,8 +19136,7 @@ class Broker:
                              and ((job.get("audit_gate") or {}).get("deploy") or job.get("phase") == "batched_waiting")
                              for job in self.jobs.values())
             if going_live and launch["stage"] == "pre" and args.get("verdict") != "pass":
-                raise ValueError("Not recorded: this release is already going live on your earlier pass. "
-                                 "The post-build auditor judges it next; stop here.")
+                raise ValueError("Not recorded: this release is already going live on your earlier pass; stop here.")
             result = self.audit.record_verdict(
                 launch["audit_id"], launch["stage"], launch["agent_id"], args.get("verdict"), args.get("findings"),
                 correction=not going_live and newest, launch_id=launch["id"],
@@ -19256,7 +19165,6 @@ class Broker:
                 )
             except Exception as error:
                 broker_log("audit shadow control failed: " + type(error).__name__)
-            self._audit_advance(launch["audit_id"])
             self._audit_wake_queue()
             return {"result": result, "audit": self.audit.snapshot(launch["audit_id"])}
         raise ValueError("unsupported build audit action")
@@ -20577,7 +20485,6 @@ class Broker:
                     if not audit_id:
                         raise ValueError("this task has no build audit")
                     result = self.audit.submit_evidence(audit_id, args.get("criterion"), args.get("evidence"), args.get("checks"))
-                    self._audit_advance(audit_id)
                     return {"task_id": task_id, "evidence": result, "audit": self.audit.snapshot(audit_id)}
                 task_id = args.get("task_id")
                 if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):

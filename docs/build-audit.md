@@ -15,11 +15,11 @@ Every verdict names a criterion in a frozen, versioned intent record.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Broker audit state machine, audit-card records, deterministic starting tier | Current |
-| 2 | Post-build auditor agent and `postbuild_audit` ability; the `postbuild` role now runs only late audits, on the Build Auditor (see "Late audit") | Current |
+| 2 | `postbuild_audit` ability: retired, the broker no longer uses it; removed with audit-cleanup-app | Retired |
 | 3 | Intent record snapshot, freeze and amendment versions | Current |
 | 4 | Pre-build auditor, optimistic build and pre-deploy stop gate | Current |
 | 5 | Tier decision log, grouped Issue feedback and accuracy tracking | Current |
-| 6 | Second auditor for the high tier, with same-family fallback warning | Current |
+| 6 | Second auditor for the high tier | Removed (R7); old rows stay readable |
 | 7 | Shadow deterministic controls | Current |
 | 8 | Broker wiring: auditor assignments, live hooks, audit cards, feedback, verdict delivery, tests review and performance tracker | Current |
 
@@ -151,11 +151,11 @@ Tests: `tests/test_build_audit_wiring.py` (`OperatorAuditTests`).
 - **Pre-build auditor**: a separate agent with the `prebuild_audit` ability on a frontier
   model. It validates the frozen intent against the user's raw request; the raw request
   wins.
-- **Post-build auditor**: a separate agent with the `postbuild_audit` ability on a
-  frontier model, ideally a different model from the pre-build auditor. It judges each
-  criterion and runs its own checks when the builder's evidence is weak.
-- **Second auditor** (high tier only): a different model family; if only one frontier
-  family is connected it falls back to the other frontier model and records a warning.
+- **Late audit** (role `postbuild`): the Build Auditor in its `postbuild` mode, only for a release no pre-build
+  verdict judged (see "Late audit"). The evidence-driven post-build stage and the second auditor were removed in
+  R7: a release with a pre-build verdict completes when it deploys (`postbuild_verdict` `skipped`). At startup
+  `AuditStore._close_retired` closes audits left in `deployed`, `postbuilding` or `second_review`, or waiting on an
+  old `post`/`second` verdict, as `supersede` does ("closed: the post-build stage was removed"); verdict rows stay.
 - **Broker**: owns state, timing, gates, card delivery, feedback and shadow agreement.
   The broker orchestrates and never calls a model itself.
 
@@ -235,8 +235,7 @@ the builder's own diff unchanged; for a release that was not parked it does not 
 and a same-lines conflict fails the job. A resumed parked release whose rebase changes its
 inputs goes back to the pre-build auditor (see "Parked releases").
 
-For the post-build and second auditors each criterion gets at most three fix rounds; after a
-fourth `not met` the broker opens one audit card for that criterion. The pre-build stage asks
+The pre-build stage asks
 the user at the third send-back instead (see "Revise verdicts, repeat audits and ask cards"). A builder may
 dispute numbered findings of a pre-build send-back once (see "Disputes").
 
@@ -272,10 +271,8 @@ builder-facing snapshot omits auditor text.
 
 ## Verification and feedback
 
-The builder runs each task's verification steps and attaches evidence. The post-build
-auditor judges each criterion and runs its own checks through a tester app or staging
-when evidence is weak. On high tier the second auditor checks the running result
-black-box.
+The builder runs each task's verification steps. Evidence (`build_work evidence`, `buildctl audit --evidence`)
+is still accepted for a sent-back release; nothing after release waits for it any more (R7).
 
 Every finding gets a root cause: unclear intent, missing guidance, missing or weak tool,
 model limitation, or auditor false positive. The broker files one grouped Issue per
@@ -325,8 +322,7 @@ package has no application or broker access and is granted no write tools.
   auditor role to one agent and model; the ability must match the role.
 - `submit_evidence(audit_id, criterion, evidence, checks)` stores the builder's
   verification evidence for a frozen criterion once build work has started.
-- `start_postbuild(audit_id)` moves a `deployed` audit to `postbuilding` only when a
-  post-build auditor is registered and every frozen criterion has builder evidence.
+- `start_postbuild` was removed in R7.
 - `snapshot()` includes the registered auditors and builder evidence.
 
 Tests: `tests/test_build_audit.py` (`PostBuildTests`,
@@ -425,6 +421,9 @@ Tests: `tests/test_build_audit.py` (`FeedbackTests`, `TierLogTests`).
 
 ## Phase 6 implementation
 
+**Removed (R7, 12-24).** Kept as history: `plan_second_auditor`, `SECOND_AUDITOR_INSTRUCTIONS` and the `second` role are gone;
+`snapshot` keeps `second_verdict` and `second_auditor_plan`, and `metrics` still counts old `second` rows.
+
 The high tier adds a second auditor role that reuses the separate
 `postbuild_audit` ability and its `postbuild_audit_verdict` tool. The role
 registers only as `second` with the `postbuild_audit` ability;
@@ -522,9 +521,9 @@ light themes).
 
 ### 8.2 Broker hooks — Current
 
-The broker reads `config/system/build-audit.json` for the four role assignments
-(`audit.assignments`); when no pre-build, post-build or second auditor is assigned the
-pipeline is off and builds run unaudited. `build_work begin` creates the audit record for the task and
+The broker reads `config/system/build-audit.json` for the `prebuild` and `docs` assignments
+(`audit.assignments`, `AUDIT_STAGES`; since R7 a filled `postbuild` or `second` key is ignored and starts nothing);
+when no pre-build auditor is assigned the pipeline is off and builds run unaudited. `build_work begin` creates the audit record for the task and
 sets the deterministic starting tier from the task paths, recomputed as paths change
 until the intent is frozen. `build_work finish` snapshots the raw user messages and
 task list supplied by the server (never model-typed text) and freezes intent version 1
@@ -624,7 +623,10 @@ fails stays pending and is retried on the next poll.
 Tests: `tests/test_build_audit.py` (`FeedbackTests`), `tests/test_build_audit_wiring.py`
 (`pending` feedback and `feedback_filed`).
 
-### 8.4a Post-build verdict delivery — Current
+### 8.4a Post-build verdict delivery — Removed (R7)
+
+**Removed (R7, 12-24).** `pending_verdicts` is gone; `pending` answers `"verdicts": []` for an older app, and `verdict_delivered` now
+confirms only `builder_notes` (`pre`, `dispute` and `card-` ids; a `post` or `second` row is refused). History:
 
 Pre-build verdicts reach the builder through its build job; post-build and second-auditor
 verdicts land after that job finished. `pending` therefore also returns `verdicts`
@@ -769,11 +771,7 @@ Tests: `tests/test_build_audit.py` (`TrackerTests`, `DisputeTests`), `performanc
   Its verdict is produced by the real isolated `abilities/Administrator/prebuild_audit/runner.py`
   and recorded through `record_verdict`; the audit reaches `prebuild_passed` and
   `deploy_gate` returns `allow`.
-- After `mark_deployed`, the `postbuild` auditor is registered with
-  `postbuild_audit`, builder evidence is submitted for `typo-fixed`, and
-  `start_postbuild` admits the post-build stage. The real
-  `abilities/Administrator/postbuild_audit/runner.py` produces the passing verdict and the audit
-  completes.
+- `mark_deployed` completes the audit at once (R7: no post-build stage).
 - Shadow deterministic controls are then recorded for the change: all four controls
   stay untriggered and agree with the `pass` verdict.
 

@@ -1,4 +1,5 @@
 """End-to-end demo audit: a trivial docs change through the whole audit pipeline."""
+import time
 import importlib.util
 import json
 from pathlib import Path
@@ -90,38 +91,8 @@ class DemoAuditTests(unittest.TestCase):
         self.assertFalse(gate["cancel_job"])
         self.store.before_deploy(aid)
 
-        self.store.mark_deployed(aid, "demo-job-1")
-        postbuild = audit.auditor_spec("postbuild", "frontier-b", "family-b")
-        self.assertTrue(postbuild["read_only"])
-        self.store.register_auditor(
-            aid, "postbuild", "agent-postbuild", "prebuild_audit", "frontier-b", "family-b"
-        )
-        self.store.submit_evidence(
-            aid, "typo-fixed", "Checked the edited sentence in docs/build-audit.md.",
-            [{"check": "read the changed sentence", "result": "passes"}],
-        )
-        self.store.start_postbuild(aid)
-        self.assertEqual(self.store.snapshot(aid)["state"], "postbuilding")
-
-        post_response = self.run_runner("postbuild_audit", {
-            "protocol": 1, "invocation_id": "demo-post-1", "tool": "postbuild_audit_verdict",
-            "arguments": {
-                "criteria": criteria, "verdict": "pass",
-                "findings": [{
-                    "criterion": "typo-fixed", "verdict": "met",
-                    "evidence": "The deployed doc now reads 'the' and the sentence is correct.",
-                    "required_change": "", "user_input_needed": False,
-                    # Every finding carries the auditor's test review since 12-16 (e50c6fe9).
-                    "tests": {"coverage": "not needed", "missing_cases": []},
-                }],
-            },
-        })
-        self.assertEqual(post_response["status"], "success")
-        postbuild_result = self.store.record_verdict(
-            aid, "post", "postbuild-auditor", post_response["output"]["verdict"],
-            post_response["output"]["findings"],
-        )
-        self.assertEqual(postbuild_result["audit"]["state"], "complete")
+        # The post-build stage is retired: a release with a pre-build pass completes at once.
+        self.assertEqual(self.store.mark_deployed(aid, "demo-job-1")["state"], "complete")
 
         shadow = self.store.record_shadow(
             aid, {"paths": ["docs/build-audit.md"], "diff_text": "- teh\n+ the",
@@ -136,11 +107,39 @@ class DemoAuditTests(unittest.TestCase):
         self.assertEqual(view["state"], "complete")
         self.assertEqual(view["tier"], "low")
         self.assertEqual([item["id"] for item in view["criteria"]], ["typo-fixed"])
-        self.assertEqual(sorted(item["role"] for item in view["auditors"]),
-                         ["postbuild", "prebuild"])
-        self.assertEqual(len(view["evidence"]), 1)
+        self.assertEqual(sorted(item["role"] for item in view["auditors"]), ["prebuild"])
+        self.assertEqual(len(view["evidence"]), 0)
         self.assertEqual(len(view["shadow_controls"]), 4)
         self.assertEqual(view["held_criteria"], [])
+
+
+    def test_a_release_nobody_judged_gets_a_late_audit_from_the_build_auditor(self):
+        # R7: no post-build stage; the postbuild role runs only late audits, on the prebuild_audit runner.
+        aid = self.store.create_audit("demo-late", "demo-session", None, ["docs/build-audit.md"], "Fix the typo")["id"]
+        criteria = [{"id": "typo-fixed", "text": "Fix the typo in docs/build-audit.md"}]
+        self.store.snapshot_intent(aid, [{"role": "user", "text": "Fix the typo in docs/build-audit.md"}],
+                                   {"sections": [{"id": "typo-fixed", "title": "Fix the typo"}]})
+        self.store.freeze_intent(aid, criteria, "broker", "Fix the typo in docs/build-audit.md")
+        self.store.start_build(aid)
+        self.store.record_timeout(aid, "pre", "agent-prebuild")  # released without a pre-build verdict
+        self.store.before_deploy(aid)
+        moved = self.store.mark_deployed(aid, "demo-job-2", late={"agent_id": "agent-prebuild", "message": "brief"})
+        self.assertEqual((moved["state"], moved["late_audit"]), ("postbuilding", "waiting"))
+        self.store.late_due_now(time.time())
+        launch = [r for r in self.store.pending_launches() if r["audit_id"] == aid][0]
+        self.assertEqual((launch["role"], launch["mode"]), ("postbuild", "postbuild"))
+        self.store.acknowledge_launch(launch["id"], "demo-late-chat", "frontier-a", "family-a", "agent-prebuild")
+        response = self.run_runner("prebuild_audit", {
+            "protocol": 1, "invocation_id": "demo-late-1", "tool": "prebuild_audit_verdict",
+            "arguments": {"criteria": criteria, "verdict": "pass", "findings": [{
+                "criterion": "typo-fixed", "verdict": "met", "evidence": "The deployed sentence reads correctly.",
+                "required_change": "", "user_input_needed": False,
+                "tests": {"coverage": "not needed", "missing_cases": []}}]},
+        })
+        self.assertEqual(response["status"], "success")
+        result = self.store.record_verdict(aid, "post", "agent-prebuild", response["output"]["verdict"],
+                                           response["output"]["findings"], launch_id=launch["id"])
+        self.assertEqual((result["audit"]["state"], result["audit"]["late_audit"]), ("complete", "passed"))
 
 
 if __name__ == "__main__":
@@ -177,6 +176,6 @@ class DisputeJourneyTests(unittest.TestCase):
                 self.assertFalse(store.bind_inputs(aid, "chg1:draft"))  # finish again, unchanged
                 self.assertTrue(store.deploy_gate(aid)["deploy"])
                 store.mark_deployed(aid, "job-1")
-                self.assertEqual(store.snapshot(aid)["state"], "deployed")
+                self.assertEqual(store.snapshot(aid)["state"], "complete")
             finally:
                 store.close()

@@ -20,8 +20,8 @@ def module(name, relative):
 audit = module("build_audit_switches", "build-service/audit.py")
 host = module("build_host_switches", "build-service/host.py")
 
-ON = {"prebuild": True, "postbuild": True, "second": True, "docs": True}
-OFF = {"prebuild": False, "postbuild": False, "second": False, "docs": False}
+ON = {"prebuild": True, "docs": True}
+OFF = {"prebuild": False, "docs": False}
 
 
 def never(*_args, **_kwargs):
@@ -36,7 +36,8 @@ class StageReadTests(unittest.TestCase):
             path.write_text("not json")
             self.assertEqual(audit.stage_switches(path), OFF)
             path.write_text(json.dumps({"prebuild": "", "postbuild": "agent-post", "second": "", "docs": "agent-docs"}))
-            self.assertEqual(audit.stage_switches(path), {"prebuild": False, "postbuild": True, "second": False, "docs": True})
+            # postbuild and second are retired: filled or not, they start nothing.
+            self.assertEqual(audit.stage_switches(path), {"prebuild": False, "docs": True})
             # A change to the file applies to the next read, with no restart.
             path.write_text(json.dumps({"prebuild": "a", "postbuild": "b", "second": "c", "docs": "d"}))
             self.assertEqual(audit.stage_switches(path), ON)
@@ -50,7 +51,9 @@ class StageReadTests(unittest.TestCase):
             item = {"user_id": "t480"}
             fake = types.SimpleNamespace(_audit_config=lambda: config)
             self.assertFalse(host.Broker._audit_applies(fake, item))
-            fake = types.SimpleNamespace(_audit_config=lambda: dict(config, postbuild="agent-post"))
+            fake = types.SimpleNamespace(_audit_config=lambda: dict(config, postbuild="agent-post", second="agent-2"))
+            self.assertFalse(host.Broker._audit_applies(fake, item))
+            fake = types.SimpleNamespace(_audit_config=lambda: dict(config, prebuild="agent-pre"))
             self.assertTrue(host.Broker._audit_applies(fake, item))
 
     def test_the_live_config_has_no_separate_switches(self):
@@ -112,30 +115,13 @@ class SkipTests(unittest.TestCase):
         self.assertNotIn("audit_skipped", job)
         self.assertEqual(self.verdicts(aid), [])
 
-    def test_post_and_second_with_no_auditor_complete_a_high_tier_audit_silently(self):
-        aid = self.building(["config/access/policy.json"])
-        self.store.record_verdict(aid, "pre", "agent-pre", "pass", [{"criterion": "fix", "verdict": "met",
-                                  "evidence": "ok", "required_change": "", "user_input_needed": False}])
-        self.store.mark_deployed(aid, "j1")
-        job = {"job_id": "j1", "audit_id": aid, "user_id": "builder", "created_at": 1}
-        host.Broker._audit_advance(self.broker(dict(ON, postbuild=False, second=False), job), aid)
-        self.assertEqual(self.store._audit(aid)["state"], "complete")
-        self.assertEqual([row[:2] for row in self.verdicts(aid)], [("pre", "pass")])
-        self.assertNotIn("audit_skipped", job)
-
-    def test_a_release_with_no_postbuild_auditor_is_not_asked_for_evidence(self):
-        aid = self.building()
-        self.store.record_verdict(aid, "pre", "agent-pre", "pass", [{"criterion": "fix", "verdict": "met",
-                                  "evidence": "ok", "required_change": "", "user_input_needed": False}])
-        self.store.mark_deployed(aid, "j1")
-        job = {"job_id": "j1", "audit_id": aid, "task_id": "task-1"}
-        self.assertIsNone(host.Broker._audit_evidence_next(self.broker(dict(ON, postbuild=False)), job))
-        self.assertIn("Missing: fix", host.Broker._audit_evidence_next(self.broker(ON), job))
-
     def test_a_skip_is_refused_outside_its_stage(self):
         aid = self.building()
-        with self.assertRaisesRegex(audit.AuditError, "post stage cannot be skipped in state building"):
+        with self.assertRaisesRegex(audit.AuditError, "stage must be pre"):
             self.store.skip_stage(aid, "post")
+        self.store.skip_stage(aid, "pre")
+        with self.assertRaisesRegex(audit.AuditError, "pre stage cannot be skipped in state prebuild_passed"):
+            self.store.skip_stage(aid, "pre")
 
     def test_docs_review_with_no_auditor_queues_nothing_and_leaves_no_mark(self):
         job = {"job_id": "j1", "changed_paths": ["build-service/audit.py"]}

@@ -2062,11 +2062,9 @@ ones while an auditor is assigned. They have no app chat, so `buildctl audit TAS
 - **After a send-back:** fix what the findings name, or contest one you can prove wrong: --dispute N "reason and proof" (repeatable, all in one call, once per send-back). The answer comes within 15 minutes. Contesting a finding that already stood asks the user.
 - **A question or a failing post-build verdict** is posted once on the task's blocker board. Ask the user, then
   send their answer: `--answer CARD --choice "..."` or `--text "..."`. Never answer for them.
-- **After release:** `--evidence CRITERION "what you checked and saw"` for each criterion (`all` for every
-  missing one) starts the post-build auditor. The completed job's `next_step` names what is missing.
 - **After a release that nobody judged, or that passed with follow-ups**, the board says so once. A late audit of a release nobody judged posts nothing on the board; a proven fault becomes an issue-tracker entry and a Steward problem.
 - `--wait` (run it in the background) exits 0 complete, 1 sent back or stopped, 2 undecided at the timeout,
-  3 a question for the user, 4 evidence is missing, 5 the audit no longer holds the release (finish again unchanged). A broker that is silent or restarting is asked again
+  3 a question for the user, 5 the audit no longer holds the release (finish again unchanged). A broker that is silent or restarting is asked again
   until the timeout and never gives 1. Without options the command prints state and findings.
 
 ### When the audit runs

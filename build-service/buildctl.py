@@ -757,7 +757,7 @@ def audit_exit(view):
     if state == "stopped" or (state == "revising" and not any(
             row.get("status") in ("pending", "launched") for row in view.get("launches") or [])):
         return 1
-    return 4 if state == "deployed" and view.get("missing_evidence") else None
+    return None
 
 
 def audit_command(args, request=call, pause=time.sleep, clock=time.time):
@@ -819,8 +819,7 @@ def _audit_record(args, request):
     def read():
         return request("v3_build_audit", {"action": "operator_view", "task_id": args.task_id})
     for criterion, text in args.evidence or []:
-        for name in read().get("missing_evidence") or [] if criterion == "all" else [criterion]:
-            request("v3_build_work", {"action": "evidence", "task_id": args.task_id, "criterion": name, "evidence": text})
+        request("v3_build_work", {"action": "evidence", "task_id": args.task_id, "criterion": criterion, "evidence": text})
     if getattr(args, "dispute", None):
         if not all(number.isdigit() for number, _text in args.dispute):
             raise RuntimeError("--dispute takes the finding's number, then the reason and proof")
@@ -1031,7 +1030,7 @@ def main():
     audit.add_argument("--decision", action="append", metavar="TEXT", help="before finish: one decision already made that would look "
                        "like a mistake without it (who decided, what, why, the accepted downside); repeat for more (replaces earlier ones)")
     audit.add_argument("--evidence", nargs=2, action="append", metavar=("CRITERION", "TEXT"),
-                       help="after release: what you checked and saw for one criterion; \"all\" records it for each missing one")
+                       help="after a send-back: what you checked and saw for one criterion, for the next pre-build audit")
     audit.add_argument("--dispute", nargs=2, action="append", metavar=("NUMBER", "TEXT"),
                        help="after a send-back: contest finding NUMBER with your reason and proof; repeat it to contest "
                        "several in one call")
@@ -1043,7 +1042,7 @@ def main():
     audit.add_argument("--install-gate", action="store_true", help="for the installer: start the audit of a broker "
                        "task's draft and print whether its install may go live")
     audit.add_argument("--wait", action="store_true", help="wait for the audit: exit 0 complete, 1 sent back or stopped, "
-                       "2 still undecided at the timeout, 3 a question for the user, 4 evidence is missing, 5 the audit "
+                       "2 still undecided at the timeout, 3 a question for the user, 5 the audit "
                        "no longer holds it: finish again unchanged")
     audit.add_argument("--timeout", type=int, default=3600, help="seconds --wait lasts")
     finish = commands.add_parser("finish")
