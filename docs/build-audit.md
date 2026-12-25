@@ -506,7 +506,13 @@ Auditor launches go through a launch queue in that database. Each launch names i
 seconds through `v3_build_audit`, opens a session with the assigned agent, sends the
 auditor message built by `audit.auditor_message` (role, raw request, frozen criteria,
 changed paths, any evidence and note) and acknowledges the launch with the session id,
-model id and model family. `build_work` has an `evidence` action so the builder
+model id and model family. Before that message the watcher puts the chat in the launch's
+`mode` (`enter_mode`); a launch without one keeps the agent's default mode. The modes and
+their texts are in `docs/build-audit-modes.md`. A launch that cannot start gets no message
+and is reported with the broker action `launch_failed`: at once when the agent lacks the
+mode, and after a minute when the agent keeps refusing the chat (`REFUSED_FOR`), because a
+busy database gives the same refusal for a moment. Every other error is tried again at the
+next poll. `build_work` has an `evidence` action so the builder
 submits verification evidence per frozen criterion after deployment. `deploy_gate`
 holds deployment until the pre-build verdict is `pass`, lets `revise` reuse the running
 compile and cancels the job on `stop`. After deployment the post-build auditor is
@@ -541,6 +547,11 @@ with the owner and reason into the administrator's store and logging "Build audi
 given up" once; later polls skip it silently. A failed lookup (database busy, store not ready)
 is never taken as gone and is retried on the next poll, and nothing is ever delivered to
 another account. The card stays open on the broker. Tests: `audit_watch.rs` `owner_tests`.
+
+The watcher also settles cards the broker closed by itself: each card in `closed_cards` of the
+`pending` page is marked answered in the builder's chat with the broker's note
+(`settle_closed_card`). An answer already given stays, and a missing list means none. Tests:
+`audit_watch.rs` `mode_tests`.
 
 The link opens `/app?session_id=<auditor chat>`. An auditor chat is created with its
 builder chat (`audit_builder_session_id`) and audit (`audit_id`) on its session record, so
@@ -743,7 +754,7 @@ Tests: `tests/test_build_audit_wiring.py` (`ReportOnlyTests`).
 - `build-service/host.py`: `_audit_begin`, `_audit_queue_wait`, `_audit_operator_view`, `_docs_release_launch`, `docs_daily_request`
 - `build-service/lifecycle.py`: `install_nightly_tests` (the daily docs timer)
 - `build-service/buildctl.py`: the `docs-daily` command; `audit_command`, `audit_exit`
-- `crates/modules/administration/host/api/audit_watch.rs`: `start_docs_launch`
+- `crates/modules/administration/host/api/audit_watch.rs`: `start_docs_launch`, `open_auditor_chat`, `enter_mode`, `settle_closed_card`
 - `abilities/Administrator/prebuild_audit/runner.py`: `respond`
 - `abilities/Administrator/postbuild_audit/runner.py`: `respond`
 - `abilities/Administrator/docs_audit/runner.py`: `respond`, `check`

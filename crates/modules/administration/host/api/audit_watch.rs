@@ -11,8 +11,9 @@ use crate::{App, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use webagent_accounts_host::AccountsStore;
 use webagent_administration::dashboard::DASHBOARD_SESSION;
 
@@ -36,11 +37,13 @@ impl std::error::Error for Unavailable {}
 /// Polls the broker for pending auditor launches every 5 seconds until the app stops.
 pub(crate) async fn watch(app: App) {
     let mut unavailable = 0_u32;
+    // When each launch's agent first refused its chat (`REFUSED_FOR`).
+    let mut refused = HashMap::new();
     loop {
         if app.stop.is_cancelled() {
             break;
         }
-        match tick(&app).await {
+        match tick(&app, &mut refused).await {
             Ok(()) => unavailable = 0,
             Err(error) if error.is::<Unavailable>() => {
                 unavailable = unavailable.saturating_add(1);
@@ -66,7 +69,7 @@ pub(crate) async fn watch(app: App) {
 }
 
 /// One poll: reads pending launches as an administrator and starts each one.
-async fn tick(app: &App) -> anyhow::Result<()> {
+async fn tick(app: &App, refused: &mut HashMap<String, Instant>) -> anyhow::Result<()> {
     let admin = crate::api::host_admin::watch_administrator(app).await?;
     let mut caller = app.clone();
     caller.store = app.store.for_user(&admin).await?;
@@ -82,8 +85,10 @@ async fn tick(app: &App) -> anyhow::Result<()> {
             anyhow::anyhow!(error.1)
         }
     })?;
-    for launch in page["launches"].as_array().cloned().unwrap_or_default() {
-        if let Err(error) = start_launch(&caller, &launch).await {
+    let launches = page["launches"].as_array().cloned().unwrap_or_default();
+    refused.retain(|id, _| launches.iter().any(|launch| launch["id"] == id.as_str()));
+    for launch in launches {
+        if let Err(error) = start_launch(&caller, &launch, refused).await {
             // The launch stays pending; the next poll retries it (session and message
             // creation are receipt-idempotent, so a retry never starts a second chat).
             tracing::warn!(%error, "Build audit launch deferred");
@@ -93,6 +98,13 @@ async fn tick(app: &App) -> anyhow::Result<()> {
         if let Err(error) = deliver_card(&caller, app, &card).await {
             // The card stays open on the broker; the next poll retries its delivery.
             tracing::warn!(%error, "Build audit card delivery deferred");
+        }
+    }
+    // Cards the broker closed by itself; the list comes with broker release R1b, so it may be missing.
+    for card in page["closed_cards"].as_array().cloned().unwrap_or_default() {
+        if let Err(error) = settle_closed_card(&caller, app, &card).await {
+            // The broker lists a closed card for an hour; the next poll settles it again.
+            tracing::warn!(%error, "Build audit closed card not settled");
         }
     }
     for item in page["feedback"].as_array().cloned().unwrap_or_default() {
@@ -198,6 +210,11 @@ async fn report_failed_auditor(app: &App, launch: &Value) -> anyhow::Result<()> 
         return Ok(());
     };
     file_failed_run(app, "build auditor", sid, &reason).await;
+    report_launch_failed(app, id, &reason).await
+}
+
+/// Tells the broker that a launch failed, so it settles that launch's audit with `reason`.
+async fn report_launch_failed(app: &App, id: &str, reason: &str) -> anyhow::Result<()> {
     webagent_administration_host::dashboard::audit(
         &Host(app),
         json!({"action": "launch_failed", "launch_id": id, "reason": reason}),
@@ -438,15 +455,21 @@ async fn limited_start(
     started.await
 }
 
-/// Puts a run's chat in Auto mode; a retry of a chat already in it changes nothing.
-async fn skip_approvals(app: &App, sid: &str) -> anyhow::Result<()> {
-    let mode = app.engine().session_mode(sid).await?;
-    if mode["execution_mode"] != "auto" {
-        let _ = crate::api::change_session_mode(app, sid, "auto", mode["revision"].as_u64(), None)
-            .await
-            .map_err(|error| anyhow::anyhow!(error.1))?;
+/// Puts a chat the server started in `mode`; a chat already in it is left alone, so a retry is safe.
+async fn enter_mode(app: &App, sid: &str, mode: &str) -> Result<(), crate::ApiError> {
+    let current = app.engine().session_mode(sid).await?;
+    if current["execution_mode"] != mode {
+        let _ = crate::api::change_session_mode(app, sid, mode, current["revision"].as_u64(), None)
+            .await?;
     }
     Ok(())
+}
+
+/// Puts a run's chat in Auto mode; a retry of a chat already in it changes nothing.
+async fn skip_approvals(app: &App, sid: &str) -> anyhow::Result<()> {
+    enter_mode(app, sid, "auto")
+        .await
+        .map_err(|error| anyhow::anyhow!(error.1))
 }
 
 /// Tells the broker which chat a Steward run has, and with `sent` that its first message is in.
@@ -667,6 +690,38 @@ async fn deliver_card(admin: &App, app: &App, card: &Value) -> anyhow::Result<()
         .put(&format!("base_component:{sid}:{id}"), &document)
         .await?;
     builder.store.base_component_changed(&sid, &id, 1).await?;
+    Ok(())
+}
+
+/// Marks a card the broker closed by itself as answered in its builder chat, with the broker's
+/// note; a card already answered there, or never delivered, is left alone.
+async fn settle_closed_card(admin: &App, app: &App, card: &Value) -> anyhow::Result<()> {
+    let id = card["id"].as_str().unwrap_or_default().to_owned();
+    let sid = card["session_id"].as_str().unwrap_or_default().to_owned();
+    let owner = card["user_id"].as_str().unwrap_or_default();
+    if !component_id(&id) || !session_id(&sid) || owner.is_empty() {
+        anyhow::bail!("Closed build audit card is missing its session or owner");
+    }
+    let Some(builder) = owner_app(admin, app, owner, &format!("card:{id}")).await? else {
+        return Ok(());
+    };
+    let Some(document) = builder.store.base_component(&sid, &id).await? else {
+        return Ok(());
+    };
+    // The broker lists a closed card for an hour and the watch polls every 5 seconds: read
+    // first, so a settled card never takes the database write lock again.
+    if document["artifact"]["lifecycle"]["user_state"].is_string() {
+        return Ok(());
+    }
+    let note = card["note"]
+        .as_str()
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+        .unwrap_or("The build broker closed this question; no answer is needed any more.");
+    builder
+        .store
+        .base_component_settle(&sid, &id, &json!({"text": note}), note)
+        .await?;
     Ok(())
 }
 
@@ -960,43 +1015,128 @@ pub(crate) async fn auditor_model(
         .ok_or_else(|| anyhow::anyhow!("Auditor agent has no usable text model"))
 }
 
-/// Starts one launch's auditor chat (kind `launch`), or resolves the agent's model for a
-/// registration, then acknowledges the launch with the broker.
-async fn start_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
-    let id = launch["id"].as_str().unwrap_or_default().to_owned();
-    let kind = launch["kind"].as_str().unwrap_or("launch");
+/// How long an agent must keep refusing a launch's chat before the broker hears of it: a busy
+/// database gives `create_session` the same answers for a moment.
+const REFUSED_FOR: Duration = Duration::from_secs(60);
+
+/// Why an auditor's chat did not start.
+#[derive(Debug)]
+enum NotStarted {
+    /// Tried again at the next poll.
+    Later(anyhow::Error),
+    /// The agent refuses the chat; reported once it did so for `REFUSED_FOR`.
+    Refused(String),
+    /// A setting somebody must fix; reported at once.
+    Fault(String),
+}
+
+/// The refusals a wrong agent setting gives. A 409 (chat limit, changed revision) is not one.
+fn setting_fault(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+    )
+}
+
+/// Whether a refusal first seen at `since` has lasted long enough to be reported.
+fn refusal_due(since: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(since) >= REFUSED_FOR
+}
+
+/// Opens one launch's auditor chat, puts it in the launch's mode, then sends the broker's
+/// message. Session, mode and message are each idempotent, so a retry repeats none of them.
+async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStarted> {
+    let id = launch["id"].as_str().unwrap_or_default();
     let role = launch["role"].as_str().unwrap_or("auditor");
     let audit_id = launch["audit_id"].as_str().unwrap_or_default();
+    let agent_id = launch["agent_id"].as_str().unwrap_or_default();
+    let unusable = |error: &str| format!("the auditor agent {agent_id} cannot be used: {error}");
+    let created = crate::api::chat_sessions::create_session(
+        State(app.clone()),
+        Json(json!({
+            "client_request_id": format!("audit-launch-{id}"),
+            "title": format!("Build audit {role} {audit_id}"),
+            "agent_id": agent_id,
+            "audit_builder_session_id": launch["builder_session_id"],
+            "audit_id": audit_id,
+        })),
+    )
+    .await
+    .map_err(|error| {
+        if setting_fault(error.0) {
+            NotStarted::Refused(unusable(&error.1))
+        } else {
+            NotStarted::Later(anyhow::anyhow!(error.1))
+        }
+    })?;
+    let sid = created.0["id"]
+        .as_str()
+        .ok_or_else(|| {
+            NotStarted::Later(anyhow::anyhow!("Auditor session creation returned no id"))
+        })?
+        .to_owned();
+    if let Some(mode) = launch["mode"].as_str() {
+        enter_mode(app, &sid, mode)
+            .await
+            .map_err(|error| match error.0 {
+                StatusCode::BAD_REQUEST => {
+                    NotStarted::Fault(format!("the auditor agent has no mode {mode}"))
+                }
+                StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
+                    NotStarted::Fault(unusable(&error.1))
+                }
+                _ => NotStarted::Later(anyhow::anyhow!(error.1)),
+            })?;
+    }
+    let _ = crate::api::message_admission::send_message(
+        app.clone(),
+        sid.clone(),
+        json!({
+            "text": launch["message"].as_str().unwrap_or_default(),
+            "client_message_id": format!("audit-message-{id}"),
+        }),
+    )
+    .await
+    .map_err(|error| NotStarted::Later(anyhow::anyhow!(error.1)))?;
+    Ok(sid)
+}
+
+/// Starts one launch's auditor chat (kind `launch`), or resolves the agent's model for a
+/// registration, then acknowledges the launch with the broker. A chat that cannot start is
+/// reported to the broker (`launch_failed`) instead; `refused` remembers since when each
+/// launch's agent refuses its chat.
+async fn start_launch(
+    app: &App,
+    launch: &Value,
+    refused: &mut HashMap<String, Instant>,
+) -> anyhow::Result<()> {
+    let id = launch["id"].as_str().unwrap_or_default().to_owned();
+    let kind = launch["kind"].as_str().unwrap_or("launch");
     let agent_id = launch["agent_id"].as_str().unwrap_or_default().to_owned();
     let mut session_id = Value::Null;
     if kind == "launch" {
-        let created = crate::api::chat_sessions::create_session(
-            State(app.clone()),
-            Json(json!({
-                "client_request_id": format!("audit-launch-{id}"),
-                "title": format!("Build audit {role} {audit_id}"),
-                "agent_id": agent_id,
-                "audit_builder_session_id": launch["builder_session_id"],
-                "audit_id": audit_id,
-            })),
-        )
-        .await
-        .map_err(|error| anyhow::anyhow!(error.1))?;
-        let sid = created.0["id"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("Auditor session creation returned no id"))?
-            .to_owned();
-        let _ = crate::api::message_admission::send_message(
-            app.clone(),
-            sid.clone(),
-            json!({
-                "text": launch["message"].as_str().unwrap_or_default(),
-                "client_message_id": format!("audit-message-{id}"),
-            }),
-        )
-        .await
-        .map_err(|error| anyhow::anyhow!(error.1))?;
-        session_id = json!(sid);
+        match open_auditor_chat(app, launch).await {
+            Ok(sid) => {
+                refused.remove(&id);
+                session_id = json!(sid);
+            }
+            Err(NotStarted::Later(error)) => {
+                refused.remove(&id);
+                return Err(error);
+            }
+            Err(NotStarted::Refused(reason)) => {
+                let since = *refused.entry(id.clone()).or_insert_with(Instant::now);
+                if !refusal_due(since, Instant::now()) {
+                    anyhow::bail!(reason);
+                }
+                tracing::error!(launch = %id, %reason, "Build auditor could not start");
+                return report_launch_failed(app, &id, &reason).await;
+            }
+            Err(NotStarted::Fault(reason)) => {
+                tracing::error!(launch = %id, %reason, "Build auditor could not start");
+                return report_launch_failed(app, &id, &reason).await;
+            }
+        }
     }
     let model_name = auditor_model(app, &agent_id, session_id.as_str()).await?;
     let family = model_family(&model_name);
@@ -1318,5 +1458,241 @@ mod docs_launch_tests {
             None
         );
         assert_eq!(launch_chat("Docs review", &json!({"message": "x"})), None);
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::{
+        card_spec, open_auditor_chat, refusal_due, setting_fault, settle_closed_card,
+        skip_approvals, NotStarted, REFUSED_FOR,
+    };
+    use crate::store::session::ChatSessionStoreExt;
+    use crate::{App, EngineAppExt};
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+    use std::time::{Duration, Instant};
+
+    fn launch(id: &str, mode: Value) -> Value {
+        let mut launch = json!({"id": id, "kind": "launch", "role": "prebuild",
+            "audit_id": "aud-0123456789abcdef", "agent_id": "shared_default",
+            "builder_session_id": null, "message": "Judge this"});
+        if !mode.is_null() || id.ends_with("null") {
+            launch["mode"] = mode;
+        }
+        launch
+    }
+
+    async fn mode_of(app: &App, sid: &str) -> (String, u64) {
+        let mode = app.engine().session_mode(sid).await.unwrap();
+        (
+            mode["execution_mode"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            mode["revision"].as_u64().unwrap_or_default(),
+        )
+    }
+
+    async fn user_messages(app: &App, sid: &str) -> Vec<String> {
+        let (rows, _) = app.store.chat_snapshot(sid).await.unwrap();
+        rows.iter()
+            .filter(|row| row["role"] == "user")
+            .map(|row| row["content"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_launch_enters_its_mode_before_its_first_message() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = open_auditor_chat(&app, &launch("launch-0123456789ab", json!("plan")))
+            .await
+            .unwrap();
+        assert_eq!(mode_of(&app, &sid).await, ("plan".to_owned(), 1));
+        assert_eq!(user_messages(&app, &sid).await, ["Judge this"]);
+    }
+
+    #[tokio::test]
+    async fn a_retried_launch_keeps_one_chat_one_message_and_one_mode_change() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let one = launch("launch-0123456789ab", json!("plan"));
+        let first = open_auditor_chat(&app, &one).await.unwrap();
+        let again = open_auditor_chat(&app, &one).await.unwrap();
+        assert_eq!(first, again);
+        assert_eq!(user_messages(&app, &first).await.len(), 1);
+        assert_eq!(mode_of(&app, &first).await.1, 1);
+    }
+
+    #[tokio::test]
+    async fn a_launch_without_a_mode_keeps_the_agents_default() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        for id in ["launch-mode-null", "launch-mode-missing"] {
+            let sid = open_auditor_chat(&app, &launch(id, Value::Null))
+                .await
+                .unwrap();
+            assert_eq!(mode_of(&app, &sid).await.1, 0, "{id}");
+            assert_eq!(user_messages(&app, &sid).await, ["Judge this"], "{id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_mode_is_a_fault_and_sends_nothing() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let one = launch("launch-0123456789ab", json!("prebuild"));
+        match open_auditor_chat(&app, &one).await {
+            Err(NotStarted::Fault(reason)) => {
+                assert_eq!(reason, "the auditor agent has no mode prebuild");
+            }
+            other => panic!("expected a fault, got {other:?}"),
+        }
+        // The receipt returns the chat the failed launch created.
+        let created = crate::api::chat_sessions::create_session(
+            crate::State(app.clone()),
+            axum::Json(json!({
+                "client_request_id": "audit-launch-launch-0123456789ab",
+                "title": "Build audit prebuild aud-0123456789abcdef",
+                "agent_id": "shared_default",
+                "audit_builder_session_id": null,
+                "audit_id": "aud-0123456789abcdef",
+            })),
+        )
+        .await
+        .unwrap();
+        let sid = created.0["id"].as_str().unwrap().to_owned();
+        assert!(user_messages(&app, &sid).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unusable_agent_is_refused_with_its_name() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let mut one = launch("launch-0123456789ab", json!("plan"));
+        one["agent_id"] = json!("agent-missing");
+        match open_auditor_chat(&app, &one).await {
+            Err(NotStarted::Refused(reason)) => assert!(
+                reason.starts_with("the auditor agent agent-missing cannot be used: "),
+                "{reason}"
+            ),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_setting_faults_are_reported() {
+        for status in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::FORBIDDEN,
+            StatusCode::NOT_FOUND,
+        ] {
+            assert!(setting_fault(status), "{status}");
+        }
+        for status in [
+            StatusCode::CONFLICT,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            assert!(!setting_fault(status), "{status}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_is_reported_only_after_a_minute() {
+        let since = Instant::now();
+        assert!(!refusal_due(since, since));
+        assert!(!refusal_due(since, since + Duration::from_secs(59)));
+        assert!(refusal_due(since, since + REFUSED_FOR));
+    }
+
+    #[tokio::test]
+    async fn a_steward_chat_still_enters_auto_once() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        skip_approvals(&app, &sid).await.unwrap();
+        skip_approvals(&app, &sid).await.unwrap();
+        assert_eq!(mode_of(&app, &sid).await, ("auto".to_owned(), 1));
+    }
+
+    /// Stores an open audit card in `sid` as `deliver_card` does.
+    async fn store_card(app: &App, sid: &str, id: &str) {
+        let card = json!({"id": id, "audit_id": "aud-0123456789abcdef", "session_id": sid,
+            "criterion": "c1", "stage": "pre", "question": "Proceed?",
+            "choices": ["Proceed anyway", "Stop this change"]});
+        let document = json!({
+            "schema_version": 1, "revision": 1, "kind": "component", "id": id,
+            "session_id": sid, "updated_by_run": "audit", "created_at": 0,
+            "after_seq": 0, "origin": {"run_id": null, "call_id": null},
+            "artifact": card_spec(&card, None),
+        });
+        app.store
+            .put(&format!("base_component:{sid}:{id}"), &document)
+            .await
+            .unwrap();
+    }
+
+    fn closed(sid: &str, id: &str) -> Value {
+        json!({"id": id, "audit_id": "aud-0123456789abcdef", "session_id": sid,
+            "user_id": "admin", "note": " No answer is needed any more: the task was abandoned. "})
+    }
+
+    #[tokio::test]
+    async fn a_closed_card_is_settled_once_and_an_answer_is_kept() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        store_card(&app, &sid, "card-closed").await;
+        let note = "No answer is needed any more: the task was abandoned.";
+        settle_closed_card(&app, &app, &closed(&sid, "card-closed"))
+            .await
+            .unwrap();
+        settle_closed_card(&app, &app, &closed(&sid, "card-closed"))
+            .await
+            .unwrap();
+        let settled = app
+            .store
+            .base_component(&sid, "card-closed")
+            .await
+            .unwrap()
+            .unwrap();
+        let lifecycle = &settled["artifact"]["lifecycle"];
+        assert_eq!(lifecycle["user_state"], "answered");
+        assert_eq!(lifecycle["answer"]["text"], note);
+        assert_eq!(settled["revision"], 2);
+        // A card the user already answered keeps that answer.
+        store_card(&app, &sid, "card-answered").await;
+        app.store
+            .base_component_settle(&sid, "card-answered", &json!({"text": "Mine"}), "mine")
+            .await
+            .unwrap();
+        let before = app
+            .store
+            .base_component(&sid, "card-answered")
+            .await
+            .unwrap()
+            .unwrap();
+        settle_closed_card(&app, &app, &closed(&sid, "card-answered"))
+            .await
+            .unwrap();
+        let after = app
+            .store
+            .base_component(&sid, "card-answered")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after, before);
+        assert_eq!(after["artifact"]["lifecycle"]["answer"]["text"], "Mine");
+    }
+
+    #[tokio::test]
+    async fn a_closed_card_that_never_reached_the_chat_is_ignored() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        settle_closed_card(&app, &app, &closed(&sid, "card-never"))
+            .await
+            .unwrap();
+        assert!(app
+            .store
+            .base_component(&sid, "card-never")
+            .await
+            .unwrap()
+            .is_none());
     }
 }
