@@ -125,6 +125,25 @@ class CancelledDraftTests(unittest.TestCase):
         for status in ("open","closed"):self.assertFalse(gone(10**7,{"a"*64:{"status":status,"job_id":jid}}))
         self.assertFalse(gone(10**7,{"a"*64:{"status":"open","job_id":"newer"}},ownership_id="a"*64))  # an earlier attempt
         for status in ("uncertain","interrupted","running"):self.assertFalse(gone(10**7,{},status=status))
+    def test_a_failed_attempt_goes_once_a_later_release_completed_its_task(self):
+        jid,last,key="0845a771-30b4-4e94-9149-ec723040144f","1845a771-30b4-4e94-9149-ec723040144f","a"*64;now=10**7
+        def gone(task="closed",age=691200,**latest):
+            with tempfile.TemporaryDirectory()as root:
+                root=Path(root);(root/jid).mkdir();os.utime(root/jid,(0,0))
+                jobs={jid:{"job_id":jid,"status":"failed","isolated":True,"finished_at":now-age,"ownership_id":key},
+                      last:{"job_id":last,"status":"completed","isolated":True,"finished_at":now-7200,"write_claim_release":{"commit":"d"*40},**latest}}
+                return root/jid in prune.plan(root,{key:{"task_id":"t","status":task,"job_id":last}},jobs,[],now)
+        self.assertTrue(gone());self.assertFalse(gone(age=691199))
+        self.assertFalse(gone(task="open"))
+        self.assertFalse(gone(write_claim_release=None))  # its closeout is still pending
+        for status in ("failed","cancelled","running","queued","uncertain","interrupted","needs_decision"):self.assertFalse(gone(status=status),status)
+    def test_the_pinned_job_never_goes(self):
+        jid="0845a771-30b4-4e94-9149-ec723040144f"
+        def gone(now,items):
+            with tempfile.TemporaryDirectory()as root:
+                root=Path(root);(root/jid).mkdir();os.utime(root/jid,(0,0))
+                return bool(prune.plan(root,items,{jid:{"job_id":jid,"status":"failed","finished_at":0}},[],now))
+        self.assertTrue(gone(10**7,{}))
         with unittest.mock.patch.object(prune,"PIN",jid):self.assertFalse(gone(10**7,{}))
     def test_the_time_comes_from_the_broker_config(self):
         with tempfile.TemporaryDirectory()as root:

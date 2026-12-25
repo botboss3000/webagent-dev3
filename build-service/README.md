@@ -2951,7 +2951,7 @@ A closed task whose release was cancelled can be reopened, so the artifact prune
 the job folder) for `scheduler.cancelled_draft_keep_seconds` (default 691200, 8 days from the cancel; 2 hours to 30
 days). That is a day longer than the stale-task archive (#398) waits, so the archive still finds the draft. When a draft
 is gone, `reopen` says so and leaves the task closed (#561). A failed release's job folder is kept for the same time and
-until its task is abandoned or forgotten; uncertain and interrupted releases are never removed by age. A completed release whose late audit waits or runs
+until its task is abandoned, forgotten, or completed by a later release whose closeout is settled; uncertain and interrupted releases are never removed by age. A completed release whose late audit waits or runs
 (`late_audit` on its job) keeps its draft too, at most 26 hours after it finished (`docs/build-audit.md` "Late audit").
 
 A release that promoted its source but whose closeout never finished (the job ended before

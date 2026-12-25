@@ -176,10 +176,13 @@ def plan(root, items, jobs, mounts, now, grace=604800, merge_folders=False, kept
         path=root/key
         if key==PIN or key in recent or key in held or j.get("status") not in DONE or now-j.get("finished_at",0)<AGE:continue
         if old(path) and not blocked(path):out.append(path)
-    # A failed release's folder, once its task has ended (abandoned, or since forgotten by the broker) and the keep time
-    # passed. Uncertain and interrupted releases stay: their outcome is still to be settled.
+    # A failed release's folder, once its task has ended (abandoned, completed by a later release whose closeout is
+    # settled, or since forgotten by the broker) and the keep time passed. Uncertain and interrupted releases stay: their outcome is still to be settled.
     # An earlier attempt of a task still in work stays too: a retry may inherit from it.
-    unended={k for key,t in items.items() if t.get("status")!="abandoned" for k in (key,t.get("job_id"))}
+    def ended(t):
+        last=t.get("job_id")
+        return t.get("status")=="abandoned" or t.get("status")=="closed" and last not in held and jobs.get(last,{}).get("status")=="completed"
+    unended={k for key,t in items.items() if not ended(t) for k in (key,t.get("job_id"))}
     for key,j in jobs.items():
         path=root/key
         if key==PIN or key in unended or j.get("ownership_id") in unended or j.get("status")!="failed" or now-j.get("finished_at",now)<draft_keep:continue
