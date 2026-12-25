@@ -150,6 +150,8 @@ export function restState({task = null, jobs = [], installs = [], installsFrom =
     return task ? inLane('recent', state) : state;
   };
   if (task && released && liveRelease(released) && closing.held) return live();
+  // Set aside on purpose (suspended): what its checks said counts again once someone continues it.
+  if (task?.suspended) return say('idle', 'paused', 'Paused', [task.last_activity_at ? 'Last worked on at ' + clock(task.last_activity_at) + '.' : '', 'Its draft is kept until someone continues or abandons it.', 'Nothing is queued.']);
   if (task?.state === 'orphaned') return say('danger', 'session gone', 'Its session is gone', ['The session that owns this task stopped answering.', 'Nothing is queued.']);
   const unseen = task && broker && installs === null ? 'The host helper has not answered yet, so a broker update would not show here.'
     : task && broker && heard ? 'The host helper last answered at ' + clock(heard) + ', so a newer broker update would not show here.'

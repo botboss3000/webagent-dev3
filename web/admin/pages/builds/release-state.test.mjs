@@ -154,3 +154,12 @@ test('test numbers of a check are never shown as its description', () => {
   assert.equal(provenance({passed: 30, failed: 0}).text, '');
   assert.equal(provenance('Fix cards [origin=codex; session=Night]').text, 'Fix cards');
 });
+
+test('a suspended task says Paused with its last real work, whatever its checks said', () => {
+  for (const jobs of [[check('ui_test')], [check('ui_test', 'failed')], []]) {
+    const [tone, word, text] = of({task: task({suspended: true, state: 'waiting'}), jobs});
+    assert.deepEqual([tone, word], ['idle', 'paused']);
+    assert.match(text, /^Last worked on at T-600\. Its draft is kept/);
+  }
+  assert.equal(of({task: task({suspended: false}), jobs: []})[1], 'draft');
+});
