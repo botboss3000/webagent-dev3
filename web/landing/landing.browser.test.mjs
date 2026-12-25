@@ -13,7 +13,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, 'http://127.0.0.1');
   try {
-    const file = path.resolve(WEB, '..', '.' + (pathname === '/' ? '/web/landing/landing.html' : pathname));
+    const file = path.resolve(WEB, '..', '.' + ({ '/': '/web/landing/landing.html', '/app': '/web/index.html' }[pathname] || pathname));
     if (!file.startsWith(WEB + path.sep)) throw Error('outside');
     const body = await readFile(file);
     response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
@@ -80,6 +80,40 @@ test('A demo stands square on with its chat open and with it minimized', { timeo
     const turn = await page.evaluate(() => [...document.querySelectorAll('.slide')].find((slide) => !slide.inert).style.transform);
     assert.match(turn, /^translate3d\(0px, 0px, 0px\) rotate\(0deg\)/, `${view} is not turned`);
   }
+  await page.close();
+});
+
+test('The app is fetched ahead in the background, without running it', { timeout: 40000 }, async () => {
+  const page = await browser.newPage(), asked = [], failed = [];
+  page.on('response', (response) => {
+    const { pathname } = new URL(response.url());
+    asked.push(pathname);
+    if (!response.ok()) failed.push(pathname);
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  assert.ok(!asked.includes('/app'), 'the landing page comes first');
+  // A visitor about to press the button does not wait for the pause.
+  await page.hover('.nav a[href="/app"]');
+  for (let count = -1; count !== asked.length || !asked.includes('/web/chat/chat.js');) {
+    count = asked.length;
+    await page.waitForTimeout(700);
+  }
+  for (const path of ['/web/shell/shell.js', '/web/shell/shell.css', '/web/chat/session/session.js', '/web/pages/sessions/js/sessions-page.js']) {
+    assert.ok(asked.includes(path), `${path} is fetched`);
+  }
+  assert.equal(asked.filter((path) => path === '/web/shell/shell.js').length, 1, 'each file once');
+  assert.deepEqual(asked.filter((path) => path.startsWith('/api/')), [], 'the app does not run');
+  assert.deepEqual(failed.filter((path) => path.startsWith('/web/')), [], 'every named file exists');
+  await page.close();
+});
+
+test('A visitor who saves data is not sent the app until they ask', { timeout: 30000 }, async () => {
+  const page = await browser.newPage(), asked = [];
+  page.on('request', (request) => asked.push(new URL(request.url()).pathname));
+  await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true, effectiveType: '4g' } }));
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.waitForTimeout(4500);
+  assert.ok(!asked.includes('/app'));
   await page.close();
 });
 

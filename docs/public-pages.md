@@ -14,7 +14,7 @@ tags to each as it sends it. Code: `crates/modules/webapp/src/pages.rs` (`routes
 
 ## Landing page
 
-`web/landing/` holds the page as seven files. The scripts are files of their own because
+`web/landing/` holds the page as eight files. The scripts are files of their own because
 the app's Content Security Policy (`script-src 'self'`, set in `src/api/mod.rs`) blocks
 inline scripts, and they load in this order:
 
@@ -26,6 +26,7 @@ inline scripts, and they load in this order:
 | `thread.js` | The silk strips under the headings of the lower sections |
 | `motion.js` | The interactive pieces in Safety, How it works, FAQ and Pricing |
 | `streets.js` | The other nine businesses of the street; loads with `defer` and uses the tools `hero.js` shares in `window.WebAgentStreet`, so the first view never waits for it |
+| `app-ahead.js` | Fetches the app's files in the background, so Proceed to app opens from the browser's cache |
 
 If `streets.js` fails to load, the street has the first three businesses. The Content
 Security Policy is also why the page loads no fonts from other sites. Inter and
@@ -55,6 +56,11 @@ header links Demos, Safety, FAQ and Pricing.
   their usual job in a text box with text in it, on a slider and in a list of choices.
 - **Jumps:** a header link, Skip the demos or a tap on the rail scrolls one screen straight to
   the section, up or down, without showing what lies between (`leap()`).
+- **App fetched ahead:** about two seconds after the page has loaded, or as soon as someone points at or
+  touches Proceed to app, `app-ahead.js` reads `/app`, follows the module imports and downloads those files
+  (about 220, 0.8 MB) at low priority. It runs none of the app and calls no API. It works because stamped files
+  are kept by the browser ("Web cache stamps" in `build-service/README.md`). With the browser's data saver on, or
+  on a 2G connection, it waits until the button is pointed at or touched.
 - **Reduced motion:** still drawings, and jumps with no animation. Drawings off screen pause.
 
 The demo chats, the role switches and each demo's minimize button and launcher are
