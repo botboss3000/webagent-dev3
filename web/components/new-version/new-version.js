@@ -1,8 +1,9 @@
 'use strict';
 // "A newer version is live" notice for long-open pages. Each UI release stamps its own tag into
 // web/shell/version.js (build-service/README.md, "Web cache stamps"); a tab keeps the tag it booted
-// with, so a page compares that with the tag the server now serves and offers a reload. It never
-// reloads by itself. /app is served no-store, so a plain reload picks up the new release.
+// with, so a page compares that with the tag the server now serves and offers a reload. /app is served
+// no-store, so a plain reload picks up the new release. A page that can load its own new version in place
+// passes `update`; the bar then shows only when that fails. The notice never reloads the app by itself.
 import {WEB_ASSET_VERSION} from '../../shell/version.js';
 import {refresh} from '../refresh/refresh.js';
 import {requestTouchVibration} from '../vibrate/vibrate.js';
@@ -26,8 +27,10 @@ export function releaseTag(text) {
 }
 
 // The notice element plus check(), which a page calls from its own poll. `booted` is the tab's tag;
-// `read()` returns the served version.js text (both injectable for tests).
-export function newVersionNotice({booted = WEB_ASSET_VERSION, every = CHECK_EVERY_MS, now = () => Date.now(),
+// `read()` returns the served version.js text (both injectable for tests). `update(tag)` puts the page's
+// new version in place; false means not now (the reader is in the middle of something), so the next check
+// asks again, and a throw shows the bar.
+export function newVersionNotice({booted = WEB_ASSET_VERSION, every = CHECK_EVERY_MS, now = () => Date.now(), update = null,
   read = () => fetch('/web/shell/version.js', {cache: 'no-store', credentials: 'same-origin'})
     .then(response => response.ok ? response.text() : '')} = {}) {
   ensureStyle();
@@ -52,7 +55,14 @@ export function newVersionNotice({booted = WEB_ASSET_VERSION, every = CHECK_EVER
     last = now();
     try {
       const served = releaseTag(await read());
-      if (served && served !== 'dev' && served !== booted) root.hidden = false;
+      if (served && served !== 'dev' && served !== booted) {
+        try {
+          if (update) await update(served);
+          else root.hidden = false;
+        } catch {
+          root.hidden = false;
+        }
+      }
     } catch {
       // A failed read leaves the notice hidden; the next check tries again.
     } finally {

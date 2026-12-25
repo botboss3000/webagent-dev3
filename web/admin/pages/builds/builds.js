@@ -226,7 +226,9 @@ function beforeRelease(jobs, detail) {
   return box;
 }
 
-export function mountBuilds(panel, onStatus = () => {}) {
+// `update(tag)` puts a newer release's copy of this page in its place (builds-page.js), which hands it `view`: what the
+// old copy had open (viewNow below).
+export function mountBuilds(panel, onStatus = () => {}, {view = null, update = null} = {}) {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let stopped = false;
   let loading = false;
@@ -540,8 +542,8 @@ export function mountBuilds(panel, onStatus = () => {}) {
     }
     setAuditorWarning('second', lines);
   }
-  // A tab left open across a UI release offers a reload instead of showing the old card.
-  const newVersion = newVersionNotice();
+  // A tab left open across a UI release loads the new page by itself, or offers a reload when it cannot.
+  const newVersion = newVersionNotice({update});
   panel.append(newVersion.root, resources.root, status, synchronization, auditors, list, scheduler.root, more, host.dialog);
 
   const fact = (facts, label, value) => {
@@ -1924,7 +1926,40 @@ export function mountBuilds(panel, onStatus = () => {}) {
       loading = false;
     }
   }
+  // The folding parts of the page, each under the card it is in and its place there.
+  const folds = () => {
+    const seen = new Map();
+    return [...panel.querySelectorAll('details')].map(node => {
+      const name = (node.closest('.task-panel')?.dataset.card || '') + '|' + (node.getAttribute('aria-label') || node.className);
+      seen.set(name, (seen.get(name) || 0) + 1);
+      return [name + '|' + seen.get(name), node];
+    });
+  };
+  // What the reader has open, as plain data for the page's next version.
+  const viewNow = () => ({
+    card: openCard && {...openCard, ids: openCard.ids && [...openCard.ids], closed: openCard.closed && [...openCard.closed]},
+    link: lastLink, task: lastTask, recent: recentShown, tabs: [...openTabs], steps: [...openSteps],
+    folds: folds().filter(([, node]) => node.open).map(([name]) => name),
+    lanes: [...list.querySelectorAll('.qstrip')].map(strip => [strip.dataset.lane, strip.scrollLeft])
+  });
+  // Whether the reader is in the middle of something a new copy of the page would lose.
+  const busy = () => Boolean(controls || lastResult || panel.querySelector('dialog[open]') || [...panel.querySelectorAll('input[type=password]')].some(input => input.value)
+    || !auditorsUnsaved.hidden
+    || [...queueStates.values()].some(state => state.busy || state.asking)
+    || panel.contains(document.activeElement) && document.activeElement.matches('input,select,textarea,[contenteditable]'));
+  if (view) {
+    openCard = view.card && {...view.card, ids: view.card.ids && new Set(view.card.ids), closed: view.card.closed && new Set(view.card.closed)};
+    lastLink = view.link;
+    lastTask = view.task;
+    recentShown = view.recent;
+    for (const [id, tab] of view.tabs) openTabs.set(id, tab);
+    for (const [id, step] of view.steps) openSteps.set(id, step);
+  }
   restore();
+  if (view) {
+    for (const [name, node] of folds()) if (view.folds.includes(name)) node.open = true;
+    for (const strip of list.querySelectorAll('.qstrip')) strip.scrollLeft = new Map(view.lanes).get(strip.dataset.lane) || 0;
+  }
   void load();
   void loadAuditors();
   // Every 10 s: the broker rebuilds its answer only when something changed, so a faster poll adds load, not news.
@@ -1944,8 +1979,9 @@ export function mountBuilds(panel, onStatus = () => {}) {
   window.addEventListener('online', wake);
   const onResize = () => { for (const sync of stripSyncs) sync(); };
   window.addEventListener('resize', onResize);
-  return () => {
+  return Object.assign(() => {
     stopped = true;
+    reading?.abort();
     links.destroy();
     scheduler.destroy();
     host.destroy();
@@ -1956,5 +1992,5 @@ export function mountBuilds(panel, onStatus = () => {}) {
     document.removeEventListener('visibilitychange', wake);
     window.removeEventListener('online', wake);
     onStatus(0);
-  };
+  }, {view: viewNow, busy});
 }

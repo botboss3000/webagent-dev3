@@ -23,6 +23,22 @@ test('a newer served tag shows the notice; the same tag does not', async () => {
   assert.equal(notice.root.hidden, false);
 });
 
+test('a page that updates itself shows the bar only when that fails', async () => {
+  const asked = [];
+  let answer = async () => false;
+  let clock = 0;
+  const notice = newVersionNotice({booted: 'aaa', every: 1000, now: () => clock,
+    read: async () => "export const WEB_ASSET_VERSION = 'bbb';", update: tag => { asked.push(tag); return answer(); }});
+  assert.equal(await notice.check(), false, 'not now: no bar');
+  clock = 1500;
+  answer = async () => true;
+  assert.equal(await notice.check(), false, 'updated: no bar');
+  clock = 3000;
+  answer = async () => { throw Error('offline'); };
+  assert.equal(await notice.check(), true, 'failed: the bar offers a reload');
+  assert.deepEqual(asked, ['bbb', 'bbb', 'bbb']);
+});
+
 test('an unstamped source tab never checks', async () => {
   let reads = 0;
   const notice = newVersionNotice({booted: 'dev', read: async () => { reads += 1; return ''; }});

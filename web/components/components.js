@@ -183,7 +183,7 @@ export const components = [
   {
     id: 'new-version',
     title: 'New version notice',
-    summary: 'A bar that offers Reload when a newer UI release is live than the one this tab opened with; checks a small static file at most once a minute and never reloads by itself.',
+    summary: 'A bar that offers Reload when a newer UI release is live than the one this tab opened with; checks a small static file at most once a minute. A page that can load its own new version does that instead, and shows the bar only when it fails.',
     css: 'new-version/new-version.css',
     js: 'new-version/new-version.js',
   },
