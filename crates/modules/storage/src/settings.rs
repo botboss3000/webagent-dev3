@@ -431,7 +431,7 @@ pub fn start_allocator(roots: &[PathBuf]) -> Result<(u64, u64)> {
 /// Runtime blocking threads unless the settings say otherwise.
 pub const DEFAULT_MAX_BLOCKING_THREADS: usize = 64;
 
-/// Days a deleted session's remaining records are kept before they are purged
+/// Days the Main Notes copy a permanently deleted chat left behind stays at least
 /// (`deleted_sessions.retention_days`, at least 1); absence keeps
 /// [`DEFAULT_DELETED_SESSION_RETENTION_DAYS`].
 pub fn deleted_session_retention_days(settings: &Value) -> Result<u64> {
@@ -443,16 +443,16 @@ pub fn deleted_session_retention_days(settings: &Value) -> Result<u64> {
     })
 }
 
-/// Retention of deleted sessions' remaining records unless the settings say otherwise.
+/// Retention of deleted chats' Main Notes copies unless the settings say otherwise.
 pub const DEFAULT_DELETED_SESSION_RETENTION_DAYS: u64 = 30;
 
-/// The clean-up of what permanently deleted chats leave behind (`deleted_sessions`). The
-/// default is everything off.
+/// The clean-up of the Main Notes copies permanently deleted chats left behind
+/// (`deleted_sessions`). The default is everything off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DeletedCleanup {
     /// Log once a day how much there is, in numbers only.
     pub count: bool,
-    /// Erase for good what is past its time.
+    /// Erase what is past its time; an erased copy can be brought back for `copy_days`.
     pub erase: bool,
     /// Put the kept copies back; nothing is erased meanwhile.
     pub bring_back: bool,

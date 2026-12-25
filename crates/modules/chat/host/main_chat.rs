@@ -695,6 +695,105 @@ mod tests {
                 .unwrap();
         assert!(sections.is_empty() && updates.is_empty());
     }
+    /// #641: deleting a chat for good takes its own copy of the Main Notes and its sub-agents'
+    /// copies; the notes, another chat's copy and an archived chat's copy stay.
+    #[tokio::test]
+    async fn a_permanent_deletion_takes_only_the_chats_own_notes_copies() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        enable_ability_for_test(&app.store, "shared_default").await;
+        let store = app.store.clone();
+        let user = store.current_user_id().to_owned();
+        let parent = crate::runtime_tests::conversation(&app).await;
+        let other = crate::runtime_tests::conversation(&app).await;
+        let child = crate::uuid();
+        store
+            .put(
+                &format!("session:{child}"),
+                &json!({"id":child,"agent_id":"shared_default","title":"t",
+                    "parent_session_id":parent}),
+            )
+            .await
+            .unwrap();
+        let c = contribution();
+        store
+            .main_chat_change(0, "write", "a", vec![], |s| {
+                contribute(s, &c, "s2", "write", false)
+            })
+            .await
+            .unwrap();
+        let mut copies = Vec::new();
+        for sid in [parent.as_str(), child.as_str(), other.as_str()] {
+            notes_context_store(&store, "shared_default", sid, &user, "b1")
+                .await
+                .unwrap();
+            let copy = store
+                .get(&format!("session_main_notes:{sid}"))
+                .await
+                .unwrap()
+                .expect("the chat has its copy");
+            assert!(copy["snapshot"]
+                .as_str()
+                .unwrap()
+                .contains("Review the blocker"));
+            copies.push(copy);
+        }
+        let notes = store.main_chat_state().await.unwrap();
+        let revision = |sid: String| {
+            let store = store.clone();
+            async move {
+                store.get(&format!("session:{sid}")).await.unwrap().unwrap()["metadata_revision"]
+                    .as_u64()
+                    .unwrap_or(0)
+            }
+        };
+        let body = |request: &str, revision| crate::store::session::SessionLifecycle {
+            client_request_id: request.into(),
+            expected_revision: revision,
+        };
+        // Archived, opened again and archived once more: the copy stays as it was.
+        for (request, unarchive) in [("archive", false), ("open", true), ("archive-2", false)] {
+            let at = revision(parent.clone()).await;
+            let changed = store
+                .lifecycle_session(&parent, &body(request, at), unarchive)
+                .await
+                .unwrap();
+            assert!(matches!(
+                changed,
+                crate::store::session::SessionPatchOutcome::Saved(_)
+            ));
+            let copy = store
+                .get(&format!("session_main_notes:{parent}"))
+                .await
+                .unwrap();
+            assert_eq!(copy.as_ref(), Some(&copies[0]), "{request}");
+        }
+        let at = revision(parent.clone()).await;
+        assert!(crate::delete_session_api(
+            webagent_app_state::State(app.clone()),
+            axum::extract::Path(parent.clone()),
+            axum::Json(body("delete", at)),
+        )
+        .await
+        .is_ok());
+        for sid in [parent.as_str(), child.as_str()] {
+            let marker = store.get(&format!("session:{sid}")).await.unwrap().unwrap();
+            assert_eq!(marker["status"], "deleted", "{sid}");
+            assert!(store
+                .get(&format!("session_main_notes:{sid}"))
+                .await
+                .unwrap()
+                .is_none());
+        }
+        let kept = store
+            .get(&format!("session_main_notes:{other}"))
+            .await
+            .unwrap();
+        assert_eq!(kept.as_ref(), Some(&copies[2]));
+        let after = store.main_chat_state().await.unwrap();
+        assert_eq!(after["topics"], notes["topics"]);
+        assert_eq!(after["notes_version"], notes["notes_version"]);
+    }
+
     #[tokio::test]
     async fn storage_receipts_isolation_events_and_restart() {
         let (root, app) = crate::runtime_tests::fixture().await;

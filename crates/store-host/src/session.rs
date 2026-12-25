@@ -22,7 +22,7 @@ pub use webagent_chat::session::{
 /// Which sessions a permanent deletion accepts.
 
 /// Per-session documents keyed `{prefix}:{sid}` that go with their session.
-pub(crate) const SESSION_OWNED_PREFIXES: [&str; 16] = [
+const SESSION_OWNED_PREFIXES: [&str; 17] = [
     "session_mode",
     "auto_plus",
     "session_checkpoint",
@@ -38,12 +38,14 @@ pub(crate) const SESSION_OWNED_PREFIXES: [&str; 16] = [
     "session_improvements",
     "improvement_pending",
     "issue_consent",
+    // The chat's own copy of the Main Notes, never the notes themselves (#641).
+    "session_main_notes",
     // A hidden Chat designer session's latest proposal (`module_state:designer:{sid}`).
     "module_state:designer",
 ];
 
 /// Receipt namespaces keyed `{prefix}:{sid}:...` that go with their session.
-pub(crate) const SESSION_OWNED_RECEIPTS: [&str; 12] = [
+const SESSION_OWNED_RECEIPTS: [&str; 12] = [
     "receipt:message",
     "receipt:queue",
     "receipt:agent_message",
@@ -601,7 +603,7 @@ impl ChatSessionStoreExt for Store {
         if session["status"] != "deleted" {
             return Ok(false);
         }
-        let mut keys = vec![key.clone(), format!("session_main_notes:{sid}")];
+        let mut keys = vec![key.clone()];
         keys.extend(
             SESSION_OWNED_PREFIXES
                 .iter()

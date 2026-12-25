@@ -323,23 +323,33 @@ impl<
         }
         complete
     }
+    /// The accounts the clean-up worker visits now: every one when `visited` is a day old or
+    /// more (then set to `now`), else those with work. The periodic scan skips idle accounts,
+    /// whose old rows and long-deleted chats are due by time alone.
+    pub async fn cleanup_user_ids(
+        &self,
+        visited: &mut Option<std::time::Instant>,
+        now: std::time::Instant,
+    ) -> Result<Vec<String>> {
+        const EVERY_ACCOUNT: Duration = Duration::from_secs(86_400);
+        let every = visited.is_none_or(|at| now.saturating_duration_since(at) >= EVERY_ACCOUNT);
+        let users = self.user_ids(every).await?;
+        if every {
+            *visited = Some(now);
+        }
+        Ok(users)
+    }
     // Retire compacted reasoning outside the run loop. Each user-store job commits
     // atomically and remains queued after a failed attempt or process restart.
-    // Once a day it visits every account: the periodic scan skips idle ones, whose old rows
-    // and long-deleted chats are due by time alone.
     async fn reasoning_cleanup_worker(app: Self) {
-        const EVERY_ACCOUNT: Duration = Duration::from_secs(86_400);
-        let mut visited: Option<std::time::Instant> = None;
+        let mut visited = None;
         loop {
             if app.stop.is_cancelled() {
                 break;
             }
-            let every = visited.is_none_or(|at| at.elapsed() >= EVERY_ACCOUNT);
-            match app.user_ids(every).await {
+            let now = std::time::Instant::now();
+            match crate::send_future(app.cleanup_user_ids(&mut visited, now)).await {
                 Ok(users) => {
-                    if every {
-                        visited = Some(std::time::Instant::now());
-                    }
                     for user in users {
                         if app.stop.is_cancelled() {
                             break;
