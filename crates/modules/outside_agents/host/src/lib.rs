@@ -1,6 +1,7 @@
 //! Connections of outside agents (docs/outside-agents.md): how one is made, renewed and given
 //! up, and the links and pages through which its person answers. The stored records and the check of the person's present rights that every use repeats
 //! are in `host-storage`. Times are Unix seconds, given by the caller.
+mod card;
 mod clients;
 mod connections;
 mod consent;
@@ -14,6 +15,7 @@ mod service;
 mod tokens;
 mod visitor;
 
+pub use card::{card, open_addresses};
 pub use clients::{client, Unknown};
 pub use connections::stop_ended;
 pub use handover::{from_page, page_bearer, page_record};
@@ -29,6 +31,8 @@ pub use webagent_outside_agents_host_storage::{carried_on, still_open, Carried};
 
 use webagent_outside_agents_host_storage::{standing, store};
 
+#[cfg(test)]
+mod card_tests;
 #[cfg(test)]
 mod connections_tests;
 #[cfg(test)]

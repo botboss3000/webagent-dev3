@@ -16,6 +16,9 @@
       "window_seconds": 300
     }
   },
+  "outside_agents": {
+    "enabled": false
+  },
   "pages": {
     "app": {
       "config": "admin",

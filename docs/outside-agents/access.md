@@ -359,29 +359,27 @@ pub struct OutsideAccess { pub a2a: bool, pub mcp_agent: bool, pub mcp_tools: bo
 - An administrator is not a level of its own. On each agent an administrator has the level that agent gives them (Operator on agents they own). Administrator tools need that level's `mcp_tools` switch.
 
 ### 8.2 Card on the Abilities page
-New file `web/pages/agent/abilities/outside-access.js`, appended after `registerCard` (`page.js:127`), for people who can manage the agent, for the level chosen on the page, drafted until Save like the rest
-(`draft.js:11` `MAPS` gains `outside_access`, with readable change names). Shown only when the app-wide switch is on. Rows use `createToggleRow` (`web/components/config-rows/config-rows.js`).
+`web/pages/agent/abilities/outside-access.js`, after the Runtime card, for people who manage the agent, for the level chosen on the page.
+A switch is drafted until Save like the rest (`draft.js` names each change and sends the field only once a way is on). There is no card for the Designer agent.
 
-> **Outside agents** — Let assistants such as Claude or ChatGPT use this agent, for people at the *Member* level.
-> - **Ask this agent (MCP)** — The assistant sends messages; this agent answers. `[address] [Copy]`
-> - **Ask this agent (A2A)** — The same, for software that speaks the A2A protocol. `[address] [Copy]`
-> - **Use this agent's tools directly (MCP)** — The assistant does the thinking and runs all <n> tools this level has. `[address] [Copy]`
+- **Switches**, all off at first: **Ask this agent (MCP)**, **Ask this agent (A2A)**, **Use this agent's tools directly (MCP)**. The last one carries a warning: the assistant chooses the tools itself, also those that
+  change or send things, and can read what they read. For Operator, when the owner and the reader are administrators, it adds that administrators' tools are included.
+- **Tool guard line**, for all three ways, following the page as it is edited. On: critical tools always ask the person first. Off: they are treated like any other tool and in Auto mode nothing asks first; the line names what switched it off: this
+  level, a level above it, or the agent's Task Progress setting. The card never changes that setting. A guard counts as `RuntimeLimits::meet` counts it.
+- **Visitor level**: "Anyone who has an address can use this agent without an account, within the guest limits.", or what has to be allowed first when visitors are not let in (the same check as Continue as visitor, without the level switch).
+- **App-wide switch off**: the card stays, says so, and says that an administrator changes it under App → All Settings. Meanwhile a way can be switched off but not on, and no address is shown.
+- **Connect your assistant**: one address with a Copy button for each way that is on. At phone width the button is under the address; the address wraps.
 
-Extra line under direct use, from the level's live Tool guard: "Critical tools always ask the person first." or "The Tool guard is off for this level (Runtime section): in Auto mode nothing asks the person first."
-Extra line for Visitor: "Anyone with the address can use this without an account, within the guest limits.", or, when visitors are not admitted through the shared link: "Visitors cannot use this yet. On Identity, Member access, allow visitors and switch on the shared app link. A website widget alone is not enough."
-Extra line for Operator with direct use, when the owner is an administrator: "Includes administrator tools for administrators."
-The existing MCP ability (this agent using other servers) keeps its name; the card says "outside agents" throughout.
-At phone width, address and Copy stack under the row text; the address wraps and never scrolls the page sideways.
+The page's main read (`GET /agents/{id}/abilities`) carries what the card needs besides the level:
+`outside_agents: {enabled, addresses: {a2a, mcp_agent, mcp_tools} | null, visitors, can_switch, administrator_tools}` (`crates/modules/outside_agents/host/src/card.rs`); `addresses` is null without a public https origin.
 
-Members need an address as well: one read-only block "Connect your assistant" on the agent's **Permissions & Actions** page (`web/pages/agent/permissions-actions/page.js`), shown only when the person's own level has a way on.
-Its data is one field, `outside_access: {ways, addresses}`, added to `GET /agents/{id}/access-summary` (`src/api/agent_members.rs:747`), absent when nothing is on.
+Members have the same address block (`connect-assistant.js`) on the agent's **Permissions & Actions** page, only while their own level has a way on and the app-wide switch is on.
+Its data is `outside_access: {addresses}` in `GET /agents/{id}/access-summary`, absent when nothing is open.
 
 ### 8.3 App-wide switch and plan rule
-New section in `config/access/policy.json`:
-One section for all parts; keys and starting values are in section 3.2.
-Read by a typed `Settings::from_policy` like `saved_approvals` (`crates/modules/access/src/saved_approvals.rs:42`); a missing or unreadable section means **off**. Checked in `validate_configuration` (`configuration.rs:47`); described in
-`policy.settings.json` so it appears in All Settings. The file already goes live without a release. Releases that do not know the section keep it (`saved_policy_extensions_survive_validation`).
-**Plan rule (P): every plan.** Alternative: one yes/no in the owner's plan limits, checked at step 5 of section 5.
+`outside_agents.enabled` in `config/access/policy.json`, false at first; an administrator changes it in All Settings (`access.outside_agents.enabled`). The limits of the section are read from the same file and are not offered there;
+keys and starting values are in section 3.2 of the overview. Read by `Settings::live`; a missing or unreadable section means **off**.
+**Plan rule: every plan.** The card says so, and that this use counts toward the level's limits and the owner's plan.
 
 ### 8.4 Switch off
 Off means **paused**, not ended: calls get 403, streams close within 3 seconds, runs of the connection are refused at their next model or tool call, visitors cannot connect, handover pages refuse.

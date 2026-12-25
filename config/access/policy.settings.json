@@ -1317,13 +1317,33 @@
         "permissions"
       ],
       "bounds": "validator"
+    },
+    {
+      "id": "access.outside_agents.enabled",
+      "description": "Outside agents: people may connect assistants such as Claude or ChatGPT to an agent (MCP and A2A), where the agent's own switches on its Abilities page allow it. Off: every connection is paused, for all agents, and works again when this is switched on.",
+      "type": "boolean",
+      "pointer": "/outside_agents/enabled",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let people connect Claude or ChatGPT to an agent",
+        "switch off outside agents",
+        "stop all MCP and A2A connections"
+      ],
+      "areas": [
+        "access",
+        "agents",
+        "security"
+      ],
+      "bounds": "validator"
     }
   ],
   "excluded": {
     "/login_protection/account/*": "Other login-protection timings; not offered in v1.",
     "/login_protection/address/*": "Other login-protection timings; not offered in v1.",
     "/request_limits/**": "Request rate limits; tuned in policy.json, not offered in v1.",
-    "/outside_agents/**": "Access for outside agents over A2A and MCP; being built (docs/outside-agents.md) and offered here once it works.",
+    "/outside_agents/**": "Limits for outside agents over A2A and MCP; tuned in policy.json (docs/outside-agents.md), only the switch is offered.",
     "/pages/**": "Which account levels may open each app page; a security setting changed only on its access page or by a reviewed source edit.",
     "/revision": "Internal revision counter.",
     "/run_limits/max_active_runs_per_agent": "Retired: runs at once are set per agent and capability level.",

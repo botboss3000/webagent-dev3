@@ -365,13 +365,21 @@ async fn catalog(app: &App, identity: &Value, id: &str, params: &HashMap<String,
     let mut permissions = app.store.agent_ability_permissions(id).await?;
     permissions["tool_permissions"] =
         app.store.agent_tool_permissions(id).await?["tool_permissions"].clone();
-    Ok(Json(
-        json!({"agent_id":id,"catalog_version":app.abilities.version(),"revision":visibility["revision"],
+    let mut page = json!({"agent_id":id,"catalog_version":app.abilities.version(),"revision":visibility["revision"],
         "visibility":visibility["visibility"],"skill_visibility":visibility["skill_visibility"],"tool_modes":visibility["tool_modes"],"settings":if rights["can_manage"]==true {visibility["settings"].clone()} else {json!({})},
         "authority":{"can_manage":rights["can_manage"],"owner_id":rights["owner_id"]},
         "capability_levels":if rights["can_manage"]==true {serde_json::to_value(levels).map_err(anyhow::Error::from)?} else {json!({})},
-        "capability_level_id":access.capability_level.id,"permissions":if rights["can_manage"]==true {permissions} else {json!({})},"abilities":abilities}),
-    ))
+        "capability_level_id":access.capability_level.id,"permissions":if rights["can_manage"]==true {permissions} else {json!({})},"abilities":abilities});
+    // Facts of the agent, not of a level: only the page's main read carries them.
+    if !params.contains_key("level_id") {
+        if let Some(mut card) = webagent_outside_agents_host::card(app, id).await? {
+            card["can_switch"] = json!(access.principal.administrator());
+            card["administrator_tools"] =
+                json!(access.tier_ability_permission("codebase_admin") != Permission::Off);
+            page["outside_agents"] = card;
+        }
+    }
+    Ok(Json(page))
 }
 pub(crate) async fn read(
     State(app): State<App>,
@@ -2122,5 +2130,42 @@ mod admin_only_tests {
             settings,
             json!({"doc_closeout":false,"friction_review":true,"friction_pages":3})
         );
+    }
+}
+
+#[cfg(test)]
+mod outside_agents_tests {
+    use super::*;
+
+    /// The page's main read says how the app-wide switch stands and whether this reader may
+    /// change it; a level's own read does not repeat it.
+    #[tokio::test]
+    async fn the_page_is_told_about_the_app_wide_switch_once() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let identity = json!({"_user_id":"admin"});
+        let agent = "shared_default".to_owned();
+        for on in [false, true] {
+            let mut policy = app.store.read_access_policy().unwrap();
+            policy["outside_agents"] = json!({"enabled":on});
+            app.store.write_access_policy(&policy).unwrap();
+            let page = read(
+                State(app.clone()),
+                Extension(identity.clone()),
+                Path(agent.clone()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(page["outside_agents"]["enabled"], on);
+            assert_eq!(page["outside_agents"]["can_switch"], true);
+        }
+        let level = level_view(
+            State(app.clone()),
+            Extension(identity),
+            Path(agent),
+            Query(HashMap::from([("level_id".into(), "member".into())])),
+        )
+        .await
+        .unwrap();
+        assert!(level.get("outside_agents").is_none());
     }
 }

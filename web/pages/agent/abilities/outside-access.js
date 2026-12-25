@@ -1,0 +1,96 @@
+// Outside agents (docs/outside-agents/access.md, 8.2): the switches that let assistants such as
+// Claude or ChatGPT use this agent for the people of one capability level, and the block with the
+// addresses to give them. The switches join the page's draft; the server sends the addresses.
+import { createConfigList, createToggleRow } from '../../../components/config-rows/config-rows.js';
+import { lookCard } from '../settings-look/settings-look.js';
+import { WAYS, addressList } from './connect-assistant.js';
+
+const node = (tag, className = '', text = '') => {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text) element.textContent = text;
+  return element;
+};
+
+/** Whether the Tool guard holds critical tools at a level, and why not: 'on', 'agent' (the agent's
+ *  own setting), 'level', or the name of the level above that switched it off. The server counts a
+ *  guard as off when a level of the ladder down to this one switches it off and none says on. */
+export function toolGuard(data, levelId) {
+  if (['off', 'record'].includes(data.settings?.task_progress?.critical_guard)) return 'agent';
+  const { order = [], levels = {} } = data.capability_levels || {};
+  const chain = order.slice(0, order.indexOf(levelId) + 1);
+  const own = id => levels[id]?.runtime?.critical_guard;
+  if (chain.some(id => own(id) === true) || !chain.some(id => own(id) === false)) return 'on';
+  return own(levelId) === false ? 'level' : levels[chain.find(id => own(id) === false)].name;
+}
+
+const guardText = guard => guard === 'on'
+  ? 'The Tool guard is on for this level: tools marked as critical always ask the person first, whichever way the assistant came in.'
+  : 'The Tool guard is off ' + ({ level: 'for this level (Runtime section above)', agent: 'for this whole agent (Task Progress ability)' }[guard]
+    || 'here because the ' + guard + ' level switched it off (its Runtime section)')
+    + ': critical tools are treated like any other tool, and in Auto mode nothing asks the person first.';
+
+/** The card for one level: {element, refresh}. `refresh()` follows a change of the Tool guard. */
+export function buildOutsideAccess({ data, levelId, scope, request }) {
+  const facts = data.outside_agents;
+  const level = () => data.capability_levels.levels[levelId];
+  const isOn = way => level().outside_access?.[way] === true;
+  const card = lookCard({ title: 'Outside agents', className: 'oa-card',
+    hint: 'Let assistants such as Claude or ChatGPT use this agent, for people at the ' + (level().name || levelId) + ' level.' });
+  if (!facts.enabled) {
+    const off = node('p', 'oa-note is-warning', 'Outside agents are switched off for the whole app, so nobody can connect. ');
+    if (facts.can_switch) {
+      const link = node('a', '', 'App → All Settings');
+      link.href = '/app?tab=app&appView=all-settings';
+      off.append('As an administrator you can switch them on under ', link, ' (search “outside agents”).');
+    } else off.append('Only an administrator of this app can switch them on, under App → All Settings.');
+    card.body.append(off);
+  } else if (!facts.addresses) {
+    card.body.append(node('p', 'oa-note is-warning', 'This app has no public https address yet, so an assistant cannot reach it. Whoever runs the server has to set one.'));
+  }
+
+  const list = createConfigList(card.body, { label: 'Ways in for outside agents' });
+  for (const way of WAYS) {
+    // While the app-wide switch is off a way can only be closed.
+    const row = createToggleRow(list, { title: way.title, hint: way.hint, value: isOn(way.id), disabled: !facts.enabled && !isOn(way.id), draft: true,
+      onSave: async on => {
+        const next = structuredClone(level());
+        next.outside_access = { ...next.outside_access, [way.id]: on };
+        const saved = await request(scope + '/capability-levels/' + encodeURIComponent(levelId), 'PUT',
+          { expected_revision: data.capability_levels.revision, level: next });
+        data.capability_levels = saved.capability_levels;
+        if (!on && !facts.enabled) row.setDisabled(true);
+        refresh();
+      } });
+    if (way.id !== 'mcp_tools') continue;
+    row.row.append(node('p', 'oa-warning', 'Take care: a connected assistant decides by itself which of these tools to run, also the ones that change or send things, '
+      + 'and it can read whatever they read, such as the person’s other chats and notes. Switch this on only for people you trust with every tool of this level.'
+      + (levelId === 'operator' && facts.administrator_tools ? ' For administrators this includes the administrator tools.' : '')));
+  }
+  const guard = node('p', 'oa-note');
+  guard.setAttribute('role', 'status');
+  card.body.append(guard);
+  if (levelId === 'visitor') card.body.append(node('p', 'oa-note', facts.visitors
+    ? 'Anyone who has an address can use this agent without an account, within the guest limits.'
+    : 'Visitors cannot use this yet. On Identity, Member access, allow visitors and switch on the shared WebAgent link; this also needs open sign-up in the app and visitors in the owner’s plan. A website widget alone is not enough.'));
+  card.body.append(node('p', 'oa-note', 'Every plan includes this. What an assistant does here counts toward this level’s limits and the agent owner’s plan, like chats in the app.'));
+
+  const connect = node('div', 'oa-connect');
+  card.body.append(connect);
+  function refresh() {
+    const state = toolGuard(data, levelId);
+    guard.textContent = guardText(state);
+    guard.classList.toggle('is-warning', state !== 'on');
+    connect.replaceChildren();
+    if (!facts.enabled || !facts.addresses) return;
+    connect.append(node('h3', 'oa-connect-title', 'Connect your assistant'));
+    const open = WAYS.filter(way => isOn(way.id));
+    if (!open.length) { connect.append(node('p', 'oa-note', 'Switch on a way above to get its address.')); return; }
+    connect.append(node('p', 'oa-note', 'Give people at this level an address. They add it in their assistant (in Claude and ChatGPT, as a custom connector); '
+      + (levelId === 'visitor' ? 'it opens a page of this app where they press Continue as visitor. ' : 'it opens a page of this app where they sign in and press Allow. ')
+      + 'After 30 days they do that again. A way you just switched on works once you press Save.'),
+    addressList(Object.fromEntries(open.map(way => [way.id, facts.addresses[way.id]]))));
+  }
+  refresh();
+  return { element: card.element, refresh };
+}

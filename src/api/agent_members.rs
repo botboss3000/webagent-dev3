@@ -340,18 +340,18 @@ async fn summary(
     Path(id): Path<String>,
 ) -> Api {
     let user = identity["_user_id"].as_str().unwrap_or("");
-    if !app
-        .store
-        .live_access(user, &id)
-        .await
-        .is_ok_and(|a| a.admitted())
-    {
+    let live = app.store.live_access(user, &id).await;
+    let Some(access) = live.ok().filter(|access| access.admitted()) else {
         return Err(ApiError(StatusCode::NOT_FOUND, "Agent unavailable".into()));
-    }
+    };
     let store = app.store.for_agent(&id).await?;
-    Ok(Json(
-        json!({"conversation_privacy":store.access_repository().member_access(&id).await?.conversation_privacy}),
-    ))
+    let mut summary = json!({"conversation_privacy":store.access_repository().member_access(&id).await?.conversation_privacy});
+    // Where the caller's own assistant can connect, when their level lets it.
+    let level = &access.capability_level.outside_access;
+    if let Some(addresses) = webagent_outside_agents_host::open_addresses(&app, &id, level)? {
+        summary["outside_access"] = json!({"addresses":addresses});
+    }
+    Ok(Json(summary))
 }
 /// This agent's public sessions (active and archived) for the user `view` belongs to.
 async fn agent_sessions(view: &Store, agent: &str) -> anyhow::Result<HashSet<String>> {

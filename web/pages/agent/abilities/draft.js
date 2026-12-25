@@ -12,8 +12,17 @@ const PERMISSIONS = /\/ability-permissions$/;
 const OWN_SETTINGS = /\/abilities\/[^/]+\/settings$/;
 const MAPS = ['ability_exposure', 'tool_exposure', 'skill_exposure', 'tool_permissions', 'ability_permissions', 'runtime'];
 const MODES = {off: 'off', on_request: 'on request', loaded: 'always loaded', allow: 'allow', require_approval: 'ask first', deny: 'off'};
+// The ways in for outside agents (outside-access.js), as the change list names them.
+const WAYS = {a2a: 'ask this agent over A2A', mcp_agent: 'ask this agent over MCP', mcp_tools: 'use its tools over MCP'};
 const clone = value => structuredClone(value);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// The server leaves the three switches out while all are off; here each always has a value, so a
+// change is one switch. They are sent as the server keeps them.
+const withWays = level => ({...level, outside_access: {a2a: false, mcp_agent: false, mcp_tools: false, ...level.outside_access}});
+const asSaved = level => {
+  const {outside_access: ways, ...rest} = level;
+  return Object.values(ways || {}).includes(true) ? level : rest;
+};
 const words = key => String(key).replace(/[_:]+/g, ' ');
 
 /** `request(path, method, body)` is the page's own. `changed()` runs after every drafted change. */
@@ -34,6 +43,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
    *  what its answer changes is `ours`; what a read changes is someone else's, and a drafted value it
    *  touches is held back for the person to decide. */
   function takeLadder(next, ours) {
+    next.levels = Object.fromEntries(Object.entries(next.levels).map(([id, level]) => [id, withWays(level)]));
     const old = saved?.ladder.levels || {};
     for (const [id, level] of Object.entries(levels)) {
       const before = old[id] || {}, now = next.levels[id];
@@ -139,7 +149,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
       const id = decodeURIComponent(level[1]);
       const now = saved.ladder.levels[id] || {};
       // The revision is the server's: a page drawn before the last save still holds the old one.
-      const next = {...clone(body.level), ...(now.revision === undefined ? {} : {revision: now.revision})};
+      const next = {...withWays(clone(body.level)), ...(now.revision === undefined ? {} : {revision: now.revision})};
       const own = diffPaths(now, next);
       if (own.length) levels[id] = next; else delete levels[id];
       for (const path of own) held.delete(heldKey(id, path)); // Chosen again, now knowing the present value.
@@ -165,8 +175,10 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
     return answer;
   }
 
-  const valueWord = value => value === undefined || value === null ? 'default' : typeof value === 'object' ? 'changed' : MODES[value] || String(value);
-  const levelLabel = (id, path, value) => (saved.ladder.levels[id]?.name || id) + ': ' + (path.slice(1).map(words).join(' ') || words(path[0])) + ' → ' + valueWord(value);
+  const valueWord = value => value === undefined || value === null ? 'default' : typeof value === 'object' ? 'changed' : typeof value === 'boolean' ? (value ? 'on' : 'off') : MODES[value] || String(value);
+  const levelPath = path => path[0] === 'outside_access' ? 'outside agents ' + (WAYS[path[1]] || words(path[1]))
+    : path.slice(1).map(words).join(' ') || words(path[0]);
+  const levelLabel = (id, path, value) => (saved.ladder.levels[id]?.name || id) + ': ' + levelPath(path) + ' → ' + valueWord(value);
   const settingLabel = ({body, parts}) => words(decodeURIComponent(parts[3] || parts[5] || parts[1])) + (parts[2] === 'skill-visibility' || parts[5] ? ' skill' : '') + ' → '
     + (body.visibility !== undefined ? valueWord(body.visibility) : body.included !== undefined ? dedupWord(body.included) : 'run settings');
   const dedupWord = included => included ? 'duplicates left out' : 'duplicates kept';
@@ -221,7 +233,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
     for (const id of (saved.ladder.order || Object.keys(levels)).filter(item => levels[item])) {
       const sent = levels[id];
       if (!sent) continue; // An upper level's save already brought it there.
-      const answer = await request(scope + '/capability-levels/' + encodeURIComponent(id), 'PUT', {expected_revision: saved.ladder.revision, level: sent});
+      const answer = await request(scope + '/capability-levels/' + encodeURIComponent(id), 'PUT', {expected_revision: saved.ladder.revision, level: asSaved(sent)});
       for (const item of answer.kept_lower || []) kept.add(saved.ladder.levels[item.level]?.name || item.level);
       delete levels[id];
       takeLadder(clone(answer.capability_levels), true);

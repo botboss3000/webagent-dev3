@@ -12,6 +12,7 @@ import { createAbilityDraft } from './draft.js';
 import { effectiveLabel, notYetAvailable, readinessLabel } from './policy.js';
 import { buildStaleSettings } from './stale-settings.js';
 import { buildRuntimeCard } from './runtime.js';
+import { buildOutsideAccess } from './outside-access.js';
 
 import { _buildMoreButton, _buildToolRow, _buildAbilitySettingsList, closeFloatingMenu } from './ability-row-controls/ability-row-controls.js';
 import { buildSkillRow, makeRowExpandable, rowSection, readOnlyText, parameterList, rawDefinition, WRENCH_ICON } from './rows.js';
@@ -128,7 +129,11 @@ export async function renderAbilities(host, send, options) {
     hint: 'What the abilities add to every request now, and the level these settings are for.' });
   columns.main.append(registerCard.element);
   if (canManage && data.capability_levels?.levels?.[levelId]) {
-    columns.main.append(buildRuntimeCard({ data, levelId, scope, request, drafting: true }));
+    // Absent for the Designer agent, which no outside agent reaches.
+    const outside = data.outside_agents ? buildOutsideAccess({ data, levelId, scope, request }) : null;
+    columns.main.append(buildRuntimeCard({ data, levelId, scope, request, drafting: true,
+      changed: () => outside?.refresh() }));
+    if (outside) columns.main.append(outside.element);
   }
   columns.side.append(contextCard.element);
   const overview = buildAbilitiesOverview();

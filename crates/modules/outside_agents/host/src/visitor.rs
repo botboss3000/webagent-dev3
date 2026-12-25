@@ -86,9 +86,9 @@ pub async fn visitors_allowed(app: &App, agent: &str, way: Way) -> Result<bool> 
 }
 
 impl Door<'_> {
-    /// Whether somebody without an account may connect to `agent` this way: the app takes
-    /// guests, the agent takes them through its app link, and its Visitor level has the way on.
-    pub(crate) async fn place(&self, agent: &str, way: Way) -> Result<Option<Place>> {
+    /// Whether the app takes guests and `agent` takes them through its app link, before any
+    /// switch for outside agents is looked at.
+    pub(crate) async fn guests(&self, agent: &str) -> Result<Option<GuestTarget>> {
         let policy = self.store.read_access_policy()?;
         // `rights` refuses the Designer agent as well, but only once a guest exists.
         if RegistrationMode::from_policy(&policy)? != RegistrationMode::Open
@@ -105,12 +105,21 @@ impl Door<'_> {
             .fetch_one(&self.store.app_pool)
             .await?;
         let blocked = self.store.access_repository().owner_block(&owner).await?;
+        Ok(blocked.is_none().then_some(target))
+    }
+
+    /// Whether somebody without an account may connect to `agent` this way: its guests are let
+    /// in, and its Visitor level has the way on.
+    pub(crate) async fn place(&self, agent: &str, way: Way) -> Result<Option<Place>> {
+        let Some(target) = self.guests(agent).await? else {
+            return Ok(None);
+        };
         let level = self
             .store
             .capability_levels(agent)
             .await?
             .effective(LEVEL)?;
-        if blocked.is_some() || !way.open_in(&level.outside_access) {
+        if !way.open_in(&level.outside_access) {
             return Ok(None);
         }
         let (agent_name, guard_on) = self.agent_facts(agent, &level).await?;

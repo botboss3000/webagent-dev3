@@ -1,6 +1,7 @@
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {mountActions} from '../../../components/actions/actions-list.js';
+import {buildConnectBlock} from '../abilities/connect-assistant.js';
 
 // A tool's repeat-guard counts in one phrase, or '' when it has none.
 export function repeatText(r){if(!r)return '';const parts=[['held',r.held],['approved',r.approved],['declined',r.declined],['expired',r.expired],['low-risk',r.low]].filter(([,n])=>n>0).map(([word,n])=>n+' '+word);return parts.length?'repeats: '+parts.join(', '):'';}
@@ -17,6 +18,9 @@ export async function renderPermissionsActions(host,request,{agentId}) {
   const current=()=>host._permissionsGeneration===generation;
   const rerender=()=>renderPermissionsActions(host,request,{agentId});
   host.replaceChildren(node('h2','Permissions & Actions'),node('p','Your saved approvals for this agent, the actions it recorded for you and how often it used each tool. Only you see these.','ac-hint'));
+  // Where this person's own assistant can connect; nothing while no way is open to them.
+  const connect=node('div');host.append(connect);
+  void request('/agents/'+encodeURIComponent(agentId)+'/access-summary').then(summary=>{const block=buildConnectBlock(summary.outside_access?.addresses);if(block&&current())connect.append(block);},()=>{});
   const approvals=section('Saved approvals');host.append(approvals.box);
   const actions=section('Actions');host.append(actions.box);
   actions.box.append(node('p','Your recorded actions with this agent: publishing, pushing and other tool calls that must not happen twice. Mark an uncertain one done or failed after checking what really happened.','ac-hint'));

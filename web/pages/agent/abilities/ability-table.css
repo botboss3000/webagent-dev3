@@ -378,6 +378,30 @@ body.light-mode .ac-state-flag[data-tone="request"] { --flag: #ea580c; }
 .ac-tool-policies p { margin: 8px 0 0; font-size: 11px; line-height: 1.4; }
 .ac-tool-policies p:last-child { color: var(--fg-3); }
 
+/* Outside agents (outside-access.js): the switches of a level and the addresses to give away. */
+.oa-note, .oa-warning { margin: 10px 0 0; font-size: 13px; line-height: 1.45; color: var(--fg-2); }
+.oa-note.is-warning { padding: 8px 12px; border-radius: 10px; background: var(--warning-soft); color: var(--fg-1); }
+.oa-note a { color: var(--fg-1); text-decoration: underline; }
+.oa-note.is-warning + .ac-list { margin-top: 12px; }
+.oa-warning { order: 1; flex-basis: 100%; margin-top: 4px; padding-left: 10px; border-left: 3px solid var(--warning); color: var(--fg-1); }
+.oa-card .cfr-row { align-items: center; padding: 10px 14px; }
+.oa-card .ac-list .cfr-row.ac-ability-row::before { display: none; }
+/* The settings look fills a switch that is on with the knob's own colour. */
+.oa-card .conn-toggle:checked + .conn-toggle-track::after { background: var(--bg-0); }
+.oa-card .cfr-row .ac-ability-desc { margin: 0; font-size: 12px; display: block; overflow: visible; -webkit-line-clamp: unset; white-space: normal; }
+.oa-connect-title { margin: 18px 0 0; font-size: 14px; font-weight: 600; color: var(--fg-1); }
+.oa-addresses { display: flex; flex-direction: column; gap: 14px; margin: 12px 0 0; padding: 0; list-style: none; }
+.oa-address { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; align-items: center; }
+.oa-address-use, .oa-address-said { grid-column: 1 / -1; font-size: 13px; color: var(--fg-2); }
+.oa-address-said:empty { display: none; }
+.oa-address-text { box-sizing: border-box; min-width: 0; padding: 8px 10px; border: var(--border-width, 1px) solid var(--border);
+  border-radius: 10px; background: var(--bg-0); color: var(--fg-1); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+.oa-address .ac-btn { min-height: 36px; -webkit-tap-highlight-color: transparent; }
+@media (max-width: 700px) {
+  .oa-address { grid-template-columns: minmax(0, 1fr); }
+  .oa-address .ac-btn { min-height: 44px; }
+}
+
 /* Authorized access: the caller's own credentials and grants, above the ability's tools. */
 .authorized-access { border-top: var(--border-width) solid var(--border-soft); margin-top: 2px; padding-top: 10px; }
 .authorized-access-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 6px; }

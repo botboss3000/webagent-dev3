@@ -3,7 +3,8 @@ use crate::Way;
 use webagent_access::valid_agent_id;
 
 impl Way {
-    const ALL: [Self; 3] = [Self::A2a, Self::McpAgent, Self::McpTools];
+    /// Every way in.
+    pub const ALL: [Self; 3] = [Self::A2a, Self::McpAgent, Self::McpTools];
 
     /// The last part of this way's address.
     #[must_use]

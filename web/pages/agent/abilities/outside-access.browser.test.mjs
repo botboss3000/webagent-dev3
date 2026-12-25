@@ -1,0 +1,168 @@
+// The Outside agents card on the real Abilities page: the switches join the page's draft, the
+// texts follow the Tool guard, and an address shows for each way that is on. Also the same
+// addresses on a person's own Permissions & Actions page. Only the server's answers are fixtures.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+
+const root = new URL('../../../../', import.meta.url);
+const css = ['shell/tokens.css', 'shared-assets/shared/css/design-system.css', ...['agent-page.css', 'agents.css', 'abilities/ability-table.css',
+  'settings-look/settings-look.css'].map(name => 'pages/agent/' + name), ...['config-controls/config-controls.css', 'config-rows/config-rows.css',
+  'subpage-list/subpage-list.css', 'option-list/option-list.css', 'models/models-base.css', 'models/save-indicator.css'].map(name => 'components/' + name)];
+const html = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' + css.map(name => `<link rel="stylesheet" href="/web/${name}">`).join('')
+  + '<body style="background:var(--bg-0);margin:0"><div id="tab-agents" style="padding:12px"><div id="agents-detail-panel"><section class="agent-page-body agent-detail-body" id="host"></section></div></div>'
+  + '<script type="module" src="/fixture.js"></script>';
+const fixture = `
+import {renderAbilities} from '/web/pages/agent/abilities/page.js';
+import {renderPermissionsActions} from '/web/pages/agent/permissions-actions/page.js';
+const params = new URLSearchParams(location.search);
+const clone = value => structuredClone(value);
+const address = path => 'https://dev.webagent.example/a/agent-0a1b2c3d4e5f60718293a4b5c6d7e8f9/' + path;
+const addresses = {a2a: address('a2a'), mcp_agent: address('mcp'), mcp_tools: address('mcp-tools')};
+const levels = {operator: {id: 'operator', name: 'Operator', revision: 1, runtime: {}}, member: {id: 'member', name: 'Member', revision: 1, runtime: {}},
+  visitor: {id: 'visitor', name: 'Visitor', revision: 1, runtime: {}}};
+if (params.has('operator_guard_off')) levels.operator.runtime.critical_guard = false;
+const puts = [];
+let revision = 1;
+const ladder = () => ({revision, order: ['operator', 'member', 'visitor'], levels: clone(levels)});
+const outside = {enabled: !params.has('app_off'), addresses, visitors: params.has('visitors'), can_switch: params.has('admin'), administrator_tools: params.has('admin')};
+const page = () => ({authority: {can_manage: true}, agent_id: 'a', revision: 1, settings: {}, permissions: {revision: 1, ability_permissions: {}, tool_permissions: {}},
+  capability_levels: ladder(), abilities: [], ...(params.has('designer') ? {} : {outside_agents: outside})});
+const request = async (url, method = 'GET', body) => {
+  const path = url.split('?')[0];
+  if (method === 'PUT') {
+    puts.push({url, level: clone(body.level)});
+    levels[path.split('/').pop()] = clone(body.level);
+    revision += 1;
+    return {capability_levels: ladder()};
+  }
+  if (path.endsWith('/access-summary')) return params.has('open') ? {outside_access: {addresses: {mcp_agent: addresses.mcp_agent}}} : {};
+  if (path.endsWith('/saved-approvals')) return {enabled: true, revision: 1, entries: []};
+  if (path.endsWith('/actions')) return {actions: []};
+  if (path.endsWith('/context-composition')) return {tokens: 0, revision: 'x', groups: []};
+  if (path.endsWith('/context-composition/revision')) return {revision: 'x'};
+  if (path.endsWith('/slots')) return {slots: []};
+  if (path.endsWith('/tool-use')) return {tools: []};
+  if (/abilities(\\/effective)?$/.test(path)) return page();
+  return {load_failed: true};
+};
+const host = document.getElementById('host');
+window.fixture = {puts};
+window.fixture.ready = (params.has('person') ? renderPermissionsActions(host, request, {agentId: 'a'})
+  : renderAbilities(host, request, {agentId: 'a', levelId: params.get('level') || 'member'})).catch(error => { window.fixture.error = String(error.stack); });
+`;
+const types = { css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml', woff2: 'font/woff2' };
+
+async function withPage(options, query, run) {
+  const server = http.createServer(async (req, res) => {
+    const path = new URL(req.url, 'http://x').pathname;
+    if (path === '/') { res.setHeader('content-type', 'text/html'); res.end(html); return; }
+    if (path === '/fixture.js') { res.setHeader('content-type', 'text/javascript'); res.end(fixture); return; }
+    try { const file = await fs.readFile(new URL('.' + path, root)); res.setHeader('content-type', types[path.split('.').pop()] || 'text/plain'); res.end(file); }
+    catch { res.statusCode = 404; res.end(); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  let browser;
+  try {
+    const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+    browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/snap/bin/chromium', headless: true, args: ['--no-sandbox'] });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, ...options });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('http://127.0.0.1:' + server.address().port + '/?' + query);
+    await page.evaluate(() => window.fixture.ready);
+    assert.equal(await page.evaluate(() => window.fixture.error), undefined);
+    await run(page);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+const card = page => page.locator('.oa-card');
+const toggle = (page, name) => card(page).getByRole('switch', { name }).or(card(page).getByRole('checkbox', { name }));
+const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+const puts = page => page.evaluate(() => window.fixture.puts);
+
+for (const [label, options] of [['desktop', {}], ['phone', phone]]) {
+  test('every way starts off, a switch waits for Save and shows its address: ' + label, () => withPage(options, '', async page => {
+    for (const name of ['Ask this agent (MCP)', 'Ask this agent (A2A)', 'Use this agent’s tools directly (MCP)']) assert.equal(await toggle(page, name).isChecked(), false, name);
+    assert.equal(await card(page).locator('.oa-address').count(), 0);
+    // Keyboard first, then a press.
+    await toggle(page, 'Ask this agent (MCP)').focus();
+    await page.keyboard.press('Space');
+    await card(page).locator('.oa-address').waitFor();
+    assert.match(await card(page).locator('.oa-address-text').innerText(), /\/mcp$/);
+    assert.deepEqual(await puts(page), [], 'nothing is sent before Save');
+    await page.getByText('Member: outside agents ask this agent over MCP → on').first().waitFor({ state: 'attached' });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no sideways scroll');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForFunction(() => window.fixture.puts.length === 1);
+    assert.deepEqual((await puts(page))[0].level.outside_access, { a2a: false, mcp_agent: true, mcp_tools: false });
+  }));
+}
+
+test('a level that never had a way open is saved without the field', () => withPage({}, '', async page => {
+  await toggle(page, 'Ask this agent (A2A)').press('Space');
+  await card(page).locator('.oa-address').waitFor();
+  await toggle(page, 'Ask this agent (A2A)').press('Space');
+  await card(page).locator('.oa-address').waitFor({ state: 'detached' });
+  await page.fill('input[name=max_steps]', '5');
+  await page.locator('input[name=max_steps]').blur();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.waitForFunction(() => window.fixture.puts.length === 1);
+  const [{ level }] = await puts(page);
+  assert.equal(level.runtime.max_steps, 5);
+  assert.equal('outside_access' in level, false);
+}));
+
+test('the text follows the Tool guard of the level as it is chosen above', () => withPage({}, '', async page => {
+  await card(page).getByText('The Tool guard is on for this level').waitFor();
+  await page.uncheck('input[name=critical_guard]');
+  await card(page).getByText('The Tool guard is off for this level').waitFor();
+  await page.check('input[name=critical_guard]');
+  await card(page).getByText('The Tool guard is on for this level').waitFor();
+}));
+
+test('a guard switched off at a higher level is named', () => withPage({}, 'operator_guard_off', async page => {
+  await card(page).getByText('off here because the Operator level switched it off').waitFor();
+}));
+
+test('while the app-wide switch is off the card says who can change it and opens nothing', async () => {
+  await withPage({}, 'app_off', async page => {
+    await card(page).getByText('Only an administrator of this app can switch them on').waitFor();
+    assert.equal(await card(page).getByRole('link').count(), 0);
+    assert.equal(await toggle(page, 'Ask this agent (MCP)').isDisabled(), true);
+    assert.equal(await card(page).getByText('Connect your assistant').count(), 0);
+  });
+  await withPage({}, 'app_off&admin', async page => {
+    assert.match(await card(page).getByRole('link', { name: 'App → All Settings' }).getAttribute('href'), /appView=all-settings/);
+  });
+});
+
+test('the Visitor level says whether strangers come in, and Operator names administrator tools', async () => {
+  await withPage({}, 'level=visitor', page => card(page).getByText('Visitors cannot use this yet').waitFor());
+  await withPage({}, 'level=visitor&visitors', page => card(page).getByText('without an account, within the guest limits').waitFor());
+  await withPage({}, 'level=operator&admin', page => card(page).getByText('this includes the administrator tools').waitFor());
+  await withPage({}, 'level=member&admin', async page => assert.equal(await card(page).getByText('administrator tools').count(), 0));
+});
+
+test('the Designer agent has no card', () => withPage({}, 'designer', async page => {
+  await page.locator('.v3-runtime-card').waitFor();
+  assert.equal(await card(page).count(), 0);
+}));
+
+test('a person sees the addresses open to them, and nothing otherwise', async () => {
+  await withPage(phone, 'person&open', async page => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const block = page.locator('.oa-connect');
+    await block.getByRole('button', { name: /^Copy the address/ }).tap();
+    await block.getByText('Copied.').waitFor();
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /\/mcp$/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  });
+  await withPage({}, 'person', async page => assert.equal(await page.locator('.oa-connect').count(), 0));
+});
