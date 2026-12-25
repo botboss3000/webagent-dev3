@@ -38,7 +38,8 @@ type, press, touch, wheel, pinch, hover) is `browser_input`.
 For a known sequence, one `script` call runs the reads (and screenshots) in order. Put input
 steps in a `browser_input` script, which is approved once.
 
-To check a page preview (UI proposals): `screen_size`, then `preview` with the variant, then
+Page previews are switched off for now (`preview_unavailable`). Once they are on, to check one
+(UI proposals): `screen_size`, then `preview` with the variant, then
 `read` and a labelled `screenshot`; repeat for the other width. Each `preview` starts a fresh
 browser that reaches only that preview; `navigate` leaves it.
 

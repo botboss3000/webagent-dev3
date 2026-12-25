@@ -9,6 +9,8 @@ keywords: proposals, variants, mockup, previews
 
 # UI proposals with previews
 
+**Page previews are switched off for now** (`docs/roadmap/page-previews.md`): a preview card opens nothing and `browser_read` `preview` answers `preview_unavailable`. Until they are on, place no preview cards and take no preview screenshots; present each option in words or with a mockup clearly labelled "Mockup", and let the user choose from those. Still write each option's variant files as described below: the chosen one is released by copying them.
+
 Build each option as a preview variant, let the user view each one in their own browser with its preview card, let them choose, and release only the chosen one.
 
 Look at each option before you present it. When Browser Control is on for you, `browser_read` `preview` opens a variant of this conversation by its name (`preview_session` for one a sub-agent built) in a fresh signed-out browser with sample data: check it at phone and desktop width, fix what is broken, and take a screenshot labelled with the option. Only such a screenshot shows an option; any other shows the live UI and is never presented as one. Without Browser Control, or when it answers that previews aren't set up yet, describe each option in words or with a mockup clearly labelled "Mockup". Either way the user views the real thing with the preview card.

@@ -45,7 +45,8 @@ An element runs in a sandboxed frame with no network and no app access. It talks
 only through `window.webagent`, which the app adds:
 
 - `webagent.params`: the card's `params` object; `webagent.card`: its title and description.
-- `webagent.preview.on(variant)` opens a variant of this chat's UI previews (see the UI
+- `webagent.preview.on(variant)` (page previews are switched off for now, so every call is
+  rejected) opens a variant of this chat's UI previews (see the UI
   proposals skill) in a new tab, after a click in the element and the user's press of the Open
   button the app shows below it. The preview runs at a separate address with sample data. A card
   whose `params` name `preview_session` (one of this chat's sub-agent sessions) opens that
