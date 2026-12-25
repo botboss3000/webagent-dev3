@@ -83,30 +83,8 @@ pub async fn record_turn(app: &App, agent: &str, message_id: &str) -> anyhow::Re
         .await?;
     Ok(())
 }
-/// A level's 24-hour and 30-day message limits with one agent. The 24-hour one is capped by
-/// the agent owner's plan (`ceilings`): its visitor ceiling for the Visitor level (widget
-/// guests included), its member ceiling for every other level. Operators are never limited.
-pub fn limit_windows(
-    level: &crate::access::capabilities::CapabilityLevel,
-    ceilings: &crate::access::OwnerLimits,
-) -> [(Option<u32>, i64, &'static str); 2] {
-    let ceiling = if level.id == "visitor" {
-        ceilings.visitor_daily_turns
-    } else {
-        ceilings.member_daily_turns
-    };
-    [
-        (
-            webagent_access::run_limits::lower(level.daily_turns, ceiling),
-            86_400,
-            "24 hours",
-        ),
-        (level.monthly_turns, 30 * 86_400, "30 days"),
-    ]
-}
-
 /// Refuses a new user message once the user's level cap for this agent (within the owner's
-/// plan `ceilings`) is reached over the last 24 hours or 30 days, and alerts the agent's
+/// plan `ceilings`) is reached over the last 24 hours, 7 days or 30 days (`run_limits::turn_windows`), and alerts the agent's
 /// `owner` (once a day, no names). Operators are never limited.
 pub async fn enforce_turn_limits(
     app: &App,
@@ -116,7 +94,7 @@ pub async fn enforce_turn_limits(
     level: &crate::access::capabilities::CapabilityLevel,
     ceilings: &crate::access::OwnerLimits,
 ) -> Result<(), ApiError> {
-    let windows = limit_windows(level, ceilings);
+    let windows = webagent_access::run_limits::turn_windows(level, ceilings);
     if level.id == "operator" || windows.iter().all(|(limit, _, _)| limit.is_none()) {
         return Ok(());
     }

@@ -228,6 +228,7 @@ mod tests {
 
 pub mod build_audit;
 pub mod catalog;
+pub mod designer;
 pub mod live;
 pub mod paths;
 pub mod prompts;

@@ -51,6 +51,7 @@ pub(crate) fn live(id: &str) -> Option<&'static str> {
         "push" => webagent_notifications::push::settings::LIVE,
         "auto_plus" => webagent_engine::runtime::auto_plus::FILE,
         "build_audit" => "config/system/build-audit.json",
+        "designer" => webagent_configuration::designer::LIVE,
         #[cfg(feature = "local-worker")]
         "command_limits" => webagent_worker::limits::LIVE_LIMITS,
         #[cfg(feature = "administrator")]
@@ -155,6 +156,7 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
             webagent_notifications::push::Settings::parse(&serde_json::to_vec(value)?)?;
         }
         "build_audit" => webagent_configuration::build_audit::validate(value)?,
+        "designer" => webagent_configuration::designer::validate(value)?,
         #[cfg(feature = "local-worker")]
         "command_limits" => {
             webagent_worker::limits::CommandLimits::parse(&serde_json::to_vec(value)?)?;

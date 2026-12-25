@@ -1,0 +1,32 @@
+{
+  "name": "designer_read_element",
+  "description": "Read another element of the designed agent's chat look: its base settings and the agent's saved values.",
+  "effect": "read",
+  "task": "exempt",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "element": {
+        "type": "string",
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "element"
+    ],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "match the header to the send button"
+    ],
+    "keywords": [
+      "designer"
+    ]
+  }
+}

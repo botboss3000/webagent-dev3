@@ -76,7 +76,7 @@ export function renderMemberAccess(host,agent,persist,request,{agentId,reload}) 
     if(id!=='operator'){
       // Rolling-window message caps per user for this agent; Operators are never limited.
       const limits=node('div','','member-level-limits'),inputs={};
-      for(const [key,label] of [['daily_turns','Messages per 24 hours'],['monthly_turns','Messages per 30 days'],['runs_at_once','Runs at once']]){
+      for(const [key,label] of [['daily_turns','Messages per 24 hours'],['weekly_turns','Messages per 7 days'],['monthly_turns','Messages per 30 days'],['runs_at_once','Runs at once']]){
         const field=node('label',label,'ac-label'),input=node('input','','ac-input');input.type='number';input.min='1';input.step='1';input.placeholder='No limit';
         input.value=level[key]??'';input.disabled=!agent.can_manage;input.setAttribute('aria-label',level.name+' '+label.toLowerCase());field.append(input);limits.append(field);inputs[key]=input;
       }

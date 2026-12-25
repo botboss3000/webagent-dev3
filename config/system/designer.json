@@ -1,0 +1,4 @@
+{
+  "_instructions": "The Designer agent the Chat designer's Ask tab talks to (docs/designer-agent.md). An agent id, or an empty string for none: then the Ask tab is hidden and that agent is an ordinary agent again.",
+  "agent_id": ""
+}

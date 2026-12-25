@@ -22,7 +22,7 @@ pub use webagent_chat::session::{
 /// Which sessions a permanent deletion accepts.
 
 /// Per-session documents keyed `{prefix}:{sid}` that go with their session.
-const SESSION_OWNED_PREFIXES: [&str; 15] = [
+const SESSION_OWNED_PREFIXES: [&str; 16] = [
     "session_mode",
     "auto_plus",
     "session_checkpoint",
@@ -38,6 +38,8 @@ const SESSION_OWNED_PREFIXES: [&str; 15] = [
     "session_improvements",
     "improvement_pending",
     "issue_consent",
+    // A hidden Chat designer session's latest proposal (`module_state:designer:{sid}`).
+    "module_state:designer",
 ];
 
 /// Receipt namespaces keyed `{prefix}:{sid}:...` that go with their session.
@@ -105,7 +107,7 @@ fn draft_candidate(session: &Value, agent_id: &str) -> bool {
     session["status"] == "active"
         && session["agent_id"].as_str().unwrap_or("shared_default") == agent_id
         && session["main_chat"] != true
-        && session["module_silent"] != true
+        && !webagent_storage::revisions::unlisted(session)
         && !session["parent_session_id"].is_string()
         && session["auto_naming"]["stage"] == "awaiting_message"
 }
@@ -139,6 +141,9 @@ impl webagent_chat::RecordCodec for crate::Store {
     }
 }
 
+/// How long a hidden Chat designer session is kept after creation (docs/designer-agent.md).
+pub const HIDDEN_SESSION_SECONDS: i64 = 86_400;
+
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
 #[allow(async_fn_in_trait)]
@@ -161,6 +166,11 @@ pub trait ChatSessionStoreExt {
     async fn reusable_draft_session_decrypting(&self, agent_id: &str) -> Result<Option<Value>>;
     async fn spawn_child_sessions(&self, sid: &str) -> Result<Vec<Value>>;
     async fn purge_deleted_sessions(&self, retention_days: u64, limit: usize) -> Result<usize>;
+    /// Permanently erase this account's hidden Chat designer sessions created at least 24 hours
+    /// before `now`; returns when the next one is due, or `None` when none is left.
+    async fn expire_hidden_sessions(&self, now: i64) -> Result<Option<i64>>;
+    /// Permanently erase this account's hidden Chat designer sessions that have no message yet.
+    async fn erase_unused_hidden_sessions(&self) -> Result<usize>;
     async fn purge_deleted_session(&self, sid: &str) -> Result<bool>;
     async fn session_statistics_page(
         &self,
@@ -314,7 +324,7 @@ impl ChatSessionStoreExt for Store {
         let ids: Option<Vec<String>> = self.session_facts().await.map(|facts| {
             facts
                 .into_iter()
-                .filter(|s| s.status.as_deref() == Some(wanted) && !s.has(rev::FLAG_MODULE_SILENT))
+                .filter(|s| s.status.as_deref() == Some(wanted) && !s.has(rev::UNLISTED))
                 .map(|s| s.id)
                 .collect()
         });
@@ -397,14 +407,17 @@ impl ChatSessionStoreExt for Store {
         if let Some(facts) = self.session_facts().await {
             return Ok(facts
                 .iter()
-                .filter(|s| s.status.as_deref() != Some("deleted"))
+                .filter(|s| {
+                    s.status.as_deref() != Some("deleted")
+                        && !s.has(webagent_storage::revisions::FLAG_HIDDEN)
+                })
                 .count());
         }
         Ok(self
             .list("session:")
             .await?
             .iter()
-            .filter(|s| s["status"] != "deleted")
+            .filter(|s| s["status"] != "deleted" && s["designer_hidden"] != true)
             .count())
     }
 
@@ -423,7 +436,7 @@ impl ChatSessionStoreExt for Store {
                 s.status.as_deref() == Some("active")
                     && s.agent_id.as_deref().unwrap_or("shared_default") == agent_id
                     && !s.has(rev::FLAG_MAIN_CHAT)
-                    && !s.has(rev::FLAG_MODULE_SILENT)
+                    && !s.has(rev::UNLISTED)
                     && !s.has(rev::FLAG_CHILD)
                     && s.has(rev::FLAG_AWAITING_MESSAGE)
             })
@@ -537,6 +550,71 @@ impl ChatSessionStoreExt for Store {
             }
         }
         Ok(purged)
+    }
+
+    async fn erase_unused_hidden_sessions(&self) -> Result<usize> {
+        use webagent_storage::revisions as rev;
+        let Some(facts) = self.session_facts().await else {
+            return Ok(0);
+        };
+        let mut erased = 0;
+        for session in facts
+            .into_iter()
+            .filter(|s| s.has(rev::FLAG_HIDDEN) && s.status.as_deref() != Some("deleted"))
+        {
+            let used: Option<i64> =
+                sqlx::query_scalar("SELECT 1 FROM chat WHERE session_id=? LIMIT 1")
+                    .bind(&session.id)
+                    .fetch_optional(&self.pool)
+                    .await?;
+            if used.is_none() {
+                if erased == 0 {
+                    self.record_missing_owners().await?;
+                }
+                self.delete_agent_session(&session.id).await?;
+                self.purge_deleted_session(&session.id).await?;
+                erased += 1;
+            }
+        }
+        Ok(erased)
+    }
+
+    async fn expire_hidden_sessions(&self, now: i64) -> Result<Option<i64>> {
+        use webagent_storage::revisions as rev;
+        let hidden: Vec<_> = match self.session_facts().await {
+            Some(facts) => facts
+                .into_iter()
+                .filter(|s| s.has(rev::FLAG_HIDDEN))
+                .collect(),
+            None => self
+                .list("session:")
+                .await?
+                .iter()
+                .filter(|s| s["designer_hidden"] == true)
+                .filter_map(|s| {
+                    let id = s["id"].as_str()?;
+                    Some(rev::SessionFacts::of(id, s, None, now))
+                })
+                .collect(),
+        };
+        if hidden.iter().any(|s| {
+            s.status.as_deref() == Some("deleted")
+                || s.created_at.saturating_add(HIDDEN_SESSION_SECONDS) <= now
+        }) {
+            self.record_missing_owners().await?;
+        }
+        let mut next = None;
+        for session in hidden {
+            let due = session.created_at.saturating_add(HIDDEN_SESSION_SECONDS);
+            if due > now && session.status.as_deref() != Some("deleted") {
+                next = Some(next.map_or(due, |n: i64| n.min(due)));
+                continue;
+            }
+            // Erasing never touches the `turn:` counter docs, so no limit is given back.
+            self.delete_agent_session(&session.id).await?;
+            self.purge_deleted_session(&session.id).await?;
+        }
+        Ok(next)
     }
 
     /// Remove one deleted session's remaining records in one write transaction, after checking

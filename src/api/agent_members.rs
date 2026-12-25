@@ -12,7 +12,7 @@ use webagent_access_host_storage::CapabilityStore;
 pub(crate) use webagent_app_access::message_counts::{
     enforce_turn_limits, record_turn, turn_record,
 };
-use webagent_app_access::message_counts::{last_message_at, limit_windows, turns_since, unix_now};
+use webagent_app_access::message_counts::{last_message_at, turns_since, unix_now};
 async fn operator(app: &App, identity: &Value, agent: &str) -> Result<Store, ApiError> {
     let actor = identity["_user_id"]
         .as_str()
@@ -433,8 +433,10 @@ async fn allowance(
     let mut limits = Vec::new();
     if access.capability_level.id != "operator" {
         let view = app.store.for_user(user).await?;
-        for (limit, span, label) in limit_windows(&access.capability_level, &access.owner_totals())
-        {
+        for (limit, span, label) in webagent_access::run_limits::turn_windows(
+            &access.capability_level,
+            &access.owner_totals(),
+        ) {
             let Some(limit) = limit else { continue };
             let used = turns_since(&view, &id, unix_now() - span).await?;
             limits.push(json!({"limit":limit,"used":used,"window":label}));
@@ -675,6 +677,13 @@ mod reassignment_tests {
                 .await
                 .is_ok()
         );
+        // The 7-day window counts the two recent turns, not the old one.
+        level.weekly_turns = Some(2);
+        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &none)
+            .await
+            .unwrap_err();
+        assert!(error.1.contains("2 messages per 7 days"), "{}", error.1);
+        level.weekly_turns = Some(3);
         level.monthly_turns = Some(3);
         assert!(
             enforce_turn_limits(&app, &user, agent, "admin", &level, &none)

@@ -186,6 +186,88 @@ mod tests {
         check("after a message").await;
     }
 
+    /// Hidden Chat designer sessions (docs/designer-agent.md): never counted, listed or reused as a draft, and the
+    /// expiry pass erases those 24 hours old, permanently, without touching the message counters.
+    #[tokio::test]
+    async fn hidden_sessions_stay_unlisted_and_expire_after_a_day_keeping_limits() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        let now = 10 * 86_400_i64;
+        // The hidden ones as the Chat designer makes them; "plain" is an ordinary chat.
+        let session = |id: &str, created: i64, hidden: bool| {
+            if hidden {
+                json!({"id":id,"agent_id":"designer","status":"active","title":"t","created_at":created,
+                    "auto_naming":{"stage":"awaiting_message"},"designer_hidden":true,
+                    "designer_target":"mine","conversation_privacy":"private"})
+            } else {
+                json!({"id":id,"agent_id":"shared_default","status":"active","created_at":created})
+            }
+        };
+        for (id, created, hidden) in [
+            ("old-hidden", now - 86_400, true),
+            ("new-hidden", now - 600, true),
+            ("plain", now - 90_000, false),
+        ] {
+            store
+                .put(&format!("session:{id}"), &session(id, created, hidden))
+                .await
+                .unwrap();
+        }
+        let mut tx = store.pool.begin().await.unwrap();
+        for sid in ["old-hidden", "new-hidden", "plain"] {
+            // One run per session: a run id names one run, so a second session reusing it stores nothing.
+            store
+                .insert_chat(&mut tx, sid, &format!("run-{sid}"), "user", &json!("hi"))
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let turn = format!("turn:designer:{:012}:m1", now - 100);
+        store.put(&turn, &json!(now - 100)).await.unwrap();
+
+        assert_eq!(
+            store.live_session_count().await.unwrap(),
+            1,
+            "hidden ones never count"
+        );
+        let listed: Vec<Value> = store.ordered_visible_sessions_status(false).await.unwrap();
+        let ids: Vec<&str> = listed.iter().filter_map(|s| s["id"].as_str()).collect();
+        assert_eq!(ids, vec!["plain"], "hidden ones are never listed");
+        let all: Vec<Value> = store.ordered_sessions_status(false).await.unwrap();
+        assert!(
+            all.iter().all(|s| s["id"] == "plain"),
+            "nor in the full list"
+        );
+        assert!(store
+            .reusable_draft_session("designer")
+            .await
+            .unwrap()
+            .is_none());
+
+        let next = store.expire_hidden_sessions(now).await.unwrap();
+        assert_eq!(
+            next,
+            Some(now - 600 + 86_400),
+            "the next one is due a day after it was made"
+        );
+        assert!(
+            store.get("session:old-hidden").await.unwrap().is_none(),
+            "erased permanently"
+        );
+        assert!(store.get("session:new-hidden").await.unwrap().is_some());
+        assert!(store.get("session:plain").await.unwrap().is_some());
+        assert_eq!(
+            store.get(&turn).await.unwrap(),
+            Some(json!(now - 100)),
+            "limits are not given back"
+        );
+        assert_eq!(
+            store.expire_hidden_sessions(now + 86_400).await.unwrap(),
+            None
+        );
+        assert!(store.get("session:new-hidden").await.unwrap().is_none());
+    }
+
     /// B6: deletion decrypts each document once and then decides ownership from the recorded
     /// plain ids; a later deletion still removes a document recorded during an earlier one,
     /// and a document rewritten since is decrypted again.

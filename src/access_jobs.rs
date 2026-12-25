@@ -1,5 +1,5 @@
 //! Access background jobs that still need root code: the periodic tier-end pass, which also resumes
-//! limited runs through the chat command handler and runs the guest expiry pass (root split AA1
+//! limited runs through the chat command handler and runs the guest and hidden-session expiry passes (root split AA1
 //! moved the rest of the access handlers into `webagent-app-access`).
 use crate::*;
 
@@ -23,6 +23,9 @@ pub(crate) async fn tier_end_service(app: App) {
         }
         if let Err(error) = crate::guest_retention::pass(&app, crate::now()).await {
             tracing::warn!(%error, "Guest expiry pass failed");
+        }
+        if let Err(error) = crate::api::designer::expire_due(&app, crate::now()).await {
+            tracing::warn!(%error, "Hidden designer session pass failed");
         }
     }
 }

@@ -188,7 +188,7 @@ async fn dashboard(
             });
             json!({"id":level.id,"name":level.name,"users":users,
                 "operator":level.id == "operator","runs_at_once":runs,
-                "daily_turns":level.daily_turns,"monthly_turns":level.monthly_turns})
+                "daily_turns":level.daily_turns,"weekly_turns":level.weekly_turns,"monthly_turns":level.monthly_turns})
         })
         .collect();
     let users_30_days: i64 = per_level.iter().map(|(_, count)| count).sum();

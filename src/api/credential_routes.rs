@@ -256,6 +256,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/issues/write"),
     none("/api/v3/admin/issues/{id}"),
     // A signed-in page's own script errors; not for widgets or agent browsers.
+    // The Chat designer's hidden session for one element (docs/designer-agent.md).
+    none("/api/v3/designer/sessions"),
     none("/api/v3/diagnostics/script-errors"),
     none("/api/v3/admin/models/catalog/history"),
     none("/api/v3/admin/models/catalog/local-models"),

@@ -10,8 +10,8 @@ Who may send how many messages to one agent, and who pays for a visitor's use.
 ## Levels (set by the agent's operator)
 
 Each capability level (Visitor, Member, custom levels; Agents → Identity → Member access) may set
-`daily_turns` (rolling 24 hours) and `monthly_turns` (rolling 30 days) with this agent
-(`crates/modules/access/src/capabilities.rs`). They are checked when a message is admitted
+`daily_turns` (rolling 24 hours), `weekly_turns` (rolling 7 days) and `monthly_turns` (rolling 30 days) with
+this agent (`crates/modules/access/src/capabilities.rs`; the windows are `run_limits::turn_windows`). They are checked when a message is admitted
 (`crates/modules/access/app/src/message_counts.rs` `enforce_turn_limits`, called from
 `crates/modules/chat/host/api/message_admission.rs`); a refusal raises one owner alert a day.
 Operators are never limited. `GET /agents/{id}/allowance` shows the caller what is left.

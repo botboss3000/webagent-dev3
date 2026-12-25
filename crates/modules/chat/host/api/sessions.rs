@@ -167,7 +167,7 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
                 .into_iter()
                 .map(|s| {
                     let listable = s.status.as_deref() == Some(wanted_status)
-                        && !s.has(webagent_storage::revisions::FLAG_MODULE_SILENT);
+                        && !s.has(webagent_storage::revisions::UNLISTED);
                     (s.id, listable)
                 })
                 .collect()
@@ -197,7 +197,7 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
             .store
             .get(&key("session", sid))
             .await?
-            .is_some_and(|s| s["module_silent"] == true)
+            .is_some_and(|s| webagent_storage::revisions::unlisted(&s))
         {
             continue;
         }
@@ -371,7 +371,7 @@ pub(crate) async fn create_session(State(app): State<App>, Json(body): Json<Valu
 }
 /// Finalize the app-directory projection on fresh creation and receipt replay.
 /// The owner-plane commit is already durable: never create a second session to recover it.
-async fn finish_session_creation(
+pub(crate) async fn finish_session_creation(
     store: &Store,
     result: &Value,
 ) -> std::result::Result<(), ApiError> {
@@ -438,6 +438,23 @@ pub(crate) async fn prepare_session_id(
     body: &Value,
     id: Option<String>,
 ) -> std::result::Result<PreparedSession, ApiError> {
+    prepare_session_for(app, body, id, false).await
+}
+/// A session with the assigned Designer agent, for the designer route only (it marks the session hidden).
+pub(crate) async fn prepare_designer_session(
+    app: &App,
+    designer: &str,
+) -> std::result::Result<PreparedSession, ApiError> {
+    prepare_session_for(app, &json!({"agent_id": designer}), None, true).await
+}
+/// Every way a session is made (the sessions route, delegation and start_session tools, Main Chat, widgets, module
+/// sessions) comes here; only the designer route may start one with the assigned Designer agent.
+async fn prepare_session_for(
+    app: &App,
+    body: &Value,
+    id: Option<String>,
+    designer: bool,
+) -> std::result::Result<PreparedSession, ApiError> {
     let supplied = match body.get("title") {
         None | Some(Value::Null) => None,
         Some(Value::String(title)) => Some(title.trim()),
@@ -460,6 +477,16 @@ pub(crate) async fn prepare_session_id(
         .map_err(|_| ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()))?;
     if !access.admitted() {
         return Err(ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()));
+    }
+    if crate::api::designer::refuses_session(
+        webagent_configuration::designer::assigned().as_deref(),
+        agent_id,
+        designer,
+    ) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            crate::api::designer::NOT_HERE.into(),
+        ));
     }
     if app.store.live_session_count().await? >= access.max_sessions() as usize {
         return Err(conflict("Session limit reached"));
@@ -785,6 +812,7 @@ pub(crate) async fn snapshot_query(
     };
     let component_revision = app.store.base_component_revision(&id).await?;
     let app_view = tools::core_app_control::projection(&app, &id).await?;
+    let designer_proposal = crate::api::designer::projection(&app, &id, &_session).await;
     let queue = crate::followup_queue::public(&app.store.followup_queue(&id).await?);
     // What this chat painted, and how a repaint is paced: the catch-up path for a live look
     // change (the push is the stream's `config_updated`).
@@ -793,6 +821,10 @@ pub(crate) async fn snapshot_query(
     let mut body = json!({"access":{"observer":crate::shared_projection::observer(&app),"operator_reply":crate::shared_projection::observer(&app)&&_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true,
         "can_send":!crate::shared_projection::observer(&app)||(_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true),"can_control":!crate::shared_projection::observer(&app),"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id(),"agent_operator":agent_operator},"usage":usage,"session":app.store.session_read_summary(&id).await?,
         "conversation_privacy":_session["conversation_privacy"],"messages":messages,"runs":runs,"runs_delta":runs_delta,"run_cursor":run_cursor,"run_window":run_window,"components":components,"artifacts":artifacts,"task_list":task_list,"component_revision":component_revision,"look_version":look["version"],"live_update":look["live_update"],"app_view":app_view,"last_seq":last_seq,"delta":delta.is_some(),"queue":queue["queue"],"queue_state":queue["queue_state"],"repeat_similarity":webagent_engine::gates::repeat_similarity()});
+    // Only a hidden Designer session with a fresh proposal carries this key, so other snapshots stay as they were.
+    if !designer_proposal.is_null() {
+        body["designer_proposal"] = designer_proposal;
+    }
     // Issue reports waiting for this person's Send: the oldest one, how many wait, and the card's
     // access sentence chosen from the chat's own privacy and whether the person asked owns the
     // chat (docs/issue-reporting.md). Absent when none wait.
@@ -968,7 +1000,7 @@ pub(crate) async fn session_tree_api(
             .into_iter()
             .filter(|fact| {
                 fact.status.as_deref() == Some("active")
-                    && !fact.has(webagent_storage::revisions::FLAG_MODULE_SILENT)
+                    && !fact.has(webagent_storage::revisions::UNLISTED)
                     && fact.agent_id.as_deref().unwrap_or("shared_default") == agent
             })
             .map(|fact| (fact.id, fact.parent_id))

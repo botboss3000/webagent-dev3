@@ -1,0 +1,25 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults.",
+  "settings": [
+    {
+      "id": "designer.agent_id",
+      "description": "Agent the Chat designer's Ask tab talks to; it can only propose look changes to the unsaved draft. Empty hides the Ask tab.",
+      "type": "agent_id",
+      "pointer": "/agent_id",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "assign the designer agent",
+        "choose which agent answers in the chat designer",
+        "turn off the designer Ask tab"
+      ],
+      "areas": [
+        "agents",
+        "chat",
+        "design"
+      ]
+    }
+  ],
+  "excluded": {}
+}

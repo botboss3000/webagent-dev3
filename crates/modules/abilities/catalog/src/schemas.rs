@@ -41,6 +41,7 @@ pub fn folder_handlers() -> impl Iterator<Item = &'static str> {
         native::user_files::TOOLS,
         tool_lists::AGENT_MANAGEMENT,
         tool_lists::IMAGE_GENERATION,
+        tool_lists::DESIGNER,
         tool_lists::CONFIG_CONTROLLER,
         webagent_abilities::base::FOLDER_TOOLS,
         webagent_abilities::base::CREDENTIAL_TOOLS,
@@ -262,6 +263,7 @@ fn core_native_schemas() -> Vec<Value> {
     schemas.extend(native::schemas(native::user_files::TOOLS));
     schemas.extend(folder_schemas(tool_lists::AGENT_MANAGEMENT));
     schemas.extend(folder_schemas(tool_lists::IMAGE_GENERATION));
+    schemas.extend(folder_schemas(tool_lists::DESIGNER));
     schemas.extend(folder_schemas(tool_lists::CONFIG_CONTROLLER));
     schemas.extend(native::schemas(native::app_control::TOOLS));
     schemas.extend(native::schemas(native::orchestration::TOOLS));
@@ -271,7 +273,9 @@ fn core_native_schemas() -> Vec<Value> {
     schemas.extend(native::schemas(webagent_abilities::base::TOOLS));
     schemas.extend(native::schemas(webagent_abilities::scripts::TOOLS));
     schemas.extend(native::schemas(webagent_abilities::base::CREDENTIAL_TOOLS));
-    schemas.extend(native::schemas(webagent_abilities::base::SELF_EDITING_TOOLS));
+    schemas.extend(native::schemas(
+        webagent_abilities::base::SELF_EDITING_TOOLS,
+    ));
     schemas.extend(native::schemas(webagent_abilities::base::UTILITY_TOOLS));
     schemas.extend(native::schemas(native::issue_reporting::TOOLS));
     #[cfg(any(test, feature = "test-support"))] schemas.push(json!({"type":"function","name":"test_owner_purchase","description":"Development-only owner authorization fixture",

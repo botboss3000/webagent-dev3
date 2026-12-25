@@ -194,6 +194,27 @@ pub fn check_ceiling(policy: &Value, ceiling: usize) -> Result<()> {
     Ok(())
 }
 
+/// A level's 24-hour, 7-day and 30-day message limits with one agent, as
+/// `(limit, window seconds, label)`. The 24-hour one is capped by the agent owner's plan
+/// (`ceilings`): its visitor ceiling for the Visitor level (widget guests included), its member
+/// ceiling for every other level. Operators are never limited (callers skip them).
+#[must_use]
+pub fn turn_windows(
+    level: &crate::capabilities::CapabilityLevel,
+    ceilings: &crate::OwnerLimits,
+) -> [(Option<u32>, i64, &'static str); 3] {
+    let ceiling = if level.id == "visitor" {
+        ceilings.visitor_daily_turns
+    } else {
+        ceilings.member_daily_turns
+    };
+    [
+        (lower(level.daily_turns, ceiling), 86_400, "24 hours"),
+        (level.weekly_turns, 7 * 86_400, "7 days"),
+        (level.monthly_turns, 30 * 86_400, "30 days"),
+    ]
+}
+
 /// The stricter of two optional limits (absent means no limit).
 #[must_use]
 pub fn lower<T: PartialOrd>(left: Option<T>, right: Option<T>) -> Option<T> {
@@ -220,6 +241,29 @@ pub fn daily_refusal(used: u64, turns: Option<u32>, whose: &str) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turn_windows_add_a_weekly_window_and_cap_only_the_daily_one() {
+        let mut level = crate::capabilities::CapabilityLevel::refused();
+        level.id = "member".into();
+        level.daily_turns = Some(30);
+        level.weekly_turns = Some(90);
+        level.monthly_turns = None;
+        let ceilings = crate::OwnerLimits {
+            member_daily_turns: Some(20),
+            ..Default::default()
+        };
+        assert_eq!(
+            turn_windows(&level, &ceilings),
+            [
+                (Some(20), 86_400, "24 hours"),
+                (Some(90), 604_800, "7 days"),
+                (None, 2_592_000, "30 days"),
+            ]
+        );
+        level.weekly_turns = Some(0);
+        assert!(level.validate().is_err(), "a zero weekly limit is refused");
+    }
 
     #[test]
     fn queue_levels_follow_the_owners_place_on_the_ladder() {

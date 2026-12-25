@@ -14,6 +14,8 @@ pub const AUTOMATION: &str = "automation";
 pub const KEEP_ALIVE: &str = "keep_alive";
 /// The next UTC day for an account whose runs paused at a daily limit: they resume then.
 pub const LIMIT_RESUME: &str = "limit_resume";
+/// The account's oldest hidden Chat designer session reaches 24 hours: it is erased then.
+pub const HIDDEN_EXPIRY: &str = "hidden_expiry";
 /// An agent owner has limit alerts waiting to become notices (see `usage_ledger`).
 pub const OWNER_ALERT: &str = "owner_alert";
 

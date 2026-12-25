@@ -317,6 +317,17 @@ impl
                     cancel,
                 )
                 .await
+            } else if crate::api::designer::owns(&name) {
+                crate::api::designer::execute(
+                    &app,
+                    &sid,
+                    &run_id,
+                    &generation,
+                    &pending_id,
+                    &name,
+                    &args,
+                )
+                .await
             } else if matches!(name.as_str(), "prompt_slot_read" | "prompt_slot_write") {
                 crate::api::sessions::execute_prompt_slot_receipted(
                     &app,

@@ -288,7 +288,11 @@ async fn reachable(host: &dyn NativeHost, sid: &str) -> Result<(Vec<Value>, bool
     let mut rows = Vec::new();
     for session in host.store().list("session:").await? {
         let id = session["id"].as_str().unwrap_or("");
-        if id == sid || session["status"] != "active" || session["module_silent"] == true {
+        if id == sid
+            || session["status"] != "active"
+            || session["module_silent"] == true
+            || session["designer_hidden"] == true
+        {
             continue;
         }
         let relation = relation(sid, &session);

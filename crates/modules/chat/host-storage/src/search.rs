@@ -185,6 +185,7 @@ impl SessionSearch for StorageStore {
                     bytes += size;
                     let doc = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
                     if doc["module_silent"] == true
+                        || doc["designer_hidden"] == true
                         || doc["status"] != status
                         || agent.is_some_and(|id| {
                             doc["agent_id"].as_str().unwrap_or("shared_default") != id
@@ -219,6 +220,7 @@ impl SessionSearch for StorageStore {
                     bytes += size + doc_size;
                     let doc = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
                     if doc["module_silent"] == true
+                        || doc["designer_hidden"] == true
                         || doc["status"] != status
                         || agent.is_some_and(|id| {
                             doc["agent_id"].as_str().unwrap_or("shared_default") != id

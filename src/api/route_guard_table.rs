@@ -308,6 +308,7 @@ POST /api/v3/config/propose
 POST /api/v3/core/vault/{sid}/{name}
 POST /api/v3/core/webhooks/{id}/token
 POST /api/v3/core/webhooks/{id}/token/show
+POST /api/v3/designer/sessions
 POST /api/v3/diagnostics/script-errors
 POST /api/v3/diagnostics/ui-trace/events
 POST /api/v3/embed/authorize

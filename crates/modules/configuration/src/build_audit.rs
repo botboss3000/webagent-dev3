@@ -47,7 +47,7 @@ pub fn validate(value: &Value) -> Result<()> {
 }
 
 /// Whether a non-empty string is an agent id: lowercase ASCII letters, digits, `_` and `-`, at most 64 bytes.
-fn valid_agent_id(value: &str) -> bool {
+pub(crate) fn valid_agent_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
         && value

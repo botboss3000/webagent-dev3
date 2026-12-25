@@ -31,6 +31,9 @@ pub struct CapabilityLevel {
     /// 24-hour and 30-day windows; Operators are never limited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daily_turns: Option<u32>,
+    /// Optional per-user cap over a rolling 7-day window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_turns: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monthly_turns: Option<u32>,
     /// Runs one user at this level may have going at once on this agent; the owner's tier's
@@ -71,6 +74,7 @@ impl CapabilityLevel {
             tool_exposure: off(Exposure::Off),
             skill_exposure: off(Exposure::Off),
             daily_turns: Some(0),
+            weekly_turns: Some(0),
             monthly_turns: Some(0),
             runs_at_once: Some(0),
             runtime: crate::runtime::RuntimeLimits::default(),
@@ -123,6 +127,7 @@ impl CapabilityLevel {
             || self.name.len() > 100
             || self.revision == 0
             || self.daily_turns == Some(0)
+            || self.weekly_turns == Some(0)
             || self.monthly_turns == Some(0)
             || self
                 .runs_at_once
@@ -331,6 +336,7 @@ impl Default for CapabilityLevels {
                         tool_exposure: BTreeMap::new(),
                         skill_exposure: BTreeMap::new(),
                         daily_turns: None,
+                        weekly_turns: None,
                         monthly_turns: None,
                         runs_at_once: None,
                         runtime: Default::default(),

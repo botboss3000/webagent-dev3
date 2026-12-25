@@ -144,9 +144,11 @@ struct Plan {
     folders: BTreeMap<String, String>,
 }
 
-/// A session any action may touch: not deleted, pinned or a main chat.
+/// A session any action may touch: not deleted, pinned, a main chat or a hidden Chat designer session (those are
+/// never listed and erase themselves after a day).
 fn removable(session: &Value) -> bool {
     matches!(session["status"].as_str(), Some("active" | "archived"))
+        && session["designer_hidden"] != true
         && session["pinned"] != true
         && session["main_chat"] != true
         && session["id"].as_str().is_some()
@@ -650,6 +652,14 @@ pub(crate) async fn service(app: App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_designer_sessions_are_never_offered() {
+        assert!(removable(&json!({"id": "a", "status": "active"})));
+        assert!(!removable(
+            &json!({"id": "a", "status": "active", "designer_hidden": true})
+        ));
+    }
 
     #[test]
     fn a_changed_storage_policy_is_noticed_once() {

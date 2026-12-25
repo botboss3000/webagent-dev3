@@ -1,0 +1,47 @@
+{
+  "name": "designer_propose",
+  "description": "Send a look change to the person's open Chat designer as one unsaved draft step: a JSON merge patch over the designed agent's saved web look (components and styles), a one-line summary and up to 3 next-step chips.",
+  "effect": "write",
+  "task": "exempt",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "patch": {
+        "type": "object",
+        "description": "JSON merge patch over the saved web look; checked by the same validator as a save."
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "chips": {
+        "type": "array",
+        "maxItems": 3,
+        "items": {
+          "type": "string",
+          "maxLength": 60
+        }
+      }
+    },
+    "required": [
+      "patch",
+      "summary"
+    ],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "make this button blue",
+      "round the corners of the message bubbles"
+    ],
+    "keywords": [
+      "designer",
+      "look"
+    ]
+  }
+}

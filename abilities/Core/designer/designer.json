@@ -1,0 +1,17 @@
+{
+  "display_name": "Designer",
+  "kind": "ability",
+  "description": "Propose look changes for the Chat designer: they reach only the person's open page as an unsaved draft, which they save or undo themselves.",
+  "icon": "palette",
+  "color": "#ff9e64",
+  "order": 16,
+  "placeholder": false,
+  "readiness": "ready",
+  "config": {},
+  "migration_note": "Native V3 tools served by the chat host (crates/modules/chat/host/api/designer.rs); they run only in hidden Chat designer sessions.",
+  "skill_summary": "Change the clicked element's look in the Chat designer with designer_propose; read other elements with designer_read_element.",
+  "owner_tier": [
+    "free",
+    "administrator"
+  ]
+}

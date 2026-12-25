@@ -272,6 +272,16 @@ pub async fn prepare_session_document<C: RecordCodec>(
             Some(label) => object.insert("outside_agent".into(), label.clone()),
             None => object.remove("outside_agent"),
         };
+        // A hidden Chat designer session stays hidden, private and bound to its element (docs/designer-agent.md).
+        for field in ["designer_hidden", "designer_target", "designer_element"] {
+            match previous.get(field) {
+                Some(value) => object.insert(field.into(), value.clone()),
+                None => object.remove(field),
+            };
+        }
+        if previous["designer_hidden"] == true {
+            object.insert("conversation_privacy".into(), json!("private"));
+        }
         if previous["history_revision"].as_u64().unwrap_or(0)
             > object
                 .get("history_revision")
@@ -446,6 +456,7 @@ pub async fn ordered_sessions_among<C: RecordCodec>(
     for raw in rows {
         let session = codec.unseal(&raw)?;
         if session["module_silent"] != true
+            && session["designer_hidden"] != true
             && session["status"] == if archived { "archived" } else { "active" }
         {
             if !session["id"].is_string() {

@@ -639,6 +639,17 @@ pub const FLAG_MODULE_SILENT: i64 = 2;
 pub const FLAG_CHILD: i64 = 4;
 /// `SessionFacts::flags`: naming still waits for the first message (`auto_naming.stage`).
 pub const FLAG_AWAITING_MESSAGE: i64 = 8;
+/// `SessionFacts::flags`: a hidden Chat designer session (`designer_hidden` true), written only by
+/// the designer route and deleted 24 hours after creation (docs/designer-agent.md).
+pub const FLAG_HIDDEN: i64 = 16;
+/// Sessions no list, search, count or agent tool shows: module-silent and hidden ones (test with `has`).
+pub const UNLISTED: i64 = FLAG_MODULE_SILENT | FLAG_HIDDEN;
+
+/// Whether a session record is one no list, search or agent tool shows (see [`UNLISTED`]).
+#[must_use]
+pub fn unlisted(session: &serde_json::Value) -> bool {
+    session["module_silent"] == true || session["designer_hidden"] == true
+}
 
 /// The plain facts of one session record that counting, drafts, sub-agent lookups and the
 /// purge of deleted sessions need (stream B6): ids, status, flags and times only, no content.
@@ -667,6 +678,7 @@ impl SessionFacts {
         let flag = |on: bool, bit: i64| if on { bit } else { 0 };
         let flags = flag(session["main_chat"] == true, FLAG_MAIN_CHAT)
             | flag(session["module_silent"] == true, FLAG_MODULE_SILENT)
+            | flag(session["designer_hidden"] == true, FLAG_HIDDEN)
             | flag(session["parent_session_id"].is_string(), FLAG_CHILD)
             | flag(
                 session["auto_naming"]["stage"] == "awaiting_message",

@@ -232,6 +232,14 @@ async fn agents(
         {
             continue;
         }
+        // The Designer agent is used only from the Chat designer: listed only for those who manage it.
+        if !crate::api::designer::listed(
+            webagent_configuration::designer::assigned().as_deref(),
+            &id,
+            rights["can_manage"] == true,
+        ) {
+            continue;
+        }
         value["can_manage"] = rights["can_manage"].clone();
         // The owner's own pages (Dashboard) show only to the owner and administrators.
         value["is_owner"] = json!(rights["owner_id"] == caller.user_id.as_str());

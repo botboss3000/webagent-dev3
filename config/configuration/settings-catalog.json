@@ -70,6 +70,10 @@
       "descriptors": "config/system/build-audit.settings.json"
     },
     {
+      "config": "config/system/designer.json",
+      "descriptors": "config/system/designer.settings.json"
+    },
+    {
       "config": "config/browser/browser-limits.json",
       "descriptors": "config/browser/browser-limits.settings.json"
     },
