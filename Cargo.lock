@@ -3743,12 +3743,14 @@ dependencies = [
  "webagent-accounts-host",
  "webagent-app-state",
  "webagent-host-core",
+ "webagent-notifications-host-storage",
  "webagent-outside-agents",
  "webagent-person-requests",
  "webagent-platform",
  "webagent-push",
  "webagent-storage-host",
  "webagent-store-host",
+ "webagent-webapp",
 ]
 
 [[package]]

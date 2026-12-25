@@ -106,9 +106,9 @@ address forms exactly; only scheme and host compare without case.
 ```json
 {"state":"sign_in|ready","request":"<sealed>","client":{"name":"Claude","host":"claude.ai","return_host":"claude.ai","loopback":false,"checked":true},
  "agent":{"id":"…","name":"…"},"way":"mcp_agent","account":{"username":"…"},"level":"Member","administrator":false,
- "tools":0,"guard_on":true,"visitor":false,"earlier_visitors":[{"line":"…","last_used_at":0}],"ends_at":1766600000,"deny_url":"…error=access_denied&state=…&iss=…"}
+ "guard_on":true,"ends_at":1766600000,"deny_url":"…error=access_denied&state=…&iss=…"}
 ```
-- Signed out: `account`, `level`, `tools` absent, `agent.name` present only when `visitor` is true. A guest's browser cookie counts as signed out.
+- Signed out: `account`, `level` and `agent` are absent. A6 adds `visitor` and `earlier_visitors`, and then the agent's name where visitors may connect. P3 adds the number of tools. A guest's browser cookie counts as signed out.
 - `guard_on`: whether the level's Tool guard is on and the agent's guard mode enforces. `earlier_visitors`: only with a valid return cookie (section 7).
 - `checked` = client document (its host is proven); false = self-registered (name and host are only claims).
 - A bad client, return address or resource is **shown on the page and never redirected to**: 400 `{"error":"…"}`. Other faults
@@ -156,8 +156,8 @@ It works with the present cookie and policy without loosening either:
   `location.reload()` (:34), so the query survives. Password, second step and account creation are unchanged. A new account awaiting approval sees the existing message.
 - **Open registration**: the shell's `gate()` lets signed-out people through; this page does not use `gate()`.
 
-**Confirm it is you** (user question): when answered yes, an administrator allowing any of the three ways must have a proof from the last 10 minutes for this sign-in, using the existing `POST /auth/reauth` form
-(`web/pages/account/passkeys.js:30`) and `reauth_fresh` (`crates/modules/accounts/src/account_tokens.rs:254`, today crate-private; needs one public wrapper). Without it `approve` answers 403 `{"error":"Confirm it is you first","reauth":true}`.
+**Confirm it is you** (decided: yes): an administrator allowing any of the three ways must have a proof from the last 10 minutes for this sign-in, using the existing `POST /auth/reauth` form
+(`web/pages/account/passkeys.js:30`) and `reauth_fresh` (`crates/modules/accounts/src/account_tokens.rs:254`, through `confirmed_recently`). Without it `approve` answers 403 `{"error":"Confirm it is you first","reauth":true}`.
 
 Wording (Allow never has a remembered answer; the page never skips):
 - Client document (its address is proven, its name is not: whoever hosts a document writes the name in it): title "Connect **claude.ai**, which calls itself **Claude**, to **<agent name>**". Below: "You will return to claude.ai."
@@ -165,8 +165,8 @@ Wording (Allow never has a remembered answer; the page never skips):
 - On every page, above the buttons: "Continue only if you just started this yourself." The lists and the chat label show the same pair, name and address, with "(not checked)" for a self-registered one.
 - Loopback: "You will return to a program on this computer."
 - `a2a`, `mcp_agent`: "It can send messages to this agent as you (<username>, <level>). They count toward your message allowance." Then the approval mode and Tool guard sentences of the next line: the agent runs tools for it.
-- `mcp_tools`: "It can use all <n> tools your level has with this agent, as you. This agent's approval mode decides what asks you first." Then, by the live setting: "Critical tools always ask you." or "The Tool guard is off for your level, so in Auto mode nothing asks you first." Then: "It can read this agent's instructions if your level can, and your other chats with this agent."
-- Administrator, warning style. `mcp_tools`: "You are an administrator. This includes administrator tools." `a2a`, `mcp_agent`: "You are an administrator. By asking this agent, it can make it use administrator tools." Shown only when the level offers such tools on this agent.
+- `mcp_tools`: "It can use all the tools your level has with this agent, as you (<username>, <level>). (P3 adds their number.) This agent's approval mode decides what asks you first." Then, by the live setting: "Critical tools always ask you." or "The Tool guard is off for your level, so in Auto mode nothing asks you first." Then: "It can read this agent's instructions if your level can, and your other chats with this agent."
+- Administrator, warning style. `mcp_tools`: "You are an administrator. This includes administrator tools." `a2a`, `mcp_agent`: "You are an administrator. By asking this agent, it can make it use administrator tools." Shown to every administrator.
 - "Ends on <date>. You can cancel it any time under Account, Connected agents." Buttons **Allow**, **Cancel**.
 - Visitor: "Continue as visitor: no account. The app that connects can open the approval links it gets for this visitor."
 

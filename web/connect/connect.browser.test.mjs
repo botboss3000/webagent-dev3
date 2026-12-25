@@ -1,0 +1,156 @@
+// The page where a person allows an outside agent (web/connect/), against a stub of the server:
+// signed out, allowed, refused, an administrator's confirmation, and names that try to be markup.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const QUERY = '?client_id=x&state=a%20b';
+const SHOWN = {
+  state: 'ready', request: 'sealed', way: 'mcp_agent', deny_url: '/back?error=access_denied',
+  client: { name: 'Claude', host: 'claude.ai', return_host: 'claude.ai', loopback: false, checked: true },
+  agent: { id: 'helper', name: 'Helper' }, account: { username: 'person' }, level: 'Member',
+  administrator: false, guard_on: true, ends_at: 1800000000,
+};
+
+/** The stub's present answers and what it was asked. */
+let state;
+function reset(change = {}) {
+  state = { signedIn: true, shown: SHOWN, status: 200, needsProof: false, proven: false, calls: [], ...change };
+}
+
+async function serve(request, response) {
+  const url = new URL(request.url, 'http://127.0.0.1');
+  const json = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); };
+  if (url.pathname === '/back') { response.writeHead(200, { 'content-type': 'text/html' }); return response.end('Back at the app'); }
+  if (url.pathname.startsWith('/api/v3/')) {
+    let text = '';
+    for await (const chunk of request) text += chunk;
+    const route = url.pathname.slice('/api/v3'.length);
+    state.calls.push({ route, body: text ? JSON.parse(text) : null, csrf: request.headers['x-csrf-token'] });
+    if (route === '/auth/me') return state.signedIn ? json(200, { csrf_token: 'csrf-1' }) : json(401, { error: 'Sign in required' });
+    if (route === '/auth/access-mode') return json(200, { guest_access: true });
+    if (route === '/oauth/consent/preview') return json(state.status, state.shown);
+    if (route === '/oauth/consent/approve') {
+      return state.needsProof && !state.proven ? json(403, { error: 'Confirm it is you first', reauth: true }) : json(200, { redirect: '/back?code=c1' });
+    }
+    if (route === '/auth/second-factors') return json(200, { passkeys: 0, totp: true });
+    if (route === '/auth/reauth') {
+      state.proven = state.calls.at(-1).body.password === 'right';
+      return state.proven ? json(200, { ok: true }) : json(403, { error: 'Wrong password or code' });
+    }
+    return json(404, { error: 'Not found' });
+  }
+  try {
+    const rel = url.pathname === '/oauth/authorize' ? '/web/connect/connect.html' : url.pathname;
+    const file = path.resolve(WEB, '..', '.' + rel);
+    if (!file.startsWith(WEB + path.sep)) throw Error('outside');
+    response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    response.end(await readFile(file));
+  } catch {
+    response.writeHead(404);
+    response.end('{}');
+  }
+}
+
+const server = createServer(serve);
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+test.after(async () => { await browser.close(); server.close(); });
+
+const calls = (route) => state.calls.filter((one) => one.route === route);
+
+for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['desktop', { width: 1280, height: 800 }]]) {
+  const open = async (t, change) => {
+    reset(change);
+    const page = await browser.newPage({ viewport });
+    t.after(() => page.close());
+    await page.goto(`${origin}/oauth/authorize${QUERY}`);
+    return page;
+  };
+
+  test(`${name}: Allow sends back what was shown and goes where the server says`, async (t) => {
+    const page = await open(t);
+    await page.getByRole('heading').waitFor();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/allow-${name}.png`, fullPage: true });
+    assert.equal(await page.getByRole('heading').innerText(), 'Connect claude.ai, which calls itself Claude, to Helper');
+    const text = await page.locator('main').innerText();
+    for (const part of ['person, Member', 'Critical tools always ask you.', 'You will return to claude.ai.', 'Continue only if you just started this yourself.']) assert.ok(text.includes(part), part);
+    assert.ok(!text.includes('administrator'));
+    for (const button of await page.getByRole('button').all()) {
+      const box = await button.boundingBox();
+      assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= viewport.width, JSON.stringify(box));
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal(calls('/oauth/consent/preview')[0].body.query, QUERY);
+    await page.getByRole('button', { name: 'Allow' }).click();
+    await page.waitForURL('**/back?code=c1');
+    assert.deepEqual(calls('/oauth/consent/approve').map((one) => [one.body, one.csrf]), [[{ request: 'sealed' }, 'csrf-1']]);
+  });
+
+  test(`${name}: Cancel connects nothing`, async (t) => {
+    const page = await open(t);
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForURL('**/back?error=access_denied');
+    assert.equal(calls('/oauth/consent/approve').length, 0);
+  });
+
+  test(`${name}: signed out, the sign-in screen opens without a guest button`, async (t) => {
+    const page = await open(t, { signedIn: false, shown: { state: 'sign_in', way: 'mcp_agent', client: SHOWN.client } });
+    await page.locator('[data-private-access-reveal]').click();
+    await page.locator('#login-username').waitFor();
+    await page.waitForLoadState('networkidle');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/sign-in-${name}.png` });
+    assert.ok(await page.locator('#guest-login').isHidden());
+    assert.equal(page.url(), `${origin}/oauth/authorize${QUERY}`);
+  });
+
+  test(`${name}: an administrator confirms it is them`, async (t) => {
+    const page = await open(t, { needsProof: true, shown: { ...SHOWN, administrator: true, guard_on: false } });
+    await page.getByRole('button', { name: 'Allow' }).click();
+    await page.getByLabel('Current password').fill('wrong');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/confirm-${name}.png`, fullPage: true });
+    const text = await page.locator('main').innerText();
+    assert.ok(text.includes('it can make it use administrator tools') && text.includes('The Tool guard is off'));
+    await page.getByRole('button', { name: 'Confirm and allow' }).click();
+    await page.getByText('Wrong password or code').waitFor();
+    await page.getByLabel('Current password').fill('right');
+    await page.getByLabel(/authenticator/).fill('123 456');
+    await page.getByRole('button', { name: 'Confirm and allow' }).click();
+    await page.waitForURL('**/back?code=c1');
+    assert.deepEqual(calls('/auth/reauth').map((one) => one.body), [{ password: 'wrong' }, { password: 'right', code: '123456' }]);
+  });
+}
+
+test('an app that registered itself is not presented as checked, and its name is only text', async (t) => {
+  const name = '<img src=x onerror=window.hit=1>';
+  reset({ shown: { ...SHOWN, client: { name, host: '127.0.0.1', return_host: '127.0.0.1', loopback: true, checked: false } } });
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.goto(`${origin}/oauth/authorize${QUERY}`);
+  await page.getByRole('heading').waitFor();
+  assert.equal(await page.getByRole('heading').innerText(), `Connect an app that calls itself ${name} to Helper`);
+  const text = await page.locator('main').innerText();
+  assert.ok(text.includes('WebAgent could not check who this is.') && text.includes('a program on this computer'));
+  assert.equal(await page.evaluate(() => window.hit), undefined);
+});
+
+test('a refused request is explained, with a way back only when the server gives one', async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  reset({ status: 400, shown: { error: 'This address does not belong to an agent here.' } });
+  await page.goto(`${origin}/oauth/authorize${QUERY}`);
+  await page.getByText('This address does not belong').waitFor();
+  assert.equal(await page.getByRole('button').count(), 0);
+  reset({ status: 400, shown: { error: 'Unusable request.', deny_url: '/back?error=invalid_request' } });
+  await page.reload();
+  await page.getByRole('button', { name: 'Go back to the app' }).click();
+  await page.waitForURL('**/back?error=invalid_request');
+});

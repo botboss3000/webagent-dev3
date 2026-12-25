@@ -34,8 +34,9 @@ function stylesheet() {
 
 const signedIn = () => window.location.reload();
 
-/** The sign-in screen over the whole page; it stays until a sign-in reloads the page. */
-export async function showSignIn() {
+/** The sign-in screen over the whole page; it stays until a sign-in reloads the page. `guest: false`
+ * leaves "Continue as guest" out, where only an account will do. */
+export async function showSignIn({ guest = true } = {}) {
   stylesheet();
   const overlay = document.createElement('div');
   overlay.id = 'app-restricted-overlay';
@@ -76,7 +77,7 @@ export async function showSignIn() {
   const approval = overlay.querySelector('.private-access-approval');
   try {
     const policy = await call('/auth/access-mode');
-    $('guest-login').hidden = !policy.guest_access;
+    $('guest-login').hidden = !guest || !policy.guest_access;
     approval.hidden = policy.access_mode !== 'admin_approval';
   } catch {
     $('guest-login').hidden = true;

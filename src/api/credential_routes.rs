@@ -568,6 +568,11 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/oauth/register"),
     public("/oauth/token"),
     public("/oauth/revoke"),
+    // The page where a person allows an outside agent, and what it shows.
+    public("/oauth/authorize"),
+    public("/api/v3/oauth/consent/preview"),
+    // Allow: a person's own sign-in only (guests and other credentials refused in the handler).
+    none("/api/v3/oauth/consent/approve"),
     public("/robots.txt"),
     public("/sitemap.xml"),
     public("/wiki"),

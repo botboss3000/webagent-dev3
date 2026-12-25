@@ -1,0 +1,348 @@
+//! What the consent page shows and what its Allow does (docs/outside-agents.md). What was
+//! shown travels sealed through the page, so the person allows exactly what they read and
+//! nothing has to be stored for a page somebody only looked at.
+use crate::routes::{failed, not_found, uncached, Door};
+use crate::standing::{rights, Rights};
+use crate::tokens::{issue_code, CONNECTION_SECONDS};
+use crate::{client, Unknown};
+use anyhow::Result;
+use axum::extract::Extension;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use axum::Json;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use webagent_access::Role;
+use webagent_access_host_storage::AccessPolicyStore;
+use webagent_accounts_host::AccountsStore;
+use webagent_app_state::{person_only, App, State};
+use webagent_host_core::ApiError;
+use webagent_outside_agents::{answer_address, Approved, Asked, Basis, Unreadable, Way};
+use webagent_store_host::store::StoreExt;
+
+const SEAL: &[u8] = b"outside-consent:v1";
+/// How long a shown request may be allowed, in seconds.
+const SHOWN_SECONDS: i64 = 10 * 60;
+/// The same sentence for an unknown agent, so the page does not tell which agents exist.
+const NO_WAY_IN: &str = "Your access to this agent does not include outside agents through this \
+     way. Ask the agent's owner to switch it on.";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Query {
+    query: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Allowed {
+    request: String,
+}
+
+/// What was shown, and until when it may be allowed.
+#[derive(Serialize, Deserialize)]
+struct Shown {
+    approved: Approved,
+    state: Option<String>,
+    until: i64,
+}
+
+fn refused(status: StatusCode, text: &str) -> Response {
+    uncached((status, Json(json!({"error": text}))).into_response())
+}
+
+/// The words for a request that leads nowhere: the page shows them and sends nobody back.
+fn unreadable(what: Unreadable) -> Response {
+    let text = match what {
+        Unreadable::Query => "This request is not complete, or too long.",
+        Unreadable::Client => "This request does not say which app is asking.",
+        Unreadable::ReturnAddress => {
+            "This app wants you to return to an address it did not register."
+        }
+        Unreadable::Resource => "This address does not belong to an agent here.",
+    };
+    refused(StatusCode::BAD_REQUEST, text)
+}
+
+/// The person with an account who is signed in in this browser. A guest counts as signed out:
+/// a visitor connects by a step of its own.
+pub(crate) async fn signed_in(app: &App, headers: &HeaderMap) -> Result<Option<String>> {
+    let token = webagent_accounts::session_token(headers);
+    let found = app
+        .store
+        .accounts_repository()
+        .inspect_session(token, webagent_host_core::now())
+        .await?;
+    let Some(found) = found else {
+        return Ok(None);
+    };
+    let principal = webagent_access::Principal::from_account(found.account_state())?;
+    let person = principal.active() && principal.role != Role::Guest;
+    Ok(found.finish().filter(|_| person).map(|_| principal.user_id))
+}
+
+impl Door<'_> {
+    /// What the page shows for the raw `query` of its own address to `person`, the signed-in
+    /// account if there is one.
+    pub async fn preview(&self, query: &str, person: Option<&str>) -> Result<Response> {
+        let Some((settings, origin)) = self.open()? else {
+            return Ok(not_found());
+        };
+        let asked = match Asked::read(query, origin) {
+            Ok(asked) => asked,
+            Err(what) => return Ok(unreadable(what)),
+        };
+        let setups = settings.setups_per_minute;
+        let found = client(
+            self.store,
+            self.attempts,
+            setups,
+            origin,
+            &asked.client_id,
+            self.now,
+        );
+        let app = match found.await {
+            Ok(app) => app,
+            Err(Unknown::Id) => return Ok(unreadable(Unreadable::Client)),
+            Err(Unknown::Document) => {
+                let text = "The app that is asking could not be checked. Try again from the app.";
+                return Ok(refused(StatusCode::BAD_REQUEST, text));
+            }
+            Err(Unknown::Busy(wait)) => {
+                let text = "Too many apps are connecting at the moment. Try again in a minute.";
+                let mut response = refused(StatusCode::TOO_MANY_REQUESTS, text);
+                let headers = response.headers_mut();
+                headers.insert(header::RETRY_AFTER, wait.into());
+                return Ok(response);
+            }
+        };
+        let Some(facts) = app.facts(&asked.redirect_uri) else {
+            return Ok(unreadable(Unreadable::ReturnAddress));
+        };
+        // From here on the way back is the app's own, so it may be answered there.
+        let back = |code| {
+            let state = asked.state.as_deref();
+            answer_address(&asked.redirect_uri, ("error", code), state, origin)
+        };
+        let code_challenge = match &asked.code_challenge {
+            Ok(challenge) => challenge.clone(),
+            Err(fault) => {
+                let text = "The app that is asking sent a request this site cannot use.";
+                let body = json!({"error": text, "deny_url": back(fault.code())});
+                return Ok(uncached(
+                    (StatusCode::BAD_REQUEST, Json(body)).into_response(),
+                ));
+            }
+        };
+        let mut shown = json!({
+            "client": {
+                "name": facts.name,
+                "host": facts.host,
+                "return_host": facts.return_host,
+                "loopback": asked.redirect_uri.starts_with("http://"),
+                "checked": facts.checked,
+            },
+            "way": asked.way,
+            "deny_url": back("access_denied"),
+        });
+        let Some(user) = person else {
+            shown["state"] = json!("sign_in");
+            return Ok(uncached(Json(shown).into_response()));
+        };
+        let Some(standing) = self.stands(user, &asked.agent_id, asked.way).await? else {
+            return Ok(refused(StatusCode::FORBIDDEN, NO_WAY_IN));
+        };
+        let time = self.time();
+        let sealed = Shown {
+            approved: Approved {
+                user_id: user.to_owned(),
+                agent_id: asked.agent_id,
+                way: asked.way,
+                client: facts,
+                basis: standing.basis,
+                redirect_uri: asked.redirect_uri,
+                code_challenge,
+                resource: asked.resource,
+                visitor_proof: None,
+            },
+            state: asked.state,
+            until: time + SHOWN_SECONDS,
+        };
+        let sealed = self
+            .store
+            .codec
+            .seal_bytes(SEAL, &serde_json::to_vec(&sealed)?)?;
+        shown["state"] = json!("ready");
+        shown["request"] = json!(URL_SAFE_NO_PAD.encode(sealed));
+        shown["agent"] = json!({
+            "id": standing.agent_id,
+            "name": standing.agent_name,
+        });
+        shown["account"] = json!({"username": standing.username});
+        shown["level"] = json!(standing.level);
+        shown["administrator"] = json!(standing.administrator);
+        shown["guard_on"] = json!(standing.guard_on);
+        shown["ends_at"] = json!(time + CONNECTION_SECONDS);
+        Ok(uncached(Json(shown).into_response()))
+    }
+
+    /// Allow what `request` holds, for the person signed in as `person` by `sign_in`: a
+    /// one-time code for the app. Everything is checked again, because the page may have been
+    /// open for a while.
+    pub async fn approve(&self, request: &str, person: &str, sign_in: &str) -> Result<Response> {
+        let Some((_, origin)) = self.open()? else {
+            return Ok(not_found());
+        };
+        let shown = URL_SAFE_NO_PAD
+            .decode(request)
+            .ok()
+            .and_then(|sealed| self.store.codec.unseal_bytes(SEAL, &sealed).ok())
+            .and_then(|plain| serde_json::from_slice::<Shown>(&plain).ok());
+        let old = "This request is too old. Reload this page.";
+        let Some(shown) = shown.filter(|shown| self.time() < shown.until) else {
+            return Ok(refused(StatusCode::GONE, old));
+        };
+        let approved = shown.approved;
+        if approved.user_id != person {
+            let text = "You are signed in as someone else now. Reload this page.";
+            return Ok(refused(StatusCode::CONFLICT, text));
+        }
+        let (agent, way) = (&approved.agent_id, approved.way);
+        let Some(standing) = self.stands(person, agent, way).await? else {
+            return Ok(refused(StatusCode::FORBIDDEN, NO_WAY_IN));
+        };
+        if standing.basis != approved.basis {
+            let text = "Your access to this agent has changed. Reload this page.";
+            return Ok(refused(StatusCode::CONFLICT, text));
+        }
+        if standing.administrator {
+            let accounts = self.store.accounts_repository();
+            if !accounts
+                .confirmed_recently(person, sign_in, self.now)
+                .await?
+            {
+                let body = json!({"error": "Confirm it is you first", "reauth": true});
+                return Ok(uncached(
+                    (StatusCode::FORBIDDEN, Json(body)).into_response(),
+                ));
+            }
+        }
+        let code = issue_code(self.store, &approved, self.time()).await?;
+        let state = shown.state.as_deref();
+        let redirect = answer_address(&approved.redirect_uri, ("code", &code), state, origin);
+        Ok(uncached(
+            Json(json!({"redirect": redirect})).into_response(),
+        ))
+    }
+
+    /// How `user` stands with `agent` now; none when this way is not open to them.
+    async fn stands(&self, user: &str, agent: &str, way: Way) -> Result<Option<Stands>> {
+        let Some(account) = self.store.account_by_id(user).await? else {
+            return Ok(None);
+        };
+        let live = match self.store.live_access(user, agent).await {
+            Ok(live) => live,
+            Err(error) => {
+                return match error.downcast_ref::<sqlx::Error>() {
+                    // No such agent.
+                    None | Some(sqlx::Error::RowNotFound) => Ok(None),
+                    Some(_) => Err(error),
+                };
+            }
+        };
+        let administrator = live.principal.administrator();
+        let basis = Basis {
+            generation: account["generation"].as_str().unwrap_or_default().into(),
+            level: live.capability_level.id.clone(),
+            administrator,
+        };
+        match rights(self.store, user, agent, way, &basis).await? {
+            Rights::Open => {}
+            Rights::Paused(_) | Rights::Lost(_) => return Ok(None),
+        }
+        let view = self.store.for_agent(agent).await?;
+        let agent_name = sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
+            .bind(agent)
+            .fetch_one(&view.agent_pool)
+            .await?;
+        let abilities = view.agent_abilities_for(agent).await?;
+        // The two places that turn the Tool guard off or make it only record (Engine
+        // `guard_mode`): the agent's own setting and the level's.
+        let setting = abilities["settings"]["task_progress"]["critical_guard"].as_str();
+        let guard_on = live.capability_level.runtime.critical_guard_on()
+            && !matches!(setting, Some("off" | "record"));
+        Ok(Some(Stands {
+            agent_id: agent.to_owned(),
+            agent_name,
+            username: account["username"].as_str().unwrap_or_default().into(),
+            level: live.capability_level.name,
+            administrator,
+            guard_on,
+            basis,
+        }))
+    }
+}
+
+struct Stands {
+    agent_id: String,
+    agent_name: String,
+    username: String,
+    level: String,
+    administrator: bool,
+    guard_on: bool,
+    basis: Basis,
+}
+
+/// The page itself is the same for everyone; it asks for its contents.
+pub(crate) async fn page(State(app): State<App>) -> Response {
+    match Door::live(&app).open() {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found(),
+        Err(error) => return failed(&error),
+    }
+    match webagent_webapp::pages::web_page("connect/connect.html").await {
+        Ok(html) => uncached(Html(html).into_response()),
+        Err(error) => failed(&error.into()),
+    }
+}
+
+pub(crate) async fn preview(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(sent): Json<Query>,
+) -> Response {
+    let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let host = text(header::HOST).unwrap_or_default();
+    if !webagent_accounts::valid_origin(text(header::ORIGIN), host, app.secure) {
+        return refused(StatusCode::FORBIDDEN, "Invalid request origin");
+    }
+    let person = match signed_in(&app, &headers).await {
+        Ok(person) => person,
+        Err(error) => return failed(&error),
+    };
+    let door = Door::live(&app);
+    let shown = door.preview(&sent.query, person.as_deref()).await;
+    shown.unwrap_or_else(|error| failed(&error))
+}
+
+/// Behind the ordinary sign-in, with its request token and origin check.
+pub(crate) async fn approve(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Json(sent): Json<Allowed>,
+) -> Result<Response, ApiError> {
+    person_only(&identity)?;
+    let text = |name: &str| identity[name].as_str().unwrap_or_default();
+    // Only a person's own browser sign-in; a guest connects by a step of its own.
+    if text("_credential") != webagent_access::identity::CredentialKind::Person.name()
+        || text("_role") == "guest"
+    {
+        let error = "Sign in with your account to connect an outside agent";
+        return Err(ApiError(StatusCode::FORBIDDEN, error.into()));
+    }
+    let door = Door::live(&app);
+    Ok(door
+        .approve(&sent.request, text("_user_id"), text("_auth_key"))
+        .await?)
+}

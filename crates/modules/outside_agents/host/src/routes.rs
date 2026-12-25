@@ -4,6 +4,7 @@
 //! no public https address, the documents and the registration do not exist and no tokens are
 //! given; giving a connection up always works.
 use crate::clients::{admit_setup, register};
+use crate::consent;
 use crate::tokens::{exchange, refresh, revoke, Exchange, Refresh, Refusal};
 use anyhow::Result;
 use axum::body::Bytes;
@@ -21,7 +22,7 @@ use webagent_app_state::{App, State};
 use webagent_outside_agents::{
     resource_address, resource_of_path, Registration, RegistrationFault,
 };
-use webagent_storage_host::StorageStore;
+use webagent_store_host::Store;
 
 const MAX_BODY: usize = 16 * 1024;
 /// Seconds an app is asked to wait when no answer can be given now.
@@ -29,7 +30,7 @@ const LATER: u64 = 60;
 
 /// What the addresses work with.
 pub(crate) struct Door<'a> {
-    pub store: &'a StorageStore,
+    pub store: &'a Store,
     pub attempts: &'a LoginAttempts,
     /// `https://host`, never a default: a wrong one would name another server's tokens.
     pub origin: Option<String>,
@@ -37,9 +38,9 @@ pub(crate) struct Door<'a> {
 }
 
 impl<'a> Door<'a> {
-    fn live(app: &'a App) -> Self {
+    pub(crate) fn live(app: &'a App) -> Self {
         Self {
-            store: &app.store.0,
+            store: &app.store,
             attempts: &app.login_attempts,
             origin: webagent_push::public_origin(),
             now: webagent_host_core::now(),
@@ -47,7 +48,7 @@ impl<'a> Door<'a> {
     }
 
     /// The settings and the public address while outside agents may connect at all.
-    fn open(&self) -> Result<Option<(Settings, &str)>> {
+    pub(crate) fn open(&self) -> Result<Option<(Settings, &str)>> {
         let settings = Settings::live(&self.store.read_access_policy()?);
         Ok(self
             .origin
@@ -56,7 +57,7 @@ impl<'a> Door<'a> {
             .map(|origin| (settings, origin)))
     }
 
-    fn time(&self) -> i64 {
+    pub(crate) fn time(&self) -> i64 {
         i64::try_from(self.now).unwrap_or(i64::MAX)
     }
 
@@ -233,13 +234,13 @@ impl Form {
     }
 }
 
-fn uncached(mut response: Response) -> Response {
+pub(crate) fn uncached(mut response: Response) -> Response {
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
-fn not_found() -> Response {
+pub(crate) fn not_found() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({"error": "Not found"}))).into_response()
 }
 
@@ -263,10 +264,12 @@ fn unavailable() -> Response {
 }
 
 fn answer(result: Result<Response>) -> Response {
-    result.unwrap_or_else(|error| {
-        tracing::warn!(%error, "An outside agent's sign-in request failed");
-        unavailable()
-    })
+    result.unwrap_or_else(|error| failed(&error))
+}
+
+pub(crate) fn failed(error: &anyhow::Error) -> Response {
+    tracing::warn!(%error, "An outside agent's sign-in request failed");
+    unavailable()
 }
 
 async fn resource_document(State(app): State<App>, Path(path): Path<String>) -> Response {
@@ -303,6 +306,15 @@ pub fn public_router() -> Router<App> {
         .route("/oauth/register", post(register_app))
         .route("/oauth/token", post(token))
         .route("/oauth/revoke", post(revoke_token))
+        .route("/oauth/authorize", get(consent::page))
+        .route("/api/v3/oauth/consent/preview", post(consent::preview))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .merge(crate::handover::router())
+}
+
+/// The one route behind the ordinary sign-in: the person's Allow.
+pub fn signed_in_router() -> Router<App> {
+    Router::new()
+        .route("/oauth/consent/approve", post(consent::approve))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
 }

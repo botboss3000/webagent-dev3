@@ -705,6 +705,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/auth/logout", post(logout))
         .merge(user_api::router())
         .merge(webagent_push::router())
+        .merge(webagent_outside_agents_host::signed_in_router())
         .merge(agent_members::router())
         .merge(issues_admin::script_errors_router())
         .merge(self::shared_chat::router())

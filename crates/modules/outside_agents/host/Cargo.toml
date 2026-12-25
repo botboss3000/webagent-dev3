@@ -26,12 +26,14 @@ webagent-accounts = { path = "../../accounts" }
 webagent-accounts-host = { path = "../../accounts/host" }
 webagent-app-state = { path = "../../../app-state" }
 webagent-host-core = { path = "../../../host-core" }
+webagent-notifications-host-storage = { path = "../../notifications/host-storage" }
 webagent-outside-agents = { path = ".." }
 webagent-person-requests = { path = "../../chat/person_requests" }
 webagent-platform = { path = "../../../platform" }
 webagent-push = { path = "../../notifications/push" }
 webagent-storage-host = { path = "../../storage/host" }
 webagent-store-host = { path = "../../../store-host" }
+webagent-webapp = { path = "../../webapp" }
 
 [dev-dependencies]
 tempfile = "3"

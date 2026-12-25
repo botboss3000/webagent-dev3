@@ -21,7 +21,7 @@ const REFRESH: &str = "refresh";
 const CODE_SECONDS: i64 = 60;
 const ACCESS_SECONDS: i64 = 60 * 60;
 /// A connection's whole life; renewing a token never extends it.
-const CONNECTION_SECONDS: i64 = 30 * 24 * 60 * 60;
+pub(crate) const CONNECTION_SECONDS: i64 = 30 * 24 * 60 * 60;
 /// An app that lost the answer may renew with the same token again this long.
 const RETRY_SECONDS: i64 = 60;
 
@@ -206,7 +206,29 @@ pub async fn exchange(
     let detail = json!({"connection_id":id,"user_id":user,"agent_id":agent,"way":way});
     audit(store, &mut tx, "outside_connection_created", &detail).await?;
     tx.commit().await?;
+    if approved.visitor_proof.is_none() {
+        announce(store, user, now).await;
+    }
     Ok(Ok(tokens))
+}
+
+/// Tell the person that something was connected, in case it was not them. The connection
+/// stands already, so a failure is only logged.
+async fn announce(store: &StorageStore, user: &str, now: i64) {
+    use webagent_accounts_host::AccountsStore as _;
+    use webagent_notifications_host_storage::UserNotices as _;
+    let told: Result<()> = async {
+        let accounts = store.accounts_repository();
+        let notice = accounts.outside_agent_connected(user, now).await?;
+        let owner = store.for_user(user).await?;
+        owner
+            .add_notice("account_security", "warning", notice)
+            .await
+    }
+    .await;
+    if let Err(error) = told {
+        tracing::warn!(%error, "could not announce a new outside connection");
+    }
 }
 
 /// End the connection a used code made.

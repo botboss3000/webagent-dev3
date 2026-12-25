@@ -30,6 +30,14 @@ pub fn resource_of_path(path: &str) -> Option<(&str, Way)> {
     valid_agent_id(agent).then_some((agent, way))
 }
 
+/// The agent and way of a complete address of this app; scheme and host ignore letter case.
+#[must_use]
+pub fn resource_of_address(origin: &str, address: &str) -> Option<(String, Way)> {
+    let url = url::Url::parse(address).ok()?;
+    let path = url.as_str().strip_prefix(origin)?.strip_prefix('/')?;
+    resource_of_path(path).map(|(agent, way)| (agent.to_owned(), way))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,6 +56,8 @@ mod tests {
         for (address, way) in addresses.iter().zip(Way::ALL) {
             let path = address.strip_prefix("https://app.example/").unwrap();
             assert_eq!(resource_of_path(path), Some(("helper", way)));
+            let found = resource_of_address("https://app.example", address);
+            assert_eq!(found, Some(("helper".to_owned(), way)));
         }
         for path in [
             "",
