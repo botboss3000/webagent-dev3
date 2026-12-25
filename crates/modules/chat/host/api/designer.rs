@@ -23,6 +23,30 @@ pub(crate) fn proposal_key(sid: &str) -> String {
 pub(crate) struct DesignerSessionBody {
     target_agent: String,
     element: String,
+    #[serde(default)]
+    task: DesignerTask,
+}
+
+/// What the page wants from the Designer. Each task has a mode of the Designer agent, with its own instructions and,
+/// when its Model page names one, its own model. A mode never changes tools, permissions or limits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignerTask {
+    /// Change the clicked element's look.
+    #[default]
+    Element,
+    /// Make a picture for it ("Make with AI").
+    Picture,
+}
+
+impl DesignerTask {
+    /// The id of its mode on the Designer agent.
+    fn mode(self) -> &'static str {
+        match self {
+            Self::Element => "element",
+            Self::Picture => "picture",
+        }
+    }
 }
 
 /// `POST /designer/sessions`: a new hidden session with the Designer for one element of an agent the caller manages.
@@ -169,7 +193,25 @@ async fn create_with(
     )
     .await?;
     let mut prepared = super::chat_sessions::prepare_designer_session(app, designer).await?;
+    // A Designer without the task's mode still works, in its default one.
+    let mode = body.task.mode();
+    let modes = crate::agents_api::modes_config(&app.store, designer).await?;
+    let has_mode = webagent_agents::modes::resolve(&modes, mode).is_ok();
+    if !has_mode {
+        tracing::warn!(
+            mode,
+            "The Designer agent has no mode for this task; its default mode is used"
+        );
+    }
     for (key, value) in prepared.docs.iter_mut() {
+        if key.starts_with("session_mode:") {
+            if has_mode {
+                value["execution_mode"] = json!(mode);
+            }
+            // Nobody can answer an approval here, so tools set to ask run, as in Auto (`for_execution_mode`). Off
+            // tools stay off, `tools_beyond` still holds, and `may_generate` limits the paid one.
+            value["unattended"] = json!(true);
+        }
         if key.starts_with("session:") {
             value["designer_hidden"] = json!(true);
             value["designer_target"] = json!(body.target_agent);
@@ -283,7 +325,7 @@ fn read_element(base: &Value, saved: &Value, element: &str) -> Value {
 }
 
 /// Tools the Designer agent may have besides its own: reading its skills, and making a picture with the Image model
-/// (paid, so [`may_generate`] keeps it to those who manage the Designer).
+/// (paid, so [`may_generate`] limits it for those who do not manage the Designer).
 const ALSO_ALLOWED: [&str; 3] = ["list_skills", "load_skill", "generate_image"];
 
 /// The tools the Designer agent can use (read as its owner, from its Abilities page) beyond [`TOOLS`] and
@@ -605,22 +647,109 @@ pub(crate) async fn execute(
     }
 }
 
-/// Whether this session may use the paid image generator. The Designer's owner pays for it, and new chats run without
-/// asking, so in a hidden session only people who manage the Designer may; every other session keeps its own rules.
-pub(crate) async fn may_generate(app: &App, sid: &str) -> anyhow::Result<bool> {
+/// What [`may_generate`] answers.
+#[derive(Debug, PartialEq)]
+pub(crate) enum PaidPicture {
+    /// Not limited here: an ordinary chat (its own rules hold), or someone who manages the Designer.
+    Allowed,
+    /// Allowed, and the request counts: write [`picture_record`] for this Designer with it.
+    Counted(String),
+    /// Not now, and why.
+    Refused(String),
+}
+
+/// Whether this session may ask the paid image generator now. The Designer's owner pays, and a hidden
+/// session runs without asking, so there a person who does not manage the Designer has a number of requests per rolling
+/// 24 hours and 7 days (`config/system/designer.json`), over all their agents and chats.
+pub(crate) async fn may_generate(app: &App, sid: &str) -> anyhow::Result<PaidPicture> {
+    may_generate_within(
+        app,
+        sid,
+        webagent_configuration::designer::member_pictures(),
+        crate::now() as i64,
+    )
+    .await
+}
+
+async fn may_generate_within(
+    app: &App,
+    sid: &str,
+    [day, week]: [u32; 2],
+    now: i64,
+) -> anyhow::Result<PaidPicture> {
     let Some(session) = app.store.get(&key("session", sid)).await? else {
-        return Ok(false);
+        return Ok(PaidPicture::Refused("This chat is gone".into()));
     };
     if session["designer_hidden"] != true {
-        return Ok(true);
+        return Ok(PaidPicture::Allowed);
     }
     let user = app.store.current_user_id().to_owned();
     let designer = session["agent_id"].as_str().unwrap_or_default();
-    Ok(app
+    if app
         .store
         .agent_authority(&user, designer)
         .await
-        .is_ok_and(|r| r["can_manage"] == true))
+        .is_ok_and(|r| r["can_manage"] == true)
+    {
+        return Ok(PaidPicture::Allowed);
+    }
+    if day == 0 || week == 0 {
+        return Ok(PaidPicture::Refused(
+            "Generated pictures are switched off here; draw an SVG instead".into(),
+        ));
+    }
+    let counter = picture_counter(designer);
+    let mut full: Option<(i64, String)> = None;
+    for (limit, span, label) in [(day, 86_400, "24 hours"), (week, 7 * 86_400, "7 days")] {
+        // The oldest of the last `limit` requests is the one whose place frees up next.
+        let oldest = super::agent_members::nth_newest_turn(&app.store, &counter, limit).await?;
+        let Some(free_at) = oldest.map(|at| at + span).filter(|at| *at > now) else {
+            continue;
+        };
+        if full.as_ref().is_none_or(|(at, _)| free_at > *at) {
+            full = Some((free_at, format!("{limit} per {label}")));
+        }
+    }
+    Ok(match full {
+        None => PaidPicture::Counted(designer.to_owned()),
+        Some((free_at, limit)) => PaidPicture::Refused(format!(
+            "This person's limit of generated pictures is reached ({limit}). The next one is possible in about {}. \
+             Tell them, and offer to draw an SVG instead",
+            wait(free_at - now)
+        )),
+    })
+}
+
+/// Whether this is a hidden Designer session. Its pictures become part of a look, so they are asked for as small files.
+pub(crate) async fn is_hidden(app: &App, sid: &str) -> anyhow::Result<bool> {
+    let session = app.store.get(&key("session", sid)).await?;
+    Ok(session.is_some_and(|session| session["designer_hidden"] == true))
+}
+
+/// A wait in whole hours, or days from two days on, rounded up.
+fn wait(seconds: i64) -> String {
+    let hours = (seconds + 3_599) / 3_600;
+    match hours {
+        ..=1 => "1 hour".into(),
+        2..=47 => format!("{hours} hours"),
+        _ => format!("{} days", (hours + 23) / 24),
+    }
+}
+
+/// Paid pictures are counted like messages, under a name no agent id can have.
+fn picture_counter(designer: &str) -> String {
+    format!("picture/{designer}")
+}
+
+/// The record that counts one paid request for its person. It is not part of the chat, so erasing the chat gives
+/// nothing back.
+pub(crate) fn picture_record(designer: &str, request: &str) -> (String, Value) {
+    super::agent_members::turn_record(&picture_counter(designer), request)
+}
+
+/// Deletes this person's records of paid requests that no limit looks at any more.
+pub(crate) async fn forget_old_pictures(app: &App, designer: &str) -> anyhow::Result<()> {
+    super::agent_members::forget_old_turns(&app.store, &picture_counter(designer)).await
 }
 
 /// Keeps a picture with the designed agent, so a proposal can name it. Nothing shows it until the person saves.
@@ -887,6 +1016,7 @@ pub(crate) mod tests {
         DesignerSessionBody {
             target_agent: target.into(),
             element: "composer".into(),
+            task: DesignerTask::Element,
         }
     }
 
@@ -1221,9 +1351,9 @@ pub(crate) mod tests {
             .is_some_and(|a| !a.is_empty()));
     }
 
-    /// The paid image generator in a hidden session is for those who manage the Designer, and nobody else.
+    /// Members have 3 paid pictures in 24 hours and 9 in 7 days; whoever manages the Designer, and ordinary chats, none.
     #[tokio::test]
-    async fn only_who_manages_the_designer_makes_paid_pictures() {
+    async fn members_have_a_number_of_paid_pictures() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let member = member(&app, "pays-nothing").await;
         for (sid, hidden) in [("s-hidden", true), ("s-ordinary", false)] {
@@ -1237,10 +1367,56 @@ pub(crate) mod tests {
                     .unwrap();
             }
         }
-        assert!(may_generate(&app, "s-hidden").await.unwrap());
-        assert!(!may_generate(&member, "s-hidden").await.unwrap());
-        assert!(may_generate(&member, "s-ordinary").await.unwrap());
-        assert!(!may_generate(&member, "s-gone").await.unwrap());
+        let (hour, day, now) = (3_600, 86_400, 1_800_000_000);
+        let ask = |who: App, sid: &'static str, limits, at| async move {
+            may_generate_within(&who, sid, limits, at).await.unwrap()
+        };
+        let asked = |at: i64| {
+            let store = member.store.clone();
+            async move {
+                let key = format!("turn:picture/shared_default:{at:012}:r{at}");
+                store.put(&key, &json!(at)).await.unwrap();
+            }
+        };
+        let refused = |answer: PaidPicture| match answer {
+            PaidPicture::Refused(why) => why,
+            other => panic!("not refused: {other:?}"),
+        };
+        let counted = PaidPicture::Counted("shared_default".into());
+        assert_eq!(ask(member.clone(), "s-hidden", [3, 9], now).await, counted);
+        for n in 0..3 {
+            asked(now - 2 * hour + n).await;
+        }
+        let why = refused(ask(member.clone(), "s-hidden", [3, 9], now).await);
+        assert!(
+            why.contains("3 per 24 hours") && why.contains("22 hours"),
+            "{why}"
+        );
+        // The first place frees exactly 24 hours after its request.
+        let free = now - 2 * hour + day;
+        refused(ask(member.clone(), "s-hidden", [3, 9], free - 1).await);
+        assert_eq!(ask(member.clone(), "s-hidden", [3, 9], free).await, counted);
+        // Nine in the week hold although the day is free.
+        for n in 0..6 {
+            asked(now - 3 * day + n).await;
+        }
+        let why = refused(ask(member.clone(), "s-hidden", [3, 9], now + 2 * day).await);
+        assert!(why.contains("9 per 7 days"), "{why}");
+        assert_eq!(
+            ask(member.clone(), "s-hidden", [3, 9], now + 4 * day).await,
+            counted
+        );
+        refused(ask(member.clone(), "s-hidden", [0, 9], now + 30 * day).await);
+        for (who, sid) in [(&app, "s-hidden"), (&member, "s-ordinary")] {
+            assert_eq!(
+                ask(who.clone(), sid, [0, 0], now).await,
+                PaidPicture::Allowed
+            );
+        }
+        refused(ask(member.clone(), "s-gone", [3, 9], now).await);
+        // The record a request writes is the one that is counted.
+        let (key, _) = picture_record("shared_default", "r");
+        assert!(key.starts_with("turn:picture/shared_default:"), "{key}");
         // The shared agent is a real one, but not the member's to give pictures to.
         let run = json!({"id": "r", "session_id": "s-hidden", "generation": "g", "status": "running",
             "agent_id": "shared_default", "pending": {"id": "p1", "action_pending_id": "p1",
@@ -1531,13 +1707,170 @@ pub(crate) mod tests {
         assert!(beyond.iter().all(|name| !TOOLS.contains(&name.as_str())));
     }
 
+    #[test]
+    fn a_request_without_a_task_is_for_the_element_and_an_unknown_one_is_refused() {
+        let read = |extra: Value| {
+            let mut body = json!({"target_agent": "a", "element": "composer"});
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<DesignerSessionBody>(body).map(|body| body.task)
+        };
+        assert_eq!(read(json!({})).unwrap(), DesignerTask::Element);
+        assert_eq!(
+            read(json!({"task": "picture"})).unwrap(),
+            DesignerTask::Picture
+        );
+        for unknown in [json!("auto"), json!("look"), json!(""), json!(null)] {
+            assert!(read(json!({"task": unknown})).is_err(), "{unknown}");
+        }
+    }
+
+    /// The task's mode holds through a member's message, who may not choose modes, and brings no tool; without that
+    /// mode the Designer's default one is used.
+    #[tokio::test]
+    async fn a_task_gets_its_mode_and_no_other_tools() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        only_own_tools(&app).await;
+        let (member, identity, mine) = member_with_agent(&app, "designermodes").await;
+        let start = |task: DesignerTask| {
+            let (member, identity, mut body) = (member.clone(), identity.clone(), body(&mine));
+            body.task = task;
+            async move {
+                let made = create_with(&member, &identity, "shared_default", &body)
+                    .await
+                    .unwrap()
+                    .0;
+                made["id"].as_str().unwrap().to_owned()
+            }
+        };
+        let mode_of = |sid: String| {
+            let member = member.clone();
+            async move { crate::session_mode(&member, &sid).await.unwrap()["execution_mode"].clone() }
+        };
+        let default = super::super::chat_sessions::default_mode(&app, "shared_default")
+            .await
+            .unwrap()["id"]
+            .clone();
+        assert_eq!(mode_of(start(DesignerTask::Picture).await).await, default);
+        let before = tools_beyond(&app, "shared_default").await.unwrap();
+
+        save_modes(&app, &["element", "picture"]).await;
+        assert_eq!(mode_of(start(DesignerTask::Element).await).await, "element");
+        let sid = start(DesignerTask::Picture).await;
+        assert_eq!(mode_of(sid.clone()).await, "picture");
+        assert_eq!(tools_beyond(&app, "shared_default").await.unwrap(), before);
+        assert!(before.is_empty(), "{before:?}");
+        // Tools set to ask run here in the task's mode, because nobody could answer; a tool that is off stays off.
+        // The same mode in an ordinary chat still asks.
+        let ordinary = crate::runtime_tests::conversation(&member).await;
+        member
+            .store
+            .put(
+                &key("session_mode", &ordinary),
+                &json!({"execution_mode": "picture", "revision": 1}),
+            )
+            .await
+            .unwrap();
+        // Image generation is off on an agent until its Abilities page turns it on.
+        for id in ["operator", "member"] {
+            use webagent_access_host_storage::CapabilityStore;
+            let levels = app.store.capability_levels("shared_default").await.unwrap();
+            let mut level = levels.levels[id].clone();
+            level.ability_exposure.insert(
+                "image_generation".into(),
+                webagent_access::capabilities::Exposure::OnRequest,
+            );
+            app.store
+                .save_capability_level("shared_default", level, levels.revision)
+                .await
+                .unwrap();
+        }
+        for (saved, hidden, asked) in [("ask", "Auto", "Ask"), ("off", "Off", "Off")] {
+            set_tool(&app, "generate_image", saved).await;
+            for (chat, expected) in [(&sid, hidden), (&ordinary, asked)] {
+                assert_eq!(decision(&member, chat).await, expected, "{saved} {chat}");
+            }
+        }
+        set_tool(&app, "generate_image", "auto").await;
+        // The member may not choose modes, so an ordinary chat goes back to the default mode with their message.
+        let body = json!({"patch": {"who": {"chat.mode": "operator"}}, "expected_revision": 0});
+        crate::chat_config::patch(
+            State(app.clone()),
+            Path(("shared_default".into(), "controls".into())),
+            Json(serde_json::from_value(body).unwrap()),
+        )
+        .await
+        .map_err(|error| error.1)
+        .unwrap();
+        let held = crate::chat_config::held_by(&member, &sid, "shared_default")
+            .await
+            .unwrap();
+        assert!(!held.allows(webagent_chat::controls::Action::Mode));
+        for (chat, expected) in [(sid, json!("picture")), (ordinary, default)] {
+            crate::api::chat::send_message(
+                member.clone(),
+                chat.clone(),
+                json!({"text": "a croissant", "client_message_id": crate::uuid()}),
+            )
+            .await
+            .map_err(|error| error.1)
+            .unwrap();
+            assert_eq!(mode_of(chat).await, expected);
+        }
+    }
+
+    /// Gives the default agent these custom modes.
+    async fn save_modes(app: &App, ids: &[&str]) {
+        let view = app.store.for_agent("shared_default").await.unwrap();
+        let blob: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
+            .bind("shared_default")
+            .fetch_one(&view.agent_pool)
+            .await
+            .unwrap();
+        let mut metadata = view.unseal_agent(&blob).unwrap();
+        metadata["execution_modes"] = ids
+            .iter()
+            .map(|id| json!({"id": id, "label": id, "description": "", "prompt": "Do it."}))
+            .collect();
+        sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
+            .bind(view.seal_agent(&metadata).unwrap())
+            .bind("shared_default")
+            .execute(&view.agent_pool)
+            .await
+            .unwrap();
+    }
+
+    /// The engine's decision on `generate_image` in this chat, its mode applied.
+    async fn decision(app: &App, sid: &str) -> String {
+        let access = app
+            .store
+            .live_access(app.store.current_user_id(), "shared_default")
+            .await
+            .unwrap();
+        let engine = app.engine();
+        let (_, visibility, state) = engine.ability_controls(sid).await.unwrap();
+        let loaded = json!(["image_generation"]);
+        let mode = engine.session_mode(sid).await.unwrap();
+        let decision = engine
+            .live_tool_decision(&access, "generate_image", &visibility, &state, &loaded)
+            .for_execution_mode(&mode);
+        format!("{:?}", decision.permission)
+    }
+
     /// Leaves the default agent only the Designer's own tools, so its hidden sessions take messages.
     async fn only_own_tools(app: &App) {
+        set_tool(app, "generate_image", "auto").await;
+    }
+
+    /// The Designer's own tools, with this one saved as `permission`.
+    async fn set_tool(app: &App, tool: &str, permission: &str) {
         use webagent_access_host_storage::AccessPolicyStore;
         let mut tools = json!({"*": "off"});
         for name in TOOLS.iter().chain(ALSO_ALLOWED.iter()) {
             tools[*name] = json!("auto");
         }
+        tools[tool] = json!(permission);
         let revision = app
             .store
             .agent_tool_permissions("shared_default")

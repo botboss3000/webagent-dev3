@@ -437,7 +437,9 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       ?? getAt(web.inherited, ['components', option.component, row.kind === 'split' ? row.layers[0] : 'common', ...option.path]);
     const nothing = below && !isNone(below) ? {$none: true} : undefined;
     return imagePicker({library, value: row.value, name, choose, themes: true, onPick: value => commit(value || nothing),
-      used: src => JSON.stringify(draft).includes(src)});
+      used: src => JSON.stringify(draft).includes(src),
+      // The picture it makes joins the agent's images, so they are read again when next opened.
+      make: () => (askInfo ? () => { library.images = null; popover.showAsk('For “' + (name === 'Image' ? 'Background image' : name) + '”: ', {picture: true}); } : null)});
   }
 
   // ---- the pictures the widget's button is drawn from, the first at the back: each with its picture, its
@@ -1621,8 +1623,9 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     const api = {current: null, anchor: null,
       /** Switch the open pop-up to its Ask tab, with `text` in the box (for buttons such as "Make with AI");
        * false when the app has no Designer. */
-      showAsk(text = '') {
+      showAsk(text = '', {picture = false} = {}) {
         if (!askInfo || !api.current) return false;
+        if (picture) ask.picture(api.current.part, api.current.sub || '');
         if (text) ask.type(api.current.part, api.current.sub || '', text);
         api.tab = 'ask';
         api.refresh(true);

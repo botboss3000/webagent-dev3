@@ -19,6 +19,42 @@
         "chat",
         "design"
       ]
+    },
+    {
+      "id": "designer.member_pictures_per_day",
+      "description": "How many pictures one person may ask the Designer's paid image model for in 24 hours, over all their agents; 0 for none. People who manage the Designer have no limit.",
+      "type": "integer",
+      "pointer": "/member_pictures_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let people generate more pictures a day in the chat designer",
+        "turn off generated pictures for members"
+      ],
+      "areas": [
+        "agents",
+        "chat",
+        "design"
+      ]
+    },
+    {
+      "id": "designer.member_pictures_per_week",
+      "description": "How many pictures one person may ask the Designer's paid image model for in 7 days, over all their agents; 0 for none. People who manage the Designer have no limit.",
+      "type": "integer",
+      "pointer": "/member_pictures_per_week",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "raise the weekly picture limit of the designer",
+        "limit generated pictures per week"
+      ],
+      "areas": [
+        "agents",
+        "chat",
+        "design"
+      ]
     }
   ],
   "excluded": {}

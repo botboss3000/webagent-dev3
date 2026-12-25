@@ -3,6 +3,7 @@
 //! authority checks, the media lane, the provider request and attachment publication.
 use anyhow::{anyhow, Result};
 use axum::extract::Path;
+use axum::http::StatusCode;
 use axum::Json;
 use base64::Engine as _;
 use serde::Deserialize;
@@ -11,8 +12,9 @@ use sha2::Digest as _;
 use tokio_util::sync::CancellationToken;
 use webagent_media::image;
 
+use crate::api::designer::PaidPicture;
 use crate::store::StoreRootExt;
-use crate::{api, digest, model_selection, shared_chat, App, State};
+use crate::{api, digest, model_selection, shared_chat, ApiError, App, State};
 
 /// True when this adapter executes tool `name`.
 pub fn owns(name: &str) -> bool {
@@ -59,6 +61,9 @@ pub async fn execute(
     entered(app, sid, rid, generation, pending, args, cancel).await
 }
 
+/// The answer in the Chat designer while the Designer has no usable Image model.
+const NO_MODEL_HERE: &str = "No image model is set up; I can draw it as a simple picture instead.";
+
 /// `execute` once the call's authority is checked.
 async fn entered(
     app: &App,
@@ -92,15 +97,17 @@ async fn entered(
              generation.",
         ));
     }
-    if !api::designer::may_generate(app, sid).await? {
-        return Ok(image::not_sent(
-            "Only people who manage the Designer agent may make pictures with its paid image model; \
-             draw an SVG instead",
-        ));
+    // Said here before anything is looked up; what counts is the same question under the gate below.
+    if let PaidPicture::Refused(why) = api::designer::may_generate(app, sid).await? {
+        return Ok(image::not_sent(&why));
     }
     // Nothing has been submitted yet, so these failures are definite errors.
     let lane = match api::media_lane::lane_run(app, sid, model_selection::ModelRole::Image).await {
         Ok(lane) => lane,
+        // The Designer tells the person this, so it says what still works.
+        Err(ApiError(StatusCode::CONFLICT, _)) if api::designer::is_hidden(app, sid).await? => {
+            return Ok(image::not_sent(NO_MODEL_HERE));
+        }
         Err(error) => return Ok(image::not_sent(&error.1.to_string())),
     };
     let (selection, tokens) = match api::media_lane::lane_selection(app, &lane).await {
@@ -135,22 +142,18 @@ async fn entered(
             "Image invocation already started; inspect its receipt"
         ));
     }
-    app.store
-        .atomic_docs_event(
-            vec![(
-                receipt.clone(),
-                json!({"digest":hash,"state":"started","attachment_id":id}),
-            )],
-            sid,
-            "core_image_started",
-            &json!({"attachment_id":id}),
-        )
-        .await?;
-    let mut request =
-        Box::pin(
-            app.provider
-                .generate_image(&selection, &tokens, &q.prompt, sid, cancel.clone()),
-        );
+    let compact = api::designer::is_hidden(app, sid).await?;
+    if let Some(why) = start(app, sid, &receipt, &id, &hash).await? {
+        return Ok(image::not_sent(&why));
+    }
+    let mut request = Box::pin(app.provider.generate_image(
+        &selection,
+        &tokens,
+        &q.prompt,
+        compact,
+        sid,
+        cancel.clone(),
+    ));
     let mut immediate = None;
     futures_util::future::poll_fn(|cx| {
         if let std::task::Poll::Ready(value) = std::future::Future::poll(request.as_mut(), cx) {
@@ -198,6 +201,38 @@ async fn entered(
     )
     .await?;
     Ok(output)
+}
+/// Record that the request is about to be sent, and count it for a person with a limited number of them; the reason
+/// when they have none left. The caller holds the gate, so two requests at once cannot both take the last place. It
+/// stays counted when the provider fails, which may still have cost money.
+async fn start(
+    app: &App,
+    sid: &str,
+    receipt: &str,
+    id: &str,
+    hash: &str,
+) -> Result<Option<String>> {
+    let mut docs = vec![(
+        receipt.to_owned(),
+        json!({"digest":hash,"state":"started","attachment_id":id}),
+    )];
+    match api::designer::may_generate(app, sid).await? {
+        PaidPicture::Allowed => {}
+        PaidPicture::Counted(designer) => {
+            api::designer::forget_old_pictures(app, &designer).await?;
+            docs.push(api::designer::picture_record(&designer, receipt));
+        }
+        PaidPicture::Refused(why) => return Ok(Some(why)),
+    }
+    app.store
+        .atomic_docs_event(
+            docs,
+            sid,
+            "core_image_started",
+            &json!({"attachment_id":id}),
+        )
+        .await?;
+    Ok(None)
 }
 /// Recover attachment publication from saved bytes without making another billable provider request.
 async fn publish(
@@ -259,14 +294,20 @@ mod tests {
     use crate::uuid;
     use webagent_access_host_storage::AccessRepositoryStore;
 
-    /// A member's own agent is the one being designed, yet the picture would be paid by the Designer's owner.
+    /// The Designer's owner pays, so a member who used up the day's requests is refused before anything starts.
     #[tokio::test]
-    async fn a_member_who_manages_only_the_designed_agent_gets_no_paid_picture() {
+    async fn a_member_over_the_picture_limit_gets_no_paid_picture() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let (member, sid, target) = api::designer::tests::member_session(&app, "paysnothing").await;
         let user = member.store.current_user_id().to_owned();
         let own = member.store.agent_authority(&user, &target).await.unwrap();
         assert_eq!(own["can_manage"], true, "{own}");
+        let limit = webagent_configuration::designer::member_pictures()[0];
+        for n in 0..limit {
+            let (key, value) =
+                api::designer::picture_record("shared_default", &format!("earlier{n}"));
+            member.store.put(&key, &value).await.unwrap();
+        }
         let args = json!({"prompt": "a croissant"});
         // Asked twice: the refusal holds on every call and leaves nothing started.
         for pending in ["p1", "p2"] {
@@ -279,12 +320,65 @@ mod tests {
                 out["output"]
                     .as_str()
                     .unwrap()
-                    .contains("manage the Designer agent"),
+                    .contains("limit of generated pictures"),
                 "{out}"
             );
             let receipt = image::receipt_key(&sid, "r", pending);
             assert!(member.store.get(&receipt).await.unwrap().is_none());
         }
+    }
+
+    /// Without an Image model the Designer offers a drawing, and the attempt takes no place.
+    #[tokio::test]
+    async fn without_an_image_model_nothing_is_counted() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let (member, sid, _) = api::designer::tests::member_session(&app, "nomodel").await;
+        let args = json!({"prompt": "a croissant"});
+        let cancel = CancellationToken::new();
+        let out = entered(&member, &sid, "r", "g", "p", &args, cancel)
+            .await
+            .unwrap();
+        assert_eq!(out["status"], "error", "{out}");
+        assert!(
+            out["output"].as_str().unwrap().contains(NO_MODEL_HERE),
+            "{out}"
+        );
+        let counted = member.store.count("turn:picture/").await;
+        assert_eq!(counted.unwrap(), 0);
+        let receipt = image::receipt_key(&sid, "r", "p");
+        assert!(member.store.get(&receipt).await.unwrap().is_none());
+    }
+
+    /// Each started request takes a place, and of two at once only one gets the last.
+    #[tokio::test]
+    async fn a_started_request_is_counted_and_the_last_place_goes_once() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let (member, sid, _) = api::designer::tests::member_session(&app, "lastplace").await;
+        let begin = |n: u32| {
+            let (member, sid) = (member.clone(), sid.clone());
+            async move {
+                let _gate = member.gate.lock().await;
+                let receipt = image::receipt_key(&sid, "r", &format!("p{n}"));
+                start(&member, &sid, &receipt, "picture", "input")
+                    .await
+                    .unwrap()
+            }
+        };
+        // Too old for any limit: gone with the next counted request.
+        let old = "turn:picture/shared_default:000000000001:old";
+        member.store.put(old, &json!(1)).await.unwrap();
+        let limit = webagent_configuration::designer::member_pictures()[0];
+        for n in 1..limit {
+            assert_eq!(begin(n).await, None, "request {n}");
+        }
+        let (one, two) = tokio::join!(begin(limit), begin(limit + 1));
+        assert!(one.is_none() != two.is_none(), "{one:?} {two:?}");
+        let counted = member.store.count("turn:picture/shared_default:").await;
+        assert_eq!(counted.unwrap(), limit as usize);
+        assert!(member.store.get(old).await.unwrap().is_none());
+        let last = if one.is_some() { limit } else { limit + 1 };
+        let refused = image::receipt_key(&sid, "r", &format!("p{last}"));
+        assert!(member.store.get(&refused).await.unwrap().is_none());
     }
 
     #[tokio::test]

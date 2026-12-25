@@ -557,9 +557,12 @@ impl ToolDecision {
         self.permission != Permission::Off
     }
     /// Auto waives a human tool checkpoint after every independent denial has
-    /// been resolved. Ask, Plan and custom modes keep it.
+    /// been resolved. Ask, Plan and custom modes keep it, except in a session the server
+    /// marked `unattended` when it made it (a hidden Chat designer session): nobody can
+    /// answer there, so its mode only chooses instructions and model.
     pub fn for_execution_mode(self, mode: &Value) -> Self {
-        if mode["execution_mode"] == "auto" && self.permission == Permission::Ask {
+        let waived = mode["execution_mode"] == "auto" || mode["unattended"] == true;
+        if waived && self.permission == Permission::Ask {
             Self {
                 permission: Permission::Auto,
                 reason: Reason::Allowed,
@@ -802,6 +805,17 @@ mod tests {
             ask
         );
         assert_eq!(ask.for_execution_mode(&json!({})), ask);
+        // A session nobody can answer in: any mode, and a denial still wins.
+        let unattended = json!({"execution_mode":"picture","unattended":true});
+        assert_eq!(
+            ask.for_execution_mode(&unattended).permission,
+            Permission::Auto
+        );
+        assert_eq!(denied.for_execution_mode(&unattended), denied);
+        assert_eq!(
+            ask.for_execution_mode(&json!({"execution_mode":"picture","unattended":"yes"})),
+            ask
+        );
     }
     #[test]
     fn byo_downgrade_blocks_use_and_growth_but_allows_reduction() {

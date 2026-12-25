@@ -1062,8 +1062,10 @@ async fn prepare_message_inner_body(
         // Someone without the Mode control works in the agent's default mode, so a mode left in
         // the chat goes back to it with their message. Someone else in a shared chat works in
         // the mode its owner left.
+        // A hidden Designer session's mode is its task, set by the server and not left there by the person.
         Ok(mode)
             if persons
+                && session["designer_hidden"] != true
                 && crate::shared_chat::actor(app) == app.store.current_user_id()
                 && !held.allows(Action::Mode) =>
         {

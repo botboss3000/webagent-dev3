@@ -194,6 +194,7 @@ export function createAsk(host) {
   const sessions = new Map(); // element key → hidden session id
   const results = new Map(); // element key → {summary, changed, removed, chips, undo, error, ready}
   const typed = new Map(); // element key → the text in its box
+  const pictures = new Set(); // element keys whose next request makes a picture ("Make with AI")
   const recent = []; // the last results' summaries, for a new element's session
   const seen = new Set(); // proposal ids already taken
   const lastRun = new Map(); // session id → the run that last worked in it: a proposal arrives before it ends
@@ -217,7 +218,8 @@ export function createAsk(host) {
   async function ensureSession(key, part) {
     // Decision 9: one session per clicked element; another element's click ends the last one (forget()).
     if (sessions.has(key)) return {sid: sessions.get(key), fresh: false};
-    const made = await host.request('/designer/sessions', 'POST', {target_agent: host.agentId, element: elementOf(host.parts, part)});
+    const made = await host.request('/designer/sessions', 'POST', {target_agent: host.agentId, element: elementOf(host.parts, part),
+      ...(pictures.has(key) ? {task: 'picture'} : {})});
     sessions.set(key, made.id);
     return {sid: made.id, fresh: true};
   }
@@ -427,6 +429,14 @@ export function createAsk(host) {
   addEventListener('offline', offline);
   addEventListener('pagehide', leave);
 
+  /** What the element's next request is for. Another task has its own instructions, so it gets its own session. */
+  function setPicture(key, on) {
+    if (pictures.has(key) === on) return;
+    if (on) pictures.add(key); else pictures.delete(key);
+    sessions.delete(key);
+    results.delete(key);
+  }
+
   /** The Ask tab for one element. */
   function panel(part, sub) {
     const key = keyOf(part, sub);
@@ -435,8 +445,10 @@ export function createAsk(host) {
     const field = node('textarea', 'ac-input cd-ask-field');
     field.rows = 2;
     field.maxLength = 2000;
-    field.placeholder = 'Say what to change, for example “rounder corners and a softer colour”.';
-    field.setAttribute('aria-label', 'What should the Designer change?');
+    const picture = pictures.has(key);
+    field.placeholder = picture ? 'Describe the picture, for example “a smiling orange cat, flat style”.'
+      : 'Say what to change, for example “rounder corners and a softer colour”.';
+    field.setAttribute('aria-label', picture ? 'What picture should the Designer make?' : 'What should the Designer change?');
     field.value = typed.get(key) || '';
     field.addEventListener('input', () => typed.set(key, field.value));
     field.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); form.requestSubmit(); } });
@@ -446,6 +458,13 @@ export function createAsk(host) {
     go.disabled = !!pending;
     form.append(field, go);
     form.addEventListener('submit', event => { event.preventDefault(); send(part, sub, field.value); });
+    if (picture) {
+      const task = node('div', 'cd-ask-task');
+      const back = button('Change the look instead', () => { setPicture(key, false); host.onChange(); });
+      back.disabled = !!pending;
+      task.append(node('span', '', 'Making a picture'), back);
+      box.append(task);
+    }
     box.append(form);
     if (pending) {
       const busy = node('div', 'cd-ask-busy');
@@ -493,10 +512,13 @@ export function createAsk(host) {
     forget(part, sub) {
       const keep = keyOf(part, sub);
       for (const key of [...sessions.keys()]) if (key !== keep && key !== pending?.key) sessions.delete(key);
+      for (const key of [...pictures]) if (key !== keep && key !== pending?.key) pictures.delete(key);
     },
     keyOf,
     /** Puts `text` in the element's box, kept like typed text, so a redraw before Send does not lose it. */
     type(part, sub, text) { typed.set(keyOf(part, sub), String(text || '')); },
+    /** The element's next request makes a picture; ignored while a request works. */
+    picture(part, sub) { if (!pending) setPicture(keyOf(part, sub), true); },
     /** Whether the element `part|sub` has its manual controls locked now. */
     locked: (part, sub) => lockedKey() === keyOf(part, sub),
     busy: () => !!pending,

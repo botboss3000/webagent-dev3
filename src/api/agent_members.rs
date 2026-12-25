@@ -10,7 +10,7 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::CapabilityStore;
 pub(crate) use webagent_app_access::message_counts::{
-    enforce_turn_limits, record_turn, turn_record,
+    enforce_turn_limits, forget_old_turns, nth_newest_turn, record_turn, turn_record,
 };
 use webagent_app_access::message_counts::{last_message_at, turns_since, unix_now};
 async fn operator(app: &App, identity: &Value, agent: &str) -> Result<Store, ApiError> {

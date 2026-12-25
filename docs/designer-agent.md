@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the config/system/designer.json app setting; the Ask tab (GET /designer, the lock, result line, Undo, chips), the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server and page built; the agent itself is step 3.
+summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the config/system/designer.json app setting; the Ask tab (GET /designer, the lock, result line, Undo, chips), Make with AI, a mode per task, the paid picture limit, the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server and page built; the agent itself is step 3.
 ---
 
 # Designer agent
@@ -37,6 +37,11 @@ changed a value the result also changes, the result waits ("Designer's change is
 buttons are listed by the server's own rule (`controls::placed`); the cases in
 `crates/modules/chat/src/removed-controls.cases.json` are run by both sides (the page reads its own copy beside it; a Rust test keeps the two the same).
 
+**Make with AI** stands beside Upload wherever the Chat designer offers the agent's images, while there is a Designer. It
+opens the Ask tab for a picture ("Making a picture", with what it is for already typed) and sends nothing by itself.
+The picture has a session of its own, with the task `picture`; "Change the look instead" goes back to the element's
+own. The avatar picker under Identity has no Ask tab, so it does not offer it.
+
 ## Merging a proposal
 
 `designer_propose` and the page lay the patch over the look with the same rule
@@ -50,7 +55,7 @@ keeps the draft. Save's own merge is unchanged.
 ## App setting
 
 `config/system/designer.json` `{"agent_id": "<id>" | ""}` (descriptor `designer.agent_id`, type `agent_id`, layer
-`app`; `crates/modules/configuration/src/designer.rs`).
+`app`; `crates/modules/configuration/src/designer.rs`). The same file holds the paid picture limits (below).
 - Empty: there is no Designer, and `POST /api/v3/designer/sessions` answers 404.
 - When set, that agent is used only from the Chat designer:
   - It is listed only for people who manage it: its owner and app administrators.
@@ -63,7 +68,7 @@ keeps the draft. Save's own merge is unchanged.
 
 ## Hidden sessions
 
-`POST /api/v3/designer/sessions {target_agent, element}` (`crates/modules/chat/host/api/designer.rs`) refuses:
+`POST /api/v3/designer/sessions {target_agent, element, task?}` (`crates/modules/chat/host/api/designer.rs`) refuses:
 - guests;
 - callers who do not manage `target_agent`;
 - a Designer that can use tools beyond its own (`designer_propose`, `designer_read_element`, `designer_add_picture`,
@@ -79,6 +84,15 @@ seconds, whose first message may still be on its way. Newest goes by `designer_o
 increasing for every session the API makes, so sessions made in the same second or millisecond still have a certain
 order. A record made before the field counts as made at the start of its second; equal orders fall back to the id. That privacy is fixed whatever the agent's own setting, so its operators,
 the administrator included, cannot read the session.
+- **One mode per task.** `task` is `element` (also when left out) or `picture`; anything else is refused. The session
+  starts in the Designer's mode of that name, set on the agent's Identity page (instructions) and Model page (its
+  model; blank is the default). Without that mode it uses the agent's default one, and the server logs it. A mode
+  brings no tools, permissions or limits of its own. The agent cannot change it, and message admission does not put
+  it back to the default for people who may not choose modes, as it does in other chats.
+- **Nothing waits for an approval.** Nobody could answer one here. The route marks the session's mode record
+  `unattended`, and `for_execution_mode` then runs a tool set to Require approval, as Auto does, whatever the mode. A
+  tool that is off stays off, tools beyond the Designer's own still stop the session, and the paid picture limit
+  holds. Only this route writes the mark; choosing a mode by hand or forking a chat writes a record without it.
 - **Never listed or counted.** `FLAG_HIDDEN` in the session facts, together with module-silent (`UNLISTED`), keeps
   these sessions out of:
   - the sidebar, the session tree, search, the session statistics and the shared-session list;
@@ -134,8 +148,10 @@ the administrator included, cannot read the session.
 
     There are no other places: a save replaces the record and keeps no earlier version, templates name only the app's
     own files, and settings per member level or per chat hold no pictures.
-- **`generate_image`** is allowed besides the Designer's own tools, but the Designer's owner pays for it and new chats
-  run without asking. In a hidden session it works only for people who manage the Designer (`may_generate`).
+- **`generate_image`** is allowed besides the Designer's own tools, but the Designer's owner pays for it and a hidden
+  session runs it without asking, also when it is set to Require approval. There a person who does not manage the Designer has a limited number of requests
+  (`may_generate`, "Message and picture limits" below). Hidden sessions ask for WebP where the model makes it (OpenAI's GPT image models), so a
+  picture stays under `max_image_kb`; other models send their usual format, and a larger file is refused when added.
 - **`designer_read_element {element}`**: another element's base settings and the agent's saved values, under the
   same checks.
 
@@ -166,8 +182,16 @@ the chips come from `designer_propose`. Compaction and turn-end reminders apply 
 also raises no notification, push, unread count or sound: `stage_notification` and `stage_run_notification` skip it
 (`crates/host-core/src/notifications.rs`).
 
-## Message limits
+## Message and picture limits
 
 Each member level has `weekly_turns` (rolling 7 days) beside the 24-hour and 30-day ones (docs/person-limits.md).
 The Designer's levels are set to 30 a day and 90 a week, with one run at a time (step 3). Chips are messages and
 count. Limits are checked when the message is admitted, before any model call.
+
+Paid pictures: 3 requests per rolling 24 hours and 9 per 7 days for each person, over all their agents
+(`member_pictures_per_day`, `member_pictures_per_week` in `config/system/designer.json`; 0 for none, never unlimited).
+People who manage the Designer have no limit. A request counts once it is sent, also when it then fails, since it may
+have been paid; drawn SVGs and uploads do not count. Without a usable Image model `generate_image`
+answers "No image model is set up; I can draw it as a simple picture instead." and nothing counts. The counter (`turn:picture/<designer>:…` in the person's own
+records) is written with the request's receipt and is not part of the chat, so erasing gives nothing back. Each counted
+request first deletes that person's picture records older than 31 days.

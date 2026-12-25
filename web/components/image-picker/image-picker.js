@@ -43,8 +43,9 @@ export const imageThumb = src => (src ? Object.assign(node('img', 'cd-image-thum
   : node('span', 'cd-image-thumb'));
 
 /** `value` is a link, a {light, dark} pair (with `themes`) or nothing; `onPick` gets the new one, undefined for none; its failure is shown.
- *  `used(src)` tells whether something not saved yet shows an image, so it cannot be deleted. */
-export function imagePicker({library, value, name, choose = 'Choose image…', themes = false, onPick, used = () => false}) {
+ *  `used(src)` tells whether something not saved yet shows an image, so it cannot be deleted.
+ *  `make()` answers what "Make with AI" does, or nothing where there is no Designer; read each time the images open. */
+export function imagePicker({library, value, name, choose = 'Choose image…', themes = false, onPick, used = () => false, make = () => null}) {
   if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(node('link'), {rel: 'stylesheet', href: CSS}));
   const pair = isPair(value);
   const linkOf = side => (pair ? value[side] : typeof value === 'string' ? value : '') || '';
@@ -104,6 +105,8 @@ export function imagePicker({library, value, name, choose = 'Choose image…', t
       }
     });
     const items = [upload, file];
+    const makeOne = make();
+    if (makeOne) items.push(button('Make with AI', makeOne, 'ac-btn ac-btn-sm cd-image-make'));
     if (current) items.push(button('No image', () => put(side, ''), 'ac-btn ac-btn-sm'));
     library.images.forEach((image, index) => {
       const cell = node('span', 'cd-image-cell');

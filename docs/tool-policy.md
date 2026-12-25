@@ -50,7 +50,8 @@ permission; elsewhere "deny" means a person refusing a request (an approval deci
 ## 3. Execution mode and arguments
 
 The session's execution mode adjusts the decision (`for_execution_mode`): Auto runs calls
-that would ask, Plan keeps changes back and requires the agreed plan to leave it. Denied
+that would ask (so does a hidden Chat designer session in any mode, docs/designer-agent.md),
+Plan keeps changes back and requires the agreed plan to leave it. Denied
 calls and invalid arguments return a result to the model without running. Arguments are
 checked against the tool's `parameters` (`crates/modules/engine/src/tools/arguments.rs`).
 A rejection names the argument and the rule it broke, then adds the tool's `hints` text for

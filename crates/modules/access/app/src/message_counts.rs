@@ -5,18 +5,7 @@ use crate::*;
 /// When `view`'s user last sent a message to `agent` (Unix seconds), from the newest turn
 /// record of that agent; `None` when they never did.
 pub async fn last_message_at(view: &Store, agent: &str) -> anyhow::Result<Option<i64>> {
-    let newest: Option<String> =
-        sqlx::query_scalar("SELECT key FROM docs WHERE key>=? AND key<? ORDER BY key DESC LIMIT 1")
-            .bind(turn_prefix(agent))
-            .bind(format!("turn:{agent};"))
-            .fetch_optional(&view.pool)
-            .await?;
-    Ok(newest.and_then(|key| {
-        key.strip_prefix(&turn_prefix(agent))?
-            .get(..12)?
-            .parse()
-            .ok()
-    }))
+    nth_newest_turn(view, agent, 1).await
 }
 
 pub fn unix_now() -> i64 {
@@ -41,6 +30,23 @@ pub async fn turns_since(view: &Store, agent: &str, since: i64) -> anyhow::Resul
             .fetch_one(&view.pool)
             .await?,
     )
+}
+/// When the `nth` newest record for `agent` was written (1 is the newest); `None` with fewer.
+pub async fn nth_newest_turn(view: &Store, agent: &str, nth: u32) -> anyhow::Result<Option<i64>> {
+    let key: Option<String> = sqlx::query_scalar(
+        "SELECT key FROM docs WHERE key>=? AND key<? ORDER BY key DESC LIMIT 1 OFFSET ?",
+    )
+    .bind(turn_prefix(agent))
+    .bind(format!("turn:{agent};"))
+    .bind(i64::from(nth.saturating_sub(1)))
+    .fetch_optional(&view.pool)
+    .await?;
+    Ok(key.and_then(|key| {
+        key.strip_prefix(&turn_prefix(agent))?
+            .get(..12)?
+            .parse()
+            .ok()
+    }))
 }
 /// The turn record of `message_id` for `agent`, for a caller that writes it in its own
 /// transaction on the sender's database.
@@ -76,6 +82,11 @@ pub async fn record_turn(app: &App, agent: &str, message_id: &str) -> anyhow::Re
         let (key, value) = turn_record(agent, message_id);
         view.put(&key, &value).await?;
     }
+    forget_old_turns(&view, agent).await
+}
+/// Deletes `view`'s records for `agent` that are older than the longest window.
+pub async fn forget_old_turns(view: &Store, agent: &str) -> anyhow::Result<()> {
+    let prefix = turn_prefix(agent);
     sqlx::query("DELETE FROM docs WHERE key>=? AND key<?")
         .bind(&prefix)
         .bind(format!("{prefix}{:012}", unix_now() - 31 * 86_400))

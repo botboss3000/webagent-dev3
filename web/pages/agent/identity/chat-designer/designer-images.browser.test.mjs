@@ -51,7 +51,7 @@ try{
    const {mergePatch,draftEffective}=await import('/web/components/appearance-rows/appearance-model.js');
    const inherited={components:await (await fetch('/inherited')).json(),styles:{}};
    const kept=n=>({id:String(n).repeat(32),src:'/chat-images/one/'+String(n).repeat(32)+'.svg',in_use:false});
-   const state={overlay:{},revision:2,calls:[],images:[kept(1)],uploads:[]};
+   const state={overlay:{},revision:2,calls:[],images:[kept(1)],uploads:[],asked:[],told:[]};
    window.stub=state;
    const view=()=>structuredClone({overlay:state.overlay,revision:state.revision,warnings:[],inherited,effective:draftEffective(inherited,state.overlay,inherited)});
    const request=async(url,method='GET',body)=>{
@@ -59,13 +59,20 @@ try{
     if(url==='/agents/one/chat-images'&&method==='GET')return {images:structuredClone(state.images)};
     if(url==='/agents/one/chat-images'){state.uploads.push(body);const saved=kept(state.uploads.length+1);state.images.unshift(saved);return structuredClone(saved);}
     if(url.startsWith('/agents/one/chat-images/')&&method==='DELETE'){state.images=state.images.filter(image=>!url.endsWith('/'+image.id));return {removed:true};}
+    // The Designer: one hidden session per task; each message's run answers with the picture it kept.
+    if(url==='/designer/sessions'){state.asked.push(body);return {id:'d'+state.asked.length};}
+    let m=url.match(/^\/sessions\/(d\d+)\/messages$/);
+    if(m){state.told.push(body.text);state.images.unshift(kept(9));return {run_id:'r'+state.told.length,message:{role:'user'}};}
+    m=url.match(/^\/sessions\/(d\d+)\?tail=1$/);
+    if(m){const rid='r'+state.told.length;return {id:m[1],messages:[],runs:[{id:rid,status:'completed'}],designer_proposal:{proposal_id:'p-'+rid,request_id:rid,target_agent:'one',session_id:m[1],
+     summary:'Added a cat.',chips:[],removes:[],patch:{'widget.launcher':{common:{launcher:{image:{src:kept(9).src}}}}}}};}
     if(!url.endsWith('/chat-config/web'))throw Object.assign(Error('Unscoped route '+url),{status:404});
     if(method==='GET')return view();
     state.calls.push(structuredClone(body));state.overlay=mergePatch(state.overlay,body.patch);state.revision++;
     return view();
    };
    const register=createSubpageList(document.querySelector('#host'),{label:'Identity settings',categories:[{id:'chat-designer',hint:'Chat designer',icon:''}]});
-   renderChatDesigner(register.stage,request,{agentId:'one',canManage:true});
+   renderChatDesigner(register.stage,request,{agentId:'one',canManage:true,designer:new Promise(done=>{window.giveDesigner=()=>done({available:true,unlock_seconds:5});})});
    register.present();register.open('chat-designer');
   });
   const until=async(check,message)=>{const end=Date.now()+10000;let last;
@@ -160,6 +167,38 @@ try{
   await layers.nth(1).locator('summary').click();await layers.nth(1).getByRole('button',{name:'Remove Picture 2'}).click();
   await until(async()=>await drawn()===1,'a removed picture is gone');
   await page.keyboard.press('Escape');await shut();
+  // "Make with AI" is offered only with a Designer: it opens the Ask tab for a picture, in a session of that task.
+  await openPart('Widget launcher');
+  await launcher.locator('.cd-image-tile').click();await launcher.locator('.cd-image-upload').waitFor();
+  const makeOne=launcher.getByRole('button',{name:'Make with AI',exact:true});
+  assert.equal(await makeOne.count(),0,'no Designer, no button');
+  await page.evaluate(()=>giveDesigner());
+  await pop.locator('.cd-ask-tabs').waitFor();
+  await launcher.locator('.cd-image-tile').click();await makeOne.waitFor();
+  const size=await makeOne.boundingBox();
+  assert.ok(size.x>=0&&size.x+size.width<=page.viewportSize().width,'the button fits');
+  if(process.env.SHOT_DIR)await page.screenshot({path:path.join(process.env.SHOT_DIR,'make-'+(touch?'phone':'desktop')+'.png')});
+  await makeOne.click();
+  const field=pop.locator('.cd-ask-field');
+  await pop.getByText('Making a picture',{exact:true}).waitFor();
+  assert.match(await field.inputValue(),/^For “Background image”: $/,'it says what the picture is for');
+  assert.equal(await page.evaluate(()=>stub.asked.length),0,'nothing is sent before Send');
+  if(process.env.SHOT_DIR)await page.screenshot({path:path.join(process.env.SHOT_DIR,'ask-picture-'+(touch?'phone':'desktop')+'.png')});
+  await field.fill(await field.inputValue()+'a smiling cat');
+  await pop.locator('.cd-ask-send').click();
+  await pop.getByText('Added a cat.',{exact:true}).waitFor();
+  assert.equal((await page.evaluate(()=>stub.asked))[0].task,'picture');
+  await until(async()=>(await paint('.cd-launcher .wa-launcher-main')).includes(PICTURE(9)),'the launcher shows the made picture');
+  // Back to the look: another task, so another session, asked for without a task.
+  await pop.getByRole('button',{name:'Change the look instead',exact:true}).click();
+  assert.equal(await pop.getByText('Making a picture',{exact:true}).count(),0);
+  await field.fill('Bigger');await pop.locator('.cd-ask-send').click();
+  await until(()=>page.evaluate(()=>stub.asked.length===2),'a second session');
+  assert.equal('task' in (await page.evaluate(()=>stub.asked))[1],false);
+  await until(()=>pop.locator('.cd-ask-send').isEnabled(),'done');
+  // The made picture is among the agent's images.
+  await pop.locator('.cd-ask-tabs').getByRole('tab',{name:'Options'}).click();
+  await launcher.locator('.cd-image-tile').click();await launcher.locator(`.cd-image-pick img[src="${PICTURE(9)}"]`).first().waitFor({state:'attached'});
   // Only this app's own pictures are ever painted.
   assert.deepEqual(await page.evaluate(async()=>{const {imageStyles}=await import('/web/components/appearance/appearance.js');
    return ['https://x.test/a.png','//x.test/a.png','/chat-images/one/short.svg','/chat-images/one/'+'1'.repeat(32)+'.svg");x:url("y'].map(src=>imageStyles({src},'red'));}),[null,null,null,null]);

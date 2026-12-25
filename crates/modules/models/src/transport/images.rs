@@ -81,12 +81,51 @@ pub fn image_output(provider: ProviderId, value: &Value) -> Result<GeneratedImag
         _ => bail!("Assigned Image transport does not support image generation"),
     }
 }
+/// How closely a compact picture follows the original (WebP, 0-100).
+const COMPACT_QUALITY: u32 = 82;
+
+/// Whether `model` takes `output_format: "webp"`: OpenAI's GPT image models, directly or through OpenRouter.
+fn makes_webp(model: &str) -> bool {
+    model
+        .strip_prefix("openai/")
+        .unwrap_or(model)
+        .starts_with("gpt-image")
+}
+
+/// The body for the providers that take a plain images request. `compact` asks for WebP, which keeps transparency at
+/// a fraction of a PNG's size, where the model has it; other models keep their usual format.
+fn images_body(provider: ProviderId, model: &str, prompt: &str, compact: bool) -> Value {
+    let mut body = json!({"model":model,"prompt":prompt,"n":1});
+    if provider == ProviderId::Openrouter {
+        body["output_format"] = json!("png");
+    } else if !model.starts_with("gpt-image") {
+        body["response_format"] = json!("b64_json");
+    }
+    if compact && makes_webp(model) {
+        body["output_format"] = json!("webp");
+        body["output_compression"] = json!(COMPACT_QUALITY);
+    }
+    body
+}
+
+/// The subscription's image tool; `compact` as in [`images_body`].
+fn image_tool(compact: bool) -> Value {
+    if compact {
+        json!({"type":"image_generation","output_format":"webp"})
+    } else {
+        json!({"type":"image_generation"})
+    }
+}
+
 impl Provider {
+    /// One picture for `prompt`; `compact` asks for a small file (WebP) where the model can make one.
+    #[allow(clippy::too_many_arguments)]
     pub async fn generate_image(
         &self,
         selection: &ProviderSelection,
         tokens: &Value,
         prompt: &str,
+        compact: bool,
         sid: &str,
         cancel: CancellationToken,
     ) -> Result<GeneratedImage> {
@@ -100,7 +139,7 @@ impl Provider {
                 reasoning_effort: None,
                 model: &selection.model,
                 input: vec![json!({"role":"user","content":[{"type":"input_text","text":prompt}]})],
-                tools: vec![json!({"type":"image_generation"})],
+                tools: vec![image_tool(compact)],
                 session: sid,
                 cache_key: sid,
                 instructions: "Generate the image requested by the user.",
@@ -134,19 +173,13 @@ impl Provider {
                 .filter(|v| !v.is_empty())
                 .ok_or_else(|| anyhow!("Image connection unavailable"))?;
             let (endpoint, body) = match selection.provider {
-                ProviderId::OpenaiApi => {
-                    let mut body = json!({"model":selection.model,"prompt":prompt,"n":1});
-                    if !selection.model.starts_with("gpt-image") {
-                        body["response_format"] = json!("b64_json");
-                    }
-                    (
-                        "https://api.openai.com/v1/images/generations".to_owned(),
-                        body,
-                    )
-                }
+                ProviderId::OpenaiApi => (
+                    "https://api.openai.com/v1/images/generations".to_owned(),
+                    images_body(selection.provider, &selection.model, prompt, compact),
+                ),
                 ProviderId::Openrouter => (
                     "https://openrouter.ai/api/v1/images".to_owned(),
-                    json!({"model":selection.model,"prompt":prompt,"n":1,"output_format":"png"}),
+                    images_body(selection.provider, &selection.model, prompt, compact),
                 ),
                 ProviderId::Gemini => {
                     let mut url = reqwest::Url::parse(
@@ -198,6 +231,35 @@ impl Provider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_compact_request_to_a_model_that_makes_webp_asks_for_it() {
+        let ask = |provider, model, compact| images_body(provider, model, "a cat", compact);
+        let (api, router) = (ProviderId::OpenaiApi, ProviderId::Openrouter);
+        for (provider, model) in [(api, "gpt-image-2"), (router, "openai/gpt-image-2")] {
+            let body = ask(provider, model, true);
+            assert_eq!(body["output_format"], "webp", "{body}");
+            assert_eq!(body["output_compression"], 82, "{body}");
+        }
+        // Ordinary chats, and models without WebP, send what they always sent.
+        assert_eq!(
+            ask(api, "gpt-image-2", false),
+            json!({"model":"gpt-image-2","prompt":"a cat","n":1})
+        );
+        for compact in [false, true] {
+            assert_eq!(
+                ask(api, "dall-e-3", compact),
+                json!({"model":"dall-e-3","prompt":"a cat","n":1,"response_format":"b64_json"})
+            );
+            assert_eq!(
+                ask(router, "other/painter", compact),
+                json!({"model":"other/painter","prompt":"a cat","n":1,"output_format":"png"})
+            );
+        }
+        assert_eq!(image_tool(false), json!({"type":"image_generation"}));
+        assert_eq!(image_tool(true)["output_format"], "webp");
+    }
+
     #[test]
     fn output_is_inline_typed_and_bounded() {
         let png = STANDARD.encode(b"\x89PNG\r\n\x1a\nfixture");
