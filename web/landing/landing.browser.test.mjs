@@ -216,8 +216,8 @@ test('A device that cannot keep up stays with the simple page, now and on the ne
   await staff();
   // The next business still arrives, and Down still goes from slide to slide, one at a time.
   await again.keyboard.press('ArrowRight');
-  await again.waitForTimeout(400);
-  assert.equal(await again.evaluate(() => [...document.querySelectorAll('.stf')].filter((message) => message.style.visibility === 'visible').length), 0, 'the last staff message should be gone');
+  // The last business fades away first, with its staff message, and only then is the next one painted.
+  await again.waitForFunction(() => [...document.querySelectorAll('.stf')].every((message) => message.style.visibility !== 'visible'), null, { timeout: 5000 });
   assert.ok(await street(again) !== before, 'the next business should be on show');
   await walk(again, 'ArrowDown', VIEWS.slice(1, 4));
   assert.equal(await shown(again), 1);
@@ -243,6 +243,50 @@ test('The page wakes up step by step while it runs smoothly, and goes back one s
   assert.equal(await page.evaluate(() => window.WebAgentMotion.level), 2, 'it should not try the last step again');
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('webagent-landing-step')).level), 2);
   assert.equal(await shown(page), 1);
+  assert.deepEqual(failed, []);
+  await context.close();
+});
+
+test('On the still street each line has its own lettering and one cursor, and the silk keeps its shape', { timeout: 60000 }, async () => {
+  const { context, failed } = await visitor(), page = await context.newPage();
+  page.on('pageerror', (error) => failed.push(String(error)));
+  await page.addInitScript(() => {
+    localStorage.setItem('webagent-landing-step', JSON.stringify({ level: 1, at: Date.now() }));
+    window.__street = (api) => { window.street = api; };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.waitForFunction(() => window.street?.CY.length === 12);
+  await page.evaluate(() => { window.WebAgentMotion.judge = () => 2; window.WebAgentMotion.set(1); });
+  const fonts = new Set(), silk = new Set();
+  for (let index = 0; index < 12; index += 1) {
+    if (index) {
+      await page.evaluate((n) => document.querySelector('.lots').children[n].click(), index);
+      // It fades: for a moment the last business is still there, partly see-through.
+      if (index === 1) await page.waitForFunction(() => { const seen = Number(getComputedStyle(document.querySelector('#street')).opacity); return seen > 0 && seen < 1 && document.querySelector('.hd.lit').dataset.h === 'music'; }, null, { timeout: 3000, polling: 'raf' });
+    }
+    await page.waitForFunction((n) => document.querySelector('.hd.lit')?.dataset.h === window.street.CY[n].id && !document.querySelector('#street').getAnimations().length && document.querySelector('#street').width > 0, index);
+    // The business after this one is prepared in the meantime, and its cursor must not show over this line.
+    await page.waitForFunction((n) => { const { CY, lot, at } = window.street; return CY[n].word && lot(at + 1).word; }, index);
+    const line = await page.evaluate(() => {
+      const words = [...document.querySelectorAll('.gh .wo')].filter((word) => getComputedStyle(word).visibility === 'visible'), style = getComputedStyle(words[0]);
+      return { count: words.length, own: words[0].classList.contains(document.querySelector('#s-in').className), font: `${style.fontStyle} ${style.fontWeight} ${style.fontFamily}` };
+    });
+    assert.deepEqual([line.count, line.own], [1, true], `one cursor at business ${index}`);
+    fonts.add(line.font);
+    // Where the first strand of silk crosses a few columns on the right, found by its color against the sky.
+    silk.add(await page.evaluate(() => {
+      const canvas = document.querySelector('#street'), pen = canvas.getContext('2d'), top = Math.round(document.querySelector('.say').getBoundingClientRect().bottom - canvas.getBoundingClientRect().top);
+      return [1180, 1240, 1300].map((x) => {
+        const { data } = pen.getImageData(x, top, 1, 130), luma = (y) => data[y * 4] + data[y * 4 + 1] + data[y * 4 + 2];
+        for (let y = 2; y < 130; y += 1) if (Math.abs(luma(y) - luma(y - 2)) > 60) return y;
+        return -1;
+      }).join();
+    }));
+  }
+  assert.equal(fonts.size, 12, [...fonts].join(' | '));
+  const heights = [...silk].map((shape) => shape.split(',').map(Number));
+  assert.ok(heights.flat().every((y) => y > 0), JSON.stringify(heights));
+  for (const shape of heights) shape.forEach((y, i) => assert.ok(Math.abs(y - heights[0][i]) <= 2, `the silk should not change shape: ${JSON.stringify(heights)}`));
   assert.deepEqual(failed, []);
   await context.close();
 });

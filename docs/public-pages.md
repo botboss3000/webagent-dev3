@@ -70,9 +70,15 @@ header links Demos, Safety, FAQ and Pricing.
 
   | Step | Street | Demo slides | Lower sections |
   | --- | --- | --- | --- |
-  | 1 | Painted once and still, without passers-by. The words, the answer and the staff message go on over it, the next business fades in, and it moves for a moment after a touch | One slide, standing still; halfway to the next, that one fades in. No wide shadows | Still drawings |
+  | 1 | Painted once and still, without passers-by. The words, the answer and the staff message go on over it. One business fades away before the next fades in, and it moves for a moment after a touch | One slide, standing still; halfway to the next, that one fades in. No wide shadows | Still drawings |
   | 2 | The silk and each shop's own people move | The wheel turns, one slide at a time | Drawings move |
   | 3 | Passers-by, bikes, birds and butterflies fade in | Neighbouring slides and shadows show | As step 2 |
+
+  The still street leaves out what would hang in the air: birds sit on a roof, a wire or a branch, the swing hangs empty
+  with a child beside it, and kites, the balloon, splashes and the notes of the music are not drawn (`STILL` in
+  `hero.js`, `settle()` in `streets.js`). From step 2 they start from there: birds take off, the child walks to the
+  swing. The silk has the same shape at every business. Each typed line uses its business's own lettering
+  (`.q-…` in `landing.css`).
 
   The slides change step only while the wheel stands still (`newAct()` in `landing.js`).
 - **Reduced motion:** still drawings, and jumps with no animation. Drawings off screen pause, and so does the street

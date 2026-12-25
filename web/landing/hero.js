@@ -96,8 +96,8 @@ function bird(g,x,y,dir,c,f,t,hop=0){ /* f: how much it is flying */
 function flier(c,spots){
   const b={i:0,f:0,u:1,x:0,y:0,dir:1,wait:4,hop:0,a:[0,0],z:[0,0]};
   b.go=(k)=>{if(b.u<1)return;b.a=[b.x,b.y];b.i=k??(b.i+1+floor(rnd(b.wait*9+b.x,4)*(spots().length-1)))%spots().length;b.u=0;b.wait=5+rnd(b.i+b.x,2)*6};
-  b.step=(dt,t)=>{const S=spots(),z=S[b.i%S.length];if(b.u<1){b.u=min(1,b.u+dt/1.7);const u=smooth(b.u);b.dir=sign(z[0]-b.a[0])||1;b.x=mix(b.a[0],z[0],u);b.y=mix(b.a[1],z[1],u)-sin(u*PI)*64+sin(t*8)*2*sin(u*PI);b.f=min(1,sin(b.u*PI)*5)}
-    else{b.x=z[0];b.y=z[1];b.f=0;b.hop=z[2]&&sin(t*2.1)>.55?abs(sin(t*9))*4:0;if(sin(t*.7+b.i)>.96)b.dir=sin(t*5)>0?1:-1;if((b.wait-=dt)<0)b.go()}};
+  b.step=(dt,t)=>{const S=spots(),z=S[b.i%S.length];if(STILL.on)b.u=1;if(b.u<1){b.u=min(1,b.u+dt/1.7);const u=smooth(b.u);b.dir=sign(z[0]-b.a[0])||1;b.x=mix(b.a[0],z[0],u);b.y=mix(b.a[1],z[1],u)-sin(u*PI)*64+sin(t*8)*2*sin(u*PI);b.f=min(1,sin(b.u*PI)*5)}
+    else{b.x=z[0];b.y=z[1];b.f=0;b.hop=z[2]&&!STILL.on&&sin(t*2.1)>.55?abs(sin(t*9))*4:0;if(sin(t*.7+b.i)>.96)b.dir=sin(t*5)>0?1:-1;if(STILL.a>.5&&(b.wait-=dt)<0)b.go()}};
   b.draw=(g,t)=>bird(g,b.x,b.y,b.dir,c,b.f,t,b.hop);b.hit=(x,y)=>hypot(x-b.x,y-b.y+8)<22;return b;
 }
 /* a cat that sits, watches your finger and flicks its tail. h: how high it has jumped */
@@ -212,6 +212,9 @@ function rests(g,sx,sy,ex,ey,x,y,c,skin,wd=5.4){pen(g,c,wd);g.beginPath();g.move
 /* passers-by come last: a still or a simple street (steps 1 and 2 of lighter.js) has only each shop's own people.
  * `a` is how far they have faded in */
 const BUSY={a:0,on:()=>calm.matches||motion.level>2,step(dt){this.a=this.on()?min(1,this.a+dt*1.4):max(0,this.a-dt*4)}};
+/* the still street of the first step. on: it is being painted as one still picture, so whatever flies, hops or runs is put
+ * down first. a: how far the things that belong in the air have come in, once the street moves */
+const STILL={on:false,a:0,step(dt){this.on=false;this.a=calm.matches||motion.level>1?min(1,this.a+dt*1.2):max(0,this.a-dt*4)}};
 /* people come and go. On a phone only a couple at once; a wide street is a good deal livelier */
 function crew(cast,door,most=2,many=3,more=[]){
   const L=[];let wait=2.6,n=0,full=0,T=0;
@@ -265,7 +268,7 @@ function town(E,plan,cols){
 function sky(E,k=0){
   const C=[-520,190,600].map((x,i)=>({x:x+(rnd(i,k+3)-.5)*160,y:-212-rnd(i,k+6)*100,s:.55+rnd(i,k+8)*.75,v:4+rnd(i,k+9)*6,o:0})),f={on:0,x:0,y:-236,wait:22+k*3,dir:1,s:0};
   return{step(dt){if(!wideOn(E))return;const c=E.c,h=E.half+110;for(const q of C){q.x+=(q.v+q.o)*dt;if(c.on&&hypot((c.x-q.x)*.6,c.y-q.y)<34*q.s)q.o+=clamp(c.vx,-400,400)*dt*2.2;q.o*=exp(-dt*.9);if(q.x>h)q.x=-h;if(q.x<-h)q.x=h}
-      f.s=max(0,f.s-dt*.4);if(f.on){f.x+=f.dir*(38+f.s*70)*dt;if(f.x*f.dir>h){f.on=0;f.wait=34+rnd(f.x,2)*20}}else if((f.wait-=dt)<0){f.on=1;f.dir=rnd(f.wait*99,3)>.5?1:-1;f.x=-f.dir*h;f.y=-216-rnd(f.wait*99,5)*50}},
+      f.s=max(0,f.s-dt*.4);if(STILL.on)f.on=0;if(f.on){f.x+=f.dir*(38+f.s*70)*dt;if(f.x*f.dir>h){f.on=0;f.wait=34+rnd(f.x,2)*20}}else if(STILL.a>.5&&(f.wait-=dt)<0){f.on=1;f.dir=rnd(f.wait*99,3)>.5?1:-1;f.x=-f.dir*h;f.y=-216-rnd(f.wait*99,5)*50}},
     hit(x,y){if(!wideOn(E))return null;if(f.on&&hypot(x-f.x,(y-f.y)*1.4)<54)return{tap(){f.s=1}};for(const q of C)if(((x-q.x)/(44*q.s))**2+((y-q.y)/(20*q.s))**2<1)return{tap(){q.o+=x<q.x?130:-130}};return null},
     draw(g,t){if(!wideOn(E))return;g.fillStyle=css('#ffffff',E.dark?.07:.62);for(const q of C){const s=q.s;g.beginPath();for(const [a,b,r] of [[-26,3,13],[-8,-5,18],[13,-1,15],[30,4,10]]){g.moveTo(q.x+(a+r)*s,q.y+b*s);g.arc(q.x+a*s,q.y+b*s,r*s,0,TAU)}g.rect(q.x-30*s,q.y+2*s,62*s,12*s);g.fill('nonzero')}
       if(f.on){pen(g,css(E.P.ink,.62),1.7);for(let i=0;i<7;i++){const r=i-3,x=f.x-f.dir*abs(r)*13+r*2+f.s*sin(i*9)*46,y=f.y+r*8+f.s*cos(i*7)*34,w=sin(t*(7+f.s*8)+i*1.3)*3.6;g.beginPath();g.moveTo(x-7,y-w);g.quadraticCurveTo(x-2,y-2,x,y+1);g.quadraticCurveTo(x+2,y-2,x+7,y-w);g.stroke()}}}};
@@ -298,15 +301,15 @@ function sitter(g,x,o,dir,t,v,seat,hand=[8,-36,13,-29],lean=0){
 /* a balloon over the clinic. Pull it along, or tap it for a burst of flame */
 function balloon(E,x0){const b={x:x0,y:-222,vx:0,vy:0,held:0,f:0,w:0};
   return{step(dt,t){b.f=max(0,b.f-dt);if(b.w>0)b.w-=dt;if(b.held)return;const h=E.half+70,ty=-222+sin(t*.4)*12;b.vx+=((b.away||0)+7-b.vx)*near(dt,.8);b.vy+=((ty-b.y)*.8-b.vy*1.1)*dt;b.x+=b.vx*dt;b.y+=b.vy*dt;if(b.x>h)b.x=-h},
-    hit(x,y){return hypot(x-b.x,(y-b.y)*.8)<34?{grab(){b.held=1},move(X,Y){b.vx=clamp((X-b.x)*6,-160,160);b.vy=clamp((Y-b.y)*6,-90,90);b.x=X;b.y=clamp(Y,-300,-120)},drop(){b.held=0},tap(){b.f=1;b.w=b.w>0?b.w:WV;b.vy-=26}}:null},
-    draw(g,t){g.save();g.translate(b.x,b.y);g.rotate(clamp(b.vx/500,-.25,.25)+sin(t*.8)*.02);pen(g,css(E.P.ink,.6),.9);for(const q of [-1,1]){line(g,q*11,19,q*6,37)}line(g,0,24,0,37);if(b.f>0){glow(g,0,24,26,'#ffb03c',.8*b.f);g.fillStyle='#ff8a2b';g.beginPath();g.moveTo(-3,34);g.quadraticCurveTo(-4,24,0,18);g.quadraticCurveTo(4,24,3,34);g.fill()}
+    hit(x,y){return STILL.a>.5&&hypot(x-b.x,(y-b.y)*.8)<34?{grab(){b.held=1},move(X,Y){b.vx=clamp((X-b.x)*6,-160,160);b.vy=clamp((Y-b.y)*6,-90,90);b.x=X;b.y=clamp(Y,-300,-120)},drop(){b.held=0},tap(){b.f=1;b.w=b.w>0?b.w:WV;b.vy-=26}}:null},
+    draw(g,t){if(STILL.a<.01)return;g.save();g.globalAlpha*=STILL.a;g.translate(b.x,b.y);g.rotate(clamp(b.vx/500,-.25,.25)+sin(t*.8)*.02);pen(g,css(E.P.ink,.6),.9);for(const q of [-1,1]){line(g,q*11,19,q*6,37)}line(g,0,24,0,37);if(b.f>0){glow(g,0,24,26,'#ffb03c',.8*b.f);g.fillStyle='#ff8a2b';g.beginPath();g.moveTo(-3,34);g.quadraticCurveTo(-4,24,0,18);g.quadraticCurveTo(4,24,3,34);g.fill()}
       for(const [w,c] of [[1,'#ff9f6e'],[.66,'#fff6e8'],[.3,'#ff9f6e']]){g.fillStyle=css(c,1);g.beginPath();g.moveTo(-10*w,23);g.bezierCurveTo(-34*w,4,-32*w,-30,0,-31);g.bezierCurveTo(32*w,-30,34*w,4,10*w,23);g.closePath();g.fill()}
       g.fillStyle='#0e8a85';dot(g,0,-5,5,4);g.fill();for(const [x,y] of [[-5.5,-10],[-2,-13],[2,-13],[5.5,-10]]){dot(g,x,y,1.9,2.4);g.fill()}
       g.fillStyle='#2a1c18';dot(g,-2,35-raise(b.w)*2,3.2);g.fill();if(b.w>0){pen(g,'#8a5a3c',1.8);line(g,0,38,4+sin(b.w*11)*1.6,mix(38,28,raise(b.w)))}g.fillStyle='#a8764a';pill(g,-8,37,16,10,2.5);g.fill();g.restore()}};
 }
 /* rabbits in the grass */
 function rabbits(E,plan){let H=0,L=[];const fx=bits();const fit=()=>{if(H!==E.half){H=E.half;L=plan(H).map(([x,c],i)=>({x,o:x,c,d:i%2?1:-1,u:1,a:0,z:0,h:9,wait:1+i*1.7}))}};
-  return{step(dt,t){fit();fx.step(dt);for(const q of L){if(q.u<1){q.u=min(1,q.u+dt*(q.h>12?1.7:2.7));q.x=mix(q.a,q.z,q.u)}else{const c=E.c,scare=c.on&&hypot(c.x-q.x,c.y+12)<30&&hypot(c.vx,c.vy)>140;if((q.wait-=dt)<0||scare){q.a=q.x;q.d=scare?sign(q.x-c.x)||1:abs(q.x-q.o)>44?sign(q.o-q.x):rnd(q.x,3)>.5?1:-1;q.z=q.x+q.d*(scare?40:20);q.u=0;q.h=scare?18:9;q.wait=rnd(q.x+t,2)>.45?.12:1.6+rnd(q.x,5)*3}}}},
+  return{step(dt,t){fit();fx.step(dt);for(const q of L){if(STILL.on&&q.u<1){q.u=1;q.x=q.z}if(q.u<1){q.u=min(1,q.u+dt*(q.h>12?1.7:2.7));q.x=mix(q.a,q.z,q.u)}else{const c=E.c,scare=c.on&&hypot(c.x-q.x,c.y+12)<30&&hypot(c.vx,c.vy)>140;if((q.wait-=dt)<0||scare){q.a=q.x;q.d=scare?sign(q.x-c.x)||1:abs(q.x-q.o)>44?sign(q.o-q.x):rnd(q.x,3)>.5?1:-1;q.z=q.x+q.d*(scare?40:20);q.u=0;q.h=scare?18:9;q.wait=rnd(q.x+t,2)>.45?.12:1.6+rnd(q.x,5)*3}}}},
     hit(x,y){fit();for(const q of L)if(hypot(x-q.x,y+13)<20)return{tap(){q.a=q.z=q.x;q.u=0;q.h=30;fx.add(q.x,-34,2,-26,{life:1.3})}};return null},
     draw(g,t){fit();for(const q of L){const h=sin(q.u*PI)*q.h*(q.u<1?1:0),e=q.u<1?-.5:sin(t*.8+q.o)>.9?sin(t*22)*.12:0;g.save();g.translate(q.x,4-h);g.scale(q.d,1);g.fillStyle='rgba(15,40,50,.12)';dot(g,0,h,13,2);g.fill();g.rotate(q.u<1?-.16*cos(q.u*PI):0);g.fillStyle=q.c;dot(g,-3,-9,11.5,8.6);g.fill();dot(g,8,-15,6.4,5.8);g.fill();for(const a of [-.35,.02]){g.save();g.translate(6,-19);g.rotate(a+e);pill(g,-2.1,-15,4.2,17,2.1);g.fill();g.restore()}pill(g,-9,-3.4,12,3.6,1.8);g.fill();g.fillStyle='#ffffff';dot(g,-14,-9,3.4);g.fill();g.fillStyle='#22222f';dot(g,10,-16,1.2);g.fill();g.fillStyle='#ff9d8a';dot(g,14,-14,1);g.fill();g.restore()}
       fx.draw(g,g=>heart(g,css('#ff8a5c'),.9))}};
@@ -442,17 +445,17 @@ function music(){
     SK=sky(E,1),R=rider(E,{k:'box',load:'#6f68c0',bike:'#e4694f',top:'#8f89d6',leg:'#27235f',hair:'#3b2320',skin:SKIN[2],cut:'short'},0),
     LS=[{x:312,o:{top:'#e4694f',leg:'#27235f',hair:'#d8d4ea',skin:SKIN[0],cut:'bun',nod:1,tap:1},w:0},{x:344,o:{top:'#8f89d6',leg:'#3a3570',hair:'#17131f',skin:SKIN[4],cut:'short',nod:1,tap:1},w:0}];
   const B=flier({body:'#e4694f',belly:'#ffd9b8',wing:'#b9452f',beak:'#ffb01f',leg:'#8a4a2a'},()=>[[-176,-38],[213,-116],[-206,-38],[86,-198]]);
-  let lamp=1,play=.25,hop=0,hv=0,purr=0,keys=0,jb=0,mt=0,go=0,hd=0,tl=0,rush=0,rd=0,quiet=1,loud=.25,gapN=0,nx=0;const BOWS=3.8;
+  let lamp=1,play=.25,hop=0,hv=0,purr=0,keys=0,jb=0,mt=0,go=1,hd=0,tl=0,rush=0,rd=1,loud=.25,gapN=0,nx=0;const BOWS=3.8;
   /* the five lines are the same silk as the one under the words, and carry one long wave outwards from
-   * her. The scene opens in silence; a second later she starts, and the music grows out from her to its
-   * full length: hd is how far it has got. When she stops, the end of it leaves her too and follows the
+   * her. The scene opens with her already playing. The music itself waits until the street moves, then grows
+   * out from her to its full length: hd is how far it has got. When she stops, the end of it leaves her too and follows the
    * rest out (tl), so it goes from her side first. The notes keep
    * one slow pace throughout: each starts from nothing beside her, grows as the lines open out, and is
    * carried along by its line. Once the lines have left a note behind, it fades where it is */
   const FT=.12,OUT=1+FT,seen=u=>smooth(clamp((hd-u)/FT))*(tl>0?smooth(clamp((u-tl+FT)/FT)):1),len=()=>E.half+44,grown=n=>smooth(n.u*len()/72);
   const base=()=>{const L=-E.half-70;for(let s=0;s<5;s++){const S=ST[s];for(let i=0;i<K;i++){const u=i/(K-1);S.bx[i]=mix(-26,L,u);S.by[i]=mix(-92,-176,smooth(u*1.3))-(2-s)*mix(1.6,8.8,smooth(u*2.6))*(.72+.28*cos(u*(E.half>400?13:7)-mt*.4+s*.25))+(sin(u*(E.half>400?19:10.5)-mt-s*.16)*.84+sin(u*(E.half>400?8:4.6)-mt*.61)*.4)*mix(0,17+play*9+sin(mt*.37)*2.5,smooth(u*2.1))}}};
   E.headline=['Your front desk books lessons','while you play.'];E.start=()=>{base();ST.forEach(s=>s.step(.001));C.add('in',E.half,-64);B.x=-176;B.y=-38};
-  E.low=()=>{jb=go=hd=tl=rush=rd=mt=gapN=0;quiet=1;for(const n of NT){n.held=0;n.u=-1;n.ox=n.oy=n.vx=n.vy=0}};
+  E.low=()=>{jb=hd=tl=rush=mt=gapN=0;go=rd=1;for(const n of NT){n.held=0;n.u=-1;n.ox=n.oy=n.vx=n.vy=0}};
   E.react=()=>{loud=1;C.call(E.half)};
   E.back=g=>{const P=E.P,W=E.half+60,N=E.dark;
     /* garden wall and hedge on the left */
@@ -478,9 +481,8 @@ function music(){
     pen(g,css(P.ink),3);line(g,213,0,213,-96);line(g,205,0,221,0);g.lineWidth=2;line(g,206,-88,220,-88);
   };
   const win=(g,d)=>{g.beginPath();g.moveTo(-40-d,-36+d);g.lineTo(-40-d,-98);g.arc(6,-98,46+d,PI,0);g.lineTo(52+d,-36+d);g.closePath()};
-  E.step=(dt,t)=>{if(jb<=0&&quiet>0&&(E.here||calm.matches))quiet=calm.matches?0:quiet-dt;
-    /* her hands go up just before the first note; the music follows them */
-    const on=jb<=0&&quiet<=0,up=jb<=0&&quiet<.45;rd+=((up?1:0)-rd)*near(dt,up?6:9);go+=((on?1:0)-go)*near(dt,on?2.4:9);if(!on&&go<.02)go=0;
+  E.step=(dt,t)=>{/* she plays unless she is taking a bow; the lines and notes come only on a street that moves */
+    const plays=jb<=0,on=plays&&(calm.matches||STILL.a>0&&(E.here||hd>0));if(!STILL.a&&!calm.matches){hd=tl=0;for(const n of NT){n.held=0;n.u=-1}}rd+=((plays?1:0)-rd)*near(dt,plays?6:9);go+=((plays?1:0)-go)*near(dt,plays?2.4:9);if(!plays&&go<.02)go=0;
     const v=dt*OUT/2.3;if(hd>0&&(!on||tl>0)){tl+=v;hd=min(OUT,hd+v);if(tl>=OUT)hd=tl=0}else if(on)hd=min(OUT,hd+v);if(calm.matches){hd=on?OUT:0;tl=0;if(on)go=rd=1}
     /* the wave runs a little faster while the music is on its way out */
     const far=hd>0&&(hd<OUT||tl>0)?1:0;rush+=(far-rush)*near(dt,3);if(hd>0)mt+=dt*((2.1+play*1.1)*max(go,rush)+rush*1.6);base();const c=E.c;G.step(dt,c);TN.step(dt,t);SK.step(dt);R.step(dt);if(wideOn(E)){for(const q of LS)if(q.w>0)q.w-=dt}
@@ -555,7 +557,7 @@ function music(){
     if(wideOn(E))for(const q of LS)if(abs(x-q.x)<15&&y>-84&&y<2)return{tap(){q.w=q.w>0?q.w:WV}};
     if(hypot(x+116,y+66)<34)return{tap(){hv=150;hop=1;purr=1.6}};
     if(hypot(x-213,y+104)<24)return{tap(){lamp^=1}};
-    if(abs(x-6)<50&&y<-34&&y>-148)return{tap(){if(!(jb>0)){jb=begin(BOWS);quiet=0;for(const n of NT)n.held=0;if(calm.matches)hd=tl=go=rd=0}}};
+    if(abs(x-6)<50&&y<-34&&y>-148)return{tap(){if(!(jb>0)){jb=begin(BOWS);for(const n of NT)n.held=0;if(calm.matches)hd=tl=go=rd=0}}};
     if(abs(x-112)<26&&y<0&&y>-98)return{tap(){C.call(E.half)}};
     const tree=G.hit(x,y);for(let s=0;s<5&&hd>0;s++){const [i,d]=ST[s].near(x,y);if(d<12&&i>3&&seen(i/(K-1))>.6){const S=ST[s];return{grab(){S.grab={i,x,y}},move(X,Y){S.grab={i,x:X,y:Y}},drop(){S.grab=null},tap(){S.poke(i,0,260,9);tree?.tap()}}}}
     return tree||TN.hit(x,y)||SK.hit(x,y)};
@@ -653,7 +655,7 @@ function resto(){
     C.draw(g,false);
     /* the tables outside */
     TB().forEach((x,i)=>table(g,x,i,t,clamp(sin(t*.5+i*1.9)*6-4.6)));
-    if(wideOn(E)){{cat(g,440,-22,-1,{fur:'#e9a15f',chest:'#fff1df',dark:'#b9743c',ear:'#ffcfae',eye:'#3d7a4e',nose:'#d8606a',whisk:'rgba(255,255,255,.9)'},t,c.on?[c.x,c.y]:[268,-40],cat2.h);if(cat2.z>0){g.save();g.globalAlpha*=clamp(cat2.z);g.translate(428,-82-(1.6-cat2.z)*18);heart(g,css(P.ember),1.1);g.restore()}}}
+    if(wideOn(E)){{cat(g,440,-22,-1,{fur:N?'#59606f':'#33353f',chest:'#fff6ec',dark:N?'#3f4553':'#1f2129',ear:'#d99a96',eye:'#e6b93f',nose:'#d8606a',whisk:N?'rgba(255,255,255,.8)':'rgba(40,40,50,.55)'},t,c.on?[c.x,c.y]:[268,-40],cat2.h);if(cat2.z>0){g.save();g.globalAlpha*=clamp(cat2.z);g.translate(428,-82-(1.6-cat2.z)*18);heart(g,css(P.ember),1.1);g.restore()}}}
     /* string lights: silk, so you can pull them */
     for(const [S,q] of E.half>345?[[L,8],[L2,8]]:[[L,8],[L2,4]]){pen(g,css(N?'#d8b48f':'#6b4433',.9),1);S.draw(g,3,(i,o)=>o*.9,t*.3);for(let i=1;i<q;i++){const j=round(i/q*(LN-1)),x=S.x[j],y=S.y[j]+5,a=clamp(S.vx[j]/200,-.7,.7);glow(g,x,y+3,N?24:15,P.lit,.62+sin(t*2+i)*.06);g.fillStyle='#4a3329';g.fillRect(x-1.7,y-5,3.4,3.6);g.fillStyle='#fff0c4';g.save();g.translate(x,y-1);g.rotate(a);dot(g,0,3.4,3.3,4.2);g.fill();g.restore()}}
     B.draw(g,t);fx.draw(g,(g,q)=>{if(q.k==='s'){g.fillStyle=css('#ffb03c');dot(g,0,0,1.6*q.a+.5);g.fill()}else if(q.k==='f'){g.fillStyle=css('#fffaf0',.7);dot(g,0,0,q.r+q.t*5);g.fill()}else if(q.k==='h')heart(g,css(P.ember),.9);else{g.rotate(q.t*3+q.x);g.fillStyle=css(P.leaf2);dot(g,0,0,4,2.4);g.fill()}});
@@ -718,6 +720,7 @@ function vet(){
   };
   E.step=(dt,t)=>{const c=E.c,big=wideOn(E),lim=big?372:E.half-12;D.t=t;G.step(dt,c);SK.step(dt);R.step(dt);if(hg>0){const was=hg;hg-=dt;for(const q of [2.2,1.7,1.2])if(was>q&&hg<=q)fx.add(-4+(q-1.7)*22,-96,(q-1.7)*14,-26,{s:.85+(2.2-q)*.3,life:1.5})}if(big){PD.step(dt,t);RB.step(dt,t);BL.step(dt,t)}C.step(dt,E.half+30);fx.step(dt);sign_=max(0,sign_-dt*.7);D.happy=max(0,(D.happy||0)-dt);D.hop=0;
     FERN.forEach(([x,y,l],i)=>{const b=bend[i];if(c.on&&abs(c.x-x)<l+8&&c.y>y-l-8&&c.y<y+6)b.v+=clamp(c.vx,-500,500)*dt*.05;b.v+=(-b.x*70-b.v*4)*dt;b.x=clamp(b.x+b.v*dt,-.9,.9)});
+    if(STILL.on&&D.mode!=='wait'){D.mode='wait';D.x=HX;D.dir=1;D.run=D.happy=0;O.held=0;O.in=1;O.rest=6;mouth();Y.forEach((q,i)=>{q.x=q.ox=O.x;q.y=q.oy=min(-1,O.y+3+i*4.6)})}
     /* the ball: thrown, it bounces and rolls */
     if(O.held||O.in){O.vx=O.vy=0}else{O.vy+=760*dt;O.x+=O.vx*dt;O.y+=O.vy*dt;if(O.y>-O.r){O.y=-O.r;if(abs(O.vy)>50)O.vy*=-.56;else O.vy=0;O.vx*=1-2*dt}if(O.x<-lim||O.x>lim){O.x=clamp(O.x,-lim,lim);O.vx*=-.6}O.a+=O.vx*dt/O.r}
     /* the dog: waits, chases, brings it back */
@@ -736,7 +739,7 @@ function vet(){
     /* inside: Dr. Reyes and a patient who watches you */
     g.save();pill(g,-60,-98,148,62,15);g.clip();if(N)glow(g,20,-90,90,'#fff2cc',.5);g.save();const hu=moment(hg,HUG,2,1.7);g.translate(28-hu*18.5,-14);g.rotate(-hu*.06);g.scale(.98,.98);const k=sin(t*1.2),lean=clamp(sin(t*.6)*3-1.6)*4*(1-hu)+hu*4;
     g.fillStyle='#ffffff';g.beginPath();g.moveTo(-11,-10);g.bezierCurveTo(-13,-40,-10,-50,-1,-51);g.bezierCurveTo(8,-50,11,-38,10,-10);g.fill();g.fillStyle='#0e8a85';poly(g,-3,-51,3,-51,0,-38);g.fill();pen(g,SKIN[1],4.6);line(g,-.5,-51,-1,-55);g.fillStyle=SKIN[1];dot(g,-2-lean*.4,-61,6.8,7.4);g.fill();dot(g,-8.6-lean*.4,-60,1.3);g.fill();g.save();g.translate(-2-lean*.4,-61);g.scale(-1,1);hair(g,{hair:'#241a1e',cut:'bob'},0,0);g.restore();pen(g,'#ffffff',5.4);g.beginPath();g.moveTo(-4,-45);g.quadraticCurveTo(-12,mix(-32,-40,hu),mix(-22-lean,-30,hu),-36+k);g.stroke();g.fillStyle=SKIN[1];dot(g,mix(-23-lean,-31,hu),-36+k,2.700);g.fill();pen(g,'#0f3b43',1.1);g.beginPath();g.moveTo(3,-50);g.bezierCurveTo(6,-40,-8,-38,-14,-34);g.stroke();g.restore();
-    g.save();g.translate(-14,-44);g.scale(.8,.8);cat(g,0,0,1,{fur:'#f0a564',chest:'#fff1df',dark:'#c47d3f',ear:'#ffcfae',eye:'#2f8b6c',nose:'#d8606a',whisk:'rgba(255,255,255,.9)'},t,c.on?[(c.x+14)/.8,(c.y+44)/.8]:[(O.x+14)/.8,(O.y+44)/.8],hu>.3?1.01:pet*7*abs(sin(t*9)),0);g.restore();
+    g.save();g.translate(-14,-44);g.scale(.8,.8);cat(g,0,0,1,{fur:'#959dac',chest:'#f6f7f9',dark:'#6c7485',ear:'#e9b9b4',eye:'#2f8b6c',nose:'#d8606a',whisk:'rgba(255,255,255,.9)'},t,c.on?[(c.x+14)/.8,(c.y+44)/.8]:[(O.x+14)/.8,(O.y+44)/.8],hu>.3?1.01:pet*7*abs(sin(t*9)),0);g.restore();
     /* one arm goes round the patient */
     if(hu>0){const x=mix(14,-24,hu),y=mix(-42,-54,hu)+sin(t*3)*.8;pen(g,'#dbe8e6',6.2);g.beginPath();g.moveTo(32-hu*18,-58);g.quadraticCurveTo(mix(26,-1,hu),-40,x,y);g.stroke();pen(g,'#ffffff',5);g.beginPath();g.moveTo(32-hu*18,-58);g.quadraticCurveTo(mix(26,-1,hu),-40,x,y);g.stroke();g.fillStyle=SKIN[1];dot(g,x-1,y,2.9);g.fill()}
     g.fillStyle='#0e8a85';pill(g,-44,-45,58,5,2.500);g.fill();g.fillStyle='#bfe3df';g.fillRect(-19,-40,6,10);
@@ -866,23 +869,24 @@ if(hero&&cv){
   /* ---------- the silk: it belongs to the street, so it travels with the words ---------- */
   /* One long ribbon. Under each business's line it is drawn tight; in the open stretch between two
    * businesses it falls in a long wave, opens out wide and turns over, then gathers again under the next line.
-   * There are M points to a business, and point i stands at i/M-.6 along the street from `base`. */
-  const M=100,N=221,T=silk(N,{k:430,hold:18}),wide=new Float32Array(N);let base=null,air=0,was=0;
+   * There are M points to a business, and point i stands at i/M-.6 along the street from `base`. The waves fit a whole
+ * number of times into M, so the silk has the same shape at every business; `flow` is its own clock, at 0 while it is still */
+  const M=100,N=221,T=silk(N,{k:430,hold:18}),wide=new Float32Array(N);let base=null,air=0,was=0,flow=0;
   const place=i=>i/M-.6;
   function lay(){
     const i0=floor(cam+1e-6);if(i0!==base){if(base!==null){const d=(i0-base)*M;for(const a of [T.dx,T.dy,T.vx,T.vy]){const c=a.slice();for(let i=0;i<N;i++)a[i]=i+d>=0&&i+d<N?c[i+d]:0}T.grab=null}base=i0}
     const len=uz-ux,open=gap-len,drop=min(small?64:150,(Y-uy)*.34),W=small?26:62,S=(1+air*.7)*W;
     for(let i=0;i<N;i++){const p=place(i),k=floor(p+(X-ux)/gap),l=X+(p-k)*gap,sx=X+(base+p-cam)*gap;
       if(l<=uz){T.bx[i]=sx;T.by[i]=uy;wide[i]=0;continue}
-      const v=(l-uz)/open,e=sin(v*PI),q=i+(base%1000)*M;
-      T.bx[i]=sx;T.by[i]=uy+drop*e*e*(small?1:.74-.36*cos(v*TAU*2)+.12*sin(v*TAU))+sin(q*.21-t*.9)*(2+air*9)*e;wide[i]=e**1.5*S}
+      const v=(l-uz)/open,e=sin(v*PI);
+      T.bx[i]=sx;T.by[i]=uy+drop*e*e*(small?1:.74-.36*cos(v*TAU*2)+.12*sin(v*TAU))+sin(i*TAU*.03-flow*.9)*(2+air*9)*e;wide[i]=e**1.5*S}
   }
   const caret=x=>clamp(round(((x-X)/gap+cam-base+.6)*M),1,N-2);
   const tap=(x,f=80)=>{if(!reduced()&&!still1())T.poke(caret(x),0,f,small?6:4)};
   function thread(ink){const q=dark?.92:.85,G=g.createLinearGradient(0,0,w,0),b=dark?'#8ea6ff':'#2f5bff';G.addColorStop(0,css(b,q));G.addColorStop(small?.5:.42,css(ink,q));G.addColorStop(1,css(ink,q));pen(g,G,1);
-    const f=x=>((x-X)/gap+cam-base+.6)*M,a=max(0,floor(f(-150))),z=min(N,ceil(f(w+150))),o0=(base%1000)*M;
+    const f=x=>((x-X)/gap+cam-base+.6)*M,a=max(0,floor(f(-150))),z=min(N,ceil(f(w+150)));
     /* strands sit above and below each other, so the ribbon can bend sharply and never knots */
-    const m=5,tight=small?2.8:3.6;for(let j=0;j<m;j++){const o=j/(m-1)*2-1,y=i=>T.y[i]+wide[i]*o*cos((i+o0)*.085+t*.4+o*.5)+o*tight;let lx=T.x[a],ly=y(a);g.beginPath();g.moveTo(lx,ly);for(let i=a+1;i<z;i++){const x=T.x[i],v=y(i);g.quadraticCurveTo(lx,ly,(lx+x)/2,(ly+v)/2);lx=x;ly=v}g.lineTo(lx,ly);g.stroke()}
+    const m=5,tight=small?2.8:3.6;for(let j=0;j<m;j++){const o=j/(m-1)*2-1,y=i=>T.y[i]+wide[i]*o*cos(i*TAU*.01+flow*.4+o*.5)+o*tight;let lx=T.x[a],ly=y(a);g.beginPath();g.moveTo(lx,ly);for(let i=a+1;i<z;i++){const x=T.x[i],v=y(i);g.quadraticCurveTo(lx,ly,(lx+x)/2,(ly+v)/2);lx=x;ly=v}g.lineTo(lx,ly);g.stroke()}
     /* the edge of the street */
     pen(g,css(ink,dark?.6:.5),1.6);line(g,-4,Y,w+4,Y)}
 
@@ -943,7 +947,9 @@ if(hero&&cv){
     const A=d.querySelector('.sta p');A.children[0].textContent=S.btn?S.who:'Agent:';A.children[1].textContent=S.a;
     if(S.btn){const b=document.createElement('button');b.type='button';b.textContent=S.btn;b.addEventListener('click',()=>{if(e.stage>3)return;play(9);awake=t+2;const me=++run;busy=false;e.stage=4;b.disabled=true;b.textContent='Approved';A.children[1].textContent=S.ok;d.classList.add('yes');live.textContent=S.ok;e.approve?.();if(reduced())still();void me});d.querySelector('.sta').append(b);e.btn=b}
     back.append(d);e.st=d;e.stage=0;e.sg=0;e.sl=0;e.sw=300;e.ping=-9;
-    const s=document.createElement('span');s.className='wo';ghost.append(s);e.word=s;e.k=0;e.text='';e.said=false}
+    const s=document.createElement('span');s.className='wo q-'+e.id;s.style.visibility=e===lot(at)?'visible':'hidden';/* or its typing cursor would show over the line of whoever is on */ghost.append(s);e.word=s;e.k=0;e.text='';e.said=false;
+    /* each line is typed in its own business's lettering, which has to be there before it is measured */
+    const c=getComputedStyle(s);document.fonts?.load?.(`${c.fontStyle} ${c.fontWeight} 30px ${c.fontFamily}`).then(()=>{e.fit=null;if(e.text)words(e,e.text,e.full)},()=>{})}
   const measure=e=>{if(e.bub){e.bw=e.bub.offsetWidth||260;e.bh=e.bub.offsetHeight||70;e.sw=e.st.offsetWidth||300;e.sl=small?0:clamp(X-sx0-e.sw/2,0,max(0,sx1-sx0-e.sw))}};
   function bubble(e,x){if(!e.bub)return;const v=e.pop||0;if(v<.01&&!e.said){e.bub.style.visibility='hidden';return}e.bub.style.visibility='visible';
     const ax=e.say.x*sc,ay=Y+e.say.y*sc,m=small?14:20,L=clamp(X+ax-e.bw*(small?.5:.42),m,w-m-e.bw)-X,top=max(uy+12,Y+e.say.top*sc-e.bh-6),bot=top+e.bh,tx=clamp(ax-L,26,e.bw-26),fl=reduced()||motion.level<2?0:sin(t*1.1+e.say.x)*2;
@@ -955,18 +961,18 @@ if(hero&&cv){
   const pops=(e,dt)=>{e.pv=(e.pv||0)+(((e.said?1:0)-(e.pop||0))*(e.said?170:240)-(e.pv||0)*(e.said?15:26))*dt;e.pop=max(0,(e.pop||0)+e.pv*dt);e.sg=(e.sg||0)+((e.stage?1:0)-(e.sg||0))*near(dt,e.stage?4.5:14)};
   /* the first step of lighter.js: the street is painted once and stands still while the words, the bubble and the staff
    * message go on over it. It is painted again only when something in it changed, and moves for a moment after a touch */
-  let awake=0,seal='';const still1=()=>motion.level<2&&!mo&&!hand&&t>=awake;
-  function hold(dt){t+=dt;cam=at;BUSY.a=0;const e=lot(at),k=[at,e.id,w,h,dpr,dark,Y,sc,e.stage?1:0].join();/* draw() is what shows and hides the staff message */pops(e,dt);
+  let awake=0,seal='',veil=null;const still1=()=>motion.level<2&&!mo&&!hand&&t>=awake;
+  function hold(dt){t+=dt;cam=at;BUSY.a=STILL.a=air=flow=0;const e=lot(at),k=[at,e.id,w,h,dpr,dark,Y,sc,e.stage?1:0].join();/* draw() is what shows and hides the staff message */pops(e,dt);
     if(k!==seal||!e.pic){seal=k;scene()}else bubble(e,X)}
   function step(dt){
-    seal='';BUSY.step(dt);t+=dt;if(mo){mo.t+=dt/mo.d;cam=mix(mo.a,mo.b,smooth(mo.t));if(mo.t>=1){const f=mo.f;mo=null;cam=at;swept=t;f?.()}}
+    seal='';BUSY.step(dt);STILL.step(dt);t+=dt;if(motion.level>1)flow+=dt;if(mo){mo.t+=dt/mo.d;cam=mix(mo.a,mo.b,smooth(mo.t));if(mo.t>=1){const f=mo.f;mo=null;cam=at;swept=t;f?.()}}
     const i0=floor(cam+1e-6),near2=[lot(i0)];if(cam-i0>.001)near2.push(lot(i0+1));
     near2.forEach((e,k)=>{const x=X+(i0+k-cam)*gap,c=e.c;e.here=!mo&&i0+k===at;c.on=ptr.on;c.x=(ptr.x-x)/sc;c.y=(ptr.y-Y)/sc;c.vx=ptr.vx/sc;c.vy=ptr.vy/sc;e.step(dt,t);pops(e,dt)});
     ORB.step(dt,t);AIR.step(dt,t,ptr,(cam-was)*gap);air+=(clamp(abs(cam-was)/max(dt,.001)*1.25)-air)*near(dt,5);was=cam;lay();T.step(dt,ptr,small?46:62,1300);ptr.vx*=1-6*dt;ptr.vy*=1-6*dt;
   }
-  const tick=n=>{id=0;if(!on)return;const dt=min(.034,(n-last)/1000||.016);last=n;if(still1()&&!reduced())hold(dt);else{step(dt);draw()}if(!reduced())id=requestAnimationFrame(tick)};
-  const scene=()=>{for(let i=0;i<3;i++)lot(at).step(.016,t);cam=at;lay();T.step(.001);draw()};
-  const still=()=>{size();if(!w)return;BUSY.a=1;lot(at).pop=lot(at).said?1:0;scene()};
+  const tick=n=>{id=0;if(!on)return;const dt=min(.034,(n-last)/1000||.016);last=n;if(veil)t+=dt;else if(still1()&&!reduced())hold(dt);else{step(dt);draw()}if(!reduced())id=requestAnimationFrame(tick)};
+  const scene=()=>{STILL.on=true;for(let i=0;i<3;i++)lot(at).step(.016,t);cam=at;lay();for(const a of [T.dx,T.dy,T.vx,T.vy])a.fill(0);T.step(.001);draw();STILL.on=false};
+  const still=()=>{size();if(!w)return;BUSY.a=STILL.a=1;lot(at).pop=lot(at).said?1:0;scene()};
   const kick=()=>{size();if(!w)return;if(reduced()){/* a walk that was under way ends where it was going */if(mo){const f=mo.f;mo=null;cam=at;f?.()}still();return}if(!id&&on&&!document.hidden){last=performance.now();id=requestAnimationFrame(tick)}};
   new IntersectionObserver(es=>{on=es[es.length-1].isIntersecting;kick()},{rootMargin:'-84px 0px -6px'}).observe(first);/* not while all that is left of it is behind the menu bar, as under the first demo */
   new IntersectionObserver(es=>{seen=es[es.length-1].isIntersecting},{threshold:.45}).observe(first);
@@ -976,17 +982,28 @@ if(hero&&cv){
   night.addEventListener?.('change',()=>{bgc='';draw.s=draw.h='';kick()});new ResizeObserver(()=>{size();if(reduced())still()}).observe(hero);document.fonts?.ready?.then(()=>{all.forEach(e=>e.pic=null);size();if(reduced())still()});
 
   /* ---------- the story: a line types, travels, is answered, and makes way ---------- */
-  const words=(e,s)=>{dress(e);e.text=s;e.word.style.fontSize='';e.word.textContent=s;const q=(uz-ux-6)/(e.word.offsetWidth||1);if(q<1)e.word.style.fontSize=max(.5,q).toFixed(3)+'em';if(e===lot(at)&&!mo)sky2()};
+  /* f is the whole line, so that it has its final size from the first letter */
+  const words=(e,s,f=s)=>{dress(e);e.text=s;e.full=f;const k=f+(uz-ux);if(k!==e.fit){e.fit=k;const z=e.word.style;z.setProperty('--z',1);e.word.textContent=f;z.setProperty('--z',clamp((uz-ux-6)/(e.word.offsetWidth||1),.5,1).toFixed(3))}e.word.textContent=s;if(e===lot(at)&&!mo)sky2()};
   const wide2=e=>e.word?.offsetWidth||0;
   function walk(to,d,f){at=to;pins();if(reduced()){cam=to;f?.();still();return}
-    /* on the still street the next business simply fades in; one that is being built gets to build */
-    if(motion.level<2&&d>1){cam=to;swept=t;if(lot(to).id==='mine')awake=t+3;cv.animate?.([{opacity:0},{opacity:1}],{duration:450,easing:'ease-out'});f?.();return}
+    /* on the still street one business fades away and the next fades in */
+    if(veil){veil.f=f;return}
+    if(motion.level<2&&d>1){veil={f,id:0,L:cv.animate?[cv,h1,ghost,bubs,...back.querySelectorAll('.stf')].map(e=>e.animate([{opacity:1},{opacity:0}],{duration:360,easing:'ease-in',fill:'forwards'})):[]};if(cv.animate)veil.id=setTimeout(swap,370);else swap();return}
     mo={a:cam,b:to,t:0,d,f}}
-  const pins=()=>[...lotsEl.children].forEach((b,i)=>b.setAttribute('aria-pressed',CY[i]===lot(at)));
+  /* everything of the last business is out of sight: paint the next one, and let it in. The sky behind it changes along */
+  function swap(){
+    if(!veil)return;const {f,id,L}=veil,sky=[hero,nav].filter(Boolean),was2=sky.map(e=>getComputedStyle(e).backgroundColor);clearTimeout(id);veil=null;
+    was=cam=at;swept=t;seal='';/* one that is being built gets to build */if(lot(at).id==='mine')awake=t+3;
+    if(w){if(reduced())still();else if(still1())hold(0);else{step(.001);draw()}}
+    for(const a of L)a.cancel();
+    if(cv.animate&&!reduced()){for(const e of [cv,h1,ghost,bubs])e.animate([{opacity:0},{opacity:1}],{duration:600,easing:'ease-out'});
+      sky.forEach((e,i)=>e.animate([{backgroundColor:was2[i]},{backgroundColor:getComputedStyle(e).backgroundColor}],{duration:600,easing:'ease-out'}))}
+    f?.()}
+  const pins=()=>{[...lotsEl.children].forEach((b,i)=>b.setAttribute('aria-pressed',CY[i]===lot(at)));inp.className='q-'+lot(at).id};
   async function ask(e,me){
     const [q,a,who]=e.qa[e.k%e.qa.length],k=e.k;dress(e);hush(e);
     if(e.text!==q||!e.asked){words(e,'');await rest(120);if(me!==run)return;
-      for(let i=1;i<=q.length;i++){words(e,q.slice(0,i));tap(ux+wide2(e),i%2?70:-70);if(!reduced())await rest(36+(i*37%5)*9);if(me!==run)return}
+      for(let i=1;i<=q.length;i++){words(e,q.slice(0,i),q);tap(ux+wide2(e),i%2?70:-70);if(!reduced())await rest(36+(i*37%5)*9);if(me!==run)return}
       await rest(360);if(me!==run)return}
     await send(ux+wide2(e),e);if(me!==run)return;
     answer(e,typeof a==='function'?a():a,who);e.react();e.asked=true;await staff(e,me)}
@@ -1040,7 +1057,7 @@ if(hero&&cv){
   /* a line about your own business, not a customer's question */
   const ownBiz=v=>!/\?/.test(v)&&(/\b(?:called|named)\b/i.test(v)||/^(?:i|we|my|our)(?:'m|’m)? ?(?:am |are |is |run|own|have a|sell|make|teach|fix|do\b|clean|build|design|paint|bake|groom|small|little)/i.test(v)||/^(?:a|an|my|our) .*(?:shop|store|studio|bakery|caf[eé]|salon|gym|clinic|firm|agency|company|business|hotel|garage|farm|school|bar|restaurant)\b/i.test(v)||/^[^,]{2,24}, (?:a|an) /i.test(v)||/^[\w'’]+ (?:&|and) [\w'’]+$/i.test(v)||(v.split(' ').length<=3&&!/\b(?:book|table|open|help|hi|hello|hey|when|where|what|how|can|do|is|are|price|cost|menu|lesson|dogs?|cats?|rabbit|pets?|piano|refund|cancel)\b/i.test(v)&&TRADE.slice(0,-1).some(q=>q[0].test(v.toLowerCase()))));
   inp.addEventListener('focus',()=>{play(22);run++;busy=false;own()});inp.addEventListener('blur',own);
-  inp.addEventListener('input',()=>{play(14);own();const c=getComputedStyle(inp);g.save();g.font=`italic 400 ${c.fontSize||'30px'} ${SERIF}`;const n=g.measureText(inp.value).width;g.restore();tap(ux+n,inp.value.length%2?100:-100);if(lot(at).word)lot(at).word.textContent='';lot(at).asked=false;hush(lot(at))});
+  inp.addEventListener('input',()=>{play(14);own();const c=getComputedStyle(inp);g.save();g.font=`${c.fontStyle} ${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;const n=g.measureText(inp.value).width;g.restore();tap(ux+n,inp.value.length%2?100:-100);if(lot(at).word)lot(at).word.textContent='';lot(at).asked=false;hush(lot(at))});
   form.addEventListener('submit',async e=>{e.preventDefault();play(12);const v=inp.value.trim();if(!v){next();return}
     const me=++run;busy=true;hush(lot(at));let to,a,who;
     if(ownBiz(v)){const old=[...lots.values()].find(q=>q.id==='mine');to=mine(v);to.after=CY.indexOf(lot(at).id==='mine'?CY[lot(at).after]:lot(at));if(old&&old!==lot(at)){old.bub?.remove();old.word?.remove();old.hd?.remove();all.delete(old)}all.add(to);fit(to);dress(to);[,a,who]=to.qa[0];to.again=()=>{to.k++;const q=to.qa[to.k%2];answer(to,q[1],q[2])};if(reduced())to.build()}
@@ -1059,7 +1076,7 @@ if(hero&&cv){
   let hand=null;
   const loc=(e,x,y)=>[(x-(X+(at-cam)*gap))/sc,(y-Y)/sc];
   first.addEventListener('touchstart',e=>{if(e.touches.length>1||e.target.closest('a,button,input'))return;const [x,y]=pos(e.touches[0]),q=hitAt(x,y);if(q?.grab&&e.cancelable)e.preventDefault()},{passive:false});
-  first.addEventListener('pointerdown',e=>{if(e.button||e.target.closest('a,button,input'))return;const [x,y]=pos(e);Object.assign(ptr,{on:true,x,y,vx:0,vy:0});if(document.activeElement===inp)inp.blur();
+  first.addEventListener('pointerdown',e=>{if(e.button||e.target.closest('a,button,input'))return;swap();const [x,y]=pos(e);Object.assign(ptr,{on:true,x,y,vx:0,vy:0});if(document.activeElement===inp)inp.blur();
     hand={x,y,lx:x,ly:y,n:performance.now(),go:false,q:hitAt(x,y),c0:cam,vx:0,vy:0,id:e.pointerId}});
   first.addEventListener('pointermove',e=>{if(e.pointerType==='touch'&&!hand)return;const [x,y]=pos(e),n=performance.now(),H=hand;
     if(!H){const dt=max(.008,(n-(ptr.n||n))/1000);ptr.vx=clamp((x-ptr.x)/dt,-900,900)*.5;ptr.vy=clamp((y-ptr.y)/dt,-900,900)*.5;Object.assign(ptr,{on:true,x,y,n});first.style.cursor=hitAt(x,y)?'pointer':'';return}
@@ -1082,7 +1099,7 @@ if(hero&&cv){
     e.preventDefault();if(a===inp)inp.blur();if(e.repeat&&mo)return;play(5);next(d)});
 
   /* ---------- the rest of the street arrives once this part is running ---------- */
-  window.WebAgentStreet=make=>{const more=make({PI,TAU,sin,cos,abs,hypot,atan2,round,min,max,floor,ceil,sign,exp,clamp,mix,smooth,near,rgb,lerpc,col,css,tone,rnd,SKIN,calm,pill,dot,poly,line,pen,glow,silk,person,head,hair,bits,flier,bird,cat,dog,heart,frond,puff,crew,grove,town,sky,rider,sitter,wideOn,WV,look,moment,begin,wave,rests,cap});
+  window.WebAgentStreet=make=>{const more=make({PI,TAU,sin,cos,abs,hypot,atan2,round,min,max,floor,ceil,sign,exp,clamp,mix,smooth,near,rgb,lerpc,col,css,tone,rnd,SKIN,calm,pill,dot,poly,line,pen,glow,silk,person,head,hair,bits,flier,bird,cat,dog,heart,frond,puff,crew,grove,town,sky,rider,sitter,wideOn,WV,look,moment,begin,wave,rests,cap,STILL});
     for(const e of more){CY.push(e);all.add(e);if(w)fit(e);heading(e)}for(const k of [...lots.keys()])if(k!==at&&!mo&&!hand)lots.delete(k);pins()};
   /* ---------- begin ---------- */
   CY.forEach(heading);size();dress(MUS);pins();

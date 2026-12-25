@@ -1618,7 +1618,21 @@ body.rm .step{display:none}
 .hero h1 em:hover .ul path{animation:draw 1s cubic-bezier(.5,0,.2,1)}
 @keyframes draw{from{stroke-dashoffset:1}}
 .say{position:relative;z-index:2;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;width:min(100%,540px);margin-top:clamp(8px,2.2vh,22px);padding-bottom:7px;cursor:text}
-.say input,.say .gh{grid-area:1/1;font:italic 400 clamp(26px,2.7vw,36px)/1.3 "Instrument Serif",Georgia,serif;letter-spacing:0;color:var(--ink);min-width:0}
+.say input,.say .gh{grid-area:1/1;font-size:clamp(26px,2.7vw,36px);letter-spacing:0;color:var(--ink);min-width:0}
+/* the line is typed in the lettering of the business it is for. --qs evens out how large each one looks, --z makes a long line fit */
+.say input,.say .gh .wo{font:var(--qw,italic 400) calc(clamp(26px,2.7vw,36px)*var(--qs,1)*var(--z,1))/1.3 var(--qf,"Instrument Serif",Georgia,serif)}
+.q-music{--qw:italic 400;--qs:.92;--qf:Fraunces,Georgia,serif}
+.q-resto{--qw:400;--qs:.92;--qf:"DM Serif Display",Georgia,serif}
+.q-vet{--qw:600;--qs:.88;--qf:Nunito,Inter,sans-serif}
+.q-tutor{--qw:500;--qs:.82;--qf:Lexend,Inter,sans-serif}
+.q-shop{--qw:500;--qs:.86;--qf:"Space Grotesk",Inter,sans-serif}
+.q-salon{--qw:600;--qs:.88;--qf:Fraunces,Georgia,serif}
+.q-trail{--qw:600;--qs:.86;--qf:Archivo,Inter,sans-serif}
+.q-lofts{--qw:600;--qs:.9;--qf:"Bricolage Grotesque",Inter,sans-serif}
+.q-print{--qw:500;--qs:.88;--qf:"DM Sans",Inter,sans-serif}
+.q-books{--qw:400;--qs:.86;--qf:"IBM Plex Sans",Inter,sans-serif}
+.q-lib{--qw:400;--qs:.78;--qf:"Libre Baskerville",Georgia,serif}
+.q-dev{--qw:500;--qs:.76;--qf:"JetBrains Mono",ui-monospace,monospace}
 .say input{width:100%;min-height:46px;border:0;padding:0;margin:0;background:none;outline:0;border-radius:0;caret-color:var(--sc);opacity:0;user-select:text;-webkit-user-select:text}
 .say.own input{opacity:1}.say.own .gh{visibility:hidden}.say.own .gh .wo{visibility:hidden!important}
 .say .gh{position:relative;pointer-events:none;white-space:pre;height:46px}
