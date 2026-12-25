@@ -128,7 +128,8 @@ impl<C: RecordCodec> Repository<'_, C> {
                 'account_access_changed','tier_changed','agent_membership_changed',
                 'profile_updated','password_changed',
                 'agent_status_changed','agent_tool_permissions_changed',
-                'agent_tool_callers_changed','agent_ability_permissions_changed')
+                'agent_tool_callers_changed','agent_ability_permissions_changed',
+                'outside_connection_created','outside_connection_ended')
             ORDER BY seq DESC LIMIT ?",
         )
         .bind(limit as i64)

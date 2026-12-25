@@ -1,0 +1,18 @@
+[package]
+name = "webagent-outside-agents"
+version = "0.1.0"
+edition = "2021"
+
+# Rules of the connections outside agents use a WebAgent agent through (docs/outside-agents.md):
+# the ways in, what a connection is, the proof an app shows for its sign-in code and when more
+# rights need a new Allow. No storage and no network; `host` has those.
+[dependencies]
+base64 = "=0.22.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+url = "2"
+webagent-access = { path = "../access" }
+
+[lints]
+workspace = true

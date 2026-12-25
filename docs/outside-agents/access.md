@@ -194,7 +194,7 @@ CREATE TABLE outside_connections(
   stopped_at INTEGER,                                             -- work of an ended connection is confirmed stopped
   client_key BLOB NOT NULL,                                       -- digest: client document address, or claimed name + return address without port
   visitor_proof BLOB,                                             -- digest of the browser's return cookie; visitors only
-  value BLOB NOT NULL);                                           -- sealed: ClientFacts, account generation, level id and administrator yes/no as shown on the consent page
+  value BLOB NOT NULL);                                           -- sealed: the address the tokens are for, ClientFacts, account generation, level id and administrator yes/no as shown on the consent page
 CREATE INDEX outside_connections_line  ON outside_connections(user_id, agent_id, way, client_key);
 CREATE INDEX outside_connections_proof ON outside_connections(visitor_proof) WHERE visitor_proof IS NOT NULL;
 CREATE INDEX outside_connections_user  ON outside_connections(user_id, ended_at, expires_at);
@@ -208,11 +208,16 @@ CREATE TABLE outside_tokens(
   superseded_at INTEGER,                                          -- a sibling pair was used instead
   value BLOB NOT NULL);                                           -- sealed; a code holds the whole approved request
 CREATE INDEX outside_tokens_connection ON outside_tokens(connection_id);
+CREATE INDEX outside_tokens_parent     ON outside_tokens(parent_hash) WHERE parent_hash IS NOT NULL;
 CREATE INDEX outside_tokens_user       ON outside_tokens(user_id);
 CREATE INDEX outside_tokens_end        ON outside_tokens(expires_at);
 ```
 Tokens are 32 system-random bytes as hex with a prefix (`wac_` code, `waa_` access, `war_` refresh); only SHA-256 is stored, as in
 `crates/modules/accounts/src/account_tokens.rs:62`. At 68 characters they can never be taken for a 72-character widget token (`src/api/auth.rs:95`).
+
+Built (A3): `crates/modules/outside_agents/host/src`: `store.rs` (tables, `end`, `pass`), `tokens.rs` (`issue_code`, `exchange`, `refresh`, `revoke`),
+`standing.rs` (`check`, `still_open`, `carried_on`). They take the storage handle and the time, not the whole `App`. `schema` and `pass` are called once A5 starts them.
+An ended connection's row is deleted only after `stopped_at` is set.
 
 ### 4.3 State changes
 

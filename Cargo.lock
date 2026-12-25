@@ -3707,6 +3707,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-outside-agents"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2",
+ "url",
+ "webagent-access",
+]
+
+[[package]]
+name = "webagent-outside-agents-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+ "webagent-access",
+ "webagent-access-host-storage",
+ "webagent-accounts-host",
+ "webagent-outside-agents",
+ "webagent-storage-host",
+ "webagent-store-host",
+]
+
+[[package]]
 name = "webagent-person-requests"
 version = "0.1.0"
 dependencies = [
