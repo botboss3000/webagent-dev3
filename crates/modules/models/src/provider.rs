@@ -207,10 +207,16 @@ mod selection_tests {
         assert_eq!(parsed.model, "m");
         // The compaction budget follows the catalog context window, less the output reserve.
         let luna = ProviderSelection::parse(&json!({"model":"gpt-6-luna"}), "default").unwrap();
-        assert_eq!(luna.input_budget_bytes().unwrap(), Some(263_808 * 4));
+        let window = crate::providers::context_limit(luna.provider, &luna.model)
+            .map(|limit| limit.full.unwrap_or(limit.tokens))
+            .unwrap();
+        assert_eq!(
+            luna.input_budget_bytes().unwrap(),
+            Some((window - 8_192) * 4)
+        );
         assert_eq!(
             luna.input_budget_bytes_with(64_000).unwrap(),
-            Some((272_000 - 64_000) * 4)
+            Some((window - 64_000) * 4)
         );
         // A model no source knows gets the cautious default window.
         assert_eq!(

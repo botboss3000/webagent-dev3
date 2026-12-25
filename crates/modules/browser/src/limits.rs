@@ -105,17 +105,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shipped_file_parses_to_the_defaults() {
-        // The file is live; a lasting change of one of its values changes `Limits::default`
-        // in the same patch, so a missing or broken file falls back to what is in force.
+    fn shipped_file_parses() {
+        // The file is live: its values may be changed on the server, within the checked range.
         let bytes = include_bytes!("../../../../config/browser/browser-limits.json");
-        assert_eq!(Limits::parse(bytes).unwrap(), Limits::default());
+        Limits::parse(bytes).unwrap();
     }
 
     #[test]
     fn refuses_out_of_range_and_unknown() {
         let base = r#"{"schema_version":1,"max_running_per_app":5,"max_running_per_user":4,"idle_seconds":180,"queued_idle_seconds":30,"max_wait_seconds":600"#;
-        assert!(Limits::parse(format!("{base}}}").as_bytes()).is_ok());
+        // The values used when no file can be read.
+        assert_eq!(
+            Limits::parse(format!("{base}}}").as_bytes()).unwrap(),
+            Limits::default()
+        );
         assert!(Limits::parse(format!("{base},\"extra\":1}}").as_bytes()).is_err());
         let zero = base.replace("\"max_running_per_user\":4", "\"max_running_per_user\":0");
         assert!(Limits::parse(format!("{zero}}}").as_bytes()).is_err());

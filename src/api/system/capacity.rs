@@ -795,9 +795,13 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_settings_file_parses_to_the_fallback_values() {
+    fn the_shipped_settings_file_parses_and_the_fallback_values_are_fixed() {
+        // The file is live: its values may be changed on the server, within the checked range.
         let bytes = include_bytes!("../../../config/system/capacity.json");
-        assert_eq!(parse_thresholds(bytes).unwrap(), SHIPPED);
+        parse_thresholds(bytes).unwrap();
+        let fallback = br#"{"watch_percent":70,"stale_after_seconds":15,"memory_alert_percent":80,
+            "memory_clear_percent":70,"memory_alert_seconds":60}"#;
+        assert_eq!(parse_thresholds(fallback).unwrap(), SHIPPED);
     }
 
     #[test]

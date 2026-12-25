@@ -66,11 +66,12 @@ pub fn filter() -> Result<(EnvFilter, Option<String>)> {
 mod tests {
     use super::*;
 
-    /// The shipped file is valid and keeps the engine's warnings.
+    /// The shipped file is valid. Its levels are live and may be changed on the server.
     #[test]
     fn shipped_levels_parse() {
-        let lines = directives(SHIPPED).unwrap();
-        assert!(lines.contains(&"webagent_engine=warn".to_owned()));
+        directives(SHIPPED).unwrap();
+        let fixed = br#"{"schema_version":1,"levels":{"webagent_engine":"warn"}}"#;
+        assert_eq!(directives(fixed).unwrap(), ["webagent_engine=warn"]);
     }
 
     /// Unknown levels and odd targets are refused.

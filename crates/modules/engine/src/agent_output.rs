@@ -135,7 +135,13 @@ fn subject(result: &serde_json::Value) -> String {
         keys.iter().find_map(|key| {
             let top = (*key != "task_id").then(|| result[*key].as_str()).flatten();
             top.or_else(|| result["output"][*key].as_str())
-                .map(|value| value.chars().filter(|c| !c.is_control()).take(80).collect::<String>())
+                .map(|value| {
+                    value
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(80)
+                        .collect::<String>()
+                })
                 .filter(|value| !value.is_empty())
         })
     };
@@ -183,14 +189,40 @@ mod tests {
         .unwrap()
     }
 
+    /// The shipped file is live and may be changed on the server: tests of the hints use a
+    /// fixed text and fixed rules.
+    fn with_fixed_hints() -> AgentOutput {
+        let rule = |tool: &str, field: &str, values: &[&str]| HintRule {
+            tool: tool.into(),
+            field: field.into(),
+            values: values.iter().map(|value| (*value).to_owned()).collect(),
+        };
+        let mut config = parse(&shipped()).unwrap();
+        config.publish_hints = PublishHints {
+            enabled: true,
+            text: "Milestone: {event}. Publish it with {tool}.".into(),
+            rules: BTreeMap::from([
+                (
+                    "build_work job ended".to_owned(),
+                    rule(
+                        "build_work",
+                        "status",
+                        &["completed", "failed", "cancelled"],
+                    ),
+                ),
+                (
+                    "host_admin request finished".to_owned(),
+                    rule("host_admin", "output.state", &["done", "failed", "denied"]),
+                ),
+            ]),
+        };
+        config
+    }
+
     #[test]
     fn the_shipped_agent_output_file_is_valid() {
         let config = parse(&shipped()).unwrap();
         assert_eq!(config.publish_tool.name, PUBLISH_TOOL);
-        assert!(config
-            .publish_hints
-            .rules
-            .contains_key("build_work job ended"));
         assert_eq!(
             config.hint("x"),
             config
@@ -203,7 +235,7 @@ mod tests {
 
     #[test]
     fn a_milestone_result_gets_one_hint_and_others_none() {
-        let config = parse(&shipped()).unwrap();
+        let config = with_fixed_hints();
         let done = serde_json::json!({"status":"ok","output":{"state":"done"}});
         let hint = config.matching_hint("host_admin", &done).unwrap();
         assert!(hint.contains("host_admin request finished") && hint.contains(PUBLISH_TOOL));
@@ -214,7 +246,7 @@ mod tests {
 
     #[test]
     fn a_build_milestone_hint_names_its_job_and_task() {
-        let mut config = parse(&shipped()).unwrap();
+        let mut config = with_fixed_hints();
         config.publish_hints.rules.insert(
             "build_work check failed".into(),
             HintRule {
@@ -225,21 +257,31 @@ mod tests {
         );
         let notice = serde_json::json!({"status":"failed","job_id":"j-123","task":"my-task"});
         let hint = config.matching_hint("build_work", &notice).unwrap();
-        assert!(hint.contains("job j-123") && hint.contains("task my-task"), "{hint}");
-        let nested = serde_json::json!({"status":"failed","output":{"job_id":"j-9","broker_task_id":"t-9"}});
+        assert!(
+            hint.contains("job j-123") && hint.contains("task my-task"),
+            "{hint}"
+        );
+        let nested =
+            serde_json::json!({"status":"failed","output":{"job_id":"j-9","broker_task_id":"t-9"}});
         let hint = config.matching_hint("build_work", &nested).unwrap();
-        assert!(hint.contains("job j-9") && hint.contains("task t-9"), "{hint}");
+        assert!(
+            hint.contains("job j-9") && hint.contains("task t-9"),
+            "{hint}"
+        );
         assert!(!hint.contains('\n'));
     }
 
     #[test]
     fn a_build_end_notice_names_the_broker_task_not_the_background_call() {
-        let config = parse(&shipped()).unwrap();
+        let config = with_fixed_hints();
         for status in ["completed", "failed", "cancelled"] {
             let notice = serde_json::json!({"source":"build","title":"Broker check python_test",
                 "status":status,"job_id":"j-1","task":"my-task","task_id":"bg_abc"});
             let hint = config.matching_hint("build_work", &notice).unwrap();
-            assert!(hint.contains("task my-task") && !hint.contains("bg_abc"), "{hint}");
+            assert!(
+                hint.contains("task my-task") && !hint.contains("bg_abc"),
+                "{hint}"
+            );
             assert!(!hint.contains("release"), "{hint}");
         }
     }

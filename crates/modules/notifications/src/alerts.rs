@@ -484,15 +484,37 @@ pub async fn prune(pool: &SqlitePool, now: i64, retention_days: u64) -> Result<u
 mod tests {
     use super::*;
 
+    /// Settings with fixed values. The shipped file is live and may be changed on the server,
+    /// so no test depends on a value it holds.
     fn config() -> Config {
-        Config::shipped()
+        let mut events: BTreeMap<_, _> = KINDS
+            .iter()
+            .map(|kind| {
+                let rule = json!({"notify":true,"severity":"warning","threshold":1,
+                    "window_seconds":3600});
+                ((*kind).to_owned(), rule)
+            })
+            .collect();
+        events.insert(
+            "login_failed".into(),
+            json!({"notify":true,"severity":"warning","threshold":5,"window_seconds":600}),
+        );
+        let file = json!({"schema_version":1,"retention_days":30,"events":events,
+            "channels":{"in_app":{"enabled":true},"ntfy":{"enabled":false}},
+            "supply_chain":{"stale_days":8,"missed_check_hours":24,"check_seconds":900},
+            "relay":{"sweep_seconds":30}});
+        Config::parse(&serde_json::to_vec(&file).unwrap()).unwrap()
     }
 
     #[test]
-    fn shipped_file_parses() {
+    fn shipped_file_parses_with_a_rule_for_every_kind() {
+        assert_eq!(Config::shipped().rules.len(), KINDS.len());
+    }
+
+    #[test]
+    fn settings_are_read_and_shown() {
         let config = config();
         assert_eq!(config.retention_days, 30);
-        assert_eq!(config.rules.len(), KINDS.len());
         assert_eq!(config.channels["in_app"], true);
         assert_eq!(config.view()["channels"]["ntfy"]["available"], false);
     }

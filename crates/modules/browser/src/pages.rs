@@ -206,11 +206,9 @@ mod tests {
     }
 
     #[test]
-    fn shipped_file_parses_signed_in_and_blocks_settings_pages() {
+    fn shipped_file_parses_and_blocks_settings_pages() {
         let bytes = include_bytes!("../../../../config/browser/browser-pages.json");
         let pages = Pages::parse(bytes).unwrap();
-        assert!(pages.sign_in_app);
-        assert!(pages.allows(&query(&[("tab", "session-metrics"), ("session_id", "x")])));
         for blocked in [
             vec![
                 ("tab", "agents"),
@@ -232,8 +230,11 @@ mod tests {
         ] {
             assert!(!pages.allows(&query(&blocked)), "{blocked:?}");
         }
-        // The default used when the live file cannot be read stays signed out.
-        assert!(!Pages::default().sign_in_app);
+        // The default used when the live file cannot be read stays signed out and opens only
+        // Session Metrics.
+        let default = Pages::default();
+        assert!(!default.sign_in_app);
+        assert!(default.allows(&query(&[("tab", "session-metrics"), ("session_id", "x")])));
     }
 
     #[test]
@@ -244,6 +245,7 @@ mod tests {
             {"tab":"app","appView":""}]}"#,
         )
         .unwrap();
+        assert!(pages.sign_in_app);
         assert!(pages.allows(&query(&[("tab", "wiki"), ("article", "a")])));
         assert!(pages.allows(&query(&[
             ("tab", "agents"),

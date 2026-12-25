@@ -913,8 +913,7 @@ fn administrator_save_accepts_every_key_storage_reads_and_nothing_else() {
 }
 
 #[test]
-/// MEMORY-BOUND: `process.allocator` ships with trim 32 MiB and no arena limit; a save refuses a
-/// value out of range or an unknown key; at start an invalid value is an error the caller logs
+/// MEMORY-BOUND: the shipped (live) `process.allocator` is valid; a save refuses a value out of range or an unknown key; at start an invalid value is an error the caller logs
 /// while keeping glibc's values, and reading the file for everything else is not affected.
 fn allocator_setting_is_validated_on_save_and_falls_back_at_start() {
     let bytes = std::fs::read(concat!(
@@ -923,8 +922,7 @@ fn allocator_setting_is_validated_on_save_and_falls_back_at_start() {
     ))
     .unwrap();
     let shipped = settings::parse(&bytes).unwrap();
-    // Shipped 12-03 (user decision): no arena limit, trim threshold 32 MiB.
-    assert_eq!(settings::allocator(&shipped).unwrap(), (0, 33_554_432));
+    settings::allocator(&shipped).unwrap();
     assert_eq!(settings::allocator(&json!({})).unwrap(), (0, 0));
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
     let set = |allocator: Value| json!({"process": {"allocator": allocator}});
@@ -973,17 +971,16 @@ fn allocator_setting_is_validated_on_save_and_falls_back_at_start() {
 }
 
 #[test]
-/// MEMORY-SECRECY R3: the freed-memory wipe ships on (user decision 12-22) and glibc's perturb
-/// byte off, absence is off,
-/// and a save refuses a value out of range.
-fn wipe_ships_on_perturb_off_and_settings_are_validated() {
+/// MEMORY-SECRECY R3: the freed-memory wipe ships on (user decision 12-22), absence of it and of
+/// glibc's perturb byte is off, and a save refuses a value out of range.
+fn wipe_ships_on_and_settings_are_validated() {
     let bytes = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../config/storage/storage-settings.json"
     ))
     .unwrap();
     let shipped = settings::parse(&bytes).unwrap();
-    assert_eq!(settings::wipe(&shipped).unwrap(), (true, 0));
+    assert!(settings::wipe(&shipped).unwrap().0);
     assert_eq!(settings::wipe(&json!({})).unwrap(), (false, 0));
     let set = |allocator: Value| json!({"process": {"allocator": allocator}});
     assert_eq!(
@@ -1006,20 +1003,17 @@ fn wipe_ships_on_perturb_off_and_settings_are_validated() {
 }
 
 #[test]
-/// DICTIONARY-BOUND: the budget ships at 64 MiB, absence keeps it, a save refuses an
+/// DICTIONARY-BOUND: the shipped (live) budget is valid, absence means 64 MiB, a save refuses an
 /// out-of-range value or an unknown key in the section.
-fn dictionary_budget_ships_at_64_mib_and_is_validated() {
+fn dictionary_budget_defaults_to_64_mib_and_is_validated() {
     let bytes = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../config/storage/storage-settings.json"
     ))
     .unwrap();
     let shipped = settings::parse(&bytes).unwrap();
-    assert_eq!(settings::dictionary_budget(&shipped).unwrap(), 64 << 20);
-    assert_eq!(
-        settings::dictionary_budget(&json!({})).unwrap(),
-        crate::dictionary::DEFAULT_BUDGET
-    );
+    settings::dictionary_budget(&shipped).unwrap();
+    assert_eq!(settings::dictionary_budget(&json!({})).unwrap(), 64 << 20);
     for bad in [json!(1_048_575), json!(1_073_741_825u64), json!("64")] {
         let value = json!({"dictionaries": {"budget_bytes": bad}});
         assert!(settings::dictionary_budget(&value).is_err(), "{value}");
@@ -1029,21 +1023,17 @@ fn dictionary_budget_ships_at_64_mib_and_is_validated() {
 }
 
 #[test]
-/// MEMORY-BOUND M1b: the automatic release ships on for development (300 s, 1 GiB; user
-/// decision 12-20); absence is off; a save refuses an out-of-range value, a non-boolean switch
+/// MEMORY-BOUND M1b: the shipped (live) automatic release is valid; absence is off; a save refuses an out-of-range value, a non-boolean switch
 /// or an unknown key; at start an invalid value is an error the caller logs while the release
 /// stays off.
-fn auto_release_setting_ships_on_and_is_validated() {
+fn auto_release_setting_is_validated() {
     let bytes = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../config/storage/storage-settings.json"
     ))
     .unwrap();
     let shipped = settings::parse(&bytes).unwrap();
-    assert_eq!(
-        settings::auto_release(&shipped).unwrap(),
-        (true, 300, 1_073_741_824)
-    );
+    settings::auto_release(&shipped).unwrap();
     settings::validate(&shipped).unwrap();
     assert_eq!(
         settings::auto_release(&json!({})).unwrap(),
@@ -1133,9 +1123,8 @@ fn account_pool_and_runtime_bounds_are_validated() {
 
 #[test]
 /// KEPT-COPIES: the kept-copy budget and per-record limit are validated in the storage settings,
-/// default to today's constants (4 MiB, 1 MiB) and the shipped file sets exactly those, so the
-/// release changes nothing until the file is edited.
-fn kept_copy_limits_are_validated_with_todays_defaults() {
+/// default to 4 MiB and 1 MiB, and the shipped (live) file is valid.
+fn kept_copy_limits_are_validated_and_have_defaults() {
     let empty = settings::parse(b"{}").unwrap();
     assert_eq!(settings::kept_budget(&empty).unwrap(), 4 * 1024 * 1024);
     assert_eq!(settings::kept_record_limit(&empty).unwrap(), 1024 * 1024);
@@ -1147,8 +1136,8 @@ fn kept_copy_limits_are_validated_with_todays_defaults() {
         .unwrap(),
     )
     .unwrap();
-    assert_eq!(settings::kept_budget(&shipped).unwrap(), 4 * 1024 * 1024);
-    assert_eq!(settings::kept_record_limit(&shipped).unwrap(), 1024 * 1024);
+    settings::kept_budget(&shipped).unwrap();
+    settings::kept_record_limit(&shipped).unwrap();
     let raised = settings::parse(
         br#"{"kept_copies":{"budget_bytes":67108864,"record_limit_bytes":2097152}}"#,
     )

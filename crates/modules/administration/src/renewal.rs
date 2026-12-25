@@ -182,7 +182,7 @@ pub fn over_cap(records: &[(String, Option<Value>)], cap: usize) -> Vec<String> 
 mod tests {
     use super::*;
 
-    const SHIPPED: Config = Config {
+    const EVERY_30_OR_120: Config = Config {
         renew_seconds: 30,
         idle_renew_seconds: 120,
     };
@@ -192,8 +192,9 @@ mod tests {
     }
 
     #[test]
-    fn shipped_file_holds_the_documented_values() {
-        assert_eq!(Config::shipped(), SHIPPED);
+    fn the_shipped_file_parses() {
+        // The file is live and may be changed on the server: only its shape and bounds count.
+        let _ = Config::shipped();
     }
 
     #[test]
@@ -201,7 +202,10 @@ mod tests {
         let file = |renew: u64, idle: u64| {
             format!(r#"{{"schema_version":1,"renew_seconds":{renew},"idle_renew_seconds":{idle}}}"#)
         };
-        assert!(Config::parse(file(30, 120).as_bytes()).is_ok());
+        assert_eq!(
+            Config::parse(file(30, 120).as_bytes()).unwrap(),
+            EVERY_30_OR_120
+        );
         assert!(
             Config::parse(file(61, 120).as_bytes()).is_err(),
             "fewer than 3 leases per lease"
@@ -224,21 +228,26 @@ mod tests {
     #[test]
     fn a_lease_is_due_first_then_by_activity_and_at_once_for_a_changed_record() {
         let record = record();
-        assert!(due(None, &record, 0, &SHIPPED));
+        assert!(due(None, &record, 0, &EVERY_30_OR_120));
         let active = sent(&record, 100, 1, None);
-        assert!(!due(Some(&active), &record, 129, &SHIPPED));
-        assert!(due(Some(&active), &record, 130, &SHIPPED));
+        assert!(!due(Some(&active), &record, 129, &EVERY_30_OR_120));
+        assert!(due(Some(&active), &record, 130, &EVERY_30_OR_120));
         let idle = sent(&record, 100, 0, None);
-        assert!(!due(Some(&idle), &record, 219, &SHIPPED));
-        assert!(due(Some(&idle), &record, 220, &SHIPPED));
+        assert!(!due(Some(&idle), &record, 219, &EVERY_30_OR_120));
+        assert!(due(Some(&idle), &record, 220, &EVERY_30_OR_120));
         let mut changed = record.clone();
         changed["registered_at"] = json!(150);
         assert!(
-            due(Some(&idle), &changed, 151, &SHIPPED),
+            due(Some(&idle), &changed, 151, &EVERY_30_OR_120),
             "a new build call renews at once"
         );
         assert!(
-            due(Some(&json!({"record":record})), &record, 101, &SHIPPED),
+            due(
+                Some(&json!({"record":record})),
+                &record,
+                101,
+                &EVERY_30_OR_120
+            ),
             "unreadable state"
         );
     }
@@ -306,7 +315,7 @@ mod tests {
                     now < lease_until || state.is_none(),
                     "lease lapsed at {now} (updated {updated})"
                 );
-                if due(state.as_ref(), &record, now, &SHIPPED) {
+                if due(state.as_ref(), &record, now, &EVERY_30_OR_120) {
                     state = Some(sent(&record, now, updated, state.as_ref()));
                     lease_until = now + LEASE_SECONDS;
                 }

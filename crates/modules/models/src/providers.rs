@@ -521,71 +521,72 @@ pub fn supported(provider: ProviderId, model: &str, effort: Option<&str>) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A provider file with fixed values: the shipped files are live, so no test depends on
+    /// a value they hold.
+    fn fixed(id: &str, efforts: &[&str], models: Value) -> Provider {
+        let file = json!({"provider":id,"name":"Fixed","base_url":"","validated":true,
+            "efforts":efforts,"models":models});
+        parse(&serde_json::to_vec(&file).unwrap()).unwrap()
+    }
     #[test]
     fn shipped_files_load_and_resolve_model_and_provider_scales() {
         let all = load_all().unwrap();
-        assert!(all.len() >= 14);
-        let validated: Vec<_> = all
-            .iter()
-            .filter(|p| p.validated)
-            .map(|p| p.provider)
-            .collect();
-        assert!(
-            validated.contains(&ProviderId::Deepseek)
-                && validated.contains(&ProviderId::OpenaiSubscription)
+        assert!(!all.is_empty());
+        // Validated providers come first.
+        assert!(all.windows(2).all(|p| p[0].validated >= p[1].validated));
+        let mut scaled = fixed(
+            "openai_subscription",
+            &["low", "medium"],
+            json!([{"id":"listed","efforts":["none","high"],"default_effort":"high"}]),
         );
-        // The Claude Bridge file is a live file added after its code; check it once present.
-        if validated.contains(&ProviderId::ClaudeBridge) {
-            let bridge = efforts(ProviderId::ClaudeBridge, "claude-opus-5-5").unwrap();
-            assert_eq!(bridge.levels, ["low", "medium", "high", "xhigh", "max"]);
-            assert_eq!(bridge.default.as_deref(), Some("medium"));
-        }
-        let flash = efforts(ProviderId::Deepseek, "deepseek-flash").unwrap();
-        assert_eq!(flash.levels, ["none", "low", "high", "max"]);
-        assert_eq!(flash.default.as_deref(), Some("high"));
-        // A subscription model missing from the file uses the provider scale.
-        let unlisted = efforts(ProviderId::OpenaiSubscription, "future-model").unwrap();
-        assert_eq!(unlisted.levels, ["low", "medium", "high", "xhigh"]);
+        scaled.default_effort = Some("medium".into());
+        let listed = scaled.efforts("listed");
+        assert_eq!(listed.levels, ["none", "high"]);
+        assert_eq!(listed.default.as_deref(), Some("high"));
+        // A model missing from the file uses the provider scale.
+        let unlisted = scaled.efforts("future-model");
+        assert_eq!(unlisted.levels, ["low", "medium"]);
         assert_eq!(unlisted.default.as_deref(), Some("medium"));
-        assert!(efforts(ProviderId::Openrouter, "any")
-            .unwrap()
+        assert!(fixed("openrouter", &[], json!([]))
+            .efforts("any")
             .levels
             .is_empty());
-        assert_eq!(
-            supported(ProviderId::Deepseek, "deepseek-flash", Some("max")).as_deref(),
-            Some("max")
-        );
-        assert_eq!(
-            supported(ProviderId::Deepseek, "deepseek-flash", Some("medium")),
-            None
-        );
-        assert_eq!(
-            supported(ProviderId::Deepseek, "deepseek-flash", None),
-            None
-        );
+        // The lookups by provider give what the live file says, whatever it says.
+        let deepseek = file(ProviderId::Deepseek).unwrap().unwrap();
+        for row in &deepseek.models {
+            let own = efforts(ProviderId::Deepseek, &row.id).unwrap();
+            assert_eq!(own, deepseek.efforts(&row.id));
+            for level in EFFORTS {
+                assert_eq!(
+                    supported(ProviderId::Deepseek, &row.id, Some(level)).is_some(),
+                    own.levels.iter().any(|known| known == level),
+                    "{} {level}",
+                    row.id
+                );
+            }
+            assert_eq!(supported(ProviderId::Deepseek, &row.id, None), None);
+        }
     }
     #[test]
     fn catalog_maximums_come_only_from_listed_models() {
-        let deepseek = load(ProviderId::Deepseek).unwrap().unwrap();
-        let row = deepseek
-            .models
-            .iter()
-            .find(|m| m.max_output.is_some())
-            .unwrap();
-        assert_eq!(
-            max_output(ProviderId::Deepseek, &row.id),
-            row.max_output.and_then(|n| usize::try_from(n).ok())
-        );
+        // Each listed model, with or without an output maximum, gives what its live file says.
+        for provider in [ProviderId::Deepseek, ProviderId::OpenaiSubscription] {
+            for row in load(provider).unwrap().unwrap().models {
+                assert_eq!(
+                    max_output(provider, &row.id),
+                    row.max_output.and_then(|n| usize::try_from(n).ok()),
+                    "{}",
+                    row.id
+                );
+                assert_eq!(
+                    context(provider, &row.id),
+                    usize::try_from(row.context.unwrap_or(UNKNOWN_CONTEXT)).ok(),
+                    "{}",
+                    row.id
+                );
+            }
+        }
         assert_eq!(max_output(ProviderId::Deepseek, "unlisted-model"), None);
-        // Listed, but the catalog gives no output maximum.
-        assert_eq!(
-            max_output(ProviderId::OpenaiSubscription, "gpt-6-luna"),
-            None
-        );
-        assert_eq!(
-            context(ProviderId::OpenaiSubscription, "gpt-6-luna"),
-            Some(272_000)
-        );
         assert_eq!(max_output(ProviderId::Openrouter, "any"), None);
         // No source knows it: the cautious default, never the caller's own guess.
         assert_eq!(context(ProviderId::Openrouter, "any"), Some(200_000));
@@ -593,7 +594,7 @@ mod tests {
     #[test]
     fn live_facts_win_over_the_file_and_bridges_keep_a_margin() {
         let model = |value: Value| crate::facts::model(&value).unwrap();
-        let mut codex = file(ProviderId::CodexBridge).unwrap().unwrap();
+        let mut codex = fixed("codex_bridge", &["low", "medium", "high"], json!([]));
         codex.default_effort = Some("medium".into());
         let mut row = model(json!({"id":"m","name":"File","input":["text"],"context":256_000}));
         row.characters_per_token = Some(2.2);
@@ -601,7 +602,11 @@ mod tests {
             "context":500_000,"efforts":["low","medium"],"default_effort":"low"}));
         let public = model(json!({"id":"m","context":1_050_000,"max_output":128_000}));
         let all = merged(&codex, Some(&row), Some(&reported), Some(&public)).unwrap();
-        assert_eq!(all.context, Some(450_000));
+        // The margin is a live setting.
+        let margin = crate::settings::Settings::live()
+            .harness_bridge
+            .context_margin_percent;
+        assert_eq!(all.context, Some(less_margin(500_000, margin)));
         assert_eq!(all.max_output, Some(128_000));
         assert_eq!(all.name.as_deref(), Some("File"));
         assert_eq!(all.input, ["text", "image"]);
@@ -609,10 +614,10 @@ mod tests {
         assert_eq!(all.efforts.unwrap(), ["low", "medium"]);
         assert_eq!(all.default_effort.as_deref(), Some("medium"));
         let gap = merged(&codex, Some(&row), None, None).unwrap();
-        assert_eq!(gap.context, Some(230_400));
+        assert_eq!(gap.context, Some(less_margin(256_000, margin)));
         assert!(merged(&codex, None, None, None).is_none());
         // An API provider keeps the full limit; one without effort control offers no levels.
-        let router = file(ProviderId::Openrouter).unwrap().unwrap();
+        let router = fixed("openrouter", &[], json!([]));
         let api = merged(&router, None, Some(&reported), None).unwrap();
         assert_eq!(api.context, Some(500_000));
         assert_eq!(api.efforts, None);
@@ -623,10 +628,13 @@ mod tests {
         let model = |value: Value| crate::facts::model(&value).unwrap();
         let public =
             model(json!({"id":"m","context":400_000,"max_input":272_000,"max_output":128_000}));
-        let claude = file(ProviderId::ClaudeBridge).unwrap().unwrap();
+        let claude = fixed("claude_bridge", &[], json!([]));
+        let margin = crate::settings::Settings::live()
+            .harness_bridge
+            .context_margin_percent;
         let bridge = merged(&claude, None, None, Some(&public)).unwrap();
-        assert_eq!(bridge.max_input, Some(244_800));
-        let router = file(ProviderId::Openrouter).unwrap().unwrap();
+        assert_eq!(bridge.max_input, Some(less_margin(272_000, margin)));
+        let router = fixed("openrouter", &[], json!([]));
         let api = merged(&router, None, None, Some(&public)).unwrap();
         assert_eq!(api.max_input, Some(272_000));
         // A model with no published input limit has none.
@@ -660,26 +668,17 @@ mod tests {
         let curated = load(ProviderId::OpencodeBridge).unwrap().unwrap();
         let fallback = bridge_models(ProviderId::OpencodeBridge, &[]).unwrap();
         assert_eq!(fallback.len(), curated.models.len());
-        let reported = vec![
-            "opencode/big-pickle".to_owned(),
-            "vendor/unlisted-model".to_owned(),
-        ];
+        let listed = curated.models.first().unwrap();
+        let reported = vec![listed.id.clone(), "vendor/unlisted-model".to_owned()];
         let rows = bridge_models(ProviderId::OpencodeBridge, &reported).unwrap();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["id"], "opencode/big-pickle");
+        assert_eq!(rows[0]["id"], listed.id);
+        assert_eq!(rows[0]["name"], *listed.name.as_ref().unwrap_or(&listed.id));
         assert_eq!(
-            rows[0]["name"],
-            curated
-                .models
-                .iter()
-                .find(|model| model.id == "opencode/big-pickle")
-                .unwrap()
-                .name
-                .as_deref()
-                .unwrap()
+            rows[0]["vision_capable"],
+            listed.input.iter().any(|input| input == "image")
         );
-        assert_eq!(rows[0]["vision_capable"], true);
-        assert_eq!(rows[0]["free"], true);
+        assert_eq!(rows[0]["free"], listed.free);
         assert_eq!(rows[1]["id"], "vendor/unlisted-model");
         assert_eq!(rows[1]["display_name"], "vendor/unlisted-model");
         assert_eq!(rows[1]["text_capable"], true);

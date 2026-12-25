@@ -308,6 +308,11 @@ mod tests {
     }
     #[test]
     fn catalog_limits_fit_the_model_and_leave_summarizing_to_agents() {
+        // The provider file is live: the effort is whichever level it offers for the model.
+        let offered =
+            crate::providers::efforts(crate::provider::ProviderId::Deepseek, "deepseek-flash")
+                .unwrap()
+                .levels;
         let mut entry = Entry {
             id: "flash".into(),
             display_name: "Flash".into(),
@@ -321,7 +326,7 @@ mod tests {
                 trigger_tokens: Some(200_000),
                 ..Default::default()
             },
-            effort: Some("high".into()),
+            effort: offered.first().cloned(),
             backups: Vec::new(),
             auto_resume_on_usage_reset: false,
         };
@@ -330,7 +335,7 @@ mod tests {
         roster.draft.insert("flash".into(), entry.clone());
         roster.validate().unwrap();
         // The ceiling stays within the provider's window, the trigger below the fold point.
-        entry.compaction.ceiling_tokens = Some(2_000_000);
+        entry.compaction.ceiling_tokens = Some(10_000_000);
         assert!(entry.limits_problem(None).unwrap().contains("own limit"));
         entry.compaction.ceiling_tokens = Some(210_000);
         assert!(entry
@@ -338,7 +343,7 @@ mod tests {
             .unwrap()
             .contains("summary trigger"));
         entry.compaction.ceiling_tokens = None;
-        entry.effort = Some("xhigh".into());
+        entry.effort = Some("turbo".into());
         assert!(entry.limits_problem(None).unwrap().contains("effort"));
         // Who summarizes is each agent's own choice.
         entry.effort = None;

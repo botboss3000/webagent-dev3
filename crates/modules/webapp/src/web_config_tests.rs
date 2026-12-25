@@ -32,6 +32,32 @@ fn real_base() -> Value {
     base_from_files(files, styles["styles"].clone())
 }
 
+/// The real app files with the few values the resolution tests compare set here: the files are
+/// live and may be changed on the server.
+fn fixed_base() -> Value {
+    let mut base = real_base();
+    let files = &mut base["files"];
+    let messages = &mut files["chat-messages.json"];
+    messages["common"]["padding_top_px"] = json!(24);
+    messages["common"]["user"]["max_width_pct"] = json!(80);
+    messages["common"]["user"]["surface"]["fill"] = json!("tint_strong");
+    messages["desktop"] = json!({});
+    messages["mobile"] = json!({"padding_top_px": 72});
+    let footer = &mut files["chat-footer.json"];
+    footer["common"]["controls"]["input"]["enter_behavior"] = json!("auto");
+    footer["desktop"] = json!({});
+    let widget = &mut files["chat-widget.json"];
+    widget["common"]["layout"] = json!("floating");
+    widget["common"]["window"]["width"] = json!(440);
+    widget["common"]["panel"]["width"] = json!(400);
+    widget["common"]["launcher"]["accent"] = json!("#4f46e5");
+    widget["common"]["launcher"]["mode"] = json!("button");
+    widget["common"]["launcher"]["corner_buttons"]["top_left"]["type"] = json!("sessions");
+    widget["desktop"] = json!({});
+    widget["widget"] = json!({});
+    base
+}
+
 const PICTURE: &str = "/chat-images/agent-1/0123456789abcdef0123456789abcdef.webp";
 
 fn refusal(overlay: &Value) -> String {
@@ -585,7 +611,7 @@ fn a_header_layout_may_drop_controls() {
 
 #[test]
 fn resolution_orders_base_profile_agent_and_limits_an_agent_to_its_keys() {
-    let base = real_base();
+    let base = fixed_base();
     let desktop = resolve_file(&base, "chat-messages.json", "desktop", &json!({}))
         .unwrap()
         .unwrap();
@@ -664,7 +690,7 @@ fn a_none_marker_resolves_to_null_and_agent_styles_travel_with_the_document() {
 
 #[test]
 fn an_unknown_control_is_dropped_and_reported_once() {
-    let base = real_base();
+    let base = fixed_base();
     let overlay = json!({"controls": {"common": {"controls": {
         "ghost": {"surface": {"fill": "tint"}},
         "input": {"placeholder": "Ask me"}}}}});
@@ -686,7 +712,7 @@ fn an_unknown_control_is_dropped_and_reported_once() {
 
 #[test]
 fn widget_files_resolve_with_their_defaults() {
-    let base = real_base();
+    let base = fixed_base();
     let widget = resolve_file(&base, "chat-widget.json", "widget", &json!({}))
         .unwrap()
         .unwrap();
@@ -714,7 +740,7 @@ fn widget_files_resolve_with_their_defaults() {
 
 #[test]
 fn the_editor_view_shows_inherited_and_effective_values_and_survives_a_stale_overlay() {
-    let base = real_base();
+    let base = fixed_base();
     let overlay = json!({"bubble.user": {"mobile": {"user": {"max_width_pct": 55}}}});
     let view = effective(&base, &overlay);
     assert_eq!(

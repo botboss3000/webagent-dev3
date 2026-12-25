@@ -1087,22 +1087,20 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(fallback["models"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|model| model["id"] == "opencode/big-pickle"));
+        // The provider file is live: whichever model it lists first stands for a listed one.
+        let listed = fallback["models"][0].clone();
+        let listed_id = listed["id"].as_str().unwrap().to_owned();
         let mut merged = fallback.clone();
         merge_bridge_models(
             &mut merged,
             crate::provider::ProviderId::OpencodeBridge,
-            &["opencode/big-pickle".into(), "vendor/unlisted-model".into()],
+            &[listed_id.clone(), "vendor/unlisted-model".into()],
         )
         .unwrap();
         let rows = merged["models"].as_array().unwrap();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["id"], "opencode/big-pickle");
-        assert_eq!(rows[0]["free"], true);
+        assert_eq!(rows[0]["id"], listed_id);
+        assert_eq!(rows[0]["free"], listed["free"]);
         assert_eq!(rows[1]["id"], "vendor/unlisted-model");
         assert_eq!(rows[1]["name"], "vendor/unlisted-model");
         let mut unchanged = fallback.clone();

@@ -471,6 +471,9 @@ mod tests {
             provider: crate::provider::ProviderId::AnthropicApi,
             model: "claude-opus-5-5".into(),
         };
+        // The provider file is live: "high" is sent while the model offers it.
+        let effort =
+            crate::providers::supported(selection.provider, &selection.model, Some("high"));
         let tokens = json!({"api_key":"isolated-key","access_token":"never-forward"});
         let cancel = CancellationToken::new();
         let ready = crate::provider::CallDraft::new(
@@ -480,7 +483,7 @@ mod tests {
             "session",
             "help",
         )
-        .with_reasoning_effort(Some("high"))
+        .with_reasoning_effort(effort.as_deref())
         .validate()
         .unwrap()
         .bind_credentials(&tokens, &cancel)
@@ -492,7 +495,7 @@ mod tests {
         let (headers, body) = capture.as_ref().unwrap();
         assert_eq!(headers["x-api-key"], "isolated-key");
         assert!(!headers.contains_key("authorization"));
-        assert_eq!(body["output_config"]["effort"], "high");
+        assert_eq!(body["output_config"]["effort"], json!(effort));
         assert_eq!(body["system"][0]["text"], "help");
         assert!(!body.to_string().contains("never-forward"));
         server.abort();

@@ -144,9 +144,6 @@ mod configuration {
             .keys()
             .collect();
         assert_eq!(sections, ["execution_mode", "live_update"]);
-        // The shipped pacing is documented and bounded.
-        assert_eq!(document["chat_common"]["live_update"]["enabled"], true);
-        assert_eq!(document["chat_common"]["live_update"]["jitter_ms"], 5000);
     }
 
     #[test]

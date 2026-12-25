@@ -136,18 +136,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shipped_file_parses_to_the_defaults() {
+    fn shipped_file_parses() {
+        // The file is live: its values may be changed on the server, within the checked range.
         let bytes = include_bytes!("../../../../config/worker/command-limits.json");
-        assert_eq!(
-            CommandLimits::parse(bytes).expect("valid"),
-            CommandLimits::default()
-        );
+        CommandLimits::parse(bytes).expect("valid");
     }
 
     #[test]
     fn refuses_out_of_range_and_unknown() {
         let base = r#"{"schema_version":1,"memory_mb":1024,"processes":256,"cpu_seconds":1800"#;
-        assert!(CommandLimits::parse(format!("{base}}}").as_bytes()).is_ok());
+        // The values used when no file can be read.
+        assert_eq!(
+            CommandLimits::parse(format!("{base}}}").as_bytes()).expect("valid"),
+            CommandLimits::default()
+        );
         assert!(CommandLimits::parse(format!("{base},\"extra\":1}}").as_bytes()).is_err());
         let tiny = base.replace("\"memory_mb\":1024", "\"memory_mb\":1");
         assert!(CommandLimits::parse(format!("{tiny}}}").as_bytes()).is_err());

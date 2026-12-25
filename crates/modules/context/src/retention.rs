@@ -1948,8 +1948,9 @@ mod tests {
         ]);
         synchronize(&mut r, &p);
         assert_eq!(r[STATE_KEY]["entries"].as_array().unwrap().len(), 1);
-        // The shipped live policy keeps retention disabled.
-        assert_eq!(Policy::live().unwrap(), Policy::default());
+        assert!(!Policy::default().enabled);
+        // The shipped live policy is valid; an administrator may change its values.
+        Policy::live().unwrap().validate().unwrap();
     }
 
     #[tokio::test]

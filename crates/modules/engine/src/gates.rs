@@ -201,11 +201,8 @@ mod tests {
     fn packaged_manifests_are_bounded_and_typed() {
         let visibility = visibility_config().unwrap();
         assert_eq!(visibility.tool_name, "publish_main_message");
-        let closer = closing_config().unwrap();
-        assert_eq!(closer.fallback_flag.as_deref(), Some("unflagged"));
-        assert!(closer.notification.max_chars <= 1000);
+        closing_config().unwrap().validate().unwrap();
         assert_eq!(manifest(PUBLICATION_SIZE).unwrap().runtime, Runtime::Rust);
-        assert!(closer.notification.target_words <= 50);
     }
     #[test]
     fn malformed_integral_and_plugin_configs_fail_closed() {
@@ -992,9 +989,38 @@ mod closing {
     #[cfg(test)]
     mod tests {
         use super::*;
+        /// Closing settings with fixed values: the shipped file is live and may be changed on
+        /// the server, so no test depends on a value it holds.
+        fn file() -> Value {
+            let agent = |key: &str, meaning: &str| json!({"key":key,"source":"agent","label":key,"tone":"info","meaning":meaning});
+            let system =
+                |key: &str| json!({"key":key,"source":"system","label":key,"tone":"neutral"});
+            json!({
+                "closer": {"attempts": 2},
+                "notification": {"target_words": 5, "max_chars": 100},
+                "suggestions": {"max": 3, "target_words": 4, "max_chars": 60},
+                "fallback_flag": "unflagged",
+                "flags": [
+                    agent("complete", "all the requested work is done and checked"),
+                    agent("needs_input", "you are waiting on the user"),
+                    agent("waiting", "you are waiting on background work"),
+                    agent("unverified", "not everything could be checked"),
+                    agent("failed", "you could not do the work"),
+                    system("unflagged"),
+                    system("running"),
+                    system("queued"),
+                    system("awaiting_approval"),
+                    system("stopped"),
+                    system("error"),
+                ]
+            })
+        }
+        fn config() -> ClosingConfig {
+            serde_json::from_value(file()).unwrap()
+        }
         #[test]
         fn suggestions_are_asked_for_and_read_up_to_the_limit() {
-            let config = crate::gates::closing_config().unwrap();
+            let config = config();
             let all = AgentClosing::default();
             let message = closer_message("P", &config, &all, None);
             assert!(message.contains("suggest: <a next prompt>"), "{message}");
@@ -1017,7 +1043,7 @@ mod closing {
         }
         #[test]
         fn a_reply_trailer_gives_the_status_and_is_removed() {
-            let config = crate::gates::closing_config().unwrap();
+            let config = config();
             let all = AgentClosing::default();
             let (shown, status) = split_trailer(
                 "Here is the answer.\n\nflag: complete\nnote: Answer given",
@@ -1051,7 +1077,7 @@ mod closing {
         }
         #[test]
         fn closer_accepts_agent_flags_and_keeps_long_notifications() {
-            let config = crate::gates::closing_config().unwrap();
+            let config = config();
             let all = AgentClosing::default();
             assert_eq!(
                 closing_status(
@@ -1104,12 +1130,10 @@ mod closing {
         }
         #[test]
         fn config_rejects_missing_system_flags_and_bad_fallbacks() {
-            let config = crate::gates::closing_config().unwrap();
+            let config = config();
             config.validate().unwrap();
             // The live file a release reads before promotion has the old shape.
-            let mut old = crate::gates::manifest(crate::gates::CLOSING_STATUS)
-                .unwrap()
-                .config;
+            let mut old = file();
             old.as_object_mut().unwrap().remove("closer");
             old["tool_name"] = json!("set_closer_status");
             let old: ClosingConfig = serde_json::from_value(old).unwrap();
@@ -1135,7 +1159,7 @@ mod closing {
         }
         #[test]
         fn agent_toggles_select_the_required_closing_parts() {
-            let config = crate::gates::closing_config().unwrap();
+            let config = config();
             let flag_only = AgentClosing {
                 require_notification: false,
                 ..AgentClosing::default()
@@ -1179,14 +1203,15 @@ mod closing {
         }
         #[test]
         fn closer_message_lists_flag_meanings_and_appends_agent_text() {
-            let config = crate::gates::closing_config().unwrap();
+            let config = config();
             let settings = AgentClosing {
                 notification_guidance: "Name the next step".into(),
                 ..AgentClosing::default()
             };
             settings.validate().unwrap();
-            let prompt = closer_prompt().unwrap();
-            let combined = closer_message(&prompt, &config, &settings, None);
+            closer_prompt().unwrap();
+            let prompt = "Judge how the run ended.\n";
+            let combined = closer_message(prompt, &config, &settings, None);
             assert!(combined.starts_with(prompt.trim()));
             assert!(combined.contains("about 5 words"));
             assert!(combined.contains("- waiting: you are waiting on background work"));
@@ -1197,7 +1222,7 @@ mod closing {
                 combined.ends_with("suggest: <a next prompt> (0 to 3 lines)"),
                 "{combined}"
             );
-            let retry = closer_message(&prompt, &config, &settings, Some("flag is missing"));
+            let retry = closer_message(prompt, &config, &settings, Some("flag is missing"));
             assert!(retry.ends_with("Your previous answer was invalid: flag is missing."));
             assert!(AgentClosing {
                 notification_guidance: "x".repeat(4097),
@@ -1208,7 +1233,7 @@ mod closing {
         }
         #[test]
         fn closer_answers_parse_strictly() {
-            let config = crate::gates::closing_config().unwrap();
+            let config = config();
             let all = AgentClosing::default();
             let status =
                 parse_closer("flag: needs_input\nnote: Links shared", &config, &all).unwrap();
@@ -1235,7 +1260,7 @@ mod closing {
         }
         #[test]
         fn each_half_of_a_run_status_answer_is_read_on_its_own() {
-            let config = crate::gates::closing_config().unwrap();
+            let config = config();
             let (flag, note) = read_closer(
                 "Here is what you wanted\nnote: Tests pass\nflag: complete",
                 &config,

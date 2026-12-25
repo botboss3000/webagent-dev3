@@ -118,13 +118,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_live_file_parses_and_matches_the_defaults() {
+    fn the_live_file_parses() {
         let bytes = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../abilities/Administrator/codebase_admin/tools/file_search/find-ranking.json"
         ))
         .unwrap();
-        assert_eq!(Ranking::parse(&bytes).unwrap(), Ranking::default());
+        // Its values may be changed on the server, within the checked range.
+        Ranking::parse(&bytes).unwrap();
     }
 
     #[test]
@@ -132,7 +133,11 @@ mod tests {
         let base = json!({"schema_version": 1, "words_weight": 0.2, "shown_blocks": 8,
             "candidates_per_area": 200, "total_candidates": 400, "scan_entries": 10000,
             "scan_seconds": 6, "log_days": 90});
-        assert!(Ranking::parse(base.to_string().as_bytes()).is_ok());
+        // The values used when no file can be read.
+        assert_eq!(
+            Ranking::parse(base.to_string().as_bytes()).unwrap(),
+            Ranking::default()
+        );
         for (key, bad) in [
             ("words_weight", json!(1.5)),
             ("total_candidates", json!(100)),

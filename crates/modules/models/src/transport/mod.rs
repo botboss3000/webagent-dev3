@@ -1363,30 +1363,27 @@ mod core_effort_tests {
     use super::*;
     #[test]
     fn effort_is_bounded_per_model_and_not_silently_ignored() {
-        for e in ["none", "low", "medium", "high", "xhigh", "max"] {
-            assert!(validate_reasoning_effort(
-                ProviderId::OpenaiSubscription,
-                "gpt-6-luna",
-                Some(e)
-            )
-            .is_ok());
-        }
-        assert!(validate_reasoning_effort(
+        use crate::providers::{load, EFFORTS};
+        // The provider files are live: each listed level is accepted and every other refused.
+        for provider in [
             ProviderId::OpenaiSubscription,
-            "gpt-6-astra",
-            Some("none")
-        )
-        .is_err());
-        assert!(
-            validate_reasoning_effort(ProviderId::Deepseek, "deepseek-flash", Some("max")).is_ok()
-        );
-        assert!(
-            validate_reasoning_effort(ProviderId::Deepseek, "deepseek-flash", Some("medium"))
-                .is_err()
-        );
-        assert!(
-            validate_reasoning_effort(ProviderId::OpenaiApi, "gpt-6.2-sol", Some("none")).is_err()
-        );
-        assert!(validate_reasoning_effort(ProviderId::Deepseek, "deepseek-flash", None).is_ok());
+            ProviderId::Deepseek,
+            ProviderId::OpenaiApi,
+        ] {
+            let file = load(provider).unwrap().unwrap();
+            for model in &file.models {
+                let offered = file.efforts(&model.id).levels;
+                for level in EFFORTS {
+                    assert_eq!(
+                        validate_reasoning_effort(provider, &model.id, Some(level)).is_ok(),
+                        offered.iter().any(|known| known == level),
+                        "{} {level}",
+                        model.id
+                    );
+                }
+                assert!(validate_reasoning_effort(provider, &model.id, Some("turbo")).is_err());
+                assert!(validate_reasoning_effort(provider, &model.id, None).is_ok());
+            }
+        }
     }
 }

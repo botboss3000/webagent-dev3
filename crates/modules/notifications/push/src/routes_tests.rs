@@ -93,6 +93,10 @@ fn mail_settings() -> mail::Settings {
     value["smtp"]["username"] = json!("sender");
     value["smtp"]["from_address"] = json!("noreply@example.com");
     value["app_url"] = json!(ORIGIN);
+    // The live file's limits may be changed on the server; tests use fixed ones.
+    value["limits"] = json!({"per_minute": 30, "per_day": 500, "per_address_per_hour": 3,
+        "per_address_per_day": 6, "verification_per_account_per_hour": 3,
+        "verification_per_account_per_day": 10});
     mail::Settings::parse(&serde_json::to_vec(&value).unwrap()).unwrap()
 }
 

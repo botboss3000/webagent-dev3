@@ -229,9 +229,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shipped_file_matches_defaults_and_validates() {
+    fn shipped_file_and_defaults_are_valid_and_unknown_fields_are_refused() {
+        // The file is live: its values may be changed on the server, within the checked range.
         let shipped = include_bytes!("../../../../config/models/models-runtime.json");
-        assert_eq!(Settings::parse(shipped).unwrap(), Settings::default());
+        Settings::parse(shipped).unwrap();
+        let defaults = Settings::default();
+        let mut value = serde_json::to_value(&defaults).unwrap();
+        assert_eq!(
+            Settings::parse(&serde_json::to_vec(&value).unwrap()).unwrap(),
+            defaults
+        );
+        assert_eq!(defaults.streaming.stall_seconds, 120);
+        assert_eq!(defaults.harness_bridge.answer_seconds, 1800);
+        assert_eq!(defaults.harness_bridge.context_margin_percent, 10);
+        assert_eq!(defaults.harness_bridge.client.harness_seconds, 1680);
+        value["harness_bridge"]["unknown"] = 1.into();
+        assert!(Settings::parse(&serde_json::to_vec(&value).unwrap()).is_err());
     }
 
     #[test]
@@ -252,10 +265,7 @@ mod tests {
 
     #[test]
     fn a_file_without_the_link_limit_gets_its_defaults() {
-        let mut value: serde_json::Value = serde_json::from_slice(include_bytes!(
-            "../../../../config/models/models-runtime.json"
-        ))
-        .unwrap();
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
         let bridge = value["harness_bridge"].as_object_mut().unwrap();
         bridge.remove("max_parallel_calls_per_link");
         bridge.remove("busy_wait_seconds");

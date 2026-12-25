@@ -782,8 +782,9 @@ mod tests {
         let tokens = json!({"api_key":"link"});
         // Effort levels come from the live provider file, which lands after this code.
         let effort = crate::providers::efforts(ProviderId::ClaudeBridge, "claude-opus-5-5")
-            .is_ok_and(|e| !e.levels.is_empty())
-            .then_some("high");
+            .ok()
+            .and_then(|efforts| efforts.levels.into_iter().last());
+        let effort = effort.as_deref();
         let ready = CallDraft::new(
             &selection,
             vec![json!({"role":"user","content":"hi"})],
@@ -917,11 +918,21 @@ mod tests {
             };
             Ok::<_, anyhow::Error>(body)
         };
-        let off = body("none").unwrap();
-        assert_eq!(off["thinking"], json!({"type":"disabled"}));
-        assert!(off.get("reasoning_effort").is_none());
-        assert_eq!(body("max").unwrap()["reasoning_effort"], "max");
-        assert!(body("medium").is_err());
+        // The provider file is live: it says which levels the model offers.
+        let offered = crate::providers::efforts(ProviderId::Deepseek, "deepseek-flash")
+            .unwrap()
+            .levels;
+        for level in crate::providers::EFFORTS {
+            if !offered.iter().any(|known| known == level) {
+                assert!(body(level).is_err(), "{level}");
+            } else if level == "none" {
+                let off = body(level).unwrap();
+                assert_eq!(off["thinking"], json!({"type":"disabled"}));
+                assert!(off.get("reasoning_effort").is_none());
+            } else {
+                assert_eq!(body(level).unwrap()["reasoning_effort"], level);
+            }
+        }
     }
 
     /// Verify malformed, unsupported, credential-less and cancelled calls cannot reach a local transport listener.
@@ -993,23 +1004,31 @@ mod output_cap_tests {
             };
             body
         };
-        let listed = body(ProviderId::Deepseek, "deepseek-flash", vec![]);
-        assert_eq!(
-            listed["max_tokens"],
-            json!(crate::providers::max_output(ProviderId::Deepseek, "deepseek-flash").unwrap())
-        );
+        // The provider file is live: each listed model sends exactly the maximum it gives.
+        let file = crate::providers::load(ProviderId::Deepseek)
+            .unwrap()
+            .unwrap();
+        for model in &file.models {
+            let listed = body(ProviderId::Deepseek, &model.id, vec![]);
+            assert_eq!(
+                listed.get("max_tokens").and_then(Value::as_u64),
+                model.max_output,
+                "{}",
+                model.id
+            );
+        }
         let large = vec![json!({"role":"user","content":"x".repeat(500_000)})];
         let unlisted = body(ProviderId::Deepseek, "fixture", large);
         assert!(unlisted.get("max_tokens").is_none());
         let api = body(ProviderId::OpenaiApi, "fixture", vec![]);
         assert!(api.get("max_completion_tokens").is_none() && api.get("max_tokens").is_none());
     }
-    /// A subscription model whose catalog row has no maximum sends no output cap.
+    /// A subscription model the catalog gives no maximum for sends no output cap.
     #[test]
     fn subscription_without_catalog_maximum_omits_the_cap() {
         let selection = ProviderSelection {
             provider: ProviderId::OpenaiSubscription,
-            model: "gpt-6-luna".into(),
+            model: "fixture".into(),
         };
         let ready = CallDraft::new(&selection, vec![], vec![], "s", "help")
             .validate()

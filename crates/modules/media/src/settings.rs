@@ -211,15 +211,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_live_file_holds_the_defaults() {
+    fn the_live_file_parses() {
         let bytes = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../config/media/voice.json"
         ))
         .unwrap();
-        let mut file = VoiceSettings::parse(&bytes).unwrap();
-        file.instructions.clear();
-        assert_eq!(file, VoiceSettings::default());
+        // Its values may be changed on the server, within the checked range.
+        VoiceSettings::parse(&bytes).unwrap();
+        let defaults = VoiceSettings::default();
+        assert_eq!(defaults.dictation.max_recording_seconds, 300);
+        assert!(defaults.dictation.tidy && !defaults.dictation.editor);
+        assert_eq!(defaults.speech.max_chars, 1800);
     }
 
     #[test]
@@ -237,6 +240,9 @@ mod tests {
                 "{bad}"
             );
         }
-        assert!(VoiceSettings::parse(good.to_string().as_bytes()).is_ok());
+        assert_eq!(
+            VoiceSettings::parse(good.to_string().as_bytes()).unwrap(),
+            VoiceSettings::default()
+        );
     }
 }

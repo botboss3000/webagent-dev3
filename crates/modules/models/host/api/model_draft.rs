@@ -738,7 +738,13 @@ mod tests {
             kinds(&view),
             [("system_default_missing".to_owned(), String::new())]
         );
-        assert_eq!(view["models"]["one"]["context_tokens"], 1_048_576);
+        assert_eq!(
+            view["models"]["one"]["context_tokens"],
+            json!(webagent_models::providers::context(
+                webagent_models::provider::ProviderId::Deepseek,
+                "deepseek-flash"
+            ))
+        );
         assert!(
             view["models"]["two"]["limits"]["trigger_tokens"]
                 .as_u64()

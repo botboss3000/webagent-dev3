@@ -241,12 +241,24 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn shipped_file_parses_and_matches_defaults() {
+    fn shipped_file_and_defaults_are_valid_and_unknown_fields_are_refused() {
+        // The file is live: its values may be changed on the server, within the checked range.
         let shipped = include_bytes!("../../../../config/chat/model-backup.json");
+        BackupPolicy::parse(shipped).unwrap();
+        let defaults = BackupPolicy::default();
+        let mut value = serde_json::to_value(&defaults).unwrap();
+        assert_eq!(BackupPolicy::from_value(value.clone()).unwrap(), defaults);
+        assert_eq!(defaults.same_model_retries, 2);
         assert_eq!(
-            BackupPolicy::parse(shipped).unwrap(),
-            BackupPolicy::default()
+            (
+                defaults.response_start_seconds,
+                defaults.auto_resume_after_seconds,
+                defaults.auto_resume_attempts
+            ),
+            (60, 180, 1)
         );
+        value["unknown"] = 1.into();
+        assert!(BackupPolicy::from_value(value).is_err());
     }
 
     #[test]
@@ -313,7 +325,10 @@ mod tests {
         let mut old = serde_json::to_value(BackupPolicy::default()).unwrap();
         assert!(old.get("auto_resume_on_usage_reset").is_none());
         old["auto_resume_on_usage_reset"] = json!(true);
-        assert_eq!(BackupPolicy::from_value(old).unwrap(), BackupPolicy::default());
+        assert_eq!(
+            BackupPolicy::from_value(old).unwrap(),
+            BackupPolicy::default()
+        );
     }
 
     #[test]
