@@ -14,13 +14,14 @@ tags to each as it sends it. Code: `crates/modules/webapp/src/pages.rs` (`routes
 
 ## Landing page
 
-`web/landing/` holds the page as eight files. The scripts are files of their own because
+`web/landing/` holds the page as nine files. The scripts are files of their own because
 the app's Content Security Policy (`script-src 'self'`, set in `src/api/mod.rs`) blocks
 inline scripts, and they load in this order:
 
 | File | Holds |
 | --- | --- |
 | `landing.html`, `landing.css` | Markup and styles, light and dark |
+| `lighter.js` | Times the page's frames and takes the drawings down a level on a device that cannot keep up; the drawing scripts read it through `window.WebAgentMotion` |
 | `landing.js` | The demos and their wheel, sample dates, header links, jumps between sections, the scroll rail, the Down and Up keys |
 | `hero.js` | The street at the top of the page, its drawing tools and the first three businesses |
 | `thread.js` | The silk strips under the headings of the lower sections |
@@ -61,7 +62,15 @@ header links Demos, Safety, FAQ and Pricing.
   (about 220, 0.8 MB) at low priority. It runs none of the app and calls no API. It works because stamped files
   are kept by the browser ("Web cache stamps" in `build-service/README.md`). With the browser's data saver on, or
   on a 2G connection, it waits until the button is pointed at or touched.
-- **Reduced motion:** still drawings, and jumps with no animation. Drawings off screen pause.
+- **Slow devices:** while the page moves, `lighter.js` times the gaps between frames, in the visitor's browser only.
+  Two slow spells of 1.5 seconds in a row (under 40 frames a second) take the drawings down one level, or two when
+  it is under 17. Level 1 draws with fewer pixels and no blur, level 2 with fewer still, every other frame and
+  without the endless small movements, level 3 holds the drawings still, as reduced motion does. The demos, their
+  wheel and every control work the same at each level. It never goes back up during a visit, and the browser keeps
+  the level for a week (`webagent-landing-motion`). A device with at most 2 GB of memory or 2 processor cores
+  starts at level 1. An even 30 frames a second is a limit set by the device, not a struggle, and changes nothing.
+- **Reduced motion:** still drawings, and jumps with no animation. Drawings off screen pause, and so does the street
+  once only the strip behind the menu bar is left of it.
 
 The demo chats, the role switches and each demo's minimize button and launcher are
 scripted previews: nothing on the page calls the app API or sends data, including what a

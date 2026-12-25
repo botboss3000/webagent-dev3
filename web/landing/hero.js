@@ -6,7 +6,7 @@
  * holds still for reduced motion. The first three businesses match the first three demos. */
 {
 const $=(s,r=document)=>r.querySelector(s);
-const calm=matchMedia('(prefers-reduced-motion: reduce)'), night=matchMedia('(prefers-color-scheme: dark)');
+const {calm,res,skip}=window.WebAgentMotion, night=matchMedia('(prefers-color-scheme: dark)');
 const {PI,sin,cos,abs,hypot,atan2,round,min,max,floor,ceil,sign,exp}=Math, TAU=PI*2;
 const clamp=(v,a=0,b=1)=>max(a,min(b,v)), mix=(a,b,t)=>a+(b-a)*t, smooth=t=>{t=clamp(t);return t*t*(3-2*t)}, near=(dt,k)=>1-exp(-dt*k);
 const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
@@ -886,7 +886,7 @@ if(hero&&cv){
   /* ---------- size ---------- */
   function size(){
     const a=cv.getBoundingClientRect(),f=form.getBoundingClientRect(),b=box.getBoundingClientRect();if(!f.width||!a.width)return;
-    const d=min(2,devicePixelRatio||1),W=cv.clientWidth,H=cv.clientHeight,n=night.matches,same=W===w&&H===h&&d===dpr&&n===dark;
+    const d=res(),W=cv.clientWidth,H=cv.clientHeight,n=night.matches,same=W===w&&H===h&&d===dpr&&n===dark;
     if(W!==w||H!==h||d!==dpr){cv.width=round(W*d);cv.height=round(H*d)}w=W;h=H;dpr=d;dark=n;small=w<760;
     ux=f.left-a.left;uz=f.right-a.left;uy=f.bottom-a.top-1;X=small?w*.5-4:w*.5-24;
     const k=back.getBoundingClientRect();sx0=k.left-a.left;sx1=k.right-a.left;sy0=k.top-a.top;
@@ -956,10 +956,10 @@ if(hero&&cv){
       e.pv=(e.pv||0)+(((e.said?1:0)-(e.pop||0))*(e.said?170:240)-(e.pv||0)*(e.said?15:26))*dt;e.pop=max(0,(e.pop||0)+e.pv*dt);e.sg=(e.sg||0)+((e.stage?1:0)-(e.sg||0))*near(dt,e.stage?4.5:14)});
     ORB.step(dt,t);AIR.step(dt,t,ptr,(cam-was)*gap);air+=(clamp(abs(cam-was)/max(dt,.001)*1.25)-air)*near(dt,5);was=cam;lay();T.step(dt,ptr,small?46:62,1300);ptr.vx*=1-6*dt;ptr.vy*=1-6*dt;
   }
-  const tick=n=>{id=0;if(!on)return;const dt=min(.034,(n-last)/1000||.016);last=n;step(dt);draw();if(!reduced())id=requestAnimationFrame(tick)};
+  const tick=n=>{id=0;if(!on)return;if(skip(n-last)){id=requestAnimationFrame(tick);return}const dt=min(.034,(n-last)/1000||.016);last=n;step(dt);draw();if(!reduced())id=requestAnimationFrame(tick)};
   const still=()=>{size();if(!w)return;for(const e of [lot(at)])for(let i=0;i<3;i++)e.step(.016,t);cam=at;lay();T.step(.001);lot(at).pop=lot(at).said?1:0;cam=at;draw()};
-  const kick=()=>{size();if(!w)return;if(reduced()){still();return}if(!id&&on&&!document.hidden){last=performance.now();id=requestAnimationFrame(tick)}};
-  new IntersectionObserver(es=>{on=es[es.length-1].isIntersecting;kick()},{rootMargin:'40px'}).observe(first);
+  const kick=()=>{size();if(!w)return;if(reduced()){/* a walk that was under way ends where it was going */if(mo){const f=mo.f;mo=null;cam=at;f?.()}still();return}if(!id&&on&&!document.hidden){last=performance.now();id=requestAnimationFrame(tick)}};
+  new IntersectionObserver(es=>{on=es[es.length-1].isIntersecting;kick()},{rootMargin:'-84px 0px -6px'}).observe(first);/* not while all that is left of it is behind the menu bar, as under the first demo */
   new IntersectionObserver(es=>{seen=es[es.length-1].isIntersecting},{threshold:.45}).observe(first);
   /* the page's own scroll rail stays out of the way until the street has scrolled past */
   const root=document.documentElement;root.classList.add('atstreet');new IntersectionObserver(es=>root.classList.toggle('atstreet',es[es.length-1].intersectionRatio>.1),{threshold:[0,.1,.2]}).observe(first);

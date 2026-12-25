@@ -156,3 +156,46 @@ for (const [width, height] of [[1366, 768], [1920, 1080], [2560, 1440]]) {
     await page.close();
   });
 }
+
+test('A device that cannot keep up gets lighter drawings, and keeps them on the next visit', { timeout: 60000 }, async () => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } }), failed = [];
+  const visit = async () => {
+    const page = await context.newPage();
+    page.on('pageerror', (error) => failed.push(String(error)));
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    return page;
+  };
+  const page = await visit();
+  // Every frame costs 90 ms, whatever computer runs this test.
+  await page.evaluate(() => {
+    const drag = () => { const end = performance.now() + 90; while (performance.now() < end); requestAnimationFrame(drag); };
+    drag();
+  });
+  await page.waitForFunction(() => window.WebAgentMotion.level === 3, null, { timeout: 40000, polling: 200 });
+  await page.close();
+  const again = await visit();
+  assert.equal(await again.evaluate(() => document.documentElement.dataset.lite), '3');
+  await again.waitForTimeout(500);
+  const street = () => again.evaluate(() => document.querySelector('#street').toDataURL());
+  const before = await street();
+  await again.waitForTimeout(600);
+  assert.ok(await street() === before, 'the street should hold still');
+  // The demos keep working: Down still turns the wheel to the first one.
+  await again.keyboard.press('ArrowDown');
+  await again.waitForFunction(() => scrollY > innerHeight / 2 && !document.querySelector('.slide:not(.xtra)').inert);
+  assert.deepEqual(failed, []);
+  await context.close();
+});
+
+test('Smooth motion, one hiccup and a 30 frame limit are not taken for a slow device', { timeout: 20000 }, async () => {
+  const page = await open(1440, 900);
+  const judged = await page.evaluate(() => {
+    const many = (gap, count) => Array(count).fill(gap), { judge } = window.WebAgentMotion;
+    return {
+      smooth: judge(many(16.7, 90)), hiccup: judge([...many(16.7, 75), 250]), limited: judge(many(33.3, 45)),
+      slow: judge([...many(33.3, 20), ...many(50, 17)]), crawling: judge(many(120, 13)), frozen: judge([1400]), resting: judge([]),
+    };
+  });
+  assert.deepEqual(judged, { smooth: 0, hiccup: 0, limited: 0, slow: 1, crawling: 2, frozen: 2, resting: 0 });
+  await page.close();
+});

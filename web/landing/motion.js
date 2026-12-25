@@ -3,7 +3,7 @@
  * API, pauses off screen, and holds still when the device asks for reduced motion. */
 {
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
-const calm=matchMedia('(prefers-reduced-motion: reduce)'), night=matchMedia('(prefers-color-scheme: dark)');
+const {calm,res,skip}=window.WebAgentMotion, night=matchMedia('(prefers-color-scheme: dark)');
 const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)), mix=(a,b,t)=>a+(b-a)*t, TAU=Math.PI*2;
 const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 const blend=(a,b,t)=>rgb(a).map((v,i)=>Math.round(mix(v,rgb(b)[i],t)));
@@ -14,7 +14,7 @@ const later=(f,ms)=>setTimeout(f,reduced()?0:ms);
 /* runs f(dt, seconds) every frame while el is on screen; returns a function that draws once */
 function loop(el,f){
   let on=false,id=0,last=0;
-  const tick=t=>{id=0;if(!on)return;const dt=Math.min(.04,(t-last)/1000||.016);last=t;f(dt,t/1000);if(!reduced())id=requestAnimationFrame(tick)};
+  const tick=t=>{id=0;if(!on)return;if(skip(t-last)){id=requestAnimationFrame(tick);return}/* a busy device can hand over a frame dated before the start */const dt=clamp((t-last)/1000||.016,0,.04);last=t;f(dt,t/1000);if(!reduced())id=requestAnimationFrame(tick)};
   const kick=()=>{if(!id&&on&&!document.hidden){last=performance.now();id=requestAnimationFrame(tick)}};
   new IntersectionObserver(es=>{on=es[es.length-1].isIntersecting;kick()},{rootMargin:'80px'}).observe(el);
   document.addEventListener('visibilitychange',kick);calm.addEventListener?.('change',kick);
@@ -22,9 +22,10 @@ function loop(el,f){
 }
 /* sizes a canvas to its box, sharp on dense screens but never more than 2x */
 function fit(cv,draw){
-  const g=cv.getContext('2d'),o={g,w:0,h:0};
-  o.size=()=>{const w=cv.clientWidth,h=cv.clientHeight;if(!w||(w===o.w&&h===o.h))return false;const d=Math.min(2,devicePixelRatio||1);o.w=w;o.h=h;cv.width=Math.round(w*d);cv.height=Math.round(h*d);g.setTransform(d,0,0,d,0,0);return true};
+  const g=cv.getContext('2d'),o={g,w:0,h:0,d:0};
+  o.size=()=>{const w=cv.clientWidth,h=cv.clientHeight;const d=res();if(!w||(w===o.w&&h===o.h&&d===o.d))return false;o.w=w;o.h=h;o.d=d;cv.width=Math.round(w*d);cv.height=Math.round(h*d);g.setTransform(d,0,0,d,0,0);return true};
   new ResizeObserver(()=>{if(o.size())draw()}).observe(cv);
+  addEventListener('landing-motion',()=>{if(o.size())draw()});
   return o;
 }
 

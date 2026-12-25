@@ -1898,3 +1898,7 @@ body.rm .step{display:none}
   .sf,.row{margin-top:12px}.pl-h{margin-top:8px}.safe .pl{margin-top:4px}
   .sf-flow{padding:16px 24px}.sf-flow .q{margin-bottom:10px}.sf-q button{padding:6px 16px 7px}
 }
+
+/* ===== a device that cannot keep up (lighter.js): no blur, and from level 2 no endless small movements ===== */
+html[data-lite] .wd>span{filter:none}
+html:is([data-lite="2"],[data-lite="3"]) :is(.fab,.fab *,.tag i,.stf button,.cords .fl,.gh .wo),html:is([data-lite="2"],[data-lite="3"]) :is(.fab,.fab *,.stf button,.gh .wo):is(::before,::after){animation:none!important}
