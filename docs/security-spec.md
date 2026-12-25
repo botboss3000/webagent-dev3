@@ -22,6 +22,8 @@ Companion documents:
   host helper, host file service), how they are separated from the app, what in-app agents,
   administrators and operators can do through them, and the undo for each layer, citing the IDs
   below. Keep both files in step.
+- Outside agents over MCP and A2A (**planned**): `docs/outside-agents/security.md` lists the known security issues, the stronger
+  method for each weak point, and what must be settled before the feature is switched on.
 - Audit evidence: operator notes kept on the T480 control project under `work/security-audit/`
   (`sec-host/plan.md`, `sec-browser/findings.md`, `sec-anon/anonymous-routes.md`,
   `sec-sweep/report.md`); not part of this checkout.

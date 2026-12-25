@@ -47,6 +47,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Model usage](model-usage.md) | Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time | living |
 | [V3 orchestration API](orchestration-api.md) | Admin/orchestration API routes and auth | API reference |
 | [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract |
+| [Build plan: outside agents use a WebAgent agent (MCP and A2A)](outside-agents.md) | Outside agents use a WebAgent agent over MCP and A2A - overview, decisions, releases | planned |
 | [Page previews at their own address](page-previews.md) | The separate web address for page previews — what it answers, how a preview is opened, its sample data and its settings. | current |
 | [Per-person message limits with an agent](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings | spec |
 | [Public pages: landing page and search tags](public-pages.md) | Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings | living |
@@ -127,6 +128,16 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Stale task base and the closed Components page](improvements/archive/stale-base-and-closed-gallery.md) | Archived, done. Stale task base and the closed Components page. | done |
 | [`task_list_write` refuses a section patch over an empty optional field](improvements/archive/task-list-empty-field.md) | Archived, done. task_list_write refused a section patch over an empty optional field. | done |
 | [Tool refusals read as "may or may not have taken effect"](improvements/archive/tool-refusals-read-as-unknown.md) | Archived, done. Tool refusals read as may or may not have taken effect. | done |
+
+## outside-agents/
+
+| Document | Summary | Status |
+| --- | --- | --- |
+| [Design, part ACCESS: signing in, connections, visitors, the credential kind and the switches](outside-agents/access.md) | Sign-in, connections, visitors, per-level switches (outside agents, part of the plan) | planned |
+| [Design: direct tool use ("act as the agent"), the run part](outside-agents/direct-tools.md) | Running the agent's tools for an outside caller (outside agents, part of the plan) | planned |
+| [Design, part "handover": everything that needs the person](outside-agents/handover.md) | Approvals, credentials and messages of the person - the requests, the link and the page (outside agents, part of the plan) | planned |
+| [Design: the MCP and A2A endpoints](outside-agents/protocols.md) | MCP and A2A endpoints, waiting, call-backs (outside agents, part of the plan) | planned |
+| [Outside agents: security issues](outside-agents/security.md) | Security issues of outside-agent access - what the plan covers, what is weak, the stronger method for each, and what must be settled before switching on | planned |
 
 ## roadmap/
 
