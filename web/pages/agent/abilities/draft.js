@@ -104,7 +104,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
         };
         ability.visibility = pick('ability_exposure', ability.id) ?? ability.visibility;
         for (const tool of ability.tools || []) tool.mode = pick('tool_exposure', tool.name) ?? tool.mode;
-        for (const skill of [...(ability.general_skills || []), ...(ability.selectable_skills || [])]) {
+        for (const skill of (ability.general_skills || [])) {
           const id = skill.skill_id || 'core';
           skill.mode = pick('skill_exposure', id === 'core' ? ability.id : ability.id + ':' + id) ?? skill.mode;
         }
@@ -112,8 +112,9 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
     }
     return data;
   }
+  // `general_skills` holds every skill with its mode; `selectable_skills` is only a list of names.
   const setSkill = (ability, id, mode) => {
-    for (const skill of [...(ability.general_skills || []), ...(ability.selectable_skills || [])]) if ((skill.skill_id || 'core') === id) skill.mode = mode;
+    for (const skill of (ability.general_skills || [])) if ((skill.skill_id || 'core') === id) skill.mode = mode;
   };
 
   async function drafted(path, method = 'GET', body = undefined) {

@@ -7,7 +7,7 @@ function server() {
     operator: {id: 'operator', revision: 1, name: 'Operator', ability_exposure: {}, tool_exposure: {}, skill_exposure: {}, tool_permissions: {}, runtime: {}},
     member: {id: 'member', revision: 1, name: 'Member', ability_exposure: {}, tool_exposure: {}, skill_exposure: {}, tool_permissions: {}, runtime: {}},
     visitor: {id: 'visitor', revision: 1, name: 'Visitor', ability_exposure: {}, tool_exposure: {}, skill_exposure: {}, tool_permissions: {}, runtime: {}}}}, puts: [], fail: null, agentRevision: 1, tool_modes: {}};
-  const abilities = () => [{id: 'web', visibility: 'loaded', skill_visibility: 'loaded', general_skills: [], tools: [{name: 'fetch', mode: 'loaded'}]}];
+  const abilities = () => [{id: 'web', visibility: 'loaded', skill_visibility: 'loaded', general_skills: [{skill_id: 'core', mode: 'loaded'}, {skill_id: 'guide', mode: 'loaded'}], selectable_skills: ['guide'], tools: [{name: 'fetch', mode: 'loaded'}]}];
   const request = async (path, method = 'GET', body) => {
     if (method === 'GET') return structuredClone({revision: state.revision, tool_modes: state.tool_modes, abilities: abilities(), capability_levels: state.ladder, permissions: {revision: state.agentRevision, ability_permissions: {}, tool_permissions: {gone: 'deny'}}});
     state.puts.push([path, structuredClone(body)]);
@@ -223,4 +223,15 @@ test('another person\'s change to another item stays, and this one goes through'
   assert.equal(state.ladder.levels.member.ability_exposure.web, 'off');
   assert.equal(state.ladder.levels.member.tool_permissions.other, 'deny');
   assert.deepEqual(draft.changes(), []);
+});
+
+test('waiting skill changes show at their level and below; the plain names of selectable skills stay as they are', async () => {
+  const {state, request} = server();
+  const draft = createAbilityDraft(request);
+  await draft.request('/agents/a/abilities');
+  await draft.request('/agents/a/capability-levels/member', 'PUT', {level: levelWith(state, 'member', 'skill_exposure', 'web:guide', 'off')});
+  await draft.request('/agents/a/abilities/web/skill-visibility', 'PUT', {visibility: 'on_request'});
+  const modes = async level => (await draft.request('/agents/a/abilities/effective?level_id=' + level)).abilities[0].general_skills.map(item => item.mode);
+  assert.deepEqual(await modes('visitor'), ['loaded', 'off']);
+  assert.deepEqual(await modes('operator'), ['on_request', 'loaded']);
 });

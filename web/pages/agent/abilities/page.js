@@ -269,7 +269,7 @@ export async function renderAbilities(host, send, options) {
       return;
     }
     if (!name || name === 'core') ability.skill_visibility = mode;
-    const skill = [...(ability.general_skills || []), ...(ability.selectable_skills || [])]
+    const skill = (ability.general_skills || [])
       .find(item => (item.skill_id || 'core') === (name || 'core'));
     if (skill) skill.mode = mode;
   };
