@@ -1,0 +1,29 @@
+[package]
+name = "webagent-outside-protocols"
+version = "0.1.0"
+edition = "2021"
+
+# What an outside agent does with this app's agent: its asks, followed from their admission to
+# their answer. The chat code admits the messages, through `ChatPort`.
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tokio = { version = "1", features = ["macros", "time"] }
+tracing = "0.1"
+webagent-app-state = { path = "../../../app-state" }
+webagent-engine = { path = "../../engine", default-features = false }
+webagent-host-core = { path = "../../../host-core" }
+webagent-outside-agents = { path = ".." }
+webagent-outside-agents-host-storage = { path = "../host-storage" }
+webagent-person-requests = { path = "../../chat/person_requests" }
+webagent-storage = { path = "../../storage" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+webagent-host-core = { path = "../../../host-core", features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -3,6 +3,7 @@ use super::*;
 use crate::naming::SessionNamingStoreExt;
 use crate::session::ChatSessionStoreExt;
 use crate::session::FollowupQueueStoreExt;
+use webagent_person_requests::requests;
 /// Log the database kind and driver text of a database error from the message admission
 /// write, without changing the error: its text, type and chain, and so the answer the send
 /// route gives, stay as they were. No account, agent or session id and no path.
@@ -29,7 +30,6 @@ pub fn note_admission_database_error(error: &anyhow::Error) {
 }
 
 use webagent_chat::shared::participation_state as state;
-use webagent_person_requests::requests;
 /// Test-only fault: an admission to a chat named here fails right after its slot is
 /// reserved, as a crash between the two databases would (admission-lock design W2). Each name
 /// fails once.
@@ -51,6 +51,16 @@ pub trait ParticipationStoreExt {
     ) -> Result<Value>;
     async fn admit_shared_message_in(
         &self,
+        docs: Vec<(String, Value)>,
+        sid: &str,
+        kind: &str,
+        message: &Value,
+    ) -> Result<Value>;
+    /// As [`Self::admit_shared_message`], in the caller's transaction on this account's database.
+    /// Its commit is the caller's, and so is dropping the chat's cached context after it.
+    async fn admit_shared_message_on(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         docs: Vec<(String, Value)>,
         sid: &str,
         kind: &str,
@@ -349,14 +359,33 @@ impl ParticipationStoreExt for Store {
         message: &Value,
     ) -> Result<Value> {
         let mut tx = self.pool.begin().await?;
+        let result = self
+            .admit_shared_message_on(&mut tx, docs, sid, kind, message)
+            .await?;
+        tx.commit().await?;
+        self.context_cache
+            .lock()
+            .unwrap()
+            .invalidate(&self.context_cache_key(sid));
+        Ok(result)
+    }
+
+    async fn admit_shared_message_on(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        mut docs: Vec<(String, Value)>,
+        sid: &str,
+        kind: &str,
+        message: &Value,
+    ) -> Result<Value> {
         sqlx::query("UPDATE docs SET key=key WHERE key=?")
             .bind(format!("session:{sid}"))
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
-        self.require_active_session(&mut tx, sid).await?;
+        self.require_active_session(tx, sid).await?;
         let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(format!("session:{sid}"))
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
         let mut session = self.unseal(&raw)?;
         let current = state(&session);
@@ -371,7 +400,7 @@ impl ParticipationStoreExt for Store {
             if let Some(raw) =
                 sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
                     .bind(key)
-                    .fetch_optional(&mut *tx)
+                    .fetch_optional(&mut **tx)
                     .await?
             {
                 let saved = self.unseal(&raw)?;
@@ -395,7 +424,7 @@ impl ParticipationStoreExt for Store {
         for (key, answered) in docs.iter().filter(|(key, _)| key.starts_with(&panels)) {
             let stored = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
                 .bind(key)
-                .fetch_optional(&mut *tx)
+                .fetch_optional(&mut **tx)
                 .await?
                 .ok_or_else(|| anyhow!("Panel not found"))?;
             let stored = self.unseal(&stored)?;
@@ -410,10 +439,10 @@ impl ParticipationStoreExt for Store {
             }
         }
         let eligible = kind != "human_message" && current["active"] == true;
-        let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM run_index WHERE session_id=? AND status NOT IN ('completed','cancelled','failed','parked')").bind(sid).fetch_one(&mut *tx).await?;
+        let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM run_index WHERE session_id=? AND status NOT IN ('completed','cancelled','failed','parked')").bind(sid).fetch_one(&mut **tx).await?;
         let review: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM docs WHERE key=?")
             .bind(format!("manager_pending:{sid}"))
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
         let queued = eligible
             && (count > 0
@@ -435,29 +464,42 @@ impl ParticipationStoreExt for Store {
         // answer, and an answered form ends the request that asked for it.
         let to_outside_agent = message["to_outside_agent"] == true;
         if to_outside_agent {
-            webagent_person_requests::messages::typed_in(&mut tx, sid, rid).await?;
-            let form = docs
-                .iter()
-                .find_map(|(_, document)| requests::answered_form(document));
-            if let Some(form) = form {
-                requests::form_answered_in(&mut tx, self, &form).await?;
+            webagent_person_requests::messages::typed_in(tx, sid, rid).await?;
+        }
+        // The person's answer to a form of an outside agent's run: the run that reads it goes on
+        // for that agent, also when it first waits for its turn or its review.
+        let form = docs
+            .iter()
+            .find_map(|(_, document)| requests::answered_form(document));
+        if let Some(row) = &form {
+            let outside = requests::outside_of(tx, self, row).await?;
+            let ended = requests::form_answered_in(tx, self, row).await?;
+            if ended && eligible && !to_outside_agent {
+                for (key, record) in &mut docs {
+                    if key.starts_with("run:") {
+                        record["outside"] = json!(outside);
+                    } else if key.starts_with("manager_review:") {
+                        record["run"]["outside"] = json!(outside);
+                    }
+                }
+                requests::resumed_in(tx, row, rid).await?;
             }
         }
         let mut retained = Vec::new();
         for (key, mut value) in docs {
             if key.starts_with("receipt:message:") || key.starts_with("receipt:module:") {
                 value["result"] = result.clone();
-                self.write_document(&mut tx, &key, &value).await?;
+                self.write_document(tx, &key, &value).await?;
             } else if key.starts_with("run:") || key.starts_with("manager_") {
                 if eligible {
                     retained.push((key, value));
                 }
             } else {
-                self.write_document(&mut tx, &key, &value).await?;
+                self.write_document(tx, &key, &value).await?;
             }
         }
-        self.write_document(&mut tx,&format!("message_meta:{rid}"),&json!({"author_id":message["author_id"],"message_kind":message["message_kind"],"context_eligible":eligible,"queued":queued})).await?;
-        self.insert_chat(&mut tx, sid, rid, "user", &message["content"])
+        self.write_document(tx,&format!("message_meta:{rid}"),&json!({"author_id":message["author_id"],"message_kind":message["message_kind"],"context_eligible":eligible,"queued":queued})).await?;
+        self.insert_chat(tx, sid, rid, "user", &message["content"])
             .await?;
         // A participant's or another session's message is a request; a notice is not, nor is a
         // message no model of this app reads.
@@ -465,7 +507,7 @@ impl ParticipationStoreExt for Store {
             let text = message["content"]
                 .as_str()
                 .map_or_else(|| message["content"].to_string(), str::to_owned);
-            self.record_message_request(&mut tx, sid, &format!("user:{rid}"), &text)
+            self.record_message_request(tx, sid, &format!("user:{rid}"), &text)
                 .await?;
         }
         if queued {
@@ -481,19 +523,14 @@ impl ParticipationStoreExt for Store {
             }
             queue.push(json!({"docs":retained,"message":message,"kind":kind,"generation":current["generation"].as_u64().unwrap_or(0)}));
             session["queue_revision"] = json!(session["queue_revision"].as_u64().unwrap_or(0) + 1);
-            self.write_document(&mut tx, &format!("session:{sid}"), &session)
+            self.write_document(tx, &format!("session:{sid}"), &session)
                 .await?;
-            self.write_document(&mut tx, &format!("{QUEUED}{sid}"), &json!({}))
+            self.write_document(tx, &format!("{QUEUED}{sid}"), &json!({}))
                 .await?;
         } else if eligible {
-            self.activate_message(&mut tx, sid, kind, message, retained, &current)
+            self.activate_message(tx, sid, kind, message, retained, &current)
                 .await?;
         }
-        tx.commit().await?;
-        self.context_cache
-            .lock()
-            .unwrap()
-            .invalidate(&self.context_cache_key(sid));
         Ok(result)
     }
     async fn activate_message(

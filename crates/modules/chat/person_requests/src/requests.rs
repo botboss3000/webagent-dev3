@@ -316,7 +316,8 @@ pub enum Told {
     NoRow,
     /// A notice, whose run is then written on the row ([`resumed_in`]).
     ByNotice,
-    /// Only the row: a direct call has no model that could read a notice.
+    /// Only the row: a direct call has no model that could read a notice, and cancelled work
+    /// does not go on.
     OnRow,
 }
 
@@ -343,6 +344,33 @@ async fn stored(
         .transpose()
 }
 
+/// End what run `run_id` still waits for because its outside agent cancelled the work. True when
+/// something waited.
+pub async fn cancel_waiting(store: &StoreCore, run_id: &str) -> Result<bool> {
+    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM person_requests WHERE run_id=? AND state='waiting'")
+            .bind(run_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    for id in &ids {
+        settle_in(&mut tx, store, id, State::Cancelled, &json!({})).await?;
+    }
+    tx.commit().await?;
+    Ok(!ids.is_empty())
+}
+
+/// Whether the outside agent cancelled the work request `id` belongs to: what the person still
+/// answers starts nothing for it.
+async fn is_cancelled(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM person_requests WHERE id=? AND state='cancelled')",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 /// Settle stored request `id` as `to`; `text` says to the agent how it ended.
 pub(crate) async fn end_in(
     tx: &mut Transaction<'_, Sqlite>,
@@ -354,6 +382,9 @@ pub(crate) async fn end_in(
     let Some((way, _)) = stored(tx, store, id).await? else {
         return Ok(Told::NoRow);
     };
+    if is_cancelled(tx, id).await? {
+        return Ok(Told::OnRow);
+    }
     let direct = way == "mcp_tools";
     settle_in(tx, store, id, to, &json!({"text":text,"notice":!direct})).await?;
     Ok(if direct { Told::OnRow } else { Told::ByNotice })
@@ -536,6 +567,9 @@ pub async fn form_answered_in(
     let Some((way, _)) = stored(tx, store, row).await? else {
         return Ok(false);
     };
+    if is_cancelled(tx, row).await? {
+        return Ok(false);
+    }
     let direct = way == "mcp_tools";
     let outcome = json!({"text":"The person answered.","notice":!direct});
     settle_in(tx, store, row, State::Completed, &outcome).await?;
@@ -567,12 +601,15 @@ pub fn help_row(help: &str) -> String {
 }
 
 /// The `outside` record of the run that made request `row`, for a run that goes on from it.
-/// `None` for a direct call: whatever starts there is not that agent's work.
+/// `None` for a direct call and for cancelled work: whatever starts there is not that agent's.
 pub async fn outside_of(
     tx: &mut Transaction<'_, Sqlite>,
     store: &StoreCore,
     row: &str,
 ) -> Result<Option<Value>> {
+    if is_cancelled(tx, row).await? {
+        return Ok(None);
+    }
     Ok(stored(tx, store, row)
         .await?
         .filter(|(way, _)| way != "mcp_tools")
@@ -596,6 +633,10 @@ pub enum TaskView {
     /// The person has to do this first.
     NeedsPerson(Waiting),
     Working,
+    /// The run was stopped or paused and goes on only when a person resumes it.
+    Stopped {
+        run: Value,
+    },
     /// The run whose end and reply are the answer, and how the last request of a direct call
     /// ended.
     Finished {
@@ -708,17 +749,31 @@ async fn reconcile(store: &StoreCore, run_id: &str) -> Result<()> {
 /// Where the work that run `run_id` started stands, followed over the runs that went on after
 /// the person answered; `None` when there is no such run.
 pub async fn task_view(store: &StoreCore, run_id: &str) -> Result<Option<TaskView>> {
+    Ok(followed(store, run_id).await?.1)
+}
+
+/// [`task_view`] with the last run it arrived at. No view when that run is not stored: it was
+/// removed, or its message still waits for its turn or its review.
+pub async fn followed(store: &StoreCore, run_id: &str) -> Result<(String, Option<TaskView>)> {
     let mut run_id = run_id.to_owned();
     for _ in 0..FOLLOWED {
-        let Some(view) = one_run(store, &run_id).await? else {
-            return Ok(None);
-        };
-        match view {
-            Step::At(view) => return Ok(Some(view)),
-            Step::Next(next) => run_id = next,
+        match one_run(store, &run_id).await? {
+            None => return Ok((run_id, None)),
+            Some(Step::At(view)) => return Ok((run_id, Some(view))),
+            Some(Step::Next(next)) => run_id = next,
         }
     }
-    Ok(Some(TaskView::Working))
+    Ok((run_id, Some(TaskView::Working)))
+}
+
+/// Whether `run` was stopped or paused without a time or a cause after which it goes on by
+/// itself (a usage limit that resets, an engine part that comes back).
+fn halted(run: &Value) -> bool {
+    match run["status"].as_str() {
+        Some("stopped") => true,
+        Some("paused") => run["limit_wait"].is_null() && run["component_pause"].is_null(),
+        _ => false,
+    }
 }
 
 enum Step {
@@ -759,6 +814,9 @@ async fn one_run(store: &StoreCore, run_id: &str) -> Result<Option<Step>> {
             need,
             expires_at,
         }))));
+    }
+    if halted(&run) {
+        return Ok(Some(Step::At(TaskView::Stopped { run })));
     }
     if !matches!(
         run["status"].as_str(),

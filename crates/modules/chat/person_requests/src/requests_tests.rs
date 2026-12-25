@@ -407,6 +407,53 @@ async fn a_form_waits_until_it_is_answered_and_a_team_member_holds_nothing_up() 
 }
 
 #[tokio::test]
+async fn a_stopped_run_is_told_apart_from_one_that_goes_on_by_itself() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "admin").await;
+    // A run that has not ended is stored only in an active chat.
+    let session = json!({"id":"s","status":"active","agent_id":"shared_default"});
+    store.put("session:s", &session).await.unwrap();
+    for (status, field, stopped) in [
+        ("stopped", "none", true),
+        ("paused", "none", true),
+        ("paused", "limit_wait", false),
+        ("paused", "component_pause", false),
+        ("queued", "limit_wait", false),
+        ("recovery", "none", false),
+    ] {
+        let mut run = run(status, Value::Null);
+        run[field] = json!(1);
+        put_run(&store, &run).await;
+        let view = view(&store, "r").await;
+        assert_eq!(
+            matches!(view, TaskView::Stopped { .. }),
+            stopped,
+            "{status}"
+        );
+        assert_eq!(view == TaskView::Working, !stopped, "{status}");
+    }
+    let (last, view) = followed(&store, "unknown").await.unwrap();
+    assert_eq!((last.as_str(), view), ("unknown", None));
+}
+
+#[tokio::test]
+async fn a_late_answer_starts_nothing_for_cancelled_work() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "admin").await;
+    asking(&store, "r", "a2a").await;
+    let opened = crate::open_panel(&store, "s", &panel("r")).await.unwrap();
+    assert_eq!(opened, crate::Opened::Opened);
+    let id = request_id("r");
+    assert!(cancel_waiting(&store, "r").await.unwrap());
+    assert!(!cancel_waiting(&store, "r").await.unwrap());
+    let mut tx = store.pool.begin().await.unwrap();
+    assert_eq!(outside_of(&mut tx, &store, &id).await.unwrap(), None);
+    assert!(!form_answered_in(&mut tx, &store, &id).await.unwrap());
+    let told = end_in(&mut tx, &store, &id, State::Completed, "Saved.");
+    assert_eq!(told.await.unwrap(), Told::OnRow);
+}
+
+#[tokio::test]
 async fn a_request_of_an_ordinary_run_is_not_stored() {
     let root = tempfile::tempdir().unwrap();
     let store = store_core(root.path(), "admin").await;

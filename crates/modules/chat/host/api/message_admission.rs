@@ -4,8 +4,8 @@
 use super::chat::{command, current_workflow_policy};
 use super::{
     assembled_agent_instructions, attachments, bad, conflict, digest, json, key, memory,
-    model_selection, now, provider, public_run, required, session_agent_id, status, uploads, uuid,
-    workflow, ApiError, App, Json, Path, State, StatusCode, Value,
+    model_selection, now, outside_port, provider, public_run, required, session_agent_id, status,
+    uploads, uuid, workflow, ApiError, App, Json, Path, State, StatusCode, Value,
 };
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::participation::ParticipationStoreExt;
@@ -17,6 +17,7 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_app_models::ModelsAppExt;
 use webagent_chat::controls::{Action, Viewer};
+use webagent_outside_agents::Connection;
 
 /// Fields only the server sets: a panel answer (`/components/{cid}/answer`) and a
 /// compaction-only run (`/compact` on an idle chat).
@@ -79,7 +80,7 @@ fn blocked_message(summary: &str, contact: Option<&str>, reason: Option<&str>) -
 
 /// Rewrite a setup or limit refusal from the chat send button for its reader. Agents and
 /// extensions that admit through `prepare_message` keep the original reason.
-async fn explain_blocked(app: &App, sid: &str, error: ApiError) -> ApiError {
+pub(super) async fn explain_blocked(app: &App, sid: &str, error: ApiError) -> ApiError {
     let summary = match blocked_summary(&error.1) {
         Some(summary) => summary.to_owned(),
         // A primary model removed from the Model Catalog is named to every reader.
@@ -149,6 +150,18 @@ pub(crate) async fn send_message(
     id: String,
     body: Value,
 ) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
+    send_message_from(app, id, body, None).await
+}
+/// [`send_message`], or with `outside` the ask of that connection's outside agent: its words are
+/// never a stop command, and where a person's message would wait for its turn or be stored
+/// without a run, nothing is stored (`busy: true`, `agent_active: false`), nor after the person stopped it (`held`).
+pub(super) async fn send_message_from(
+    app: App,
+    id: String,
+    body: Value,
+    outside: Option<&Connection>,
+) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
+    let busy = || Ok((StatusCode::ACCEPTED, Json(outside_port::busy())));
     let text = body["text"]
         .as_str()
         .ok_or_else(|| bad("text is required"))?;
@@ -156,7 +169,8 @@ pub(crate) async fn send_message(
         return Err(bad("text has invalid length"));
     }
     let request_id = required(&body, "client_message_id", 128)?;
-    let generated = SERVER_FIELDS.iter().any(|field| body.get(field).is_some());
+    let generated =
+        outside.is_some() || SERVER_FIELDS.iter().any(|field| body.get(field).is_some());
     if !generated {
         if let Some(stopped) = typed_stop(&app, &id, &body, text, request_id).await? {
             return Ok((StatusCode::ACCEPTED, Json(stopped)));
@@ -251,9 +265,16 @@ pub(crate) async fn send_message(
                 "Agent access unavailable".into(),
             ));
         }
+        // Messages held back here are the person's; an outside agent never sets them going.
+        if outside.is_some() && crate::followup_queue::holds_messages(&app, &id).await? {
+            return busy();
+        }
         supersede_stopped_runs(&app, &id, request_id).await?;
     }
     if legacy && crate::followup_queue::should_queue(&app, &id).await? {
+        if outside.is_some() {
+            return busy();
+        }
         let result = crate::followup_queue::submit(&app, &id, &body).await?;
         return Ok((StatusCode::ACCEPTED, Json(result)));
     }
@@ -266,6 +287,9 @@ pub(crate) async fn send_message(
                     "Resolve the existing run first" | "Resolve the pending message review first"
                 ) =>
         {
+            if outside.is_some() {
+                return busy();
+            }
             return Ok((
                 StatusCode::ACCEPTED,
                 Json(crate::followup_queue::submit(&app, &id, &body).await?),
@@ -273,7 +297,13 @@ pub(crate) async fn send_message(
         }
         Err(error) => return Err(error),
     };
-    mark_typed(&mut prepared);
+    match outside {
+        Some(_) if prepared.kind == "human_message" => {
+            return Ok((StatusCode::ACCEPTED, Json(prepared.result)));
+        }
+        Some(connection) => outside_port::stamp(&mut prepared, connection),
+        None => mark_typed(&mut prepared),
+    }
     let mut docs = prepared.docs;
     docs.push((
         receipt_key,
@@ -287,11 +317,21 @@ pub(crate) async fn send_message(
             docs.push(super::agent_members::turn_record(&agent_id, message_id));
         }
     }
-    let result = app
-        .store
-        .admit_shared_message(docs, &id, prepared.kind, &prepared.message)
-        .await
-        .map_err(admission_error)?;
+    let result = match outside {
+        Some(connection) => {
+            let message = &prepared.message;
+            outside_port::admit(&app, connection, docs, &id, prepared.kind, message).await?
+        }
+        None => app
+            .store
+            .admit_shared_message(docs, &id, prepared.kind, &prepared.message)
+            .await
+            .map_err(admission_error)?,
+    };
+    let refused = result["busy"] == true || result["agent_active"] == false;
+    if outside.is_some() && (refused || result["held"].is_string()) {
+        return Ok((StatusCode::ACCEPTED, Json(result)));
+    }
     record_admitted_turn(&app, &agent_id, &prepared.message["run_id"]).await;
     crate::wake::notify_account(&app, crate::wake::Kind::Run).await;
     Ok((StatusCode::ACCEPTED, Json(result)))

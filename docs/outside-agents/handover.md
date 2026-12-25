@@ -176,7 +176,7 @@ Code (H5b): `messages.rs` in `crates/modules/chat/person_requests`: `typed_in`, 
 
 ### 3.5 Session and run fields
 
-- `session.outside_agent = {connection_id, line_id, way, name}`. Set only by the server and never removed. As built, no field changes after the chat is made (`crates/modules/chat/src/session.rs`). So Stop also uses the connections of the chat's unfinished runs, and "Let NAME continue" works in the chat in which Stop was pressed after its first connection is gone. Not built: moving `connection_id` to the connection of the newest ask or call. The release that first lets a renewed connection go on in an old chat has to do that, or such a chat does not show a Stop made elsewhere.
+- `session.outside_agent = {connection_id, line_id, way, name}`. Set only by the server and never removed. `connection_id` moves to the connection of the newest ask or call, in the transaction that admits it; no other field changes. Stop also uses the connections of the chat's unfinished runs.
 - `run.outside = {kind, connection_id, line_id, way, client_name, client_host, answers?}`. Set only by the server. `answers`: the request ids whose outcome notices this run received. A sub-agent run started by such a run inherits it with `kind:"child"`.
 
 ## 4. Where each row is written and settled

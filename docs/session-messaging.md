@@ -63,7 +63,7 @@ were open. An answer takes stopped or failed work up again as a typed message do
 request does not. Answers to forms and choices are the person's own message; dismissed choices
 wait for the next message.
 
-A run of an outside agent (`run.outside`, `docs/outside-agents.md`; nothing creates one yet) also has
+A run of an outside agent (`run.outside`, `docs/outside-agents.md`; asks create them, and no address takes an ask yet) also has
 one row per waiting approval in `person_requests`, in the chat owner's database
 (`requests::sync_run_in`, called in every transaction that saves a run). A decision, an expiry, a stop
 or a switch to Auto settles the row with the run, once. Such a run is never parked: a message the
@@ -74,9 +74,11 @@ Its panels, forms, choices and `request_human` calls have a row too, written whe
 and settled where it ends; they wait 24 hours at most. The queue entry with the answer names the rows
 (`request_rows`), and the run that reads it is written on them (`resume_run_id`). Such an entry starts
 a run of its own, which carries the same `outside` record; a message the person typed meanwhile joins
-that run at its next step. A direct call (`way` `mcp_tools`) gets no notice: its outcome stays on the
-row. `requests::task_view` follows the work over these runs: waiting for the person, working, or
-finished with the last run.
+that run at its next step. The person's answer to a form starts such a run too, at once, after its
+review or after its turn in a shared chat. When the outside agent cancels its ask, the waiting rows
+become `cancelled`, and what the person still answers starts nothing for it. A direct call (`way` `mcp_tools`) gets no notice: its outcome stays on the
+row. `requests::task_view` follows the work over these runs: waiting for the person, working,
+stopped until a person resumes it, or finished with the last run.
 
 All return session_id, message_id, submission_id, delivery_state queued,
 run_id null and session_created. The recipient resolves its own model, abilities,

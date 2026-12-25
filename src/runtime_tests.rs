@@ -36,6 +36,7 @@ mod gate_window_tests;
 mod handover_tests;
 mod live_access_statements_tests;
 mod models_tests;
+mod outside_asks_tests;
 mod outside_runs_tests;
 mod outside_stop_tests;
 mod outside_visitor_tests;

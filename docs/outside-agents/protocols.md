@@ -7,6 +7,8 @@ summary: MCP and A2A endpoints, waiting, call-backs (outside agents, part of the
 
 > **Planned.** Nothing here is live until its release is marked done in the [overview](../outside-agents.md), which wins where the two differ.
 > Read [security.md](security.md) before changing or building any part of this.
+>
+> **Built: P1**, the shared core of an ask (sections 10.1 to 10.3 say what exists). It has no address, so no outside agent can reach it yet.
 
 Part "protocols" of the build plan for outside agents. 2026-12-24. App source read at commit `9deb54c68`; nothing was built, changed or tested live.
 C1 to C4 are the user's corrections, listed in section 2.1 of the overview. Path prefixes: `CHAT/` = `crates/modules/chat/host/`, `NOTIF/` = `crates/modules/notifications/`.
@@ -384,40 +386,43 @@ The person's allowance is charged by the ordinary admission for asks and by `dir
 
 | File | Holds |
 | --- | --- |
-| `lib.rs` | `pub fn router(chats: Arc<dyn ChatPort>) -> Router<App>` (behind `outside::bearer`), `pub fn public_router() -> Router<App>` (card), `pub async fn service(app, chats)` (sender) |
-| `asks.rs` | tables, `refresh`, `view` |
-| `mcp/{wire,ask,tools,person}.rs` | sections 3-6 |
-| `a2a/{wire,card,tasks,stream}.rs` | section 7 |
-| `callbacks.rs` | section 8 |
-| `text.rs` | every sentence this part sends to an outside agent |
+| `lib.rs` | now: `ChatPort`, `pub async fn service(app)` (makes the table). Planned: `pub fn router(chats) -> Router<App>` (behind `outside::bearer`), `pub fn public_router() -> Router<App>` (card), the sender |
+| `asks.rs` | now: `ask`, `read`, `cancel` and the private `refresh` |
+| `store.rs` | now: table `outside_ask` and its statements |
+| `mcp/{wire,ask,tools,person}.rs` | planned: sections 3-6 |
+| `a2a/{wire,card,tasks,stream}.rs` | planned: section 7 |
+| `callbacks.rs` | planned: section 8 |
+| `text.rs` | planned: every sentence this part sends to an outside agent |
 
-**The chat code is not a crate.** `CHAT/**` has no `Cargo.toml`; it is compiled into the root package by `#[path]` (`src/api/mod.rs:9,117,138,150`, `src/main.rs:82`). The new crate cannot call it. So it defines a small trait that the root implements, the pattern of `DashboardHost` (`crates/modules/system/host/src/lib.rs:23`, implemented at `src/api/system.rs:30`):
+**The chat code is not a crate.** `CHAT/**` has no `Cargo.toml`; it is compiled into the root package by `#[path]`. The new crate cannot call it. So it defines a small trait that the root implements in `CHAT/api/outside_port.rs` (`Chats`):
 ```rust
-pub trait ChatPort: Send + Sync + 'static {
-    fn open_chat<'a>(&'a self, app: &'a App, from: &'a Connection, seed: &'a str) -> Pending<'a, Result<String, ApiError>>;
-    fn send<'a>(&'a self, app: &'a App, from: &'a Connection, chat: &'a str, message: OutsideMessage) -> Pending<'a, Result<Admitted, ApiError>>;
-    fn admitted<'a>(&'a self, app: &'a App, chat: &'a str, ask: &'a str) -> Pending<'a, Result<Option<Admitted>, ApiError>>;
-    fn stop_run<'a>(&'a self, app: &'a App, run: &'a str, request: &'a str) -> Pending<'a, Result<(), ApiError>>;
-    fn store_file<'a>(&'a self, app: &'a App, chat: &'a str, file: NewFile) -> Pending<'a, Result<String, ApiError>>;
+pub trait ChatPort: Sync {
+    async fn open_chat(&self, app: &App, from: &Connection) -> Result<String, ApiError>;
+    async fn close_unused_chat(&self, app: &App, chat: &str) -> Result<(), ApiError>;
+    async fn send(&self, app: &App, from: &Connection, chat: &str, message: OutsideMessage<'_>) -> Result<Admitted, ApiError>;
+    async fn admitted(&self, app: &App, chat: &str, ask_id: &str) -> Result<Option<String>, ApiError>;
+    async fn stop_run(&self, app: &App, chat: &str, run: &str, request: &str) -> Result<(), ApiError>;
 }
-pub struct OutsideMessage { pub ask_id: String, pub text: String, pub attachment_ids: Vec<String> }
-pub enum Admitted { Run(String), Review, Busy { run: Option<String> }, AgentOff, Refused(String) }
+pub struct OutsideMessage<'a> { pub ask_id: &'a str, pub text: &'a str }
+pub enum Admitted { Run(String), Busy, AgentOff, Held(String) }
 ```
-`app` is the request's own, already scoped to the account by the middleware. Each call is one network request long, so its boxed future costs nothing measurable. The implementation is one new file, `CHAT/api/outside_port.rs`, about 120 lines.
+(The futures are declared `Send`; callers are generic over the port, nothing is boxed.) `app` is the request's own, already scoped to the account by the middleware. A message that is reviewed first is `Run` too: its run gets the review's id. A refusal is an `ApiError`; below 500, and 507, its text may go to the caller. `close_unused_chat` removes the chat of a first message that was refused, so that refusals do not fill the person's chat limit. Files (`store_file`) come with P5.
 
 Changes in existing functions:
 
 | Function | Change |
 | --- | --- |
-| `send_message` (`CHAT/api/message_admission.rs:146`) | gets an `origin: Origin` argument (`App`, `Outside(&Connection)`). `Outside`: skip `typed_stop` (:160; otherwise asking "wait" or "stop" cancels the run and answers nothing); return `Busy` where it would call `followup_queue::submit` (:239, :253); set `run.outside` and mark the message as an outside agent's (marks of `CHAT/session_messaging.rs:389-394`, with its own wording). Other callers pass `App` |
-| `command` (`src/api/chat.rs:569`), `upload` (`uploads.rs:179`), `prepare_session_id` (`sessions.rs:433`, with `handover.md`'s label) | called, not changed here |
-| `src/api/mod.rs` | two `.merge(...)` lines; rows in the route table (`access.md` section 6) |
-| `src/main.rs` or `src/app.rs` | one line starts `service` |
+| `send_message` (`CHAT/api/message_admission.rs`) | done: it calls `send_message_from(.., None)`; an ask passes its connection. Then the stop words are not read; where a message would enter the follow-up queue or a shared chat's queue the answer is `Busy` and nothing is stored, also while messages of the person are held there; an agent switched off in the chat gives `AgentOff`; an outside agent its person stopped gets `Held` with the id of the waiting `continue` request, read in the transaction that would store the message; `run.outside` (kind `ask`) is set and the model is told that an outside agent wrote. The chat label's `connection_id` moves to the connection of the newest ask in the same transaction |
+| `command` (`src/api/chat.rs`), `prepare_session_id` (`sessions.rs`, with `handover.md`'s label), later `upload` (`uploads.rs`) | called, not changed here |
+| `admit_shared_message` (`crates/store-host/src/participation.rs`) | done: `admit_shared_message_on` does the same in the caller's transaction |
+| `src/api/mod.rs` | planned: two `.merge(...)` lines; rows in the route table (`access.md` section 6) |
+| `src/app.rs` | done: one line starts `service` |
 | root `Cargo.toml` | crate in `members`, `default-members` and dependencies (reserves `module:workspace`) |
 
 Because an outside message is refused while anything runs in the chat, it never enters the follow-up queue, so `handover.md`'s problem 6 (an outside message slipping into the person's own run) cannot arise.
 
 ### 10.2 Tables (in `app.db`, created at start with `IF NOT EXISTS`)
+Only `outside_ask` exists; the others come with the releases named beside them.
 ```sql
 CREATE TABLE outside_ask(
   id TEXT PRIMARY KEY,             -- UUID v4: request id, A2A task id, client_message_id
@@ -469,15 +474,19 @@ CREATE TABLE outside_delivery(     -- release P7
 CREATE INDEX outside_delivery_due ON outside_delivery(status, next_attempt_at);
 ```
 The run of an ask carries the connection it was started through (`run.outside.connection_id`): rights are checked for that connection, ownership by the line.
-No message, answer, address or key is readable in `app.db`. Rows of a chat go when the chat is deleted (a trigger on `shared_sessions`, as `NOTIF/src/callback_storage.rs:48-62` does). Finished deliveries and old `outside_task` rows are deleted after 30 days, at most 500 a pass.
+No message, answer, address or key is readable in `app.db`. Rows of a chat go when its directory row does (a trigger on `shared_sessions`, as `NOTIF/src/callback_storage.rs` does). Deleting one chat keeps that row, so there the next read of the ask finds the chat deleted, removes the ask and answers as for an unknown id. An ask nobody reads goes with the last connection of its line (a trigger on `outside_connections`). Finished deliveries and old `outside_task` rows are deleted after 30 days, at most 500 a pass.
 
 ### 10.3 State of an ask
-`asks::refresh(ask_id)` is the only writer of `state`. It calls `handover.md`'s `task_view(store, run_id)`, which follows from the first run over the person's answers to the last run; for an end it reads that run's status. It applies the table of 7.4 and saves only a real change (`UPDATE ... WHERE id=? AND state=?`), with the deliveries in the same transaction.
+`asks::refresh` follows the work and saves a state only when it changed (`UPDATE ... WHERE id=? AND state=?`); besides it, only a refused admission (`rejected`) and a cancel write one. It calls `requests::followed(store, run_id)`, `task_view` with the last run's id, which goes from the first run over the person's answers to the last one; for an end it reads that run's status. `Finished` gives `completed`, `cancelled` or `failed`; a stopped or paused run that nobody continues by itself gives `cancelled` when the person stopped it, else `failed`. A message in review is `submitted`; one refused there is `rejected`. `reason` is one of `agent_off`, `review`, `review_error`, `not_started`, `stopped`, `failed`, `removed`. The deliveries of P7 join the same transaction.
 ```
 (new) -> submitted -> working <-> waiting -> completed | failed | cancelled
               \-> rejected                 (ended states never change)
 ```
-Callers: every read of an ask, so an answer never depends on a loop; `ListTasks`, first for this line's live asks, then the query; the sender loop for asks with a call-back. An ask nobody reads keeps an old state in its row, which harms nothing. `state_at` is when the change was seen.
+One exception: an admission slower than 60 s takes back the `not_started` that a read wrote meanwhile.
+
+A cancel stops the last run (`stop_run`, request `outside-cancel-{ask id}`) and ends what the person was still asked for it, so a late answer starts nothing. A message still in review, and a write with an unknown outcome, go on.
+
+Callers: every read of an ask, so an answer never depends on a loop; planned: `ListTasks`, first for this line's live asks, then the query; the sender loop for asks with a call-back. An ask nobody reads keeps an old state in its row, which harms nothing. `state_at` is when the change was seen.
 
 ## 11. Special situations
 

@@ -54,6 +54,68 @@ mod tests {
         ];
         (docs, message)
     }
+    /// The person's answer to a form of an outside agent's run ends the request, and the run that
+    /// reads it goes on for that agent, also when the answer first waits for its turn.
+    #[tokio::test]
+    async fn an_answered_form_goes_on_for_the_outside_agent_that_asked() {
+        use webagent_person_requests::requests;
+        for busy in [false, true] {
+            let (_root, store) = fixture().await;
+            if busy {
+                let (docs, message) = envelope("before", "alice");
+                store
+                    .admit_shared_message(docs, "s", "message", &message)
+                    .await
+                    .unwrap();
+            }
+            let outside = json!({"kind":"ask","connection_id":"c","way":"a2a"});
+            let row = requests::form_row("s", "p1", 1);
+            let request = requests::NewRequest {
+                id: &row,
+                session_id: "s",
+                run_id: "asked",
+                call_id: "call",
+                kind: "form",
+                outside: &outside,
+                expires_at: None,
+                tool: "write_component",
+                need: "Fill in the form in the chat.",
+            };
+            let mut tx = store.pool.begin().await.unwrap();
+            requests::open_in(&mut tx, &store, &request).await.unwrap();
+            tx.commit().await.unwrap();
+            let panel = |revision: u64, user_state: Value| {
+                json!({"id":"p1","session_id":"s","kind":"component","revision":revision,
+                    "artifact":{"lifecycle":{"user_state":user_state}}})
+            };
+            store
+                .put("base_component:s:p1", &panel(1, Value::Null))
+                .await
+                .unwrap();
+            let (mut docs, message) = envelope("answer", "alice");
+            docs.push(("base_component:s:p1".into(), panel(2, json!("answered"))));
+            let result = store
+                .admit_shared_message(docs, "s", "message", &message)
+                .await
+                .unwrap();
+            assert_eq!(result["queued"] == true, busy);
+            let (state, resumed): (String, Option<String>) =
+                sqlx::query_as("SELECT state,resume_run_id FROM person_requests WHERE id=?")
+                    .bind(&row)
+                    .fetch_one(&store.pool)
+                    .await
+                    .unwrap();
+            assert_eq!(state, "completed");
+            assert_eq!(resumed.as_deref(), Some("answer"));
+            let run = if busy {
+                let session = store.get("session:s").await.unwrap().unwrap();
+                session["message_queue"][0]["docs"][0][1].clone()
+            } else {
+                store.get("run:answer").await.unwrap().unwrap()
+            };
+            assert_eq!(run["outside"], outside);
+        }
+    }
     #[tokio::test]
     async fn eligible_attachment_context_is_shared_but_withdrawn_attachment_never_reappears() {
         let (_root, store) = fixture().await;

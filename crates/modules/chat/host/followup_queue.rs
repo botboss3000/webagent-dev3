@@ -42,12 +42,20 @@ async fn condition_cleared(app: &App, q: &Value) -> Result<bool> {
         _ => false,
     })
 }
+fn unsent(q: &Value) -> bool {
+    entries(q)
+        .iter()
+        .any(|e| matches!(e["status"].as_str(), Some("pending" | "reviewing" | "held")))
+}
+/// Whether messages wait in the held queue of chat `s`.
+pub(crate) async fn holds_messages(app: &App, s: &str) -> Result<bool> {
+    let q = app.store.followup_queue(s).await?;
+    Ok(q["held"] == true && unsent(&q))
+}
 pub(crate) async fn should_queue(app: &App, s: &str) -> Result<bool> {
     let q = app.store.followup_queue(s).await?;
     Ok(q["held"] == true
-        || entries(&q)
-            .iter()
-            .any(|e| matches!(e["status"].as_str(), Some("pending" | "reviewing" | "held")))
+        || unsent(&q)
         || app
             .store
             .get(&format!("manager_pending:{s}"))
