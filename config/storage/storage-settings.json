@@ -18,7 +18,7 @@
     "erase": true,
     "bring_back": false,
     "erase_per_day": 200,
-    "erase_per_pass": 10,
+    "erase_per_pass": 100,
     "copy_days": 14
   },
   "kept_copies": {
