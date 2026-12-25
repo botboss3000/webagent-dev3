@@ -1349,7 +1349,7 @@ async fn deliver_together(
     // An answer the person gave after they stopped the work, or after it failed, takes it up
     // again, as their message would. Closing a request does not.
     if answered && starts_a_run {
-        api::message_admission::supersede_stopped_runs(&target, parent, &request)
+        api::message_admission::supersede_stopped_runs(&target, parent, &request, false)
             .await
             .map_err(|error| anyhow!("{}", error.1))?;
         // Only the run that had ended by now: a Stop after this holds the answer as usual.

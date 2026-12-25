@@ -74,6 +74,8 @@ pub fn plane_for(key: &str) -> Plane {
         || key.starts_with("user_app_page_preferences:")
         || key.starts_with("user_agent_sidebar:")
         || key.starts_with("message_meta:")
+        // Which chat holds an outside agent's direct calls of one conversation label.
+        || key.starts_with("outside_chat:")
         // Marks a session holding queued messages, beside the session it points to.
         || key.starts_with("message_queued:")
         || key.starts_with("shared_help:")
@@ -201,6 +203,7 @@ mod tests {
     fn auto_plus_records_are_user_owned() {
         assert_eq!(plane_for("auto_plus:s"), Plane::User);
         assert_eq!(plane_for("session_mode:s"), Plane::User);
+        assert_eq!(plane_for("outside_chat:d"), Plane::User);
     }
 
     /// Fold requests, compaction panels and panel notes belong to the conversation's owner.

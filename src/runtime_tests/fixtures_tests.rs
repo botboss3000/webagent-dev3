@@ -222,22 +222,25 @@ pub(crate) async fn grant_fixture_levels(store: &Store, agent: &str) {
     }
 }
 
-/// `build_work` is the Host Admin ability's tool: fixtures that drive broker calls save
-/// that ability's availability at every level, as an Operator enabling it would.
-pub(crate) async fn grant_host_admin(app: &App) {
+/// Save ability `id` as available at every level, as an Operator enabling it would.
+pub(crate) async fn grant_everywhere(app: &App, id: &str) {
     let mut levels = app.store.capability_levels("shared_default").await.unwrap();
-    for id in ["operator", "member", "visitor"] {
-        let mut level = levels.levels[id].clone();
-        level.ability_exposure.insert(
-            "host_admin".into(),
-            crate::access::capabilities::Exposure::Loaded,
-        );
+    for level in ["operator", "member", "visitor"] {
+        let mut level = levels.levels[level].clone();
+        level
+            .ability_exposure
+            .insert(id.into(), crate::access::capabilities::Exposure::Loaded);
         levels = app
             .store
             .save_capability_level("shared_default", level, levels.revision)
             .await
             .unwrap();
     }
+}
+
+/// `build_work` is the Host Admin ability's tool: fixtures that drive broker calls enable it.
+pub(crate) async fn grant_host_admin(app: &App) {
+    grant_everywhere(app, "host_admin").await;
 }
 
 /// Shrink the effective tool set to Base alone: every level saves an explicit Off for all

@@ -3,13 +3,14 @@
 use super::chat::{admission_error, command, PreparedMessage};
 use super::chat_sessions::{finish_session_creation, prepare_session_id};
 use super::message_admission::{explain_blocked, send_message_from};
-use super::{conflict, json, key, upload, ApiError, App, Json, Path, State, Value};
+use super::{conflict, json, upload, ApiError, App, Json, Path, State, Value};
 use crate::store::participation::{note_admission_database_error, ParticipationStoreExt};
 use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_chat::session::outside_agent_label;
 use webagent_outside_agents::Connection;
+use webagent_outside_agents_host_storage::move_label;
 use webagent_outside_protocols::{Admitted, ChatPort, OutsideFile, OutsideMessage};
 
 /// Characters of the outside agent's name in a chat title, which holds at most 200 bytes.
@@ -18,42 +19,56 @@ const TITLE_NAME: usize = 40;
 /// The app's own chats, for `webagent_outside_protocols`.
 pub(crate) struct Chats;
 
+/// A new chat of `from`'s person with its agent, labelled with the outside agent. `named` is a
+/// record that will find the chat again, stored with it. The caller holds App.gate.
+pub(super) async fn open_labelled(
+    app: &App,
+    from: &Connection,
+    named: Option<String>,
+) -> Result<String, ApiError> {
+    let label = outside_agent_label(
+        &from.client.name,
+        from.way.as_str(),
+        &from.id,
+        &from.line_id,
+    );
+    let name = label["name"].as_str().unwrap_or_default();
+    let name: String = name.chars().take(TITLE_NAME).collect();
+    let title = format!("{name} {}", chrono::Utc::now().format("%Y-%m-%d"));
+    let body = json!({"agent_id":from.agent_id,"title":title});
+    let mut prepared = match prepare_session_id(app, &body, None).await {
+        Ok(prepared) => prepared,
+        Err(error) if error.1 == "Session limit reached" => {
+            let access = app.store.live_access(&from.user_id, &from.agent_id).await?;
+            return Err(conflict(&format!(
+                "This account has reached its limit of {} chats. Continue an earlier one, or \
+                 ask the person to delete old chats.",
+                access.max_sessions()
+            )));
+        }
+        Err(error) => return Err(error),
+    };
+    // The first document is the chat's own record.
+    prepared.docs[0].1["outside_agent"] = label;
+    let chat = prepared.result["id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("Session creation returned no id"))?
+        .to_owned();
+    if let Some(named) = named {
+        // `session_id` has the record erased with its chat.
+        prepared.docs.push((named, json!({"session_id":chat})));
+    }
+    app.store
+        .atomic_docs_event(prepared.docs, &chat, "session_created", &prepared.result)
+        .await?;
+    finish_session_creation(&app.store, &prepared.result).await?;
+    Ok(chat)
+}
+
 impl ChatPort for Chats {
     async fn open_chat(&self, app: &App, from: &Connection) -> Result<String, ApiError> {
-        let label = outside_agent_label(
-            &from.client.name,
-            from.way.as_str(),
-            &from.id,
-            &from.line_id,
-        );
-        let name = label["name"].as_str().unwrap_or_default();
-        let name: String = name.chars().take(TITLE_NAME).collect();
-        let title = format!("{name} {}", chrono::Utc::now().format("%Y-%m-%d"));
-        let body = json!({"agent_id":from.agent_id,"title":title});
         let _guard = app.gate.lock().await;
-        let mut prepared = match prepare_session_id(app, &body, None).await {
-            Ok(prepared) => prepared,
-            Err(error) if error.1 == "Session limit reached" => {
-                let access = app.store.live_access(&from.user_id, &from.agent_id).await?;
-                return Err(conflict(&format!(
-                    "This account has reached its limit of {} chats. Continue an earlier one, or \
-                     ask the person to delete old chats.",
-                    access.max_sessions()
-                )));
-            }
-            Err(error) => return Err(error),
-        };
-        // The first document is the chat's own record.
-        prepared.docs[0].1["outside_agent"] = label;
-        let chat = prepared.result["id"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("Session creation returned no id"))?
-            .to_owned();
-        app.store
-            .atomic_docs_event(prepared.docs, &chat, "session_created", &prepared.result)
-            .await?;
-        finish_session_creation(&app.store, &prepared.result).await?;
-        Ok(chat)
+        open_labelled(app, from, None).await
     }
 
     async fn close_unused_chat(&self, app: &App, chat: &str) -> Result<(), ApiError> {
@@ -250,38 +265,10 @@ pub(super) async fn admit(
     if result["agent_active"] == false {
         return Ok(result);
     }
-    move_label(app, &mut tx, sid, connection).await?;
+    move_label(store, &mut tx, sid, connection).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     if let Ok(mut cache) = store.context_cache.lock() {
         cache.invalidate(&store.context_cache_key(sid));
     }
     Ok(result)
-}
-
-/// The chat's label names the connection of its newest ask, so that a notice after a renewal
-/// starts work for the connection in use. A `session:` write never changes the label, so the
-/// row is written directly.
-async fn move_label(
-    app: &App,
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    sid: &str,
-    connection: &Connection,
-) -> anyhow::Result<()> {
-    let key = key("session", sid);
-    let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-        .bind(&key)
-        .fetch_one(&mut **tx)
-        .await?;
-    let mut session = app.store.unseal(&raw)?;
-    let label = &mut session["outside_agent"];
-    if label["connection_id"] == connection.id.as_str() {
-        return Ok(());
-    }
-    label["connection_id"] = json!(connection.id);
-    sqlx::query("UPDATE docs SET value=? WHERE key=?")
-        .bind(app.store.encode_user_record(&session)?)
-        .bind(&key)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
 }

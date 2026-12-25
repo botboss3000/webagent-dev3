@@ -274,7 +274,7 @@ pub(super) async fn send_message_from(
                 return busy();
             }
         }
-        supersede_stopped_runs(&app, &id, request_id).await?;
+        supersede_stopped_runs(&app, &id, request_id, outside.is_some()).await?;
     }
     if legacy && crate::followup_queue::should_queue(&app, &id).await? {
         if outside.is_some() {
@@ -440,11 +440,13 @@ async fn typed_stop(
 }
 /// A new message replaces paused or stopped work in its conversation, and is the user's
 /// resume for a held queue once no work remains, so the message (and the queue behind
-/// it) is delivered instead of waiting. Uncertain work still needs explicit recovery.
+/// it) is delivered instead of waiting. Uncertain work still needs explicit recovery, and an
+/// ask of an outside agent (`outside`) leaves paused work of the person's own as it is.
 pub(crate) async fn supersede_stopped_runs(
     app: &App,
     sid: &str,
     request_id: &str,
+    outside: bool,
 ) -> std::result::Result<(), ApiError> {
     let active = app.store.active_runs_for(sid).await?;
     let mut superseded = false;
@@ -460,6 +462,10 @@ pub(crate) async fn supersede_stopped_runs(
         };
         let mut run = app.run(run_id).await?;
         if !matches!(status(&run), "paused" | "stopped") || run["uncertain"] == true {
+            continue;
+        }
+        let own = !webagent_engine::runtime::outside::started(&run);
+        if outside && own && status(&run) == "paused" {
             continue;
         }
         run["status"] = json!("cancelled");

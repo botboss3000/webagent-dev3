@@ -1,24 +1,79 @@
 //! What the direct tool calls of outside agents need from the app's own runtime
-//! (docs/outside-agents/direct-tools.md): the tools one may call, and the Stop of one run.
+//! (docs/outside-agents/direct-tools.md): the chats that hold them, the tools one may call, and the
+//! Stop of one run.
 use super::chat::command;
-use super::{json, ApiError, App, Json, Path, State, Value};
+use super::chat_sessions::default_mode;
+use super::outside_port::open_labelled;
+use super::{digest, json, key, ApiError, App, Json, Path, State, Value};
 use crate::engine_runtime::EngineAppExt;
+use webagent_engine::runtime::outside::ListFor;
 use webagent_outside_agents::Connection;
 use webagent_outside_run::ToolPort;
 
 /// The app's own tools, for `webagent_outside_run`.
 pub(crate) struct Tools;
 
+/// The record that names the chat of conversation `label`. It belongs to the line, so a renewed
+/// connection finds the same chat, and it holds no word of the label.
+fn named(from: &Connection, label: &str) -> String {
+    format!("outside_chat:{}", digest(&json!([from.line_id, label])))
+}
+
 impl ToolPort for Tools {
+    async fn chat(
+        &self,
+        app: &App,
+        from: &Connection,
+        label: &str,
+    ) -> Result<Option<String>, ApiError> {
+        let store = &app.store;
+        let named = store.get(&named(from, label)).await?.unwrap_or_default();
+        let Some(chat) = named["session_id"].as_str() else {
+            return Ok(None);
+        };
+        let session = store.get(&key("session", chat)).await?.unwrap_or_default();
+        let holds = &session["outside_agent"];
+        let own = session["status"] == "active"
+            && !webagent_storage::revisions::unlisted(&session)
+            && session["agent_id"] == from.agent_id.as_str()
+            && holds["way"] == from.way.as_str()
+            && holds["line_id"] == from.line_id.as_str();
+        Ok(own.then(|| chat.to_owned()))
+    }
+
+    async fn open_chat(
+        &self,
+        app: &App,
+        from: &Connection,
+        label: &str,
+    ) -> Result<String, ApiError> {
+        let _guard = app.gate.lock().await;
+        // Another call of the same conversation may have made it in between.
+        match self.chat(app, from, label).await? {
+            Some(chat) => Ok(chat),
+            None => open_labelled(app, from, Some(named(from, label))).await,
+        }
+    }
+
     async fn offered(
         &self,
         app: &App,
         from: &Connection,
-        chat: &str,
+        chat: Option<&str>,
     ) -> Result<Vec<Value>, ApiError> {
+        let mode;
+        let list = match chat {
+            Some(chat) => ListFor::Chat(chat),
+            None => {
+                mode = default_mode(app, &from.agent_id).await?;
+                ListFor::New {
+                    mode: mode["id"].as_str().unwrap_or_default(),
+                }
+            }
+        };
         let mut tools = app
             .engine()
-            .outside_tools(chat, &from.user_id, &from.agent_id)
+            .outside_tools(list, &from.user_id, &from.agent_id)
             .await?;
         for tool in &mut tools {
             let name = tool["name"].as_str().unwrap_or_default();

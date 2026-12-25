@@ -1,6 +1,6 @@
 //! Direct tool calls of outside agents (docs/outside-agents/direct-tools.md): each call is a run
 //! of its own that carries one tool call and never has a model step. This starts such a run, finds
-//! a repeated call again, counts the calls, and waits for the result. It has no route yet.
+//! a repeated call again, counts the calls, and waits for the result. Its address is in `webagent-outside-protocols`.
 //!
 //! The tools, their approvals, the critical-tool guard and every live check are the loop's own;
 //! nothing here decides a right. Which call came when is in `outside_calls` of the person's own
@@ -11,7 +11,7 @@ mod repeat;
 mod wait;
 
 pub use admit::{start_call, Call, NotStarted, Reason, Started};
-pub use wait::{cancel, wait_call, Answer, Part, State};
+pub use wait::{cancel, follow_call, wait_call, waits_for, Answer, Part, State};
 
 use serde_json::Value;
 use std::future::Future;
@@ -21,14 +21,30 @@ use webagent_outside_agents::Connection;
 
 /// What direct calls need from the app's own runtime, which is no crate of its own.
 pub trait ToolPort: Sync {
-    /// The tools `from` may call in chat `chat` now, by name: `name`, `description` and
-    /// `parameters` as the agent's own model gets them, `effect` (`read` or `write`), `critical`,
-    /// `asks_person` and `has_guide`.
+    /// The chat that holds `from`'s calls of conversation `label`; the empty label has one too.
+    /// None before the first call, and once the person deleted, archived or hid it.
+    fn chat(
+        &self,
+        app: &App,
+        from: &Connection,
+        label: &str,
+    ) -> impl Future<Output = Result<Option<String>, ApiError>> + Send;
+    /// The same chat, made when there is none. A refusal the outside agent may read is an
+    /// [`ApiError`] below 500, or 507 when the account's storage is full.
+    fn open_chat(
+        &self,
+        app: &App,
+        from: &Connection,
+        label: &str,
+    ) -> impl Future<Output = Result<String, ApiError>> + Send;
+    /// The tools `from` may call in chat `chat` now, or in a new one, by name: `name`,
+    /// `description` and `parameters` as the agent's own model gets them, `effect` (`read` or
+    /// `write`), `critical`, `asks_person` and `has_guide`.
     fn offered(
         &self,
         app: &App,
         from: &Connection,
-        chat: &str,
+        chat: Option<&str>,
     ) -> impl Future<Output = Result<Vec<Value>, ApiError>> + Send;
     /// Stop this one run; one that has ended is no error. `request` makes a repeat harmless.
     fn stop_run(

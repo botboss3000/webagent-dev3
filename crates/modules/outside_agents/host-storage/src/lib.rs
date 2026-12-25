@@ -7,4 +7,4 @@ pub mod store;
 mod work;
 
 pub use standing::{carried_on, still_open, Carried};
-pub use work::allowed;
+pub use work::{allowed, move_label};

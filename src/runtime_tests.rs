@@ -16,8 +16,8 @@ pub(crate) use fixtures_tests::{
     background_journey_envelopes, background_journey_final, background_journey_request,
     background_journey_task, checkpoint_pre_tool, conversation, copy_live_context_fixture,
     copy_native, default_subscription_roster, enable_ability, execute_fixture_journey, fixture,
-    fixture_model, fixture_uninitialized, grant_fixture_levels, grant_host_admin, guarded_fixture,
-    guarded_turn, late_single_control_reply, late_single_tool_case,
+    fixture_model, fixture_uninitialized, grant_everywhere, grant_fixture_levels, grant_host_admin,
+    guarded_fixture, guarded_turn, late_single_control_reply, late_single_tool_case,
     live_context_default_stack_journey, live_context_fixture_skill, mode_entry,
     native_ability_frames, native_call_suffix, native_catalog, queued, request_tools, running,
     selection_fixture, set_task_gate, set_tool_permission, shrink_to_base, standard_compaction_row,
@@ -42,6 +42,7 @@ mod outside_calls_tests;
 mod outside_mcp_tests;
 mod outside_runs_tests;
 mod outside_stop_tests;
+mod outside_tools_tests;
 mod outside_visitor_tests;
 pub(crate) use outside_runs_tests::{connected, connected_with_token, label_chat, switches};
 mod publication_tests;

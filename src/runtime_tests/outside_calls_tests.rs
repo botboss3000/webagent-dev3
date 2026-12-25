@@ -435,7 +435,7 @@ async fn a_cancelled_call_did_not_run_and_a_finished_one_keeps_its_result() {
 #[tokio::test]
 async fn the_tools_offered_are_the_agents_own_less_those_left_out() {
     let (_root, app, from, sid) = direct().await;
-    let tools = Tools.offered(&app, &from, &sid).await.unwrap();
+    let tools = Tools.offered(&app, &from, Some(&sid)).await.unwrap();
     let find = |name: &str| tools.iter().find(|tool| tool["name"] == name);
     assert!(tools.is_sorted_by_key(|tool| tool["name"].as_str().unwrap()));
     let definitions = webagent_abilities::tool_definitions::definitions();
@@ -466,7 +466,7 @@ async fn the_tools_offered_are_the_agents_own_less_those_left_out() {
     assert_eq!(write["effect"], "write");
     assert!(write["parameters"]["properties"]["_repeat_of"].is_object());
     set_tool_permission(&app, "get_time", access::Permission::Ask).await;
-    let tools = Tools.offered(&app, &from, &sid).await.unwrap();
+    let tools = Tools.offered(&app, &from, Some(&sid)).await.unwrap();
     let time = tools
         .iter()
         .find(|tool| tool["name"] == "get_time")

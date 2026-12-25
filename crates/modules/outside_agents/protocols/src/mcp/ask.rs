@@ -1,5 +1,8 @@
 //! The tools `ask_agent`, `check_request` and `cancel_request`
 //! (docs/outside-agents/protocols.md, section 4).
+use super::common::{
+    check_arguments, hints, request_tools, said, too_many_waiting, unknown_request, wrong, Said,
+};
 use super::person;
 use super::wire::Form;
 use crate::asks::{ask, cancel, read, Ask, Asked, Message};
@@ -19,27 +22,6 @@ const CHECK_EVERY: u32 = 3;
 /// Characters of the agent's own description in the tool list.
 const ABOUT_LIMIT: usize = 1000;
 
-/// The text a tool answers with.
-#[derive(Debug, PartialEq)]
-pub(super) struct Said {
-    pub text: String,
-    pub error: bool,
-}
-
-fn said(text: impl Into<String>) -> Said {
-    Said {
-        text: text.into(),
-        error: false,
-    }
-}
-
-fn wrong(text: impl Into<String>) -> Said {
-    Said {
-        error: true,
-        ..said(text)
-    }
-}
-
 /// The tool list, by name; the same for every connection of this person and agent.
 pub(super) async fn tools(from: &Caller) -> anyhow::Result<Value> {
     let agent = &from.connection.agent_id;
@@ -57,7 +39,7 @@ pub(super) async fn tools(from: &Caller) -> anyhow::Result<Value> {
     if !about.is_empty() {
         let _ = write!(description, " About the agent: {about}");
     }
-    let request_id = json!({"type":"string","description":"The request_id of an earlier answer"});
+    let [cancel, check] = request_tools();
     Ok(json!([
         {"name":"ask_agent","title":format!("Ask {}", name.unwrap_or("the agent")),
          "description":description,
@@ -68,28 +50,9 @@ pub(super) async fn tools(from: &Caller) -> anyhow::Result<Value> {
                 "chat_id":{"type":"string","description":
                     "Continue this conversation; leave it out to start a new one"}}},
          "annotations":hints(false, true, false, true)},
-        {"name":"cancel_request","title":"Cancel a request",
-         "description":"Stop the agent's work on an earlier request.",
-         "inputSchema":{"type":"object","additionalProperties":false,"required":["request_id"],
-            "properties":{"request_id":request_id}},
-         "annotations":hints(false, true, true, false)},
-        {"name":"check_request","title":"Check a request",
-         "description":"Get the answer to an earlier request, or how it stands. Waits a while \
-            for work that still goes on.",
-         "inputSchema":{"type":"object","additionalProperties":false,"required":["request_id"],
-            "properties":{
-                "request_id":request_id,
-                "new_link":{"type":"boolean","description":
-                    "Make a new link for the person when they lost the last one"},
-                "offset":{"type":"integer","minimum":0,"description":
-                    "Where the next part of a long answer begins"}}},
-         "annotations":hints(true, false, true, false)}
+        cancel,
+        check
     ]))
-}
-
-fn hints(reads: bool, destructive: bool, repeatable: bool, open: bool) -> Value {
-    json!({"readOnlyHint":reads,"destructiveHint":destructive,"idempotentHint":repeatable,
-        "openWorldHint":open})
 }
 
 /// Run tool `name`; `None` when there is none of that name.
@@ -149,7 +112,7 @@ async fn ask_agent<P: ChatPort + 'static>(
             from.still_open().await?;
             wrong("Access was just changed. Try again.")
         }
-        Asked::Held(request) => said(person::held(from, &request).await?),
+        Asked::Held(request) => said(person::held(from, &request, "ask_agent").await?),
         Asked::Refused(text) => wrong(text),
     };
     if let Some(hang_up) = hang_up {
@@ -272,18 +235,9 @@ async fn check_request<P: ChatPort>(
     chats: &P,
     arguments: &Value,
 ) -> Result<Said, Refusal> {
-    let offset = match &arguments["offset"] {
-        Value::Null => Some(0),
-        offset => offset.as_u64().and_then(|at| usize::try_from(at).ok()),
-    };
-    let new_link = match &arguments["new_link"] {
-        Value::Null => Some(false),
-        new_link => new_link.as_bool(),
-    };
-    let (Some(offset), Some(new_link)) = (offset, new_link) else {
-        return Ok(wrong(
-            "offset must be a whole number from 0, and new_link true or false.",
-        ));
+    let (offset, new_link) = match check_arguments(arguments) {
+        Ok(read) => read,
+        Err(refused) => return Ok(refused),
     };
     let Some(ask) = find(from, chats, arguments).await? else {
         return Ok(unknown_request());
@@ -350,14 +304,6 @@ async fn find<P: ChatPort>(
     read(&from.app, chats, &from.connection, id)
         .await
         .map_err(Refusal::Failed)
-}
-
-fn unknown_request() -> Said {
-    wrong("Unknown request_id")
-}
-
-fn too_many_waiting() -> Said {
-    wrong("Too many calls are waiting for an answer. Try again when one of them has finished.")
 }
 
 fn with_chat(text: &str, ask: &Ask) -> String {

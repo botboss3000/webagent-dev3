@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 # What an outside agent does with this app's agent: its asks, followed from their admission to
-# their answer, and the addresses it uses. The chat code admits the messages, through `ChatPort`.
+# their answer, and the addresses it uses. The chat code admits the messages, through `ChatPort`;
+# direct tool calls are in `webagent-outside-run`.
 [dependencies]
 anyhow = "1"
 axum = "0.8"
@@ -28,6 +29,7 @@ webagent-issue-reporting = { path = "../../issue_reporting" }
 webagent-outside-agents = { path = ".." }
 webagent-outside-agents-host = { path = "../host" }
 webagent-outside-agents-host-storage = { path = "../host-storage" }
+webagent-outside-run = { path = "../run" }
 webagent-person-requests = { path = "../../chat/person_requests" }
 webagent-push = { path = "../../notifications/push" }
 webagent-storage = { path = "../../storage" }

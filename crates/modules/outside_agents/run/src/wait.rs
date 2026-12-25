@@ -8,7 +8,8 @@ use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_app_state::App;
 use webagent_engine::runtime::failure::public_error;
 use webagent_host_core::{key, ApiError, StoreCore};
-use webagent_outside_agents::Connection;
+use webagent_outside_agents::{Connection, Standing};
+use webagent_outside_agents_host_storage::still_open;
 use webagent_person_requests::messages::{take, Message};
 use webagent_person_requests::requests::{task_view, TaskView, Waiting};
 
@@ -16,6 +17,10 @@ use webagent_person_requests::requests::{task_view, TaskView, Waiting};
 const LOOK: Duration = Duration::from_millis(200);
 const LOOK_LATER: Duration = Duration::from_millis(500);
 const LATER: Duration = Duration::from_secs(5);
+/// How often one that waits for the person looks whether they answered.
+const LOOK_PERSON: Duration = Duration::from_secs(1);
+/// How often a waiting call asks whether its connection is still open.
+const CHECK: Duration = Duration::from_secs(3);
 /// How long a cancel waits for the end it asked for.
 const CANCEL_WAIT: u64 = 5;
 
@@ -97,7 +102,8 @@ pub(crate) fn millis() -> u64 {
 /// Wait at most `seconds` for call `run_id` of `from` and say where it stands, with its result
 /// from character `offset` on. `answer` names the request answered here: asked again under the
 /// same name, the person's messages come with it again. None for an id that is not a call of
-/// this outside agent, whatever it is.
+/// this outside agent, whatever it is, and once the connection closed during the wait: nothing,
+/// not even a message of the person, is handed out then.
 pub async fn wait_call(
     app: &App,
     from: &Connection,
@@ -106,12 +112,39 @@ pub async fn wait_call(
     offset: usize,
     answer: &str,
 ) -> Result<Option<Answer>, ApiError> {
+    follow_call(app, from, run_id, seconds, offset, answer, None).await
+}
+
+/// What the person has to do before call `run_id` of `from` can go on.
+pub async fn waits_for(
+    app: &App,
+    from: &Connection,
+    run_id: &str,
+) -> Result<Option<Waiting>, ApiError> {
+    if !own_call(app, from, run_id).await? {
+        return Ok(None);
+    }
+    let seen = look(&app.store, run_id).await?;
+    Ok(seen.and_then(|seen| seen.waiting))
+}
+
+/// [`wait_call`] for a caller that knows of request `known` to the person: it goes on waiting
+/// while only that one stands in the way.
+pub async fn follow_call(
+    app: &App,
+    from: &Connection,
+    run_id: &str,
+    seconds: u64,
+    offset: usize,
+    answer: &str,
+    known: Option<&str>,
+) -> Result<Option<Answer>, ApiError> {
     if !own_call(app, from, run_id).await? {
         return Ok(None);
     }
     let store = &app.store;
     let settings = Settings::live(&store.read_access_policy()?);
-    let Some(seen) = settled(store, run_id, seconds).await? else {
+    let Some(seen) = settled(app, from, run_id, seconds, known).await? else {
         return Ok(None);
     };
     let chat = seen.run["session_id"].as_str().unwrap_or_default();
@@ -130,7 +163,7 @@ pub async fn wait_call(
         text: seen.text,
         result: seen
             .result
-            .map(|(text, is_error)| part(&text, is_error, offset, most)),
+            .map(|(text, is_error)| part(&text, is_error, run_id, offset, most)),
         waiting: seen.waiting,
         messages,
         notices,
@@ -182,10 +215,20 @@ async fn own_call(app: &App, from: &Connection, run_id: &str) -> anyhow::Result<
     }))
 }
 
-/// The call once it no longer runs, or as it is after `seconds`.
-async fn settled(store: &StoreCore, run_id: &str, seconds: u64) -> anyhow::Result<Option<Seen>> {
+/// The call once there is something to tell, or as it is after `seconds` and when the app stops.
+/// None when it, or the connection, went meanwhile.
+async fn settled(
+    app: &App,
+    from: &Connection,
+    run_id: &str,
+    seconds: u64,
+    known: Option<&str>,
+) -> anyhow::Result<Option<Seen>> {
+    let store = &app.store;
     let begun = Instant::now();
     let deadline = begun + Duration::from_secs(seconds);
+    let mut checked = begun;
+    let mut waited = false;
     loop {
         let status: Option<String> = sqlx::query_scalar("SELECT status FROM run_index WHERE id=?")
             .bind(run_id)
@@ -195,21 +238,48 @@ async fn settled(store: &StoreCore, run_id: &str, seconds: u64) -> anyhow::Resul
             status.as_deref(),
             Some("queued" | "running" | "waiting_external" | "waiting_gate")
         );
-        let over = Instant::now() >= deadline;
+        let over = Instant::now() >= deadline || app.stop.is_cancelled();
+        let mut on_person = false;
         // Nothing is decrypted while the index says that it still runs.
         if !runs || over {
-            let seen = look(store, run_id).await?;
-            if over || !matches!(&seen, Some(seen) if seen.state == State::Running) {
-                return Ok(seen);
+            let Some(seen) = look(store, run_id).await? else {
+                return Ok(None);
+            };
+            on_person = known.is_some()
+                && seen.waiting.as_ref().map(|waiting| waiting.id.as_str()) == known;
+            if over || !(on_person || seen.state == State::Running) {
+                // What it did meanwhile leaves only through an open connection.
+                return Ok(if !waited || open(app, from).await? {
+                    Some(seen)
+                } else {
+                    None
+                });
             }
         }
-        let pause = if begun.elapsed() < LATER {
+        if checked.elapsed() >= CHECK {
+            if !open(app, from).await? {
+                return Ok(None);
+            }
+            checked = Instant::now();
+        }
+        let pause = if on_person {
+            LOOK_PERSON
+        } else if begun.elapsed() < LATER {
             LOOK
         } else {
             LOOK_LATER
         };
-        tokio::time::sleep(pause).await;
+        waited = true;
+        tokio::select! {
+            () = app.stop.cancelled() => {}
+            () = tokio::time::sleep(pause) => {}
+        }
     }
+}
+
+async fn open(app: &App, from: &Connection) -> anyhow::Result<bool> {
+    let standing = still_open(&app.store, &from.id, seconds()).await?;
+    Ok(matches!(standing, Standing::Open(_)))
 }
 
 /// Where direct run `run_id` stands now; none when there is no such run.
@@ -363,7 +433,7 @@ fn why_not_run(run: &Value) -> String {
 }
 
 /// Characters `offset` and after of `text`, at most `most` of them.
-fn part(text: &str, is_error: bool, offset: usize, most: usize) -> Part {
+fn part(text: &str, is_error: bool, id: &str, offset: usize, most: usize) -> Part {
     let total = text.chars().count();
     let offset = offset.min(total);
     let end = total.min(offset + most.max(1));
@@ -374,8 +444,8 @@ fn part(text: &str, is_error: bool, offset: usize, most: usize) -> Part {
         let number = offset / most + 1;
         let count = number + (total - end).div_ceil(most);
         shown = format!(
-            "Part {number} of {count}; ask check_request with offset {next} for the next part.\n\
-             {shown}"
+            "Part {number} of {count}. Call check_request with request_id \"{id}\" and offset \
+             {next} for the next part.\n{shown}"
         );
     }
     Part {
@@ -429,7 +499,7 @@ mod tests {
         let text: String = ('a'..='z').collect::<String>() + "\u{e4}\u{f6}\u{fc}";
         let (mut offset, mut whole, mut numbers) = (0, String::new(), Vec::new());
         loop {
-            let part = part(&text, false, offset, 10);
+            let part = part(&text, false, "id", offset, 10);
             assert_eq!((part.offset, part.total), (offset, 29));
             let Some(next) = part.next_offset else {
                 whole.push_str(&part.text);
@@ -437,13 +507,13 @@ mod tests {
             };
             let (head, body) = part.text.split_once('\n').unwrap();
             numbers.push(head[..11].to_owned());
-            assert!(head.contains(&format!("offset {next}")));
+            assert!(head.contains(&format!("request_id \"id\" and offset {next} ")));
             whole.push_str(body);
             offset = next;
         }
         assert_eq!(whole, text);
         assert_eq!(numbers, ["Part 1 of 3", "Part 2 of 3"]);
-        let past = part("abc", true, 99, 10);
+        let past = part("abc", true, "id", 99, 10);
         assert_eq!((past.text.as_str(), past.next_offset), ("", None));
         assert!(past.is_error);
     }

@@ -7,7 +7,6 @@ use crate::{seconds, ToolPort};
 use anyhow::anyhow;
 use axum::http::StatusCode;
 use serde_json::{json, Value};
-use sqlx::{Sqlite, Transaction};
 use std::time::Duration;
 use tokio::time::Instant;
 use webagent_access::authority::LiveAccess;
@@ -22,7 +21,7 @@ use webagent_host_core::{digest, key, now, uuid, ApiError};
 use webagent_native_catalog::runtime_config::Config;
 use webagent_outside_agents::{child_of, Connection, Way};
 use webagent_outside_agents_host::held;
-use webagent_outside_agents_host_storage::allowed;
+use webagent_outside_agents_host_storage::{allowed, move_label};
 use webagent_storage_host::requester_quota::limit_refusal;
 use webagent_store_host::participation::ParticipationStoreExt;
 use webagent_store_host::store::StoreExt;
@@ -224,7 +223,7 @@ async fn attempt<P: ToolPort>(app: &App, tools: &P, wish: &Wish<'_>) -> Result<A
         },
         workflow::Decision::Pass,
     )?;
-    let offered = tools.offered(app, from, wish.chat).await?;
+    let offered = tools.offered(app, from, Some(wish.chat)).await?;
     if !offered.iter().any(|offer| offer["name"] == wish.tool) {
         // The same words for every reason: a refusal never says which tools exist.
         return Ok(refuse(
@@ -515,40 +514,13 @@ async fn store_call(
         let (key, count) = turn_record(&wish.from.agent_id, row.burst_id);
         store.write_document(&mut tx, &key, &count).await?;
     }
-    let moved = move_label(store, &mut tx, wish).await?;
+    let moved = move_label(store, &mut tx, wish.chat, wish.from).await?;
     tx.commit().await?;
     if moved {
         if let Ok(mut cache) = store.context_cache.lock() {
             cache.invalidate(&store.context_cache_key(wish.chat));
         }
     }
-    Ok(true)
-}
-
-/// The chat's label names the connection of its newest call, so that what follows after a
-/// renewal goes on for the connection in use. An ordinary write of the chat never changes the
-/// label, so the row is written directly.
-async fn move_label(
-    store: &Store,
-    tx: &mut Transaction<'_, Sqlite>,
-    wish: &Wish<'_>,
-) -> anyhow::Result<bool> {
-    let key = key("session", wish.chat);
-    let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-        .bind(&key)
-        .fetch_one(&mut **tx)
-        .await?;
-    let mut session = store.unseal(&raw)?;
-    let label = &mut session["outside_agent"];
-    if label["connection_id"] == wish.from.id.as_str() {
-        return Ok(false);
-    }
-    label["connection_id"] = json!(wish.from.id);
-    sqlx::query("UPDATE docs SET value=? WHERE key=?")
-        .bind(store.encode_user_record(&session)?)
-        .bind(&key)
-        .execute(&mut **tx)
-        .await?;
     Ok(true)
 }
 

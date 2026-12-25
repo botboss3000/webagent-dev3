@@ -99,7 +99,7 @@ The two settings `ask_for_administrator_writes` and `ask_for_tools` are dropped 
 
 ## 5. Starting a call: `start_call`
 
-**Built (R5)** in `crates/modules/outside_agents/run` (`webagent-outside-run`); nothing calls it before P3. Where it differs from the text of sections 5, 7 and 8:
+**Built (R5)** in `crates/modules/outside_agents/run` (`webagent-outside-run`); called by the address `/a/{agent}/mcp-tools` (P3, `protocols.md` 5). Where it differs from the text of sections 5, 7 and 8:
 
 - `start_call(app, tools, from, chat, tool, args)` takes the live `Connection` instead of a `Caller`. `tools` is a `ToolPort`: the list of tools and the stop of one run come from the app
   (`crates/modules/chat/host/api/outside_calls_port.rs`), because neither the engine's host side nor the run commands are a crate this one may depend on.
@@ -254,7 +254,7 @@ Common shape: `{state, request_id, tool, result?, result_part?, messages_from_pe
 - **Large results**: no overall size limit exists in the engine; the worker keeps at most 1 MiB. The stored result is always complete. The answer carries at most `result_max_chars` (45,000, because Claude Code puts a result over 50,000 characters into a file), its first line says "Part 1 of N; ask check_request with offset X for the next part.", cut at a character boundary, with
   `result_part: {offset, next_offset, total}`; `check_request` with `offset` gives the next part.
 - **Handed over** is recorded (`handed_over_at`) when a `finished`, `not_run` or `outcome_unknown` answer is built.
-- **Built (R5):** `answer` names the request that is answered, so asking again under the same name brings the same messages. `messages` holds only what the person wrote; the app's own notices are in `notices`.
+- **Built (R5):** `answer` names the request that is answered, so asking again under the same name brings the same messages. `messages` holds only what the person wrote; the app's own notices are in `notices`. A waiting call asks every 3 seconds whether its connection is still open, and once more at the end; when it is not, nothing is handed out. `follow_call` goes on waiting while only a request the caller knows of stands in the way.
 - **Messages from the person** and answers to forms, credentials and site requests are taken from the chat part's list for this connection and added to the next answer of any kind.
 - The outside agent cancels with the protocol's cancel: the existing `command(run, "cancel")` (`src/api/chat.rs:626`) after the same ownership check. A write that was already going ends as `outcome_unknown`.
 
@@ -310,7 +310,7 @@ No new status.
   and "every enabled tool's schema is sent; only Off hides it" (:2099). So `loaded_abilities: []` gives every tool the level has, in the list and at dispatch, and the reset at RUN:3790 is harmless.
 - Extract RUN:4075-4150 (schemas, gates, core tools, the `start_session` and `web_search` changes, the decision filter) into `ENG/runtime/offered.rs`:
   `offered_tools(app, access, agent_id, visibility, ability_state, loaded, presence) -> Vec<Value>`. The model part calls it with the same inputs, so its list stays byte-identical (test).
-- **Built (R5)** as `Runtime::outside_tools(chat, person, agent)` in `ENG/runtime/outside.rs`, with `LEFT_OUT` and `RESERVED`; `has_guide` is added by the port.
+- **Built (R5)** as `Runtime::outside_tools(chat, person, agent)`, for an existing chat or a new one (`ListFor`), in `ENG/runtime/outside.rs`, with `LEFT_OUT` and `RESERVED`; `has_guide` is added by the port.
 - `outside_tools(app, caller)` = `offered_tools` (after `hide_without_model_role`) minus the hidden list, minus `_execution_mode`, plus per tool: `effect`, `critical`, `asks_person` (policy after the execution mode, or `must_ask`), `has_guide`.
   Used by the list **and** by step 6 of `start_call`, so a tool that is not listed can't be called.
 - **Left out** (C3): only tools that cannot work for an outside caller. One constant `LEFT_OUT` in `ENG/runtime/outside.rs`; a test checks that each id exists:

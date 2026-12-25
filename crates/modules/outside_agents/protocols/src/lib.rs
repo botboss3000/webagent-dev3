@@ -1,6 +1,7 @@
 //! Outside agents use this app's agent (docs/outside-agents/protocols.md). So far this is the
 //! shared core of an ask (one message an outside agent sends to the agent, followed until its
-//! answer), the check every request passes first, and the MCP and A2A addresses that ask.
+//! answer), the check every request passes first, the two MCP addresses (one asks the agent, the
+//! other runs its tools directly) and the A2A address, which asks.
 mod a2a;
 mod a2a_card;
 mod a2a_stream;
@@ -21,14 +22,16 @@ use std::time::Duration;
 use webagent_app_state::App;
 use webagent_host_core::ApiError;
 use webagent_outside_agents::Connection;
+use webagent_outside_run::ToolPort;
 
 /// The addresses of outside agents, outside every sign-in of the app: each request brings its own
 /// token. `origin` gives this installation's public address; without one all of them are off.
-pub fn router<P: ChatPort + 'static>(
+pub fn router<P: ChatPort + 'static, T: ToolPort + 'static>(
     chats: &'static P,
+    tools: &'static T,
     origin: fn() -> Option<String>,
 ) -> Router<App> {
-    mcp::router(chats, origin)
+    mcp::router(chats, tools, origin)
 }
 
 /// How long to wait before the tables are tried again.

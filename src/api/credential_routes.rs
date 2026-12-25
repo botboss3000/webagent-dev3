@@ -567,6 +567,7 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/health/ready"),
     // Outside agents: each request brings the token of its connection, checked in the handler.
     public("/a/{agent}/mcp"),
+    public("/a/{agent}/mcp-tools"),
     // Outside agents' apps introduce themselves and prove a code or token they hold.
     public("/.well-known/oauth-protected-resource/{*path}"),
     public("/.well-known/oauth-authorization-server"),

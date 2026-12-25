@@ -35,6 +35,16 @@ pub const LEFT_OUT: [&str; 10] = [
 /// Names the endpoint for outside agents answers itself; no tool of this app may have them.
 pub const RESERVED: [&str; 2] = ["check_request", "cancel_request"];
 
+/// The chat a list of tools is for.
+#[derive(Clone, Copy, Debug)]
+pub enum ListFor<'a> {
+    Chat(&'a str),
+    /// One that is not made yet and will start in execution mode `mode`.
+    New {
+        mode: &'a str,
+    },
+}
+
 /// Whether an outside agent started `run`, of whatever kind.
 #[must_use]
 pub fn started(run: &Value) -> bool {
@@ -156,20 +166,50 @@ impl<
             + native::NativeDispatch<S, C, B, H::Binding>,
     > Runtime<S, C, B, A, H, M, X>
 {
-    /// The tools an outside agent may call itself in chat `sid` of agent `agent` for account
+    /// The abilities, their state and the execution mode of a chat of `agent` that is not made
+    /// yet, as [`Self::ability_controls_for`] and [`Self::session_mode`] give them for one.
+    async fn new_chat_controls(
+        &self,
+        requester: &str,
+        agent: &str,
+        mode: &str,
+    ) -> Result<(Value, Value, Value)> {
+        let scoped = self.store.for_agent(agent).await?;
+        let mut visibility = self.native.abilities(scoped.records(), agent).await?;
+        let access = self
+            .chat
+            .live_access(self.store.records(), requester, "", agent)
+            .await?;
+        access.capability_level.decorate_visibility(&mut visibility);
+        let modes = self.native.modes(self.store.records(), agent).await?;
+        let mode = X::resolve_mode(&modes, mode).unwrap_or_else(|_| X::removed_mode());
+        let mode = json!({"revision":0,"execution_mode":mode["id"],"definition":mode});
+        Ok((visibility, super::policy::default_session_abilities(), mode))
+    }
+
+    /// The tools an outside agent may call itself in chat `chat` of agent `agent` for account
     /// `requester`, by name. What the agent's own model would be offered, decided by the same
     /// functions, less [`LEFT_OUT`]. Each says besides its schema whether it reads or writes, is
     /// critical, and would wait for the person.
     pub async fn outside_tools(
         &self,
-        sid: &str,
+        chat: ListFor<'_>,
         requester: &str,
         agent: &str,
     ) -> Result<Vec<Value>> {
-        let (_, mut visibility, state) = self.ability_controls_for(sid, requester).await?;
+        let (sid, mut visibility, state, mode) = match chat {
+            ListFor::Chat(sid) => {
+                let (_, visibility, state) = self.ability_controls_for(sid, requester).await?;
+                (sid, visibility, state, self.session_mode(sid).await?)
+            }
+            ListFor::New { mode } => {
+                let (visibility, state, mode) =
+                    self.new_chat_controls(requester, agent, mode).await?;
+                ("", visibility, state, mode)
+            }
+        };
         self.hide_without_model_role(agent, &mut visibility, &state)
             .await?;
-        let mode = self.session_mode(sid).await?;
         let access = self
             .chat
             .live_access(self.store.records(), requester, sid, agent)

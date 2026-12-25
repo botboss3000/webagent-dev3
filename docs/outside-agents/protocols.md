@@ -8,7 +8,7 @@ summary: MCP and A2A endpoints, waiting, call-backs (outside agents, part of the
 > **Planned.** Nothing here is live until its release is marked done in the [overview](../outside-agents.md), which wins where the two differ.
 > Read [security.md](security.md) before changing or building any part of this.
 >
-> **Built: P1**, the shared core of an ask (sections 10.1 to 10.3 say what exists), and **P2**, "ask the agent" over MCP with ordinary text (sections 1 to 4 and 6.1, limits of 9), and **P5**, the A2A address with its card (section 7). Not built: `mcp-tools`, URL elicitation, MCP tasks, links to the person over A2A, call-backs. The app-wide switch is off at first, and then every address answers 404.
+> **Built: P1**, the shared core of an ask (sections 10.1 to 10.3 say what exists), **P2**, "ask the agent" over MCP with ordinary text (sections 1 to 4 and 6.1, limits of 9), **P3**, "act as the agent" over MCP with ordinary text (section 5), and **P5**, the A2A address with its card (section 7). Not built: URL elicitation, MCP tasks, links to the person over A2A, call-backs. The app-wide switch is off at first, and then every address answers 404.
 
 Part "protocols" of the build plan for outside agents. 2026-12-24. App source read at commit `9deb54c68`; nothing was built, changed or tested live.
 C1 to C4 are the user's corrections, listed in section 2.1 of the overview. Path prefixes: `CHAT/` = `crates/modules/chat/host/`, `NOTIF/` = `crates/modules/notifications/`.
@@ -153,6 +153,17 @@ The agent's name is in the tool's title. Its description goes into the descripti
 - `cancel_request` calls the port's `stop_run`, which is `command(run, "cancel")` (`src/api/chat.rs:569`) with `client_request_id` = `outside-cancel-{ask id}`. Only this run stops, not the person's background work. An open waiting request is ended too. Already ended: ordinary result "Already finished", with the answer.
 
 ## 5. MCP "act as the agent"
+
+**Built (P3)** in `mcp/direct.rs`. Where it differs from the text below:
+
+- **The chat of a label** is not found by a seeded id: a deleted chat keeps its id for a while, and a seeded one could then neither be opened nor made again. The person's own database holds `outside_chat:{digest of line and label}` with the chat's id, stored together with the chat and erased with it. A chat that was deleted, archived or hidden is not used again; the next call makes a new one.
+- **`tools/list` makes no chat.** Before the first call it describes a new chat (the agent's abilities, the person's level, the mode new chats start in); afterwards the line's own chat without a label. A call always asks again for the chat it goes to.
+- **A refused name makes no chat**, and neither does a call of a client its person stopped. The error text is "Unknown tool" without the name.
+- **A client that hangs up cancels nothing**, in both forms: the same call sent again finds the one it began, and `cancel_request` ends one.
+- **The waiting time** includes the time a call waits for a place among the runs (up to 20 seconds).
+- **`check_request`** on a call that waits for the person answers at once when the client was not given a link yet; otherwise it waits for news, like the one of section 4.3.
+- **Blocks:** the tool's output is always the first block and holds nothing else but the line about the next part. What the app says about it ("Not run again", "It may have taken effect"), the person's messages and the app's notices come after it, each in a block of its own.
+- **The person's messages** go with one answer. The answer to a call is named by its run, that to `check_request` and `cancel_request` by the JSON-RPC id and the arguments, so a request sent again after a lost answer brings them again. When access ended during the wait, they stay unread.
 
 ### 5.1 Tool list
 From `direct-tools.md`'s `outside_tools(app, caller)`: every tool the caller's level has with this agent, the same as the in-app agent gets there (C3). A tool is left out only when it cannot work without the app's own model, an automation or audit run, or an open app page; `direct-tools.md` names those one by one. Nothing is left out because it is private. This part turns each into:
@@ -391,11 +402,11 @@ The person's allowance is charged by the ordinary admission for asks and by `dir
 
 | File | Holds |
 | --- | --- |
-| `lib.rs` | now: `ChatPort`, `pub async fn service(app)` (makes the table), `pub fn router(chats, origin) -> Router<App>`. Planned: the sender |
+| `lib.rs` | now: `ChatPort`, `pub async fn service(app)` (makes the table), `pub fn router(chats, tools, origin) -> Router<App>`. Planned: the sender |
 | `caller.rs` | now: the check of token, connection, person, level, switches and limits for every protocol (`access.md` section 5) |
 | `asks.rs` | now: `ask`, `ask_with_files`, `read`, `list`, `cancel` and the private `refresh` |
 | `store.rs` | now: table `outside_ask` and its statements |
-| `mcp/{mod,wire,ask,person}.rs` | now: sections 3, 4 and 6.1, with the sentences they send. Planned: `tools.rs` (section 5), 6.2, 6.3 |
+| `mcp/{mod,wire,common,ask,direct,person}.rs` | now: sections 3, 4 (`ask.rs`), 5 (`direct.rs`) and 6.1, with the sentences they send. Planned: 6.2, 6.3 |
 | `a2a.rs`, `a2a_{wire,card,task,stream}.rs` | now: section 7. `a2a_router(chats, origin)` holds both routes |
 | `callbacks.rs` | planned: section 8 |
 
@@ -413,6 +424,8 @@ pub struct OutsideMessage<'a> { pub ask_id: &'a str, pub text: &'a str, pub file
 pub struct OutsideFile { pub name: String, pub media_type: String, pub data: String }
 pub enum Admitted { Run(String), Busy, AgentOff, Held(String) }
 ```
+Direct calls reach the app through `ToolPort` of `/run` in the same way (`CHAT/api/outside_calls_port.rs`, `Tools`): `chat`, `open_chat`, `offered`, `stop_run`.
+
 (The futures are declared `Send`; callers are generic over the port, nothing is boxed.) `app` is the request's own, already scoped to the account by the middleware. A message that is reviewed first is `Run` too: its run gets the review's id. A refusal is an `ApiError`; below 500, and 507, its text may go to the caller. `close_unused_chat` removes the chat of a first message that was refused, so that refusals do not fill the person's chat limit. `store_file` stores one file through the ordinary upload and returns its id.
 
 Changes in existing functions:

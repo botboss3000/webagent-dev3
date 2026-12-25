@@ -10,7 +10,7 @@ anyhow = "1"
 axum = "0.8"
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["macros", "time"] }
 tracing = "0.1"
 webagent-access = { path = "../../access" }
 webagent-access-host-storage = { path = "../../access/host-storage" }

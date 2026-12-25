@@ -71,23 +71,25 @@ pub(super) async fn given(from: &Caller, id: &str) -> Result<bool> {
     )
 }
 
-/// The text when the person pressed Stop; request `id` lets this outside agent go on.
-pub(super) async fn held(from: &Caller, id: &str) -> Result<String> {
+/// The text when the person pressed Stop; request `id` lets this outside agent go on, which then
+/// calls `again` once more.
+pub(super) async fn held(from: &Caller, id: &str, again: &str) -> Result<String> {
     // The caller has nothing to ask a new link with, so a lost page gets one by itself.
     Ok(match handed(from, id, Renew::Lost).await? {
         Handed::Link { token, expires_at } => format!(
             "The person stopped this. Ask them. If they want you to go on, give them this link: \
-             {}\nDo not open it yourself. When they say you may go on, call ask_agent again.",
+             {}\nDo not open it yourself. When they say you may go on, call {again} again.",
             link(from, &token, expires_at)?
         ),
-        Handed::Opened { .. } => "The person stopped this and opened your link, but has not let \
-             you go on yet. When they say you may, call ask_agent again."
-            .to_owned(),
+        Handed::Opened { .. } => format!(
+            "The person stopped this and opened your link, but has not let you go on yet. When \
+             they say you may, call {again} again."
+        ),
         Handed::Full => "The person stopped this. Only they can let you go on, in the chat in \
              the app."
             .to_owned(),
         Handed::Settled => {
-            "The person just changed whether you may go on. Call ask_agent again.".to_owned()
+            format!("The person just changed whether you may go on. Call {again} again.")
         }
     })
 }

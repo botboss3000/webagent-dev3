@@ -1,6 +1,7 @@
 //! Runtime acceptance tests: "ask the agent" over MCP, from the HTTP request to its answer
 //! (docs/outside-agents/protocols.md, sections 2 to 6).
 use super::*;
+use crate::api::outside_calls_port::Tools;
 use crate::api::outside_port::Chats;
 use std::time::Duration;
 use webagent_access_host_storage::AccessRepositoryStore;
@@ -11,7 +12,7 @@ const CURRENT: &str = "2026-07-28";
 
 /// The address as the app mounts it, with a public address of its own.
 fn address(app: &App) -> Router {
-    webagent_outside_protocols::router(&Chats, || Some("https://app.example".into()))
+    webagent_outside_protocols::router(&Chats, &Tools, || Some("https://app.example".into()))
         .with_state(app.clone())
 }
 
@@ -219,7 +220,8 @@ async fn a_request_that_is_not_let_in_starts_nothing() {
     switches(&app, Way::McpAgent, false, true).await;
     assert_eq!(respond(&app, ask(&token)).await.0, StatusCode::NOT_FOUND);
     switches(&app, Way::McpAgent, true, true).await;
-    let nowhere = webagent_outside_protocols::router(&Chats, || None).with_state(app.clone());
+    let nowhere =
+        webagent_outside_protocols::router(&Chats, &Tools, || None).with_state(app.clone());
     let answer = nowhere.oneshot(ask(&token)).await.unwrap();
     assert_eq!(answer.status(), StatusCode::NOT_FOUND);
     assert!(newest(&app).await.is_none());
